@@ -549,7 +549,7 @@ exit: 0
                     "windowMinutes": 60
                   }
                 },
-                "description": "Simulated SentinelOne rule for CLI E2E corpus.\n",
+                "description": "Simulated SentinelOne rule for CLI E2E corpus.\nopentide: 00000000-0000-4000-8003-000000000004",
                 "expirationMode": "Permanent",
                 "name": "SentinelOne S1QL Rule",
                 "networkQuarantine": false,

@@ -78,7 +78,7 @@ fn compact(text: &str, tenant: &str) -> String {
 fn a_single_event_rule_sends_its_query_for_a_site() {
     assert_eq!(
         compact(&rule("", SINGLE), SITE),
-        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.","queryType":"events","severity":"Low","status":"Active","queryLang":"2.0","s1ql":"EventType = \"Login\""},"filter":{"siteIds":["123"]}}"#
+        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.\nopentide: 00000000-0000-4000-8005-0000000004e1","queryType":"events","severity":"Low","status":"Active","queryLang":"2.0","s1ql":"EventType = \"Login\""},"filter":{"siteIds":["123"]}}"#
     );
 }
 
@@ -86,7 +86,7 @@ fn a_single_event_rule_sends_its_query_for_a_site() {
 fn an_account_tenant_sends_the_account() {
     assert_eq!(
         compact(&rule("", SINGLE), ACCOUNT),
-        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.","queryType":"events","severity":"Low","status":"Active","queryLang":"2.0","s1ql":"EventType = \"Login\""},"filter":{"accountIds":["456"]}}"#
+        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.\nopentide: 00000000-0000-4000-8005-0000000004e1","queryType":"events","severity":"Low","status":"Active","queryLang":"2.0","s1ql":"EventType = \"Login\""},"filter":{"accountIds":["456"]}}"#
     );
 }
 
@@ -99,8 +99,82 @@ fn details_response_and_cool_off_are_sent() {
     );
     assert_eq!(
         compact(&rule("", &block), SITE),
-        r#"{"data":{"expirationMode":"Temporary","name":"Own name","description":"Own text","queryType":"events","severity":"Critical","status":"Active","networkQuarantine":true,"treatAsThreat":"Malicious","queryLang":"2.0","s1ql":"EventType = \"Login\"","expiration":"2027-01-01T00:00:00.000000Z","coolOffSettings":{"renotifyMinutes":120}},"filter":{"siteIds":["123"]}}"#
+        r#"{"data":{"expirationMode":"Temporary","name":"Own name","description":"Own text\nopentide: 00000000-0000-4000-8005-0000000004e1","queryType":"events","severity":"Critical","status":"Active","networkQuarantine":true,"treatAsThreat":"Malicious","queryLang":"2.0","s1ql":"EventType = \"Login\"","expiration":"2027-01-01T00:00:00.000000Z","coolOffSettings":{"renotifyMinutes":120}},"filter":{"siteIds":["123"]}}"#
     );
+}
+
+const MARKER: &str = "opentide: 00000000-0000-4000-8005-0000000004e1";
+
+fn description(body: &Json) -> String {
+    body.get("data")
+        .unwrap()
+        .get("description")
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// #4233: the description ends with the marker line, after a blank line.
+#[test]
+fn the_description_ends_with_one_marker_line() {
+    let body = compiled(&rule("", SINGLE), SITE).unwrap();
+    assert_eq!(description(&body), format!("A rule.\n{MARKER}"));
+}
+
+/// A rule with no description sends the marker alone, with no blank lines
+/// before it.
+#[test]
+fn an_empty_description_sends_the_marker_alone() {
+    let text = rule("", SINGLE).replace("description: A rule.\n", "");
+    let body = compiled(&text, SITE).unwrap();
+    assert_eq!(description(&body), MARKER);
+}
+
+/// `details.description` replaces the rule's description and is marked too.
+#[test]
+fn a_details_description_is_marked_in_place_of_the_rules() {
+    let block = format!("{SINGLE}    details:\n      description: Own text\n");
+    let body = compiled(&rule("", &block), SITE).unwrap();
+    assert_eq!(description(&body), format!("Own text\n{MARKER}"));
+}
+
+/// Trailing whitespace of the description is dropped before the line break.
+#[test]
+fn trailing_whitespace_is_dropped_before_the_marker() {
+    let block = format!("{SINGLE}    details:\n      description: \"Own text \\t\\n\\n\"\n");
+    let body = compiled(&rule("", &block), SITE).unwrap();
+    assert_eq!(description(&body), format!("Own text\n{MARKER}"));
+}
+
+/// The body of a disablement carries the marker too (the `PUT` replaces `data`).
+#[test]
+fn a_disablement_body_carries_the_marker() {
+    let text = rule("", SINGLE).replace("STAGING", "DISABLED");
+    let body = compiled(&text, SITE).unwrap();
+    assert_eq!(description(&body), format!("A rule.\n{MARKER}"));
+    assert_eq!(
+        body.get("data").unwrap().get("status").unwrap().as_str(),
+        Some("Disabled")
+    );
+}
+
+/// A description that already ends with the marker line is sent as it is,
+/// the marker once.
+#[test]
+fn an_already_marked_description_is_not_marked_twice() {
+    let block = format!(
+        "{SINGLE}    details:\n      description: |-\n        Own text\n\n        {MARKER}\n"
+    );
+    let body = compiled(&rule("", &block), SITE).unwrap();
+    assert_eq!(description(&body), format!("Own text\n\n{MARKER}"));
+    // The marker of another rule is no mark of this one: ours is added.
+    let other = "opentide: 00000000-0000-4000-8005-0000000004e2";
+    let block = format!(
+        "{SINGLE}    details:\n      description: |-\n        Own text\n\n        {other}\n"
+    );
+    let body = compiled(&rule("", &block), SITE).unwrap();
+    assert_eq!(description(&body), format!("Own text\n\n{other}\n{MARKER}"));
 }
 
 /// opentide#3599: SentinelOne's `PostRuleSchema` (Management Console API
@@ -135,7 +209,7 @@ fn a_false_treat_as_threat_is_undefined_and_empty_details_fall_back() {
             &rule("response:\n  alert_severity: Informational\n", &block),
             SITE
         ),
-        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.","queryType":"events","severity":"Low","status":"Active","networkQuarantine":false,"treatAsThreat":"UNDEFINED","queryLang":"2.0","s1ql":"EventType = \"Login\""},"filter":{"siteIds":["123"]}}"#
+        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.\nopentide: 00000000-0000-4000-8005-0000000004e1","queryType":"events","severity":"Low","status":"Active","networkQuarantine":false,"treatAsThreat":"UNDEFINED","queryLang":"2.0","s1ql":"EventType = \"Login\""},"filter":{"siteIds":["123"]}}"#
     );
 }
 
@@ -148,7 +222,7 @@ fn a_correlation_sends_its_sub_queries_and_window() {
     let status = rule("", block).replace("STAGING", "DISABLED");
     assert_eq!(
         compact(&status, SITE),
-        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.","queryType":"correlation","severity":"Low","status":"Disabled","queryLang":"2.0","correlationParams":{"entity":"Endpoint","matchInOrder":true,"subQueries":[{"matchesRequired":5,"subQuery":"A = 1"},{"matchesRequired":1,"subQuery":"B = 2"}],"timeWindow":{"windowMinutes":120}}},"filter":{"siteIds":["123"]}}"#
+        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.\nopentide: 00000000-0000-4000-8005-0000000004e1","queryType":"correlation","severity":"Low","status":"Disabled","queryLang":"2.0","correlationParams":{"entity":"Endpoint","matchInOrder":true,"subQueries":[{"matchesRequired":5,"subQuery":"A = 1"},{"matchesRequired":1,"subQuery":"B = 2"}],"timeWindow":{"windowMinutes":120}}},"filter":{"siteIds":["123"]}}"#
     );
     // An empty window is no window; no sub-queries is an empty list.
     let bare = "    condition:\n      type: Correlation\n      correlation:\n        entity: \
@@ -156,7 +230,7 @@ fn a_correlation_sends_its_sub_queries_and_window() {
                 sub_queries: []\n";
     assert_eq!(
         compact(&rule("", bare), SITE),
-        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.","queryType":"correlation","severity":"Low","status":"Active","queryLang":"2.0","correlationParams":{"entity":"Endpoint","matchInOrder":false,"subQueries":[]}},"filter":{"siteIds":["123"]}}"#
+        r#"{"data":{"expirationMode":"Permanent","name":"S1","description":"A rule.\nopentide: 00000000-0000-4000-8005-0000000004e1","queryType":"correlation","severity":"Low","status":"Active","queryLang":"2.0","correlationParams":{"entity":"Endpoint","matchInOrder":false,"subQueries":[]}},"filter":{"siteIds":["123"]}}"#
     );
 }
 

@@ -75,7 +75,7 @@ fn audit(
             http: &http,
             cancel: &cancel,
         };
-        let audited = Auditor::audit(&SentinelOne, cx, request).await;
+        let audited = Auditor::audit(&SentinelOne::default(), cx, request).await;
         let seen = api
             .received_requests()
             .await

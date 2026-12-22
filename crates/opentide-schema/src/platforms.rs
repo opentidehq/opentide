@@ -504,7 +504,7 @@ pub exec const PLATFORMS: &[Platform]
             configuration_name: "Sentinel One",
             config_class: "SentinelOneConfig",
             external_id: ExternalId::Int,
-            adopts_by_marker: false,
+            adopts_by_marker: true,
             deploys: true,
             compiles_offline: false,
             live_check: true,
@@ -1384,7 +1384,7 @@ mod tests {
         // Each connector's pull request adds its own platform here (#4228).
         assert_eq!(
             super::ids_where(|platform| platform.adopts_by_marker),
-            Vec::<&str>::new()
+            ["sentinel_one"]
         );
         for platform in super::PLATFORMS {
             assert_eq!(

@@ -9,7 +9,7 @@ exit: 1
 {
   "changes": [
     {
-      "action": "create",
+      "action": "adopt",
       "name": "SentinelOne create rule",
       "platform": "sentinel_one",
       "status": "STAGING",
@@ -25,7 +25,7 @@ exit: 1
       "uuid": "00000000-0000-4000-8047-000000000012"
     },
     {
-      "action": "disable",
+      "action": "adopt",
       "name": "SentinelOne disable rule never deployed",
       "platform": "sentinel_one",
       "status": "DISABLED",
@@ -74,19 +74,7 @@ exit: 1
   },
   "results": [
     {
-      "action": "disable",
-      "error": null,
-      "id": "00000000-0000-4000-8047-000000000013",
-      "name": "SentinelOne disable rule never deployed",
-      "platform": "sentinel_one",
-      "reason": "rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"lab\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disable. If a remote copy exists, it must be removed by hand.",
-      "seconds": 0.0,
-      "status": "skipped",
-      "tenant": "lab",
-      "verified": null
-    },
-    {
-      "action": "create",
+      "action": "adopt",
       "error": null,
       "id": "00000000-0000-4000-8047-000000000011",
       "name": "SentinelOne create rule",
@@ -102,6 +90,18 @@ exit: 1
       "error": null,
       "id": "00000000-0000-4000-8047-000000000012",
       "name": "SentinelOne retire rule",
+      "platform": "sentinel_one",
+      "reason": "not attempted: tenant lab failed",
+      "seconds": 0.0,
+      "status": "not_attempted",
+      "tenant": "lab",
+      "verified": null
+    },
+    {
+      "action": "adopt",
+      "error": null,
+      "id": "00000000-0000-4000-8047-000000000013",
+      "name": "SentinelOne disable rule never deployed",
       "platform": "sentinel_one",
       "reason": "not attempted: tenant lab failed",
       "seconds": 0.0,
@@ -133,24 +133,27 @@ exit: 1
     "delete": 0,
     "disable": 0,
     "failed": 0,
-    "not_attempted": 3,
+    "not_attempted": 4,
     "platforms": 1,
     "seconds": 0.0,
-    "skipped": 1,
+    "skipped": 0,
     "tenants": 1,
     "unchanged": 0,
     "update": 0,
     "upsert": 0
   },
-  "tenant": "lab",
-  "warnings": [
-    "Some rules reported deployment warnings"
-  ]
+  "tenant": "lab"
 }
 
-━━━ stderr
-{"detail":"rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"lab\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disable. If a remote copy exists, it must be removed by hand.","code":"external_id_missing","uuid":"00000000-0000-4000-8047-000000000013","platform":"sentinel_one","tenant":"lab","event":"external_id_missing","level":"warning","timestamp":"0000-00-00 00:00:00"}
-{"platform":"sentinel_one","tenant":"lab","error":"Cannot reach sentinel_one tenant 'lab' at ***: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)","event":"tenant_deployment_failed","level":"critical","timestamp":"0000-00-00 00:00:00"}
+━━━ stderr · json, 1 lines
+{
+  "error": "Cannot reach sentinel_one tenant 'lab' at ***: error sending request: client error (Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused (os error <ECONNREFUSED>)",
+  "event": "tenant_deployment_failed",
+  "level": "critical",
+  "platform": "sentinel_one",
+  "tenant": "lab",
+  "timestamp": "0000-00-00 00:00:00"
+}
 
 ━━━ ws/.opentide/cache/ · created 0755
 

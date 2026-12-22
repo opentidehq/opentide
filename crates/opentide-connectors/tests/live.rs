@@ -207,7 +207,7 @@ fn live_sentinel_one_deploy_validate_query_disable() {
         top.insert("filter".into(), Json::Object(filter));
     }
     block_on(async {
-        let id = SentinelOne
+        let id = SentinelOne::default()
             .create_update_rule(cx, &rule, None)
             .await
             .unwrap();
@@ -216,9 +216,9 @@ fn live_sentinel_one_deploy_validate_query_disable() {
         let now = jiff::Timestamp::now();
         println!(
             "validate_query {:?}",
-            SentinelOne.validate_query(cx, query, now).await
+            SentinelOne::default().validate_query(cx, query, now).await
         );
-        let check = SentinelOne
+        let check = SentinelOne::default()
             .check(
                 cx,
                 &QueryRequest::new(query, "powerquery", TimeWindow::check(now)),
@@ -227,13 +227,13 @@ fn live_sentinel_one_deploy_validate_query_disable() {
         println!("check {check:?}");
         println!(
             "query {:?}",
-            SentinelOne
+            SentinelOne::default()
                 .run(cx, &QueryRequest::new(query, "powerquery", last_hour()))
                 .await
         );
-        SentinelOne.disable_rule(cx, id).await.unwrap();
+        SentinelOne::default().disable_rule(cx, id).await.unwrap();
         println!("disabled {id}");
-        SentinelOne.delete_rule(cx, id).await.unwrap();
+        SentinelOne::default().delete_rule(cx, id).await.unwrap();
         println!("deleted {id}");
     })
     .unwrap();

@@ -1894,7 +1894,7 @@ fn crowdstrike_a_removed_rule_the_tenant_no_longer_holds_is_skipped() {
 /// (`sentinel_one/deploy`), answered `400` "Could not find rule with id", as
 /// the console answers a filter naming an id it does not hold, then the read
 /// of that rule the deploy sends next (#3849), answered `200` with `data`.
-fn sentinel_one_delete_replay(data: &str) -> (Proxy, Env, tempfile::NamedTempFile) {
+fn sentinel_one_delete_replay(data: &str, listed: bool) -> (Proxy, Env, tempfile::NamedTempFile) {
     let text =
         std::fs::read_to_string(repo().join("tests/cassettes/sentinel_one/deploy.json")).unwrap();
     let mut cassette = Cassette::parse(&text).unwrap();
@@ -1913,7 +1913,20 @@ fn sentinel_one_delete_replay(data: &str) -> (Proxy, Env, tempfile::NamedTempFil
     read.response.body = opentide_cassette::cassette::Body::Text(format!(
         r#"{{"data": {data}, "pagination": {{"totalItems": 0, "nextCursor": null}}}}"#
     ));
-    cassette.interactions = vec![delete, read];
+    // A rule confirmed gone is looked up by its marker (the adoption seam, row
+    // 3b): the listing of the site's rules, with none carrying it.
+    let mut listing = read.clone();
+    listing.request.url = "https://s1.invalid/web/api/v2.1/cloud-detection/rules?siteIds=77&\
+                           isLegacy=false&limit=100"
+        .into();
+    listing.response.body = opentide_cassette::cassette::Body::Text(
+        r#"{"data": [], "pagination": {"totalItems": 0, "nextCursor": null}}"#.to_owned(),
+    );
+    cassette.interactions = if listed {
+        vec![delete, read, listing]
+    } else {
+        vec![delete, read]
+    };
     let proxy = Proxy::start(
         Mode::Replay { cassette },
         Redaction::new([SECRET.to_owned()]),
@@ -1947,7 +1960,7 @@ fn sentinel_one_a_removed_rule_the_console_no_longer_holds_is_skipped() {
         )
     };
     let ws = removed();
-    let (proxy, env, _ca) = sentinel_one_delete_replay("[]");
+    let (proxy, env, _ca) = sentinel_one_delete_replay("[]", true);
     let (sent, _) = deploy(
         ws.path(),
         "sentinel_one",
@@ -1969,7 +1982,7 @@ fn sentinel_one_a_removed_rule_the_console_no_longer_holds_is_skipped() {
     assert!(shard_of(ws.path(), uuid).is_empty());
 
     let ws = removed();
-    let (proxy, env, _ca) = sentinel_one_delete_replay(r#"[{"id": "1900000000000000001"}]"#);
+    let (proxy, env, _ca) = sentinel_one_delete_replay(r#"[{"id": "1900000000000000001"}]"#, false);
     let (sent, _) = deploy(
         ws.path(),
         "sentinel_one",
@@ -4887,6 +4900,123 @@ fn bitdefender_counts_the_yara_rules_deployment_state_records() {
     );
 }
 
+/// One page of SentinelOne's rule listing for account 1001: the rule `held`,
+/// whose description ends with the marker of rule `staged`; a rule made by
+/// hand; and a rule of another account that carries the marker of `other`.
+fn s1_listing(held: &str, staged: &str, other: &str) -> serde_json::Value {
+    serde_json::json!({
+        "data": [
+            {"id": held, "accountId": "1001", "description": format!("Staged.\nopentide: {staged}")},
+            {"id": "1900000000000000009", "accountId": "1001", "description": "Hand-made."},
+            {
+                "id": "1900000000000000010",
+                "accountId": "2002",
+                "description": format!("Elsewhere.\nopentide: {other}"),
+            },
+        ],
+        "pagination": {"nextCursor": null, "totalItems": 3},
+    })
+}
+
+/// A PREVIEW run in a pull request's CI keeps no state, so a SentinelOne rule
+/// with no recorded id is looked up by the marker its description ends with
+/// (`opentide: <uuid>`) instead of refused as `deployment_state_unpersisted`
+/// (#4233): the rule a former run staged is adopted (updated by its id,
+/// `adopted: true`), another created.
+#[test]
+fn a_pull_request_preview_adopts_sentinel_one_rules_by_marker() {
+    use wiremock::{Request, ResponseTemplate};
+    const STAGED: &str = "00000000-0000-4000-8096-000000000001";
+    const FRESH: &str = "00000000-0000-4000-8096-000000000002";
+    const HELD_ID: &str = "1900000000000000007";
+    const NEW_ID: &str = "1900000000000000008";
+    let calls: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+    let seen = Arc::clone(&calls);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(move |request: &Request| {
+                let url = &request.url;
+                seen.lock().unwrap().push((
+                    request.method.to_string(),
+                    url.path().to_owned(),
+                    url.query().unwrap_or_default().to_owned(),
+                ));
+                let body = match request.method.as_str() {
+                    "GET" => s1_listing(HELD_ID, STAGED, FRESH),
+                    "PUT" => serde_json::json!({"data": {"id": HELD_ID}}),
+                    "POST" => serde_json::json!({"data": {"id": NEW_ID}}),
+                    other => panic!("unexpected {other}"),
+                };
+                ResponseTemplate::new(200).set_body_json(body)
+            })
+            .mount(&server),
+    );
+    let setup = format!(
+        "url = \"{}\"\naccount_id = 1001\napi_token = \"$S1_API_TOKEN\"\n",
+        server.uri()
+    );
+    let ws = workspace(
+        "sentinel_one",
+        "lab",
+        &setup,
+        &[
+            (
+                "a.yaml",
+                rule("Staged rule", STAGED, "Staged.", &s1_block("STAGING")),
+            ),
+            (
+                "b.yaml",
+                rule("Fresh rule", FRESH, "Fresh.", &s1_block("STAGING")),
+            ),
+        ],
+    );
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("S1_API_TOKEN", "token"),
+        ("NO_PROXY", "*"),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("sentinel_one".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(
+        rows(&sent),
+        vec![("deployed".to_owned(), None); 2],
+        "{text}"
+    );
+    assert!(!text.contains("deployment_state_unpersisted"), "{text}");
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let adopted: Vec<Option<&Json>> = results.iter().map(|row| row.get("adopted")).collect();
+    assert_eq!(adopted, [Some(&Json::Bool(true)), None], "{results:?}");
+    // One listing of the account's rules, then the staged rule updated by its
+    // id and the other created: the rule of another account is not a match.
+    let rules = "/web/api/v2.1/cloud-detection/rules";
+    assert_eq!(
+        calls.lock().unwrap().clone(),
+        [
+            (
+                "GET".to_owned(),
+                rules.to_owned(),
+                "accountIds=1001&isLegacy=false&limit=100".to_owned()
+            ),
+            (
+                "PUT".to_owned(),
+                format!("{rules}/{HELD_ID}"),
+                String::new()
+            ),
+            ("POST".to_owned(), rules.to_owned(), String::new()),
+        ]
+    );
+}
+
 /// A Graylog rule block of `status` whose query is `query`.
 fn graylog_block(status: &str, query: &str) -> String {
     format!(
@@ -6522,10 +6652,10 @@ fn elastic_stops_a_tenant_refusing_the_key() {
     );
 }
 
-/// A SentinelOne tenant that refuses the key (401) on its first rule fails,
-/// as the SDK's `sentinel_one_unauthorized` (tenant scope) says, before any
-/// rule was sent: each rule is not attempted, and nothing more is sent to
-/// it (#1701).
+/// A SentinelOne tenant that refuses the key (401) on its first request, the
+/// listing of its rules that looks a rule up by its marker (#4233), fails
+/// before any rule was sent: each rule is not attempted, and nothing more is
+/// sent to it (#1701).
 #[test]
 fn sentinel_one_stops_a_tenant_refusing_the_key() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -6585,7 +6715,8 @@ fn sentinel_one_stops_a_tenant_refusing_the_key() {
         &sent,
         "sentinel_one",
         "lab",
-        "sentinel_one_unauthorized: could not create the rule on tenant 'lab': ",
+        "sentinel_one tenant 'lab': SentinelOne refused the listing of the STAR rules on lab \
+         (HTTP 401)",
     );
 }
 
@@ -9080,7 +9211,17 @@ fn a_defender_dry_run_shows_the_requests_the_tenant_receives() {
 fn a_sentinel_one_dry_run_shows_the_requests_the_tenant_receives() {
     let (planned, received) =
         golden_send("sentinel_one", "golden/deploy-sentinel-one", "S1_API_TOKEN");
-    assert_sent_as_planned(&planned, &received, 0);
+    // The tenant answers the update of the recorded rule 1800000000000000014
+    // not found: nothing more is written to it, the adoption seam looks the
+    // rule up by its marker (the run's one listing, none carrying it), and the
+    // rule is created again (#4233, row 3b), with the body of the update.
+    assert_eq!(planned.len(), 3);
+    assert_eq!(received.len(), 4);
+    assert_sent_as_planned(&planned, &received[..3], 0);
+    let (method, url, body) = &received[3];
+    assert_eq!(method, "POST");
+    assert_eq!(url, &received[0].1);
+    assert_eq!(body, &received[2].2);
 }
 
 #[test]
@@ -9639,15 +9780,26 @@ fn a_secops_tenant_signed_in_but_unreachable_fails_before_any_rule() {
 /// never `not attempted`, even as the tenant's first (#1701).
 #[test]
 fn a_first_write_whose_connection_dropped_stays_failed() {
-    use std::io::Read as _;
+    use std::io::{Read as _, Write as _};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { break };
-            // Read the request, then close without an answer.
+            // Read the request. The listing that looks a rule up by its marker
+            // (#4233) is answered, with an empty page; a write is closed
+            // without an answer.
             let mut buffer = vec![0_u8; 65536];
-            let _ = stream.read(&mut buffer);
+            let read = stream.read(&mut buffer).unwrap_or(0);
+            if buffer[..read].starts_with(b"GET ") {
+                let body = r#"{"data":[],"pagination":{"nextCursor":null}}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\
+                     content-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
         }
     });
     let setup =
@@ -9758,6 +9910,15 @@ fn a_tenant_failure_after_a_rule_was_sent_fails_its_rule() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
+        // The listing that looks a rule up by its marker (#4233): no rule has one.
+        wiremock::Mock::given(method("GET"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"data": [], "pagination": {"nextCursor": null}}),
+                ),
+            )
+            .mount(&server)
+            .await;
         wiremock::Mock::given(method("POST"))
             .respond_with(
                 wiremock::ResponseTemplate::new(400)

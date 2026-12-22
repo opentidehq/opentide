@@ -72,7 +72,8 @@ fn deploy(
     body: &[u8],
 ) -> Result<Option<String>, DeployError> {
     let request = DeployRequest::new(rule_id.to_owned(), operation, body.to_vec());
-    with_tenant(api, |cx| wait(SentinelOne.deploy(cx, &request))).map(|outcome| outcome.remote_id)
+    with_tenant(api, |cx| wait(SentinelOne::default().deploy(cx, &request)))
+        .map(|outcome| outcome.remote_id)
 }
 
 /// The console's refusal: its message, which names no secret, after its
@@ -132,7 +133,9 @@ fn the_deployer_reports_each_refusal_in_the_consoles_words() {
         let reason = reason(&error, code, scope, kept);
         assert!(reason.starts_with(expected), "{status}: {reason}");
     }
-    // A rule that is gone says how to clear its deployment state.
+    // A rule that is gone, on a request that names no rule UUID (the SDK's,
+    // which the adoption seam does not look up), says how to clear its
+    // deployment state.
     let api = server(
         "PUT",
         &format!("{RULES_PATH}/77"),
@@ -245,7 +248,7 @@ fn delete_answered_in_turn(
         api
     });
     let request = DeployRequest::new("9001".to_owned(), Operation::Delete, Vec::new());
-    let done = with_tenant(&api, |cx| wait(SentinelOne.deploy(cx, &request)));
+    let done = with_tenant(&api, |cx| wait(SentinelOne::default().deploy(cx, &request)));
     let sent = wait(api.received_requests())
         .unwrap()
         .iter()
@@ -579,7 +582,7 @@ fn a_query_check_the_console_cannot_run_is_refused_or_unforeseen() {
         .set_body_json(json!({"errors": [{"detail": "unknown field src.x"}]}));
     let api = server("POST", QUERY_PATH, refused);
     let outcome = with_tenant(&api, |cx| {
-        wait(SentinelOne.validate_query(cx, "src.x = 1", now))
+        wait(SentinelOne::default().validate_query(cx, "src.x = 1", now))
     });
     assert_eq!(
         outcome.unwrap(),
@@ -592,7 +595,7 @@ fn a_query_check_the_console_cannot_run_is_refused_or_unforeseen() {
         ResponseTemplate::new(500).set_body_string("down"),
     );
     let outcome = with_tenant(&api, |cx| {
-        wait(SentinelOne.validate_query(cx, "src.x = 1", now))
+        wait(SentinelOne::default().validate_query(cx, "src.x = 1", now))
     });
     let Err(SentinelOneError::Unforeseen { status, context }) = outcome else {
         panic!("{outcome:?}")
@@ -615,7 +618,8 @@ fn a_powerquery_answered_without_json_or_without_an_id_is_refused() {
         ),
     ] {
         let api = server("POST", QUERY_PATH, reply);
-        let error = with_tenant(&api, |cx| wait(SentinelOne.run(cx, &request))).unwrap_err();
+        let error =
+            with_tenant(&api, |cx| wait(SentinelOne::default().run(cx, &request))).unwrap_err();
         let ConnectorError::Refused { message, .. } = &error else {
             panic!("{error:?}")
         };
@@ -658,7 +662,7 @@ fn a_2xx_json_answer_an_error_quotes_never_shows_the_token() {
     assert!(!shown.contains(TOKEN), "{shown}");
     let now = jiff::Timestamp::from_second(1_800_000_000).unwrap();
     let checked = with_tenant(&api, |cx| {
-        wait(SentinelOne.validate_query(cx, "src.x = 1", now))
+        wait(SentinelOne::default().validate_query(cx, "src.x = 1", now))
     });
     let Err(SentinelOneError::Unforeseen { status, context }) = checked else {
         panic!("{checked:?}")
@@ -678,7 +682,7 @@ fn a_powerquery_answered_401_is_the_tokens_refusal() {
     let reply = ResponseTemplate::new(401)
         .set_body_json(json!({"errors": [{"title": "Authentication Failed"}]}));
     let api = server("POST", QUERY_PATH, reply);
-    let error = with_tenant(&api, |cx| wait(SentinelOne.run(cx, &request))).unwrap_err();
+    let error = with_tenant(&api, |cx| wait(SentinelOne::default().run(cx, &request))).unwrap_err();
     let ConnectorError::Authentication { message, .. } = &error else {
         panic!("{error:?}")
     };
@@ -689,6 +693,6 @@ fn a_powerquery_answered_401_is_the_tokens_refusal() {
     let reply = ResponseTemplate::new(400)
         .set_body_json(json!({"errors": [{"detail": "unknown field src.x"}]}));
     let api = server("POST", QUERY_PATH, reply);
-    let error = with_tenant(&api, |cx| wait(SentinelOne.run(cx, &request))).unwrap_err();
+    let error = with_tenant(&api, |cx| wait(SentinelOne::default().run(cx, &request))).unwrap_err();
     assert!(matches!(error, ConnectorError::Refused { .. }), "{error:?}");
 }

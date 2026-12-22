@@ -3,13 +3,13 @@ source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/json/deploy-tenants/send-sentinel-one
 ---
 args: opentide --json deploy --no-verify --platform sentinel_one --strategy PREVIEW --strategy RELEASE --all --keep-deprecated
-exit: 1
+exit: 0
 
 ━━━ stdout · json, 1 lines
 {
   "changes": [
     {
-      "action": "create",
+      "action": "adopt",
       "name": "SentinelOne create rule",
       "platform": "sentinel_one",
       "status": "STAGING",
@@ -25,7 +25,7 @@ exit: 1
       "uuid": "00000000-0000-4000-8047-000000000012"
     },
     {
-      "action": "disable",
+      "action": "adopt",
       "name": "SentinelOne disable rule never deployed",
       "platform": "sentinel_one",
       "status": "DISABLED",
@@ -47,27 +47,11 @@ exit: 1
   ],
   "dry_run": false,
   "duration_ms": 0,
-  "error": "Deployment to sentinel_one failed on SentinelOne update rule: sentinel_one_rule_not_found: could not update the rule on tenant 'lab': SentinelOne has no such rule (HTTP 404): {\"errors\": [{\"code\": 4040010, \"title\": \"Not Found\", \"detail\": \"Rule 1800000000000000014 not found\"}]}. Check in the SentinelOne console whether the rule still exists. If not, remove its sentinel_one entry from the rule's deployment state in .opentide/states/deployment/",
-  "exit_code": 1,
-  "failure": {
-    "argument": null,
-    "code": "issues_found",
-    "crash_log": null,
-    "message": "Deployment to sentinel_one failed on SentinelOne update rule: sentinel_one_rule_not_found: could not update the rule on tenant 'lab': SentinelOne has no such rule (HTTP 404): {\"errors\": [{\"code\": 4040010, \"title\": \"Not Found\", \"detail\": \"Rule 1800000000000000014 not found\"}]}. Check in the SentinelOne console whether the rule still exists. If not, remove its sentinel_one entry from the rule's deployment state in .opentide/states/deployment/",
-    "suggestion": null
-  },
-  "failures": [
-    {
-      "error": "sentinel_one_rule_not_found: could not update the rule on tenant 'lab': SentinelOne has no such rule (HTTP 404): {\"errors\": [{\"code\": 4040010, \"title\": \"Not Found\", \"detail\": \"Rule 1800000000000000014 not found\"}]}. Check in the SentinelOne console whether the rule still exists. If not, remove its sentinel_one entry from the rule's deployment state in .opentide/states/deployment/",
-      "id": "00000000-0000-4000-8047-000000000014",
-      "name": "SentinelOne update rule",
-      "platform": "sentinel_one",
-      "tenant": "lab"
-    }
-  ],
-  "message": "Deployment failed · 1 created, 1 deleted, 1 skipped, 1 failed, 0 not attempted · <SECONDS>",
+  "exit_code": 0,
+  "failure": null,
+  "message": "Applied 3 rules to 1 tenant · 1 created, 1 updated, 1 deleted, 1 skipped · 0 failed, 0 not attempted · <SECONDS>",
   "next_actions": [],
-  "ok": false,
+  "ok": true,
   "plan": {
     "sentinel_one": [
       "00000000-0000-4000-8047-000000000011",
@@ -77,18 +61,6 @@ exit: 1
     ]
   },
   "results": [
-    {
-      "action": "disable",
-      "error": null,
-      "id": "00000000-0000-4000-8047-000000000013",
-      "name": "SentinelOne disable rule never deployed",
-      "platform": "sentinel_one",
-      "reason": "rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"lab\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disable. If a remote copy exists, it must be removed by hand.",
-      "seconds": 0.0,
-      "status": "skipped",
-      "tenant": "lab",
-      "verified": null
-    },
     {
       "action": "create",
       "error": null,
@@ -115,20 +87,33 @@ exit: 1
       "verified": null
     },
     {
+      "action": "adopt",
+      "error": null,
+      "id": "00000000-0000-4000-8047-000000000013",
+      "name": "SentinelOne disable rule never deployed",
+      "platform": "sentinel_one",
+      "reason": "rule 00000000-0000-4000-8047-000000000013 has no SentinelOne id recorded for this tenant, and no rule there carries its opentide marker, so there is nothing to disable. If a remote copy exists without the marker, it must be removed by hand.",
+      "seconds": 0.0,
+      "status": "skipped",
+      "tenant": "lab",
+      "verified": null
+    },
+    {
       "action": "update",
-      "error": "sentinel_one_rule_not_found: could not update the rule on tenant 'lab': SentinelOne has no such rule (HTTP 404): {\"errors\": [{\"code\": 4040010, \"title\": \"Not Found\", \"detail\": \"Rule 1800000000000000014 not found\"}]}. Check in the SentinelOne console whether the rule still exists. If not, remove its sentinel_one entry from the rule's deployment state in .opentide/states/deployment/",
+      "error": null,
+      "external_id": "1900000000000000002",
       "id": "00000000-0000-4000-8047-000000000014",
       "name": "SentinelOne update rule",
       "platform": "sentinel_one",
       "reason": null,
       "seconds": 0.0,
-      "status": "failed",
+      "status": "deployed",
       "tenant": "lab",
       "verified": null
     }
   ],
   "schema_version": 1,
-  "status": "failed",
+  "status": "completed",
   "strategies": [
     "PREVIEW",
     "RELEASE"
@@ -137,14 +122,14 @@ exit: 1
     "create": 1,
     "delete": 1,
     "disable": 0,
-    "failed": 1,
+    "failed": 0,
     "not_attempted": 0,
     "platforms": 1,
     "seconds": 0.0,
     "skipped": 1,
     "tenants": 1,
     "unchanged": 0,
-    "update": 0,
+    "update": 1,
     "upsert": 0
   },
   "warnings": [
@@ -152,9 +137,17 @@ exit: 1
   ]
 }
 
-━━━ stderr
-{"detail":"rule 00000000-0000-4000-8047-000000000013 has no sentinel_one id for tenant \"lab\" in <WS>/.opentide/states/deployment/00000000-0000-4000-8047-000000000013.json, so nothing is known to exist on that tenant and there is nothing to disable. If a remote copy exists, it must be removed by hand.","code":"external_id_missing","uuid":"00000000-0000-4000-8047-000000000013","platform":"sentinel_one","tenant":"lab","event":"external_id_missing","level":"warning","timestamp":"0000-00-00 00:00:00"}
-{"detail":"{\"errors\": [{\"code\": 4040010, \"title\": \"Not Found\", \"detail\": \"Rule 1800000000000000014 not found\"}]}","advice":"Check in the SentinelOne console whether the rule still exists. If not, remove its sentinel_one entry from the rule's deployment state in .opentide/states/deployment/","event":"fatal_error","level":"critical","timestamp":"0000-00-00 00:00:00"}
+━━━ stderr · json, 1 lines
+{
+  "code": "external_id_missing",
+  "detail": "rule 00000000-0000-4000-8047-000000000013 has no SentinelOne id recorded for this tenant, and no rule there carries its opentide marker, so there is nothing to disable. If a remote copy exists without the marker, it must be removed by hand.",
+  "event": "external_id_missing",
+  "level": "warning",
+  "platform": "sentinel_one",
+  "tenant": "lab",
+  "timestamp": "0000-00-00 00:00:00",
+  "uuid": "00000000-0000-4000-8047-000000000013"
+}
 
 ━━━ ws/.opentide/cache/ · created 0755
 
@@ -172,3 +165,14 @@ exit: 1
 }
 
 ━━━ ws/.opentide/states/deployment/00000000-0000-4000-8047-000000000012.json · deleted
+
+━━━ ws/.opentide/states/deployment/00000000-0000-4000-8047-000000000014.json · modified 0644
+{
+  "object_uuid": "00000000-0000-4000-8047-000000000014",
+  "platforms": {
+    "sentinel_one": {
+      "lab": "1900000000000000002"
+    }
+  },
+  "schema": "deployment.state::1.0"
+}
