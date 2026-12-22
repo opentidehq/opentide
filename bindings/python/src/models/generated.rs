@@ -1333,6 +1333,7 @@ py_model! {
         field: String = "Event field (`Image`, `CommandLine`).",
         value: schema::objects::platform::harfanglab::SelectionValue = "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`.",
         modifiers: Option<Vec<String>> = "Sigma modifiers (`contains`, `endswith`). Empty when omitted.",
+        group: Option<String> = "OR group within the selection `name`. The entries of one name that carry a group become\na Sigma list of maps, one map per group in the order each group first appears, which\nmatches when any map matches; the group names are not written. Either every entry of a\nname has a group or none does (`harfanglab_sigma_group_mixed`). Not empty\n(`harfanglab_sigma_empty`).",
     }
 }
 

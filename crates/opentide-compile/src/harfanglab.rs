@@ -17,6 +17,7 @@ use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
+use crate::sigma_groups;
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 // A string inside a YARA `meta` value.
@@ -268,17 +269,7 @@ fn sigma(
     source.insert("category".into(), sigma.logsource.category.as_str().into());
     source.insert("product".into(), sigma.logsource.product.as_str().into());
     document.insert("logsource".into(), Json::Object(source));
-    let mut detection = Object::new();
-    for selection in &sigma.selections {
-        let mut key = vec![selection.field.as_str()];
-        key.extend(selection.modifiers.iter().flatten().map(String::as_str));
-        let entry = detection
-            .entry(selection.name.clone())
-            .or_insert_with(|| Json::Object(Object::new()));
-        if let Json::Object(fields) = entry {
-            fields.insert(key.join("|"), selection_value(&selection.value));
-        }
-    }
+    let mut detection = detection(sigma)?;
     detection.insert("condition".into(), sigma.condition.as_str().into());
     document.insert("detection".into(), Json::Object(detection));
     if let Some(positives) = filled(sigma.false_positives.as_ref()) {
@@ -300,6 +291,89 @@ fn sigma(
     body.insert("enabled".into(), Json::Bool(settings.response.enabled));
     insert_settings(&mut body, &settings);
     Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
+}
+
+/// The block's selections as the Sigma `detection` deploy writes, without its `condition`
+/// (harfanglab-1.0 1.14, #4204): the entries of one `name` are one map, or, when they carry a
+/// `group`, a list of maps, one per group in the order each first appears; the group names are
+/// not written. Each map holds its entries' `field|modifier|…` keys in order.
+///
+/// [`sigma_groups::group_selections`] gives each entry its map and is proved to put every entry
+/// in exactly one; this writes each map's entries in order (trusted, `docs/internal/proofs.md`).
+/// One key twice in one map is refused: a map holds it once, so deploy would drop a test.
+fn detection(sigma: &HarfangLabSigma) -> Result<Object, CompileError> {
+    let entries: Vec<sigma_groups::Entry> = sigma
+        .selections
+        .iter()
+        .map(|selection| {
+            let mut key = vec![selection.field.as_str()];
+            key.extend(selection.modifiers.iter().flatten().map(String::as_str));
+            sigma_groups::Entry {
+                name: selection.name.clone(),
+                grouped: selection.group.is_some(),
+                group: selection.group.clone().unwrap_or_default(),
+                key: key.join("|"),
+            }
+        })
+        .collect();
+    let classes = sigma_groups::group_selections(&entries).map_err(|(first, repeat)| {
+        let entry = &entries[repeat];
+        let index = repeat.to_string();
+        let group = sigma.selections[repeat]
+            .group
+            .as_deref()
+            .map_or_else(String::new, |group| format!(", group `{group}`"));
+        CompileError::new(
+            CompileCode::InvalidValue,
+            format!(
+                "selections[{repeat}] repeats the key `{}` of selections[{first}] in the \
+                 selection `{}`{group}; a Sigma map holds a key once, so one test would be lost",
+                entry.key, entry.name
+            ),
+            Some(
+                "merge the two values into one list, or put the second entry in another group \
+                 or selection",
+            ),
+        )
+        .at(&[
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            &index,
+            "field",
+        ])
+    })?;
+    let map = |class: usize| {
+        let mut fields = Object::new();
+        for (k, of) in classes.of.iter().enumerate() {
+            if *of == class {
+                fields.insert(
+                    entries[k].key.clone(),
+                    selection_value(&sigma.selections[k].value),
+                );
+            }
+        }
+        Json::Object(fields)
+    };
+    let mut detection = Object::new();
+    for (class, first) in classes.first.iter().enumerate() {
+        let entry = &entries[*first];
+        if detection.contains_key(&entry.name) {
+            continue;
+        }
+        // The classes of this name, in order of first appearance.
+        let of_name: Vec<usize> = (class..classes.first.len())
+            .filter(|c| entries[classes.first[*c]].name == entry.name)
+            .collect();
+        let value = if entry.grouped || of_name.len() > 1 {
+            Json::Array(of_name.into_iter().map(map).collect())
+        } else {
+            map(class)
+        };
+        detection.insert(entry.name.clone(), value);
+    }
+    Ok(detection)
 }
 
 // The words YARA reserves (libyara 4.5): a rule cannot be named by one. One list, the schema's,

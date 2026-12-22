@@ -445,3 +445,112 @@ fn three_rules_of_one_yara_name_each_name_the_others() {
         );
     }
 }
+
+/// The `content` deploy sends for the Sigma selections `selections` (indented as [`SIGMA`]'s).
+fn sigma_content(selections: &str) -> Result<String, CompileError> {
+    let block = format!(
+        "    sigma:\n      logsource:\n        category: process_creation\n        product: windows\n      \
+         selections:\n{selections}      condition: s\n"
+    );
+    let writes = compiled(&rule("STAGING", "", &block))?;
+    let body = writes[0]
+        .split_once(" {")
+        .map(|(_, rest)| format!("{{{rest}"))
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    Ok(body["content"].as_str().unwrap().to_owned())
+}
+
+/// The detection of `content`, from `detection:` to the condition.
+fn detection_of(content: &str) -> &str {
+    let start = content.find("detection:\n").unwrap();
+    let end = content.find("    condition:").unwrap();
+    content.get(start..end).unwrap()
+}
+
+/// `group` (harfanglab-1.0 1.14, #4204): the entries of one name with a group become a list of
+/// maps, one per group in the order each first appears, each with its entries in order; the
+/// group names are not written, and a name without groups stays one map.
+#[test]
+fn grouped_entries_become_a_list_of_maps_in_first_appearance_order() {
+    let content = sigma_content(
+        "        - name: s\n          group: b\n          field: Image\n          value: a.exe\n\
+         \x20       - name: t\n          field: User\n          value: u\n\
+         \x20       - name: s\n          group: a\n          field: Image\n          value: b.exe\n\
+         \x20       - name: s\n          group: b\n          field: CommandLine\n          \
+         modifiers: [contains]\n          value: -x\n\
+         \x20       - name: t\n          field: Host\n          value: h\n",
+    )
+    .unwrap();
+    assert_eq!(
+        detection_of(&content),
+        "detection:\n    s:\n        - Image: a.exe\n          CommandLine|contains: -x\n        \
+         - Image: b.exe\n    t:\n        User: u\n        Host: h\n",
+        "{content}"
+    );
+    assert!(!content.contains("group"), "{content}");
+}
+
+/// One key twice in one map is refused at the repeat's `field`, naming both entries; the same
+/// key in another group, or in another selection, is not a repeat.
+#[test]
+fn a_key_repeated_in_one_map_is_refused() {
+    let entry = |name: &str, group: Option<&str>, field: &str| {
+        let group = group.map_or_else(String::new, |g| format!("          group: {g}\n"));
+        format!("        - name: {name}\n{group}          field: {field}\n          value: v\n")
+    };
+    let error = sigma_content(&[entry("s", None, "Image"), entry("s", None, "Image")].concat())
+        .unwrap_err();
+    assert_eq!(error.code, CompileCode::InvalidValue, "{error}");
+    assert_eq!(
+        error.field,
+        [
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            "1",
+            "field"
+        ]
+    );
+    assert!(
+        error
+            .reason
+            .contains("selections[1] repeats the key `Image` of selections[0]"),
+        "{error}"
+    );
+    let error = sigma_content(
+        &[
+            entry("s", Some("a"), "Image"),
+            entry("s", Some("b"), "Image"),
+            entry("s", Some("a"), "Image"),
+        ]
+        .concat(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.field,
+        [
+            "configurations",
+            "harfanglab",
+            "sigma",
+            "selections",
+            "2",
+            "field"
+        ]
+    );
+    assert!(error.reason.contains("group `a`"), "{error}");
+    let content = sigma_content(
+        &[
+            entry("s", Some("a"), "Image"),
+            entry("s", Some("b"), "Image"),
+            entry("t", None, "Image"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    assert!(
+        detection_of(&content).contains("    t:\n        Image: v\n"),
+        "{content}"
+    );
+}

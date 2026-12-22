@@ -72,6 +72,29 @@ fn deployed(text: &str) -> String {
         .to_owned()
 }
 
+/// The refusal deploy gives for the rule `text`.
+fn compile_error(text: &str) -> String {
+    let workspace = workspace(text);
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let object = index
+        .get("rule", "00000000-0000-4000-8005-0000000007e1")
+        .unwrap();
+    let rule = Rule::new(object.root().unwrap(), None);
+    let tenant =
+        opentide_compile::config::Tenant::from_json(&serde_json::from_str(TENANT).unwrap())
+            .unwrap();
+    harfanglab::compile(&cx, &rule, &tenant)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default()
+}
+
 /// The document the editor checks for the rule `text`.
 fn analysed(text: &str) -> String {
     let found = extract_injections(text);
@@ -179,21 +202,79 @@ fn rules() -> Vec<(&'static str, String)> {
             "severities",
             rule("response:\n  alert_severity: Weird\n", desc, &sigma(plain, "s", "")),
         ),
+    ];
+    all.extend(value_rules());
+    all.extend(group_rules());
+    all
+}
+
+/// The rule whose selection `s` holds the key `Image` twice.
+fn repeated_field() -> String {
+    rule(
+        "",
+        "description: A rule.\n",
+        &sigma(
+            "        - name: s\n          field: Image\n          value: a\n        - name: s\n          field: Image\n          value: b\n",
+            "s",
+            "",
+        ),
+    )
+}
+
+/// #4204: OR groups, each a map of a list, with every kind of value and key in one.
+fn group_rules() -> Vec<(&'static str, String)> {
+    let desc = "description: A rule.\n";
+    let entry = |name: &str, group: &str, field: &str, rest: &str| {
+        format!(
+            "        - name: {name}\n          group: {group}\n          field: {field}\n{rest}"
+        )
+    };
+    vec![
         (
-            "a repeated field",
+            "groups",
             rule(
                 "",
                 desc,
                 &sigma(
-                    "        - name: s\n          field: Image\n          value: a\n        - name: s\n          field: Image\n          value: b\n",
+                    &[
+                        entry(
+                            "s",
+                            "b",
+                            "Image",
+                            "          modifiers: [endswith]\n          value: a.exe\n",
+                        ),
+                        "        - name: t\n          field: User\n          value: u\n".to_owned(),
+                        entry(
+                            "s",
+                            "a",
+                            "Image",
+                            "          value: [a, 1, null, \"x\\ny\"]\n",
+                        ),
+                        entry("s", "b", "CommandLine", "          value: \"x\\ny\"\n"),
+                        entry("s", "a", "'a: b'", "          value: []\n"),
+                        entry("s", "c", "Count", "          value: 3\n"),
+                        entry("u", "only", "Flag", "          value: true\n"),
+                        entry("u", "only", "Path", "          value: \"C:\\\\x\"\n"),
+                    ]
+                    .concat(),
+                    "s and t and u",
+                    "",
+                ),
+            ),
+        ),
+        (
+            "a group of one name",
+            rule(
+                "",
+                desc,
+                &sigma(
+                    &entry("s", "g", "Image", "          value: x.exe\n"),
                     "s",
                     "",
                 ),
             ),
         ),
-    ];
-    all.extend(value_rules());
-    all
+    ]
 }
 
 /// #4220: `null`, however the file spells it, and lists of strings, numbers and `null`.
@@ -224,8 +305,6 @@ fn without_status(content: &str) -> String {
 #[test]
 fn the_analysed_document_is_the_one_deploy_sends() {
     for (name, text) in rules() {
-        // The repeated field is the one document that differs: deploy keeps the last of two
-        // equal keys, and the analysed document keeps both so the engine can report it.
         let deployed = without_status(&deployed(&text));
         let analysed = analysed(&text);
         if name == "null values and number lists" {
@@ -240,16 +319,34 @@ fn the_analysed_document_is_the_one_deploy_sends() {
                 "{deployed}"
             );
         }
-        if name == "a repeated field" {
-            assert_eq!(
-                analysed,
-                deployed.replace("        Image: b\n", "        Image: a\n        Image: b\n"),
-                "{name}"
+        if name == "groups" {
+            assert!(
+                deployed.contains(
+                    "detection:\n    s:\n        - Image|endswith: a.exe\n          CommandLine: |-\n"
+                ),
+                "{deployed}"
             );
-        } else {
-            assert_eq!(analysed, deployed, "{name}");
+            assert!(!deployed.contains("group"), "{deployed}");
         }
+        assert_eq!(analysed, deployed, "{name}");
     }
+}
+
+/// Deploy refuses one key twice in one map (#4204), where it used to keep the last; the
+/// analysed document keeps both, so the engine reports `sigma_duplicate_key` on the second.
+#[test]
+fn a_repeated_field_is_refused_by_deploy_and_kept_by_the_analysis() {
+    let text = repeated_field();
+    let analysed = analysed(&text);
+    assert!(
+        analysed.contains("    s:\n        Image: a\n        Image: b\n"),
+        "{analysed}"
+    );
+    let error = compile_error(&text);
+    assert!(
+        error.contains("selections[1] repeats the key `Image`"),
+        "{error}"
+    );
 }
 
 // The scalars: deploy's serialiser decides, for each string, whether it is plain, single- or

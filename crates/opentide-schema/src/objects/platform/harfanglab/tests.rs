@@ -171,3 +171,121 @@ fn the_selection_values_schema_names_null_and_the_list_items() {
         assert!(item.contains(&format!(r#""type":"{ty}""#)), "{ty}: {item}");
     }
 }
+
+/// `group` (harfanglab-1.0 1.14, #4204): the entries of one name either all carry a group or
+/// none does (`harfanglab_sigma_group_mixed`, once per name, at the first entry that differs
+/// from the name's first), and a group is not empty (`harfanglab_sigma_empty`), each at the
+/// entry's `group`, or at the entry when it has none. The conversion and garde agree.
+#[test]
+fn a_selection_group_is_on_every_entry_of_its_name_or_none() {
+    use crate::error::{ErrorKind, PathSegment};
+    let codes = |selections: &str| {
+        let (built, errors) = conversion_errors(&sigma_block(selections, "s"));
+        let errors: Vec<(&'static str, Vec<PathSegment>)> = errors
+            .into_iter()
+            .map(|(kind, path)| match kind {
+                ErrorKind::Constraint(code) => (code, path),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        (built, errors)
+    };
+    let at = |index: usize, group: bool| {
+        let mut path = vec![
+            PathSegment::Key("selections".into()),
+            PathSegment::Index(index),
+        ];
+        if group {
+            path.push(PathSegment::Key("group".into()));
+        }
+        path
+    };
+    let grouped = "  - name: s\n    group: a\n    field: Image\n    value: x\n  - name: s\n    group: b\n    field: Image\n    value: y\n  - name: t\n    field: User\n    value: z\n";
+    let (built, errors) = codes(grouped);
+    assert_eq!(errors, []);
+    let built = built.unwrap();
+    assert_eq!(built.selections[0].group.as_deref(), Some("a"));
+    assert_eq!(built.selections[2].group, None);
+    assert!(built.validate_with(&Pins::default()).is_ok());
+
+    // Mixed: reported once for `s`, at its second entry's group, and for `t`, at its second
+    // entry, which has no group.
+    let mixed = "  - name: s\n    field: Image\n    value: x\n  - name: s\n    group: b\n    field: Image\n    value: y\n  - name: s\n    group: c\n    field: User\n    value: z\n  - name: t\n    group: a\n    field: Image\n    value: x\n  - name: t\n    field: User\n    value: y\n";
+    let (built, errors) = codes(mixed);
+    assert_eq!(built, None);
+    assert_eq!(
+        errors,
+        [
+            ("harfanglab_sigma_group_mixed", at(1, true)),
+            ("harfanglab_sigma_group_mixed", at(4, false)),
+        ]
+    );
+    for empty in ["''", "'  '"] {
+        let selection =
+            format!("  - name: s\n    group: {empty}\n    field: Image\n    value: x\n");
+        let (built, errors) = codes(&selection);
+        assert_eq!(built, None, "{empty}");
+        assert_eq!(errors, [("harfanglab_sigma_empty", at(0, true))], "{empty}");
+    }
+
+    // garde holds a block built in memory to the same rule.
+    let mut block = built_from(grouped);
+    assert!(block.validate_with(&Pins::default()).is_ok());
+    block.selections[2].name = "s".into();
+    let refused = block
+        .validate_with(&Pins::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("harfanglab_sigma_group_mixed"),
+        "{refused}"
+    );
+    let mut block = built_from(grouped);
+    block.selections[1].group = Some(String::new());
+    let refused = block
+        .validate_with(&Pins::default())
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("harfanglab_sigma_empty"), "{refused}");
+}
+
+fn built_from(selections: &str) -> HarfangLabSigma {
+    conversion_errors(&sigma_block(selections, "s")).0.unwrap()
+}
+
+/// [`super::group_issues`] reports each empty group, and a name's mismatch once, in entry order.
+#[test]
+fn group_issues_are_in_entry_order_and_once_per_name() {
+    let entry = |name: &str, group: Option<&str>| super::HarfangLabSigmaSelection {
+        name: name.into(),
+        field: "Image".into(),
+        value: super::SelectionValue::Text("x".into()),
+        modifiers: None,
+        group: group.map(Into::into),
+    };
+    let issues: Vec<(usize, &str)> = super::group_issues(&[
+        entry("a", Some("1")),
+        entry("b", None),
+        entry("a", None),
+        entry("a", None),
+        entry("b", Some("")),
+        entry("c", Some("")),
+    ])
+    .into_iter()
+    .map(|issue| (issue.index, issue.code))
+    .collect();
+    assert_eq!(
+        issues,
+        [
+            (2, "harfanglab_sigma_group_mixed"),
+            (4, "harfanglab_sigma_empty"),
+            (4, "harfanglab_sigma_group_mixed"),
+            (5, "harfanglab_sigma_empty"),
+        ]
+    );
+    assert_eq!(
+        super::group_issues(&[entry("a", None), entry("a", None)]),
+        []
+    );
+    assert_eq!(super::group_issues(&[]), []);
+}

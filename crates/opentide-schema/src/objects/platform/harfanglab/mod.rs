@@ -24,6 +24,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
+use crate::error::ErrorKind;
 use crate::from_node::Context;
 use crate::objects::checks::Violation;
 use crate::objects::platform::platform_block;
@@ -162,6 +163,135 @@ pub struct HarfangLabSigmaSelection {
     /// Sigma modifiers (`contains`, `endswith`). Empty when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modifiers: Option<Vec<String>>,
+    /// OR group within the selection `name`. The entries of one name that carry a group become
+    /// a Sigma list of maps, one map per group in the order each group first appears, which
+    /// matches when any map matches; the group names are not written. Either every entry of a
+    /// name has a group or none does (`harfanglab_sigma_group_mixed`). Not empty
+    /// (`harfanglab_sigma_empty`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+/// The codes the `sigma` object reports on its selections' `group` (harfanglab-1.0 1.14,
+/// RFC 0043, #4204), each at the entry it is about.
+pub mod sigma_codes {
+    /// A name with entries both with and without a `group`.
+    pub const GROUP_MIXED: &str = "harfanglab_sigma_group_mixed";
+    /// A `group` that is empty or blank.
+    pub const EMPTY: &str = "harfanglab_sigma_empty";
+}
+
+/// The codes [`HarfangLabSigma`] reports itself, each at its entry: `validate` attributes them
+/// to its `schema` check.
+pub const CONSTRAINT_CODES: [&str; 2] = [sigma_codes::GROUP_MIXED, sigma_codes::EMPTY];
+
+/// A selection entry's group finding: the entry's index, its code and its message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupIssue {
+    /// The index of the entry in `selections`.
+    pub index: usize,
+    /// [`sigma_codes::GROUP_MIXED`] or [`sigma_codes::EMPTY`].
+    pub code: &'static str,
+    /// What the author reads.
+    pub message: String,
+}
+
+/// The group findings of `selections`, in entry order: each empty `group`, and, once per name,
+/// the first entry whose having a `group` differs from the name's first entry.
+#[must_use]
+pub fn group_issues(selections: &[HarfangLabSigmaSelection]) -> Vec<GroupIssue> {
+    let mut issues = Vec::new();
+    // Each name's first entry: whether it has a group, and whether the name was reported.
+    let mut first: Vec<(&str, bool, bool)> = Vec::new();
+    for (index, selection) in selections.iter().enumerate() {
+        let grouped = selection.group.is_some();
+        if selection
+            .group
+            .as_deref()
+            .is_some_and(|g| g.trim().is_empty())
+        {
+            issues.push(GroupIssue {
+                index,
+                code: sigma_codes::EMPTY,
+                message: format!(
+                    "selection `{}` has an empty group: name the OR group, or leave group out",
+                    selection.name
+                ),
+            });
+        }
+        match first
+            .iter_mut()
+            .find(|(name, _, _)| *name == selection.name)
+        {
+            None => first.push((selection.name.as_str(), grouped, false)),
+            Some((_, first_grouped, reported)) => {
+                if *first_grouped != grouped && !*reported {
+                    *reported = true;
+                    issues.push(GroupIssue {
+                        index,
+                        code: sigma_codes::GROUP_MIXED,
+                        message: format!(
+                            "selection `{}` has entries with and without a group: give every \
+                             entry of the name a group, or none",
+                            selection.name
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    issues
+}
+
+/// After the fields: [`group_issues`], each at `selections[i].group`, or at `selections[i]`
+/// when the entry has no `group`.
+fn sigma_groups(value: &HarfangLabSigma, node: Node<'_>, cx: &mut Context) -> bool {
+    let issues = group_issues(&value.selections);
+    let entries: Vec<Node<'_>> =
+        match crate::objects::platform::get(Some(node), "selections").map(|n| n.value()) {
+            Some(crate::tree::Value::Seq(items)) => items.iter().collect(),
+            _ => Vec::new(),
+        };
+    for issue in &issues {
+        let Some(entry) = entries.get(issue.index).copied() else {
+            cx.error(
+                ErrorKind::Constraint(issue.code),
+                issue.message.clone(),
+                node,
+            );
+            continue;
+        };
+        cx.at_key("selections", |cx| {
+            cx.at_index(issue.index, |cx| {
+                match crate::objects::platform::get(Some(entry), "group") {
+                    Some(group) => cx.at_key("group", |cx| {
+                        cx.error(
+                            ErrorKind::Constraint(issue.code),
+                            issue.message.clone(),
+                            group,
+                        );
+                    }),
+                    None => cx.error(
+                        ErrorKind::Constraint(issue.code),
+                        issue.message.clone(),
+                        entry,
+                    ),
+                }
+            });
+        });
+    }
+    issues.is_empty()
+}
+
+/// garde: [`group_issues`] on a value built in memory.
+fn garde_sigma_groups(value: &HarfangLabSigma, _pins: &Pins) -> garde::Result {
+    match group_issues(&value.selections).first() {
+        None => Ok(()),
+        Some(issue) => Err(garde::Error::new(format!(
+            "{}: {}",
+            issue.code, issue.message
+        ))),
+    }
 }
 
 /// Behavioural rule (`HarfangLabSigma`).
@@ -169,8 +299,9 @@ pub struct HarfangLabSigmaSelection {
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
 #[garde(allow_unvalidated)]
+#[garde(custom(garde_sigma_groups))]
 #[schemars(rename = "HarfangLabSigma", description = "")]
-#[from_node(model = "HarfangLabSigma")]
+#[from_node(model = "HarfangLabSigma", after = "sigma_groups")]
 pub struct HarfangLabSigma {
     /// Sigma logsource: `category` and `product`.
     pub logsource: HarfangLabSigmaLogSource,
