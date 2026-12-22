@@ -40,7 +40,8 @@ report gives each crate's proving time, printed slowest first; CI holds each to 
 `verus-migrate` rewrites by the spans of the parsed block (`verus_syn`, pinned to the version `vstd`'s
 macros use), never by printing the tree, so comments and layout stay and the diff is what moved. What
 it writes is read again as plain Rust, and an item it cannot write safely stays in `verus!` and is
-reported (a `Tracked` result, a trait method with ghost parameters or a ghost tuple result (Verus
+reported (a `Tracked` result, or a ghost result other than `-> Ghost<T>` or a tuple ending in
+`Ghost<T>`, a trait method with ghost parameters or a ghost tuple result (Verus
 refuses `with` there, so the report lists it as staying), a call with ghost arguments that may not
 run (after `&&`) or follows an effect in its statement, a closure with a contract that is not a
 call's argument or has no result type, a name and parameter count that a trait method with ghost
