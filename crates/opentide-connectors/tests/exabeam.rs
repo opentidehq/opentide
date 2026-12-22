@@ -18,7 +18,8 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::exabeam::{
-    self, Action, Exabeam, IdChange, RuleDeploy, RuleOutcome, Session, deploy_rule,
+    self, Action, Exabeam, IdChange, Listings, RuleDeploy, RuleOutcome, Session, deploy_rule,
+    rules_marked,
 };
 use opentide_connectors::pace::{Clock, Pacer};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
@@ -1602,4 +1603,217 @@ mod drift {
         }
         assert!(!stand.clock.slept.lock().unwrap().is_empty());
     }
+}
+
+const MARK_UUID: &str = "0e0b1c1e-5f4b-4c3a-9a56-1d2f3a4b5c6d";
+
+fn marked(id: &str) -> serde_json::Value {
+    serde_json::json!({"id": id, "name": id, "description": format!("Text.\nopentide: {MARK_UUID}")})
+}
+
+fn unmarked(id: &str, description: &str) -> serde_json::Value {
+    serde_json::json!({"id": id, "name": id, "description": description})
+}
+
+/// A stand whose unfiltered listing answers `body` with `status`.
+async fn listing_stand(status: u16, body: serde_json::Value) -> Stand {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(status).set_body_json(body),
+        )
+        .await;
+    stand
+}
+
+async fn listing_gets(stand: &Stand) -> usize {
+    stand
+        .routes()
+        .await
+        .iter()
+        .filter(|route| *route == &format!("GET {RULES}"))
+        .count()
+}
+
+#[tokio::test]
+async fn rules_marked_returns_the_one_marked_rule() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([unmarked("a", "plain"), marked("b"), unmarked("c", "")]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert_eq!(found.unwrap(), ["b"]);
+}
+
+#[tokio::test]
+async fn rules_marked_returns_two_in_listing_order() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([marked("z"), unmarked("a", "plain"), marked("m")]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert_eq!(found.unwrap(), ["z", "m"]);
+}
+
+#[tokio::test]
+async fn rules_marked_returns_nothing_for_an_empty_tenant_or_no_marker() {
+    for body in [
+        serde_json::json!([]),
+        serde_json::json!([unmarked("a", "plain")]),
+    ] {
+        let stand = listing_stand(200, body).await;
+        let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+        assert_eq!(found.unwrap(), Vec::<String>::new());
+    }
+}
+
+#[tokio::test]
+async fn rules_marked_ignores_a_uuid_met_only_as_a_substring() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([
+            unmarked("a", &format!("opentide: {MARK_UUID}-extra")),
+            unmarked("b", &format!("see opentide: {MARK_UUID}")),
+            unmarked("c", &format!("opentide: {MARK_UUID}0")),
+            unmarked("d", &format!("copied from {MARK_UUID}")),
+            marked("e"),
+        ]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert_eq!(found.unwrap(), ["e"]);
+}
+
+#[tokio::test]
+async fn rules_marked_lists_the_tenant_once_for_two_lookups() {
+    let stand = listing_stand(200, serde_json::json!([marked("b")])).await;
+    let session = stand.session();
+    let listings = Listings::default();
+    let other = "11111111-2222-3333-4444-555555555555";
+    assert_eq!(
+        rules_marked(&session, &listings, MARK_UUID).await.unwrap(),
+        ["b"]
+    );
+    assert_eq!(
+        rules_marked(&session, &listings, other).await.unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(listing_gets(&stand).await, 1);
+    // A run's second session on the same tenant shares the listing too.
+    assert_eq!(
+        rules_marked(&stand.session(), &listings, MARK_UUID)
+            .await
+            .unwrap(),
+        ["b"]
+    );
+    assert_eq!(listing_gets(&stand).await, 1);
+    // The listing is the unfiltered one.
+    let requests = stand.requests().await;
+    let listing = requests
+        .iter()
+        .find(|request| request.method.as_str() == "GET")
+        .unwrap();
+    assert_eq!(listing.url.query(), None);
+}
+
+#[tokio::test]
+async fn a_listing_answered_500_is_the_error_and_is_not_kept() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(500).set_body_string("boom"),
+        )
+        .await;
+    let session = stand.session();
+    let listings = Listings::default();
+    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    let after_first = listing_gets(&stand).await;
+    assert!(after_first >= 1);
+    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    assert!(
+        listing_gets(&stand).await > after_first,
+        "the failure was not kept: the next lookup lists again"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_listing_is_retried_and_then_kept_once_it_succeeds() {
+    let stand = Stand::start().await;
+    stand.token().await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(400).set_body_string("no"))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand
+        .on(
+            "GET",
+            RULES,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([marked("b")])),
+        )
+        .await;
+    let session = stand.session();
+    let listings = Listings::default();
+    assert!(rules_marked(&session, &listings, MARK_UUID).await.is_err());
+    assert_eq!(
+        rules_marked(&session, &listings, MARK_UUID).await.unwrap(),
+        ["b"]
+    );
+    assert_eq!(
+        rules_marked(&session, &listings, MARK_UUID).await.unwrap(),
+        ["b"]
+    );
+    assert_eq!(listing_gets(&stand).await, 2);
+}
+
+#[tokio::test]
+async fn a_listing_that_is_not_a_list_of_rules_is_an_error() {
+    for body in [
+        serde_json::json!({"unexpected": []}),
+        serde_json::json!("rules"),
+        serde_json::json!([marked("b"), "not a rule"]),
+        serde_json::json!([{"name": "no id", "description": format!("opentide: {MARK_UUID}")}]),
+    ] {
+        let stand = listing_stand(200, body.clone()).await;
+        let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+        assert!(found.is_err(), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_listing_with_rules_and_no_description_fails_the_lookup() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([{"id": "a", "name": "a"}, {"id": "b", "description": null}]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert!(found.is_err());
+}
+
+#[tokio::test]
+async fn a_listing_where_only_some_rules_have_a_description_is_read() {
+    let stand = listing_stand(
+        200,
+        serde_json::json!([{"id": "a", "name": "a"}, marked("b"), {"id": "c", "description": null}]),
+    )
+    .await;
+    let found = rules_marked(&stand.session(), &Listings::default(), MARK_UUID).await;
+    assert_eq!(found.unwrap(), ["b"]);
+}
+
+#[test]
+fn the_lookup_codes_are_the_spec_s() {
+    assert_eq!(exabeam::RULE_ADOPTED, "exabeam_rule_adopted");
+    assert_eq!(exabeam::RULE_DUPLICATED, "exabeam_rule_duplicated");
+    assert_eq!(exabeam::RULE_LOOKUP_FAILED, "exabeam_rule_lookup_failed");
 }
