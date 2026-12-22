@@ -45,6 +45,46 @@ fn another_target_never_sees_the_installed_catalog() {
     assert!(looked.load(Ordering::Relaxed) > 0, "the observer never ran");
 }
 
+/// A language target asserts that its parse made no repair, by a count the whole
+/// process shares: `toolkit`, whose grammars need repairs, never moves it meanwhile.
+#[test]
+fn another_target_never_sees_the_toolkits_repairs() {
+    /// The count stands still for as long as a language target reads it.
+    fn still(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        let before = opentide_parse::repairs();
+        for _ in 0..200 {
+            std::thread::yield_now();
+            assert_eq!(opentide_parse::repairs(), before, "saw a repair");
+        }
+        Ok(())
+    }
+    let toolkit = find("toolkit").expect("the toolkit target");
+    // `no-root`: one repair a run.
+    let input = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("seeds/toolkit/no-root"),
+    )
+    .expect("the seed");
+    let observer = Target {
+        name: "observer",
+        format: 1,
+        run: still,
+    };
+    let before = opentide_parse::repairs();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..200 {
+                observer.call(&mut Unstructured::new(&[])).expect("runs");
+            }
+        });
+        for _ in 0..2_000 {
+            toolkit
+                .call(&mut Unstructured::new(&input))
+                .expect("the seed passes");
+        }
+    });
+    assert!(opentide_parse::repairs() > before, "no repair was made");
+}
+
 #[test]
 fn every_exclusive_target_is_a_real_target() {
     for name in opentide_fuzz::global::WRITERS {

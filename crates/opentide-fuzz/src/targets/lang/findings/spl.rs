@@ -19,6 +19,8 @@
 //! - `search`: a search term of an operator search does not have (`==`, `<>`,
 //!   `=>`, `=<`, `!~`), a value and no field (`==1`) is no syntax error: Splunk
 //!   accepts it (and it never matches: `spl_search_operator`).
+//! - `macro`: a macro alone is the stage, never a search of one term (#4294): the
+//!   macro decides what runs.
 //! - `mvexpand`: `mvexpand x` and `mvexpand(x)` read alike.
 //! - `prefix`: `rename` takes the field tstats's `PREFIX(dst=)` makes: `rename
 //!   dst= as d` has the syntax errors of `rename dst as d`.
@@ -35,6 +37,8 @@
 use opentide_analysis::HighlightToken;
 use opentide_core::datasets::{DeclaredDatasets, scope_thread};
 use opentide_core::{Diagnostic, LineIndex, codes};
+use opentide_parse::rowan::NodeOrToken;
+use opentide_spl::{SyntaxKind, SyntaxNode};
 
 use crate::known;
 
@@ -55,6 +59,7 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
         ("spl_signature", signature_fault(text)),
         ("spl_quote", quote_fault(text)),
         ("spl_search", search_fault(text, diagnostics)),
+        ("spl_macro", macro_fault(text)),
         ("spl_mvexpand", mvexpand_fault(text)),
         ("spl_prefix", prefix_fault(text)),
         ("spl_unknown", unknown_fault(text, diagnostics, parses)),
@@ -342,6 +347,23 @@ fn sorted_codes(text: &str) -> Vec<String> {
 fn is_field(word: &str) -> bool {
     word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The `macro` check, on the tree of a text that parses.
+fn macro_fault(text: &str) -> Option<String> {
+    let alone = |search: &SyntaxNode| {
+        let mut tokens = search
+            .descendants_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .map(|token| token.kind())
+            .filter(|kind| !matches!(kind, SyntaxKind::WHITESPACE | SyntaxKind::COMMENT));
+        tokens.next() == Some(SyntaxKind::MACRO_TOKEN) && tokens.next().is_none()
+    };
+    opentide_spl::syntax_tree(text)?
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::BARE_SEARCH)
+        .find(alone)
+        .map(|search| format!("the macro {} alone reads as a search", search.text()))
 }
 
 /// `mvexpand`: `... | mvexpand x` has the findings of `... | mvexpand(x)`.

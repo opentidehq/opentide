@@ -1,0 +1,25 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "tag=process tag=report process_names=x",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:3 property",
+      "0:3-0:4 operator",
+      "0:4-0:11 property",
+      "0:12-0:15 property",
+      "0:15-0:16 operator",
+      "0:16-0:22 variable",
+      "0:23-0:36 property",
+      "0:36-0:37 operator",
+      "0:37-0:38 variable"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
