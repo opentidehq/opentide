@@ -3860,9 +3860,6 @@ pub fn message(changes: &[Change]) -> String {
 pub fn summary(changes: &[Change], platforms: usize, tenants: usize) -> Json {
     let mut out = Object::new();
     for (action, count) in tally(changes) {
-        if action == "adopt" && count == 0 {
-            continue;
-        }
         out.insert(action.into(), Json::Int(as_int(count)));
     }
     out.insert("platforms".into(), Json::Int(as_int(platforms)));
@@ -4362,7 +4359,7 @@ mod tests {
         );
         assert_eq!(
             summary(&changes, 2, 1).to_compact(),
-            r#"{"create":1,"update":0,"upsert":1,"disable":0,"delete":0,"platforms":2,"tenants":1,"fail":1}"#
+            r#"{"create":1,"update":0,"upsert":1,"disable":0,"delete":0,"adopt":0,"platforms":2,"tenants":1,"fail":1}"#
         );
         assert_eq!(
             message(&[]),
@@ -4649,8 +4646,8 @@ mod tests {
         assert_eq!(asked.get(), 0);
     }
 
-    /// `adopt` is counted, and named in the plan's message and summary only
-    /// when a plan has one.
+    /// `adopt` is counted, and named in the plan's message only when a plan
+    /// has one; the JSON summary always has it (stable keys).
     #[test]
     fn a_plan_names_adopt_only_when_it_has_one() {
         let change = |action: &'static str, fails: bool| Change {
@@ -4668,7 +4665,7 @@ mod tests {
             message(&without),
             "Plan: 1 to create, 0 to update, 0 to disable, 0 to delete"
         );
-        assert_eq!(summary(&without, 1, 1).get("adopt"), None);
+        assert_eq!(summary(&without, 1, 1).get("adopt"), Some(&Json::Int(0)));
         assert_eq!(tally(&without)["adopt"], 0);
         let with = [
             change("adopt", false),

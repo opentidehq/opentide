@@ -430,10 +430,13 @@ impl Sender<'_, '_> {
             }
             // A disable or a delete that found nothing carrying the rule's
             // marker (#4228): the warning a rule with no id raises, as
-            // planning raised it before the platform adopted.
+            // planning raised it before the platform adopted. A disable whose
+            // recorded rule is gone also forgets it (row 3b).
             RuleOutcome::RuleFailed { error, .. }
                 if error.failure.code == opentide_connectors::deploy::adopt::MISSING =>
             {
+                // A disable whose recorded rule is gone forgets its binding.
+                self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 let missing = StateError {
                     code: opentide_connectors::deploy::adopt::MISSING,
                     message: error.failure.message,
