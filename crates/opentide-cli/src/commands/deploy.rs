@@ -98,6 +98,13 @@ impl From<&crate::tree::DeployArgs> for Args {
     }
 }
 
+impl Args {
+    /// Whether `--uuid` or `--file` narrowed the run to the rules they name.
+    fn selecting(&self) -> bool {
+        !self.uuids.is_empty() || !self.files.is_empty()
+    }
+}
+
 /// The changes the bulk guard counts. `--allow-bulk`, or `OPENTIDE_ALLOW_BULK`
 /// read as a boolean, lets the run change as many as it plans. `--all` asks
 /// for every rule file by itself, so it exempts the rules it reads but not the
@@ -611,7 +618,7 @@ fn with_definitions(
         runs: &runs,
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
-        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        selecting: args.selecting(),
         keys: &[],
         rules: &rules,
     });
@@ -663,7 +670,7 @@ fn with_macros(
         runs: &runs,
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
-        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        selecting: args.selecting(),
         keys: &[],
         rules: &rules,
         env: cx.env,
@@ -1333,6 +1340,23 @@ mod tests {
             .collect();
         assert_eq!(rules, [("prod", vec!["b", "a"]), ("dr", vec![])]);
         assert!(planned_rules(&dry, "datadog").is_empty());
+    }
+
+    /// A `--uuid` or a `--file` alone narrows the run.
+    #[test]
+    fn a_uuid_or_a_file_alone_selects() {
+        let with = |uuids: &[&str], files: &[&str]| {
+            Args {
+                uuids: uuids.iter().map(|u| (*u).to_owned()).collect(),
+                files: files.iter().map(|f| (*f).to_owned()).collect(),
+                ..Args::default()
+            }
+            .selecting()
+        };
+        assert!(!with(&[], &[]));
+        assert!(with(&["u"], &[]));
+        assert!(with(&[], &["f.yml"]));
+        assert!(with(&["u"], &["f.yml"]));
     }
 
     #[test]

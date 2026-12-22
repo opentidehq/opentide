@@ -345,8 +345,9 @@ pub(super) fn named_tags(source: &str, start: usize, end: usize) -> BTreeSet<Str
             b'(' => {
                 if depth == 0 {
                     close(&mut words, i, &mut word_start);
-                    // The group is a word of its own, which no tag matches.
-                    words.push((i, i + 1));
+                    // The group is a word of its own, which no tag or operator matches:
+                    // only its place between the words is read, so it holds no text.
+                    words.push((i, i));
                 }
                 depth += 1;
             }
@@ -559,7 +560,7 @@ fn by_names(source: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{by_names, search_terms, where_names};
+    use super::{by_names, named_tags, search_terms, short_word_swapped, where_names};
 
     fn names(source: &str, spans: &[(usize, usize)]) -> Vec<String> {
         spans
@@ -596,5 +597,64 @@ mod tests {
             names(source, &by_names(source, 0, source.len())),
             ["host", "user"]
         );
+    }
+
+    /// Reading stops at the end of the stage: a name that runs to it, an operator at it, or a
+    /// value that is only its operator.
+    #[test]
+    fn a_term_is_read_up_to_the_end_of_the_stage() {
+        let source = "a=b c";
+        assert_eq!(names(source, &search_terms(source, 0, source.len())), ["a"]);
+        let source = "x=1 y=2";
+        assert_eq!(names(source, &search_terms(source, 0, 5)), ["x"]);
+        let source = "a=";
+        assert_eq!(names(source, &search_terms(source, 0, source.len())), ["a"]);
+    }
+
+    /// A bare word is no name, `IN` makes one, and a value is skipped whole, an `=` in it
+    /// too.
+    #[test]
+    fn a_bare_word_or_a_value_is_no_name() {
+        let source = "a=1 bare c IN (x)";
+        assert_eq!(
+            names(source, &search_terms(source, 0, source.len())),
+            ["a", "c"]
+        );
+        let source = "url=http://a?b=c d=e";
+        assert_eq!(
+            names(source, &search_terms(source, 0, source.len())),
+            ["url", "d"]
+        );
+    }
+
+    /// A word before `(` is a call, not a name, while the `(` is in the stage; a keyword is no
+    /// name either.
+    #[test]
+    fn a_function_or_a_keyword_of_where_is_no_name() {
+        let source = "where isnull(user) AND x";
+        assert_eq!(
+            names(source, &where_names(source, 0, source.len())),
+            ["user", "x"]
+        );
+        let source = "where x(y)";
+        assert_eq!(names(source, &where_names(source, 0, 7)), ["x"]);
+    }
+
+    /// A replaced letter counts in its own word, between the `_`s around it.
+    #[test]
+    fn a_short_word_is_the_one_between_the_underscores_around_the_letter() {
+        assert!(short_word_swapped("ab_cdef_g", "ab_cxef_g"));
+        assert!(!short_word_swapped("ab_cdefg_h", "ab_cxefg_h"));
+        assert!(short_word_swapped("role_id", "rule_id"));
+    }
+
+    /// A macro or a group right after a tag ends its word; a quote starts one.
+    #[test]
+    fn a_macro_or_a_group_ends_a_tags_word_and_a_quote_starts_one() {
+        let named = |source: &str| named_tags(source, 0, source.len());
+        assert_eq!(named("tag=a`m` x"), ["a".to_owned()].into());
+        assert_eq!(named("tag=a(x) y"), ["a".to_owned()].into());
+        assert!(named("\"x\"tag=a y").is_empty());
+        assert!(named("(tag=a) y").is_empty());
     }
 }

@@ -511,7 +511,9 @@ fn uuid_format_issue(subject: &Subject<'_>, root: Node<'_>) -> Option<Diagnostic
 /// model's whatever checks run: an entry with an earlier code (a mixed entry, an unknown key,
 /// a binding on `objective::1.0`) has no `invalid_uuid`.
 fn signal_uuid_issues(subject: &Subject<'_>, root: Node<'_>, graph: &Graph<'_>) -> Vec<Diagnostic> {
-    if subject.family != "objective" || !has_signal_uuid_candidate(root) {
+    // Only the objective model reports `invalid_uuid` at `objective.signals`: another family's
+    // document that holds the key reads to no such error.
+    if !has_signal_uuid_candidate(root) {
         return Vec::new();
     }
     let Ok(read) = dispatch::read(subject.document, subject.family) else {

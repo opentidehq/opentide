@@ -253,3 +253,24 @@ fn the_line_of_a_tracing_event_is_not_part_of_what_a_move_must_keep() {
     );
     assert_eq!(callsite_lines_erased("let x = 1;"), "let x = 1;");
 }
+
+#[test]
+fn a_bracket_inside_a_documentation_string_does_not_end_its_attribute() {
+    let plain = items_of("fn f() {}\n").unwrap();
+    assert_eq!(items_of("#[doc = \"a ] b\"]\nfn f() {}\n").unwrap(), plain);
+    assert_eq!(
+        items_of("#[doc = \"a \\\" ] b\"]\nfn f() {}\n").unwrap(),
+        plain
+    );
+}
+
+#[test]
+fn a_module_declared_without_a_body_is_an_item_of_its_own() {
+    let items = items_of("mod a;\nmod b {\n    fn f() {}\n}\n").unwrap();
+    assert_eq!(items.values().sum::<usize>(), 2, "{items:?}");
+    assert!(items.keys().any(|key| key.starts_with("b::")), "{items:?}");
+    assert!(
+        items.keys().any(|key| key.starts_with("mod a")),
+        "{items:?}"
+    );
+}

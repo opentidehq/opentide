@@ -1614,6 +1614,15 @@ pub(crate) mod tests {
     use super::{Column, Columns, Known, Schema, Source, merge_union};
     use std::sync::Arc;
 
+    /// The words the ASIM argument error names a literal with.
+    #[test]
+    fn an_argument_literal_is_described_by_its_kind() {
+        use super::ArgLiteral;
+        assert_eq!(ArgLiteral::String.describe(), "a string");
+        assert_eq!(ArgLiteral::Number.describe(), "a number");
+        assert_eq!(ArgLiteral::Boolean.describe(), "a bool");
+    }
+
     /// `print`'s items read one empty schema, shared: no allocation for each
     /// `print` (#3442).
     #[test]

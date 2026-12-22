@@ -334,6 +334,10 @@ fn detection_objective_reads() {
     let objective: ObjectiveV1_0 = read(OBJECTIVE).unwrap();
     assert_eq!(objective.objective.signals.len(), 1);
     assert_eq!(objective.objective.r#type, "Threat");
+    assert_eq!(
+        objective.signal_uuids(),
+        ["00000000-0000-4000-8000-000000000099"]
+    );
     let written = serde_json::to_value(&objective).unwrap();
     assert_eq!(written["objective"]["type"], "Threat");
 }
