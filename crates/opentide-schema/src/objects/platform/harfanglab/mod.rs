@@ -28,7 +28,7 @@ use crate::from_node::Context;
 use crate::objects::checks::Violation;
 use crate::objects::platform::platform_block;
 use crate::pins::Pins;
-use crate::tree::Node;
+use crate::tree::{Node, Value};
 
 /// Sigma logsource (`HarfangLabSigmaLogSource`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
@@ -275,4 +275,75 @@ pub fn rule_name(name: &str, block: Option<&HarfangLabConfig>) -> Option<String>
         yara::codes::RULE_NAME,
         crate::vocab::quote(name)
     ))
+}
+
+/// A block that blocks or quarantines without a stable rule.
+pub const BLOCK_NOT_STABLE: &str = "harfanglab_block_not_stable";
+
+/// The block-level advisory codes (`ADVISORY_CODES`); the YARA ones are
+/// [`yara::ADVISORY_CODES`].
+pub const ADVISORY_CODES: [&str; 1] = [BLOCK_NOT_STABLE];
+
+/// Whether deploy turns `action` into a `global_state` that blocks (`block`)
+/// or quarantines (`quarantine`): only these two spellings do, any other
+/// value deploys as `alert` (`opentide-compile`'s `global_state`).
+#[must_use]
+pub fn deploys_blocking(action: &str) -> bool {
+    matches!(action, "Alert & Block" | "Alert, Block & Quarantine")
+}
+
+/// Whether deploy turns `maturity` into `hl_status: stable`: only `Stable`
+/// does, any other value deploys as `experimental` (`opentide-compile`'s
+/// `hl_status`, which also maps `Testing`).
+#[must_use]
+pub fn deploys_stable(maturity: &str) -> bool {
+    maturity == "Stable"
+}
+
+/// `harfanglab_block_not_stable`, on `configurations.harfanglab.action`:
+/// HarfangLab blocks or quarantines only with a stable rule, so a block
+/// whose deployed `global_state` blocks while its deployed `hl_status` is not
+/// stable only alerts. A key left out or null is its default (`maturity:
+/// Experimental`, `action: Alert`); a value that is not a string is a type
+/// error the model reports, so it earns no advisory.
+#[must_use]
+pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
+    let Some(block) = rule
+        .get("configurations")
+        .and_then(|configurations| configurations.get("harfanglab"))
+        .filter(|block| matches!(block.value(), Value::Map(_)))
+    else {
+        return Vec::new();
+    };
+    let setting = |key: &str, default: &'static str| match super::field(block, key) {
+        None => Some(default),
+        Some(node) => super::text(Some(node)),
+    };
+    let (Some(action), Some(maturity)) = (
+        setting("action", "Alert"),
+        setting("maturity", "Experimental"),
+    ) else {
+        return Vec::new();
+    };
+    if !deploys_blocking(action) || deploys_stable(maturity) {
+        return Vec::new();
+    }
+    let default = if super::field(block, "maturity").is_none() {
+        " (the default)"
+    } else {
+        ""
+    };
+    vec![super::Advisory {
+        code: BLOCK_NOT_STABLE,
+        field_path: ["configurations", "harfanglab", "action"]
+            .map(str::to_owned)
+            .to_vec(),
+        message: format!(
+            "HarfangLab blocks or quarantines only with a stable rule: this rule's action is {} \
+             and its maturity is {}{default}, so the agent only alerts. Set maturity: Stable, or \
+             action: Alert.",
+            crate::vocab::quote(action),
+            crate::vocab::quote(maturity),
+        ),
+    }]
 }

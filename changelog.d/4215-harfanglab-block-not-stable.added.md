@@ -1,0 +1,2 @@
+- **`opentide validate` and `opentide lint` warn when a HarfangLab rule blocks without being stable** ([#4215](https://github.com/opentidehq/opentide/issues/4215)). HarfangLab blocks or quarantines only with a stable rule, and `maturity` defaults to `Experimental`, so a block with `action: Alert & Block` or `Alert, Block & Quarantine` deployed and only alerted, with no sign of it.
+  - `harfanglab_block_not_stable`: a warning at `configurations.harfanglab.action`, never an error. Set `maturity: Stable`, or `action: Alert`.

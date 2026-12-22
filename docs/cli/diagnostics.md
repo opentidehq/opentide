@@ -366,6 +366,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_value_type`](#graylog_value_type) | A query compares a Graylog field with a value of the wrong type. |
 | [`graylog_version_unsupported`](#graylog_version_unsupported) | A Graylog tenant runs a version opentide does not deploy to. |
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
+| [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
@@ -7020,6 +7021,32 @@ graylog_version_vulnerable: Graylog 6.3.5 does not revoke access tokens reliably
 ### How to fix
 
 Upgrade the server to 6.3.12, 7.0.16, 7.1.12 or later.
+
+## harfanglab_block_not_stable
+
+A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts.
+
+Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `harfanglab` block (harfanglab-1.0), at `configurations.harfanglab.action`. HarfangLab blocks or quarantines only with a stable rule; a rule deployed as testing or experimental never does. The warning fires when `action` is `Alert & Block` or `Alert, Block & Quarantine` and `maturity` is anything but `Stable`, including the default `Experimental` when the key is left out. Any other `action` deploys as an alert and earns no warning. It is an advisory: the rule validates and deploys.
+
+### Example
+
+```yaml
+configurations:
+  harfanglab:
+    action: Alert & Block
+    # maturity is left out: it defaults to Experimental
+```
+
+### How to fix
+
+Set `maturity: Stable` when the rule should block or quarantine, or set `action: Alert` when it should only alert. Then run `opentide lint --check queries` again.
+
+```yaml
+configurations:
+  harfanglab:
+    action: Alert & Block
+    maturity: Stable
+```
 
 ## harfanglab_rule_kind
 

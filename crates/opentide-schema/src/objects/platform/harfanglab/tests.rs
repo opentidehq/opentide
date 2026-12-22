@@ -106,3 +106,119 @@ fn garde_and_the_rule_name_check_hold_a_block_built_in_memory() {
     assert_eq!(super::rule_name("Condition", Some(&both)), None);
     assert_eq!(super::rule_name("Condition", None), None);
 }
+
+/// The advisories of a rule whose HarfangLab block is `block`.
+fn block_advisories_of(block: &serde_json::Value) -> Vec<crate::objects::platform::Advisory> {
+    let rule = serde_json::json!({"name": "r", "configurations": {"harfanglab": block}});
+    let node = crate::objects::platform::json_node(&rule);
+    super::advisories(node.node())
+}
+
+fn not_stable_message(action: &str, maturity: &str, default: &str) -> String {
+    format!(
+        "HarfangLab blocks or quarantines only with a stable rule: this rule's action is \
+         \"{action}\" and its maturity is \"{maturity}\"{default}, so the agent only alerts. \
+         Set maturity: Stable, or action: Alert."
+    )
+}
+
+#[test]
+fn a_blocking_action_without_a_stable_rule_warns() {
+    for (action, maturity) in [
+        ("Alert & Block", "Experimental"),
+        ("Alert & Block", "Testing"),
+        ("Alert, Block & Quarantine", "Testing"),
+        ("Alert, Block & Quarantine", "Experimental"),
+        // Deploy maps any unknown maturity to experimental.
+        ("Alert & Block", "Production"),
+    ] {
+        let found =
+            block_advisories_of(&serde_json::json!({"action": action, "maturity": maturity}));
+        assert_eq!(found.len(), 1, "{action} / {maturity}");
+        assert_eq!(found[0].code, "harfanglab_block_not_stable");
+        assert_eq!(
+            found[0].field_path,
+            ["configurations", "harfanglab", "action"]
+        );
+        assert_eq!(found[0].message, not_stable_message(action, maturity, ""));
+    }
+}
+
+#[test]
+fn a_blocking_action_with_the_default_maturity_warns_and_says_so() {
+    for block in [
+        serde_json::json!({"action": "Alert & Block"}),
+        serde_json::json!({"action": "Alert & Block", "maturity": null}),
+    ] {
+        let found = block_advisories_of(&block);
+        assert_eq!(found.len(), 1, "{block}");
+        assert_eq!(found[0].code, super::BLOCK_NOT_STABLE);
+        assert_eq!(
+            found[0].field_path,
+            ["configurations", "harfanglab", "action"]
+        );
+        assert_eq!(
+            found[0].message,
+            not_stable_message("Alert & Block", "Experimental", " (the default)")
+        );
+    }
+}
+
+#[test]
+fn a_stable_rule_an_alert_or_the_defaults_earn_no_warning() {
+    for block in [
+        serde_json::json!({"action": "Alert & Block", "maturity": "Stable"}),
+        serde_json::json!({"action": "Alert, Block & Quarantine", "maturity": "Stable"}),
+        serde_json::json!({"action": "Alert", "maturity": "Experimental"}),
+        serde_json::json!({"action": "Alert", "maturity": "Testing"}),
+        // Deploy maps an unknown action to alert.
+        serde_json::json!({"action": "Block", "maturity": "Experimental"}),
+        serde_json::json!({"action": "alert & block", "maturity": "Experimental"}),
+        serde_json::json!({}),
+        serde_json::json!({"maturity": "Testing"}),
+        serde_json::json!({"action": null, "maturity": null}),
+        // Not a string: a type error the model reports.
+        serde_json::json!({"action": 1, "maturity": "Testing"}),
+        serde_json::json!({"action": "Alert & Block", "maturity": 1}),
+    ] {
+        assert!(block_advisories_of(&block).is_empty(), "{block}");
+    }
+}
+
+#[test]
+fn no_harfanglab_block_earns_no_warning() {
+    for rule in [
+        serde_json::json!({"name": "r"}),
+        serde_json::json!({"name": "r", "configurations": {}}),
+        serde_json::json!({"name": "r", "configurations": {"harfanglab": null}}),
+        serde_json::json!({"name": "r", "configurations": {"harfanglab": "Alert & Block"}}),
+        serde_json::json!({"name": "r", "configurations": {"splunk": {"action": "Alert & Block"}}}),
+    ] {
+        let node = crate::objects::platform::json_node(&rule);
+        assert!(super::advisories(node.node()).is_empty(), "{rule}");
+    }
+}
+
+#[test]
+fn the_mapping_helpers_follow_deploy() {
+    assert!(super::deploys_blocking("Alert & Block"));
+    assert!(super::deploys_blocking("Alert, Block & Quarantine"));
+    assert!(!super::deploys_blocking("Alert"));
+    assert!(!super::deploys_blocking(""));
+    assert!(super::deploys_stable("Stable"));
+    assert!(!super::deploys_stable("Testing"));
+    assert!(!super::deploys_stable("stable"));
+}
+
+#[test]
+fn the_advisory_is_part_of_every_platform_block_advisory() {
+    let rule = serde_json::json!({
+        "name": "r",
+        "configurations": {"harfanglab": {"action": "Alert & Block"}},
+    });
+    let node = crate::objects::platform::json_node(&rule);
+    let found = crate::objects::platform::block_advisories(node.node(), &[]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].code, "harfanglab_block_not_stable");
+    assert_eq!(super::ADVISORY_CODES, ["harfanglab_block_not_stable"]);
+}

@@ -4010,6 +4010,7 @@ mod tests {
             .chain(models::google_secops::advisories::ADVISORY_CODES)
             .chain(models::datadog::ADVISORY_CODES)
             .chain(models::harfanglab::yara::ADVISORY_CODES)
+            .chain(models::harfanglab::ADVISORY_CODES)
             .collect();
         let elsewhere: BTreeSet<&str> = ELSEWHERE.iter().map(|(code, _)| *code).collect();
         let mut unplaced = Vec::new();

@@ -1425,6 +1425,10 @@ exit: 0
       "meaning": "A Graylog tenant runs a version affected by the access-token revocation flaw."
     },
     {
+      "code": "harfanglab_block_not_stable",
+      "meaning": "A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts."
+    },
+    {
       "code": "harfanglab_rule_kind",
       "meaning": "A HarfangLab block sets both sigma and yara; a block is one kind."
     },
@@ -2865,13 +2869,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "713 diagnostic codes",
+  "message": "714 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 713
+    "codes": 714
   }
 }
 

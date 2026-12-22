@@ -285,3 +285,127 @@ fn assert_lint_findings(dir: &Path) {
     .collect();
     assert_eq!(advised, expected);
 }
+
+/// #4215: a block that blocks or quarantines without a stable rule only alerts on the agent.
+/// `lint` and `validate` warn at `configurations.harfanglab.action`, and `validate` does not
+/// fail on it.
+#[test]
+fn a_blocking_rule_that_is_not_stable_warns_without_failing_validate() {
+    let sigma = fixture("harfanglab-sigma.yaml");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+    let rules = dir.path().join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    let variant = |name: &str, n: u8, maturity: &str, action: &str| {
+        let text = sigma
+            .replace("maturity: Testing", maturity)
+            .replace("action: Alert\n", action)
+            .replace(
+                "00000000-0000-4000-8003-000000000017",
+                &format!("00000000-0000-4000-8003-0000000000c{n}"),
+            );
+        std::fs::write(rules.join(format!("{name}.yaml")), text).unwrap();
+    };
+    variant(
+        "n-block-testing",
+        1,
+        "maturity: Testing",
+        "action: Alert & Block\n",
+    );
+    variant(
+        "n-quarantine-default",
+        2,
+        "",
+        "action: Alert, Block & Quarantine\n",
+    );
+    variant(
+        "n-block-stable",
+        3,
+        "maturity: Stable",
+        "action: Alert & Block\n",
+    );
+    variant("n-alert-testing", 4, "maturity: Testing", "action: Alert\n");
+
+    let lint = run(dir.path(), "lint");
+    let warned: BTreeSet<(String, String)> = lint["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "harfanglab_block_not_stable")
+        .map(|finding| {
+            assert_eq!(finding["severity"], "warning");
+            (
+                file(&finding["path"]),
+                finding["message"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let message = |action: &str, maturity: &str, default: &str| {
+        format!(
+            "HarfangLab blocks or quarantines only with a stable rule: this rule's action is \
+             \"{action}\" and its maturity is \"{maturity}\"{default}, so the agent only alerts. \
+             Set maturity: Stable, or action: Alert."
+        )
+    };
+    let expected: BTreeSet<_> = [
+        (
+            "n-block-testing.yaml".to_owned(),
+            message("Alert & Block", "Testing", ""),
+        ),
+        (
+            "n-quarantine-default.yaml".to_owned(),
+            message(
+                "Alert, Block & Quarantine",
+                "Experimental",
+                " (the default)",
+            ),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(warned, expected);
+
+    assert_validate_warns_without_failing(dir.path());
+}
+
+/// `validate` reports the advisory as a warning at the action, and no error.
+fn assert_validate_warns_without_failing(dir: &Path) {
+    let validate = run(dir, "validate");
+    let report = &validate["report"];
+    let issues = report["issues"].as_array().unwrap();
+    let on_block: Vec<(String, String, String)> = report["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|warning| warning["code"] == "harfanglab_block_not_stable")
+        .map(|warning| {
+            let path: Vec<&str> = warning["field_path"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|key| key.as_str().unwrap())
+                .collect();
+            (
+                file(&warning["file_path"]),
+                path.join("."),
+                warning["severity"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let row = |file: &str| {
+        (
+            file.to_owned(),
+            "configurations.harfanglab.action".to_owned(),
+            "warning".to_owned(),
+        )
+    };
+    assert_eq!(
+        on_block,
+        [
+            row("n-block-testing.yaml"),
+            row("n-quarantine-default.yaml")
+        ]
+    );
+    assert_eq!(report["ok"], true, "{report}");
+    assert!(issues.is_empty(), "{issues:?}");
+}
