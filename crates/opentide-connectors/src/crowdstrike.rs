@@ -30,6 +30,7 @@ use std::time::Duration;
 use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
+use opentide_compile::marker::{self, Marked};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
@@ -37,11 +38,12 @@ use tokio_util::sync::CancellationToken;
 use crate::Secret;
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployEvent,
-    DeployOutcome, DeployRequest, DeployWarning, Deployer, Operation, Platform, Prober,
-    QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Row, TenantContext, columns_of,
-    flatten, probe_verdict,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
+    DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, DeployWarning, Deployer,
+    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Row,
+    TenantContext, columns_of, flatten, probe_verdict,
 };
+use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
 use crate::deploy::outcome::IdChange;
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
@@ -78,6 +80,27 @@ pub const RULE_RECREATED: &str = "crowdstrike_rule_recreated";
 /// ([`crate::deploy::outcome::StateChange::of_partial`]); the next deploy
 /// creates the rule.
 pub const RULE_DELETED: &str = "crowdstrike_rule_deleted";
+
+/// The event of a rule found by its opentide marker and adopted (#4228): a
+/// rule with no recorded id, or a recorded rule the tenant lost. Its
+/// `rule_id` is the adopted rule's id, which deployment state records.
+pub const RULE_ADOPTED: &str = "crowdstrike_rule_adopted";
+
+/// The failure of a rule whose opentide marker several rules on the tenant
+/// carry (#4228): nothing is written; its `ids` field lists them.
+pub const RULE_DUPLICATED: &str = "crowdstrike_rule_duplicated";
+
+/// The failure of a rule the tenant's rules could not be listed for, to look
+/// it up by its opentide marker (#4228): nothing is written, never a create.
+pub const RULE_LOOKUP_FAILED: &str = "crowdstrike_rule_lookup_failed";
+
+/// What adoption by marker raises on CrowdStrike.
+pub const CODES: Codes = Codes {
+    product: "CrowdStrike",
+    adopted: RULE_ADOPTED,
+    duplicated: RULE_DUPLICATED,
+    lookup_failed: RULE_LOOKUP_FAILED,
+};
 
 /// The first wait between two polls of a search, doubled up to
 /// [`MAX_POLL_DELAY`].
@@ -815,14 +838,23 @@ fn bound<'a>(rule: &'a Json, key: &str) -> Option<&'a str> {
 /// without its `id`, and without the `tactic` and `technique` it sends as `""`
 /// to clear them (a create omits what the block does not set).
 pub fn recreation(body: &[u8], held: &Json) -> Option<Vec<u8>> {
-    let mut rule = one_rule(body)?;
+    let rule = one_rule(body)?;
     if bound(&rule, "stop_on").is_some() || bound(held, "stop_on").is_none() {
         return None;
     }
+    created_from(rule)
+}
+
+/// The body of the create the one rule of an update makes: the rule without
+/// its `id`, and without the `tactic` and `technique` an update sends as `""`
+/// to clear them, nor a `stop_on` that is `null` or empty. `None` when the
+/// rule is not an object.
+fn created_from(mut rule: Json) -> Option<Vec<u8>> {
+    let no_stop = bound(&rule, "stop_on").is_none();
     let object = rule.as_object_mut()?;
     object.shift_remove("id");
     // A stop that is `null` or empty is no stop: a create does not take it.
-    if let Some(operation) = object.get_mut("operation").and_then(Json::as_object_mut) {
+    if no_stop && let Some(operation) = object.get_mut("operation").and_then(Json::as_object_mut) {
         operation.shift_remove("stop_on");
     }
     for key in ["tactic", "technique"] {
@@ -837,6 +869,80 @@ pub fn recreation(body: &[u8], held: &Json) -> Option<Vec<u8>> {
 /// JSON of another shape, and `None` for a body that is not JSON.
 fn object_of<T: DeserializeOwned + Default>(answer: &Answer) -> Option<T> {
     answer.read()
+}
+
+/// The rule ids a page of the listing holds, and the rules one read takes.
+const LIST_PAGE: usize = 100;
+
+/// The most pages of ids one listing takes (10,000 rules); a listing not at
+/// its end after them fails.
+const LIST_PAGE_CAP: usize = 100;
+
+/// The ids of one answer of the rule-ids listing (`resources`, each an id)
+/// and `meta.pagination.total` when it names one; `None` when the answer
+/// has no `resources` list of ids.
+fn listed_ids(body: &Json) -> Option<(Vec<String>, Option<i64>)> {
+    let ids = body
+        .get("resources")?
+        .as_array()?
+        .iter()
+        .map(|id| id.as_str().map(str::to_owned))
+        .collect::<Option<Vec<String>>>()?;
+    let total = body
+        .get("meta")
+        .and_then(|meta| meta.get("pagination"))
+        .and_then(|pagination| pagination.get("total"))
+        .and_then(Json::as_i64);
+    Some((ids, total))
+}
+
+/// Whether the listing ends with a page of *taken* ids, *read* ids read in
+/// all: `Some(true)` it ends, `Some(false)` it goes on, `None` it cannot be
+/// read to its end (a short page, or an empty one, before the *total* the
+/// tenant reports).
+fn listing_ends(taken: usize, read: usize, total: Option<i64>) -> Option<bool> {
+    match total {
+        Some(total) => {
+            if i64::try_from(read).is_ok_and(|read| read >= total) {
+                Some(true)
+            } else if taken < LIST_PAGE {
+                None
+            } else {
+                Some(false)
+            }
+        }
+        None => Some(taken < LIST_PAGE),
+    }
+}
+
+/// The rules of an answer to a read of rules (`resources`), each with its
+/// `rule_id` (what a deploy records) and the opentide marker its description
+/// ends with. `None` when the answer has no `resources` list or an item has
+/// no text `rule_id`.
+fn marked_rules(body: &Json) -> Option<Vec<Marked>> {
+    body.get("resources")?
+        .as_array()?
+        .iter()
+        .map(|resource| {
+            let id = resource.get("rule_id").and_then(Json::as_str)?;
+            let description = resource
+                .get("description")
+                .and_then(Json::as_str)
+                .unwrap_or_default();
+            Some(Marked {
+                id: id.to_owned(),
+                uuids: opentide_compile::marker::description_uuid(description)
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// *ids* in the batches one read takes, at most [`LIST_PAGE`] each.
+fn batches(ids: &[String]) -> std::slice::Chunks<'_, String> {
+    ids.chunks(LIST_PAGE)
 }
 
 /// One tenant's authenticated client (`CrowdstrikeService`).
@@ -980,6 +1086,148 @@ impl<'a> Session<'a> {
     pub async fn get_rules(&self, rule_id: &str) -> Result<Option<Json>, AuditError> {
         let answer = self.read_rule(rule_id).await?;
         held_rule(answer.status, answer.json().as_ref(), rule_id)
+    }
+
+    /// The rules the tenant holds with the opentide marker their
+    /// descriptions end with (#4233): the rule ids are paged
+    /// (`GET queries/rules/v1?limit=100&offset=<n>`, no filter), `n` the ids
+    /// read so far, and each page's rules are read
+    /// (`GET entities/rules/v1?ids=…`). The listing ends when the ids read
+    /// reach `meta.pagination.total`, or, when the tenant names no total, at
+    /// the first page of fewer than 100. Nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// A request that fails or is answered other than 2xx; an answer
+    /// without a `resources` list, a rule without a text `rule_id`, or one
+    /// that lacks an id asked for; a page short of the reported total; a
+    /// listing not at its end after [`LIST_PAGE_CAP`] pages.
+    pub async fn list_marked(&self) -> Result<Vec<Marked>, ConnectorError> {
+        let tenant = &self.cx.tenant.label.tenant;
+        let mut read = 0_usize;
+        let mut marked: Vec<Marked> = Vec::new();
+        let mut pages = crate::paging::Pages::new(LIST_PAGE_CAP);
+        while pages.take() {
+            let url = format!("{}{RULE_IDS}?limit={LIST_PAGE}&offset={read}", self.base);
+            let what = "listing the correlation rule ids";
+            let answer = self.listed(&url, what).await?;
+            let (ids, total) = answer
+                .json()
+                .as_ref()
+                .and_then(listed_ids)
+                .ok_or_else(|| self.unreadable(&answer, what))?;
+            read += ids.len();
+            let ends = listing_ends(ids.len(), read, total).ok_or_else(|| {
+                refused(
+                    self.cx,
+                    Some(answer.status),
+                    format!(
+                        "The listing of the correlation rule ids of tenant {tenant} ended at {read} of {} ids",
+                        total.unwrap_or_default()
+                    ),
+                    Some(answer.text()),
+                )
+            })?;
+            for batch in batches(&ids) {
+                let query = batch
+                    .iter()
+                    .fold(
+                        url::form_urlencoded::Serializer::new(String::new()),
+                        |mut query, id| {
+                            query.append_pair("ids", id);
+                            query
+                        },
+                    )
+                    .finish();
+                let what = "reading the correlation rules";
+                let answer = self
+                    .listed(&format!("{}{RULES}?{query}", self.base), what)
+                    .await?;
+                let rules = answer
+                    .json()
+                    .as_ref()
+                    .and_then(marked_rules)
+                    .ok_or_else(|| self.unreadable(&answer, what))?;
+                if let Some(missing) = batch
+                    .iter()
+                    .find(|id| !rules.iter().any(|rule| rule.id == **id))
+                {
+                    return Err(refused(
+                        self.cx,
+                        Some(answer.status),
+                        format!(
+                            "The read of the correlation rules of tenant {tenant} holds no rule {missing}"
+                        ),
+                        Some(answer.text()),
+                    ));
+                }
+                marked.extend(rules);
+            }
+            if ends {
+                return Ok(marked);
+            }
+        }
+        Err(refused(
+            self.cx,
+            None,
+            format!(
+                "the correlation rule listing of tenant {tenant} is not at its end after {LIST_PAGE_CAP} pages"
+            ),
+            None,
+        ))
+    }
+
+    /// The answer of the `GET` of *url*, when it is a 2xx.
+    async fn listed(&self, url: &str, what: &str) -> Result<Answer, ConnectorError> {
+        let answer = self
+            .call(crate::transport::Method::GET, url, None, self.cx.cancel)
+            .await?;
+        if (200..300).contains(&answer.status) {
+            return Ok(answer);
+        }
+        Err(refused(
+            self.cx,
+            Some(answer.status),
+            format!(
+                "Was not able to list rules ({what}) against tenant {} - Error Code {}",
+                self.cx.tenant.label.tenant, answer.status
+            ),
+            Some(answer.text()),
+        ))
+    }
+
+    fn unreadable(&self, answer: &Answer, what: &str) -> ConnectorError {
+        refused(
+            self.cx,
+            Some(answer.status),
+            format!(
+                "The answer of {what} against tenant {} holds no readable list",
+                self.cx.tenant.label.tenant
+            ),
+            Some(answer.text()),
+        )
+    }
+
+    /// A session on *base* instead of the cloud's own, signed in at once:
+    /// the address of a stand-in tenant in tests.
+    ///
+    /// # Errors
+    ///
+    /// The sign-in's.
+    pub async fn connect_at(
+        cx: TenantContext<'a>,
+        base: &'static str,
+    ) -> Result<Self, ConnectorError> {
+        let session = Self {
+            cx,
+            base,
+            tokens: Arc::new(TokenCache::new()),
+        };
+        session
+            .tokens
+            .token(&cx.tenant.label, base, || sign_in(cx, base))
+            .await?;
+        Ok(session)
     }
 
     /// The `GET ?ids=` of the rule *rule_id*, unread.
@@ -1290,6 +1538,12 @@ pub fn cql_with_limit(query: &str, limit: usize) -> String {
 #[derive(Debug)]
 pub struct Crowdstrike {
     tokens: Arc<TokenCache>,
+    /// Each tenant's marked rules, listed once a run for adoption by marker
+    /// (#4228). A registry, so a run, has its own platform.
+    marked: std::sync::Mutex<std::collections::BTreeMap<String, MarkedSlot>>,
+    /// The API's address when it is not the tenant's cloud: a stand-in's, in
+    /// tests ([`Crowdstrike::at`]).
+    base: Option<&'static str>,
     /// The read-only backtester (`Platform::backtester`), on the same tokens.
     backtest: crate::backtest::crowdstrike::CrowdstrikeBacktest,
 }
@@ -1311,7 +1565,28 @@ impl Crowdstrike {
         Self {
             backtest: crate::backtest::crowdstrike::CrowdstrikeBacktest::new(Arc::clone(&tokens)),
             tokens,
+            marked: std::sync::Mutex::default(),
+            base: None,
         }
+    }
+
+    /// A platform that sends its deploys to *base* instead of the tenant's
+    /// cloud: the address of a stand-in tenant in tests.
+    #[must_use]
+    pub fn at(base: &'static str) -> Self {
+        Self {
+            base: Some(base),
+            ..Self::default()
+        }
+    }
+
+    /// The slot of *tenant*'s marked rules for this run.
+    fn marked_slot(&self, tenant: &str) -> MarkedSlot {
+        let mut kept = self
+            .marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(kept.entry(tenant.to_owned()).or_default())
     }
 
     /// Signs in to the tenant now, unless a token is kept, so a tenant that
@@ -1354,7 +1629,10 @@ impl Crowdstrike {
     fn session<'a>(&self, cx: TenantContext<'a>) -> Result<Session<'a>, ConnectorError> {
         Ok(Session {
             cx,
-            base: base_api(cx)?,
+            base: match self.base {
+                Some(base) => base,
+                None => base_api(cx)?,
+            },
             tokens: Arc::clone(&self.tokens),
         })
     }
@@ -1413,6 +1691,16 @@ impl Deployer for Crowdstrike {
     /// signed in first (on its kept token, if any): a sign-in that fails,
     /// whatever the answer, fails the tenant, as `opentide deploy` stops it,
     /// since no rule can deploy without a token.
+    ///
+    /// A request that adopts ([`DeployRequest::adopt`], #4228) looks the rule
+    /// up by its opentide marker first, over one listing of the tenant's
+    /// rules per tenant per run ([`adopt::deploy`]): the one rule found is
+    /// updated (or disabled, or deleted) by its id, which is recorded
+    /// ([`RULE_ADOPTED`]); several fail [`RULE_DUPLICATED`]; a listing that
+    /// fails fails [`RULE_LOOKUP_FAILED`], or the tenant when it fails the way
+    /// that stops it. Nothing is written in either case. A recorded rule the
+    /// tenant does not hold is looked up the same way, by the seam, before
+    /// anything is written (row 3b): never created again here.
     fn deploy<'a>(
         &'a self,
         cx: TenantContext<'a>,
@@ -1425,69 +1713,226 @@ impl Deployer for Crowdstrike {
                 failed
             })?;
             let session = self.session(cx)?;
-            let mut events = Vec::new();
-            let mut id_change = None;
-            let remote_id = match request.operation {
-                Operation::Create => Some(session.create_detection_rule(&request.body).await?),
-                Operation::Update | Operation::Disable => {
-                    // Read before writing: a rule the tenant already holds as
-                    // the update would write it is not written (`unchanged`),
-                    // so its modification time stays. A rule the read does not
-                    // list is written as before (the `PATCH` is the tenant's
-                    // answer to it).
-                    let held = session.read_before_update(&request.rule_id).await?;
-                    let mut id = request.rule_id.clone();
-                    if let Some(create) = held
-                        .as_ref()
-                        .and_then(|held| recreation(&request.body, held))
-                    {
-                        // A stop bound the block no longer sets cannot be
-                        // cleared by a `PATCH`: delete the rule, create it
-                        // again, and hand its new id to deployment state.
-                        let created = session.recreate(&request.rule_id, &create).await?;
-                        events.push(
-                            DeployEvent::new(RULE_RECREATED)
-                                .with_field("rule_id", request.rule_id.clone())
-                                .with_field("new_rule_id", created.clone())
-                                .with_field("reason", "a stop bound was removed"),
-                        );
-                        id_change = Some(IdChange::Record(created.clone()));
-                        id = created;
-                    } else if held
-                        .as_ref()
-                        .is_some_and(|held| update_is_unchanged(&request.body, held))
-                    {
-                        events.push(
-                            DeployEvent::new(RULE_UNCHANGED)
-                                .with_field("rule_id", request.rule_id.clone()),
-                        );
-                    } else {
-                        session
-                            .update_detection_rule(&request.rule_id, &request.body)
-                            .await?;
-                    }
-                    Some(id)
-                }
-                Operation::Delete => {
-                    if session.delete_detection_rule(&request.rule_id).await? {
-                        events.push(
-                            DeployEvent::new(crate::connector::RULE_GONE)
-                                .with_field("rule_id", request.rule_id.clone()),
-                        );
-                    }
-                    None
+            // An adoption names the rule by its UUID; any other request by
+            // its recorded id, its UUID being the request's own
+            // ([`DeployRequest::uuid`]): a request that names none is never
+            // looked up.
+            let uuid = if request.adopt {
+                request.rule_id.clone()
+            } else {
+                request.uuid.clone().unwrap_or_default()
+            };
+            let lookup = marker::is_uuid(&uuid).then(|| Lookup {
+                slot: self.marked_slot(&cx.tenant.label.tenant),
+                uuid: &uuid,
+                bound: &request.bound_elsewhere,
+            });
+            let find = || async {
+                match &lookup {
+                    Some(lookup) => lookup.ids(&session).await.map(Listing::Complete),
+                    None => Ok(Listing::Complete(Vec::new())),
                 }
             };
-            Ok(DeployOutcome {
-                id_change,
-                sysdig: None,
-                events,
-                remote_id,
-                operation: request.operation,
-                warnings: Vec::new(),
-            })
+            let apply = |target: Target| apply(&session, request, target);
+            adopt::deploy(&CODES, request, find, apply).await
         })
     }
+}
+
+/// A tenant's [`MarkedListing`] for the run, behind a lock a lookup holds
+/// while it lists the tenant: `None` until listed.
+type MarkedSlot = Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
+
+/// What a listing of the tenant's marked rules came to for this run: the
+/// rules, or why they could not be listed (the [`RULE_LOOKUP_FAILED`]
+/// message). A failure that stops the tenant is never kept: it ends the
+/// tenant's run.
+type MarkedListing = Result<Arc<Vec<Marked>>, String>;
+
+/// The lookup by opentide marker (a description's last line
+/// `opentide: <uuid>`) of one rule on one tenant, over the run's listing of
+/// that tenant.
+struct Lookup<'s> {
+    slot: MarkedSlot,
+    uuid: &'s str,
+    /// The ids bound to other rules ([`DeployRequest::bound_elsewhere`]):
+    /// never this rule's, whatever marker they carry.
+    bound: &'s [String],
+}
+
+impl Lookup<'_> {
+    /// The ids of the rules that carry the marker, in listing order, but the
+    /// ids bound to other rules. The run's listing is read once and kept; a
+    /// listing that failed for the rule is kept too, and fails each rule that
+    /// needs it.
+    ///
+    /// # Errors
+    ///
+    /// [`RULE_LOOKUP_FAILED`] as the rule's failure when the listing failed;
+    /// the tenant's failure when the listing failed as a deploy's own calls
+    /// fail the tenant (the credentials refused, the tenant unreachable),
+    /// which is not kept.
+    async fn ids(&self, session: &Session<'_>) -> Result<Vec<String>, DeployError> {
+        let tenant = &session.cx.tenant.label.tenant;
+        let mut held = self.slot.lock().await;
+        let listing = match held.as_ref() {
+            Some(listing) => listing.clone(),
+            None => {
+                let listing = match session.list_marked().await {
+                    Ok(listing) => Ok(Arc::new(listing)),
+                    Err(error) => {
+                        let reason = error.to_string();
+                        let failed = DeployError::from(error);
+                        if failed.scope == DeployScope::Tenant {
+                            return Err(failed);
+                        }
+                        Err(reason)
+                    }
+                };
+                *held = Some(listing.clone());
+                listing
+            }
+        };
+        match listing {
+            Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
+                .into_iter()
+                .filter(|id| !self.bound.iter().any(|bound| bound == id))
+                .map(str::to_owned)
+                .collect()),
+            Err(reason) => Err(DeployError::rule(
+                DeployFailure::new(
+                    RULE_LOOKUP_FAILED,
+                    format!(
+                        "the CrowdStrike correlation rules of tenant {tenant:?} could not be \
+                         listed ({reason})"
+                    ),
+                )
+                .with_field("platform", PLATFORM)
+                .with_field("tenant", tenant.as_str()),
+            )),
+        }
+    }
+}
+
+/// *body* as the update of the rule *id*: a create's rule (an adoption sends
+/// the create body) becomes the one-rule list
+/// ([`opentide_compile::crowdstrike::update_rule`]); an update's list takes
+/// *id* as its rule's id. A body that is neither is sent as it is.
+fn update_body(body: &[u8], id: &str) -> Vec<u8> {
+    let rule = match serde_json::from_slice::<Json>(body) {
+        Ok(rule @ Json::Object(_)) => opentide_compile::crowdstrike::update_rule(&rule, id),
+        Ok(Json::Array(mut items)) if items.len() == 1 => {
+            let mut rule = items.remove(0);
+            match &mut rule {
+                Json::Object(object) if object.get("id").and_then(Json::as_str) != Some(id) => {
+                    object.insert("id".into(), id.into());
+                }
+                _ => return body.to_vec(),
+            }
+            rule
+        }
+        _ => return body.to_vec(),
+    };
+    serde_json::to_vec(&Json::Array(vec![rule])).unwrap_or_else(|_| body.to_vec())
+}
+
+/// *body* as the create of its rule: an update's one-rule list (a recorded
+/// rule the tenant lost, created again) becomes the rule without its `id`
+/// ([`created_from`]); a create's rule, or a body that is neither, is sent as
+/// it is.
+fn create_body(body: &[u8]) -> Vec<u8> {
+    one_rule(body)
+        .and_then(created_from)
+        .unwrap_or_else(|| body.to_vec())
+}
+
+/// The outcome for a recorded rule the tenant no longer holds, nothing
+/// written: an update has nothing to report; a disable forgets the rule's id
+/// (with nothing found, the seam fails it `external_id_missing`).
+fn gone(request: &DeployRequest, id: &str) -> DeployOutcome {
+    if request.operation == Operation::Disable {
+        DeployOutcome::with_id_change(IdChange::Forget, id, request.operation)
+    } else {
+        DeployOutcome::new(None, request.operation)
+    }
+}
+
+/// *request* sent to *target* (the rule found by its marker, or a create):
+/// what [`Deployer::deploy`] reports. A recorded rule the tenant does not
+/// hold is [`Sent::Gone`], nothing written: [`adopt::deploy`] looks it up by
+/// its marker (row 3b), then adopts it, creates it again or reports it gone.
+async fn apply(
+    session: &Session<'_>,
+    request: &DeployRequest,
+    target: Target,
+) -> Result<Sent, DeployError> {
+    let mut events = Vec::new();
+    let mut id_change = None;
+    let remote_id = match (target, request.operation) {
+        (Target::Create, _) => Some(
+            session
+                .create_detection_rule(&create_body(&request.body))
+                .await?,
+        ),
+        (Target::Existing(id), Operation::Delete) => {
+            if session.delete_detection_rule(&id).await? {
+                events
+                    .push(DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", id));
+                return Ok(Sent::Gone(DeployOutcome {
+                    id_change: None,
+                    sysdig: None,
+                    events,
+                    remote_id: None,
+                    operation: request.operation,
+                    warnings: Vec::new(),
+                }));
+            }
+            None
+        }
+        (Target::Existing(mut id), _) => {
+            // Read before writing: a rule the tenant already holds as the
+            // update would write it is not written (`unchanged`), so its
+            // modification time stays.
+            let held = session.read_before_update(&id).await?;
+            if held.is_none() && (request.adopt || request.uuid.is_some()) {
+                // Nothing written: the seam looks the rule up. A request
+                // that names no rule UUID (the SDK's) is never looked up: its
+                // update is written as before, and the tenant answers it.
+                return Ok(Sent::Gone(gone(request, &id)));
+            }
+            let body = update_body(&request.body, &id);
+            if let Some(create) = held.as_ref().and_then(|held| recreation(&body, held)) {
+                // A stop bound the block no longer sets cannot be cleared by
+                // a `PATCH`: delete the rule, create it again, and hand its
+                // new id to deployment state.
+                let created = session.recreate(&id, &create).await?;
+                events.push(
+                    DeployEvent::new(RULE_RECREATED)
+                        .with_field("rule_id", id)
+                        .with_field("new_rule_id", created.clone())
+                        .with_field("reason", "a stop bound was removed"),
+                );
+                id_change = Some(IdChange::Record(created.clone()));
+                id = created;
+            } else if held
+                .as_ref()
+                .is_some_and(|held| update_is_unchanged(&body, held))
+            {
+                events.push(DeployEvent::new(RULE_UNCHANGED).with_field("rule_id", id.as_str()));
+            } else {
+                session.update_detection_rule(&id, &body).await?;
+            }
+            Some(id)
+        }
+    };
+    Ok(Sent::Done(DeployOutcome {
+        id_change,
+        sysdig: None,
+        events,
+        remote_id,
+        operation: request.operation,
+        warnings: Vec::new(),
+    }))
 }
 
 impl crate::connector::Auditor for Crowdstrike {
@@ -1561,6 +2006,7 @@ mod tests {
     use super::*;
 
     use crate::connector::AuditState;
+    use serde_json::json;
 
     fn parsed(text: &str) -> Json {
         serde_json::from_str(text).unwrap()
@@ -1568,6 +2014,209 @@ mod tests {
 
     fn held_of(status: u16, text: &str) -> Result<Option<Json>, AuditError> {
         held_rule(status, Some(&parsed(text)), "r1")
+    }
+
+    const MARKED: &str = "00000000-0000-4000-8003-000000000051";
+    /// A marker held in another case is read as held, so it is not ours.
+    const UPPER: &str = "00000000-0000-4000-8003-00000000005A";
+
+    /// #4233: an adoption's create body, or an update's list, is sent as the
+    /// update of the rule found.
+    #[test]
+    fn a_body_is_the_update_of_the_rule_it_is_sent_to() {
+        let sent = |body: &[u8], id: &str| -> serde_json::Value {
+            serde_json::from_slice(&update_body(body, id)).unwrap()
+        };
+        // A create's rule becomes the one-rule list, the id last, the
+        // tactic and technique cleared.
+        assert_eq!(
+            sent(br#"{"name": "n", "tactic": "TA0002"}"#, "held"),
+            json!([{"name": "n", "tactic": "TA0002", "technique": "", "id": "held"}])
+        );
+        // An update's list is sent to the rule found: its id is replaced.
+        assert_eq!(
+            sent(br#"[{"name": "n", "id": "stale"}]"#, "held"),
+            json!([{"name": "n", "id": "held"}])
+        );
+        assert_eq!(
+            sent(br#"[{"name": "n"}]"#, "held"),
+            json!([{"name": "n", "id": "held"}])
+        );
+        // An update already to the rule is the bytes it was.
+        let same = br#"[ {"name":"n", "id":"held"} ]"#;
+        assert_eq!(update_body(same, "held"), same);
+        // Anything else is sent as it is.
+        for body in [
+            &br#"[{"id": "a"}, {"id": "b"}]"#[..],
+            br#"[]"#,
+            br#"[7]"#,
+            br#"7"#,
+            b"not json",
+            b"",
+        ] {
+            assert_eq!(update_body(body, "held"), body);
+        }
+    }
+
+    /// A recorded rule the tenant lost is created again from the update's
+    /// rule: no `id`, no tactic or technique sent as `""`, a stop kept when
+    /// the rule sets one and dropped when it is empty.
+    #[test]
+    fn an_update_is_the_create_of_its_rule_without_what_only_an_update_sends() {
+        let made = |body: &[u8]| -> serde_json::Value {
+            serde_json::from_slice(&create_body(body)).unwrap()
+        };
+        assert_eq!(
+            made(br#"[{"name":"n","tactic":"","technique":"","id":"stale"}]"#),
+            json!({"name": "n"})
+        );
+        assert_eq!(
+            made(br#"[{"name":"n","tactic":"TA0002","technique":"T1059","id":"stale"}]"#),
+            json!({"name": "n", "tactic": "TA0002", "technique": "T1059"})
+        );
+        assert_eq!(
+            made(br#"[{"name":"n","operation":{"stop_on":"2030-01-01T00:00:00Z"},"id":"s"}]"#),
+            json!({"name": "n", "operation": {"stop_on": "2030-01-01T00:00:00Z"}})
+        );
+        assert_eq!(
+            made(br#"[{"name":"n","operation":{"stop_on":"","start_on":"x"},"id":"s"}]"#),
+            json!({"name": "n", "operation": {"start_on": "x"}})
+        );
+        assert_eq!(
+            made(br#"[{"name":"n","operation":{"stop_on":null},"id":"s"}]"#),
+            json!({"name": "n", "operation": {}})
+        );
+        // A create's rule and anything else is sent as it is.
+        for body in [
+            &br#"{"name": "n", "id": "kept"}"#[..],
+            br#"[{"id": "a"}, {"id": "b"}]"#,
+            br#"[]"#,
+            br#"[7]"#,
+            b"not json",
+            b"",
+        ] {
+            assert_eq!(create_body(body), body);
+        }
+    }
+
+    /// #4233: each rule is the `rule_id` (not the version `id`) and the
+    /// marker UUID its description ends with; an item without a text `rule_id`
+    /// makes the answer unreadable.
+    #[test]
+    fn a_rule_is_its_rule_id_and_the_markers_of_its_description() {
+        let body = parsed(&format!(
+            r#"{{"resources":[
+              {{"id":"v1","rule_id":"a","description":"Finds X.\nopentide: {MARKED}"}},
+              {{"id":"v2","rule_id":"b","description":"mentions opentide: {MARKED} in words"}},
+              {{"id":"v3","rule_id":"c"}},
+              {{"rule_id":"d","description":"opentide: {MARKED}\nopentide: {MARKED}\n\n"}},
+              {{"rule_id":"f","description":"opentide: {MARKED}\nmore text"}},
+              {{"rule_id":"e","description":"opentide: {UPPER}"}}
+            ]}}"#
+        ));
+        let m = |id: &str, uuids: &[&str]| Marked {
+            id: id.to_owned(),
+            uuids: uuids.iter().map(|u| (*u).to_owned()).collect(),
+        };
+        assert_eq!(
+            marked_rules(&body).unwrap(),
+            vec![
+                m("a", &[MARKED]),
+                m("b", &[]),
+                m("c", &[]),
+                m("d", &[MARKED]),
+                m("f", &[]),
+                m("e", &[UPPER]),
+            ]
+        );
+        assert_eq!(
+            marked_rules(&parsed(r#"{"resources":[]}"#)).unwrap(),
+            vec![]
+        );
+        for bad in [
+            r#"{"resources":{}}"#,
+            r#"{"errors":[]}"#,
+            "[]",
+            r#"{"resources":[{"id":"v"}]}"#,
+            r#"{"resources":[{"rule_id":7}]}"#,
+            r#"{"resources":[{"rule_id":"a"},"x"]}"#,
+        ] {
+            assert!(marked_rules(&parsed(bad)).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_page_of_ids_is_its_resources_and_the_total_it_names() {
+        assert_eq!(
+            listed_ids(&parsed(
+                r#"{"resources":["a","b"],"meta":{"pagination":{"total":5,"offset":0}}}"#
+            )),
+            Some((vec!["a".to_owned(), "b".to_owned()], Some(5)))
+        );
+        assert_eq!(
+            listed_ids(&parsed(r#"{"resources":[]}"#)),
+            Some((vec![], None))
+        );
+        assert_eq!(
+            listed_ids(&parsed(r#"{"resources":["a"],"meta":{}}"#)),
+            Some((vec!["a".to_owned()], None))
+        );
+        assert_eq!(listed_ids(&parsed(r#"{"resources":["a",1]}"#)), None);
+        assert_eq!(listed_ids(&parsed(r#"{"resources":"a"}"#)), None);
+        assert_eq!(listed_ids(&parsed(r#"{"meta":{}}"#)), None);
+    }
+
+    /// The listing ends on the total when one is named, never on a short page
+    /// alone; with none, on a page of fewer than 100.
+    #[test]
+    fn a_listing_ends_on_the_total_or_else_on_a_short_page() {
+        // No total.
+        assert_eq!(listing_ends(100, 100, None), Some(false));
+        assert_eq!(listing_ends(99, 99, None), Some(true));
+        assert_eq!(listing_ends(0, 0, None), Some(true));
+        // A total.
+        assert_eq!(listing_ends(100, 100, Some(101)), Some(false));
+        assert_eq!(listing_ends(100, 100, Some(100)), Some(true));
+        assert_eq!(listing_ends(100, 200, Some(199)), Some(true));
+        assert_eq!(listing_ends(2, 102, Some(102)), Some(true));
+        assert_eq!(listing_ends(2, 102, Some(103)), None);
+        assert_eq!(listing_ends(99, 99, Some(100)), None);
+        assert_eq!(listing_ends(0, 0, Some(0)), Some(true));
+        assert_eq!(listing_ends(0, 0, Some(1)), None);
+    }
+
+    /// The reads take at most 100 ids: 101 are a batch of 100 and one.
+    #[test]
+    fn ids_are_read_in_batches_of_at_most_a_hundred() {
+        let ids = |n: usize| (0..n).map(|i| format!("id{i}")).collect::<Vec<_>>();
+        let sizes = |n: usize| batches(&ids(n)).map(<[String]>::len).collect::<Vec<_>>();
+        assert_eq!(sizes(0), Vec::<usize>::new());
+        assert_eq!(sizes(1), vec![1]);
+        assert_eq!(sizes(99), vec![99]);
+        assert_eq!(sizes(100), vec![100]);
+        assert_eq!(sizes(101), vec![100, 1]);
+        assert_eq!(sizes(200), vec![100, 100]);
+        let all = ids(101);
+        let second: Vec<&String> = batches(&all).nth(1).unwrap().iter().collect();
+        assert_eq!(second, vec![&"id100".to_owned()]);
+    }
+
+    /// A rule read back with the marker is unchanged; one deployed before
+    /// the marker, without it, differs so the next update adds it.
+    #[test]
+    fn a_rule_read_back_with_the_marker_is_unchanged_and_without_it_is_not() {
+        let marked = format!("D\n\nopentide: {MARKED}");
+        let expected = with(&sent(), "description", Some(marked.clone().into()));
+        let with_marker = with(&held(), "description", Some(marked.into()));
+        assert!(unchanged(&with_marker, &expected));
+        assert!(differences(&with_marker, &expected).is_empty());
+        // Deployed before: the tenant holds "D", the update sends the marker.
+        assert!(!unchanged(&held(), &expected));
+        let found = differences(&held(), &expected);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "description");
+        // The marker removed on the tenant is drift too.
+        assert!(!unchanged(&with_marker, &sent()));
     }
 
     #[test]

@@ -46,7 +46,8 @@ fn rule(name: &str, status: &str) -> Object {
         ("name", name.into()),
         (
             "description",
-            "Encoded PowerShell — Ünïcode \"quoted\"".into(),
+            "Encoded PowerShell — Ünïcode \"quoted\"\nopentide: 00000000-0000-4000-8003-000000000051"
+                .into(),
         ),
         ("customer_id", "0123456789abcdef".into()),
         ("severity", Json::Int(70)),

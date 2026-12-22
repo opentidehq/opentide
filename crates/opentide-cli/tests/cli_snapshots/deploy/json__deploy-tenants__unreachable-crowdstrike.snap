@@ -9,7 +9,7 @@ exit: 1
 {
   "changes": [
     {
-      "action": "create",
+      "action": "adopt",
       "name": "CrowdStrike create rule",
       "platform": "crowdstrike",
       "status": "STAGING",
@@ -65,7 +65,7 @@ exit: 1
   },
   "results": [
     {
-      "action": "create",
+      "action": "adopt",
       "error": null,
       "id": "00000000-0000-4000-8047-000000000021",
       "name": "CrowdStrike create rule",

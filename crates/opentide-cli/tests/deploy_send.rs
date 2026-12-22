@@ -1780,8 +1780,10 @@ fn stated(platform: &str, setup: &str, rules: &[(&str, &str, String, &str)]) -> 
 
 /// The CrowdStrike sign-in of `crowdstrike/deploy` and its `DELETE` of
 /// `cs-rule-missing` answered `404`, then the read of that rule the deploy
-/// sends next (#3849), answered `200` with `body`.
-fn crowdstrike_delete_replay(body: &str) -> (Proxy, Env, tempfile::NamedTempFile) {
+/// sends next (#3849), answered `200` with `body`, and, when `listed`, the
+/// listing of the tenant's rules a rule confirmed gone is looked up in by its
+/// marker (the adoption seam, row 3b), with none carrying it.
+fn crowdstrike_delete_replay(body: &str, listed: bool) -> (Proxy, Env, tempfile::NamedTempFile) {
     let text =
         std::fs::read_to_string(repo().join("tests/cassettes/crowdstrike/deploy.json")).unwrap();
     let mut cassette = Cassette::parse(&text).unwrap();
@@ -1790,7 +1792,19 @@ fn crowdstrike_delete_replay(body: &str) -> (Proxy, Env, tempfile::NamedTempFile
     read.request.method = "GET".into();
     read.response.status = 200;
     read.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
-    cassette.interactions = vec![cassette.interactions[0].clone(), delete, read];
+    let mut listing = read.clone();
+    listing.request.url = "https://api.eu-1.crowdstrike.com/correlation-rules/queries/rules/v1?\
+                           limit=100&offset=0"
+        .into();
+    listing.response.body = opentide_cassette::cassette::Body::Text(
+        r#"{"meta":{"pagination":{"total":0}},"resources":[],"errors":[]}"#.to_owned(),
+    );
+    let token = cassette.interactions[0].clone();
+    cassette.interactions = if listed {
+        vec![token, delete, read, listing]
+    } else {
+        vec![token, delete, read]
+    };
     let proxy = Proxy::start(
         Mode::Replay { cassette },
         Redaction::new([SECRET.to_owned()]),
@@ -1831,6 +1845,7 @@ fn crowdstrike_stops_on_a_delete_the_tenant_refuses() {
     // rule, which the tenant still lists.
     let (proxy, env, _ca) = crowdstrike_delete_replay(
         r#"{"meta":{},"resources":[{"id":"cs-rule-missing","status":"active"}],"errors":[]}"#,
+        false,
     );
     let (sent, _) = deploy(
         ws.path(),
@@ -1868,6 +1883,7 @@ fn crowdstrike_a_removed_rule_the_tenant_no_longer_holds_is_skipped() {
     let (ws, uuid) = crowdstrike_removed_workspace();
     let (proxy, env, _ca) = crowdstrike_delete_replay(
         r#"{"meta":{},"resources":[],"errors":[{"code":404,"message":"rule not found"}]}"#,
+        true,
     );
     let (sent, _) = deploy(
         ws.path(),
@@ -1888,6 +1904,205 @@ fn crowdstrike_a_removed_rule_the_tenant_no_longer_holds_is_skipped() {
     assert_eq!(summary(&sent, "delete"), Some(&Json::Int(0)));
     assert_eq!(sent.result.exit, ExitCode::Success);
     assert!(shard_of(ws.path(), uuid).is_empty());
+}
+
+/// A request `method` of `url` with `body`, answered `status` with `answer`:
+/// one exchange of a CrowdStrike stand-in's cassette, built here.
+fn crowdstrike_exchange(
+    method: &str,
+    url: &str,
+    body: &str,
+    status: u16,
+    answer: &str,
+) -> opentide_cassette::cassette::Interaction {
+    use opentide_cassette::cassette::{Body, Interaction, Request, Response};
+    let headers = vec![
+        ("accept".to_owned(), "application/json".to_owned()),
+        ("authorization".to_owned(), "Bearer REDACTED".to_owned()),
+        ("content-type".to_owned(), "application/json".to_owned()),
+    ];
+    Interaction {
+        request: Request {
+            method: method.to_owned(),
+            url: format!("https://api.eu-1.crowdstrike.com/{url}"),
+            headers: headers.clone(),
+            body: Body::Text(body.to_owned()),
+        },
+        response: Response {
+            status,
+            headers,
+            body: Body::Text(answer.to_owned()),
+        },
+    }
+}
+
+/// The rule the stand-in tenant of
+/// [`a_pull_request_preview_adopts_crowdstrike_rules_by_marker`] holds with
+/// the first rule's marker, and the one it holds without any.
+const CS_HELD_ID: &str = "cs-rule-held";
+const CS_HAND_MADE_ID: &str = "cs-rule-hand-made";
+
+/// The REST path of the correlation rules, under the EU-1 cloud.
+const CS_RULES: &str = "correlation-rules/entities/rules/v1";
+
+/// A CrowdStrike stand-in that holds [`CS_HELD_ID`], marked for `staged`, and
+/// a rule with no marker, and answers the calls of a deploy that adopts
+/// `staged` and creates `fresh` (rules `Staged rule` and `Fresh rule`): the
+/// sign-in of `crowdstrike/deploy`, the listing of the ids and of the rules,
+/// the read before the update, the update and the create, whose bodies the
+/// replay checks.
+fn crowdstrike_adopting_replay(staged: &str, fresh: &str) -> (Proxy, Env, tempfile::NamedTempFile) {
+    let meta = r#""meta":{"query_time":0.012,"trace_id":"00000000-0000-4000-8000-0000000000aa"}"#;
+    let marked = format!(r#""rule_id":"{CS_HELD_ID}","description":"Staged.\nopentide: {staged}""#);
+    let listed = format!(
+        r#"{{"meta":{{"query_time":0.012,"pagination":{{"offset":0,"limit":100,"total":2}}}},"resources":["{CS_HELD_ID}","{CS_HAND_MADE_ID}"],"errors":[]}}"#
+    );
+    let both = format!(
+        r#"{{{meta},"resources":[{{"id":"version-of-held",{marked}}},{{"id":"version-of-hand-made","rule_id":"{CS_HAND_MADE_ID}","description":"Hand-made."}}],"errors":[]}}"#
+    );
+    let held = format!(
+        r#"{{{meta},"resources":[{{"id":"version-of-held","name":"Held under another name",{marked}}}],"errors":[]}}"#
+    );
+    // A rule as the deploy sends it, `extra` the fields an update adds.
+    let sent = |name: &str, description: &str, uuid: &str, extra: &str| {
+        format!(
+            r##"{{"name":"{name}","description":"{description}\nopentide: {uuid}","customer_id":"0123456789abcdef","severity":70,"search":{{"outcome":"detection","filter":"#event_simpleName=ProcessRollup2","lookback":"2h","trigger_mode":"verbose"}},"operation":{{"schedule":{{"definition":"@every 1h"}}}},"status":"active","comment":"Updated by opentide Crowdstrike Deployer - Author(s) : "{extra}}}"##
+        )
+    };
+    let update = format!(
+        "[{}]",
+        sent(
+            "Staged rule",
+            "Staged.",
+            staged,
+            &format!(r#","tactic":"","technique":"","id":"{CS_HELD_ID}""#)
+        )
+    );
+    let create = sent("Fresh rule", "Fresh.", fresh, "");
+    let written = |id: &str| {
+        format!(r#"{{{meta},"resources":[{{"id":"{id}","status":"active"}}],"errors":[]}}"#)
+    };
+    let mut cassette = Cassette::parse(
+        &std::fs::read_to_string(repo().join("tests/cassettes/crowdstrike/deploy.json")).unwrap(),
+    )
+    .unwrap();
+    cassette.interactions = vec![
+        cassette.interactions[0].clone(),
+        crowdstrike_exchange(
+            "GET",
+            "correlation-rules/queries/rules/v1?limit=100&offset=0",
+            "",
+            200,
+            &listed,
+        ),
+        crowdstrike_exchange(
+            "GET",
+            &format!("{CS_RULES}?ids={CS_HELD_ID}&ids={CS_HAND_MADE_ID}"),
+            "",
+            200,
+            &both,
+        ),
+        crowdstrike_exchange(
+            "GET",
+            &format!("{CS_RULES}?ids={CS_HELD_ID}"),
+            "",
+            200,
+            &held,
+        ),
+        crowdstrike_exchange("PATCH", CS_RULES, &update, 200, &written(CS_HELD_ID)),
+        crowdstrike_exchange("POST", CS_RULES, &create, 200, &written("cs-rule-new")),
+    ];
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([
+                ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+                ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+                ("CROWDSTRIKE_CLIENT_SECRET".to_owned(), SECRET.to_owned()),
+            ]),
+    );
+    (proxy, env, ca)
+}
+
+/// In a pull request's CI, a PREVIEW run keeps no state, so a CrowdStrike rule
+/// with no recorded id is looked up by the marker its description ends with
+/// (`opentide: <uuid>`) instead of refused as `deployment_state_unpersisted`
+/// (#4233): the rule a former run staged is adopted (updated by its
+/// `rule_id`, `adopted: true`), another created. The tenant's rules are
+/// listed once, before the first write.
+#[test]
+fn a_pull_request_preview_adopts_crowdstrike_rules_by_marker() {
+    const STAGED: &str = "00000000-0000-4000-8094-000000000001";
+    const FRESH: &str = "00000000-0000-4000-8094-000000000002";
+    let block = "  crowdstrike:\n    status: STAGING\n    query: \"#event_simpleName=ProcessRollup2\"\n    \
+         details:\n      trigger: verbose\n      outcome: detection\n    schedule:\n      frequency: \
+         1h\n      lookback: 2h\n";
+    let ws = workspace(
+        "crowdstrike",
+        "lab",
+        "ssl = true\napi = \"EU-1\"\nclient_id = \"opentide-client\"\nclient_secret = \
+         \"$CROWDSTRIKE_CLIENT_SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n",
+        &[
+            ("a.yaml", rule("Staged rule", STAGED, "Staged.", block)),
+            ("b.yaml", rule("Fresh rule", FRESH, "Fresh.", block)),
+        ],
+    );
+    let (proxy, env, _ca) = crowdstrike_adopting_replay(STAGED, FRESH);
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("crowdstrike".into()),
+        ..Args::default()
+    };
+    let (sent, text) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(
+        rows(&sent),
+        vec![("deployed".to_owned(), None); 2],
+        "{text}"
+    );
+    assert!(!text.contains("deployment_state_unpersisted"), "{text}");
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let adopted: Vec<Option<&Json>> = results.iter().map(|row| row.get("adopted")).collect();
+    assert_eq!(adopted, [Some(&Json::Bool(true)), None], "{results:?}");
+    // The calls, in order: the listing of the tenant's rules (the ids, then
+    // the rules read) before any write, the read before the adopted rule's
+    // update, the update by `rule_id`, the other rule's create.
+    let calls: Vec<(String, String)> = replayed(&proxy)
+        .into_iter()
+        .map(|(method, url, _)| (method, url.replace("https://api.eu-1.crowdstrike.com/", "")))
+        .collect();
+    let call = |method: &str, url: &str| (method.to_owned(), url.to_owned());
+    assert_eq!(
+        calls,
+        [
+            call("POST", "oauth2/token"),
+            call(
+                "GET",
+                "correlation-rules/queries/rules/v1?limit=100&offset=0"
+            ),
+            call(
+                "GET",
+                &format!("{CS_RULES}?ids={CS_HELD_ID}&ids={CS_HAND_MADE_ID}")
+            ),
+            call("GET", &format!("{CS_RULES}?ids={CS_HELD_ID}")),
+            call("PATCH", CS_RULES),
+            call("POST", CS_RULES),
+        ],
+        "{text}"
+    );
+    // The bodies (the update's `id` the adopted rule's `rule_id`) are the
+    // cassette's: a request that differs is a mismatch.
+    assert_eq!(proxy.verify(), Vec::new(), "{text}");
 }
 
 /// The recorded `DELETE` of SentinelOne rule 1900000000000000001

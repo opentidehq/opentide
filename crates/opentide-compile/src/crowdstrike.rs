@@ -7,6 +7,7 @@ use crate::Context;
 use crate::config::Tenant;
 use crate::deploy::{self, Action, Write};
 use crate::json::{Json, Object};
+use crate::marker;
 use crate::rule::{CompileError, Rule};
 use crate::sentinel_one::without_nulls;
 use crate::strategy::StatusStrategy;
@@ -93,6 +94,25 @@ fn member(value: Option<&String>) -> Json {
     value.map_or(Json::Null, |text| text.as_str().into())
 }
 
+/// *text*, trailing whitespace trimmed, then a line break and the opentide
+/// marker line of the rule called *uuid* (#4233): the marker alone when
+/// *text* is empty, *text* unchanged when its last line is that marker.
+fn marked_description(text: &str, uuid: &str) -> String {
+    let text = text.trim_end();
+    let line = marker::description_line(uuid);
+    if text.is_empty() {
+        return line;
+    }
+    if text
+        .lines()
+        .next_back()
+        .is_some_and(|last| marker::description_marks(last, uuid))
+    {
+        return text.to_owned();
+    }
+    format!("{text}\n{line}")
+}
+
 /// The correlation rule body `rule` deploys to `tenant`, `null` values left
 /// out.
 ///
@@ -107,8 +127,10 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
     let details = &block.details;
     let schedule = &block.schedule;
     let name = set(details.name.as_ref()).map_or_else(|| rule.name.as_str(), |name| name);
-    let description =
-        set(details.description.as_ref()).map_or_else(|| rule.description(), |text| text);
+    let description = marked_description(
+        set(details.description.as_ref()).map_or_else(|| rule.description(), |text| text),
+        &rule.uuid,
+    );
     let customer_id = deploy::setup_text(tenant, "customer_id")
         .split('-')
         .next()
@@ -303,6 +325,54 @@ mod tests {
         assert_eq!(
             Json::object([("name", "n".into())]).to_compact(),
             r#"{"name":"n"}"#
+        );
+    }
+
+    const U: &str = "00000000-0000-4000-8003-0000000000ab";
+
+    /// #4233: the marker follows the text after one line break, stands alone
+    /// for an empty text, and is never written twice.
+    #[test]
+    fn a_description_ends_with_one_marker_line() {
+        assert_eq!(
+            marked_description("Finds X.", U),
+            format!("Finds X.\nopentide: {U}")
+        );
+        assert_eq!(marked_description("", U), format!("opentide: {U}"));
+        assert_eq!(marked_description("  \n", U), format!("opentide: {U}"));
+        let marked = format!("Finds X.\nopentide: {U}");
+        assert_eq!(marked_description(&marked, U), marked);
+        assert_eq!(
+            marked_description("Finds X.  \n\n", U),
+            format!("Finds X.\nopentide: {U}")
+        );
+        // A mention among words, a longer uuid or another rule's marker is
+        // not this rule's marker.
+        for other in [
+            format!("see opentide: {U}"),
+            format!("opentide: {U}0"),
+            "opentide: 00000000-0000-4000-8003-000000000052".to_owned(),
+            format!("opentide: {U}\nmore"),
+            format!("opentide: {}", U.to_uppercase()),
+        ] {
+            assert_eq!(
+                marked_description(&other, U),
+                format!("{other}\nopentide: {U}"),
+                "{other}"
+            );
+        }
+    }
+
+    /// The update body carries the create body's description, marker
+    /// included, and adds nothing to it.
+    #[test]
+    fn an_update_keeps_the_marked_description() {
+        let body = Json::object([("description", marked_description("D", U).into())]);
+        assert_eq!(
+            update_rule(&body, "id1").to_compact(),
+            format!(
+                r#"{{"description":"D\nopentide: {U}","tactic":"","technique":"","id":"id1"}}"#
+            )
         );
     }
 

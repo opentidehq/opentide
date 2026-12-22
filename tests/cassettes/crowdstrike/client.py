@@ -43,7 +43,7 @@ def tenant() -> Any:
 def rule(name: str, status: str = "active") -> DetectionRule:
     return DetectionRule(
         name=name,
-        description='Encoded PowerShell — Ünïcode "quoted"',
+        description='Encoded PowerShell — Ünïcode "quoted"\nopentide: 00000000-0000-4000-8003-000000000051',
         customer_id="0123456789abcdef",
         severity=70,
         search=DetectionRule.Search(

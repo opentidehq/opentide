@@ -172,7 +172,7 @@ exit: 0
             "body": {
               "comment": "Updated by opentide Crowdstrike Deployer - Author(s) : ",
               "customer_id": "<tenant:customer_id>",
-              "description": "Simulated CrowdStrike rule for CLI E2E corpus (deploy-only).\n",
+              "description": "Simulated CrowdStrike rule for CLI E2E corpus (deploy-only).\nopentide: 00000000-0000-4000-8003-000000000006",
               "name": "CrowdStrike Deploy Rule",
               "operation": {
                 "schedule": {

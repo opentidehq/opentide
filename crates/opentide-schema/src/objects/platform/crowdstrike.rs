@@ -79,7 +79,8 @@ pub struct CrowdstrikeDetails {
     /// Falcon rule name. Deploy uses the Tide rule `name` when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Falcon description. Deploy uses the Tide rule `description` when omitted.
+    /// Falcon description. Deploy uses the Tide rule `description` when omitted,
+    /// and appends the opentide marker line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// `Informational`, `Low`, `Medium`, `High`, or `Critical`. Deploy uses

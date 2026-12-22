@@ -676,6 +676,10 @@ mod tests {
             ("datadog.rs", PlatformId::Datadog),
             ("carbon_black.rs", PlatformId::CarbonBlackCloud),
         ];
+        // The connector files whose only paged listing is deploy's lookup of
+        // a rule by its opentide marker (#4228): a deploy's answers are
+        // scripted, not served in pages.
+        let marker_lookup_only: &[&str] = &["sentinel_one.rs", "crowdstrike.rs"];
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../opentide-connectors/src");
         let mut found = 0;
@@ -686,6 +690,7 @@ mod tests {
             let name = entry.file_name().to_string_lossy().into_owned();
             let uses = entry.path().extension().is_some_and(|ext| ext == "rs")
                 && !matches!(name.as_str(), "paging.rs" | "misp.rs")
+                && !marker_lookup_only.contains(&name.as_str())
                 && std::fs::read_to_string(entry.path())
                     .is_ok_and(|text| text.contains("paging::"));
             if !uses {

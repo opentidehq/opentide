@@ -555,7 +555,7 @@ py_model! {
         trigger: String = "`verbose` or `summary`, any case. Deploy lowercases the value.",
         outcome: String = "`detection` or `incident`, any case. Deploy lowercases the value.",
         name: Option<String> = "Falcon rule name. Deploy uses the Tide rule `name` when omitted.",
-        description: Option<String> = "Falcon description. Deploy uses the Tide rule `description` when omitted.",
+        description: Option<String> = "Falcon description. Deploy uses the Tide rule `description` when omitted,\nand appends the opentide marker line.",
         severity: Option<String> = "`Informational`, `Low`, `Medium`, `High`, or `Critical`. Deploy uses\n`response.alert_severity` when omitted.",
         tactic: Option<String> = "Falcon tactic. Sent as given; an update sends `\"\"` when omitted (see Deploy).",
         technique: Option<String> = "Falcon technique. Sent as given; an update sends `\"\"` when omitted (see Deploy).",
