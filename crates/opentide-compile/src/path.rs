@@ -255,7 +255,7 @@ pub fn has_dot_segment(url: &[u8]) -> bool {
                 == 47u8,
         decreases n - i + if found { 0int } else { 1int },
     ))]
-    while !found && i < n && n - i >= 3 {
+    while !found && n - i >= 3 {
         if url[i] == 58 && url[i + 1] == 47 && url[i + 2] == 47 {
             found = true;
         } else {
