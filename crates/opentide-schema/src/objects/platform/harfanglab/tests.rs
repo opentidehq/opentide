@@ -145,6 +145,22 @@ fn a_logsource_takes_a_service_with_or_without_a_category() {
             Some("process_creation"),
             None,
         ),
+        // A `null` key (empty, `~`, `null`) is unset, as one left out is.
+        (
+            "  category:\n  product: windows\n  service: security\n",
+            None,
+            Some("security"),
+        ),
+        (
+            "  category: ~\n  product: windows\n  service: security\n",
+            None,
+            Some("security"),
+        ),
+        (
+            "  category: process_creation\n  product: windows\n  service: null\n",
+            Some("process_creation"),
+            None,
+        ),
     ] {
         let (built, errors) = logsource_messages(logsource);
         assert!(errors.is_empty(), "{logsource}: {errors:?}");

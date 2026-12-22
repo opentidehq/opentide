@@ -1,0 +1,1 @@
+- **HarfangLab Sigma log source in the Rust SDK** ([#4205](https://github.com/opentidehq/opentide/issues/4205)). If you read `HarfangLabSigmaLogSource.category`, handle `None` (a log source that sets only `service`); if you build the struct, set `service` (`None` for none).

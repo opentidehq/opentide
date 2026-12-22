@@ -614,13 +614,15 @@ pub(crate) fn assembled_injection(source: &str, keys: &[YamlKey]) -> Option<Inje
     let entries = assembly.entries()?;
     let condition = assembly.scalar(&[BLOCK[0], BLOCK[1], BLOCK[2], "condition"], true)?;
     // `category` and `service` are each optional, but one is set, and a `service` is not
-    // empty (harfanglab-1.0 1.13): a log source the model refuses is not assembled.
+    // empty (harfanglab-1.0 1.14): a log source the model refuses is not assembled. A key left
+    // out and a key set to `null` (empty, `~`, `null`) are both unset, as the model reads them
+    // and as deploy writes them: the key is not written.
     let optional = |key: &str| -> Option<Option<Piece>> {
         let at = [BLOCK[0], BLOCK[1], BLOCK[2], "logsource", key];
-        if find(keys, &at).is_none() {
-            return Some(None);
+        match value_at(assembly.node(), &at).map(Node::value) {
+            None | Some(Value::Null) => Some(None),
+            Some(_) => assembly.scalar(&at, true).map(Some),
         }
-        assembly.scalar(&at, true).map(Some)
     };
     let category = optional("category")?;
     let service = optional("service")?;
@@ -1052,10 +1054,13 @@ mod tests {
         let null_value = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          field: F\n          value:\n      condition: a\n";
         assert!(assemble(&rule(null_value)).is_none());
         // A log source with neither a category nor a service, or an empty service, is refused
-        // by the model (harfanglab-1.0 1.13); a service alone is assembled after the product.
+        // by the model (harfanglab-1.0 1.14); a service alone is assembled after the product.
+        // A `null` category or service (empty, `~`, `null`) is unset, as a key left out is.
         let tail = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
         for logsource in [
             "      logsource:\n        product: p\n",
+            "      logsource:\n        category:\n        product: p\n        service: ~\n",
+            "      logsource:\n        category: null\n        product: p\n",
             "      logsource:\n        product: p\n        service: ''\n",
             "      logsource:\n        category: c\n        product: p\n        service: \"\"\n",
         ] {
@@ -1075,6 +1080,31 @@ mod tests {
             "{}",
             service.inner
         );
+        for (logsource, written) in [
+            (
+                "      logsource:\n        category:\n        product: p\n        service: security\n",
+                "logsource:\n    product: p\n    service: security\ndetection:\n",
+            ),
+            (
+                "      logsource:\n        category: ~\n        product: p\n        service: security\n",
+                "logsource:\n    product: p\n    service: security\ndetection:\n",
+            ),
+            (
+                "      logsource:\n        category: c\n        product: p\n        service: null\n",
+                "logsource:\n    category: c\n    product: p\ndetection:\n",
+            ),
+            (
+                "      logsource:\n        category: c\n        product: p\n        service:\n",
+                "logsource:\n    category: c\n    product: p\ndetection:\n",
+            ),
+        ] {
+            let assembled = assemble(&rule(&format!("{logsource}{tail}"))).unwrap();
+            assert!(
+                assembled.inner.contains(written),
+                "{logsource}: {}",
+                assembled.inner
+            );
+        }
         assert!(
             assemble("name: x\nconfigurations:\n  harfanglab:\n    yara:\n      signature: a\n")
                 .is_none()
