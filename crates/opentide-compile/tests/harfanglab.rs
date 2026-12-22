@@ -485,16 +485,42 @@ fn each_kind_is_sent_to_the_source_of_its_own_kind() {
 #[test]
 fn a_kind_never_takes_the_other_kinds_source() {
     let only_yara = r#","yara_source_id":"yar-1""#;
-    assert_eq!(source_sent(SIGMA, only_yara), None);
     assert_eq!(source_sent(YARA, only_yara).as_deref(), Some("yar-1"));
     let only_sigma = r#","sigma_source_id":"sig-1""#;
     assert_eq!(source_sent(SIGMA, only_sigma).as_deref(), Some("sig-1"));
-    assert_eq!(source_sent(YARA, only_sigma), None);
     // The fallback, and a kind's own key over it.
     let mixed = r#","source_id":"old","yara_source_id":"yar-1""#;
     assert_eq!(source_sent(SIGMA, mixed).as_deref(), Some("old"));
     assert_eq!(source_sent(YARA, mixed).as_deref(), Some("yar-1"));
-    // No source at all: the body names none.
-    assert_eq!(source_sent(SIGMA, ""), None);
-    assert_eq!(source_sent(YARA, ""), None);
+}
+
+/// The error a rule's kind with no source on the tenant fails with.
+fn no_source(block: &str, setup: &str) -> CompileError {
+    let tenant = format!(r#"{{"name":"t","setup":{{"url":"https://hl.example/"{setup}}}}}"#);
+    compiled_for(&rule("STAGING", "", block), &tenant).unwrap_err()
+}
+
+/// A rule of a kind the tenant has no source for (neither the kind's key nor the deprecated
+/// `source_id`, the other kind's key never counting) fails to compile, naming the key to set
+/// (#4207): HarfangLab files a rule under a source.
+#[test]
+fn a_kind_with_no_source_on_the_tenant_fails_naming_its_key() {
+    for (block, setup, key) in [
+        (SIGMA, r#","yara_source_id":"yar-1""#, "sigma_source_id"),
+        (SIGMA, "", "sigma_source_id"),
+        (YARA, r#","sigma_source_id":"sig-1""#, "yara_source_id"),
+        (YARA, r#","source_id":null"#, "yara_source_id"),
+    ] {
+        let error = no_source(block, setup);
+        assert_eq!(error.code, CompileCode::MissingField, "{setup}");
+        assert!(
+            error.reason.contains(&format!("`{key}`")),
+            "{}",
+            error.reason
+        );
+        assert_eq!(
+            error.hint.as_deref(),
+            Some(format!("set `{key}` in the tenant's setup").as_str())
+        );
+    }
 }

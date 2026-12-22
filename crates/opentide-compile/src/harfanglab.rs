@@ -138,6 +138,18 @@ fn source_text(tenant: &Tenant, key: &str) -> Option<String> {
     })
 }
 
+/// A kind's source, or the error naming the key that is missing: a tenant
+/// that takes a rule of a kind needs that kind's source (#4207).
+fn source<T>(found: Option<T>, kind: &str, key: &str) -> Result<T, CompileError> {
+    found.ok_or_else(|| {
+        CompileError::new(
+            CompileCode::MissingField,
+            format!("the tenant has no source for {kind}: neither `{key}` nor the deprecated `source_id` is set"),
+            Some(&format!("set `{key}` in the tenant's setup")),
+        )
+    })
+}
+
 /// The source Sigma rules go to: the tenant's `sigma_source_id`, else the
 /// deprecated `source_id`. Never `yara_source_id`: HarfangLab answers 404 for a
 /// source of the other kind.
@@ -581,12 +593,27 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
         (Some(sigma_block), _) => Write::new(
             "PUT",
             format!("{endpoint}{}/", rule.uuid),
-            sigma(cx, rule, &block, sigma_block, sigma_source(tenant))?,
+            sigma(
+                cx,
+                rule,
+                &block,
+                sigma_block,
+                Some(source(
+                    sigma_source(tenant),
+                    "Sigma rules",
+                    "sigma_source_id",
+                )?),
+            )?,
         ),
         (None, Some(yara_block)) => Write::new(
             "PUT",
             format!("{endpoint}{}/", rule.uuid),
-            yara(rule, &block, yara_block, yara_source(tenant)),
+            yara(
+                rule,
+                &block,
+                yara_block,
+                Some(source(yara_source(tenant), "YARA files", "yara_source_id")?),
+            ),
         ),
         (None, None) => return Ok(Vec::new()),
     }])

@@ -1,3 +1,4 @@
 - **HarfangLab: a Sigma rule and a YARA file each go to a source of their own kind** ([#4207](https://github.com/opentidehq/opentide/issues/4207)). HarfangLab answers 404 for a rule sent to the source of the other kind, so one `source_id` could serve only one kind of a tenant that deploys both.
   - `sigma_source_id` and `yara_source_id` in the tenant's `[tenants.setup]` name the source of each kind; a Sigma write never carries the YARA source's id and the reverse
   - `source_id` is still read, as the fallback for a kind whose own key is not set, so a configuration that works today deploys as before
+  - a rule whose kind has no source on the tenant (neither its own key nor `source_id`) fails to compile with `compile_missing_field`, naming the key to set, instead of being sent without one

@@ -145,7 +145,9 @@ fn setup_of(platform: PlatformId) -> Setup {
         PlatformId::Crowdstrike => {
             "ssl = true\napi = \"EU-1\"\nclient_id = \"app\"\ncustomer_id = \"0123456789ABCDEF-12\"\n"
         }
-        PlatformId::Harfanglab => "url = \"https://hl.invalid/\"\nsource_id = \"src-0001\"\n",
+        PlatformId::Harfanglab => {
+            "url = \"https://hl.invalid/\"\nsigma_source_id = \"src-0001\"\nyara_source_id = \"src-0002\"\n"
+        }
         PlatformId::CarbonBlackCloud => "url = \"https://cbc.invalid\"\norg_key = \"a/b?c#d\"\n",
         PlatformId::Elastic => concat!(
             "url = \"https://kibana.invalid\"\n",

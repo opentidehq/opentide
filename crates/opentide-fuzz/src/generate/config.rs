@@ -176,7 +176,7 @@ fn setup(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
         "harfanglab" => {
             entries.push(("url", Json::Str(draw.url())));
             entries.push(("api_token", secret(draw, "HARFANGLAB_API_TOKEN")));
-            entries.push(("source_id", Json::Str(draw.slug())));
+            entries.push(("sigma_source_id", Json::Str(draw.slug())));
         }
         "carbon_black_cloud" => {
             entries.push(("url", secret(draw, "CBC_URL")));
