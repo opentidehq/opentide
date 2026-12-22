@@ -38,11 +38,12 @@ pub enum Outcome {
     /// Written over the shard's binding, which is now under the record's
     /// `displaced`: that former binding (a bare id, or a Sysdig object).
     Displaced(Value),
-    /// Not allowed to replace the shard's binding without the forge: the
-    /// record's binding, now under `duplicates`.
+    /// Not allowed to replace the shard's binding without the forge, or a
+    /// derived address production does not derive there: the record's
+    /// binding, now under `duplicates`.
     Duplicate(Value),
-    /// A derived address on a `RELEASE` tenant: removed, production deploys
-    /// it.
+    /// A derived address on a `RELEASE` tenant that production derives
+    /// there too: removed, the copy is production's.
     Dropped,
     /// Stays in the record: no merged change holds it, or its tenant is
     /// `PREVIEW`-only.
@@ -269,6 +270,7 @@ fn into_shard(
     platform: &str,
     tenant: &str,
     confirmed: bool,
+    production_derives: &dyn Fn(&str, &str, &str) -> bool,
 ) -> Result<Outcome, StateError> {
     let Some(id) = record.get(platform, tenant).map(str::to_owned) else {
         return Ok(Outcome::Kept);
@@ -317,8 +319,16 @@ fn into_shard(
                 Outcome::Duplicate(own)
             }
         }
-    } else {
+    } else if production_derives(platform, tenant, &id) {
+        // Production deploys the same address there: the copy is its own now.
         Outcome::Dropped
+    } else {
+        // Production does not: the copy is the change's, left for the
+        // staging cleanup (deployment-state 1.25).
+        let own = Value::String(id.clone());
+        let list = with_binding(&record.duplicates, platform, tenant, own.clone());
+        record.set_duplicates(platform, tenant, list)?;
+        Outcome::Duplicate(own)
     };
     if matches!(
         outcome,
@@ -337,6 +347,10 @@ fn into_shard(
 /// answers. *`release_tenant`* says whether a `(platform, tenant)` accepts
 /// `RELEASE`. *`tip_version`* is the rule's `metadata.version` on the default
 /// branch tip, `None` when the tip does not hold the rule.
+/// *`production_derives`* says whether production (the workspace a push
+/// deploys) derives an address `(platform, tenant, address)` on a platform
+/// that keeps no id: such a binding of a merged change is dropped, production
+/// owns the copy; any other moves to `duplicates` for the staging cleanup.
 ///
 /// A change counts as confirmed by the forge only when *ask* answers
 /// [`Merged::MergedIntoDefault`] now: the record keeps no provenance for
@@ -370,6 +384,7 @@ pub fn fold(
     ask: &dyn Fn(&Change) -> Merged,
     release_tenant: &dyn Fn(&str, &str) -> bool,
     tip_version: Option<u64>,
+    production_derives: &dyn Fn(&str, &str, &str) -> bool,
 ) -> Result<Folded, StateError> {
     record.validate()?;
     if record.object_uuid != shard.object_uuid {
@@ -411,6 +426,7 @@ pub fn fold(
                     platform,
                     tenant,
                     marked.confirmed,
+                    production_derives,
                 )?
             } else {
                 Outcome::Kept
