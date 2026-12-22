@@ -545,6 +545,32 @@ mod tests {
         assert_eq!(out.matches("BARE_SEARCH@").count(), 2, "{out}");
     }
 
+    /// A command the grammar knows runs in a subsearch even where its word could be a field:
+    /// `[ head=5 ]` is `head`, not the term `head=5`; an unknown word before `=` is a field.
+    #[test]
+    fn a_known_command_before_a_comparison_in_a_subsearch_is_the_command() {
+        let out = render("a [ head=5 ]");
+        assert_eq!(out.matches("BARE_SEARCH@").count(), 1, "{out}");
+        assert_eq!(out.matches("FIELD_VALUE@").count(), 0, "{out}");
+        let out = render("a [ hed=5 ]");
+        assert_eq!(out.matches("BARE_SEARCH@").count(), 2, "{out}");
+        assert_eq!(out.matches("FIELD_VALUE@").count(), 1, "{out}");
+    }
+
+    /// The word after `*x()` is the term's only when glued to the `)`: after a space it is a
+    /// term of its own.
+    #[test]
+    fn only_a_word_glued_after_empty_parentheses_is_the_terms() {
+        let glued = render("a=*x()y b");
+        let apart = render("a=*x() y");
+        assert!(glued.ends_with("--\n"), "{glued}");
+        assert!(apart.ends_with("--\n"), "{apart}");
+        assert!(glued.contains("GLOB@2..7"), "{glued}");
+        assert!(glued.contains("IDENT@8..9 \"b\""), "{glued}");
+        assert!(apart.contains("GLOB@2..6"), "{apart}");
+        assert!(apart.contains("IDENTIFIER@7..8"), "{apart}");
+    }
+
     #[test]
     fn a_missing_close_is_one_error() {
         let out = render("a (b");
