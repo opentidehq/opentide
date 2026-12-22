@@ -12,13 +12,13 @@ use opentide_schema::objects::platform::harfanglab::{
 use std::collections::HashMap;
 
 use crate::Context;
-use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
 use crate::config::Tenant;
 use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
+use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
 // A string inside a YARA `meta` value.
 use opentide_core::yara::escape_string as escape;
 
@@ -217,7 +217,7 @@ fn source_text(tenant: &Tenant, key: &str) -> Option<String> {
 
 /// A kind's source, or the error naming the key that is missing: a tenant
 /// that takes a rule of a kind needs that kind's source (#4207).
-fn source<T>(found: Option<T>, kind: &str, key: &str) -> Result<T, CompileError> {
+fn kind_source<T>(found: Option<T>, kind: &str, key: &str) -> Result<T, CompileError> {
     found.ok_or_else(|| {
         CompileError::new(
             CompileCode::MissingField,
@@ -292,8 +292,11 @@ fn sigma(
     let mut body = Object::new();
     body.insert("name".into(), rule.name.clone().into());
     body.insert("content".into(), content.into());
-    let source_id = source(sigma_source(tenant), "Sigma rules", "sigma_source_id")?;
-    body.insert("source_id".into(), source_id.as_str().into());
+    // `compile` refuses a Sigma rule with no source first ([`kind_source`]).
+    body.insert(
+        "source_id".into(),
+        sigma_source(tenant).map_or(Json::Null, |id| id.as_str().into()),
+    );
     body.insert("enabled".into(), Json::Bool(settings.response.enabled));
     insert_settings(&mut body, &settings);
     Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
@@ -458,7 +461,7 @@ fn yara(
     body.insert("id".into(), rule.uuid.clone().into());
     body.insert("name".into(), rule.name.clone().into());
     body.insert("content".into(), content.into());
-    // `compile` refuses a YARA file with no source first ([`source`]).
+    // `compile` refuses a YARA file with no source first ([`kind_source`]).
     body.insert(
         "source_id".into(),
         yara_source(tenant).map_or(Json::Null, |id| id.as_str().into()),
@@ -646,17 +649,20 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
     }
     let block: HarfangLabConfig = typed::read_block(block, PLATFORM, DISPLAY)?;
     Ok(vec![match (&block.sigma, &block.yara) {
-        (Some(sigma_block), _) => Write::new(
-            "PUT",
-            format!("{endpoint}{}/", rule.uuid),
-            sigma(rule, &block, sigma_block, tenant, strategy)?,
-        ),
-        (None, Some(yara_block)) => {
-            source(yara_source(tenant), "YARA files", "yara_source_id")?;
+        (Some(sigma_block), _) => {
+            kind_source(sigma_source(tenant), "Sigma rules", "sigma_source_id")?;
             Write::new(
-            "PUT",
-            format!("{endpoint}{}/", rule.uuid),
-            yara(rule, &block, yara_block, tenant, strategy),
+                "PUT",
+                format!("{endpoint}{}/", rule.uuid),
+                sigma(rule, &block, sigma_block, tenant, strategy)?,
+            )
+        }
+        (None, Some(yara_block)) => {
+            kind_source(yara_source(tenant), "YARA files", "yara_source_id")?;
+            Write::new(
+                "PUT",
+                format!("{endpoint}{}/", rule.uuid),
+                yara(rule, &block, yara_block, tenant, strategy),
             )
         }
         (None, None) => return Ok(Vec::new()),
@@ -1104,5 +1110,4 @@ mod tests {
         assert_eq!(sigma_source(&only_sigma), Some(SigmaSourceId::new("s")));
         assert_eq!(yara_source(&only_sigma), None);
     }
-
 }
