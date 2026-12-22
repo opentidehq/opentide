@@ -308,6 +308,12 @@ fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
     if fields.contains(name) {
         return;
     }
+    // A Windows event log member, under every pair (harfanglab-1.0 1.12, "Event data fields").
+    if ctx.dialect == Dialect::HarfangLab
+        && (name.starts_with("event_data.") || name.starts_with("user_data."))
+    {
+        return;
+    }
     let severity = match ctx.dialect {
         Dialect::Standard => Severity::Hint,
         Dialect::HarfangLab => Severity::Warning,

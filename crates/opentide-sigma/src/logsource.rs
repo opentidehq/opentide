@@ -4,7 +4,7 @@
 //!
 //! Under the standard dialect the taxonomy advises (a hint) and a log source it does not list
 //! is the team's own. Under `harfanglab` the catalogue is closed (a warning), and it needs a
-//! `product` and a `category`.
+//! `product` and a `category` or a `service` (one of [`HARFANGLAB_SERVICES`]).
 //!
 //! Verus: out of scope (rule 5): the log sources mirror the dialect's catalogue
 
@@ -14,6 +14,12 @@ use crate::catalog::{Document, FieldSet};
 use crate::check::Sink;
 use crate::model::{self, Scalar, Shape, Type};
 use opentide_core::{ByteSpan, Severity, codes};
+
+/// The Windows event log services HarfangLab's Sigma is known to take (harfanglab-1.0 1.12,
+/// "Services", opentide#4205): four of the eight its 6.3 documentation lists, in the Sigma
+/// specification's spelling. Another is a warning, never an error, until the other four are
+/// transcribed.
+pub(crate) const HARFANGLAB_SERVICES: [&str; 4] = ["security", "system", "powershell", "windefend"];
 
 /// A document's log source, as the checks of its fields need it.
 pub(crate) struct Logsource {
@@ -89,7 +95,7 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], sink: &mut Sink) -> 
     );
     match ctx.dialect {
         Dialect::Standard => standard(ctx, named.span, product, category, service, sink),
-        Dialect::HarfangLab => harfanglab(ctx, named.span, product, category, sink),
+        Dialect::HarfangLab => harfanglab(ctx, named.span, product, category, service, sink),
     }
     fields(ctx, product, category, service)
 }
@@ -193,13 +199,19 @@ fn standard(
     }
 }
 
+/// A `service` with no `category` is a log source of its own: no (product, category) pair
+/// applies, so its fields are not checked ([`fields`]).
 fn harfanglab(
     ctx: &Ctx,
     at: ByteSpan,
     product: Option<&Scalar>,
     category: Option<&Scalar>,
+    service: Option<&Scalar>,
     sink: &mut Sink,
 ) {
+    if let Some(s) = service {
+        harfanglab_service(s, sink);
+    }
     let catalog = ctx.catalog;
     let code = codes::SIGMA_UNKNOWN_LOGSOURCE;
     let products = || {
@@ -219,11 +231,11 @@ fn harfanglab(
                 products()
             ),
         );
-        if category.is_none() {
+        if category.is_none() && service.is_none() {
             sink.warning(
                 code,
                 at,
-                "HarfangLab's Sigma needs a `category` in `logsource`".to_owned(),
+                "HarfangLab's Sigma needs a `category` or a `service` in `logsource`".to_owned(),
             );
         }
         return;
@@ -239,14 +251,15 @@ fn harfanglab(
         return;
     }
     match category {
-        None => sink.warning(
+        None if service.is_none() => sink.warning(
             code,
             at,
             format!(
-                "HarfangLab's Sigma needs a `category` in `logsource` for {}",
+                "HarfangLab's Sigma needs a `category` or a `service` in `logsource` for {}",
                 p.text
             ),
         ),
+        None => {}
         Some(c) if !catalog.has_category(Some(&p.text), &c.text) => sink.suggest(
             code,
             Severity::Warning,
@@ -261,10 +274,29 @@ fn harfanglab(
     }
 }
 
+/// A `service` outside [`HARFANGLAB_SERVICES`]: a warning, as the other documented services
+/// are not transcribed yet.
+fn harfanglab_service(service: &Scalar, sink: &mut Sink) {
+    if HARFANGLAB_SERVICES.contains(&service.text.as_str()) {
+        return;
+    }
+    sink.suggest(
+        codes::SIGMA_UNKNOWN_LOGSOURCE,
+        Severity::Warning,
+        service.span,
+        format!(
+            "`{}` is not a service HarfangLab's Sigma is known to take ({})",
+            service.text,
+            HARFANGLAB_SERVICES.join(", ")
+        ),
+        opentide_core::suggest::closest(&service.text, HARFANGLAB_SERVICES),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{Dialect, findings};
-    use opentide_core::codes;
+    use opentide_core::{Severity, codes};
 
     /// The unknown log source hints of a rule whose `logsource` is `logsource`: each its message,
     /// its text and its suggestion.
@@ -316,6 +348,169 @@ mod tests {
                 "windos".to_owned(),
                 Some("windows".to_owned())
             )]
+        );
+    }
+
+    /// The `sigma_unknown_logsource` findings of a HarfangLab rule whose `logsource` is
+    /// `logsource`: each its severity, message, text and suggestion.
+    fn harfanglab(logsource: &str) -> Vec<(Severity, String, String, Option<String>)> {
+        let source = format!(
+            "title: t\nlogsource: {logsource}\ndetection:\n  s:\n    a: 1\n  condition: s\n"
+        );
+        findings(&source, Dialect::HarfangLab)
+            .into_iter()
+            .filter(|f| f.code == codes::SIGMA_UNKNOWN_LOGSOURCE)
+            .map(|f| {
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (f.severity, f.message, at.to_owned(), f.suggestion)
+            })
+            .collect()
+    }
+
+    /// #4205: under `harfanglab` a listed `service` stands without a `category`.
+    #[test]
+    fn harfanglab_takes_a_listed_service_without_a_category() {
+        for service in super::HARFANGLAB_SERVICES {
+            assert_eq!(
+                harfanglab(&format!("{{product: windows, service: {service}}}")),
+                [],
+                "{service}"
+            );
+            assert_eq!(
+                harfanglab(&format!(
+                    "{{product: windows, category: process_creation, service: {service}}}"
+                )),
+                [],
+                "{service}"
+            );
+        }
+        assert_eq!(
+            super::HARFANGLAB_SERVICES,
+            ["security", "system", "powershell", "windefend"]
+        );
+    }
+
+    /// Neither a `category` nor a `service`: the warning names both.
+    #[test]
+    fn harfanglab_needs_a_category_or_a_service() {
+        let needs = |message: &str, at: &str| {
+            vec![(Severity::Warning, message.to_owned(), at.to_owned(), None)]
+        };
+        assert_eq!(
+            harfanglab("{product: windows}"),
+            needs(
+                "HarfangLab's Sigma needs a `category` or a `service` in `logsource` for windows",
+                "logsource"
+            )
+        );
+        let no_product = harfanglab("{service: security}");
+        assert_eq!(no_product.len(), 1, "{no_product:?}");
+        assert!(
+            no_product[0].1.contains("needs a `product`"),
+            "{no_product:?}"
+        );
+        let nothing = harfanglab("{}");
+        assert_eq!(
+            nothing.iter().map(|f| f.1.as_str()).collect::<Vec<_>>(),
+            [
+                "HarfangLab's Sigma needs a `product` in `logsource` (windows, linux, macos)",
+                "HarfangLab's Sigma needs a `category` or a `service` in `logsource`",
+            ]
+        );
+    }
+
+    /// A `service` outside the four listed is a warning at the service, never an error, with
+    /// or without a category, and with the nearest listed one.
+    #[test]
+    fn harfanglab_warns_on_a_service_it_does_not_list() {
+        let warning = |service: &str, suggestion: Option<&str>| {
+            vec![(
+                Severity::Warning,
+                format!(
+                    "`{service}` is not a service HarfangLab's Sigma is known to take (security, system, powershell, windefend)"
+                ),
+                service.to_owned(),
+                suggestion.map(str::to_owned),
+            )]
+        };
+        assert_eq!(
+            harfanglab("{product: windows, service: sysmon}"),
+            warning("sysmon", None)
+        );
+        assert_eq!(
+            harfanglab("{product: windows, service: securty}"),
+            warning("securty", Some("security"))
+        );
+        assert_eq!(
+            harfanglab("{product: windows, category: process_creation, service: Security}"),
+            warning("Security", Some("security"))
+        );
+        // Even under a product HarfangLab does not have, the service is still read.
+        let unknown = harfanglab("{product: plan9, service: sysmon}");
+        assert_eq!(unknown.len(), 2, "{unknown:?}");
+        // The standard dialect is unchanged: `sysmon` is in the SigmaHQ taxonomy.
+        let source = "title: t\nlogsource: {product: windows, service: sysmon}\ndetection:\n  s:\n    a: 1\n  condition: s\n";
+        assert!(
+            findings(source, Dialect::Standard)
+                .iter()
+                .all(|f| f.code != codes::SIGMA_UNKNOWN_LOGSOURCE)
+        );
+    }
+
+    /// The fields of a HarfangLab rule: `event_data.` and `user_data.` members are never
+    /// unknown, and a `service` with no `category` checks no field.
+    #[test]
+    fn harfanglab_takes_event_log_members_and_checks_no_field_under_a_service_alone() {
+        let unknown_fields = |logsource: &str, field: &str, dialect: Dialect| {
+            let source = format!(
+                "title: t\nlogsource: {logsource}\ndetection:\n  s:\n    {field}: a\n  condition: s\n"
+            );
+            findings(&source, dialect)
+                .into_iter()
+                .filter(|f| f.code == codes::SIGMA_UNKNOWN_FIELD)
+                .count()
+        };
+        let pair = "{product: windows, category: process_creation}";
+        for field in ["event_data.TargetUserName", "user_data.Param1"] {
+            assert_eq!(
+                unknown_fields(pair, field, Dialect::HarfangLab),
+                0,
+                "{field}"
+            );
+            assert_eq!(
+                unknown_fields(
+                    "{product: windows, service: security}",
+                    field,
+                    Dialect::HarfangLab
+                ),
+                0,
+                "{field}"
+            );
+        }
+        // Only the prefix with its dot, and only under `harfanglab`.
+        for field in [
+            "event_dataTargetUserName",
+            "Event_data.X",
+            "data.event_data.X",
+            "NoSuchField",
+        ] {
+            assert_eq!(
+                unknown_fields(pair, field, Dialect::HarfangLab),
+                1,
+                "{field}"
+            );
+        }
+        assert_eq!(
+            unknown_fields(
+                "{product: windows, service: security}",
+                "NoSuchField",
+                Dialect::HarfangLab
+            ),
+            0
+        );
+        assert_eq!(
+            unknown_fields(pair, "event_data.TargetUserName", Dialect::Standard),
+            1
         );
     }
 }

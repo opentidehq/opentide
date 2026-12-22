@@ -61,7 +61,7 @@ A Tide block is never injected into Tide YAML as Sigma by itself: a HarfangLab `
 
 A field's valid names under `harfanglab`: the (product, category)'s list, plus every name that starts with the prefix of a field family the category carries (`AgentVersion`, `ProcessParentImage`); a category with no list (the ones 6.3 added, until their fields are transcribed) is unchecked.
 
-A field's valid names under `standard`: the category's list when the rule's `category` is one the product has, else the service's, else the product's own; plus the product's `common` fields. A log source whose list is empty, or holds only `common` fields, is unchecked. A rule whose `taxonomy` is not `sigma` gets no log source or field findings.
+A field's valid names under `standard`: the category's list when the rule's `category` is one the product has, else the service's, else the product's own; plus the product's `common` fields. A log source whose list is empty, or holds only `common` fields, is unchecked. A rule whose `taxonomy` is not `sigma` gets no log source or field findings. Under `harfanglab`, a `service` with no `category` checks no field, and a field that starts with `event_data.` or `user_data.` (a Windows event log member) is never `sigma_unknown_field`.
 
 ## Codes
 
@@ -82,8 +82,8 @@ Codes are constants in `opentide_core::codes`; `opentide explain <code>` prints 
 | `sigma_comparison_decimal` | error (`harfanglab` only) | A decimal with `gt`, `gte`, `lt` or `lte`, which HarfangLab's tenant refuses |
 | `sigma_aggregation` | error / warning | Sigma 1 aggregation or `near` after the condition (removed in 2.0; HarfangLab's support is not published) |
 | `sigma_modifier_unsupported` | warning (`harfanglab` only) | A modifier the specification has and HarfangLab's 21 lack |
-| `sigma_unknown_logsource` | hint / warning | `harfanglab`: no `product` or `category`, a product outside `windows`, `linux`, `macos`, a category the product lacks. `standard`: a product, category or service no taxonomy row has |
-| `sigma_unknown_field` | hint / warning | A field name outside the log source's fields, the nearest name suggested. `harfanglab`: when the (product, category) pair is in the catalogue. `standard`: only where the taxonomy lists fields for the log source |
+| `sigma_unknown_logsource` | hint / warning | `harfanglab`: no `product`, neither a `category` nor a `service`, a product outside `windows`, `linux`, `macos`, a category the product lacks, a `service` outside `security`, `system`, `powershell`, `windefend` (the four of the eight documented that are transcribed, harfanglab-1.0 1.12). `standard`: a product, category or service no taxonomy row has |
+| `sigma_unknown_field` | hint / warning | A field name outside the log source's fields, the nearest name suggested. `harfanglab`: when the (product, category) pair is in the catalogue, never for an `event_data.` or `user_data.` field. `standard`: only where the taxonomy lists fields for the log source |
 | `sigma_unused_identifier` | warning | A search identifier no condition reaches (not named, not matched by a pattern, not covered by `them`, not starting with `_`) |
 | `sigma_all_of_them` | hint | `all of them`, which Sigma discourages |
 | `sigma_unknown_attribute` | hint | A top-level key the specification does not define (custom attributes are allowed) |
