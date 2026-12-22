@@ -289,11 +289,12 @@ impl Walker<'_> {
     /// (it never reads the dialect, ADR 0015); pySigma's are lower case, and standard Sigma
     /// refuses the upper-case ones.
     fn upper_keyword(&mut self, token: &SyntaxToken) {
+        // The lower-case keyword, every rule's, is read without an allocation (ADR 0014).
         let word = model::word(token.text());
-        let lower = word.to_ascii_lowercase();
-        if word == lower {
+        if !word.bytes().any(|b| b.is_ascii_uppercase()) {
             return;
         }
+        let lower = word.to_ascii_lowercase();
         self.findings.push(Finding {
             code: codes::SIGMA_PARSE_ERROR,
             severity: Severity::Error,
