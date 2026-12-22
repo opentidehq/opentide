@@ -96,6 +96,9 @@ pub struct RuleConfigurations {
 impl RuleConfigurations {
     /// The platforms, in the container's order ([`crate::platforms`]).
     /// A slice, not an array, so a new platform does not change its type.
+    // Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
+    // and in ghost mode this one reaches proof code, which no const may call (#4123).
+    #[cfg_attr(verusdoc, doc(hidden))]
     pub const PLATFORMS: &'static [&'static str] = &crate::platforms::IDS;
 
     /// Each block's `status`, keyed by platform, in the container's order,

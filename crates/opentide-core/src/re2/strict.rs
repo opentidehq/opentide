@@ -2554,7 +2554,7 @@ closed spec fn flag_end(chars: Seq<char>, from: int) -> int
 /// One step of the twin: the cursor after it, the frame and stack, whether a count went over
 /// the bound, and whether a `)` had no group to close.
 #[expect(dead_code, reason = "a ghost type of the twin: a normal build erases its uses")]
-struct Step {
+ghost struct Step {
     j: int,
     cur: Frame,
     stack: Seq<Frame>,
