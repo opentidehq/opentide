@@ -584,15 +584,13 @@ generators and about 150 in the targets and `oracles.rs`.
   output fails the census too, with the digest to pin, and the pull request says the output
   changed. The fixtures the generators' pools compile in are `-text`, so a Windows checkout writes
   the same texts.
-- **The fuzz targets' oracles are not mutated** (`.cargo/mutants.toml`'s `exclude_globs`:
-  `crates/opentide-fuzz/src/targets/**`, `crates/opentide-fuzz/src/oracles.rs`). An oracle is a
-  test. A mutant that weakens it (`editor_check` → `()`, `lint_target` → `Ok(())`, `whole` →
-  `"xyzzy"`, a reach mark's `>` → `>=`) behaves as the oracle does while the engine is right, so
-  only a planted bug in the engine could kill it; the answers to such rows fed each check one
-  made-up observation, tests of the tests that found nothing. An oracle is held by its review and
-  by the faults the fuzzer finds. The PR gate reads the same list from the file, so a pull request
-  that changes only excluded Rust owes no counts. The rest of the harness (`known.rs`, `saved.rs`,
-  `random.rs`, the generators) and `opentide-fuzz-engine` stay mutated.
+- **The fuzz crates and `xtask` are not mutated** (`.cargo/mutants.toml`'s `exclude_globs`). They
+  never ship. The targets and `oracles.rs` went first: an oracle is a test, so a mutant that weakens
+  it (`editor_check` → `()`, a reach mark's `>` → `>=`) behaves as the oracle does while the engine
+  is right, and the answers to such rows fed each check one made-up observation. An oracle is held
+  by its review and by the faults the fuzzer finds, a generator by its census. The rest followed on
+  2026-12-23: 656 of December's 1,827 listed survivors were in code that never ships.
+  `opentide-cassette` stays, since it keeps secrets out of recordings.
 
 ## Parity dashboard (retired)
 

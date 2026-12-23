@@ -231,7 +231,7 @@ fails when this table, its counts or those pages disagree with the registry.
    ([`mutants`](.agents/skills/mutants/SKILL.md) section 6's habits), but a pull request runs
    no mutation testing and no fuzzing: both are the nightly's, which files what survives or
    crashes, and `PR gate` checks neither. A fuzz generator's choices are `choose!` and `dispatch!`, held by a census test that pins a digest of
-   what they write (section 6, habit 6); the fuzz targets' oracles are not mutated (section 2).
+   what they write (section 6, habit 6); the fuzz crates and `xtask` are not mutated (section 2).
 2. `scripts/ci-local.sh --full` passes.
 3. User-visible change → a changelog fragment, `changelog.d/<issue>-<slug>.<category>.md` (the
    engine's in `crates/changelog.d/`), written to
