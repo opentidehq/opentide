@@ -271,7 +271,11 @@ impl Sender<'_, '_> {
             // Gone already: nothing to retire, and nothing to keep. A
             // Defender rule opentide 1.0.0 deployed under the bare uuid may
             // still run, so the row names the id asked for (#1886).
-            Err(failed) if failed.failure.status == Some(404) && a_404_is_gone(platform) => {
+            Err(failed)
+                if failed.failure.status == Some(404)
+                    && failed.failure.code != opentide_connectors::connector::ROUTE_NOT_FOUND
+                    && a_404_is_gone(platform) =>
+            {
                 if PlatformId::parse(platform) == Some(PlatformId::MicrosoftDefender) {
                     result.skip(&format!(
                         "no rule {} on the tenant",

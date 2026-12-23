@@ -945,6 +945,23 @@ impl MicrosoftDefender {
         )
     }
 
+    /// A `404` to *verb* that does not name *id*: the route's, not Graph's
+    /// "no such rule" ([`names_rule`]), so never the rule gone.
+    fn route_not_found(
+        cx: TenantContext<'_>,
+        verb: &str,
+        id: &str,
+        answer: &Answer,
+    ) -> crate::connector::DeployError {
+        let mut error = Self::refused(cx, verb, id, answer);
+        error.failure.code = crate::connector::ROUTE_NOT_FOUND;
+        error.failure.message.push_str(
+            "; the answer does not name the rule, so it is the route's, not Graph's \
+             not-found: the rule is kept",
+        );
+        error
+    }
+
     /// One Graph call of a deploy; a failure to send fails the tenant.
     async fn send(
         &self,
@@ -1145,8 +1162,12 @@ impl MicrosoftDefender {
         })
     }
 
-    /// A DELETION: `DELETE {base}/{id}`. A `404` (the rule already gone) is a
-    /// failure with status `404`, which `opentide deploy` reports as skipped.
+    /// A DELETION: `DELETE {base}/{id}`. A `404` that names the rule (Graph's
+    /// own not-found: the rule already gone) is a failure with status `404`,
+    /// which `opentide deploy` reports as skipped; any other `404` (an empty
+    /// body, a route Graph does not know) is the route's,
+    /// [`ROUTE_NOT_FOUND`](crate::connector::ROUTE_NOT_FOUND), and fails the
+    /// rule (microsoft-defender 1.10, #4435).
     pub async fn delete(
         &self,
         cx: TenantContext<'_>,
@@ -1158,6 +1179,9 @@ impl MicrosoftDefender {
             .await?;
         if succeeded(answer.status) {
             return Ok(Deployed::just(Sent::Deleted));
+        }
+        if answer.status == 404 && !names_rule(&answer, id) {
+            return Err(Self::route_not_found(cx, "delete", id, &answer));
         }
         Err(Self::refused(cx, "delete", id, &answer))
     }
@@ -1256,7 +1280,9 @@ impl Deployer for MicrosoftDefender {
     /// closed pull request): `DELETE {base}/{id}`, with no read first, and
     /// only when *id* is opentide's own, `opentide-` and the lower-case uuid
     /// of the rule: the id is the proof, as Graph holds no other opentide
-    /// object under it. A `404` is gone, as a `DELETION`'s is.
+    /// object under it. A `404` that names the rule is gone, as a
+    /// `DELETION`'s is; any other `404` is the route's and fails the copy
+    /// (microsoft-defender 1.10).
     ///
     /// # Errors
     ///
@@ -1307,7 +1333,8 @@ impl MicrosoftDefender {
             .await?;
         match answer.status {
             status if succeeded(status) => Ok(Retired::Deleted),
-            404 => Ok(Retired::Gone),
+            404 if names_rule(&answer, id) => Ok(Retired::Gone),
+            404 => Err(Self::route_not_found(cx, "delete", id, &answer)),
             _ => Err(Self::refused(cx, "delete", id, &answer)),
         }
     }

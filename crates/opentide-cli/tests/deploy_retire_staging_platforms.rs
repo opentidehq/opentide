@@ -166,6 +166,17 @@ fn assert_deleted(report: &Report, id: &str, record: &Path) {
     );
 }
 
+/// The run failed, kept the record, and its one failed entry's message
+/// says *why*.
+fn assert_kept(report: &Report, record: &Path, why: &str) {
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(record.exists());
+    let failed = entries(report, "staging_retire_failed");
+    assert_eq!(failed.len(), 1, "{report:?}");
+    let message = field(&failed[0], "message");
+    assert!(message.contains(why), "{message}");
+}
+
 /// The run succeeded, reports `id` left for its marker and removed the record.
 fn assert_left(report: &Report, id: &str, record: &Path) {
     assert_left_because(report, id, record, "marker");
@@ -989,13 +1000,33 @@ fn microsoft_defender_deletes_a_closed_changes_copy_by_its_own_id() {
     assert_eq!(run.mismatches, 0);
 }
 
-/// A `404` to the `DELETE` is a copy already gone: counted as deleted,
-/// whether or not its body names the rule (the spec reads any `404` so).
+/// A `404` to the `DELETE` that names the rule is Graph's own not-found: a
+/// copy already gone, counted as deleted (microsoft-defender 1.10).
 #[test]
-fn microsoft_defender_counts_a_404_as_gone() {
-    for body in [defender_not_found(), String::new()] {
+fn microsoft_defender_counts_its_own_not_found_as_gone() {
+    let run = retire_defender(DEFENDER_COPY, &[(404, defender_not_found())]);
+    assert_deleted(&run.report, DEFENDER_COPY, &run.record);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// Any other `404` (an empty body, Graph's "Resource not found for the
+/// segment" of a route it does not know) is the route's: the copy is kept
+/// for the next run, and nothing more is sent (microsoft-defender 1.10,
+/// #3849).
+#[test]
+fn microsoft_defender_keeps_a_copy_behind_a_route_404() {
+    let segment = json!({"error": {"code": "BadRequest",
+        "message": "Resource not found for the segment 'detectionRules'."}})
+    .to_string();
+    for body in [String::new(), segment] {
         let run = retire_defender(DEFENDER_COPY, &[(404, body)]);
-        assert_deleted(&run.report, DEFENDER_COPY, &run.record);
+        assert_kept(&run.report, &run.record, "HTTP 404");
+        assert_kept(&run.report, &run.record, "the route's");
+        assert_eq!(
+            run.calls.last().map(String::as_str),
+            Some(&*format!("DELETE {DEFENDER_RULES}/{DEFENDER_COPY}"))
+        );
+        assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
         assert_eq!(run.mismatches, 0);
     }
 }
