@@ -72,7 +72,7 @@ skip() { echo "==> SKIPPED: $*"; skipped+=("$1"); }
 skipped=()
 
 # A test writes under a temporary folder, never in the checkout (#931), as
-# ci.yml's `build` job checks: `git status` before and after the tests.
+# ci.yml's `rust-tests` job checks: `git status` before and after the tests.
 tree_state() { git status --porcelain --untracked-files=all; }
 tree_unchanged() {
   local after

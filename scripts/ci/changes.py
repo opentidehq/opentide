@@ -325,7 +325,7 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "docs/usage/installation.md",
         "docs/usage/concepts/platforms.md",
     ),
-    # The website sync guard (the `website` job): opentidehq/website's own
+    # The website sync guard (the `docs` job): opentidehq/website's own
     # `pnpm check:upstream` on this tree. The site publishes docs/ and lists
     # every crate a release publishes from crates/*/Cargo.toml (a crate added,
     # removed or set to `publish = false`).
@@ -459,7 +459,7 @@ class Plan:
     proofs: set[str] | None = None
 
     def shards(self, members: list[str]) -> list[dict[str, str]]:
-        """`rust-tests`' matrix: what each job builds (its crates and the anchor) and the
+        """`rust-tests`' jobs: what each builds (its crates and the anchor) and the
         nextest filter of the tests it runs: its crates', or WIRING_TESTS in a job of their own
         when only they are needed of xtask. A full run's first job builds the whole workspace,
         to save the compiler cache every other run restores, and tests nothing."""
@@ -500,11 +500,16 @@ class Plan:
         crates = sorted(self.crates)
         rust = "rust" in self.areas or bool(crates)
         python = "python" in self.areas
+        shards = self.shards(members)
         out = {
             "mode": self.mode,
             "crates": " ".join(crates),
-            # The Rust tests' jobs (`rust-tests`) and the nextest profile they run.
-            "shards": json.dumps(self.shards(members)),
+            # The Rust tests' jobs (`rust-tests`): their names, which are its matrix (GitHub shows
+            # a plain value beside the job's name), what each builds and runs, and the profile.
+            "shard_names": json.dumps([shard["name"] for shard in shards]),
+            "shards": json.dumps(
+                {s["name"]: {k: v for k, v in s.items() if k != "name"} for s in shards}
+            ),
             "profile": "ci" if self.mode == "full" else "pr",
             "rust": _bool(rust),
             "python": _bool(python),

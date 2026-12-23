@@ -211,4 +211,4 @@ cargo test -p opentide-kql -p opentide-spl -p opentide-analysis
 cargo run -p opentide-lsp -- generate-highlights --check
 ```
 
-Schema sync: `cargo xtask codegen --check` passes (labels aside, the catalogs match what the Rust models generate). CI runs it in the `engine` job: when it fails, run `cargo xtask codegen` and commit in the same change.
+Schema sync: `cargo xtask codegen --check` passes (labels aside, the catalogs match what the Rust models generate). CI runs it in the `rust-tests` job: when it fails, run `cargo xtask codegen` and commit in the same change.

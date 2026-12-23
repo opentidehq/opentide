@@ -58,7 +58,7 @@ For one-shot runs (a check, a review, CI-like verification), set `CARGO_INCREMEN
 then no incremental cache to grow in the target directory.
 
 - Under heavy host load, `cargo clippy -p <crate> --all-targets -- -D warnings` on each crate the
-  change touches is the practical pre-push step; CI's Engine lint runs the whole workspace.
+  change touches is the practical pre-push step; CI's `Lint / Rust` runs the whole workspace.
 - The definition of done includes `cargo mutants` on the touched code: install the pinned version as
   the [`mutants`](../mutants/SKILL.md) skill's section 3 says.
 - **Other OSes, from Linux.** The pull request's jobs run on Linux, the nightly's Engine tests on

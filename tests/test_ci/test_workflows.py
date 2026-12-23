@@ -203,6 +203,31 @@ def test_the_changes_jobs_outputs_are_what_changes_py_writes() -> None:
     assert read == set(outputs)
 
 
+#: The groups a pull request's checks are shown in: GitHub sorts them by name. The rest stand alone.
+GROUPS = ("Lint", "Tests", "API", "Packages")
+ALONE = ("Plan", "Docs", "Supply chain", "Throughput (not required)")
+
+
+def test_the_checks_are_named_in_groups_and_listed_in_their_order() -> None:
+    """A person reads about thirty lines beside a pull request: `<group> / <what it checks>`, with
+    no expression in a name (a skipped matrix job shows it unread), and the file in the same
+    order."""
+    jobs = ci_jobs()
+    seen = []
+    for job_id, job in jobs.items():
+        if job_id == "gate":
+            continue
+        name = job["name"]
+        assert "${{" not in name, name
+        group, slash, _ = name.partition(" / ")
+        assert group in GROUPS if slash else name in ALONE, name
+        seen.append(group)
+    assert len({job["name"] for job in jobs.values()}) == len(jobs)
+    grouped = [group for group in seen if group in GROUPS]
+    assert grouped == sorted(grouped, key=GROUPS.index), "the file keeps each group together"
+    assert next(iter(jobs)) == "changes" and list(jobs)[-1] == "gate"
+
+
 def test_engine_lint_runs_the_licence_scan_alone_for_a_legal_file() -> None:
     """A change to NOTICE or LICENSE (`licence`, without `rust`) starts engine-lint, and
     only the licence scan runs in it: the lints are `rust`'s (#2350)."""
@@ -231,7 +256,7 @@ def test_the_gates_jobs_run_on_linux_and_only_the_build_compiles() -> None:
     compiles = re.compile(
         r"\bcargo (?:build|test|nextest run)\b|\bmaturin\b|\buv (?:sync|build)\b(?!.*--no-install)"
     )
-    for job_id in ("python", "gitlab-ci-lint", "lint"):
+    for job_id in ("python", "lint"):
         job = ci_jobs()[job_id]
         env = job.get("env") or {}
         for step in job["steps"]:
@@ -239,7 +264,7 @@ def test_the_gates_jobs_run_on_linux_and_only_the_build_compiles() -> None:
             for line in run.replace("\\\n", " ").splitlines():
                 assert not compiles.search(line), (job_id, line)
         runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
-        if job_id in ("python", "gitlab-ci-lint"):
+        if job_id == "python":
             # The build's wheel, and `uv run` never builds the project again.
             assert "uv pip install --no-deps .native/opentide-*.whl" in runs, job_id
             assert env.get("UV_NO_SYNC") == "1", job_id
@@ -251,15 +276,20 @@ def test_the_gates_jobs_run_on_linux_and_only_the_build_compiles() -> None:
 
 def test_the_website_guard_runs_the_websites_one_check_on_this_runs_tree() -> None:
     """opentidehq/website syncs docs/ and lists crates/ every hour, and takes a tree only when its
-    `pnpm check:upstream` passes; `website` runs that command on this run's own
+    `pnpm check:upstream` passes; `docs` runs that command on this run's own
     tree (not the branch the website's .gitmodules names), so a tree the site
     would hold back fails the pull request. The checks are the website's
     (its AGENTS.md, "Upstream checks"): the job lists none of them itself."""
-    job = ci_jobs()["website"]
-    assert job["if"] == "needs.changes.outputs.website == 'true'"
+    job = ci_jobs()["docs"]
+    assert "needs.changes.outputs.website == 'true'" in job["if"]
+    assert job["env"]["WEBSITE"] == "${{ needs.changes.outputs.website }}"
+    # A failed docs test does not hide the website's answer.
+    guard = "${{ !cancelled() && env.WEBSITE == 'true' }}"
+    steps = [step for step in job["steps"] if step["if"] == guard]
+    assert all(step["if"] in (guard, "env.DOCS == 'true'") for step in job["steps"])
     checkouts = {
         str((step.get("with") or {}).get("path", ".")): step.get("with") or {}
-        for step in job["steps"]
+        for step in steps
         if str(step.get("uses", "")).startswith("actions/checkout@")
     }
     assert set(checkouts) == {
@@ -278,16 +308,14 @@ def test_the_website_guard_runs_the_websites_one_check_on_this_runs_tree() -> No
     assert "repository" not in ours and "ref" not in ours
     assert "sparse-checkout" not in ours
     runs = [
-        (str(step["run"]).strip(), step.get("working-directory"))
-        for step in job["steps"]
-        if "run" in step
+        (str(step["run"]).strip(), step.get("working-directory")) for step in steps if "run" in step
     ]
     assert runs == [
         ("pnpm install --frozen-lockfile", "website"),
         ("pnpm check:upstream", "website"),
     ]
     # No check of the website's listed here, and no skip of one of its tests.
-    text = yaml.safe_dump(job)
+    text = yaml.safe_dump(steps)
     for check in (
         "sync:content",
         "pnpm test",
@@ -1199,11 +1227,14 @@ def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
     jobs = ci_jobs()
     job = jobs["rust-tests"]
     assert "rust-tests" in jobs["gate"]["needs"]
-    assert job["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.changes.outputs.shards) }}"
+    # Plain names: GitHub writes one beside the job's (`Tests / Rust (1/5)`), an object it cannot.
+    names = "${{ fromJSON(needs.changes.outputs.shard_names) }}"
+    assert job["strategy"]["matrix"]["shard"] == names
     assert job["strategy"]["fail-fast"] is False
     assert job["env"]["PROFILE"] == "${{ needs.changes.outputs.profile }}"
     for key in ("crates", "packages", "features", "filter"):
-        assert job["env"][key.upper()] == f"${{{{ matrix.shard.{key} }}}}"
+        planned = "fromJSON(needs.changes.outputs.shards)[matrix.shard]"
+        assert job["env"][key.upper()] == f"${{{{ {planned}.{key} }}}}"
     nextest = next(s for s in job["steps"] if s.get("name") == "cargo nextest")
     assert '--profile "${PROFILE}"' in nextest["run"]
     assert '-E "${FILTER}"' in nextest["run"]
