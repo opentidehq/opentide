@@ -868,7 +868,9 @@ fn stays(
     }
     let bound = record.get(platform, tenant);
     if shard.get(platform, tenant) == Some(id) {
+        // A binding the plan moved to the list is no longer beside it.
         return bound.is_some_and(|bound| bound != id)
+            && plan.record.get(platform, tenant) == bound
             && !plan.retirements.iter().any(|retirement| {
                 retirement.held == Held::Binding
                     && (&*retirement.platform, &*retirement.tenant) == (platform, tenant)
@@ -938,7 +940,10 @@ fn source(record: &DeploymentRecord, plan: &Plan, place: (&str, &str, &str)) -> 
             && (retirement.platform.as_str(), retirement.tenant.as_str()) == (platform, tenant)
             && retirement.replaces.as_deref() == Some(id)
     });
-    if binding {
+    // Or the binding the plan moved to `duplicates`.
+    let moved = plan.record.get(platform, tenant).is_none()
+        && record.sysdig.get(tenant).and_then(replaces_of) == Some(id);
+    if binding || (moved && platform == sysdig::PLATFORM) {
         return Some(Held::Binding);
     }
     [
@@ -963,6 +968,36 @@ fn name_in(record: &DeploymentRecord, tenant: &str, id: &str) -> Option<(String,
     }
     let old = held.replaces.filter(|old| old.id == id)?;
     Some((old.name, old.tuning))
+}
+
+/// Whether the cleanup moves the Sysdig rule `id`, the record's binding or
+/// the rule that replaces, to `duplicates`: nobody holds it, the shard binds
+/// another, and the tip deploys its name on a `RELEASE` tenant
+/// (deployment-state 1.39).
+fn moves(
+    (record, shard, answers): (&DeploymentRecord, &Shard, &Answers),
+    (platform, tenant, id): (&str, &str, &str),
+) -> bool {
+    let own = record.get(platform, tenant) == Some(id);
+    let held = if own { Held::Binding } else { Held::Replaced };
+    let place = (platform, tenant, id);
+    if platform != sysdig::PLATFORM
+        || shard.get(platform, tenant).is_none_or(|other| other == id)
+        || (own && record.replaces_shards(shard, platform, tenant))
+        || lists(record, List::Displaced, place)
+        || lists(record, List::Duplicates, place)
+        || owned((record, shard, answers), place, held)
+    {
+        return false;
+    }
+    name_in(record, tenant, id).is_some_and(|(name, tuning)| {
+        let copy = TipCopy::SysdigRule {
+            name: &name,
+            tuning,
+        };
+        answers.release(platform, tenant) == Some(true)
+            && answers.deploys(platform, tenant, copy) == Some(true)
+    })
 }
 
 /// A plan deletes an id exactly when no shard, no other record and not the
@@ -1002,22 +1037,22 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
                 let bound = from == Held::Binding
                     && !(retirement.held == Held::Binding
                         && record.replaces_shards(shard, platform, tenant));
-                // Beside the shard's rule, a Sysdig one is production's by
-                // its name alone (deployment-state 1.39).
-                let named = (platform == sysdig::PLATFORM
-                    && shard.get(platform, tenant).is_some_and(|other| other != id))
-                .then(|| name_in(record, tenant, id))
-                .flatten();
-                let copy = match &named {
-                    Some((name, tuning)) => TipCopy::SysdigRule {
-                        name,
-                        tuning: *tuning,
-                    },
-                    None if file => TipCopy::YaraFile,
-                    None => TipCopy::Any,
+                let copy = if file {
+                    TipCopy::YaraFile
+                } else {
+                    TipCopy::Any
                 };
                 (bound || adopted) && answers.deploys(platform, tenant, copy) == Some(true)
             };
+        // Beside the shard's rule, a Sysdig one is production's by its name
+        // alone, and then listed, not planned (deployment-state 1.39).
+        let beside = platform == sysdig::PLATFORM
+            && from == Held::Binding
+            && shard.get(platform, tenant).is_some_and(|other| other != id);
+        ensure(!moves((record, shard, answers), place), || {
+            wrong("a rule to list is retired")
+        })?;
+        let production = production && !beside;
         let expected = if owned((record, shard, answers), place, retirement.held) {
             Action::Leave(Left::OwnedElsewhere)
         } else if production {
@@ -1070,6 +1105,19 @@ fn complete(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &
                 Taken::Stays(kept) => {
                     ensure(binding.is_none(), || wrong("retires what a change holds"))?;
                     ensure(left == kept, || wrong("keeps other changes"))?;
+                }
+                Taken::Retires(_) if moves((record, shard, answers), (platform, tenant, id)) => {
+                    let listed = lists(&plan.record, List::Duplicates, (platform, tenant, id));
+                    let bound = plan.record.get(platform, tenant).is_some();
+                    ensure(listed && !bound && binding.is_none(), || {
+                        wrong("does not list what production may take")
+                    })?;
+                    entries.extend(
+                        record
+                            .sysdig
+                            .get(tenant)
+                            .map(|object| (platform.as_str(), tenant.as_str(), object)),
+                    );
                 }
                 Taken::Retires(gone) => {
                     bindings += 1;
@@ -1126,7 +1174,8 @@ fn complete(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &
         ensure(
             retired(place).is_some()
                 || owned((record, shard, answers), place, Held::Replaced)
-                || lists(record, List::Duplicates, place),
+                || lists(record, List::Duplicates, place)
+                || lists(&plan.record, List::Duplicates, place),
             || format!("the rule {binding:?} of {tenant} replaces is not retired: {plan:?}"),
         )?;
     }
@@ -1218,12 +1267,14 @@ fn settles(
         }
     }
     let left = held(settled);
-    let had = held(record);
+    let mut had = held(record);
     ensure(
         had.iter()
             .all(|id| retired.contains(id) || left.contains(id)),
         || format!("an id the plan does not retire is gone: {had:?}\nleft {left:?}"),
     )?;
+    // A binding moved to `duplicates` may list the rule it replaces too.
+    had.extend(replaced(record.sysdig.iter()));
     ensure(left.is_subset(&had), || {
         format!("an id from nowhere: {left:?}")
     })

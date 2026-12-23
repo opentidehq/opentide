@@ -15168,22 +15168,30 @@ impl SysdigRename {
     /// The run of pull request *number*, its block under *name*: what the
     /// record then holds.
     fn pull_request(&self, number: u64, name: &str) -> (String, Option<String>, Vec<String>) {
+        self.pull_request_logged(number, name);
+        recorded_ids(self.ws.path(), self.uuid)
+    }
+
+    /// The same run, what it printed and logged.
+    fn pull_request_logged(&self, number: u64, name: &str) -> String {
         self.named(name, "STAGING");
         let env = pull_request_env(self.events.path(), SYSDIG_TOKEN);
         let event = self.events.path().join("event.json");
         let text = std::fs::read_to_string(&event).unwrap();
         std::fs::write(&event, text.replace("41", &number.to_string())).unwrap();
-        let (sent, err) = deploy(
-            self.ws.path(),
-            "sysdig",
-            &env,
-            &opentide_connectors::builtin(),
-            0,
-        );
+        let args = Args {
+            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            all: true,
+            platform: Some("sysdig".to_owned()),
+            keep_deprecated: Some(true),
+            ..Args::default()
+        };
+        let (sent, err) =
+            deploy_logged(self.ws.path(), &args, &env, &opentide_connectors::builtin());
         let done = vec![("deployed".to_owned(), None)];
         assert_eq!(rows(&sent), done, "{number} {name}: {err}");
         self.nothing_is_forgotten();
-        recorded_ids(self.ws.path(), self.uuid)
+        err
     }
 
     /// The production run of the default branch, its block under *name*,
@@ -15319,8 +15327,21 @@ fn sysdig_a_rename_again_leaves_a_rule_another_open_change_holds() {
                 );
             }
             let held = (vec!["42", "43"], run.stand.names());
-            run.pull_request(41, "Third name");
+            let log = run.pull_request_logged(41, "Third name");
             assert_eq!(record_of(run.ws.path(), run.uuid), record, "{case}");
+            // The author is told which rule was not renamed, and what to do.
+            let warned: Vec<&str> = log
+                .lines()
+                .filter(|line| line.contains("sysdig_rule_shared"))
+                .collect();
+            assert_eq!(warned.len(), 1, "{case}: {log}");
+            for told in [
+                "the rename to 'Third name' was not deployed",
+                "rule 43 ('New name')",
+                "wait until https://github.com/o/r/pull/52 is merged or closed, or close it",
+            ] {
+                assert!(warned[0].contains(told), "{case}: {told}: {}", warned[0]);
+            }
             run.named("Old name", "PRODUCTION");
             retire_staging(run.ws.path(), Vec::new());
             assert_eq!(

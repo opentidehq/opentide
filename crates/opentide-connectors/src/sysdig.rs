@@ -1817,10 +1817,18 @@ async fn run(
     // A rule another open change also lists is neither joined to this block's
     // policies nor replaced.
     let old = Replaced::new(rule_id.as_str(), held.as_str()).with_tuning(held_tuning);
-    if let Some(kept) = shared_replacement(client, rule, &old, outcome.replaces.as_ref()) {
-        let warning = left_shared(client, rule, &old, kept);
-        outcome.warnings.push(warning);
-        return Ok(());
+    if let Some(kept) = shared_replacement(client, rule, &old, outcome.replaces.as_ref()).cloned() {
+        // Back under the shard rule's name, the shard's rule is taken again,
+        // unless it is gone: another would then be made in its place.
+        let back = kept.name == rule.name && kept.tuning == rule.tuning;
+        let gone = back && client.get_rule(&kept.id).await?.is_none();
+        if gone {
+            refuse_still_listed(client, rule, &kept.id).await?;
+        }
+        if gone || !back {
+            outcome.warnings.push(left_shared(client, rule, &old));
+            return Ok(());
+        }
     }
     // A pending replacement is finished before anything else.
     finish(client, rule, &held, outcome).await?;
@@ -2590,48 +2598,41 @@ async fn take_back(
     Ok(())
 }
 
-/// The shard's rule, *pending* of the binding, when the block's deploy would
-/// replace *old*, a rule this change shares: the inflight id record binds it
-/// with `replaces` the shard's rule and lists another open change
-/// (sysdig-1.1 1.29). `None` for a block that keeps *old*'s name, or is back
-/// under the shard rule's ([`take_back`]).
+/// The shard's rule, *pending* of the binding, when the block no longer has
+/// the name or kind of *old*, a rule this change shares: the inflight id
+/// record binds it with `replaces` the shard's rule and lists another open
+/// change (sysdig-1.1 1.29). `None` for a block that keeps *old*'s.
 fn shared_replacement<'r>(
     client: &Client<'_>,
     rule: &RuleDeploy,
     old: &Replaced,
     pending: Option<&'r Replaced>,
 ) -> Option<&'r Replaced> {
-    let named = |held: &Replaced| held.name == rule.name && held.tuning == rule.tuning;
     pending.filter(|kept| {
         client.kept.is_some()
             && !client.shared_with.is_empty()
             && client.shard_bound.as_deref() == Some(kept.id.as_str())
             && kept.id != old.id
-            && !named(old)
-            && !named(kept)
+            && (old.name != rule.name || old.tuning != rule.tuning)
     })
 }
 
-/// The warning of a rename again that is not made, since *old*, which it
-/// would replace, is another open change's staging copy too: listed under
+/// The warning of a rename that is not made, since *old*, which it would
+/// replace, is another open change's staging copy too: listed under
 /// `duplicates` it would be the cleanup's to delete while that change is
 /// open. Nothing was written, and the binding stays as it is
-/// ([`StateChange::None`](crate::deploy::outcome::StateChange::None)).
-fn left_shared(client: &Client<'_>, rule: &RuleDeploy, old: &Replaced, kept: &Replaced) -> Warning {
+/// ([`StateChange::None`](crate::deploy::outcome::StateChange::None)). It
+/// says what the author can do.
+fn left_shared(client: &Client<'_>, rule: &RuleDeploy, old: &Replaced) -> Warning {
+    let others = client.shared_with.join(", ");
     Warning {
         event: RULE_SHARED,
         detail: format!(
-            "the rule is named '{}' now, but rule {} ('{}'), which stands for it on this tenant, \
-             is listed by {} too: nothing was written, and no rule was created under the new \
-             name; it is created once no other open change lists rule {}, or by the production \
-             run after merge, which replaces rule {} ('{}')",
-            rule.name,
-            old.id,
-            old.name,
-            client.shared_with.join(", "),
-            old.id,
-            kept.id,
-            kept.name,
+            "the rename to '{}' was not deployed: the rule stands on this tenant as rule {} \
+             ('{}'), which {others} uses too, so nothing was written. To deploy the new name \
+             here, wait until {others} is merged or closed, or close it, then run this deploy \
+             again; the production run after this change merges makes the rename in any case",
+            rule.name, old.id, old.name,
         ),
     }
 }

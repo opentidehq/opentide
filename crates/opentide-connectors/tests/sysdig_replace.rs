@@ -2040,6 +2040,29 @@ fn sysdig_a_kept_rename_taken_back_leaves_a_rule_another_change_holds() {
     assert!(shared[0].contains("#52"), "{}", shared[0]);
 }
 
+/// sysdig-1.1 1.29: a kept rename taken back whose rule 42 is gone from the
+/// tenant would make another in its place and list 43, which another open
+/// change uses: nothing is written, and the run says so.
+#[test]
+fn sysdig_a_kept_rename_taken_back_after_its_rule_is_gone_leaves_a_shared_rule() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::new(&[NEW], &[]);
+    stand.hold(43, NEW, false);
+    let request = taken_back(Some("42")).with_shared_with(vec!["#52".to_owned()]);
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let done = done.unwrap();
+    assert!(sent.iter().all(|line| line.starts_with("GET")), "{sent:?}");
+    assert_eq!(stand.rules(), [43]);
+    assert!(done.sysdig().is_none());
+    let shared = |warning: &opentide_connectors::connector::DeployWarning| {
+        warning.code == sysdig::RULE_SHARED
+    };
+    assert_eq!(done.warnings.iter().filter(|w| shared(w)).count(), 1);
+}
+
 /// sysdig-1.1 1.29: a kept rename renamed again, whose rule 43 another open
 /// change also lists, is that change's staging copy: enabled or disabled, a
 /// tuning or not, nothing is written, no rule is taken by its marker, and the
@@ -2106,7 +2129,13 @@ fn sysdig_a_kept_rename_renamed_again_leaves_a_rule_another_change_holds() {
                 continue;
             }
             assert_eq!(warned.len(), 1, "{case}: {:?}", done.warnings);
-            for named in ["#52", "43", NEWER] {
+            for named in [
+                "#52",
+                "rule 43",
+                NEWER,
+                "nothing was written",
+                "wait until #52 is merged or closed, or close it",
+            ] {
                 assert!(warned[0].contains(named), "{case}: {}", warned[0]);
             }
             assert!(

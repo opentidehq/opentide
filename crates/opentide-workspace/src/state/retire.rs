@@ -392,7 +392,8 @@ fn to_take_back(
 /// or racing, and its copy carries the same marker), but for a Sysdig
 /// binding that replaces the shard's own rule, since production deploys the
 /// shard's id. For any other Sysdig rule beside the one the shard binds, the
-/// tip must have that rule's name and kind. A `displaced` or `duplicates` entry, and the rule it
+/// tip must have that rule's name and kind, and the record goes on listing it
+/// ([`list_guarded`]). A `displaced` or `duplicates` entry, and the rule it
 /// replaces, is not guarded: the entry is the ownership proof, and
 /// production deploys the shard's id, not this one (deployment-state 1.28).
 ///
@@ -603,11 +604,58 @@ pub fn plan(
     }
     let mut stays = stays.into_iter();
     retirements.retain(|_| !stays.next().unwrap_or_default());
+    let retirements = list_guarded(shard, &mut next, retirements)?;
     Ok(Plan {
         record: next,
         retirements: replaced_first(retirements),
         merged,
     })
+}
+
+/// Moves to the `duplicates` of *next* each Sysdig rule the guard leaves to
+/// production beside another one the shard binds, a binding's or the rule it
+/// replaces, and answers the other *retirements*: forgotten, a rule production
+/// has not taken would be named nowhere, and a tuning, which carries no
+/// marker, could never be. Listed, production takes it back, or a later
+/// cleanup deletes it (deployment-state 1.39). The rule a moved binding
+/// replaces, retired in this run, is listed until it is.
+fn list_guarded(
+    shard: &Shard,
+    next: &mut DeploymentRecord,
+    retirements: Vec<Retirement>,
+) -> Result<Vec<Retirement>, StateError> {
+    let guarded = |retirement: &Retirement| {
+        let (platform, tenant, id) = at(retirement);
+        platform == sysdig::PLATFORM
+            && matches!(retirement.held, Held::Binding | Held::Replaced)
+            && retirement.action == Action::Leave(Left::Production)
+            && shard.get(platform, tenant).is_some_and(|bound| bound != id)
+    };
+    let (moved, rest): (Vec<_>, Vec<_>) = retirements.into_iter().partition(guarded);
+    for retirement in &moved {
+        let (platform, tenant, _) = at(retirement);
+        let mut list = next
+            .duplicates
+            .get(platform)
+            .and_then(|tenants| tenants.get(tenant))
+            .cloned()
+            .unwrap_or_default();
+        let pending = rest.iter().filter(|other| {
+            other.held == Held::Replaced
+                && (other.platform.as_str(), other.tenant.as_str()) == (platform, tenant)
+                && retirement.replaces.as_deref() == Some(other.id.as_str())
+        });
+        for entry in std::iter::once(retirement).chain(pending) {
+            if let Err(at) = list.binary_search_by(|item| id_of(item).cmp(&entry.id)) {
+                list.insert(at, entry.binding.clone());
+            }
+        }
+        if retirement.held == Held::Binding {
+            next.unbind(platform, tenant);
+        }
+        next.set_duplicates(platform, tenant, list)?;
+    }
+    Ok(rest)
 }
 
 /// *retirements* in their order, but each after the retirement of the rule
