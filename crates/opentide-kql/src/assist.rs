@@ -39,6 +39,50 @@ fn first_word(chunk: &str) -> Option<String> {
     if op.is_empty() { None } else { Some(op) }
 }
 
+/// A token before the cursor: its kind and where it starts and ends.
+type Before = (K, usize, usize);
+
+/// How many strings left open on a line of their own [`lexemes_before`] reads
+/// past: each one reads the rest of the text again.
+const OPEN_STRINGS: usize = 32;
+
+/// The lexemes of `before`, the text up to the cursor. The lexer gives a
+/// string left open the rest of the text; here one whose line ends before the
+/// cursor holds that line only, so what is typed below it is still read. A
+/// fenced string may span lines, and keeps the rest.
+fn lexemes_before(before: &str) -> Vec<Before> {
+    let mut out: Vec<Before> = Vec::new();
+    let mut from = 0;
+    for resumed in 0..=OPEN_STRINGS {
+        let rest = before.get(from..).unwrap_or_default();
+        let mut next = None;
+        for lexeme in lex_kql(rest) {
+            let (start, end) = (
+                usize::from(lexeme.range.start()),
+                usize::from(lexeme.range.end()),
+            );
+            let kind = K::from_raw(lexeme.kind);
+            if kind == K::ERROR_TOKEN && resumed < OPEN_STRINGS {
+                let text = rest.get(start..end).unwrap_or_default();
+                let string = text.trim_start_matches(['h', 'H', '@']);
+                if string.starts_with(['"', '\''])
+                    && let Some(line) = text.find('\n')
+                {
+                    out.push((kind, from + start, from + start + line));
+                    next = Some(from + start + line);
+                    break;
+                }
+            }
+            out.push((kind, from + start, from + end));
+        }
+        match next {
+            Some(at) => from = at,
+            None => break,
+        }
+    }
+    out
+}
+
 /// The step of a pipeline the cursor is in, read from the lexemes before it: a
 /// `|` in a string, a comment or a closed bracket starts no step here.
 struct Step<'a> {
@@ -52,31 +96,47 @@ struct Step<'a> {
 
 impl<'a> Step<'a> {
     fn at_end_of(before: &'a str) -> Self {
-        let lexemes = lex_kql(before);
-        let mut input = None;
-        let mut start = before.len();
-        let mut closed = 0usize;
-        for lexeme in lexemes.iter().rev() {
-            let at = usize::from(lexeme.range.start());
-            match K::from_raw(lexeme.kind) {
-                K::PIPE if closed == 0 => {
-                    input = before.get(..at);
-                    break;
-                }
-                K::SEMICOLON if closed == 0 => break,
+        /// Where a step starts: its `|`, if it has one, and its first word.
+        #[derive(Clone, Copy, Default)]
+        struct Start {
+            pipe: Option<usize>,
+            word: Option<usize>,
+        }
+        let lexemes = lexemes_before(before);
+        // The step the text is in, and those of the brackets open around it. An
+        // open bracket is in its step until a `|` in it; a closing bracket
+        // that none opens closes nothing.
+        let mut step = Start::default();
+        let mut around: Vec<Start> = Vec::new();
+        for &(kind, at, _) in &lexemes {
+            match kind {
                 K::WHITESPACE | K::COMMENT => continue,
-                K::R_PAREN | K::R_BRACKET | K::R_BRACE => closed += 1,
-                K::L_PAREN | K::L_BRACKET | K::L_BRACE => closed = closed.saturating_sub(1),
+                K::PIPE => {
+                    step = Start {
+                        pipe: Some(at),
+                        word: None,
+                    };
+                    continue;
+                }
+                K::SEMICOLON => {
+                    step = Start::default();
+                    continue;
+                }
                 _ => {}
             }
-            start = at;
+            step.word.get_or_insert(at);
+            match kind {
+                K::L_PAREN | K::L_BRACKET | K::L_BRACE => around.push(step),
+                K::R_PAREN | K::R_BRACKET | K::R_BRACE => step = around.pop().unwrap_or(step),
+                _ => {}
+            }
         }
         Self {
-            input,
-            text: before.get(start..).unwrap_or_default(),
-            in_comment: lexemes
-                .last()
-                .is_some_and(|l| K::from_raw(l.kind) == K::COMMENT),
+            input: step.pipe.and_then(|at| before.get(..at)),
+            text: before
+                .get(step.word.unwrap_or(before.len())..)
+                .unwrap_or_default(),
+            in_comment: lexemes.last().is_some_and(|l| l.0 == K::COMMENT),
         }
     }
 
@@ -188,10 +248,15 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
 /// The values of an option the cursor is completing (`kind=` and the
 /// like), or `None` when it completes none.
 fn option_value_completions(catalog: &Catalog, before: &str) -> Option<Vec<CompletionItem>> {
-    if let Some((call, index)) = innermost_call(before) {
+    if let Some(OpenCall {
+        name: call,
+        commas: index,
+        ..
+    }) = innermost_call(before)
+    {
         let named = before.trim_end().to_ascii_lowercase();
         if let Some(opt) = catalog.options.iter().find(|opt| {
-            opt.operator.eq_ignore_ascii_case(&call)
+            opt.operator.eq_ignore_ascii_case(call)
                 && !opt.values.is_empty()
                 && named.ends_with(&format!("{}=", opt.name.to_ascii_lowercase()))
         }) {
@@ -213,7 +278,7 @@ fn option_value_completions(catalog: &Catalog, before: &str) -> Option<Vec<Compl
             .options
             .iter()
             .filter(|o| {
-                o.operator.eq_ignore_ascii_case(&call)
+                o.operator.eq_ignore_ascii_case(call)
                     && o.parameter_index == Some(index)
                     && !o.values.is_empty()
             })
@@ -600,16 +665,11 @@ pub fn signature_help(source: &str, offset: usize, profile: Dialect) -> Option<S
     let before = source.get(..offset.min(source.len()))?;
     let workspace = Catalog::for_workspace(profile, source);
     let catalog = &*workspace;
-    if let Some((name, active)) = innermost_call(before)
-        && let Some(mut help) = signature_for_name(catalog, &name, active)
+    if let Some(call) = innermost_call(before)
+        && let Some(mut help) = signature_for_name(catalog, call.name, call.commas)
     {
         // `f(a=1, b=` is on parameter `b`, wherever it is in the list.
-        let current = before
-            .rsplit([',', '('])
-            .next()
-            .unwrap_or_default()
-            .trim_start();
-        if let Some((arg, _)) = current.split_once('=') {
+        if let Some((arg, _)) = call.argument.split_once('=') {
             let arg = arg.trim();
             if let Some(index) = help.signatures.first().and_then(|s| {
                 s.parameters
@@ -621,12 +681,13 @@ pub fn signature_help(source: &str, offset: usize, profile: Dialect) -> Option<S
         }
         return Some(help);
     }
-    if let Some(op_name) = last_operator(before)
+    let step = Step::at_end_of(before);
+    if let Some(op_name) = first_word(step.text)
         && let Some(op) = catalog.operator(&op_name)
         && let Some(sig) = op.signature.clone()
     {
         let params = parameter_list(&op.parameters, &sig);
-        let active = active_operator_parameter(before, &params);
+        let active = active_operator_parameter(step.text, &params);
         return Some(SignatureHelp {
             signatures: vec![SignatureInformation {
                 label: sig,
@@ -835,57 +896,47 @@ fn active_operator_parameter(before: &str, params: &[ParameterInformation]) -> u
     0
 }
 
-pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
-    let bytes = before.as_bytes();
-    let mut depth = 0i32;
-    let mut last_open = None;
-    for (i, b) in bytes.iter().enumerate().rev() {
-        match b {
-            b')' => depth += 1,
-            b'(' => {
-                if depth == 0 {
-                    last_open = Some(i);
-                    break;
+/// The call the cursor is in, at the end of the text before it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct OpenCall<'a> {
+    pub(crate) name: &'a str,
+    /// The commas of its own list before the cursor.
+    pub(crate) commas: u32,
+    /// The argument the cursor is in, up to the cursor.
+    argument: &'a str,
+}
+
+/// The innermost call still open at the end of `before`, read from its
+/// lexemes: a parenthesis or a comma in a string or a comment is text (#4635).
+pub(crate) fn innermost_call(before: &str) -> Option<OpenCall<'_>> {
+    // Each open parenthesis: where it is, its commas, where its last argument starts.
+    let mut open: Vec<(usize, u32, usize)> = Vec::new();
+    for (kind, start, end) in lexemes_before(before) {
+        match kind {
+            K::L_PAREN => open.push((start, 0, end)),
+            K::R_PAREN => {
+                open.pop();
+            }
+            K::COMMA => {
+                if let Some((_, commas, argument)) = open.last_mut() {
+                    *commas += 1;
+                    *argument = end;
                 }
-                depth -= 1;
             }
             _ => {}
         }
     }
-    let open = last_open?;
-    let name_end = open;
-    let mut i = name_end;
-    while i > 0 {
-        let c = bytes[i - 1];
-        if c.is_ascii_alphanumeric() || c == b'_' || c == b'-' {
-            i -= 1;
-        } else {
-            break;
-        }
-    }
-    if i >= name_end {
-        return None;
-    }
-    #[expect(
-        clippy::string_slice,
-        reason = "`i` and `open` index ASCII bytes (name bytes or the `(`): char boundaries"
-    )]
-    let (name, inside) = (&before[i..name_end], &before[open + 1..]);
-    let name = name.to_string();
-    if name.is_empty() {
-        return None;
-    }
-    let mut commas = 0u32;
-    let mut nested = 0i32;
-    for b in inside.bytes() {
-        match b {
-            b'(' => nested += 1,
-            b')' => nested -= 1,
-            b',' if nested == 0 => commas += 1,
-            _ => {}
-        }
-    }
-    Some((name, commas))
+    let (paren, commas, argument) = open.pop()?;
+    let head = before.get(..paren)?;
+    let start = opentide_core::word_start(head, |c| {
+        c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
+    });
+    let name = head.get(start..).filter(|name| !name.is_empty())?;
+    Some(OpenCall {
+        name,
+        commas,
+        argument: before.get(argument..)?,
+    })
 }
 
 pub(crate) fn parameters_from_signature(sig: &str) -> Vec<ParameterInformation> {

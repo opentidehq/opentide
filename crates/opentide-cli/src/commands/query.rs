@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::query_rule::RuleQuery;
 use super::result::{ExitCode, Status};
-use super::{Block, Report, Terminal, open, placement};
+use super::{Block, Report, Terminal, placement};
 use crate::env::Env;
 use crate::envelope::{Failure, Outcome, code};
 use crate::json::{Json, Object};
@@ -460,30 +460,27 @@ pub(crate) struct Configured {
 
 /// A platform's configured tenants, in file order, and its configuration
 /// file as advice names it.
-fn configured(
-    cx: &Context<'_>,
-    platform: &str,
-) -> Result<(Vec<Configured>, String), opentide_compile::config::ConfigError> {
-    configured_in(cx.repo, cx.env, cx.cwd, platform)
+fn configured(cx: &Context<'_>, platform: &str) -> Result<(Vec<Configured>, String), Box<Report>> {
+    configured_in(COMMAND, cx.repo, cx.env, cx.cwd, platform)
 }
 
-/// [`configured`] for the workspace `repo`, `env` and `cwd` place: the
-/// tenants `sync` reads too.
+/// [`configured`] for the workspace `repo`, `env` and `cwd` place, as
+/// `command` reads it: the tenants `sync` reads too. A configuration that
+/// does not load is `command`'s refusal, never no tenants (#4634).
 pub(crate) fn configured_in(
+    command: &str,
     repo: Option<&str>,
     env: &Env,
     cwd: &Path,
     platform: &str,
-) -> Result<(Vec<Configured>, String), opentide_compile::config::ConfigError> {
+) -> Result<(Vec<Configured>, String), Box<Report>> {
     let shown = format!(".opentide/configurations/platforms/{platform}.toml");
     let (_, options) = placement(repo, env, cwd);
-    let Ok(workspace) = open(options) else {
-        return Ok((Vec::new(), shown));
-    };
+    let workspace = super::open_for(command, options)?;
     let config =
         opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved);
     crate::app::release(workspace);
-    let config = config?;
+    let config = config.map_err(|error| Box::new(super::config_invalid(command, &error)))?;
     let tenants = opentide_compile::plan::tenants(&config, &PlatformKey::new(platform))
         .iter()
         .map(|tenant| Configured {
@@ -1072,10 +1069,12 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     }
     let (available, config_path) = match configured(cx, platform) {
         Ok(found) => found,
-        Err(error) => {
-            let mut refused = super::config_invalid(COMMAND, &error);
-            refused.outcome.data = Object::from([("platform".to_owned(), Json::str(platform))]);
-            return refused;
+        Err(mut refused) => {
+            refused
+                .outcome
+                .data
+                .insert("platform".to_owned(), Json::str(platform));
+            return *refused;
         }
     };
     log_unset(&available, cx.env, "a query");

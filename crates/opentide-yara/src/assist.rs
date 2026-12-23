@@ -1084,35 +1084,7 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     if !source.is_char_boundary(offset) {
         return None;
     }
-    let bytes = source.as_bytes();
-    // The innermost `(` still open before the cursor.
-    let mut depth = 0i32;
-    let mut commas = 0u32;
-    let mut i = offset;
-    while i > 0 {
-        i -= 1;
-        match bytes[i] {
-            b')' => depth += 1,
-            b'(' if depth == 0 => break,
-            b'(' => depth -= 1,
-            b',' if depth == 0 => commas += 1,
-            b'\n'
-                if depth == 0
-                    && bytes[i..offset]
-                        .windows("condition".len())
-                        .any(|w| w == b"condition") =>
-            {
-                return None;
-            }
-            _ => {}
-        }
-        if i == 0 {
-            return None;
-        }
-    }
-    if bytes.get(i) != Some(&b'(') {
-        return None;
-    }
+    let (i, commas) = crate::cst::open_paren(source, offset)?;
     let (_, chain) = chain_before(source, i);
     let catalog = Catalog::cached();
     let signatures: Vec<SignatureInformation> = if INTEGER_READERS.contains(&chain) {
@@ -1646,6 +1618,35 @@ mod tests {
         assert_eq!(
             signature_help(text, text.len()).unwrap().signatures[0].label,
             "uint16(offset)"
+        );
+    }
+
+    #[test]
+    fn signature_help_reads_no_string_regexp_or_comment() {
+        // #4635: the scan backwards from the cursor counted their text.
+        for text in [
+            "\"a, b\"",
+            "\"a)\"",
+            "\"(a\"",
+            "/a,(b)/",
+            "/a\\),/",
+            "1 /* a, (b */",
+            "1 // a, b)\n",
+        ] {
+            let text = format!("import \"math\"\nrule a {{ condition: math.entropy({text}, ");
+            let h = signature_help(&text, text.len()).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(h.active_parameter, 1, "{text}");
+            assert!(h.signatures[0].label.starts_with("entropy("), "{text}");
+        }
+        // A call left open in a rule above is not the one the cursor is in,
+        // and a name that holds `condition` ends nothing.
+        let text = "rule a { condition: uint16(\n}\nrule b { condition: true ";
+        assert_eq!(signature_help(text, text.len()), None);
+        let text =
+            "import \"math\"\nrule a { condition: math.entropy(\n filesize /* condition */, ";
+        assert_eq!(
+            signature_help(text, text.len()).unwrap().active_parameter,
+            1
         );
     }
 
