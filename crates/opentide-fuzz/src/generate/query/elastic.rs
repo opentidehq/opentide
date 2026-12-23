@@ -415,6 +415,26 @@ fn functions_lacking(stack: &str) -> Vec<String> {
         .collect()
 }
 
+/// `text` without its strings: the query in a `KQL` or a `QSTR` has a `|` and a `(` of
+/// its own. In a text that does not parse, where a string ends is not known: what is
+/// before its first such call.
+fn outside_strings(text: &str) -> String {
+    if has_syntax_error(LanguageId::Esql, text) {
+        let lower = text.to_ascii_lowercase();
+        let end = ["kql(", "qstr("].iter().filter_map(|c| lower.find(c)).min();
+        return text
+            .get(..end.unwrap_or(text.len()))
+            .unwrap_or(text)
+            .to_owned();
+    }
+    opentide_esql::syntax_tree(text)
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| !token.text().starts_with('"'))
+        .map(|token| token.text().to_owned())
+        .collect()
+}
+
 /// The words of `text` that are followed by `(`, lower-cased.
 fn called(text: &str) -> Vec<String> {
     let lower = text.to_lowercase();
@@ -460,7 +480,7 @@ fn the_stack_of_the_setting_picks_the_commands_and_functions() {
             "{stack}: the catalog has names the line lacks"
         );
         for bytes in &buffers {
-            let text = generated_on(LanguageId::Esql, bytes, Some(stack));
+            let text = outside_strings(&generated_on(LanguageId::Esql, bytes, Some(stack)));
             if let Some(found) = commands_of(&text).iter().find(|c| commands.contains(c)) {
                 panic!("on {stack} a draw writes the command `{found}`:\n{text}");
             }
@@ -473,7 +493,7 @@ fn the_stack_of_the_setting_picks_the_commands_and_functions() {
         let (commands, functions) = (commands_lacking("8.19"), functions_lacking("8.19"));
         let (mut with_command, mut with_function) = (false, false);
         for bytes in &buffers {
-            let text = generated_on(LanguageId::Esql, bytes, stack);
+            let text = outside_strings(&generated_on(LanguageId::Esql, bytes, stack));
             with_command |= commands_of(&text).iter().any(|c| commands.contains(c));
             with_function |= called(&text).iter().any(|f| functions.contains(f));
         }
@@ -518,6 +538,19 @@ const NAMED: &[(LanguageId, &str, u8, &[&str])] = &[
     ),
     (LanguageId::Esql, "explain", 0, &["explain ("]),
     (LanguageId::Esql, "unknown-command", 0, &["| no_such_"]),
+    // The query in a string (#4475), by what its engine alone tells apart.
+    (LanguageId::Esql, "kql-field", 0, &["kql(\"", ":"]),
+    (LanguageId::Esql, "kql-raw", 0, &["kql(\"\"\"", ":"]),
+    (LanguageId::Esql, "kql-escaped", 0, &["kql(\"", ": \\\""]),
+    (LanguageId::Esql, "kql-nested", 0, &["kql(\"", ":{"]),
+    (
+        LanguageId::Esql,
+        "kql-option",
+        0,
+        &["kql(\"", "\"default_field\""],
+    ),
+    (LanguageId::Esql, "qstr-field", 0, &["qstr(\"", ":"]),
+    (LanguageId::Esql, "qstr-range", 0, &["qstr(\"", " to "]),
     (LanguageId::Esql, "serverless-dedup", 4, &["| dedup"]),
     (LanguageId::Esql, "metadata-fields", 0, &[" metadata "]),
     (LanguageId::Esql, "promql-call", 3, &["promql ", "(", ")"]),

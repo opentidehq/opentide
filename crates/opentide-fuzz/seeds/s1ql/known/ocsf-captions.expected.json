@@ -1,0 +1,69 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "severity_id = 'high' and activity_id = 'Create' and severity_id = 'urgent' and activity_id = 7777",
+    "diagnostics": [
+      {
+        "code": "s1ql_ocsf_value",
+        "severity": "hint",
+        "range": "0:14-0:20",
+        "message": "`High` is the caption of 4, and `severity_id` holds a number in OCSF 1.10.0 (it takes 0, 1, 2, 3, 4, 5, 6, 99), so an OCSF-normalised event never carries it; did you mean `4`? (other sources may have a field of this name, so this is a hint)",
+        "suggestion": "4"
+      },
+      {
+        "code": "s1ql_ocsf_value",
+        "severity": "hint",
+        "range": "0:39-0:47",
+        "message": "`Create` is the caption of 1 or 6, by the event's class, and `activity_id` holds a number in OCSF 1.10.0 (it takes 42 values), so an OCSF-normalised event never carries it (other sources may have a field of this name, so this is a hint)"
+      },
+      {
+        "code": "s1ql_contradiction",
+        "severity": "error",
+        "range": "0:52-0:74",
+        "message": "`severity_id` is compared with `=` to two different values in an AND: no event carries both, so the rule matches nothing; write `severity_id in (…)` for either"
+      },
+      {
+        "code": "s1ql_ocsf_value",
+        "severity": "hint",
+        "range": "0:66-0:74",
+        "message": "this string is no number, and `severity_id` holds a number in OCSF 1.10.0 (it takes 0, 1, 2, 3, 4, 5, 6, 99), so an OCSF-normalised event never carries it (other sources may have a field of this name, so this is a hint)"
+      },
+      {
+        "code": "s1ql_contradiction",
+        "severity": "error",
+        "range": "0:79-0:97",
+        "message": "`activity_id` is compared with `=` to two different values in an AND: no event carries both, so the rule matches nothing; write `activity_id in (…)` for either"
+      },
+      {
+        "code": "s1ql_ocsf_value",
+        "severity": "hint",
+        "range": "0:93-0:97",
+        "message": "`7777` is not a value of `activity_id` in OCSF 1.10.0 (it takes 42 values), so an OCSF-normalised event never carries it (other sources may have a field of this name, so this is a hint)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:11 property",
+      "0:12-0:13 operator",
+      "0:14-0:20 string",
+      "0:21-0:24 keyword",
+      "0:25-0:36 property",
+      "0:37-0:38 operator",
+      "0:39-0:47 string",
+      "0:48-0:51 keyword",
+      "0:52-0:63 property",
+      "0:64-0:65 operator",
+      "0:66-0:74 string",
+      "0:75-0:78 keyword",
+      "0:79-0:90 property",
+      "0:91-0:92 operator",
+      "0:93-0:97 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

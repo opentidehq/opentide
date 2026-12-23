@@ -88,6 +88,12 @@ impl<'u, 'a> Draw<'u, 'a> {
         Self { u }
     }
 
+    /// The same choices for a generator that takes a [`Draw`] of its own: what it
+    /// reads is read here.
+    pub fn reborrow(&mut self) -> Draw<'_, 'a> {
+        Draw { u: self.u }
+    }
+
     /// The bytes not read yet.
     pub fn remaining(&self) -> usize {
         self.u.len()

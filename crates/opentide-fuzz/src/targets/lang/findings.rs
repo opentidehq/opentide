@@ -10,7 +10,8 @@
 //! editing requests to each other and to `yara-x-parser`'s tree (#3602), and
 //! CQL's its event warnings to the catalog and its function names to the lexer
 //! (#3603), and Falco's fields to its tokens and its list expansion to the
-//! parse of the expanded text (#4167).
+//! parse of the expanded text (#4167), and S1QL's OCSF hints to what their
+//! suggestions read as (#4479).
 
 use opentide_analysis::{AnalyzeResponse, HighlightToken, LanguageId};
 
@@ -18,12 +19,14 @@ use super::{Setting, extra_max_input};
 
 mod cql;
 mod datadog;
+mod embedded;
 mod eql;
 mod esql;
 mod exabeam;
 mod falco;
 mod kql;
 mod lucene;
+mod s1ql;
 mod spl;
 mod yara;
 mod yaral;
@@ -38,6 +41,7 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
         LanguageId::Esql => esql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Kql => kql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Spl => spl::exercise(text, &response.diagnostics, &response.tokens),
+        LanguageId::S1ql => s1ql::exercise(text, &response.diagnostics),
         LanguageId::Lucene => lucene::exercise(text, &response.tokens),
         LanguageId::Exabeam => exabeam::exercise(text, &response.tokens),
         LanguageId::Falco => falco::exercise(text, &response.tokens),

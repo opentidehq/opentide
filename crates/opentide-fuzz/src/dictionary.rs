@@ -57,6 +57,12 @@ fn extra(language: LanguageId) -> &'static [&'static str] {
             "in",
             "is null",
             "is not null",
+            // A query in a string, its quotes, and an option.
+            "KQL(\"",
+            "QSTR(\"",
+            "\"\"\"",
+            "\\\"",
+            "{\"default_field\": \"*\"}",
         ],
         LanguageId::Eql => &[
             "like", "regex", "in~", "like~", "regex~", "true", "false", "null",
@@ -111,6 +117,16 @@ fn extra(language: LanguageId) -> &'static [&'static str] {
             "in (a = 1 | columns ",
             " on ",
             "func(x) -> ",
+            // OCSF attributes with an enum, and values they take and do not.
+            "severity_id = ",
+            "class_uid = ",
+            "type_uid = ",
+            "activity_id = 'Create'",
+            "actor.user.type_id = ",
+            "'High'",
+            " = 4",
+            " = 7",
+            "400000",
         ],
         LanguageId::Yara => &[
             "true",
@@ -425,57 +441,79 @@ mod tests {
             .collect()
     }
 
+    /// The words of each language that only `extra` lists.
+    const ONLY_IN_EXTRA: &[(LanguageId, &[&str])] = &[
+        (LanguageId::Spl, &["index=", "earliest=", "latest="]),
+        (
+            LanguageId::Esql,
+            &[
+                "is null",
+                "is not null",
+                "KQL(\"",
+                "QSTR(\"",
+                "\"\"\"",
+                "\\\"",
+                "{\"default_field\": \"*\"}",
+            ],
+        ),
+        (LanguageId::Eql, &["true", "false", "null"]),
+        (
+            LanguageId::S1ql,
+            &[
+                "contains:anycase",
+                "any(",
+                "lower(",
+                "$\"",
+                "[*]",
+                "| filter ",
+                "| columns ",
+                "| let x = ",
+                "| group count() by ",
+                "| sort -",
+                "| limit 1",
+                "| nolimit",
+                "| parse '$x$' from ",
+                "| lookup x from t by ",
+                "| union (",
+                "| left join (",
+                "| transpose ",
+                "| compare ",
+                "| top 5 ",
+                "in (a = 1 | columns ",
+                " on ",
+                "func(x) -> ",
+                "severity_id = ",
+                "class_uid = ",
+                "type_uid = ",
+                "activity_id = 'Create'",
+                "actor.user.type_id = ",
+                "'High'",
+                " = 4",
+                " = 7",
+                "400000",
+            ],
+        ),
+        (
+            LanguageId::Yara,
+            &[
+                "true",
+                "false",
+                "filesize",
+                "entrypoint",
+                "uint8",
+                "uint32",
+                "all of them",
+            ],
+        ),
+        (
+            LanguageId::Yaral,
+            &["true", "false", "$e", "$e.metadata.event_type"],
+        ),
+    ];
+
     #[test]
     fn the_words_only_the_extras_know_are_in_the_dictionary_of_their_language() {
-        let pinned: &[(LanguageId, &[&str])] = &[
-            (LanguageId::Spl, &["index=", "earliest=", "latest="]),
-            (LanguageId::Esql, &["is null", "is not null"]),
-            (LanguageId::Eql, &["true", "false", "null"]),
-            (
-                LanguageId::S1ql,
-                &[
-                    "contains:anycase",
-                    "any(",
-                    "lower(",
-                    "$\"",
-                    "[*]",
-                    "| filter ",
-                    "| columns ",
-                    "| let x = ",
-                    "| group count() by ",
-                    "| sort -",
-                    "| limit 1",
-                    "| nolimit",
-                    "| parse '$x$' from ",
-                    "| lookup x from t by ",
-                    "| union (",
-                    "| left join (",
-                    "| transpose ",
-                    "| compare ",
-                    "| top 5 ",
-                    "in (a = 1 | columns ",
-                    " on ",
-                    "func(x) -> ",
-                ],
-            ),
-            (
-                LanguageId::Yara,
-                &[
-                    "true",
-                    "false",
-                    "filesize",
-                    "entrypoint",
-                    "uint8",
-                    "uint32",
-                    "all of them",
-                ],
-            ),
-            (
-                LanguageId::Yaral,
-                &["true", "false", "$e", "$e.metadata.event_type"],
-            ),
-        ];
-        for (language, words) in pinned {
+        for (language, words) in ONLY_IN_EXTRA {
             // The tables do not list them: only `extra` can put them in.
             assert_eq!(&only_in_extra(*language), words, "{language:?}");
             let tokens = language_tokens(*language);

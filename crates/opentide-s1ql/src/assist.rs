@@ -404,12 +404,27 @@ fn ocsf_value_hover(path: &str, kind: K, text: &str) -> Option<String> {
     }
 }
 
-/// The field that the literal at token `k` is compared to: the tokens before it, over literals,
-/// commas, an opening parenthesis and white space, are an operator that takes values and then the
-/// field.
+/// The field that the literal at token `k` is compared to: the tokens before it, over literals of
+/// any kind with their signs, commas, an opening parenthesis and white space, are an operator that
+/// takes values and then the field. A literal with a sign of its own is none: `-4` is not `4`.
 fn compared_field<'a>(tokens: &[Tok<'a>], k: usize) -> Option<&'a str> {
     let mut i = previous_significant(tokens, k)?;
-    while matches!(tokens[i].0, K::STRING | K::NUMBER | K::COMMA | K::L_PAREN) {
+    if tokens[i].0 == K::MINUS {
+        return None;
+    }
+    while matches!(
+        tokens[i].0,
+        K::STRING
+            | K::RAW_STRING
+            | K::TRIPLE_STRING
+            | K::NUMBER
+            | K::TRUE_KW
+            | K::FALSE_KW
+            | K::NULL_KW
+            | K::MINUS
+            | K::COMMA
+            | K::L_PAREN
+    ) {
         i = previous_significant(tokens, i)?;
     }
     if !matches!(
@@ -899,6 +914,10 @@ mod tests {
             ("severity_id in (5, 4)", 19),
             ("severity_id in:anycase ('5', '4')", 30),
             ("severity_id = 0_4", 15),
+            // After a value of any kind in the list, one with a sign included.
+            ("severity_id in (-1, 4)", 20),
+            ("severity_id in (r'5', \"\"\"5\"\"\", 4)", 31),
+            ("severity_id in (true, false, null, 4)", 35),
         ] {
             assert_eq!(hover(source, offset).as_deref(), Some(high), "{source}");
         }
@@ -934,6 +953,7 @@ mod tests {
             ("lower(severity_id) = 4", 21),
             ("severity_id < 4", 14),
             ("severity_id = -4", 15),
+            ("severity_id in (5, -4)", 20),
             ("4", 0),
         ] {
             assert_eq!(hover(source, offset), None, "{source}");
