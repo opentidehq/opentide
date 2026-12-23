@@ -186,7 +186,8 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .collect();
             let request = request
                 .marked(uuid.clone(), elsewhere)
-                .with_retiring(self.bound.retiring.clone());
+                .with_retiring(self.bound.retiring.clone())
+                .with_tunings_bound(self.bound.tunings.clone());
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
                 None => request,
@@ -374,7 +375,8 @@ impl<'s, 'c> Sender<'s, 'c> {
         );
         let adopts = self.adopts_by_marker(platform);
         let bound = if adopts {
-            bound_on(&root, platform, tenant)
+            let staging = self.with_planning(|planning| planning.records_inflight());
+            bound_on(&root, platform, tenant, staging)
         } else {
             Bound::default()
         };
@@ -401,21 +403,36 @@ impl<'s, 'c> Sender<'s, 'c> {
 /// makes them not known to be whole: a lookup by marker then fails rather
 /// than adopt what that shard may bind. (The inflight records' bindings,
 /// `displaced` and `duplicates` join them in #4231.)
-pub(super) fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
+///
+/// A Sysdig tuning a binding names shares its name (sysdig 1.22, sysdig-1.1
+/// line 591):
+/// one a shard binds, in every run, and one only a record binds only in a
+/// run that writes the records (*staging*), whose copies they are. A run that
+/// persists state reads no record's tuning as its own: it refuses the name
+/// unless a shard binds the tuning.
+pub(super) fn bound_on(
+    root: &std::path::Path,
+    platform: &str,
+    tenant: &str,
+    staging: bool,
+) -> Bound {
     use opentide_workspace::state::shard::tenant_key;
     let tenant = tenant_key(tenant);
-    let (bindings, unusable) = opentide_workspace::state::bindings_whole(&OsFs, root);
-    let mut ids: Vec<(String, String)> = bindings
-        .into_iter()
-        .flat_map(|(uuid, bindings)| {
-            bindings
-                .into_iter()
-                .filter(|binding| {
-                    binding.platform == platform && tenant_key(&binding.tenant) == tenant
-                })
-                .map(move |binding| (uuid.clone(), binding.rule_id))
-        })
-        .collect();
+    let (bindings, unusable) = opentide_workspace::state::shard_bindings_whole(&OsFs, root);
+    let mut tunings = Vec::new();
+    let mut ids: Vec<(String, String)> = Vec::new();
+    for (uuid, bindings) in bindings {
+        for found in bindings {
+            let binding = found.binding;
+            if binding.platform != platform || tenant_key(&binding.tenant) != tenant {
+                continue;
+            }
+            if found.tuning {
+                tunings.push(binding.rule_id.clone());
+            }
+            ids.push((uuid.clone(), binding.rule_id));
+        }
+    }
     // The inflight id records bind ids too (deployment-state, "Adoption":
     // whichever file binds it): another rule's, and those `staging_cleanup`
     // deletes, which no rule adopts.
@@ -425,6 +442,9 @@ pub(super) fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> 
         if bound.platform != platform || tenant_key(&bound.tenant) != tenant {
             continue;
         }
+        if staging && bound.tuning {
+            tunings.push(bound.id.clone());
+        }
         match bound.owner {
             RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
             RecordOwner::Retiring => retiring.push(bound.id),
@@ -433,6 +453,8 @@ pub(super) fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> 
     ids.sort();
     retiring.sort();
     retiring.dedup();
+    tunings.sort();
+    tunings.dedup();
     let mut why = Vec::new();
     if !unusable.is_empty() {
         why.push(format!(
@@ -450,6 +472,7 @@ pub(super) fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> 
     Bound {
         ids,
         retiring,
+        tunings,
         unknown,
     }
 }
@@ -463,6 +486,10 @@ pub(super) struct Bound {
     /// The ids under a record's `displaced` or `duplicates`: no rule adopts
     /// them.
     pub retiring: Vec<String>,
+    /// The ids a shard's or a record's binding names as a Sysdig tuning,
+    /// every rule's (this one's included): a binding names its tuning
+    /// (sysdig-1.1, line 591), so none takes a tuning's name.
+    pub tunings: Vec<String>,
     /// Why they are not known to be whole: shards that cannot be read.
     pub unknown: Option<String>,
 }

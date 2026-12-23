@@ -1378,6 +1378,10 @@ pub struct RecordBinding {
     pub id: String,
     /// Who binds it.
     pub owner: RecordOwner,
+    /// Whether it is a Sysdig binding that names a tuning (its object's
+    /// `tuning`, sysdig-1.1, line 591). `false` for a `displaced` or
+    /// `duplicates` entry, which is no binding, and on any other platform.
+    pub tuning: bool,
 }
 
 /// Every id the inflight id records of *workspace* bind, in file then
@@ -1404,11 +1408,18 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
         };
         for (platform, tenants) in &record.platforms {
             for (tenant, id) in tenants {
+                let tuning = platform == sysdig::PLATFORM
+                    && record
+                        .sysdig
+                        .get(tenant)
+                        .and_then(|binding| sysdig::read(binding).ok())
+                        .is_some_and(|(_, recorded)| recorded.tuning);
                 ids.push(RecordBinding {
                     platform: platform.clone(),
                     tenant: tenant.clone(),
                     id: id.clone(),
                     owner: RecordOwner::Rule(record.object_uuid.clone()),
+                    tuning,
                 });
             }
         }
@@ -1426,6 +1437,7 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                                 tenant: tenant.clone(),
                                 id: id.to_owned(),
                                 owner: RecordOwner::Retiring,
+                                tuning: false,
                             });
                         }
                     }

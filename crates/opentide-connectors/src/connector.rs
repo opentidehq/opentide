@@ -198,6 +198,12 @@ pub struct DeployRequest {
     /// is adopted, but a rule under one still holds its name. Sysdig's name
     /// check of a tuning, which carries no marker, reads them.
     pub retiring: Vec<String>,
+    /// The ids on the tenant that a deployment state binding names as a
+    /// Sysdig tuning (`tuning`), in any shard or inflight id record, this
+    /// rule's own included: a binding names its tuning (sysdig-1.1, line
+    /// 591), so Sysdig's name check of a tuning never counts one as taking
+    /// the name. Empty on any other platform.
+    pub tunings_bound: Vec<String>,
     /// Row 3c (deployment-state 1.22): the rule deployment state binds on
     /// this tenant must stay as it is, because this run cannot persist state
     /// and the tenant accepts `RELEASE`. A deployer that would delete or
@@ -231,6 +237,7 @@ impl DeployRequest {
             bound_elsewhere: Vec::new(),
             bound_unknown: None,
             retiring: Vec::new(),
+            tunings_bound: Vec::new(),
             keep_bound: None,
             state: TenantState::none(),
         }
@@ -259,6 +266,14 @@ impl DeployRequest {
     #[must_use]
     pub fn with_retiring(mut self, ids: Vec<String>) -> Self {
         self.retiring = ids;
+        self
+    }
+
+    /// The same request with the ids deployment state binds as Sysdig
+    /// tunings ([`DeployRequest::tunings_bound`]).
+    #[must_use]
+    pub fn with_tunings_bound(mut self, ids: Vec<String>) -> Self {
+        self.tunings_bound = ids;
         self
     }
 
