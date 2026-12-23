@@ -283,6 +283,28 @@ async fn a_write_during_a_load_is_applied_to_its_answer() {
     assert_eq!(kept(&listings, "t").await, ["a", "new"]);
 }
 
+/// Only a running load is owed the run's writes: none is held once it ended,
+/// answered or failed, so a run of many writes keeps none of them.
+#[tokio::test]
+async fn a_write_is_held_only_while_a_load_runs() {
+    let listings = Arc::new(Rules::default());
+    let held = |listings: &Rules| locked(&listings.known("t").unwrap().state).notes.len();
+    let (answer, first) = running(&listings).await;
+    listings.record("t", "b", Rule("b", "created"));
+    assert_eq!(held(&listings), 1);
+    answer.send(Ok(listed(&["a"]))).unwrap();
+    first.await.unwrap().unwrap();
+    listings.record("t", "c", Rule("c", "created"));
+    assert_eq!(held(&listings), 0);
+    let failed = listings
+        .after("t", listings.now(), || async { Err("refused") })
+        .await;
+    assert_eq!(failed, Err("refused"));
+    listings.forget("t", "a");
+    assert_eq!(held(&listings), 0);
+    assert_eq!(kept(&listings, "t").await, ["b", "c"]);
+}
+
 /// A write during a newer load changes the kept listing now, and stays with
 /// it when that load fails.
 #[tokio::test]

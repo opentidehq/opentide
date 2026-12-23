@@ -17,8 +17,9 @@
 //!   gave it, the listing kept before it (if any) stays, and the next caller,
 //!   one that waited included, loads again: a rule must not inherit another's
 //!   transient failure. A connector that keeps a failure for the run says so.
-//!   Either it is part of what a listing is (`T` is a `Result`: `HarfangLab`'s
-//!   capped and short listings, which every caller of the run reads), or
+//!   Either it is part of what a listing is (`T` is a `Result`, which every
+//!   caller of the run reads; the shape for `HarfangLab`'s capped and short
+//!   listings, which its connector still caches itself), or
 //!   [`Listings::keep_failure`] holds it beside the listing (Datadog's
 //!   refusals and rate limits: they fail the later lookups by marker, while a
 //!   listing that settles a create or a `404` is still tried).
@@ -33,7 +34,8 @@
 //! - **[`Listings::kept`]** reads the listing the run has, for a caller that
 //!   already looked a rule up and wants more of it: it never loads.
 //! - **[`Listings::invalidate`]** starts a run afresh. A load still running
-//!   answers its own callers and is not kept.
+//!   answers its own callers and is not kept; a failure its connector then
+//!   keeps ([`Listings::keep_failure`]) is the new run's.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -70,7 +72,10 @@ struct Slot<T> {
 struct State<T> {
     /// The listing, and which load it is ([`Listings::begun`]).
     kept: Option<(u64, Arc<T>)>,
-    /// What was noted since the last load began.
+    /// Whether a load runs. One whose caller was dropped still reads as
+    /// running, until the next begins.
+    loading: bool,
+    /// What was noted since the load now running began.
     notes: Vec<Note<T>>,
     failure: Option<String>,
 }
@@ -117,6 +122,7 @@ impl<T: Clone> Listings<T> {
                 turn: tokio::sync::Mutex::new(()),
                 state: Mutex::new(State {
                     kept: None,
+                    loading: false,
                     notes: Vec::new(),
                     failure: None,
                 }),
@@ -175,13 +181,16 @@ impl<T: Clone> Listings<T> {
             {
                 return Ok(Arc::clone(listing));
             }
-            // Those of an earlier load, which failed or was dropped, or
-            // were made since it ended, are on the tenant by now.
+            // Those of an earlier load, which failed or was dropped, are on
+            // the tenant by now.
             state.notes.clear();
+            state.loading = true;
             self.begun.fetch_add(1, Ordering::SeqCst) + 1
         };
-        let mut listing = load().await?;
+        let answer = load().await;
         let mut state = locked(&slot.state);
+        state.loading = false;
+        let mut listing = answer?;
         for note in state.notes.drain(..) {
             note(&mut listing);
         }
@@ -208,7 +217,9 @@ impl<T: Clone> Listings<T> {
         if let Some((_, listing)) = &mut state.kept {
             note(Arc::make_mut(listing));
         }
-        state.notes.push(Box::new(note));
+        if state.loading {
+            state.notes.push(Box::new(note));
+        }
     }
 
     /// Keeps *why* the tenant's rules could not be listed until

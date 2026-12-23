@@ -2070,6 +2070,37 @@ async fn one_rule_holding_the_marker_is_adopted_updated_by_id_and_recorded() {
     );
 }
 
+/// #4305: a rule deleted while another rule's lookup lists the tenant is in
+/// that listing's answer, and is not found by its marker afterwards.
+#[tokio::test]
+async fn a_rule_deleted_while_the_tenant_is_listed_is_not_found_after() {
+    let stand = Stand::start().await;
+    let listing = ResponseTemplate::new(200)
+        .set_body_json(serde_json::json!([held(ADOPTED_ID)]))
+        .set_delay(Duration::from_millis(500));
+    stand.listing_answer(listing).await;
+    let route = format!("{RULES}/{ADOPTED_ID}");
+    stand.on("DELETE", &route, ResponseTemplate::new(204)).await;
+    let platform = stand.platform();
+    let other = delete_by_marker("00000000-0000-4000-8099-0000000000ff");
+    let recorded = DeployRequest::new(ADOPTED_ID, Operation::Delete, Vec::new());
+    let (lookup, deleted) = tokio::join!(platform.deploy(stand.cx(), &other), async {
+        while stand.listings_asked().await == 0 {
+            tokio::task::yield_now().await;
+        }
+        platform.deploy(stand.cx(), &recorded).await
+    });
+    assert_eq!(lookup.unwrap_err().failure.code, "external_id_missing");
+    deleted.unwrap();
+    let again = platform
+        .deploy(stand.cx(), &delete_by_marker(RULE_UUID))
+        .await
+        .unwrap_err();
+    assert_eq!(again.failure.code, "external_id_missing");
+    assert_eq!(stand.listings_asked().await, 1);
+    assert_eq!(stand.writes().await, [format!("DELETE {route}")]);
+}
+
 #[tokio::test]
 async fn several_rules_holding_the_marker_fail_the_rule_and_write_nothing() {
     let stand = Stand::start().await;
