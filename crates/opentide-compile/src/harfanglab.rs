@@ -198,12 +198,17 @@ fn insert_settings(body: &mut Object, settings: &Common) {
         "quarantine_on_agent".into(),
         Json::Bool(settings.response.quarantine_on_agent),
     );
-    if let Some(confidence) = settings.confidence_override {
-        body.insert("rule_confidence_override".into(), confidence.into());
-    }
-    if let Some(level) = settings.level_override {
-        body.insert("rule_level_override".into(), level.into());
-    }
+    // An override the rule does not set is sent `null`, which clears one an earlier deploy set;
+    // left out, the tenant keeps it, and `""` is stored as an empty override (#4297, recorded on
+    // a HarfangLab 6.3.25 tenant for both kinds).
+    body.insert(
+        "rule_confidence_override".into(),
+        settings.confidence_override.map_or(Json::Null, Json::from),
+    );
+    body.insert(
+        "rule_level_override".into(),
+        settings.level_override.map_or(Json::Null, Json::from),
+    );
 }
 
 /// A selection's match value as the Sigma rule writes it.
@@ -331,14 +336,14 @@ fn sigma(
     let mut body = Object::new();
     body.insert("name".into(), rule.name.clone().into());
     body.insert("content".into(), content.into());
-    // `compile` refuses a Sigma rule with no source first ([`kind_source`]).
-    body.insert(
-        "source_id".into(),
-        sigma_source(tenant).map_or(Json::Null, |id| id.as_str().into()),
-    );
+    // `compile` refuses a Sigma rule with no source first ([`kind_source`]); a body without one
+    // leaves the member out. The overrides are the one `null` a Sigma body sends (#4297).
+    if let Some(id) = sigma_source(tenant) {
+        body.insert("source_id".into(), id.as_str().into());
+    }
     body.insert("enabled".into(), Json::Bool(settings.response.enabled));
     insert_settings(&mut body, &settings);
-    Ok(crate::sentinel_one::without_nulls(Json::Object(body)))
+    Ok(Json::Object(body))
 }
 
 /// A block whose selections deploy cannot write as the author meant, refused before it is sent:
@@ -1277,11 +1282,14 @@ mod tests {
         }
     }
 
-    /// #4210: an override is sent only when the author set its value, for each kind: the
-    /// block's `confidence` for `rule_confidence_override`, `response.alert_severity` for
-    /// `rule_level_override`. The rule's own text keeps its defaults either way.
+    /// #4210, #4297: an override carries the author's value, for each kind: the block's
+    /// `confidence` for `rule_confidence_override`, `response.alert_severity` for
+    /// `rule_level_override`. One the author did not set is sent `null`, which clears it on the
+    /// tenant: never left out, which keeps the old one, and never `""`, which the tenant stores
+    /// as an empty override (recorded on a HarfangLab 6.3.25 tenant). The rule's own text keeps
+    /// its defaults either way.
     #[test]
-    fn an_override_is_sent_only_when_the_author_set_it() {
+    fn an_override_the_author_did_not_set_is_sent_null() {
         for kind in [Kind::Sigma, Kind::Yara] {
             for (top, level) in [
                 ("", None),
@@ -1296,14 +1304,15 @@ mod tests {
                     let row = format!("{kind:?} {top:?} {settings:?}");
                     let rule = settings_rule(kind, top, settings);
                     let body = settings_body(kind, &rule, StatusStrategy::Release);
+                    let sent = |value: Option<&str>| Some(value.map_or(Json::Null, Json::from));
                     assert_eq!(
-                        body.get("rule_level_override").and_then(Json::as_str),
-                        level,
+                        body.get("rule_level_override").cloned(),
+                        sent(level),
                         "{row}"
                     );
                     assert_eq!(
-                        body.get("rule_confidence_override").and_then(Json::as_str),
-                        confidence,
+                        body.get("rule_confidence_override").cloned(),
+                        sent(confidence),
                         "{row}"
                     );
                     let content = body.get("content").and_then(Json::as_str).unwrap();

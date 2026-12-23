@@ -262,8 +262,10 @@ const fn exact(key: &'static str) -> Compared {
     }
 }
 
-/// An override a body sends only when the rule sets it: left out, the tenant
-/// keeps whatever it holds (#4208).
+/// A member the tenant keeps when the body leaves it out or sends it `null`. No HarfangLab member
+/// is one since the overrides are sent `null` to clear them (#4297); the comparison still knows
+/// the case, which its tests hold.
+#[cfg(test)]
 const fn kept(key: &'static str) -> Compared {
     Compared {
         key,
@@ -289,8 +291,8 @@ pub const SIGMA_PROFILE: [Compared; 10] = [
     exact("hl_status"),
     exact("block_on_agent"),
     exact("quarantine_on_agent"),
-    kept("rule_confidence_override"),
-    kept("rule_level_override"),
+    exact("rule_confidence_override"),
+    exact("rule_level_override"),
 ];
 
 /// What a YARA file's body writes and the tenant keeps on the file: a Sigma rule's members but
@@ -309,8 +311,8 @@ pub const YARA_PROFILE: [Compared; 9] = [
     exact("hl_status"),
     exact("block_on_agent"),
     exact("quarantine_on_agent"),
-    kept("rule_confidence_override"),
-    kept("rule_level_override"),
+    exact("rule_confidence_override"),
+    exact("rule_level_override"),
 ];
 
 /// The members [`unchanged`] compares for a rule of *kind*.
@@ -398,8 +400,9 @@ pub const SIGMA_DRIFT: crate::drift::Profile = drift_profile(&SIGMA_KEYS, &SIGMA
 pub const YARA_DRIFT: crate::drift::Profile = drift_profile(&YARA_KEYS, &YARA_REQUIRED);
 
 /// A sent member the tenant does not answer is a difference even when its value is empty
-/// (`false`), as [`unchanged`] has it; `source_id` alone may be sent `null`.
-const SIGMA_REQUIRED: [&str; 9] = [
+/// (`false`), as [`unchanged`] has it; `source_id` and the two overrides may be sent `null`, which
+/// a missing member matches (#4297).
+const SIGMA_REQUIRED: [&str; 7] = [
     "name",
     "content",
     "enabled",
@@ -407,20 +410,16 @@ const SIGMA_REQUIRED: [&str; 9] = [
     "hl_status",
     "block_on_agent",
     "quarantine_on_agent",
-    "rule_confidence_override",
-    "rule_level_override",
 ];
 
 /// [`SIGMA_REQUIRED`] for a YARA file.
-const YARA_REQUIRED: [&str; 8] = [
+const YARA_REQUIRED: [&str; 6] = [
     "name",
     "content",
     "global_state",
     "hl_status",
     "block_on_agent",
     "quarantine_on_agent",
-    "rule_confidence_override",
-    "rule_level_override",
 ];
 
 /// The drift profile of a kind that compares *owned* and requires *required*.
@@ -445,7 +444,7 @@ const fn drift_profile(
         sets: &[],
         trim_end: false,
         final_newlines: &["content"],
-        kept: &["rule_confidence_override", "rule_level_override"],
+        kept: &[],
         secrets: &[],
     }
 }
@@ -2020,25 +2019,30 @@ mod tests {
         assert!(!crate::drift::diff(&sent, &json(HELD), drift(Kind::Sigma)).is_empty());
     }
 
-    /// An override the body leaves out or sends `null` (one the author did not set) is not the
-    /// deploy's to set, so whatever the tenant holds there (a stale override) is never a
-    /// difference (#4208); sent, it is compared.
+    /// #4297: an override the rule does not set is sent `null`, and a deploy clears it, so an
+    /// override set on the tenant is a difference, for each kind, and is explained. A cleared
+    /// override reads back as the recording shows it, `null`, or left out of the read: neither is
+    /// a difference. Sent with a value, it is compared too.
     #[test]
-    fn an_override_the_body_leaves_out_is_never_a_difference() {
+    fn an_override_set_on_the_tenant_and_absent_from_the_rule_is_a_difference() {
         for key in ["rule_confidence_override", "rule_level_override"] {
             let stale = held_with(key, Some(Json::Str("stale".into())));
-            for sent in [sent_with(key, None), sent_with(key, Some(Json::Null))] {
-                for kind in [Kind::Sigma, Kind::Yara] {
-                    assert!(unchanged(kind, &json(HELD), &sent), "{key}");
-                    assert!(unchanged(kind, &held_with(key, None), &sent), "{key}");
-                    assert!(unchanged(kind, &stale, &sent), "{key}");
+            let sent = sent_with(key, Some(Json::Null));
+            for kind in [Kind::Sigma, Kind::Yara] {
+                assert!(!unchanged(kind, &stale, &sent), "{key} {kind:?}");
+                let found = crate::drift::diff(&sent, &stale, drift(kind));
+                let paths: Vec<&str> = found.iter().map(|found| found.path.as_str()).collect();
+                assert_eq!(paths, [key], "{kind:?}");
+                // Cleared: held `null`, or not answered at all.
+                for cleared in [held_with(key, Some(Json::Null)), held_with(key, None)] {
+                    assert!(unchanged(kind, &cleared, &sent), "{key} {kind:?}");
                     assert!(
-                        crate::drift::diff(&sent, &stale, drift(kind)).is_empty(),
-                        "{key}"
+                        crate::drift::diff(&sent, &cleared, drift(kind)).is_empty(),
+                        "{key} {kind:?}"
                     );
                 }
             }
-            // Sent, it is compared.
+            // Sent with a value, it is compared.
             assert!(!sigma(&stale, &json(SENT)), "{key}");
         }
     }
@@ -2219,11 +2223,17 @@ mod tests {
                 .map(|member| member.key)
                 .collect();
             assert_eq!(newline, drift(kind).final_newlines, "{kind:?}");
-            // Every member owned but `source_id` is required.
+            // Every member owned is required but those a body may send `null`: `source_id` and,
+            // since #4297, the two overrides.
+            let nullable = [
+                "source_id",
+                "rule_confidence_override",
+                "rule_level_override",
+            ];
             let required: Vec<&str> = keys
                 .iter()
                 .copied()
-                .filter(|key| *key != "source_id")
+                .filter(|key| !nullable.contains(key))
                 .collect();
             assert_eq!(drift(kind).required, required.as_slice(), "{kind:?}");
         }

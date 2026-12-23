@@ -336,6 +336,7 @@ exit: 0
               "hl_status": "experimental",
               "name": "HarfangLab Deploy Rule",
               "quarantine_on_agent": false,
+              "rule_confidence_override": null,
               "rule_level_override": "high",
               "source_id": "<tenant:sigma_source_id>"
             },
