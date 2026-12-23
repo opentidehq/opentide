@@ -992,3 +992,71 @@ fn a_sync_writes_the_snapshot_a_second_writes_nothing_and_check_finds_drift() {
         macros
     );
 }
+
+/// #4359: a `RELEASE` push's dry run folds the name-keyed records too, in
+/// memory: the macro a merged pull request created is planned as the deploy
+/// plans it after its fold, from the state file the fold writes, and
+/// nothing under the workspace is written. The same dry run with the change
+/// still open plans it from the empty state file.
+#[test]
+fn a_release_push_dry_run_plans_a_merged_macro_from_the_folded_state() {
+    use opentide_workspace::OsFs;
+    use opentide_workspace::state::inflight::{Change, Forge, MacroKey, MacrosRecord};
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(
+        "[[macros]]\nname = \"inner\"\ndefinition = 'index=main'\nsharing = \"global\"\n\
+         tenants = [\"prod\"]\n",
+    );
+    let mut record = MacrosRecord::load(&OsFs, ws.path(), "prod").unwrap();
+    record
+        .bind(
+            &MacroKey {
+                app: "search".to_owned(),
+                name: "inner".to_owned(),
+                arity: 0,
+            },
+            opentide_core::splunk_macros::Sharing::Global,
+            None,
+            Change {
+                forge: Forge::GitHub,
+                number: 41,
+                url: "https://github.com/o/r/pull/41".to_owned(),
+                version: None,
+                recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+                merged: false,
+            },
+        )
+        .unwrap();
+    std::fs::create_dir_all(record.path.parent().unwrap()).unwrap();
+    record.save(&OsFs).unwrap();
+    let record_bytes = std::fs::read(&record.path).unwrap();
+    let forge = tempfile::tempdir().unwrap();
+    let action = |answer: &str| {
+        let states = forge.path().join(format!("{answer}.json"));
+        std::fs::write(&states, format!(r#"{{"github": {{"41": "{answer}"}}}}"#)).unwrap();
+        let (code, document, err) = json_run_with_env(
+            &stand,
+            ws.path(),
+            &["--dry-run", "--change-states", states.to_str().unwrap()],
+            &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")],
+        );
+        assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+        let Some(Json::Array(changes)) = document.get("changes") else {
+            panic!("{}", document.to_compact())
+        };
+        let row = changes
+            .iter()
+            .find(|row| row.get("name").and_then(Json::as_str) == Some("inner"))
+            .unwrap_or_else(|| panic!("{}", document.to_compact()));
+        row.get("action").and_then(Json::as_str).unwrap().to_owned()
+    };
+    let open = action("open");
+    let merged = action("merged");
+    assert_ne!(open, merged);
+    assert_eq!(merged, "update");
+    // Nothing written: the record is as it was, and no state file exists.
+    assert_eq!(std::fs::read(&record.path).unwrap(), record_bytes);
+    assert!(state(ws.path()).is_none());
+    assert!(stand.lines().is_empty(), "{:?}", stand.lines());
+}

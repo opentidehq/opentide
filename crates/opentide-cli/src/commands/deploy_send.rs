@@ -80,7 +80,7 @@ mod verify;
 
 pub(crate) use derived::{Deployed, production as derived_production};
 use ending::{Ran, ending, stopped_by};
-pub(crate) use fold::change_states;
+pub(crate) use fold::{FOLD_FAILED, Folds, change_states};
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
 use planning::{Unpromote, plan_changes, reached, run_deploy};
 use raised::{
@@ -471,6 +471,53 @@ pub fn retire_definitions_refusal(
     }
 }
 
+/// A `RELEASE` run on a push folds every inflight record into the
+/// deployment state before it plans (deployment-state 1.23, "On merge
+/// (fold)"), writing through *fs*: the disk for the deploy, a
+/// [`Scratch`](opentide_workspace::Scratch) for its dry run, which plans
+/// alike and writes nothing. Any other run folds nothing.
+pub(crate) fn fold_before_planning(
+    fs: &dyn opentide_workspace::WriteFs,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    states: &opentide_workspace::state::fold::ChangeStates,
+    env: &Env,
+) -> fold::Folds {
+    if !fold::folds(env, runs) {
+        return fold::Folds::default();
+    }
+    // What the workspace a push deploys derives under the push's strategies,
+    // read once, when a derived binding first asks (deployment-state 1.26).
+    // A rule that cannot be routed fails closed: every address counts as
+    // production's, so the fold drops it rather than hand production's copy
+    // to the staging cleanup.
+    let compile_cx = owned.context(workspace.index());
+    let production = std::cell::OnceCell::new();
+    let production_derives = |platform: &str, tenant: &str, address: &str| match production
+        .get_or_init(|| {
+            let read = derived::workspace_production(&compile_cx, workspace, runs);
+            // Said once, with the reason: a staging copy the fold then drops
+            // is left on its tenant, and this is how it is traced.
+            if let Err(why) = &read {
+                tracing::warn!(detail = why.as_str(), "derived_address_production_unread");
+            }
+            read
+        }) {
+        Ok(deployed) => deployed
+            .get(&(platform.to_owned(), tenant.to_owned()))
+            .is_some_and(|addresses| addresses.contains(address)),
+        Err(_) => true,
+    };
+    fold::fold_records(
+        fs,
+        workspace,
+        &owned.config,
+        &|change| states.ask(change),
+        &production_derives,
+    )
+}
+
 /// The `[[macros]]` and `[[lists]]` of `sysdig.toml` this run deploys to Sysdig
 /// ([`deploy_definitions::plan`]), with the plan's warnings added to
 /// *plan_warnings*. A run narrowed by `--uuid` or `--file` writes only the
@@ -784,38 +831,7 @@ fn deploy(
         .map_err(|message| Box::new(refusal("change_states_invalid".to_owned(), &message, None)))?;
     // A RELEASE run on a push folds every inflight id record into the shards
     // before it plans (deployment-state 1.23, "On merge (fold)").
-    let folds = if fold::folds(cx.env, &runs) {
-        // What the workspace a push deploys derives under the push's
-        // strategies, read once, when a derived binding first asks
-        // (deployment-state 1.26). A rule that cannot be routed fails
-        // closed: every address counts as production's, so the fold drops
-        // it rather than hand production's copy to the staging cleanup.
-        let compile_cx = owned.context(workspace.index());
-        let production = std::cell::OnceCell::new();
-        let production_derives = |platform: &str, tenant: &str, address: &str| match production
-            .get_or_init(|| {
-                let read = derived::workspace_production(&compile_cx, workspace, &runs);
-                // Said once, with the reason: a staging copy the fold then
-                // drops is left on its tenant, and this is how it is traced.
-                if let Err(why) = &read {
-                    tracing::warn!(detail = why.as_str(), "derived_address_production_unread");
-                }
-                read
-            }) {
-            Ok(deployed) => deployed
-                .get(&(platform.to_owned(), tenant.to_owned()))
-                .is_some_and(|addresses| addresses.contains(address)),
-            Err(_) => true,
-        };
-        fold::fold_records(
-            workspace,
-            &owned.config,
-            &|change| states.ask(change),
-            &production_derives,
-        )
-    } else {
-        fold::Folds::default()
-    };
+    let folds = fold_before_planning(&OsFs, workspace, &owned, &runs, &states, cx.env);
     // Everything after the fold, whichever way it ends: a record the fold
     // could not fold fails the run then, even one that deploys nothing.
     let mut rest = || -> Result<CommandResult, Box<CommandResult>> {

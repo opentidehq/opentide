@@ -10,8 +10,9 @@ use opentide_compile::Owned;
 use opentide_compile::dry_run::{self, Request};
 use opentide_compile::plan::Scope;
 use opentide_schema::vocab::Vocabularies;
-use opentide_workspace::{OsFs, root};
+use opentide_workspace::{OsFs, Scratch, root};
 
+use super::deploy_send::FOLD_FAILED;
 use super::result::{ExitCode, Status};
 use super::{COMMAND_FAILED, placement};
 use crate::env::Env;
@@ -367,6 +368,10 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     if let Some(refusal) = prune_refused(args, &owned) {
         return refusal;
     }
+    // A RELEASE push folds the inflight records into the deployment state
+    // before it plans: fold them in memory, so the plan reads the state the
+    // deploy will (#4359). Nothing is written.
+    let (scratch, folds) = fold_in_memory(args, cx, &workspace, &owned);
     // A RELEASE push promotes before it deploys: plan the promoted rules,
     // as the push's deploy will (#1653, smoke E13).
     let preview = match preview(args, cx, &workspace, &owned, options) {
@@ -386,23 +391,11 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         Some(super::promotion_preview::Preview::Stops(message)) => (workspace, None, Some(message)),
         Some(super::promotion_preview::Preview::Nothing) | None => (workspace, None, None),
     };
-    let request = Request {
-        records_inflight: records_inflight(&workspace, cx, args),
-        strategies: args.strategies.clone(),
-        all: args.all,
-        uuids: args.uuids.clone(),
-        files: args.files.clone(),
-        platform: args.platform.clone(),
-        platforms: Vec::new(),
-        wide: args.wide,
-        keep_deprecated: args.keep_deprecated,
-        removed_plan: cx
-            .env
-            .get(opentide_compile::strategy::REMOVED_PLAN_ENV)
-            .map(str::to_owned),
-        cwd: cx.cwd.to_path_buf(),
-        plugins: crate::plugins::plugin_ids(),
+    let workspace = match folded_workspace(workspace, scratch, cx) {
+        Ok(workspace) => workspace,
+        Err(message) => return failed(message),
     };
+    let request = request_of(args, cx, &workspace, &folds);
     let env = |name: &str| cx.env.get(name).map(str::to_owned);
     let root_dir = workspace.root().to_path_buf();
     // The push's deploy also sends what a whole-folder promotion rewrote.
@@ -450,9 +443,120 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         }
     }
     finish(&mut result, args, cx, &workspace, &owned);
+    fold_failures(&mut result, &folds);
     // The index is large on a heavy workspace (see `app::release`).
     crate::app::release(workspace);
     result
+}
+
+/// What the dry run asks the plan for.
+fn request_of(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    folds: &super::deploy_send::Folds,
+) -> Request {
+    Request {
+        records_inflight: records_inflight(workspace, cx, args),
+        refused: folds.refusals(),
+        strategies: args.strategies.clone(),
+        all: args.all,
+        uuids: args.uuids.clone(),
+        files: args.files.clone(),
+        platform: args.platform.clone(),
+        platforms: Vec::new(),
+        wide: args.wide,
+        keep_deprecated: args.keep_deprecated,
+        removed_plan: cx
+            .env
+            .get(opentide_compile::strategy::REMOVED_PLAN_ENV)
+            .map(str::to_owned),
+        cwd: cx.cwd.to_path_buf(),
+        plugins: crate::plugins::plugin_ids(),
+    }
+}
+
+/// The fold a `RELEASE` push's deploy makes before it plans
+/// ([`super::deploy_send::fold_before_planning`]), made into memory over
+/// *workspace*'s files: the scratch it wrote, and the records it could not
+/// fold. `--change-states` was read already ([`change_states_refused`]).
+fn fold_in_memory(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+) -> (Scratch, super::deploy_send::Folds) {
+    let scratch = Scratch::new(workspace.fs().clone());
+    let Ok(runs) = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    ) else {
+        // The plan reports the strategies; there is nothing to fold for.
+        return (scratch, super::deploy_send::Folds::default());
+    };
+    let states = super::deploy_send::change_states(args.change_states.as_deref(), cx.cwd)
+        .unwrap_or_default();
+    let folds = super::deploy_send::fold_before_planning(
+        &scratch, workspace, owned, &runs, &states, cx.env,
+    );
+    (scratch, folds)
+}
+
+/// *workspace* read through *scratch*'s writes, when the fold wrote any:
+/// reopened over the files *workspace* reads (the disk, or the promotion
+/// preview's overlay). *workspace* itself when nothing was folded.
+///
+/// # Errors
+///
+/// The workspace no longer opens.
+fn folded_workspace(
+    workspace: opentide_workspace::Workspace,
+    scratch: Scratch,
+    cx: &Context<'_>,
+) -> Result<opentide_workspace::Workspace, String> {
+    if scratch.is_empty() {
+        return Ok(workspace);
+    }
+    let scratch = scratch.rebase(workspace.fs().clone());
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let reopened = opentide_workspace::Workspace::open(
+        std::sync::Arc::new(scratch),
+        opentide_workspace::Options { roots: options },
+    )
+    .map_err(|error| error.to_string());
+    crate::app::release(workspace);
+    reopened
+}
+
+/// A record the fold could not fold fails the dry run as it fails the
+/// deploy: the records in `inflight_fold_failed`, and a plan that otherwise
+/// passed exits 1 with the code and the message the deploy carries. A
+/// rule's own record also fails that rule's preview ([`Request::refused`]).
+fn fold_failures(dry: &mut DryRun, folds: &super::deploy_send::Folds) {
+    let Some((records, message)) = folds.report() else {
+        return;
+    };
+    let records = Json::Array(records);
+    dry.outcome
+        .data
+        .insert(FOLD_FAILED.to_owned(), records.clone());
+    let mut members = match std::mem::replace(&mut dry.result, Json::Null) {
+        Json::Object(members) => members,
+        _ => Object::new(),
+    };
+    members.insert(FOLD_FAILED.to_owned(), records);
+    if dry.outcome.status != Status::Failed {
+        dry.outcome.status = Status::Failed;
+        dry.outcome.exit_code = ExitCode::Failure;
+        dry.outcome.failure = Some(Failure::new(FOLD_FAILED, message.clone()));
+        dry.outcome
+            .data
+            .insert("error".to_owned(), Json::Str(message.clone()));
+        members.insert("status".to_owned(), Json::str("failed"));
+        members.insert("error".to_owned(), Json::Str(message));
+    }
+    dry.result = Json::Object(members);
 }
 
 /// The plan's last steps: the retirements (#1713), the bulk guard, and,
