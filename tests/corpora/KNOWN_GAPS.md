@@ -1,14 +1,13 @@
 # Known gaps
 
-Faults the oracle (opentide 0.28.1) misses, or
-reports in a way that surprises: what the architecture review found, and what building the fault
-catalogue found. Each entry has a fault kind in [`faults.toml`](faults.toml) (its `gap` key names
-the entry) that pins what the oracle does today, so
-the Rust engine is compared with the same behaviour until a decision changes it. **UC-2.2 decides
-each entry**; an intended change then goes in `CHANGELOG.md` with its reason and issue (the
-approved-diffs ledger that also listed it was retired, #1142), and the kind's expectation changes with it.
+Faults that are missed, or reported in a way that surprises: what the architecture review found, and
+what building the fault catalogue found. "The oracle" below is the retired Python command line,
+opentide 0.28.1, on which each entry was first recorded; a **Decided** or **Kept** paragraph says
+what the Rust command line does since. Each entry has a fault kind in [`faults.toml`](faults.toml)
+(its `gap` key names the entry), which pins what this checkout reports: a change is deliberate, goes
+in `CHANGELOG.md` with its reason and issue, and changes the kind's expectation with it.
 
-A kind with `codes = []` pins a silence: the oracle reports nothing for that fault.
+A kind with `codes = []` pins a silence: nothing is reported for that fault.
 
 | Id | Gap | Fault kinds |
 |----|-----|-------------|
@@ -19,7 +18,7 @@ A kind with `codes = []` pins a silence: the oracle reports nothing for that fau
 | KG-05 | Metadata recommendation codes | `lint-metadata-recommended`, `lint-metadata-recommended-organisation` |
 | KG-06 | Configuration files that stop the run, or vanish without a finding | `gap-extra-configuration-file`, `config-retired-file`, `config-parse-visibility` |
 | KG-07 | `opentide lint` ignores `paths.toml` | none: reproduced by the `custom` layout (below) |
-| KG-08 | KQL `*` in `union` and `search in`: lint and validate disagree | `kql-unscoped-union`, `kql-wildcard-table`, `kql-wildcard-union-validate` |
+| KG-08 | KQL `*` in `union` and `search in`: lint and validate disagree | `kql-unscoped-union`, `kql-unscoped-union-defender`, `kql-wildcard-table`, `kql-wildcard-union-validate` |
 | KG-09 | Elastic `severity.default` without `mapping` crashes the compile check | `compile-failed-elastic-severity` |
 | KG-10 | The compile check runs only when the whole run is otherwise clean | `compile-invalid-value-suppression`, `compile-missing-field-grouping`, `compile-empty-block-response` |
 | KG-11 | A rule block naming an undeclared tenant | `gap-unknown-block-tenant` |
@@ -47,8 +46,7 @@ keep it in the compile check and make that check independent of other findings.
 else the workspace holds. The difference is `sentinel-durations` in
 `crates/opentide-schema/tests/oracle/platform_cases.toml`, listed in
 the approved-diffs ledger (retired, #1142) and announced in CHANGELOG.md ("**Sentinel durations are
-checked when the rule is validated**"); `compile-invalid-rule-frequency` keeps pinning the oracle
-until `validate` routes to Rust (UC-2.x), which adds `schema_validation` to its codes.
+checked when the rule is validated**"); `compile-invalid-rule-frequency` expects it.
 
 ## KG-02: `metadata.reviewed`
 
@@ -113,8 +111,7 @@ per file written again, on the later file, naming the first, which the frame sho
 <file>:<line>:<column>`: every file of the group is then named once, and fixing the findings
 leaves one owner of the UUID. The difference is `invalid-uuid-every-file` in `cargo xtask
 validate diff` ("**Every file with an invalid UUID is reported**"); `uuid-duplicate-invalid`
-keeps pinning the oracle's counts until `validate` routes to Rust (UC-2.7), when its `counts`
-become `{ invalid_uuid = 5, duplicate_id = 4 }`.
+expects these counts.
 
 ## KG-05: Metadata recommendation codes
 
@@ -150,6 +147,10 @@ CHANGELOG: "**Metadata recommendations have one code, in the editor and in CI**"
 Options: report unknown files (warning); keep validating the rest of the workspace when one
 configuration file cannot be read, as an unreadable object file does.
 
+**Open defect:** the Rust command line stops on a retired file with `failure.code: command_failed`
+and no `diagnostics`, though its page (`opentide explain retired_configuration_file`) says otherwise:
+`config-retired-file` is a `[[known_failure]]`.
+
 ## KG-07: `opentide lint` ignores `paths.toml`
 
 `cli/services/lint.py` hard-codes `objects/<family>`: with `[paths.objects]` moving the objects
@@ -170,6 +171,11 @@ advisories (`kql_unscoped_union`, `kql_wildcard_table`, warnings); `validate` re
 `kql_parse_error` (error) for the same query, so a query the lint advises on fails validation.
 Options: the grammar parses the wildcard forms (they are valid KQL).
 
+**Now:** the Rust grammar parses the wildcard forms (#1636). A Sentinel analytics rule cannot contain
+`union *`, so `validate` reports `kql_rule_union_star` (error) there and `lint` nothing
+(`kql-wildcard-union-validate`, `kql-unscoped-union`); elsewhere, a Defender rule or a hunt, `lint`
+gives the advisory (`kql-unscoped-union-defender`).
+
 ## KG-09: Elastic `severity.default` without `mapping`
 
 `severity: {default: high}` passes the schema, then the compile check fails with `compile_failed`
@@ -183,7 +189,7 @@ that reason. Options: treat a missing mapping as none (the documented shape allo
 which runs that compiler, reports nothing. The difference is listed in
 the approved-diffs ledger (retired, #1142) for `validate/*/tide-corpus-compile-elastic-severity/*`
 ("**An Elastic rule whose `severity` has no `mapping` validates and deploys**");
-`compile-failed-elastic-severity` keeps pinning the oracle.
+`compile-failed-elastic-severity` pins the silence.
 
 ## KG-10: The compile check runs only when the run is otherwise clean
 
@@ -238,7 +244,8 @@ clean `unknown_key` finding. The oracle prints a JSON envelope (`exit_code: 1`, 
 internal`) with no `report`, `findings` or `diagnostics`, so there is no finding for a kind to
 expect; the runner counts such a run as one that could not run. Reproduce: add `[paths]` with
 `colour = "blue"` to a generated workspace's `paths.toml` and run `opentide --json --repo DIR
-validate`. Options: an `unknown_key` finding.
+validate`. Options: an `unknown_key` finding. **Now:** the Rust command line does not crash: it stops
+with `failure.code: command_failed` and "paths.toml: paths.colour: unknown field".
 
 ## KG-15: The rule-level `status` is never checked
 

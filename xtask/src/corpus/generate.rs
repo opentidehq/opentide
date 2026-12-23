@@ -1,5 +1,5 @@
 //! The heavy workspace generator: a seed and three counts in, a workspace
-//! the oracle validates with zero findings out (plan §5.3).
+//! `opentide validate` has no finding on out (plan §5.3).
 //!
 //! Every draw comes from [`Rng`] streams forked per family, and nothing
 //! reads the clock, the environment or the file system, so a seed and its
@@ -110,7 +110,7 @@ pub struct Options {
     pub layout: Layout,
     /// The platforms rules get blocks for and configurations are written
     /// for, in the generator's order: every platform ([`vocab::PLATFORMS`]) but
-    /// where a run is measured against an oracle that knows fewer (the
+    /// where a run is held to a baseline that knows fewer (the
     /// benchmarks', `tests/bench/budgets.toml`). Generation is seeded on the
     /// list's length and order.
     pub platforms: &'static [&'static str],
@@ -1208,8 +1208,8 @@ fn elastic(
     ));
     pairs.push((
         "severity".to_string(),
-        // `default` alone fails the oracle's compile with KeyError 'mapping'
-        // (KNOWN_GAPS.md): the mapping is written with it.
+        // The mapping is written with the default: opentide 0.28.1 failed to
+        // compile a default alone (KNOWN_GAPS.md, KG-09).
         Yaml::map(vec![
             ("default", Yaml::s(rng.pick(&["low", "medium", "high"]))),
             (

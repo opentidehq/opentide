@@ -1,8 +1,8 @@
 //! The fault catalogue (`tests/corpora/faults.toml`): what each fault kind
-//! targets, how it mutates the clean workspace, and what the oracle must
+//! targets, how it mutates the clean workspace, and what `opentide` must
 //! report. This module parses the catalogue, applies a kind to a
 //! [`Workspace`] in memory and compares findings with the expectation; the
-//! runner in [`super::cli`] writes the workspaces and runs the oracle.
+//! runner in [`super::cli`] writes the workspaces and runs the command line.
 
 use super::generate::{Counts, Layout, Options};
 use super::workspace::{Body, Family, File, Workspace};
@@ -15,8 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
-    /// The oracle version the expectations were adjusted to (`0.23.0`).
-    pub oracle: String,
     /// The clean workspace every kind mutates a copy of.
     pub base: Base,
     /// The larger base of the combined fault workspace (`faults --out`);
@@ -33,6 +31,20 @@ pub struct Catalogue {
     /// a kind is a problem, and it must be empty outside the train.
     #[serde(rename = "pending", default)]
     pub pending: Vec<Pending>,
+    /// Kinds that fail today because of a defect in the product.
+    #[serde(rename = "known_failure", default)]
+    pub known_failures: Vec<KnownFailure>,
+}
+
+/// A kind whose expectation is right and whose run is not: a defect of the
+/// product.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KnownFailure {
+    /// The kind's id.
+    pub kind: String,
+    /// What the product does instead, and where.
+    pub reason: String,
 }
 
 /// A code in scope whose fault kind is owed, and who owes it.
@@ -142,7 +154,7 @@ pub struct Kind {
     /// `single`, `combination` (two faults in one file) or `cross-file`.
     #[serde(default = "single")]
     pub class: String,
-    /// The codes the oracle must report: exactly these, no other.
+    /// The codes the run must report: exactly these, no other.
     pub codes: Vec<String>,
     /// Their severity.
     pub severity: Severity,
@@ -170,7 +182,7 @@ pub struct Kind {
     /// (false for a command that fails on any workspace, `--file nope`).
     #[serde(default = "yes")]
     pub baseline: bool,
-    /// Environment variables for the oracle (a dead proxy, so that an online
+    /// Environment variables for the run (a dead proxy, so that an online
     /// lookup fails the same way everywhere).
     #[serde(default)]
     pub env: BTreeMap<String, String>,
@@ -383,7 +395,26 @@ impl Catalogue {
                 }
             }
         }
+        for known in &catalogue.known_failures {
+            if !ids.contains(known.kind.as_str()) {
+                bail!("known_failure: no fault kind `{}`", known.kind);
+            }
+        }
         Ok(catalogue)
+    }
+
+    /// `verdict` as the run counts it: a known failure that fails is no
+    /// problem, one that passes is.
+    pub fn settle(&self, mut verdict: Verdict) -> Verdict {
+        if let Some(known) = self.known_failures.iter().find(|k| k.kind == verdict.id) {
+            if verdict.problems.is_empty() {
+                verdict.problems = vec!["passes: remove its [[known_failure]] entry".to_owned()];
+            } else {
+                verdict.problems.clear();
+                verdict.known = Some(known.reason.clone());
+            }
+        }
+        verdict
     }
 
     /// The kind with `id`.
@@ -876,7 +907,7 @@ pub fn is_relative_inside(path: &str) -> bool {
             .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
-/// One finding the oracle reported, reduced to what the check compares.
+/// One finding of a run, reduced to what the check compares.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Finding {
     /// The code.
@@ -955,14 +986,13 @@ pub fn findings(document: &serde_json::Value, root: &str) -> Result<Vec<Finding>
             push(item, "error");
         }
     }
+    // A run that stops with none of them is its failure.
     if !read {
-        bail!(
-            "the oracle's output has no report, findings or diagnostics: {}",
-            document
-                .get("message")
-                .and_then(|m| m.as_str())
-                .unwrap_or("no message")
-        );
+        let failure = document
+            .get("failure")
+            .filter(|failure| !failure.is_null())
+            .context("the output has no report, findings, diagnostics or failure")?;
+        push(failure, "error");
     }
     out.sort();
     Ok(out)
@@ -992,6 +1022,8 @@ pub struct Verdict {
     pub id: String,
     /// What is wrong; empty when the run matches.
     pub problems: Vec<String>,
+    /// The reason of a known failure ([`Catalogue::settle`]).
+    pub known: Option<String>,
     /// Every code reported, with its count.
     pub reported: BTreeMap<String, usize>,
 }
@@ -1038,7 +1070,7 @@ pub fn judge(kind: &Kind, target_paths: &[String], found: &[Finding]) -> Verdict
             problems.push(format!("no expected finding's message names `{covered}`"));
         }
     }
-    // A known gap the oracle is silent on expects no finding at all.
+    // A known gap the command line is silent on expects no finding at all.
     if kind.per_target && !kind.codes.is_empty() {
         for path in target_paths {
             let on: BTreeSet<&str> = found
@@ -1061,6 +1093,7 @@ pub fn judge(kind: &Kind, target_paths: &[String], found: &[Finding]) -> Verdict
     Verdict {
         id: kind.id.clone(),
         problems,
+        known: None,
         reported,
     }
 }
@@ -1073,7 +1106,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     const CATALOGUE: &str = r#"
-oracle = "0.23.0"
 [base]
 seed = 1
 threats = 6
@@ -1369,6 +1401,40 @@ ops = [{ op = "set", path = "platform.colour", value = "blue" }, { op = "rename"
         );
     }
 
+    /// A known failure is no problem while it fails, and one when it passes.
+    #[test]
+    fn a_known_failure_must_fail() {
+        let entry = |kind: &str| {
+            format!("{CATALOGUE}\n[[known_failure]]\nkind = \"{kind}\"\nreason = \"why\"\n")
+        };
+        let catalogue = Catalogue::parse(&entry("bad-uuid")).unwrap();
+        let verdict = |id: &str, found: &[Finding]| {
+            catalogue.settle(judge(catalogue.kind(id).unwrap(), &[], found))
+        };
+        let uuid = Finding {
+            code: "invalid_uuid".into(),
+            severity: "error".into(),
+            path: None,
+            message: String::new(),
+        };
+        let failing = verdict("bad-uuid", &[]);
+        assert_eq!(
+            (failing.problems.as_slice(), failing.known.as_deref()),
+            (&[][..], Some("why"))
+        );
+        let passing = verdict("bad-uuid", &[uuid]);
+        assert_eq!(
+            passing.problems,
+            ["passes: remove its [[known_failure]] entry"]
+        );
+        assert_eq!(passing.known, None);
+        // Another kind is judged as before.
+        let other = verdict("toml", &[]);
+        assert!(!other.problems.is_empty() && other.known.is_none());
+        let error = Catalogue::parse(&entry("nope")).unwrap_err();
+        assert_eq!(error.to_string(), "known_failure: no fault kind `nope`");
+    }
+
     #[test]
     fn reads_validate_and_lint_documents() {
         let validate = serde_json::json!({
@@ -1384,10 +1450,24 @@ ops = [{ op = "set", path = "platform.colour", value = "blue" }, { op = "rename"
         let lint = serde_json::json!({"findings": [{"code": "filename_mismatch", "severity": "warning", "path": "x.yaml"}]});
         assert_eq!(super::findings(&lint, "/w").unwrap().len(), 1);
         assert!(super::findings(&serde_json::json!({"message": "boom"}), "/w").is_err());
+        // A run that stops with no list of findings is its failure; a failure
+        // beside a list is not a finding of its own.
+        let stopped = serde_json::json!({"failure": {"code": "command_failed", "message": "m"}});
+        let found = super::findings(&stopped, "/w").unwrap();
+        assert_eq!(
+            (
+                found[0].code.as_str(),
+                found[0].severity.as_str(),
+                found.len()
+            ),
+            ("command_failed", "error", 1)
+        );
+        assert!(super::findings(&serde_json::json!({"failure": null}), "/w").is_err());
         let failed = serde_json::json!({"failure": {"code": "retired_configuration_file"},
             "diagnostics": [{"code": "retired_configuration_file", "severity": "error",
                              "path": ".opentide/configurations/global.toml", "message": "m"}]});
         let found = super::findings(&failed, "/w").unwrap();
+        assert_eq!(found.len(), 1);
         assert_eq!(found[0].code, "retired_configuration_file");
         let migrate = serde_json::json!({"errors": [{"code": "external_id_shape",
             "file": "objects/rules/a.yaml", "message": "not a mapping"}], "failure": {"code": "command_failed"}});

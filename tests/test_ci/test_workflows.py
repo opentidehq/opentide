@@ -57,10 +57,9 @@ WRITES = {
     ("npm-dist-tags.yml", "next"): {"id-token"},
 }
 
-#: The Python oracle's byte-level comparisons run by hand only. `corpus
-#: generate` and `corpus faults --out` write workspaces and run no oracle.
+#: The Python oracle's byte-level comparisons run by hand only.
 ORACLE = re.compile(
-    r"xtask (?:golden|compare|mcp)\b|xtask corpus (?!generate\b|faults --out\b)|--oracle\b|"
+    r"xtask (?:golden|compare|mcp)\b|--oracle\b|"
     r"--check-determinism|golden (?:check|record|diff)\b|--runner (?:node|wasi)\b"
 )
 

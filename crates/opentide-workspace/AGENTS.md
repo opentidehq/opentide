@@ -71,8 +71,8 @@ source (`release-pipeline.yml` `sources`, `scripts/ci-local.sh`).
   order: a full load and an incremental one build the same index from the same parses.
 - `validate` reports what opentide 0.23.0's `validate --json` reported (the recordings and `cargo xtask
   validate diff` were retired in #1142): the CLI's `validate` snapshots hold it, and a change is
-  deliberate, with its CHANGELOG lead. `cargo xtask corpus faults --check --engine rust --only
-  queries` compares the queries check on every query fault kind.
+  deliberate, with its CHANGELOG lead. `cargo xtask corpus faults --check` holds the codes of
+  every fault kind.
 - A `Diagnostic`'s JSON keys and their order are the CLI contract (plan §3): never add, drop or
   move one; what only a frame shows goes in `label` and `notes`.
 - YAML is opentide-schema's (YAML 1.2, saphyr); never re-implement a YAML 1.1 rule for parity.
