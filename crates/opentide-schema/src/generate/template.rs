@@ -8,7 +8,9 @@
 //! `tide.template.spacer` puts a blank line before a field;
 //! a field without a default takes the first of its JSON Schema `examples`;
 //! `tide.template.multiline` (or, when a field does not set it, the names `description`, `query`,
-//! `analysis` and `sighting`) render `key: |` with `...` under it. Placeholders
+//! `analysis` and `sighting`) render `key: |` with `...` under it. A list of
+//! exclusions is [`EXCLUSION_EXAMPLE`], on the platforms that compile
+//! exclusions only, and left out on the others. Placeholders
 //! are typed (`YYYY-MM-DD`, `https://`, `3`, `false`), never YAML `null`.
 
 use schemars::Schema;
@@ -16,12 +18,27 @@ use serde_json::{Map, Value};
 
 use super::models::{INTEGER_KEYED, Model, model_named};
 use crate::keys;
+use crate::objects::platform::exclusion;
 use crate::revisions::REVISIONS;
 
 /// How deep models nest before the renderer stops.
 const MAX_DEPTH: usize = 24;
 
 const MULTILINE_NAMES: &[&str] = &["description", "query", "analysis", "sighting"];
+/// The one entry a block's commented `exclusions` shows, written by hand: an
+/// entry holds `match` or `raw`, never both, which a walk of every field would
+/// not know. The reader accepts it as it stands.
+const EXCLUSION_EXAMPLE: &[&str] = &[
+    "- name: vulnerability-scanner",
+    "  reason: Sign-ins of the authorised scanner are expected.",
+    "  owner: detection-engineering",
+    "  expires: 2027-01-31",
+    "  tenants:",
+    "    - tenant-name",
+    "  match:",
+    "    - field: AccountName",
+    "      is: svc-scanner",
+];
 const DATE_NAMES: &[&str] = &["created", "modified", "reviewed"];
 const URI_NAMES: &[&str] = &["link", "url", "uri", "href"];
 const YAML_RESERVED: &[&str] = &[
@@ -93,6 +110,29 @@ pub fn render_schema(root: &Value, name: &str, options: &Options) -> Result<Stri
 struct State {
     schema_id: Option<&'static str>,
     comment_optionals: bool,
+}
+
+impl State {
+    /// Whether the block being rendered (`platform::<id>::<version>`) is one
+    /// whose exclusions compile: elsewhere `validate` refuses a live entry
+    /// (`exclusion_unsupported`).
+    fn compiles_exclusions(&self) -> bool {
+        self.schema_id
+            .and_then(|identifier| identifier.split("::").nth(1))
+            .is_some_and(exclusion::is_kql)
+    }
+}
+
+/// `key:` with [`EXCLUSION_EXAMPLE`] under it.
+fn exclusion_example(key: &str, indent: usize) -> Vec<String> {
+    let pad = " ".repeat(indent);
+    std::iter::once(format!("{pad}{key}:"))
+        .chain(
+            EXCLUSION_EXAMPLE
+                .iter()
+                .map(|line| format!("{pad}  {line}")),
+        )
+        .collect()
 }
 
 /// A field's type, once optional and `$ref` are seen through.
@@ -301,6 +341,11 @@ impl<'s> Walker<'s> {
         {
             return Ok(Vec::new());
         }
+        let exclusions =
+            matches!(&core, Core::List(Some(items)) if ref_name(items) == Some("Exclusion"));
+        if exclusions && !state.compiles_exclusions() {
+            return Ok(Vec::new());
+        }
         let required = promoted
             || match property.get(keys::TEMPLATE_REQUIRED) {
                 Some(Value::Bool(value)) => *value,
@@ -311,7 +356,11 @@ impl<'s> Walker<'s> {
         if comment_now {
             child.comment_optionals = false;
         }
-        let lines = self.value(model, key, property, core, indent, &child, depth)?;
+        let lines = if exclusions {
+            exclusion_example(key, indent)
+        } else {
+            self.value(model, key, property, core, indent, &child, depth)?
+        };
         Ok(if comment_now { hug(lines) } else { lines })
     }
 

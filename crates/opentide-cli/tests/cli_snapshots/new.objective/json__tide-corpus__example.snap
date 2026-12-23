@@ -3337,28 +3337,6 @@ objective:
     #- 
   #contributors:
     #- 
-  #exclusions:
-    #- name: 
-      #reason: 
-      #owner: 
-      #expires: YYYY-MM-DD
-      #ticket: 
-      #enabled: true
-      #tenants:
-        #- 
-      #match:
-        #- field: 
-          #is:
-            #- 
-          #contains: 
-          #starts_with: 
-          #ends_with: 
-          #cidr:
-            #- 
-      #raw: |
-        #...
-      #let:
-        #key: 
 
   query: |
     ...
@@ -3379,28 +3357,6 @@ objective:
     #- 
   #contributors:
     #- 
-  #exclusions:
-    #- name: 
-      #reason: 
-      #owner: 
-      #expires: YYYY-MM-DD
-      #ticket: 
-      #enabled: true
-      #tenants:
-        #- 
-      #match:
-        #- field: 
-          #is:
-            #- 
-          #contains: 
-          #starts_with: 
-          #ends_with: 
-          #cidr:
-            #- 
-      #raw: |
-        #...
-      #let:
-        #key: 
   details:
     trigger: 
     outcome: 
@@ -3430,28 +3386,6 @@ objective:
     #- 
   #contributors:
     #- 
-  #exclusions:
-    #- name: 
-      #reason: 
-      #owner: 
-      #expires: YYYY-MM-DD
-      #ticket: 
-      #enabled: true
-      #tenants:
-        #- 
-      #match:
-        #- field: 
-          #is:
-            #- 
-          #contains: 
-          #starts_with: 
-          #ends_with: 
-          #cidr:
-            #- 
-      #raw: |
-        #...
-      #let:
-        #key: 
   type: query
   #query: |
     #...
@@ -3571,28 +3505,6 @@ objective:
     #- 
   #contributors:
     #- 
-  #exclusions:
-    #- name: 
-      #reason: 
-      #owner: 
-      #expires: YYYY-MM-DD
-      #ticket: 
-      #enabled: true
-      #tenants:
-        #- 
-      #match:
-        #- field: 
-          #is:
-            #- 
-          #contains: 
-          #starts_with: 
-          #ends_with: 
-          #cidr:
-            #- 
-      #raw: |
-        #...
-      #let:
-        #key: 
   #maturity: Experimental
   #confidence: Moderate
   #action: Alert
@@ -3768,24 +3680,15 @@ objective:
   #incident:  # beta-only
     #exclude_from_correlation: true
   #exclusions:
-    #- name: known-scanner
-      #reason: 
-      #owner: 
-      #expires: 2027-03-31  # required with `tenants`
-      #ticket: 
-      #enabled: true
+    #- name: vulnerability-scanner
+      #reason: Sign-ins of the authorised scanner are expected.
+      #owner: detection-engineering
+      #expires: 2027-01-31
       #tenants:
-        #- 
-      #match:  # or `raw`, never both
+        #- tenant-name
+      #match:
         #- field: AccountName
-          #is: scanner
-    #- name: known-build-agent
-      #reason: 
-      #owner: 
-      #raw: |
-        #| where ...
-      #let:
-        #key: 
+          #is: svc-scanner
 
 ━━━ ws/.opentide/templates/platforms/sentinel.template.yaml · created 0644
   #enabled: false
@@ -3799,27 +3702,15 @@ objective:
   #contributors:
     #- 
   #exclusions:
-    #- name: 
-      #reason: 
-      #owner: 
-      #expires: YYYY-MM-DD
-      #ticket: 
-      #enabled: true
+    #- name: vulnerability-scanner
+      #reason: Sign-ins of the authorised scanner are expected.
+      #owner: detection-engineering
+      #expires: 2027-01-31
       #tenants:
-        #- 
+        #- tenant-name
       #match:
-        #- field: 
-          #is:
-            #- 
-          #contains: 
-          #starts_with: 
-          #ends_with: 
-          #cidr:
-            #- 
-      #raw: |
-        #...
-      #let:
-        #key: 
+        #- field: AccountName
+          #is: svc-scanner
 
   query: |
     ...
@@ -3880,28 +3771,6 @@ objective:
     #- 
   #contributors:
     #- 
-  #exclusions:
-    #- name: 
-      #reason: 
-      #owner: 
-      #expires: YYYY-MM-DD
-      #ticket: 
-      #enabled: true
-      #tenants:
-        #- 
-      #match:
-        #- field: 
-          #is:
-            #- 
-          #contains: 
-          #starts_with: 
-          #ends_with: 
-          #cidr:
-            #- 
-      #raw: |
-        #...
-      #let:
-        #key: 
   condition:
     type: "Single Event"
     #single_event:
@@ -3937,28 +3806,6 @@ objective:
     #- 
   #contributors:
     #- 
-  #exclusions:
-    #- name: 
-      #reason: 
-      #owner: 
-      #expires: YYYY-MM-DD
-      #ticket: 
-      #enabled: true
-      #tenants:
-        #- 
-      #match:
-        #- field: 
-          #is:
-            #- 
-          #contains: 
-          #starts_with: 
-          #ends_with: 
-          #cidr:
-            #- 
-      #raw: |
-        #...
-      #let:
-        #key: 
 
   query: |
     ...
@@ -4035,28 +3882,6 @@ objective:
     #- 
   #contributors:
     #- 
-  #exclusions:
-    #- name: 
-      #reason: 
-      #owner: 
-      #expires: YYYY-MM-DD
-      #ticket: 
-      #enabled: true
-      #tenants:
-        #- 
-      #match:
-        #- field: 
-          #is:
-            #- 
-          #contains: 
-          #starts_with: 
-          #ends_with: 
-          #cidr:
-            #- 
-      #raw: |
-        #...
-      #let:
-        #key: 
 
   condition: |
     ...
@@ -4143,27 +3968,15 @@ configurations:
     #contributors:
       #- 
     #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
         #tenants:
-          #- 
+          #- tenant-name
         #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
+          #- field: AccountName
+            #is: svc-scanner
 
     #query: |
       #...
@@ -4224,27 +4037,15 @@ configurations:
     #contributors:
       #- 
     #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
         #tenants:
-          #- 
+          #- tenant-name
         #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
+          #- field: AccountName
+            #is: svc-scanner
 
     #query: |
       #...
@@ -4383,28 +4184,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
 
     #query: |
       #...
@@ -4480,28 +4259,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #condition:
       #type: "Single Event"
       #single_event:
@@ -4536,28 +4293,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #details:
       #trigger: 
       #outcome: 
@@ -4586,28 +4321,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #maturity: Experimental
     #confidence: Moderate
     #action: Alert
@@ -4656,28 +4369,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
 
     #query: |
       #...
@@ -4697,28 +4388,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #type: query
     #query: |
       #...
@@ -4837,28 +4506,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
 
     #condition: |
       #...
@@ -4898,28 +4545,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #severity: Low
     #tags:
       #- 
@@ -4964,28 +4589,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
 
     #query: |
       #...
@@ -5029,28 +4632,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #sequences:
       #- query: |
           #...
@@ -5101,28 +4682,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #setup: |
       #...
     #events: |
@@ -5163,28 +4722,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #queries:
       #- query: |
           #...
@@ -5305,27 +4842,15 @@ configurations:
     #contributors:
       #- 
     #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
         #tenants:
-          #- 
+          #- tenant-name
         #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
+          #- field: AccountName
+            #is: svc-scanner
 
     #query: |
       #...
@@ -5386,27 +4911,15 @@ configurations:
     #contributors:
       #- 
     #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
         #tenants:
-          #- 
+          #- tenant-name
         #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
+          #- field: AccountName
+            #is: svc-scanner
 
     #query: |
       #...
@@ -5545,28 +5058,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
 
     #query: |
       #...
@@ -5642,28 +5133,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #condition:
       #type: "Single Event"
       #single_event:
@@ -5698,28 +5167,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #details:
       #trigger: 
       #outcome: 
@@ -5748,28 +5195,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #maturity: Experimental
     #confidence: Moderate
     #action: Alert
@@ -5818,28 +5243,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
 
     #query: |
       #...
@@ -5859,28 +5262,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #type: query
     #query: |
       #...
@@ -5999,28 +5380,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
 
     #condition: |
       #...
@@ -6060,28 +5419,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #severity: Low
     #tags:
       #- 
@@ -6126,28 +5463,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
 
     #query: |
       #...
@@ -6191,28 +5506,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #sequences:
       #- query: |
           #...
@@ -6263,28 +5556,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #setup: |
       #...
     #events: |
@@ -6325,28 +5596,6 @@ configurations:
       #- 
     #contributors:
       #- 
-    #exclusions:
-      #- name: 
-        #reason: 
-        #owner: 
-        #expires: YYYY-MM-DD
-        #ticket: 
-        #enabled: true
-        #tenants:
-          #- 
-        #match:
-          #- field: 
-            #is:
-              #- 
-            #contains: 
-            #starts_with: 
-            #ends_with: 
-            #cidr:
-              #- 
-        #raw: |
-          #...
-        #let:
-          #key: 
     #queries:
       #- query: |
           #...

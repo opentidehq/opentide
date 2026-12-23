@@ -134,21 +134,12 @@
   #incident:  # beta-only
     #exclude_from_correlation: true
   #exclusions:
-    #- name: known-scanner
-      #reason:
-      #owner:
-      #expires: 2027-03-31  # required with `tenants`
-      #ticket:
-      #enabled: true
+    #- name: vulnerability-scanner
+      #reason: Sign-ins of the authorised scanner are expected.
+      #owner: detection-engineering
+      #expires: 2027-01-31
       #tenants:
-        #-
-      #match:  # or `raw`, never both
+        #- tenant-name
+      #match:
         #- field: AccountName
-          #is: scanner
-    #- name: known-build-agent
-      #reason:
-      #owner:
-      #raw: |
-        #| where ...
-      #let:
-        #key:
+          #is: svc-scanner

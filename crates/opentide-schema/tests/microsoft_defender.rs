@@ -1035,21 +1035,13 @@ fn the_template_carries_every_key_and_marks_the_beta_ones() {
     let root = load(&text);
     let mut found = BTreeSet::new();
     key_paths(root.node(), "", &mut found);
-    found.retain(|path| {
-        !path.starts_with("alert.custom_details.") && !path.starts_with("exclusions.let.")
-    });
+    found.retain(|path| !path.starts_with("alert.custom_details."));
+    // Its one exclusion is a `match` entry: `match` and `raw` do not go
+    // together, so `raw` and `let` are left out, as are `ticket` and `enabled`.
     let mut keys = every_key();
+    keys.remove("exclusions.let");
     keys.extend(
-        [
-            "ticket",
-            "enabled",
-            "tenants",
-            "match",
-            "match.field",
-            "match.is",
-            "raw",
-        ]
-        .map(|key| format!("exclusions.{key}")),
+        ["tenants", "match", "match.field", "match.is"].map(|key| format!("exclusions.{key}")),
     );
     assert_eq!(found, keys, "{text}");
     let (value, errors) = convert(root.node());

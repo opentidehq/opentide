@@ -6,8 +6,10 @@
 use serde_json::Value;
 
 use super::models::{INTEGER_KEYED, model_named, models};
-use super::template::{Options, render_schema};
-use super::workspace::object_template;
+use super::template::{Options, render_schema, uncomment_optional_blocks};
+use super::workspace::{object_template, platform_template};
+use crate::objects::platform::exclusion;
+use crate::platforms::PLATFORMS;
 
 #[test]
 fn required_metadata_renders_live_only_inside_metadata() {
@@ -225,4 +227,39 @@ fn a_named_enum_offers_no_placeholder_and_a_literal_its_first_value() {
         render_schema(&constant, "ThreatActor", &options).unwrap(),
         "name: red\n"
     );
+}
+
+/// The commented `exclusions` section of a block's template, uncommented.
+fn uncommented_exclusions(template: &str) -> Option<String> {
+    let depth = |line: &str| line.len() - line.trim_start_matches(' ').len();
+    let mut lines = template.lines();
+    let header = lines.find(|line| line.trim() == "#exclusions:")?;
+    let body = lines.take_while(|line| depth(line) > depth(header));
+    let section: Vec<&str> = std::iter::once(header).chain(body).collect();
+    Some(uncomment_optional_blocks(&section.join("\n")))
+}
+
+#[test]
+fn only_a_platform_that_compiles_exclusions_shows_one_and_it_reads() {
+    let mut shown = Vec::new();
+    for platform in PLATFORMS {
+        let template = platform_template(platform.id).unwrap().unwrap();
+        let Some(section) = uncommented_exclusions(&template) else {
+            assert!(!template.contains("exclusions"), "{}", platform.id);
+            continue;
+        };
+        shown.push(platform.id);
+        let document = crate::node::load(&section).unwrap();
+        let list = document.root_node().unwrap().get("exclusions").unwrap();
+        let read = exclusion::read(list, platform.id);
+        assert!(read.faults.is_empty(), "{section}{:?}", read.faults);
+        let [entry] = read.entries.as_slice() else {
+            panic!("not one entry: {section}");
+        };
+        let entry = &entry.exclusion;
+        assert!(entry.expires.is_some() && entry.raw.is_none(), "{section}");
+        assert_eq!(entry.tenants.as_ref().map(Vec::len), Some(1), "{section}");
+        assert_eq!(entry.r#match.as_ref().map(Vec::len), Some(1), "{section}");
+    }
+    assert_eq!(shown, ["sentinel", "microsoft_defender"]);
 }

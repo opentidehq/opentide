@@ -9,27 +9,15 @@
   #contributors:
     #- 
   #exclusions:
-    #- name: 
-      #reason: 
-      #owner: 
-      #expires: YYYY-MM-DD
-      #ticket: 
-      #enabled: true
+    #- name: vulnerability-scanner
+      #reason: Sign-ins of the authorised scanner are expected.
+      #owner: detection-engineering
+      #expires: 2027-01-31
       #tenants:
-        #- 
+        #- tenant-name
       #match:
-        #- field: 
-          #is:
-            #- 
-          #contains: 
-          #starts_with: 
-          #ends_with: 
-          #cidr:
-            #- 
-      #raw: |
-        #...
-      #let:
-        #key: 
+        #- field: AccountName
+          #is: svc-scanner
 
   query: |
     ...
