@@ -366,6 +366,7 @@ mod tests {
                     | "datadog"
                     | "exabeam"
                     | "sysdig"
+                    | "elastic"
                     | "microsoft_defender"
             );
             let deployer = registry

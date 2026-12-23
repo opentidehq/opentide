@@ -40,6 +40,8 @@ Prefer a **single-object** URI (`.../rules/{uuid}`) over the collection URI when
 
 `opentide://vocabularies` lists which vocabularies exist and how many entries each has; follow its `uri` to read the entries of the one you need. The bundled entries together are several megabytes, so the index deliberately leaves them out.
 
+A vocabulary whose `metadata.extra.scoped` is `true` takes values written `<stage>::<key>` (`Host::Process` in `signal.entities`): prefix the entry's key with one of its stages. Without it, write the bare key (`T1059` in `att&ck`), whatever stages the vocabulary lists.
+
 ## Response format
 
 All resources return **indented JSON strings** suitable for agent context windows.

@@ -10,8 +10,8 @@ pub struct Vocab {
     pub field: String,
     pub title: Option<String>,
     /// Whether a value is written `<stage>::<key>` (`Host::Process`): the keys are then
-    /// the scoped values. A vocabulary can have stages and stay unscoped, when its file says
-    /// `scoped = false`.
+    /// the scoped values. The file says so (`scoped = true`); a vocabulary with stages and
+    /// without it is unscoped.
     pub scoped: bool,
     /// Whether the bare key (`precedes`) is also read as the scoped value (`sequence::precedes`):
     /// a shorthand, never offered, for a scoped vocabulary whose keys are unique across its
@@ -65,17 +65,13 @@ pub fn parse_vocab(toml_src: &str) -> Result<Vocab, toml::de::Error> {
         .to_string();
     let title = v.get("name").and_then(|v| v.as_str()).map(str::to_string);
     let token_field = v.get("key").and_then(|v| v.as_str()).unwrap_or("name");
-    // The top-level `scoped` key (RFC 0009) decides when the file has it. Without it, a
-    // vocabulary with `[[stages]]` tables scopes its keys: the value written in YAML is
-    // `<stage>::<key>` (`Host::Process`, `sequence::precedes`).
+    // The top-level `scoped` key says whether the value written in YAML is `<stage>::<key>`
+    // (`Host::Process`, `sequence::precedes`). Never the shape of `stages`: stages may only
+    // classify (specifications RFC 0009).
     let scoped = v
         .get("scoped")
         .and_then(toml::Value::as_bool)
-        .unwrap_or_else(|| {
-            v.get("stages")
-                .and_then(|v| v.as_array())
-                .is_some_and(|stages| stages.iter().any(|stage| stage.is_table()))
-        });
+        .unwrap_or(false);
     // The newest contract the vocabulary has a key for: a key removed at or before it is gone
     // from that contract (RFC 0003).
     let newest = v
