@@ -423,7 +423,7 @@
           ]
         },
         "query": {
-          "description": "Lucene process search. Multiline in YAML. Deploy joins lines with spaces.",
+          "description": "Lucene query. Multiline in YAML. Deploy joins lines with spaces.",
           "type": "string"
         },
         "schema": {

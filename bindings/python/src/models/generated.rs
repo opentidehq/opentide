@@ -541,7 +541,7 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        query: String = "Lucene process search. Multiline in YAML. Deploy joins lines with spaces.",
+        query: String = "Lucene query. Multiline in YAML. Deploy joins lines with spaces.",
         organizations: Option<Vec<String>> = "Accepted. The current deployer targets the tenant\nthe run selects and does not filter on this list.",
         watchlist: Option<String> = "Watchlist name. Deploy uses the tenant watchlist when omitted. The watchlist must already\nexist.",
         tags: Option<Vec<String>> = "Extra report tags, appended after the tags opentide always writes.",
