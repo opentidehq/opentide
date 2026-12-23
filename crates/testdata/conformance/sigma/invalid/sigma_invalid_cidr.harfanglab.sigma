@@ -1,0 +1,8 @@
+title: A zone id in a network
+logsource:
+    category: network_connection
+    product: windows
+detection:
+    selection:
+        DestinationIp|cidr: 'fe80::%eth0/64'
+    condition: selection

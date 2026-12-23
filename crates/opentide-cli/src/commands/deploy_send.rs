@@ -52,6 +52,7 @@ use opentide_schema::platforms::{PlatformId, PlatformKey};
 
 mod bitdefender;
 mod by_uuid;
+pub(crate) mod carbon_black;
 mod datadog;
 mod definitions;
 mod derived;
@@ -89,7 +90,7 @@ use raised::{
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
-pub(crate) use retire::accepts_release;
+pub(crate) use retire::{accepts_release, replaced_kept};
 pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
@@ -1028,29 +1029,40 @@ fn deploy(
             warn_unnamed_change(cx.env);
         }
         let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts, records);
+        // A delete row 3c keeps is never sent: the guard does not count it. A
+        // retirement says which binding it deletes by: only the shard's is
+        // kept, and one that sends nothing is not counted.
+        let kept = |change: &plan::Change| {
+            kept_delete(
+                &OsFs,
+                change,
+                workspace.root(),
+                &runs,
+                args.persist_state_externally,
+                cx.env,
+                &owned.config,
+            )
+            .is_some()
+        };
+        let retired = found.retirements.iter().filter_map(|retirement| {
+            let change = retirement.change();
+            match retirement.binding()? {
+                super::deploy_retire::Binding::Shard if kept(&change) => None,
+                _ => Some(change),
+            }
+        });
+        let sent: Vec<plan::Change> = changes
+            .iter()
+            .filter(|change| !kept(change))
+            .cloned()
+            .chain(retired)
+            .collect();
         changes.extend(
             found
                 .retirements
                 .iter()
                 .map(super::deploy_retire::Retirement::change),
         );
-        // A delete row 3c keeps is never sent: the guard does not count it.
-        let sent: Vec<plan::Change> = changes
-            .iter()
-            .filter(|change| {
-                kept_delete(
-                    &OsFs,
-                    change,
-                    workspace.root(),
-                    &runs,
-                    args.persist_state_externally,
-                    cx.env,
-                    &owned.config,
-                )
-                .is_none()
-            })
-            .cloned()
-            .collect();
         let guarded = [sent, definitions.bulk_changes(), macros.bulk_changes()].concat();
         changes.extend(definitions.changes());
         changes.extend(macros.changes());

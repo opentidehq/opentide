@@ -1,0 +1,4 @@
+#### `opentide-sigma`
+- **Every check of a value reads the text YAML loads** ([#4529](https://github.com/opentidehq/opentide/issues/4529)): a block scalar without its indentation, folded, and with the last line breaks its header keeps, and a quoted or a plain scalar with its lines folded. `cidr: |-` with a network under it is no longer `sigma_invalid_cidr`, nor `level: |-` and the other attributes `sigma_attribute_type`. A message writes a line break in a value as `\n`.
+- **A tagged date over an empty line is a string** ([#4529](https://github.com/opentidehq/opentide/issues/4529)). `! 2000-12-32`, an empty line and `10:00:00` was a `sigma_attribute_type`.
+- **`sigma_invalid_cidr` names an IPv6 zone** ([#4529](https://github.com/opentidehq/opentide/issues/4529)): `fe80::%eth0/64` was refused as no network at all.

@@ -1,0 +1,7 @@
+title: A search with no value
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+    condition: selection
