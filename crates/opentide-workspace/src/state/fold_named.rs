@@ -113,6 +113,17 @@ fn step(list: &[Change], ask: &dyn Fn(&Change) -> Merged, release: bool) -> Step
     }
 }
 
+/// Whether a production run owns an entry a name-keyed record lists for
+/// *changes* (deployment-state 1.33, "Production reads the records for
+/// ownership"; sysdig-falco 1.3, splunk-macros 1.2): unless the forge reports
+/// every listed change closed. An open change, a merged one (as the forge
+/// answers or a stored `merged: true`) and one the forge was not asked about
+/// all count, since a production job is often not told the change states.
+#[must_use]
+pub fn production_owns(changes: &[Change], ask: &dyn Fn(&Change) -> Merged) -> bool {
+    changes.iter().any(|change| ask(change) != Merged::Closed)
+}
+
 /// *record* as loaded, with the former id of each displaced entry of
 /// *folded* added to its `displaced` (sorted, one per key and id); `None`
 /// when nothing was displaced. The caller saves it before the state file
