@@ -262,6 +262,38 @@ impl Settings<'_> {
         })
     }
 
+    /// The [`SHARD_KEPT`] warning for a delete of the rule *uuid* that no
+    /// binding addresses (deployment 1.20, "In a run that cannot persist
+    /// state"): *address* is what the delete would name, the address the
+    /// deploy derives on *platform* or the rule's marker. On a tenant that
+    /// accepts `RELEASE` (*release_tenant*) such an address may be the
+    /// default branch's, so a run that cannot persist state leaves it to the
+    /// production run. `None` when the delete may go.
+    #[must_use]
+    pub fn address_kept(
+        &self,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+        address: &str,
+        release_tenant: bool,
+    ) -> Option<StateError> {
+        if !release_tenant {
+            return None;
+        }
+        let place = self.cannot_persist()?;
+        Some(StateError {
+            code: SHARD_KEPT,
+            message: format!(
+                "rule {uuid} is addressed on {platform} tenant {:?} by {address}, which the \
+                 default branch may deploy there, and this {place} run cannot persist state, \
+                 so it does not delete it: nothing was sent. The production run \
+                 (--strategy RELEASE on the default branch) deletes it after merge.",
+                tenant.trim(),
+            ),
+        })
+    }
+
     /// [`shard_kept`](Self::shard_kept) for the binding of *uuid* on
     /// *tenant*, read from the shard through *fs*: a `--prune` retirement,
     /// or any request whose deployer could delete or replace the bound rule
@@ -375,6 +407,15 @@ impl Settings<'_> {
         );
         let adopts = (self.adopting)(platform);
         if removes && adopts {
+            // A deletion found by marker may find the default branch's rule
+            // (deployment 1.20): a run that cannot persist state leaves it
+            // to the production run on a tenant that accepts RELEASE.
+            if strategy == StatusStrategy::Deletion
+                && let Some(error) =
+                    self.address_kept(uuid, platform, tenant, "its marker", release_tenant)
+            {
+                return Err(error);
+            }
             // Nothing recorded: the deployer finds the rule by its marker,
             // or warns that nothing is there to remove.
             return Ok(Planning {
@@ -598,6 +639,10 @@ mod tests {
         StatusStrategy::Deletion,
     ];
 
+    /// A rule with no id is adopted by marker in every run, except a
+    /// deletion a run that cannot persist state would find by marker on a
+    /// tenant that accepts RELEASE: it may find the default branch's rule
+    /// (deployment 1.20), so it is kept for the production run.
     #[test]
     fn a_rule_without_an_id_on_an_adopting_platform_is_adopted_in_every_run() {
         let dir = with_id();
@@ -610,14 +655,78 @@ mod tests {
                     adopting: &s1_adopts,
                     ..settings(dir.path(), runs, env)
                 };
+                let persists =
+                    place == "local" || (place == "push" && runs == [StatusStrategy::Release]);
                 for strategy in ALL {
-                    let planning = cx
-                        .plan(&OsFs, UUID, "sentinel_one", "other", true, strategy)
+                    let planned = cx.plan(&OsFs, UUID, "sentinel_one", "other", true, strategy);
+                    if strategy == StatusStrategy::Deletion && !persists {
+                        let error = planned.unwrap_err();
+                        assert_eq!(error.code, SHARD_KEPT, "{place} {runs:?}");
+                        assert!(
+                            error.message.contains("by its marker")
+                                && error.message.contains("nothing was sent"),
+                            "{}",
+                            error.message
+                        );
+                        continue;
+                    }
+                    let planning = planned
                         .unwrap_or_else(|error| panic!("{place} {runs:?} {strategy:?}: {error:?}"));
                     assert_eq!(planning.action, Planned::Adopt, "{place} {strategy:?}");
                     assert_eq!(planning.ignored, None);
                 }
             }
+        }
+    }
+
+    /// On a PREVIEW-only tenant nothing production deploys can be found by
+    /// marker: a pull request's deletion of an unbound rule is adopted.
+    #[test]
+    fn a_deletion_by_marker_on_a_preview_only_tenant_is_adopted() {
+        let dir = with_id();
+        for (place, env) in runs_in() {
+            let cx = Settings {
+                adopting: &s1_adopts,
+                ..settings(dir.path(), &[StatusStrategy::Preview], env)
+            };
+            let planning = cx
+                .plan(
+                    &OsFs,
+                    UUID,
+                    "sentinel_one",
+                    "other",
+                    false,
+                    StatusStrategy::Deletion,
+                )
+                .unwrap_or_else(|error| panic!("{place}: {error:?}"));
+            assert_eq!(planning.action, Planned::Adopt, "{place}");
+        }
+    }
+
+    #[test]
+    fn an_address_is_kept_only_on_a_release_tenant_in_a_run_that_cannot_persist() {
+        let dir = with_id();
+        for (place, env) in runs_in() {
+            let cx = settings(dir.path(), &[StatusStrategy::Release], env);
+            let kept = cx.address_kept(UUID, "sentinel", " lab ", "the name X", true);
+            if place == "pull request" {
+                let kept = kept.unwrap();
+                assert_eq!(kept.code, SHARD_KEPT);
+                assert!(
+                    kept.message.contains("by the name X")
+                        && kept.message.contains("tenant \"lab\"")
+                        && kept.message.contains("pull or merge request run"),
+                    "{}",
+                    kept.message
+                );
+            } else {
+                assert_eq!(kept, None, "{place}");
+            }
+            assert_eq!(
+                cx.address_kept(UUID, "sentinel", "lab", "X", false),
+                None,
+                "{place}"
+            );
         }
     }
 

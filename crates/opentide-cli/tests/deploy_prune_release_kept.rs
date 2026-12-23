@@ -96,6 +96,18 @@ fn derived() -> [(&'static str, &'static str, String, String); 4] {
 /// A workspace whose `platform` has the tenant `lab`, taking PREVIEW and
 /// RELEASE runs, and the rules `rules` (file name, text).
 fn workspace(platform: &str, setup: &str, rules: &[(&str, String)]) -> tempfile::TempDir {
+    workspace_taking(BOTH, platform, setup, rules)
+}
+
+const BOTH: &str = "\"PREVIEW\", \"RELEASE\"";
+
+/// [`workspace`], its tenant taking *strategies* (a TOML array's items).
+fn workspace_taking(
+    strategies: &str,
+    platform: &str,
+    setup: &str,
+    rules: &[(&str, String)],
+) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let platforms = dir.path().join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&platforms).unwrap();
@@ -103,7 +115,7 @@ fn workspace(platform: &str, setup: &str, rules: &[(&str, String)]) -> tempfile:
         platforms.join(format!("{platform}.toml")),
         format!(
             "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \
-             \"lab\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n[tenants.setup]\n{setup}"
+             \"lab\"\nstrategies = [{strategies}]\n[tenants.setup]\n{setup}"
         ),
     )
     .unwrap();
@@ -142,13 +154,23 @@ fn git(ws: &Path, args: &[&str]) {
 /// `HEAD` is the merge of `delete` into `main`, whose first parent is the
 /// base. A local run reads the same deletion from the last commit.
 fn deleted_by_the_change(ws: &Path, file: &str) {
+    changed_by_the_change(ws, file, None);
+}
+
+/// [`deleted_by_the_change`], the change writing *text* to `file` instead
+/// when it is given.
+fn changed_by_the_change(ws: &Path, file: &str, text: Option<&str>) {
     git(ws, &["init", "-q"]);
     git(ws, &["add", "-A"]);
     git(ws, &["commit", "-q", "-m", "base"]);
     git(ws, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     git(ws, &["checkout", "-q", "-b", "delete"]);
-    git(ws, &["rm", "-q", &format!("objects/rules/{file}")]);
-    git(ws, &["commit", "-q", "-m", "delete"]);
+    let path = format!("objects/rules/{file}");
+    match text {
+        Some(text) => std::fs::write(ws.join(&path), text).unwrap(),
+        None => git(ws, &["rm", "-q", &path]),
+    }
+    git(ws, &["commit", "-q", "-am", "change"]);
     git(ws, &["update-ref", "refs/remotes/origin/delete", "HEAD"]);
     git(ws, &["checkout", "-q", "main"]);
     git(ws, &["merge", "-q", "--no-ff", "-m", "merge", "delete"]);
@@ -215,10 +237,8 @@ impl std::io::Write for Buffer {
 /// `--prune`.
 fn pruning(platform: &str) -> Args {
     Args {
-        strategies: vec!["RELEASE".into()],
-        platform: Some(platform.to_owned()),
         prune: true,
-        ..Args::default()
+        ..release(platform)
     }
 }
 
@@ -397,67 +417,65 @@ fn a_pull_request_prune_sends_no_delete_to_a_derived_address() {
     }
 }
 
-/// A pull request's `DELETION` status (here `REMOVED`) of a Sentinel rule,
-/// on a tenant that accepts `RELEASE`, sends no delete to the rule's derived
-/// address. A local run sends it.
+/// The `RELEASE` run's arguments on `platform`: the changed rules.
+fn release(platform: &str) -> Args {
+    Args {
+        strategies: vec!["RELEASE".into()],
+        platform: Some(platform.to_owned()),
+        ..Args::default()
+    }
+}
+
+/// A pull request's `DELETION` status (here `REMOVED`) on Sentinel,
+/// Microsoft Defender, Splunk and Elastic, on a tenant that accepts
+/// `RELEASE`, sends no delete to the rule's derived address. A local run
+/// sends it; so does a pull request's run on a `PREVIEW`-only tenant, which
+/// production never deploys (here a `PREVIEW --wide` run, which routes
+/// `DELETION` there).
 #[test]
 fn a_pull_request_deletion_status_sends_no_delete_to_a_derived_address() {
-    for place in [Place::PullRequest, Place::Local] {
-        let ws = workspace(
-            "sentinel",
-            SENTINEL_SETUP,
-            &[(
+    for (platform, setup, block, address) in derived() {
+        let removed = block.replacen("PRODUCTION", "REMOVED", 1);
+        for (strategies, place, strategy) in [
+            (BOTH, Place::PullRequest, "RELEASE"),
+            (BOTH, Place::Local, "RELEASE"),
+            ("\"PREVIEW\"", Place::PullRequest, "PREVIEW"),
+        ] {
+            let ws = workspace_taking(
+                strategies,
+                platform,
+                setup,
+                &[("gone.yaml", rule("Gone rule", GONE, &block))],
+            );
+            changed_by_the_change(
+                ws.path(),
                 "gone.yaml",
-                rule("Gone rule", GONE, &sentinel_block("PRODUCTION")),
-            )],
-        );
-        git(ws.path(), &["init", "-q"]);
-        git(ws.path(), &["add", "-A"]);
-        git(ws.path(), &["commit", "-q", "-m", "base"]);
-        git(
-            ws.path(),
-            &["update-ref", "refs/remotes/origin/main", "HEAD"],
-        );
-        git(ws.path(), &["checkout", "-q", "-b", "delete"]);
-        std::fs::write(
-            ws.path().join("objects/rules/gone.yaml"),
-            rule("Gone rule", GONE, &sentinel_block("REMOVED")),
-        )
-        .unwrap();
-        git(ws.path(), &["commit", "-q", "-am", "remove"]);
-        git(
-            ws.path(),
-            &["update-ref", "refs/remotes/origin/delete", "HEAD"],
-        );
-        git(ws.path(), &["checkout", "-q", "main"]);
-        git(
-            ws.path(),
-            &["merge", "-q", "--no-ff", "-m", "merge", "delete"],
-        );
-        let (registry, recorder) = recorder("sentinel");
-        let args = Args {
-            strategies: vec!["RELEASE".into()],
-            platform: Some("sentinel".to_owned()),
-            ..Args::default()
-        };
+                Some(&rule("Gone rule", GONE, &removed)),
+            );
+            let id: &'static str = Box::leak(platform.to_owned().into_boxed_str());
+            let (registry, recorder) = recorder(id);
+            let mut args = release(platform);
+            args.strategies = vec![strategy.into()];
+            // A PREVIEW run routes a DELETION status with --wide.
+            args.wide = strategy == "PREVIEW";
 
-        let (sent, log) = deploy(ws.path(), &args, place, &registry);
+            let (sent, log) = deploy(ws.path(), &args, place, &registry);
 
-        let seen = recorder.seen.lock().unwrap().clone();
-        match place {
-            Place::PullRequest => {
-                assert_eq!(seen, [], "{log}");
-                assert_kept(&sent, &log, GONE);
-            }
-            Place::Local => {
+            let seen = recorder.seen.lock().unwrap().clone();
+            let case = format!("{platform} {strategies} {place:?}");
+            if strategies == BOTH && place == Place::PullRequest {
+                assert_eq!(seen, [], "{case}: {log}");
+                assert_kept(&sent, &log, &address);
+            } else {
                 assert_eq!(
                     seen,
                     [Seen {
-                        rule_id: GONE.to_owned(),
+                        rule_id: address.clone(),
                         operation: Operation::Delete,
                     }],
-                    "{log}"
+                    "{case}: {log}"
                 );
+                assert!(!log.contains(KEPT_CODE), "{case}: {log}");
             }
         }
     }
@@ -497,6 +515,16 @@ fn received(rt: &tokio::runtime::Runtime, server: &wiremock::MockServer) -> Vec<
 /// A HarfangLab workspace on *server* whose change deleted a rule of
 /// *block*.
 fn harfanglab(server: &wiremock::MockServer, block: &str) -> tempfile::TempDir {
+    harfanglab_changed(server, block, None)
+}
+
+/// [`harfanglab`], the change writing the rule with *changed* as its block
+/// instead of deleting it, when it is given.
+fn harfanglab_changed(
+    server: &wiremock::MockServer,
+    block: &str,
+    changed: Option<&str>,
+) -> tempfile::TempDir {
     let ws = workspace(
         "harfanglab",
         &format!(
@@ -506,7 +534,8 @@ fn harfanglab(server: &wiremock::MockServer, block: &str) -> tempfile::TempDir {
         ),
         &[("gone.yaml", rule("Gone rule", GONE, block))],
     );
-    deleted_by_the_change(ws.path(), "gone.yaml");
+    let changed = changed.map(|changed| rule("Gone rule", GONE, changed));
+    changed_by_the_change(ws.path(), "gone.yaml", changed.as_deref());
     ws
 }
 
@@ -562,14 +591,9 @@ const YARA_FILES: &str = "/api/data/threat_intelligence/YaraFile/";
 /// look for it); a local run finds it and deletes it.
 #[test]
 fn a_pull_request_prune_sends_no_delete_to_a_yara_file_found_by_marker() {
-    let marked = serde_json::json!({
-        "id": "42",
-        "source_id": "yara-src",
-        "content": format!("rule r {{ meta: id = \"{GONE}\" condition: true }}"),
-    });
     for place in [Place::PullRequest, Place::Local] {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let server = harfanglab_tenant(&rt, std::slice::from_ref(&marked));
+        let server = harfanglab_tenant(&rt, &[marked_file()]);
         let ws = harfanglab(&server, YARA_BLOCK);
 
         let (sent, log) = deploy(
@@ -593,6 +617,57 @@ fn a_pull_request_prune_sends_no_delete_to_a_yara_file_found_by_marker() {
                 ],
                 "{log}"
             ),
+        }
+    }
+}
+
+fn marked_file() -> serde_json::Value {
+    serde_json::json!({
+        "id": "42",
+        "source_id": "yara-src",
+        "content": format!("rule r {{ meta: id = \"{GONE}\" condition: true }}"),
+    })
+}
+
+/// A pull request's `DELETION` status of a HarfangLab rule, on a tenant
+/// that accepts `RELEASE`, sends no delete: not to the Sigma rule its UUID
+/// addresses, and not to a YARA file no shard binds, which it does not look
+/// for by marker. A local run deletes both.
+#[test]
+fn a_pull_request_deletion_status_sends_no_harfanglab_delete() {
+    let sigma_delete = format!("DELETE /api/data/threat_intelligence/SigmaRule/{GONE}/");
+    for (block, local, address) in [
+        (SIGMA_BLOCK, vec![sigma_delete], GONE),
+        (
+            YARA_BLOCK,
+            vec![
+                format!("GET {YARA_FILES}"),
+                format!("DELETE {YARA_FILES}42/"),
+            ],
+            "marker",
+        ),
+    ] {
+        let removed = block.replacen("STAGING", "REMOVED", 1);
+        for place in [Place::PullRequest, Place::Local] {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let server = harfanglab_tenant(&rt, &[marked_file()]);
+            let ws = harfanglab_changed(&server, block, Some(&removed));
+
+            let (sent, log) = deploy(
+                ws.path(),
+                &release("harfanglab"),
+                place,
+                &opentide_connectors::builtin(),
+            );
+
+            let got = received(&rt, &server);
+            match place {
+                Place::PullRequest => {
+                    assert_eq!(got, Vec::<String>::new(), "{log}");
+                    assert_kept(&sent, &log, address);
+                }
+                Place::Local => assert_eq!(got, local, "{log}"),
+            }
         }
     }
 }

@@ -464,6 +464,29 @@ fn assert_exit(run: &Run, status: Status, exit: ExitCode, place: &str) {
     assert_eq!(run.sent.result.exit, exit, "{place}");
 }
 
+/// deployment 1.20: a pull request's deletion of a rule no shard binds, on a
+/// tenant that accepts RELEASE, is never looked for by marker, since it could
+/// find the default branch's rule. Nothing is sent, the rule is skipped with
+/// `deployment_state_shard_kept`, and the run succeeds.
+fn assert_kept_for_production(run: &Run, place: &str) {
+    assert_eq!((run.lookups(), run.calls()), (0, 0), "{place}");
+    assert_eq!(applied(&run.seen), [], "{place}");
+    let row = run.row();
+    assert_eq!(text(row, "status"), Some("skipped"), "{place}");
+    let reason = text(row, "reason").unwrap();
+    assert!(
+        reason.contains("by its marker") && reason.contains("nothing was sent"),
+        "{place}: {reason}"
+    );
+    assert!(
+        run.log.contains("deployment_state_shard_kept"),
+        "{place}: {}",
+        run.log
+    );
+    assert_eq!(run.shard(), "", "{place}");
+    assert_exit(run, Status::Completed, ExitCode::Success, place);
+}
+
 /// A rule with no id whose lookup finds none is created, after one lookup,
 /// and the id the tenant returned is recorded.
 #[test]
@@ -654,7 +677,8 @@ fn a_disablement_adopts_the_rule_it_finds_and_records_its_id() {
     }
 }
 
-/// A delete finds the rule by its marker and deletes it, recording nothing.
+/// A delete finds the rule by its marker and deletes it, recording nothing;
+/// a pull request's leaves it to the production run.
 #[test]
 fn a_deletion_adopts_the_rule_it_finds_and_records_nothing() {
     for (place, env) in PLACES {
@@ -663,6 +687,10 @@ fn a_deletion_adopts_the_rule_it_finds_and_records_nothing() {
             ("RELEASE", "REMOVED", None),
             (true, vec![ids(&[FOUND])]),
         );
+        if place == "pull request" {
+            assert_kept_for_production(&run, place);
+            continue;
+        }
         assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
         assert_eq!(
             applied(&run.seen),
@@ -689,13 +717,18 @@ fn a_deletion_adopts_the_rule_it_finds_and_records_nothing() {
 
 /// A disable or a delete that finds no rule carrying the marker has nothing to
 /// act on: the rule is skipped with a warning, as a rule with no id always
-/// was; nothing is applied and the run does not fail.
+/// was; nothing is applied and the run does not fail. A pull request's
+/// delete does not look ([`assert_kept_for_production`]).
 #[test]
 fn a_disablement_or_deletion_that_finds_nothing_is_skipped_with_a_warning() {
     for (place, env) in PLACES {
         for (status, verb) in [("DISABLED", "disable"), ("REMOVED", "delete")] {
             let run = run_in(env, ("RELEASE", status, None), (true, vec![ids(&[])]));
             let at = format!("{place} {status}");
+            if place == "pull request" && status == "REMOVED" {
+                assert_kept_for_production(&run, &at);
+                continue;
+            }
             assert_eq!((run.lookups(), run.calls()), (1, 1), "{at}");
             assert_eq!(applied(&run.seen), [], "{at}");
             let row = run.row();
