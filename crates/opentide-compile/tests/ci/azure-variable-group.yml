@@ -934,9 +934,18 @@ stages:
                       git reset -q --soft "$(cat "$(git rev-parse --git-path opentide-state-base)")"
                     fi
                     writeback_status=0
-                    for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+                    for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
                       if [ -d "$state_dir" ] || [ -n "$(git ls-files -- "$state_dir")" ]; then
                         git add -A -- "$state_dir"
+                      fi
+                    done
+                    for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+                      if [ -d "$record_dir" ] || [ -n "$(git ls-files -- "$record_dir")" ]; then
+                        if ! git add -A -- "$record_dir" 2>/dev/null; then
+                          git add -u -- "$record_dir"
+                          echo "inflight_record_ignored: Git ignores $record_dir, so the fold's changes to records not yet committed there are left out of the deployment state commit. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+                          writeback_status=1
+                        fi
                       fi
                     done
                     git diff -z --name-only -- objects/rules > "$(git rev-parse --git-path opentide-rule-files)"
@@ -981,18 +990,43 @@ stages:
                       git fetch origin main
                       if ! git rebase -q --onto FETCH_HEAD HEAD~1; then
                         git rebase --abort
-                        echo "The rule write-back conflicts with the default branch: pushing the deployment state alone so no vendor id is lost." >&2
-                        writeback_status=1
                         git reset -q --hard FETCH_HEAD
                         if ! opentide deploy replay-state "$state_commit"; then
                           echo "Could not replay the deployment state onto the default branch." >&2
                           exit 1
                         fi
-                        for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+                        for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
                           if [ -d "$state_dir" ] || [ -n "$(git ls-files -- "$state_dir")" ]; then
                             git add -A -- "$state_dir"
                           fi
                         done
+                        for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+                          if [ -d "$record_dir" ] || [ -n "$(git ls-files -- "$record_dir")" ]; then
+                            if ! git add -A -- "$record_dir" 2>/dev/null; then
+                              git add -u -- "$record_dir"
+                              echo "inflight_record_ignored: Git ignores $record_dir, so the fold's changes to records not yet committed there are left out of the deployment state commit. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+                              writeback_status=1
+                            fi
+                          fi
+                        done
+                        # The rule write-back is kept when the default branch has not changed
+                        # one of its files since this run's base: the conflict was in the state
+                        # or a record a staging run published meanwhile, not in a rule.
+                        git diff -z --name-only "$state_commit^" "$state_commit" -- objects/rules > "$(git rev-parse --git-path opentide-rule-files)"
+                        rules_conflict=0
+                        while IFS= read -r -d '' rule_file; do
+                          if ! git diff --quiet "$state_commit^" HEAD -- ":(literal)$rule_file"; then
+                            rules_conflict=1
+                          fi
+                        done < "$(git rev-parse --git-path opentide-rule-files)"
+                        if [ "$rules_conflict" -eq 1 ]; then
+                          echo "The rule write-back conflicts with the default branch: pushing the deployment state alone so no vendor id is lost." >&2
+                          writeback_status=1
+                        else
+                          while IFS= read -r -d '' rule_file; do
+                            git checkout -q "$state_commit" -- ":(literal)$rule_file"
+                          done < "$(git rev-parse --git-path opentide-rule-files)"
+                        fi
                         if git diff --staged --quiet; then
                           echo "The default branch already holds this deployment state." >&2
                           state_published=1

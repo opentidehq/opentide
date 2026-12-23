@@ -1,7 +1,9 @@
 //! The generated GitHub production job's steps, run against a bare `origin`:
 //! the overlay takes the inflight records from the default-branch tip, and
 //! the write-back commits what the fold changed in them (deployment-state
-//! CI requirements 2 and 4). The deploy is a stand-in that folds by hand.
+//! CI requirements 2 and 4), merging a record a staging job published
+//! meanwhile through the real `opentide deploy replay-state` (requirement
+//! 5). The deploy is a stand-in that folds by hand.
 //! GitLab and Azure run the same scripts (`scripts.sh.j2`'s `overlay` and
 //! `writeback`).
 
@@ -113,6 +115,11 @@ struct Scene {
 
 impl Scene {
     fn new(published: &[(&str, &str)]) -> Self {
+        Self::with_base(&[], published)
+    }
+
+    /// As [`Scene::new`], the commit the job checks out also holding *base*.
+    fn with_base(base: &[(&str, &str)], published: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (origin, seed, work) = (
             dir.path().join("origin.git"),
@@ -124,7 +131,10 @@ impl Scene {
         std::fs::create_dir_all(&seed).unwrap();
         git(&seed, &["init", "-q", "-b", "main"]);
         put(&seed, "objects/rules/rule.yaml", "name: the merged rule\n");
-        git(&seed, &["add", "-A"]);
+        for (path, text) in base {
+            put(&seed, path, text);
+        }
+        git(&seed, &["add", "-f", "-A"]);
         git(&seed, &["commit", "-q", "-m", "the merge"]);
         git(&seed, &["push", "-q", origin.to_str().unwrap(), "main"]);
         git(
@@ -139,7 +149,7 @@ impl Scene {
         for (path, text) in published {
             put(&seed, path, text);
         }
-        git(&seed, &["add", "-A"]);
+        git(&seed, &["add", "-f", "-A"]);
         git(
             &seed,
             &[
@@ -189,6 +199,7 @@ impl Scene {
                 "#!/bin/bash\n\
                  case \"$*\" in\n\
                  *--dry-run*) exit 0 ;;\n\
+                 'validate --strict '*) exit 0 ;;\n\
                  'deploy replay-state '*) exec '{real}' \"$@\" ;;\n\
                  'deploy --strategy RELEASE'*)\n  \
                  if [ -f '{path}' ]; then echo seen > '{seen}'; fi\n  \
@@ -292,60 +303,154 @@ fn a_records_displaced_id_reaches_the_default_branch() {
     assert_eq!(scene.main(DUPLICATES).as_deref(), Some(folded));
 }
 
+const RULE: &str = "objects/rules/rule.yaml";
+const FALCO: &str = ".opentide/inflight/sysdig-falco/eu3.json";
+const PROMOTED: &str = "name: the merged rule\nstatus: production\n";
+
+/// A shard binding the rule to *id* on SentinelOne `lab`, as deploy writes it.
+fn shard(id: &str) -> String {
+    use opentide_workspace::MemoryFs;
+    use opentide_workspace::state::shard::{ExternalId, Shard};
+    let mut shard = Shard::load(
+        &MemoryFs::new(),
+        Path::new("/ws"),
+        "00000000-0000-4000-8003-000000000041",
+    )
+    .unwrap();
+    shard
+        .set("sentinel_one", "lab", &ExternalId::Text(id.to_owned()))
+        .unwrap();
+    shard.render().unwrap()
+}
+
+fn falco_key(name: &str) -> opentide_workspace::sysdig_falco::Key {
+    opentide_workspace::sysdig_falco::Key {
+        kind: opentide_workspace::sysdig_falco::Kind::Macro,
+        name: name.to_owned(),
+        append: false,
+    }
+}
+
+/// The Falco record of `eu3` holding *entries* (name, id, change number).
+fn falco_record(entries: &[(&str, &str, u64)]) -> String {
+    use opentide_workspace::MemoryFs;
+    use opentide_workspace::state::inflight::{Change, FalcoRecord, Forge};
+    let mut record = FalcoRecord::load(&MemoryFs::new(), Path::new("/ws"), "eu3").unwrap();
+    for (name, id, number) in entries {
+        let change = Change {
+            forge: Forge::GitHub,
+            number: *number,
+            url: format!("https://example.test/{number}"),
+            version: None,
+            recorded_at: "2026-12-21T10:00:00+00:00".to_owned(),
+            merged: false,
+        };
+        record.bind(&falco_key(name), id, None, change).unwrap();
+    }
+    record.render().unwrap()
+}
+
+/// The names the `eu3` Falco record on `main` holds.
+fn falco_names(scene: &Scene) -> Vec<String> {
+    let text = scene.main(FALCO).unwrap();
+    let record =
+        opentide_workspace::state::inflight::FalcoRecord::from_file(Path::new(FALCO), &text)
+            .unwrap();
+    record
+        .entries
+        .into_iter()
+        .map(|entry| entry.key.name)
+        .collect()
+}
+
+/// The stand-in deploy: binds the rule in its shard, promotes the rule file
+/// and folds the Falco record's `m` away (the record is deleted).
+fn deploy_and_fold() -> String {
+    format!(
+        "mkdir -p .opentide/states/deployment\n  \
+         printf '%s' '{shard}' > '{SHARD}'\n  \
+         printf '%s' '{PROMOTED}' > '{RULE}'\n  \
+         rm -f '{FALCO}'",
+        shard = shard("100"),
+    )
+}
+
 /// A staging job published the same record while production deployed: the
 /// write-back's rebase conflicts on it, and the replay merges the record per
 /// entry (this run's fold removed `m`, the staging job added `n`) rather
-/// than keep either side's file.
+/// than keep either side's file. No rule file conflicted, so the rule's
+/// promotion is kept and the job succeeds.
 #[test]
-fn a_record_a_staging_job_publishes_meanwhile_is_merged_not_overwritten() {
-    use opentide_workspace::MemoryFs;
-    use opentide_workspace::state::inflight::{Change, FalcoRecord, Forge};
-    use opentide_workspace::sysdig_falco::{Key, Kind};
-
-    const FALCO: &str = ".opentide/inflight/sysdig-falco/eu3.json";
-    let key = |name: &str| Key {
-        kind: Kind::Macro,
-        name: name.to_owned(),
-        append: false,
-    };
-    let record = |entries: &[(&str, &str, u64)]| {
-        let mut record = FalcoRecord::load(&MemoryFs::new(), Path::new("/ws"), "eu3").unwrap();
-        for (name, id, number) in entries {
-            let change = Change {
-                forge: Forge::GitHub,
-                number: *number,
-                url: format!("https://example.test/{number}"),
-                version: None,
-                recorded_at: "2026-12-21T10:00:00+00:00".to_owned(),
-                merged: false,
-            };
-            record.bind(&key(name), id, None, change).unwrap();
-        }
-        record.render().unwrap()
-    };
-    let scene = Scene::new(&[(FALCO, &record(&[("m", "7", 41)]))]);
+fn a_record_a_staging_job_publishes_meanwhile_is_merged_and_the_job_succeeds() {
+    let scene = Scene::new(&[(FALCO, &falco_record(&[("m", "7", 41)]))]);
     let outputs = scene.steps(
         FALCO,
-        &format!("rm -f '{FALCO}'"),
-        &[(FALCO, Some(&record(&[("m", "7", 41), ("n", "8", 42)])))],
+        &deploy_and_fold(),
+        &[(
+            FALCO,
+            Some(&falco_record(&[("m", "7", 41), ("n", "8", 42)])),
+        )],
+    );
+    succeeded(&outputs);
+    assert!(scene.seen());
+    assert_eq!(scene.main(SHARD), Some(shard("100")));
+    assert_eq!(scene.main(RULE).as_deref(), Some(PROMOTED));
+    assert_eq!(falco_names(&scene), ["n"]);
+}
+
+/// The same race, but the default branch also changed the promoted rule
+/// file: the rule write-back is dropped and the job fails after publishing
+/// the deployment state, the merged record with it.
+#[test]
+fn a_rule_file_the_default_branch_changed_meanwhile_drops_the_rule_write_back() {
+    let scene = Scene::new(&[(FALCO, &falco_record(&[("m", "7", 41)]))]);
+    let theirs = "name: the merged rule, edited\n";
+    let outputs = scene.steps(
+        FALCO,
+        &deploy_and_fold(),
+        &[
+            (
+                FALCO,
+                Some(&falco_record(&[("m", "7", 41), ("n", "8", 42)])),
+            ),
+            (RULE, Some(theirs)),
+        ],
     );
     succeeded(&outputs[..2]);
     let writeback = &outputs[2];
-    let stderr = String::from_utf8_lossy(&writeback.stderr);
-    // The rule write-back is dropped (there is none here) and the job fails
-    // after publishing the replayed state, as on every conflicting rebase.
     assert!(!writeback.status.success(), "{writeback:?}");
+    let stderr = String::from_utf8_lossy(&writeback.stderr);
     assert!(
         stderr.contains("pushing the deployment state alone"),
         "{stderr}"
     );
-    let text = scene
-        .main(FALCO)
-        .expect("the record was overwritten by a delete");
-    let merged = FalcoRecord::from_file(Path::new(FALCO), &text).unwrap();
-    assert!(merged.get(&key("m")).is_none(), "{text}");
-    assert_eq!(
-        merged.get(&key("n")).map(|entry| entry.id.as_str()),
-        Some("8")
+    assert_eq!(scene.main(SHARD), Some(shard("100")));
+    assert_eq!(scene.main(RULE).as_deref(), Some(theirs));
+    assert_eq!(falco_names(&scene), ["n"]);
+}
+
+/// `.opentide/inflight/` is in `.gitignore` though a record there is
+/// tracked: the fold's deletion of the tracked record and the shard are
+/// still committed and pushed, the record the fold created there is left
+/// out, and the job fails with `inflight_record_ignored`.
+#[test]
+fn an_ignored_record_folder_never_blocks_the_state_commit() {
+    let scene = Scene::with_base(
+        &[(".gitignore", ".opentide/inflight/\n")],
+        &[(FALCO, &falco_record(&[("m", "7", 41)]))],
     );
+    let fold = format!(
+        "{}\n  mkdir -p .opentide/inflight/deployment\n  printf '%s' '{{}}' > '{RECORD}'",
+        deploy_and_fold()
+    );
+    let outputs = scene.steps(FALCO, &fold, &[]);
+    succeeded(&outputs[..2]);
+    let writeback = &outputs[2];
+    assert!(!writeback.status.success(), "{writeback:?}");
+    let stderr = String::from_utf8_lossy(&writeback.stderr);
+    assert!(stderr.contains("inflight_record_ignored"), "{stderr}");
+    assert_eq!(scene.main(SHARD), Some(shard("100")));
+    assert_eq!(scene.main(RULE).as_deref(), Some(PROMOTED));
+    assert_eq!(scene.main(FALCO), None);
+    assert_eq!(scene.main(RECORD), None);
 }
