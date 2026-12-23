@@ -263,7 +263,8 @@ fails when this table, its counts or those pages disagree with the registry.
    its spec's "Pull-request staging" section says. No doc tells users to give a platform no
    staging tenant, or to deploy it to production only. `xtask/tests/platform_docs.rs` fails
    while a platform of the registry refuses a pull-request create, or adopts by marker and does
-   not retire (its exceptions: `RETIRES_STAGED_PENDING`).
+   not retire, or while Sysdig's Falco definitions or Splunk's macros are not adopted by name (its
+   exceptions, each naming its issue: `RETIRES_STAGED_PENDING`, `NAME_KEYED_ADOPTION_PENDING`).
 
 ## Docs
 

@@ -335,8 +335,8 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 - [ ] A language that comes with a new platform: the platform is held to the root `AGENTS.md`
   "Definition of done" item 7 and [`review-checklist`](../review-checklist/SKILL.md) item 8:
   pull-request staging creates, adopts by marker and retires. It deploys to a staging tenant
-  from a pull request (create, update, disable, delete) as from the production job, finds an
-  earlier run's rule by its marker (`adopts_by_marker`), and deletes the staging copy of a change
+  from a pull request (create, update, disable, delete) as from the production job and, where
+  the vendor assigns the rule id, finds an earlier run's rule by its marker (`adopts_by_marker`), and deletes the staging copy of a change
   closed unmerged (`Deployer::retires_staged()`), its spec's "Pull-request staging" section
   first.
 - [ ] A companion pull request on [opentidehq/skills](https://github.com/opentidehq/skills) (the
