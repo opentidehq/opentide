@@ -432,6 +432,20 @@ reason = "pySigma reads YAML with PyYAML, which keeps the last of a repeated key
 paths = ["crates/testdata/conformance/sigma/invalid/sigma_duplicate_key.standard.sigma"]
 
 [[sigma]]
+id = "sigma-cidr-zone"
+check = "engine_stricter"
+error_codes = ["sigma_invalid_cidr"]
+reason = "pySigma takes an IPv6 zone id in a `cidr` value (`fe80::%eth0/64`), which it reads with `ipaddress`, and drops it when it expands the network. A zone names an interface of one host, so it is no part of a network: the engine refuses it, whatever the dialect (#4529)."
+paths = ["crates/testdata/conformance/sigma/invalid/sigma_invalid_cidr.harfanglab.sigma"]
+
+[[sigma]]
+id = "sigma-search-without-value"
+check = "engine_stricter"
+error_codes = ["sigma_attribute_type"]
+reason = "pySigma loads a search identifier with no value (`selection:`, `~`, `!!null x`) as a test for null of no field. The engine refuses it, whatever the dialect: a search with nothing under it is unfinished (#4529)."
+paths = ["crates/testdata/conformance/sigma/invalid/sigma_attribute_type.harfanglab.sigma"]
+
+[[sigma]]
 id = "sigma-harfanglab-aggregation"
 check = "pysigma_stricter"
 reason = "A Sigma 1 aggregation other than `count()` (`| max(x) > 5`) is a warning under the harfanglab dialect (sigma_aggregation), whose support HarfangLab does not document; pySigma 2 refuses the pipe syntax in a condition (SigmaConditionError). `count()`, which HarfangLab's tenant refuses, is an error there too (#4196), as is every aggregation under the standard dialect."

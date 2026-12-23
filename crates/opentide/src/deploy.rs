@@ -204,6 +204,8 @@ impl Workspace {
         )?;
         let request = Request {
             records_inflight: false,
+            // The SDK's plan folds no inflight record.
+            refused: std::collections::BTreeMap::new(),
             strategies: options
                 .strategies
                 .iter()

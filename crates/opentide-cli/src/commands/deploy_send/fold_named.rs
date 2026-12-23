@@ -47,17 +47,18 @@ pub(super) fn fold_named_records(
     root: &Path,
     ask: &dyn Fn(&Change) -> Merged,
     release_tenant: &dyn Fn(&str, &str) -> bool,
+    events: super::fold::Events,
 ) -> Vec<(String, StateError)> {
     let mut failed = Vec::new();
-    for (tenant, path) in tenants(&falco_record_dir(root), &mut failed, root) {
+    for (tenant, path) in tenants(fs, &falco_record_dir(root), &mut failed, root) {
         match fold_falco_one(fs, root, &tenant, ask, release_tenant(SYSDIG, &tenant)) {
-            Ok(folded) => log_falco(&tenant, &folded),
+            Ok(folded) => log_falco(&tenant, &folded, events),
             Err(error) => failed.push((relative(root, &path), error)),
         }
     }
-    for (tenant, path) in tenants(&macros_record_dir(root), &mut failed, root) {
+    for (tenant, path) in tenants(fs, &macros_record_dir(root), &mut failed, root) {
         match fold_macros_one(fs, root, &tenant, ask, release_tenant(SPLUNK, &tenant)) {
-            Ok(folded) => log_macros(&tenant, &folded),
+            Ok(folded) => log_macros(&tenant, &folded, events),
             Err(error) => failed.push((relative(root, &path), error)),
         }
     }
@@ -77,11 +78,12 @@ pub(super) fn fold_named_records(
 /// The tenants whose records *dir* holds (each `<tenant>.json`), by name,
 /// with their paths. A folder that cannot be listed is a failure of its own.
 fn tenants(
+    fs: &dyn WriteFs,
     dir: &Path,
     failed: &mut Vec<(String, StateError)>,
     root: &Path,
 ) -> Vec<(String, PathBuf)> {
-    let entries = match std::fs::read_dir(dir) {
+    let entries = match fs.read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(error) => {
@@ -96,12 +98,13 @@ fn tenants(
         }
     };
     let mut tenants: Vec<(String, PathBuf)> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .into_iter()
+        // A link or a name that is not UTF-8 is not a record (as the run
+        // has always listed them).
+        .filter(|entry| entry.kind == opentide_workspace::fs::EntryKind::File && !entry.symlink)
         .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let tenant = name.strip_suffix(".json")?.to_owned();
-            Some((tenant, entry.path()))
+            let tenant = entry.file_name.to_str()?.strip_suffix(".json")?.to_owned();
+            Some((tenant, dir.join(&entry.file_name)))
         })
         .collect();
     tenants.sort();
@@ -218,7 +221,7 @@ fn outcome_name(outcome: &NamedOutcome) -> Option<&'static str> {
     }
 }
 
-fn log_falco(tenant: &str, folded: &[FoldedEntry<Key>]) {
+fn log_falco(tenant: &str, folded: &[FoldedEntry<Key>], events: super::fold::Events) {
     for entry in folded {
         let Some(outcome) = outcome_name(&entry.outcome) else {
             continue;
@@ -236,7 +239,8 @@ fn log_falco(tenant: &str, folded: &[FoldedEntry<Key>]) {
                 name,
                 append,
                 displaced = former.as_str(),
-                "inflight_displaced"
+                "{}",
+                events.displaced
             );
         }
         tracing::info!(
@@ -246,12 +250,13 @@ fn log_falco(tenant: &str, folded: &[FoldedEntry<Key>]) {
             name,
             append,
             outcome,
-            "inflight_folded"
+            "{}",
+            events.folded
         );
     }
 }
 
-fn log_macros(tenant: &str, folded: &[FoldedEntry<MacroKey>]) {
+fn log_macros(tenant: &str, folded: &[FoldedEntry<MacroKey>], events: super::fold::Events) {
     for entry in folded {
         let Some(outcome) = outcome_name(&entry.outcome) else {
             continue;
@@ -263,7 +268,8 @@ fn log_macros(tenant: &str, folded: &[FoldedEntry<MacroKey>]) {
             name = entry.key.name.as_str(),
             arity = entry.key.arity,
             outcome,
-            "inflight_folded"
+            "{}",
+            events.folded
         );
     }
 }
