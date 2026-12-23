@@ -572,9 +572,23 @@ fn leave_older(
     change: &Change,
 ) -> Result<(), StateError> {
     let platform = super::sysdig::PLATFORM;
-    let shards = Shard::load(fs, workspace, object_uuid)?.sysdig_binding(tenant);
+    let failed = |error: &str| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "the inflight id record of {object_uuid} may still list this change against an \
+                 older {platform} rule on tenant {:?}, and could not be updated ({error}). The \
+                 next run of this change writes it again.",
+                tenant.trim()
+            ),
+        )
+    };
+    let shards = Shard::load(fs, workspace, object_uuid)
+        .map_err(|error| failed(&error.message))?
+        .sysdig_binding(tenant);
     let named = |id: &str| shards.as_ref().is_some_and(|shards| names(shards, id));
-    let older = DeploymentRecord::load(fs, workspace, object_uuid)?
+    let older = DeploymentRecord::load(fs, workspace, object_uuid)
+        .map_err(|error| failed(&error.message))?
         .sysdig_binding(tenant)
         .filter(|older| !named(&older.id));
     let Some(older) = older else {
@@ -605,20 +619,7 @@ fn leave_older(
         Ok(released)
     })
     .map(|_| ())
-    .map_err(|error| {
-        StateError::new(
-            "deployment_state_write_failed",
-            format!(
-                "the inflight id record of {object_uuid} still lists this change against {} rule \
-                 {} on tenant {:?}, and could not be written ({}). The next run of this change \
-                 writes it again.",
-                platform,
-                older.id,
-                tenant.trim(),
-                write_error_text(&error)
-            ),
-        )
-    })
+    .map_err(|error| failed(&write_error_text(&error)))
 }
 
 /// The id the rule's inflight id record binds on *tenant* of *platform*, for
@@ -2104,6 +2105,37 @@ mod inflight_tests {
             .unwrap();
         record.save(&OsFs).unwrap();
         assert_eq!(write("45"), Some(vec![older, new, next]));
+    }
+
+    /// The shard's rule was used and the record does not read: it may still
+    /// list this change, so the write fails as every other does, and the file
+    /// stays as it is.
+    #[test]
+    fn the_shards_rule_used_beside_a_record_that_does_not_read_is_a_failed_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard.set_sysdig("lab", &sysdig("50", vec![])).unwrap();
+        shard.save(&OsFs).unwrap();
+        let path = ws.join(format!(".opentide/inflight/deployment/{UUID}.json"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{").unwrap();
+        let error = super::inflight_sysdig_used(
+            &OsFs,
+            ws,
+            UUID,
+            "lab",
+            &sysdig("50", vec![]),
+            &OffTenant::default(),
+            &change(41),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "deployment_state_write_failed");
+        assert!(
+            error.message.contains("may still list this change"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     }
 
     /// A record that replaces another rule than the shard's does not win: the
