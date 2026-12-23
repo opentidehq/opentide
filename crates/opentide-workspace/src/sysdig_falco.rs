@@ -912,18 +912,24 @@ fn shape(path: &Path, detail: &str) -> StateError {
     )
 }
 
-/// *tenant*'s state file in the workspace at *root*; none recorded is an empty
-/// state.
+/// *tenant*'s state file in the workspace at *root*; none recorded (no file)
+/// is an empty state.
 ///
 /// # Errors
 ///
-/// `deployment_state_shape`: the file is not JSON, breaks
+/// `deployment_state_shape`: the file exists but cannot be read, is not JSON, breaks
 /// `sysdig.falco.state::1.0`, names another tenant than its stem, holds a
 /// key twice, or is not sorted.
 pub fn load_state(fs: &dyn FileSystem, root: &Path, tenant: &str) -> Result<State, StateError> {
     let path = state_path(root, tenant);
-    let Ok(bytes) = fs.read(&path) else {
-        return Ok(State::empty(tenant));
+    // Only a missing file is an empty state: one that cannot be read is not,
+    // or the next write would replace what it holds.
+    let bytes = match fs.read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(State::empty(tenant));
+        }
+        Err(error) => return Err(shape(&path, &format!("cannot be read: {error}"))),
     };
     let state: State = serde_json::from_slice(&bytes)
         .map_err(|error| shape(&path, &format!("cannot be read: {error}")))?;
@@ -1553,6 +1559,27 @@ and container.image.repository startswith registry.example.com/ci/)"""
         save_state(&fs, root, &loaded).unwrap();
         assert!(fs.read(&state_path(root, "eu3")).is_err());
         assert_eq!(load_state(&fs, root, "eu3").unwrap(), State::empty("eu3"));
+    }
+
+    /// A state file that is there but cannot be read is refused, not taken
+    /// for none: the next write would replace every entry it holds.
+    #[test]
+    fn a_state_file_that_cannot_be_read_is_refused_not_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the file goes: reading it fails, and not as missing.
+        std::fs::create_dir_all(state_path(dir.path(), "eu3")).unwrap();
+        let error = load_state(&crate::OsFs, dir.path(), "eu3").unwrap_err();
+        assert_eq!(error.code, "deployment_state_shape");
+        assert!(
+            error.message.contains("cannot be read"),
+            "{}",
+            error.message
+        );
+        let missing = tempfile::tempdir().unwrap();
+        assert_eq!(
+            load_state(&crate::OsFs, missing.path(), "eu3").unwrap(),
+            State::empty("eu3")
+        );
     }
 
     /// The specifications' fixtures of deployment-state 1.16
