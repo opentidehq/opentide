@@ -51,8 +51,8 @@ use serde::de::IgnoredAny;
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
-    DeployWarning, Deployer, Operation, Platform, Prober, RULE_UNCHANGED, TenantContext,
-    TenantState,
+    DeployWarning, Deployer, Operation, Platform, Prober, RULE_UNCHANGED, Retired, StagedDelete,
+    TenantContext, TenantState,
 };
 use crate::deploy::adopt;
 use crate::error::ConnectorError;
@@ -2721,6 +2721,19 @@ async fn confirmed_gone(client: &Client<'_>, rule_id: &str, name: &str) -> Resul
         404 => {}
         _ => return Err(http_failure(&action, &answer).into()),
     }
+    confirm_unlisted(client, rule_id, name).await?;
+    Ok(true)
+}
+
+/// After a `404` to the read of rule *rule_id* named *name*: `Ok` when the
+/// rule-name lookup answers a list in which no rule has the id, so the rule
+/// is gone (#3849).
+///
+/// # Errors
+///
+/// The lookup's failure, a lookup that is not a list of rules each with an
+/// `id`, and a lookup that still lists the id: the rule's failure.
+async fn confirm_unlisted(client: &Client<'_>, rule_id: &str, name: &str) -> Result<(), Failure> {
     let looked_up = client.rules_named(name).await?;
     let unreadable = || {
         Failure::from(ApiError::request(
@@ -2743,7 +2756,50 @@ async fn confirmed_gone(client: &Client<'_>, rule_id: &str, name: &str) -> Resul
             format!("read rule {rule_id} answered 404, but the rule-name lookup still lists it"),
         )));
     }
-    Ok(true)
+    Ok(())
+}
+
+/// Whether *id* is a Sysdig rule id as a binding holds it: a canonical
+/// decimal integer (sysdig-1.1, the binding object), so no sign, space or
+/// leading zero.
+fn is_canonical_rule_id(id: &str) -> bool {
+    id.bytes().all(|byte| byte.is_ascii_digit())
+        && id
+            .parse::<i64>()
+            .is_ok_and(|number| number.to_string() == id)
+}
+
+/// Why the *rule* read for *request* is not the copy to delete (sysdig-1.1,
+/// "The inflight id record"), or `None` when it is: a custom rule of the
+/// binding's kind and of exactly its *name*, and, for a rule the marker is
+/// required of, carrying its marker tag. A tuning carries no marker.
+fn not_the_copy(rule: &Object, name: &str, request: &StagedDelete) -> Option<String> {
+    let id = request.id();
+    if preflight::sysdig_own(rule) {
+        return Some(format!(
+            "Sysdig rule {id} is Sysdig's own (origin Sysdig), which opentide never deletes"
+        ));
+    }
+    if preflight::appends(rule) != request.is_tuning() {
+        let kinds = if request.is_tuning() {
+            "a rule, not the tuning"
+        } else {
+            "a tuning, not the rule"
+        };
+        return Some(format!("Sysdig rule {id} is {kinds} the record binds"));
+    }
+    if rule.get("name").and_then(Json::as_str) != Some(name) {
+        return Some(format!("Sysdig rule {id} is not named {name:?}"));
+    }
+    if request.marker_required() && !request.is_tuning() {
+        let tag = opentide_compile::sysdig::marker_tag(request.uuid());
+        if !preflight::carries(rule, &tag) {
+            return Some(format!(
+                "Sysdig rule {id} does not carry the marker of its rule, the tag {tag}"
+            ));
+        }
+    }
+    None
 }
 
 /// The recorded rule is gone from Sysdig (404): create it again, as a
@@ -2905,6 +2961,11 @@ pub struct Sysdig {
     /// ([`PolicyIndex`]), by tenant name: a drift run asks for them once a
     /// tenant, never once a rule. A deploy has its own ([`tenant_state`]).
     audited: Mutex<std::collections::BTreeMap<String, Arc<PolicyIndex>>>,
+    /// The policies each tenant lists for `retire-staging`, by tenant name:
+    /// listed once a tenant run (sysdig-1.1, Write safety), kept in step
+    /// with the run's own policy writes, and dropped when
+    /// [`begin`](Deployer::begin) opens the tenant again.
+    retiring: Mutex<std::collections::BTreeMap<String, Arc<PolicyIndex>>>,
 }
 
 impl std::fmt::Debug for Sysdig {
@@ -2930,7 +2991,14 @@ impl Sysdig {
         Self {
             clock,
             audited: Mutex::default(),
+            retiring: Mutex::default(),
         }
+    }
+
+    /// The policy index the staging retires of *tenant* share in this run.
+    fn retire_index(&self, tenant: &str) -> Arc<PolicyIndex> {
+        let mut held = self.retiring.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(held.entry(tenant.to_owned()).or_default())
     }
 
     /// The policy listing the read-backs of *tenant* share.
@@ -3020,6 +3088,11 @@ impl Deployer for Sysdig {
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<TenantState, DeployError>> {
         Box::pin(async move {
+            // A new tenant run lists the policies afresh for its retires.
+            self.retiring
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&cx.tenant.label.tenant);
             self.open(cx).await?;
             let index = PolicyIndex::default();
             // sysdig-1.1, Tenant policy checks: before the first rule write,
@@ -3207,6 +3280,163 @@ impl Deployer for Sysdig {
             adopt::deploy(&ADOPTION, request, find, apply).await
         })
     }
+
+    /// Deletes the staging copy of a rule a closed pull request left
+    /// (sysdig-1.1, "The inflight id record"). The request's id must be a
+    /// canonical decimal integer and its binding's name known, else the copy
+    /// is left and nothing is sent. `GET /api/secure/rules/{id}` must then
+    /// answer a rule that is not Sysdig's own, is a tuning exactly when the
+    /// binding is one, has the binding's name, and, for a rule, carries its
+    /// marker tag (not asked of a `displaced` id); any other is left with
+    /// nothing written. A rule then leaves every listed policy that holds
+    /// its name and is deleted; a tuning is only deleted. A `404` to the
+    /// read, which a route answers too, is gone only when the rule-name
+    /// lookup lacks the id (#3849). The rules the binding `replaces` are the
+    /// caller's to pass, each as a request of its own.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or answers another rule, a `404` the lookup does
+    /// not confirm, or a policy write or `DELETE` Sysdig refuses
+    /// ([`RULE_IN_USE`] for a rule a policy still holds), is the rule's
+    /// failure. A refused token (`401`, `403`) or no answer stops the
+    /// tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(self.retire_copy(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+}
+
+impl Sysdig {
+    /// [`Deployer::retire_staged`].
+    async fn retire_copy(
+        &self,
+        cx: TenantContext<'_>,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        let id = request.id();
+        if !is_canonical_rule_id(id) {
+            return Ok(Retired::Left(format!(
+                "{id:?} is not a Sysdig rule id (a canonical decimal integer)"
+            )));
+        }
+        let Some(name) = request.name().filter(|name| !name.is_empty()) else {
+            return Ok(Retired::Left(format!(
+                "the record names no rule for Sysdig rule {id}, so it is not known to be the copy"
+            )));
+        };
+        // The tenant run's one listing, kept in step with its writes.
+        let policies = self.retire_index(tenant);
+        let client = Client::new(cx, &policies).with_clock(Arc::clone(&self.clock));
+        match retire_checked(&client, name, request).await {
+            Ok(retired) => Ok(retired),
+            Err(Failure::Tenant(error)) => Err(tenant_failure(error)),
+            Err(Failure::Rule(mut error)) => {
+                error.message = format!(
+                    "{}; rule {id} of tenant {tenant:?} is left for the next run",
+                    error.message
+                );
+                Err(rule_failure((error, None), tenant))
+            }
+        }
+    }
+}
+
+/// Reads the copy *request* names, checks it is the one, then retires it
+/// ([`retire`]).
+async fn retire_checked(
+    client: &Client<'_>,
+    name: &str,
+    request: &StagedDelete,
+) -> Result<Retired, Failure> {
+    let id = request.id();
+    let Some(answer) = client.get_rule(id).await? else {
+        confirm_unlisted(client, id, name).await?;
+        return Ok(Retired::Gone);
+    };
+    // A `2xx` that is not this rule, or not all of it (a proxy's `{}`, a
+    // rule without the `details` and `tags` every Sysdig rule is read with,
+    // a tuning's `tags: []` included), proves nothing: nothing is written
+    // on it.
+    let rule = answer
+        .as_object()
+        .filter(|rule| {
+            rule.get("id").map(Json::to_text).as_deref() == Some(id)
+                && rule
+                    .get("name")
+                    .and_then(Json::as_str)
+                    .is_some_and(|name| !name.is_empty())
+                && matches!(rule.get("details"), Some(Json::Object(_)))
+                && matches!(rule.get("tags"), Some(Json::Array(_)))
+        })
+        .ok_or_else(|| {
+            ApiError::request(
+                Some(200),
+                format!("read rule {id}: the answer is not the rule asked for"),
+            )
+        })?;
+    if let Some(reason) = not_the_copy(rule, name, request) {
+        return Ok(Retired::Left(reason));
+    }
+    if !request.is_tuning() {
+        name_held_alone(client, id, name).await?;
+    }
+    retire(client, id, name, request.is_tuning()).await?;
+    Ok(Retired::Deleted)
+}
+
+/// Before rule *rule_id* leaves the policies that hold its *name*: `Ok` when
+/// the rule-name lookup lists no other rule of that name but tunings. A
+/// policy holds a rule by name, so leaving it would also detach another
+/// rule of the name (a Sysdig library rule, or one a concurrent create
+/// made), which sysdig-1.1 does not rule out ("Not verified": one custom
+/// rule per name).
+///
+/// # Errors
+///
+/// The lookup's failure, an answer that is not a list of rules each with an
+/// `id`, and another rule of the name: the rule's failure, nothing written.
+async fn name_held_alone(client: &Client<'_>, rule_id: &str, name: &str) -> Result<(), Failure> {
+    let looked_up = client.rules_named(name).await?;
+    let unreadable = || {
+        Failure::from(ApiError::request(
+            None,
+            format!(
+                "look up rule name '{name}' before rule {rule_id} leaves its policies: the \
+                 response is not a list of rules with their ids"
+            ),
+        ))
+    };
+    let rules = preflight::rules_of(&looked_up).ok_or_else(unreadable)?;
+    let mut others = Vec::new();
+    for listed in rules {
+        let id = listed.get("id").map(Json::to_text).ok_or_else(unreadable)?;
+        if id != rule_id
+            && listed.get("name").and_then(Json::as_str) == Some(name)
+            && !preflight::appends(listed)
+        {
+            others.push(id);
+        }
+    }
+    if others.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::from(ApiError::request(
+        None,
+        format!(
+            "rule {rule_id} shares the name '{name}' with rule(s) {}, which the policies that \
+             hold the name hold too: nothing was written, so as not to detach them",
+            others.join(", ")
+        ),
+    )))
 }
 
 /// The rule's UUID, its marker: the request's own for a lookup, else the one

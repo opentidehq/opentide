@@ -365,6 +365,7 @@ mod tests {
                     | "graylog"
                     | "datadog"
                     | "exabeam"
+                    | "sysdig"
             );
             let deployer = registry
                 .get(platform)
