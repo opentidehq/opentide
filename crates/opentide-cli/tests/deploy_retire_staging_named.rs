@@ -383,6 +383,42 @@ fn a_falco_entry_that_fails_the_ownership_check_is_left_and_forgotten() {
     }
 }
 
+/// A displaced id the state file binds again (production deployed it under
+/// its key since) is that state's live object: left, and nothing is sent.
+#[test]
+fn a_displaced_falco_id_the_state_file_binds_again_is_left() {
+    let record = serde_json::to_string_pretty(&json!({
+        "displaced": [{"append": false, "id": "5", "kind": "macro", "name": "m"}],
+        "entries": [],
+        "schema": "sysdig.falco.inflight::1.0",
+        "tenant": "eu3",
+    }))
+    .unwrap();
+    let state = json!({
+        "entries": [{"append": false, "id": "5", "kind": "macro", "name": "m"}],
+        "schema": "sysdig.falco.state::1.0",
+        "tenant": "eu3",
+    });
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[
+            (FALCO_RECORD, record),
+            (".opentide/states/sysdig-falco/eu3.json", state.to_string()),
+        ],
+    );
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/5") => (200, falco(5, "m", false)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => (200, json!([falco(5, "m", false)])),
+        ("DELETE", "/api/secure/falco/macros/5") => (200, json!({})),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("5", "left")]);
+}
+
 /// The fold displaced 5 because the state file holds its key under 9: the
 /// key in the state file is no ownership of 5, which is deleted.
 #[test]
