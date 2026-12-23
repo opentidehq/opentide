@@ -1524,7 +1524,7 @@ pub struct DeployArgs {
     #[arg(
         long = "change-states",
         value_name = "FILE",
-        help = "A JSON file of what the forge says of each pull or merge request, {\"github\": {\"41\": \"merged\"}}: merged (into the default branch), open or closed. A RELEASE run on a push reads it to fold the inflight id records; the generated CI jobs will write it (planned, #4228). Without it, a change counts as merged only when the rule's version says so, and never displaces"
+        help = "A JSON file of what the forge says of each pull or merge request, {\"github\": {\"41\": \"merged\"}}: merged (into the default branch), open or closed. A RELEASE run on a push reads it to fold the inflight id records; the generated CI jobs write it. Without it, a change counts as merged only when the rule's version says so, and never displaces"
     )]
     pub change_states: Option<String>,
     #[arg(

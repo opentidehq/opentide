@@ -14,9 +14,8 @@ use std::path::Path;
 use opentide_compile::generate::inflight::object_version;
 use opentide_compile::git::{self, Ci};
 use opentide_compile::strategy::StatusStrategy;
-use opentide_workspace::OsFs;
 use opentide_workspace::Workspace;
-use opentide_workspace::fs::WriteFs;
+use opentide_workspace::fs::{EntryKind, WriteFs};
 use opentide_workspace::state::fold::{
     ChangeStates, Folded, Merged, Outcome, fold, with_displaced,
 };
@@ -44,11 +43,13 @@ pub(super) fn folds(env: &Env, runs: &[StatusStrategy]) -> bool {
 /// that keeps state ([`Folds::refusal`]), as it fails a rule whose shard
 /// does not read, since planning it from the shard alone could create a
 /// second copy of what the record binds. The other rules deploy.
-pub(super) fn fold_records(
+pub(crate) fn fold_records(
+    fs: &dyn WriteFs,
     workspace: &Workspace,
     config: &opentide_compile::config::Config,
     ask: &dyn Fn(&Change) -> Merged,
     production_derives: &dyn Fn(&str, &str, &str) -> bool,
+    events: Events,
 ) -> Folds {
     let root = workspace.root();
     let mut failed = BTreeMap::new();
@@ -61,7 +62,7 @@ pub(super) fn fold_records(
             tenant,
         )
     };
-    for uuid in record_uuids(root) {
+    for uuid in record_uuids(fs, root) {
         let tip_version = workspace
             .index()
             .get("rule", &uuid)
@@ -70,13 +71,13 @@ pub(super) fn fold_records(
             .and_then(|version| u64::try_from(version).ok())
             .filter(|version| *version >= 1);
         match fold_one(
-            &OsFs,
+            fs,
             root,
             &uuid,
             (ask, &release_tenant, production_derives),
             tip_version,
         ) {
-            Ok(folded) => log(&uuid, &folded),
+            Ok(folded) => log(&uuid, &folded, events),
             Err(error) => {
                 tracing::error!(
                     detail = error.message.as_str(),
@@ -89,17 +90,45 @@ pub(super) fn fold_records(
             }
         }
     }
-    let named = super::fold_named::fold_named_records(&OsFs, root, ask, &release_tenant);
+    let named = super::fold_named::fold_named_records(fs, root, ask, &release_tenant, events);
     Folds { failed, named }
 }
 
+/// The names the fold's log events take: the deploy's say what it did, its
+/// dry run's what the deploy would do, since the dry run folds in memory
+/// and writes nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Events {
+    /// A binding or entry moved, confirmed, dropped, displaced or abandoned.
+    pub(crate) folded: &'static str,
+    /// A binding or entry that displaced an id the shard held.
+    pub(crate) displaced: &'static str,
+    /// A binding kept as a duplicate of the shard's own id.
+    pub(crate) duplicate: &'static str,
+}
+
+impl Events {
+    /// The deploy's: what the fold wrote.
+    pub(crate) const DONE: Self = Self {
+        folded: "inflight_folded",
+        displaced: "inflight_displaced",
+        duplicate: "inflight_duplicate",
+    };
+    /// The dry run's: what the deploy's fold would write.
+    pub(crate) const WOULD: Self = Self {
+        folded: "inflight_would_fold",
+        displaced: "inflight_would_displace",
+        duplicate: "inflight_would_duplicate",
+    };
+}
+
 /// The code of a record the fold could not fold, and of the rule it fails.
-pub(super) const FOLD_FAILED: &str = "inflight_fold_failed";
+pub(crate) const FOLD_FAILED: &str = "inflight_fold_failed";
 
 /// The records the fold could not fold: the inflight id records by their
 /// rule's UUID, and the name-keyed records by their path, with why.
 #[derive(Debug, Default)]
-pub(super) struct Folds {
+pub(crate) struct Folds {
     failed: BTreeMap<String, StateError>,
     /// The name-keyed records (`.opentide/inflight/sysdig-falco/`,
     /// `.opentide/inflight/splunk-macros/`) left as they were. They fail the
@@ -110,6 +139,24 @@ pub(super) struct Folds {
 }
 
 impl Folds {
+    /// The fold of a run that could not fold *uuid*'s record, for *error*.
+    #[cfg(test)]
+    pub(crate) fn failing(uuid: &str, error: StateError) -> Self {
+        Self {
+            failed: BTreeMap::from([(uuid.to_owned(), error)]),
+            named: Vec::new(),
+        }
+    }
+
+    /// The rules whose records were not folded, each with why it is not
+    /// deployed ([`Folds::refusal`]).
+    pub(crate) fn refusals(&self) -> BTreeMap<String, StateError> {
+        self.failed
+            .keys()
+            .filter_map(|uuid| Some((uuid.clone(), self.refusal(uuid)?)))
+            .collect()
+    }
+
     /// Why the rule of *uuid* is not deployed: its record was not folded.
     pub(super) fn refusal(&self, uuid: &str) -> Option<StateError> {
         let error = self.failed.get(uuid)?;
@@ -131,8 +178,27 @@ impl Folds {
     /// or its path (`record`, a name-keyed record); a result that already
     /// failed keeps its own message and exit code.
     pub(super) fn fail_run(&self, mut result: CommandResult) -> CommandResult {
-        if self.failed.is_empty() && self.named.is_empty() {
+        let Some((records, message)) = self.report() else {
             return result;
+        };
+        result
+            .data
+            .insert(FOLD_FAILED.to_owned(), Json::Array(records));
+        if result.exit == ExitCode::Success {
+            result.status = Status::Failed;
+            result.exit = ExitCode::Failure;
+            result.failure.code = Some(FOLD_FAILED.to_owned());
+            result.message = Some(message);
+        }
+        result
+    }
+
+    /// The records not folded, as `--json`'s `inflight_fold_failed` lists
+    /// them, and the message a run that failed for them carries; `None` when
+    /// every record folded.
+    pub(crate) fn report(&self) -> Option<(Vec<Json>, String)> {
+        if self.failed.is_empty() && self.named.is_empty() {
+            return None;
         }
         let entry = |key: &str, value: &str, error: &StateError| {
             let mut entry = Object::new();
@@ -151,27 +217,19 @@ impl Folds {
                     .map(|(path, error)| entry("record", path, error)),
             )
             .collect();
-        result
-            .data
-            .insert(FOLD_FAILED.to_owned(), Json::Array(records));
-        if result.exit == ExitCode::Success {
-            let count = self.failed.len() + self.named.len();
-            result.status = Status::Failed;
-            result.exit = ExitCode::Failure;
-            result.failure.code = Some(FOLD_FAILED.to_owned());
-            result.message = Some(format!(
-                "{count} inflight record{} could not be folded into the deployment state; \
-                 fix or remove {}",
-                if count == 1 { "" } else { "s" },
-                self.failed
-                    .keys()
-                    .map(|uuid| format!(".opentide/inflight/deployment/{uuid}.json"))
-                    .chain(self.named.iter().map(|(path, _)| path.clone()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        result
+        let count = self.failed.len() + self.named.len();
+        let message = format!(
+            "{count} inflight record{} could not be folded into the deployment state; fix or \
+             remove {}",
+            if count == 1 { "" } else { "s" },
+            self.failed
+                .keys()
+                .map(|uuid| format!(".opentide/inflight/deployment/{uuid}.json"))
+                .chain(self.named.iter().map(|(path, _)| path.clone()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        Some((records, message))
     }
 }
 
@@ -192,17 +250,22 @@ pub(crate) fn change_states(path: Option<&str>, cwd: &Path) -> Result<ChangeStat
 }
 
 /// The rule UUIDs whose record files `.opentide/inflight/deployment/`
-/// holds, in name order.
-fn record_uuids(root: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(record_dir(root)) else {
+/// holds in *fs*, in name order.
+fn record_uuids(fs: &dyn WriteFs, root: &Path) -> Vec<String> {
+    let Ok(entries) = fs.read_dir(&record_dir(root)) else {
         return Vec::new();
     };
     let mut uuids: Vec<String> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .into_iter()
+        // A link or a name that is not UTF-8 is not a record (as the run
+        // has always listed them).
+        .filter(|entry| entry.kind == EntryKind::File && !entry.symlink)
         .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            name.strip_suffix(".json").map(str::to_owned)
+            entry
+                .file_name
+                .to_str()?
+                .strip_suffix(".json")
+                .map(str::to_owned)
         })
         .collect();
     uuids.sort_unstable();
@@ -266,8 +329,8 @@ fn fold_one(
 
 /// Each binding's fate, logged: `inflight_folded` for what reached the
 /// shard or left the record, at warning for an id displaced or kept as a
-/// duplicate (`staging_cleanup` deletes them).
-fn log(uuid: &str, folded: &Folded) {
+/// duplicate (`staging_cleanup` deletes them); named as *events* says.
+fn log(uuid: &str, folded: &Folded, events: Events) {
     for binding in &folded.bindings {
         let (platform, tenant) = (binding.platform.as_str(), binding.tenant.as_str());
         let outcome = match &binding.outcome {
@@ -282,7 +345,8 @@ fn log(uuid: &str, folded: &Folded) {
                     platform,
                     tenant,
                     displaced = %former,
-                    "inflight_displaced"
+                    "{}",
+                    events.displaced
                 );
                 "displaced"
             }
@@ -292,7 +356,8 @@ fn log(uuid: &str, folded: &Folded) {
                     platform,
                     tenant,
                     duplicate = %own,
-                    "inflight_duplicate"
+                    "{}",
+                    events.duplicate
                 );
                 "duplicate"
             }
@@ -302,7 +367,8 @@ fn log(uuid: &str, folded: &Folded) {
             platform,
             tenant,
             outcome,
-            "inflight_folded"
+            "{}",
+            events.folded
         );
     }
 }
@@ -476,5 +542,29 @@ mod tests {
         assert!(matches!(folded.bindings[0].outcome, Outcome::Displaced(_)));
         assert!(std::fs::read_to_string(&shard).unwrap().contains("\"200\""));
         assert_eq!(displaced(&record), serde_json::json!(["100"]));
+    }
+
+    /// The records are the files the folder holds, by their names: a link,
+    /// or a name that is not UTF-8, is no record, in the deploy's fold and
+    /// its dry run's alike.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_a_name_that_is_not_utf8_is_no_record() {
+        use std::os::unix::ffi::OsStrExt;
+
+        use super::record_uuids;
+        let dir = tempfile::tempdir().unwrap();
+        let records = opentide_workspace::state::inflight::record_dir(dir.path());
+        std::fs::create_dir_all(&records).unwrap();
+        std::fs::write(records.join(format!("{UUID}.json")), "{}").unwrap();
+        std::fs::write(dir.path().join("elsewhere.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(
+            dir.path().join("elsewhere.json"),
+            records.join("00000000-0000-4000-8099-000000000502.json"),
+        )
+        .unwrap();
+        let odd = std::ffi::OsStr::from_bytes(b"00000000-0000-4000-8099-00000000050\xff.json");
+        std::fs::write(records.join(odd), "{}").unwrap();
+        assert_eq!(record_uuids(&OsFs, dir.path()), [UUID]);
     }
 }
