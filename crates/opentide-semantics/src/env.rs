@@ -59,12 +59,21 @@ pub ghost enum Crumb {
     Plan(Text),
 }
 
+/// Which run it is. One that an event starts goes by the event, so that an
+/// event nothing reads changes the name of no other run.
+pub ghost enum RunId {
+    /// The run of a schedule with this number, from 0.
+    Nth(nat),
+    /// The run at the arrival of the event with this identity.
+    Of(Text),
+}
+
 /// The place, and the row, at which something is evaluated. "In any other
 /// plan, engine picks and boxes may differ between two `ref`s": they are
 /// asked for by their site.
 pub ghost struct Site {
-    /// The number of the run.
-    pub run: nat,
+    /// The run.
+    pub run: RunId,
     /// The way there.
     pub way: Seq<Crumb>,
 }
@@ -122,8 +131,8 @@ pub ghost struct Env {
 /// "Each run fixes `now`, `start` and `end`, and sees the events that had
 /// arrived."
 pub ghost struct Run {
-    /// Its number, from 0.
-    pub nth: nat,
+    /// Which it is.
+    pub id: RunId,
     /// The time it runs at.
     pub now: int,
     /// Where the window it reads starts; `None` when it "reads all that came

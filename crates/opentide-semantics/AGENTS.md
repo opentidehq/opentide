@@ -21,7 +21,7 @@ with it.
 | `function`, `test`, `number`, `text`, `value`, `truth` | the functions, tests and values |
 | `env` | traces, environments, runs, scopes, and what stops a row or a run |
 | `module`, `words` | a module, with every default filled in |
-| `part`, `formed` | the parts of a module: `position`, `well_formed`, `admits`, `extends` |
+| `part`, `given`, `formed` | the parts of a module: `position`, `well_formed` (every name a term reads is given), `admits`, `extends` |
 | `grammar`, `json`, `form`, `canonical` | the JSON a text writes, the module it is, its canonical form |
 
 ## Invariants

@@ -377,7 +377,7 @@ pub open spec fn well_formed(m: Module) -> bool {
 /// Whether what the vendor vouches for is true of an answer: "a predicate on
 /// the answer, `{\"param\": \"answer\"}`, that is always true".
 pub open spec fn vouched(w: World, holds: Predicate, v: Value) -> bool {
-    let empty = Scope::empty(Site { run: 0, way: Seq::empty() });
+    let empty = Scope::empty(Site { run: RunId::Nth(0), way: Seq::empty() });
     pred(w, holds, empty.given(seq![("answer"@, v)])) == Ok::<Truth, Stop>(Truth::True)
 }
 
@@ -414,7 +414,7 @@ pub open spec fn nowhere(m: Module) -> World {
         module: m,
         env: blank(),
         run: Run {
-            nth: 0,
+            id: RunId::Nth(0),
             now: 0,
             start: None,
             end: None,

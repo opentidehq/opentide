@@ -40,7 +40,10 @@ pub open spec fn run_at(
     started_by: Option<Text>,
 ) -> Run {
     Run {
-        nth,
+        id: match started_by {
+            Some(event) => RunId::Of(event),
+            None => RunId::Nth(nth),
+        },
         now,
         start,
         end,
@@ -130,7 +133,7 @@ pub open spec fn world(m: Module, e: Env, run: Run) -> World {
 /// The rows of a named plan in a run.
 pub open spec fn rows_of(m: Module, plan: Text, e: Env, run: Run) -> Fate<Table> {
     if m.plans.contains_key(plan) {
-        let start = Scope::empty(Site { run: run.nth, way: seq![Crumb::Plan(plan)] });
+        let start = Scope::empty(Site { run: run.id, way: seq![Crumb::Plan(plan)] });
         match table(world(m, e, run), m.plans[plan], start) {
             Err(stop) => Err(stop),
             Ok(rows) => Ok(
@@ -147,10 +150,11 @@ pub open spec fn rows_of(m: Module, plan: Text, e: Env, run: Run) -> Fate<Table>
     }
 }
 
-/// An alert as a consumer sees it: "an alert holds its run and its rows".
+/// An alert as a consumer sees it. It does not hold its run, whose events
+/// include those that nothing reads.
 pub ghost struct Alert {
-    /// The number of the run.
-    pub run: nat,
+    /// The time of the run.
+    pub at: int,
     /// Its rows, without the module's own columns, and the events behind each.
     pub rows: Multiset<Tuple>,
     /// Its payload.
@@ -160,7 +164,7 @@ pub ghost struct Alert {
 /// An alert raised, or about to be.
 pub ghost struct Raised {
     /// The run that found it.
-    pub run: nat,
+    pub run: Run,
     /// When it was raised.
     pub at: int,
     /// Its rows.
@@ -204,13 +208,13 @@ pub open spec fn first_row(rows: Table) -> Record {
 }
 
 /// The scope of an alert's terms.
-pub open spec fn alert_scope(run: nat, n: nat, row: Record) -> Scope {
+pub open spec fn alert_scope(run: RunId, n: nat, row: Record) -> Scope {
     Scope { row, ..Scope::empty(Site { run, way: seq![Crumb::Part(n)] }) }
 }
 
 /// What an alert's rows give for some terms.
 pub open spec fn alert_key(w: World, of: Seq<crate::module::Term>, rows: Table) -> Fate<Seq<Key>> {
-    match terms(w, of, alert_scope(w.run.nth, 0, first_row(rows))) {
+    match terms(w, of, alert_scope(w.run.id, 0, first_row(rows))) {
         Ok(values) => Ok(as_keys(values)),
         Err(stop) => Err(stop),
     }
@@ -315,7 +319,7 @@ pub open spec fn found(w: World, rule: Rule, rows: Table) -> Fate<Seq<Table>> {
                 missing: MissingKey::Same,
                 list: ListKey::Whole,
             };
-            match grouped_by(by, rows, alert_scope(w.run.nth, 1, Seq::empty()), rows.len()) {
+            match grouped_by(by, rows, alert_scope(w.run.id, 1, Seq::empty()), rows.len()) {
                 Err(stop) => Err(stop),
                 Ok(g) => Ok(
                     g.groups.filter(|g: Group| triggers(op, g.rows.len(), count)).map_values(
@@ -452,7 +456,7 @@ pub open spec fn deduplicated(w: World, rule: Rule, h: History, now: Seq<Table>)
 /// The keys a suppression knows an alert by; none for one that is not raised
 /// at all.
 pub open spec fn suppressed_by(w: World, by: KeyedBy, rows: Table) -> Fate<Seq<RowKey>> {
-    row_keys(by, alert_scope(w.run.nth, 2, first_row(rows)))
+    row_keys(by, alert_scope(w.run.id, 2, first_row(rows)))
 }
 
 /// Whether two alerts share a suppression key.
@@ -555,7 +559,7 @@ pub open spec fn capped(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fa
                     order,
                     heads,
                     all_rows(heads),
-                    alert_scope(w.run.nth, 3, Seq::empty()),
+                    alert_scope(w.run.id, 3, Seq::empty()),
                 ) {
                     Err(stop) => Err(stop),
                     Ok(rows) => {
@@ -653,6 +657,7 @@ pub open spec fn is_active(rule: Rule, now: int) -> bool {
 /// What one run adds: "the parts act in this order: `consumes`, `unit` and
 /// `trigger`, `dedup`, `suppression`, `cap`, `guardrails`".
 pub open spec fn ran(w: World, rule: Rule, h: History) -> Fate<History> {
+    let run = w.run;
     let w = unconsumed(w, rule, h.raised);
     match rows_of(w.module, entry(), w.env, w.run) {
         Err(stop) => Err(stop),
@@ -672,7 +677,7 @@ pub open spec fn ran(w: World, rule: Rule, h: History) -> Fate<History> {
                         Err(stop) => Err(stop),
                         Ok((out, waiting)) => {
                             let raised = |rows: Table, more: bool|
-                                Raised { run: w.run.nth, at: w.run.now, rows, more };
+                                Raised { run, at: run.now, rows, more };
                             let after = History {
                                 raised: h.raised + out.map_values(
                                     |o: (Table, bool)| raised(o.0, o.1),
@@ -723,7 +728,7 @@ pub open spec fn history(m: Module, rule: Rule, e: Env, all: Seq<Run>, n: nat) -
 /// none.
 pub open spec fn carried(w: World, x: crate::module::Term, rows: Table) -> Value {
     let read = |i: int, row: Record|
-        match term(w, x, alert_scope(w.run.nth, 4, Seq::empty()).on(i as nat, row)) {
+        match term(w, x, alert_scope(w.run.id, 4, Seq::empty()).on(i as nat, row)) {
             Ok(v) => v,
             Err(_) => Value::Missing,
         };
@@ -742,10 +747,10 @@ pub open spec fn carried(w: World, x: crate::module::Term, rows: Table) -> Value
 
 /// A raised alert as a consumer sees it. "[The module's own columns are] never
 /// part of a result."
-pub open spec fn as_alert(m: Module, rule: Rule, e: Env, all: Seq<Run>, r: Raised) -> Alert {
-    let w = world(m, e, all[r.run as int]);
+pub open spec fn as_alert(m: Module, rule: Rule, e: Env, r: Raised) -> Alert {
+    let w = world(m, e, r.run);
     Alert {
-        run: r.run,
+        at: r.run.now,
         rows: shown_rows(r.rows),
         payload: rule.payload.map_values(
             |p: (Text, crate::module::Term)| (p.0, carried(w, p.1, r.rows)),
@@ -768,13 +773,13 @@ pub open spec fn meaning(m: Module, t: Trace, e: Env) -> Multiset<Alert> {
         } else {
             match rows_of(m, entry(), e, all[0]) {
                 Ok(rows) => Multiset::singleton(
-                    Alert { run: 0, rows: shown_rows(rows), payload: Seq::empty() },
+                    Alert { at: all[0].now, rows: shown_rows(rows), payload: Seq::empty() },
                 ),
                 Err(_) => Multiset::empty(),
             }
         },
         Some(rule) => history(m, rule, e, all, all.len()).raised.map_values(
-            |r: Raised| as_alert(m, rule, e, all, r),
+            |r: Raised| as_alert(m, rule, e, r),
         ).to_multiset(),
     }
 }
@@ -782,7 +787,7 @@ pub open spec fn meaning(m: Module, t: Trace, e: Env) -> Multiset<Alert> {
 /// The table of a plan of a module in a run, as a multiset: "a table has no
 /// order". A run that fails "gives no rows".
 pub open spec fn rows(m: Module, p: crate::module::Plan, e: Env, run: Run) -> Multiset<Tuple> {
-    match table(world(m, e, run), p, Scope::empty(Site { run: run.nth, way: Seq::empty() })) {
+    match table(world(m, e, run), p, Scope::empty(Site { run: run.id, way: Seq::empty() })) {
         Ok(rows) => rows.to_multiset(),
         Err(_) => Multiset::empty(),
     }
