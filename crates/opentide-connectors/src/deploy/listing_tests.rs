@@ -1,291 +1,407 @@
-//! Tests of [`super`]: coalescing, tenants apart, the slice for a marker, a
-//! failure kept, invalidation and records.
+//! Tests of [`super`]: one load at a time per tenant, tenants apart, what a
+//! failure keeps, what the run's own writes change, a listing begun after a
+//! moment, and a run begun afresh.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use tokio::sync::oneshot;
+
 use super::*;
 
-fn complete(pairs: &[(&str, &[&str])]) -> Marked {
-    Marked::Complete(
-        pairs
-            .iter()
-            .map(|(uuid, ids)| {
-                (
-                    (*uuid).to_owned(),
-                    ids.iter().map(|id| (*id).to_owned()).collect(),
-                )
-            })
-            .collect(),
-    )
+/// A rule of a listing: its id, and which listing it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Rule(&'static str, &'static str);
+
+impl ListedRule for Rule {
+    fn is(&self, id: &str) -> bool {
+        self.0 == id
+    }
 }
 
-fn ids(ids: &[&str]) -> Listing {
-    Listing::Complete(ids.iter().map(|id| (*id).to_owned()).collect())
+type Rules = Listings<Vec<Rule>>;
+
+fn listed(ids: &[&'static str]) -> Vec<Rule> {
+    ids.iter().map(|id| Rule(id, "listed")).collect()
 }
 
-/// A load that counts itself, yields so that other callers overlap it, and
-/// answers `marked`.
-async fn counted(calls: &AtomicUsize, marked: Marked) -> Result<Marked, DeployError> {
-    calls.fetch_add(1, Ordering::SeqCst);
-    for _ in 0..5 {
+fn ids(rules: &[Rule]) -> Vec<&'static str> {
+    rules.iter().map(|rule| rule.0).collect()
+}
+
+/// *tenant*'s kept listing, which this test must not load.
+async fn kept(listings: &Rules, tenant: &str) -> Vec<&'static str> {
+    let kept: Result<_, String> = listings
+        .get(tenant, || async { Err("nothing was kept".to_owned()) })
+        .await;
+    ids(&kept.unwrap())
+}
+
+/// A load that never fails.
+async fn load(listings: &Rules, tenant: &str, found: &[&'static str]) -> Vec<&'static str> {
+    let found = listed(found);
+    let loaded: Result<_, String> = listings.get(tenant, || async { Ok(found) }).await;
+    ids(&loaded.unwrap())
+}
+
+/// Lets every other task of this thread run until it waits.
+async fn settle() {
+    for _ in 0..10 {
         tokio::task::yield_now().await;
     }
-    Ok(marked)
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn concurrent_gets_for_one_tenant_share_one_load() {
-    let listings = Arc::new(Listings::new());
-    let calls = Arc::new(AtomicUsize::new(0));
-    let mut tasks = Vec::new();
-    for _ in 0..8 {
-        let (listings, calls) = (Arc::clone(&listings), Arc::clone(&calls));
-        tasks.push(tokio::spawn(async move {
-            listings
-                .get("t", || counted(&calls, complete(&[("u", &["1"])])))
-                .await
-        }));
-    }
-    for task in tasks {
-        let marked = task.await.unwrap().unwrap();
-        assert_eq!(marked.for_marker("u"), ids(&["1"]));
-    }
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    // And a later get reads nothing.
-    listings
-        .get("t", || counted(&calls, complete(&[])))
-        .await
-        .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn tenants_load_apart_and_at_once() {
-    let listings = Arc::new(Listings::new());
-    let calls = Arc::new(AtomicUsize::new(0));
-    // Each load waits for the other to have begun: serial loads would hang.
-    let begun = Arc::new(tokio::sync::Barrier::new(2));
-    let mut tasks = Vec::new();
-    for (tenant, id) in [("a", "1"), ("b", "2")] {
-        let (listings, calls, begun) = (
-            Arc::clone(&listings),
-            Arc::clone(&calls),
-            Arc::clone(&begun),
-        );
-        tasks.push(tokio::spawn(async move {
-            listings
-                .get(tenant, || async {
-                    begun.wait().await;
-                    counted(&calls, complete(&[("u", &[id])])).await
-                })
-                .await
-        }));
-    }
-    let a = tasks.remove(0).await.unwrap().unwrap();
-    let b = tasks.remove(0).await.unwrap().unwrap();
-    assert_eq!(a.for_marker("u"), ids(&["1"]));
-    assert_eq!(b.for_marker("u"), ids(&["2"]));
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-}
-
-#[test]
-fn for_marker_slices_a_complete_listing() {
-    let marked = complete(&[("u", &["1", "2"]), ("v", &["3"])]);
-    assert_eq!(marked.for_marker("u"), ids(&["1", "2"]));
-    assert_eq!(marked.for_marker("v"), ids(&["3"]));
-    assert_eq!(marked.for_marker("w"), ids(&[]));
-}
-
-#[test]
-fn for_marker_passes_a_capped_or_short_listing_through() {
-    assert_eq!(
-        Marked::Capped { read: 7 }.for_marker("u"),
-        Listing::Capped { read: 7 }
-    );
-    assert_eq!(
-        Marked::Short { read: 3, total: 9 }.for_marker("u"),
-        Listing::Short { read: 3, total: 9 }
-    );
-}
-
-#[tokio::test]
-async fn a_failed_load_is_kept_and_reproduced() {
-    let listings = Listings::new();
-    let calls = AtomicUsize::new(0);
-    let failing = || async {
-        calls.fetch_add(1, Ordering::SeqCst);
-        Err::<Marked, _>(
-            DeployError::tenant(
-                DeployFailure::new("tenant_refused", "no").with_field("detail", "denied"),
-            )
-            .with_more([DeployFailure::new("second", "also")]),
-        )
-    };
-    let first = listings.get("t", failing).await.unwrap_err();
-    let second = listings.get("t", failing).await.unwrap_err();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    for error in [first, second] {
-        assert_eq!(error.scope, DeployScope::Tenant);
-        assert_eq!(error.failure.code, "tenant_refused");
-        assert_eq!(error.failure.message, "no");
-        assert_eq!(
-            error.failure.fields,
-            vec![("detail".to_owned(), "denied".to_owned())]
-        );
-        assert_eq!(error.more.len(), 1);
-        assert!(!error.is_interrupted());
-    }
-    // Another tenant is not failed by it.
-    assert!(
+/// A load of tenant `t` running on its own task until it is answered: how to
+/// answer it, and what its caller got.
+async fn running(
+    listings: &Arc<Rules>,
+) -> (
+    oneshot::Sender<Result<Vec<Rule>, String>>,
+    tokio::task::JoinHandle<Result<Arc<Vec<Rule>>, String>>,
+) {
+    let (answer, answered) = oneshot::channel();
+    let (started, running) = oneshot::channel();
+    let listings = Arc::clone(listings);
+    let task = tokio::spawn(async move {
         listings
-            .get("u", || async { Ok(complete(&[])) })
+            .get("t", || async move {
+                started.send(()).unwrap();
+                answered.await.unwrap()
+            })
             .await
-            .is_ok()
-    );
+    });
+    running.await.unwrap();
+    (answer, task)
 }
 
 #[tokio::test]
-async fn a_rule_scoped_and_an_interrupted_failure_keep_their_kind() {
-    let listings = Listings::new();
-    let rule = listings
-        .get("r", || async {
-            Err::<Marked, _>(DeployError::rule(DeployFailure::new("x", "m")))
+async fn callers_of_one_tenant_share_one_load() {
+    let listings = Arc::new(Rules::default());
+    let (answer, first) = running(&listings).await;
+    let waiting: Vec<_> = (0..4)
+        .map(|_| {
+            let listings = Arc::clone(&listings);
+            tokio::spawn(async move { kept(&listings, "t").await })
         })
-        .await
-        .unwrap_err();
-    assert_eq!(rule.scope, DeployScope::Rule);
-    let mut cancelled = DeployError::rule(DeployFailure::new("interrupted", "stop"));
-    cancelled.connector = Some(Box::new(ConnectorError::Cancelled));
-    let again = {
-        let mut slot = Some(cancelled);
-        let error = listings
-            .get(
-                "c",
-                || async move { Err::<Marked, _>(slot.take().unwrap()) },
-            )
-            .await
-            .unwrap_err();
-        assert!(error.is_interrupted());
-        listings
-            .get("c", || async { Ok(complete(&[])) })
-            .await
-            .unwrap_err()
-    };
-    assert!(again.is_interrupted());
+        .collect();
+    settle().await;
+    answer.send(Ok(listed(&["a", "b"]))).unwrap();
+    assert_eq!(ids(&first.await.unwrap().unwrap()), ["a", "b"]);
+    for caller in waiting {
+        assert_eq!(caller.await.unwrap(), ["a", "b"]);
+    }
+    assert_eq!(kept(&listings, "t").await, ["a", "b"]);
+}
+
+/// The load of one tenant is still running when another's begins and ends.
+#[tokio::test]
+async fn tenants_load_at_once_and_apart() {
+    let listings = Arc::new(Rules::default());
+    let (answer, first) = running(&listings).await;
+    assert_eq!(load(&listings, "u", &["b"]).await, ["b"]);
+    answer.send(Ok(listed(&["a"]))).unwrap();
+    first.await.unwrap().unwrap();
+    assert_eq!(kept(&listings, "t").await, ["a"]);
+    assert_eq!(kept(&listings, "u").await, ["b"]);
+    // Nor does a write on one change the other.
+    listings.forget("t", "b");
+    listings.record("t", "c", Rule("c", "created"));
+    assert_eq!(kept(&listings, "t").await, ["a", "c"]);
+    assert_eq!(kept(&listings, "u").await, ["b"]);
+}
+
+/// Each caller that waited on a load that failed loads for itself, one at a
+/// time, until one succeeds; the error is its own caller's alone.
+#[tokio::test]
+async fn a_failed_load_is_its_callers_and_the_next_loads_again() {
+    let listings = Arc::new(Rules::default());
+    let loads = Arc::new(AtomicUsize::new(0));
+    let (answer, first) = running(&listings).await;
+    let waiting: Vec<_> = (0..4)
+        .map(|_| {
+            let (listings, loads) = (Arc::clone(&listings), Arc::clone(&loads));
+            tokio::spawn(async move {
+                listings
+                    .get("t", || async {
+                        tokio::task::yield_now().await;
+                        match loads.fetch_add(1, Ordering::SeqCst) {
+                            0 => Err("second".to_owned()),
+                            _ => Ok(listed(&["a"])),
+                        }
+                    })
+                    .await
+            })
+        })
+        .collect();
+    settle().await;
+    answer.send(Err("first".to_owned())).unwrap();
+    assert_eq!(first.await.unwrap(), Err("first".to_owned()));
+    let mut failed = Vec::new();
+    for caller in waiting {
+        match caller.await.unwrap() {
+            Ok(rules) => assert_eq!(ids(&rules), ["a"]),
+            Err(error) => failed.push(error),
+        }
+    }
+    assert_eq!(failed, ["second"]);
+    assert_eq!(loads.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
-async fn invalidate_forces_a_reload_and_forgets_a_failure() {
-    let listings = Listings::new();
-    let calls = AtomicUsize::new(0);
-    let one = listings
-        .get("t", || counted(&calls, complete(&[("u", &["1"])])))
-        .await
-        .unwrap();
-    assert_eq!(one.for_marker("u"), ids(&["1"]));
+async fn a_caller_dropped_mid_load_hands_the_load_on() {
+    let listings = Arc::new(Rules::default());
+    let (_answer, first) = running(&listings).await;
+    let next = {
+        let listings = Arc::clone(&listings);
+        tokio::spawn(async move { load(&listings, "t", &["a", "b"]).await })
+    };
+    settle().await;
+    // Made during the load that is dropped: the next one, begun after it,
+    // reads the tenant as it is now, whatever was noted.
+    listings.forget("t", "a");
+    first.abort();
+    assert_eq!(next.await.unwrap(), ["a", "b"]);
+    assert_eq!(kept(&listings, "t").await, ["a", "b"]);
+}
+
+/// A listing serves the moments before it began, not the one at which it had
+/// already begun.
+#[tokio::test]
+async fn after_serves_the_kept_listing_only_when_it_began_after_the_moment() {
+    let listings = Rules::default();
+    let before = listings.now();
+    // Time is counted in loads: nothing began in between.
+    assert_eq!(listings.now(), before);
+    let after = async |moment, found: &'static [&'static str]| {
+        let loaded: Result<_, String> = listings
+            .after("t", moment, || async { Ok(listed(found)) })
+            .await;
+        ids(&loaded.unwrap())
+    };
+    assert_eq!(after(before, &["a"]).await, ["a"]);
+    assert_eq!(after(before, &["unread"]).await, ["a"]);
+    let since = listings.now();
+    assert_ne!(since, before);
+    assert_eq!(after(since, &["a", "b"]).await, ["a", "b"]);
+    assert_eq!(after(since, &["unread"]).await, ["a", "b"]);
+    assert_eq!(kept(&listings, "t").await, ["a", "b"]);
+}
+
+/// The count of loads is the run's, so a load of another tenant does not make
+/// a tenant's older listing pass for a newer one.
+#[tokio::test]
+async fn a_load_of_another_tenant_does_not_renew_a_listing() {
+    let listings = Rules::default();
+    load(&listings, "t", &["old"]).await;
+    let since = listings.now();
+    load(&listings, "u", &["other"]).await;
+    let loaded: Result<_, String> = listings
+        .after("t", since, || async { Ok(listed(&["new"])) })
+        .await;
+    assert_eq!(ids(&loaded.unwrap()), ["new"]);
+}
+
+/// What the run has now, without a load and without waiting for one: nothing
+/// before the first listing, the older one while a newer is read.
+#[tokio::test]
+async fn kept_neither_loads_nor_waits() {
+    let listings = Arc::new(Rules::default());
+    let now = |tenant| listings.kept(tenant).map(|rules| ids(&rules));
+    assert_eq!(now("t"), None);
+    let (answer, first) = running(&listings).await;
+    assert_eq!(now("t"), None);
+    answer.send(Ok(listed(&["a"]))).unwrap();
+    first.await.unwrap().unwrap();
+    assert_eq!(now("t"), Some(vec!["a"]));
+    assert_eq!(now("u"), None);
+    let newer: Result<_, String> = listings
+        .after("t", listings.now(), || async {
+            assert_eq!(now("t"), Some(vec!["a"]));
+            listings.forget("t", "a");
+            assert_eq!(now("t"), Some(vec![]));
+            Ok(listed(&["b"]))
+        })
+        .await;
+    newer.unwrap();
+    assert_eq!(now("t"), Some(vec!["b"]));
     listings.invalidate("t");
-    let two = listings
-        .get("t", || counted(&calls, complete(&[("u", &["1", "2"])])))
-        .await
-        .unwrap();
-    assert_eq!(two.for_marker("u"), ids(&["1", "2"]));
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-    // The earlier snapshot is untouched.
-    assert_eq!(one.for_marker("u"), ids(&["1"]));
+    assert_eq!(now("t"), None);
+}
 
-    let failing = Listings::new();
-    failing
-        .get("t", || async {
-            Err::<Marked, _>(DeployError::tenant(DeployFailure::new("x", "m")))
-        })
-        .await
-        .unwrap_err();
-    failing.invalidate("t");
-    assert!(
-        failing
-            .get("t", || async { Ok(complete(&[])) })
-            .await
-            .is_ok()
+#[tokio::test]
+async fn a_newer_listing_that_fails_leaves_the_kept_one() {
+    let listings = Rules::default();
+    load(&listings, "t", &["a"]).await;
+    let failed = listings
+        .after("t", listings.now(), || async { Err("refused") })
+        .await;
+    assert_eq!(failed, Err("refused"));
+    assert_eq!(kept(&listings, "t").await, ["a"]);
+}
+
+#[tokio::test]
+async fn the_runs_writes_change_the_kept_listing() {
+    let listings = Rules::default();
+    let read: Result<_, String> = listings
+        .get("t", || async { Ok(listed(&["a", "b", "c"])) })
+        .await;
+    let read = read.unwrap();
+    listings.forget("t", "b");
+    listings.forget("t", "unknown");
+    listings.record("t", "d", Rule("d", "created"));
+    assert_eq!(kept(&listings, "t").await, ["a", "c", "d"]);
+    // One listed already is not there twice: the run's own is what it holds.
+    listings.record("t", "a", Rule("a", "created"));
+    let now: Result<_, String> = listings.get("t", || async { Ok(Vec::new()) }).await;
+    assert_eq!(
+        *now.unwrap(),
+        [
+            Rule("c", "listed"),
+            Rule("d", "created"),
+            Rule("a", "created")
+        ]
     );
-    // Invalidating an unknown tenant is nothing.
-    failing.invalidate("nobody");
+    // What a caller already holds does not change under it.
+    assert_eq!(ids(&read), ["a", "b", "c"]);
 }
 
+/// A load running when the run writes may have read the tenant before the
+/// write: its answer is corrected, for its caller and for the run.
 #[tokio::test]
-async fn record_is_visible_to_later_gets_without_a_reload() {
-    let listings = Listings::new();
-    let calls = AtomicUsize::new(0);
-    listings
-        .get("t", || counted(&calls, complete(&[("u", &["1"])])))
-        .await
-        .unwrap();
-    listings.record("t", "v", "9");
-    listings.record("t", "v", "9");
-    listings.record("t", "u", "2");
-    let marked = listings
-        .get("t", || counted(&calls, complete(&[])))
-        .await
-        .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(marked.for_marker("v"), ids(&["9"]));
-    assert_eq!(marked.for_marker("u"), ids(&["1", "2"]));
-    // Another tenant is not touched.
-    let other = listings
-        .get("o", || async { Ok(complete(&[])) })
-        .await
-        .unwrap();
-    assert_eq!(other.for_marker("v"), ids(&[]));
-}
-
-#[tokio::test]
-async fn a_record_made_before_the_load_ends_is_applied_to_it() {
-    let listings = Listings::new();
-    // Recorded with nothing read yet, and again while the read is running.
-    listings.record("t", "v", "9");
-    let marked = listings
-        .get("t", || async {
-            listings.record("t", "w", "8");
-            Ok(complete(&[("v", &["9"])]))
-        })
-        .await
-        .unwrap();
-    assert_eq!(marked.for_marker("v"), ids(&["9"]));
-    assert_eq!(marked.for_marker("w"), ids(&["8"]));
-}
-
-#[tokio::test]
-async fn record_leaves_a_capped_short_or_failed_listing_alone() {
-    let listings = Listings::new();
-    listings
-        .get("c", || async { Ok(Marked::Capped { read: 2 }) })
-        .await
-        .unwrap();
-    listings.record("c", "u", "1");
-    let capped = listings
-        .get("c", || async { Ok(complete(&[])) })
-        .await
-        .unwrap();
-    assert_eq!(*capped, Marked::Capped { read: 2 });
-
-    listings
-        .get("f", || async {
-            Err::<Marked, _>(DeployError::rule(DeployFailure::new("x", "m")))
-        })
-        .await
-        .unwrap_err();
-    listings.record("f", "u", "1");
-    assert!(
-        listings
-            .get("f", || async { Ok(complete(&[("u", &["1"])])) })
-            .await
-            .is_err()
+async fn a_write_during_a_load_is_applied_to_its_answer() {
+    let listings = Arc::new(Rules::default());
+    let (answer, first) = running(&listings).await;
+    listings.forget("t", "gone");
+    listings.record("t", "new", Rule("new", "created"));
+    listings.record("t", "brief", Rule("brief", "created"));
+    listings.forget("t", "brief");
+    answer.send(Ok(listed(&["gone", "a", "new"]))).unwrap();
+    assert_eq!(
+        *first.await.unwrap().unwrap(),
+        [Rule("a", "listed"), Rule("new", "created")]
     );
-    listings.invalidate("f");
-    // A failed slot's record was dropped, not queued for the next load.
-    let fresh = listings
-        .get("f", || async { Ok(complete(&[])) })
-        .await
-        .unwrap();
-    assert_eq!(fresh.for_marker("u"), ids(&[]));
+    assert_eq!(kept(&listings, "t").await, ["a", "new"]);
+}
+
+/// Only a running load is owed the run's writes: none is held once it ended,
+/// answered or failed, so a run of many writes keeps none of them.
+#[tokio::test]
+async fn a_write_is_held_only_while_a_load_runs() {
+    let listings = Arc::new(Rules::default());
+    let held = |listings: &Rules| locked(&listings.known("t").unwrap().state).notes.len();
+    let (answer, first) = running(&listings).await;
+    listings.record("t", "b", Rule("b", "created"));
+    assert_eq!(held(&listings), 1);
+    answer.send(Ok(listed(&["a"]))).unwrap();
+    first.await.unwrap().unwrap();
+    listings.record("t", "c", Rule("c", "created"));
+    assert_eq!(held(&listings), 0);
+    let failed = listings
+        .after("t", listings.now(), || async { Err("refused") })
+        .await;
+    assert_eq!(failed, Err("refused"));
+    listings.forget("t", "a");
+    assert_eq!(held(&listings), 0);
+    assert_eq!(kept(&listings, "t").await, ["b", "c"]);
+}
+
+/// A write during a newer load changes the kept listing now, and stays with
+/// it when that load fails.
+#[tokio::test]
+async fn a_write_during_a_newer_load_is_kept_when_it_fails() {
+    let listings = Arc::new(Rules::default());
+    load(&listings, "t", &["a", "b"]).await;
+    let failed = listings
+        .after("t", listings.now(), || async {
+            listings.forget("t", "a");
+            listings.record("t", "c", Rule("c", "created"));
+            Err("refused")
+        })
+        .await;
+    assert_eq!(failed, Err("refused"));
+    assert_eq!(kept(&listings, "t").await, ["b", "c"]);
+}
+
+/// A write no load overlaps is on the tenant when the next load begins, which
+/// is read as it is: a rule deleted and made again under its id is there.
+#[tokio::test]
+async fn a_write_before_a_load_does_not_change_its_answer() {
+    let listings = Rules::default();
+    listings.record("t", "early", Rule("early", "created"));
+    assert_eq!(load(&listings, "t", &["a"]).await, ["a"]);
+    listings.forget("t", "a");
+    let loaded: Result<_, String> = listings
+        .after("t", listings.now(), || async { Ok(listed(&["a"])) })
+        .await;
+    assert_eq!(ids(&loaded.unwrap()), ["a"]);
+}
+
+#[tokio::test]
+async fn a_kept_failure_is_the_connectors_to_read() {
+    let listings = Rules::default();
+    assert_eq!(listings.failure("t"), None);
+    listings.keep_failure("t", "refused".to_owned());
+    assert_eq!(listings.failure("t").as_deref(), Some("refused"));
+    assert_eq!(listings.failure("u"), None);
+    // The listing is still read when asked for, and does not lift it.
+    assert_eq!(load(&listings, "t", &["a"]).await, ["a"]);
+    assert_eq!(listings.failure("t").as_deref(), Some("refused"));
+    listings.invalidate("t");
+    assert_eq!(listings.failure("t"), None);
+}
+
+/// A connector whose listing may be a failure of its own keeps it as the
+/// listing: every caller of the run reads it, from one load.
+#[tokio::test]
+async fn a_failure_that_is_the_listing_is_kept() {
+    let listings = Listings::<Result<Vec<Rule>, &str>>::default();
+    for _ in 0..2 {
+        let loaded: Result<_, String> = listings.get("t", || async { Ok(Err("capped")) }).await;
+        assert_eq!(*loaded.unwrap(), Err("capped"));
+    }
+    let again: Result<_, String> = listings.get("t", || async { Ok(Ok(Vec::new())) }).await;
+    assert_eq!(*again.unwrap(), Err("capped"));
+}
+
+#[tokio::test]
+async fn invalidate_makes_the_next_caller_load_again() {
+    let listings = Rules::default();
+    load(&listings, "t", &["a"]).await;
+    load(&listings, "u", &["u"]).await;
+    listings.invalidate("t");
+    listings.invalidate("unknown");
+    assert_eq!(load(&listings, "t", &["b"]).await, ["b"]);
+    assert_eq!(kept(&listings, "u").await, ["u"]);
+}
+
+/// The load of an earlier run answers its own caller, and neither holds up
+/// the new run nor replaces what it reads.
+#[tokio::test]
+async fn a_load_running_when_the_run_begins_again_is_not_kept() {
+    let listings = Arc::new(Rules::default());
+    let (answer, first) = running(&listings).await;
+    listings.invalidate("t");
+    assert_eq!(load(&listings, "t", &["new"]).await, ["new"]);
+    answer.send(Ok(listed(&["old"]))).unwrap();
+    assert_eq!(ids(&first.await.unwrap().unwrap()), ["old"]);
+    assert_eq!(kept(&listings, "t").await, ["new"]);
+}
+
+#[test]
+fn a_marked_rule_is_told_by_its_exact_id() {
+    let marked = opentide_compile::marker::Marked {
+        id: "a1".to_owned(),
+        uuids: vec!["u".to_owned()],
+    };
+    assert!(marked.is("a1"));
+    assert!(!marked.is("u"));
+    assert!(!marked.is("A1"));
+}
+
+/// The debug text of a connector names no tenant and no rule.
+#[tokio::test]
+async fn the_debug_text_holds_nothing_of_a_tenant() {
+    let listings = Rules::default();
+    load(&listings, "t", &["a"]).await;
+    assert_eq!(format!("{listings:?}"), "Listings { .. }");
 }
