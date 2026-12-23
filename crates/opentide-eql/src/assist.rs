@@ -292,8 +292,9 @@ fn fields_in(source: &str) -> Vec<String> {
 )]
 pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     // An offset inside a character (a decoded escape) has nothing to show.
-    let before = source.get(..offset.min(source.len()))?;
-    let (name, active) = innermost_call(before)?;
+    let offset = offset.min(source.len());
+    let before = source.get(..offset)?;
+    let (name, active) = innermost_call(source, before)?;
     let row = Catalog::cached().function(name.trim_end_matches('~'))?;
     let parameters: Vec<ParameterInformation> = row
         .parameters
@@ -315,13 +316,17 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     })
 }
 
-/// The innermost call still open at the end of `before`, and the commas of its
-/// own list, read from its tokens: a parenthesis or a comma in a string or a
-/// comment is text (#4635).
-fn innermost_call(before: &str) -> Option<(String, u32)> {
+/// The innermost call still open at the end of `before`, the start of
+/// `source`, and the commas of its own list. They are the source's tokens: a
+/// parenthesis or a comma in a string or a comment is text (#4635), also when
+/// the string or the comment closes after the cursor.
+fn innermost_call(source: &str, before: &str) -> Option<(String, u32)> {
     let mut stack: Vec<(usize, u32)> = Vec::new();
-    for lexeme in crate::lexer::lex(before) {
+    for lexeme in crate::lexer::lex(source) {
         let start = usize::from(lexeme.range.start());
+        if start >= before.len() {
+            break;
+        }
         match <crate::syntax::Lang as rowan::Language>::kind_from_raw(lexeme.kind) {
             K::L_PAREN => stack.push((start, 0)),
             K::R_PAREN => {
@@ -332,8 +337,15 @@ fn innermost_call(before: &str) -> Option<(String, u32)> {
                     top.1 += 1;
                 }
             }
-            // An open string holds the rest of the text.
-            K::ERROR_TOKEN if matches!(before.as_bytes()[start], b'"' | b'\'' | b'`') => break,
+            // A string left open holds its line: the cursor is in it, or below it.
+            K::ERROR_TOKEN
+                if matches!(before.as_bytes()[start], b'"' | b'\'' | b'`')
+                    && before
+                        .get(start..)
+                        .is_some_and(|rest| !rest.contains(['\n', '\r'])) =>
+            {
+                break;
+            }
             _ => {}
         }
     }

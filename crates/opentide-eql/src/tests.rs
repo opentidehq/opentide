@@ -440,6 +440,29 @@ fn signature_help_reads_no_string_and_no_comment() {
             "{text}"
         );
     }
+    // The cursor in a comment or a string that closes after it.
+    for source in [
+        "process where between(a, /* b, c| */ x, y)",
+        "process where between(a, /* b (c| */ x, y)",
+        "process where between(a, /* b) c| */ x, y)",
+        r#"process where between(a, """b "c, (d|""", x)"#,
+        "process where between(a, b // c, (d|\n)",
+    ] {
+        let at = source.find('|').unwrap();
+        let help = signature_help(&source.replacen('|', "", 1), at).expect(source);
+        assert!(help.signatures[0].label.starts_with("between("), "{source}");
+        assert_eq!(help.active_parameter, 1, "{source}");
+    }
+    // A string left open on a line above hides that line only.
+    for quote in ["'", "\"", "`"] {
+        assert_eq!(
+            active(&format!(
+                "process where x == {quote}foo, (\nand between(a, "
+            )),
+            Some(("between".to_owned(), 1)),
+            "{quote}"
+        );
+    }
     // A string still open holds the cursor: its text is no argument.
     assert_eq!(
         active("process where between(a, \"b, c("),

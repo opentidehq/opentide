@@ -4330,6 +4330,24 @@ mod tests {
             help.signatures[0].parameters[help.active_parameter as usize].label,
             "columnsConflict"
         );
+        // A string left open above the cursor's line hides that line only.
+        for open in ["\"foo", "'it", "@\"c:\\", "h\"x"] {
+            assert_eq!(
+                at(&format!(
+                    "T | where a == {open}\n| extend x = replace_string(b, "
+                )),
+                ("replace_string".to_owned(), 1),
+                "{open}"
+            );
+            let sum = format!("T | where a == {open}\n| summarize ");
+            let help = signature_help(&sum, sum.len(), Dialect::Sentinel).unwrap();
+            assert!(help.signatures[0].label.contains("summarize"), "{open}");
+        }
+        // A parenthesis too many leaves the step its operator.
+        for source in ["T | where a) and b == ", "T | where strcat(a, b)) and "] {
+            let help = signature_help(source, source.len(), Dialect::Sentinel).expect(source);
+            assert!(help.signatures[0].label.contains("where"), "{source}");
+        }
         // The operator is the step's, not the word after a `|` in a string.
         let join = "T | where a == \"x | take on \" | join kind=inner (S | where b) on ";
         assert!(

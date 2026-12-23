@@ -39,6 +39,50 @@ fn first_word(chunk: &str) -> Option<String> {
     if op.is_empty() { None } else { Some(op) }
 }
 
+/// A token before the cursor: its kind and where it starts and ends.
+type Before = (K, usize, usize);
+
+/// How many strings left open on a line of their own [`lexemes_before`] reads
+/// past: each one reads the rest of the text again.
+const OPEN_STRINGS: usize = 32;
+
+/// The lexemes of `before`, the text up to the cursor. The lexer gives a
+/// string left open the rest of the text; here one whose line ends before the
+/// cursor holds that line only, so what is typed below it is still read. A
+/// fenced string may span lines, and keeps the rest.
+fn lexemes_before(before: &str) -> Vec<Before> {
+    let mut out: Vec<Before> = Vec::new();
+    let mut from = 0;
+    for resumed in 0..=OPEN_STRINGS {
+        let rest = before.get(from..).unwrap_or_default();
+        let mut next = None;
+        for lexeme in lex_kql(rest) {
+            let (start, end) = (
+                usize::from(lexeme.range.start()),
+                usize::from(lexeme.range.end()),
+            );
+            let kind = K::from_raw(lexeme.kind);
+            if kind == K::ERROR_TOKEN && resumed < OPEN_STRINGS {
+                let text = rest.get(start..end).unwrap_or_default();
+                let string = text.trim_start_matches(['h', 'H', '@']);
+                if string.starts_with(['"', '\''])
+                    && let Some(line) = text.find('\n')
+                {
+                    out.push((kind, from + start, from + start + line));
+                    next = Some(from + start + line);
+                    break;
+                }
+            }
+            out.push((kind, from + start, from + end));
+        }
+        match next {
+            Some(at) => from = at,
+            None => break,
+        }
+    }
+    out
+}
+
 /// The step of a pipeline the cursor is in, read from the lexemes before it: a
 /// `|` in a string, a comment or a closed bracket starts no step here.
 struct Step<'a> {
@@ -52,31 +96,47 @@ struct Step<'a> {
 
 impl<'a> Step<'a> {
     fn at_end_of(before: &'a str) -> Self {
-        let lexemes = lex_kql(before);
-        let mut input = None;
-        let mut start = before.len();
-        let mut closed = 0usize;
-        for lexeme in lexemes.iter().rev() {
-            let at = usize::from(lexeme.range.start());
-            match K::from_raw(lexeme.kind) {
-                K::PIPE if closed == 0 => {
-                    input = before.get(..at);
-                    break;
-                }
-                K::SEMICOLON if closed == 0 => break,
+        /// Where a step starts: its `|`, if it has one, and its first word.
+        #[derive(Clone, Copy, Default)]
+        struct Start {
+            pipe: Option<usize>,
+            word: Option<usize>,
+        }
+        let lexemes = lexemes_before(before);
+        // The step the text is in, and those of the brackets open around it. An
+        // open bracket is in its step until a `|` in it; a closing bracket
+        // that none opens closes nothing.
+        let mut step = Start::default();
+        let mut around: Vec<Start> = Vec::new();
+        for &(kind, at, _) in &lexemes {
+            match kind {
                 K::WHITESPACE | K::COMMENT => continue,
-                K::R_PAREN | K::R_BRACKET | K::R_BRACE => closed += 1,
-                K::L_PAREN | K::L_BRACKET | K::L_BRACE => closed = closed.saturating_sub(1),
+                K::PIPE => {
+                    step = Start {
+                        pipe: Some(at),
+                        word: None,
+                    };
+                    continue;
+                }
+                K::SEMICOLON => {
+                    step = Start::default();
+                    continue;
+                }
                 _ => {}
             }
-            start = at;
+            step.word.get_or_insert(at);
+            match kind {
+                K::L_PAREN | K::L_BRACKET | K::L_BRACE => around.push(step),
+                K::R_PAREN | K::R_BRACKET | K::R_BRACE => step = around.pop().unwrap_or(step),
+                _ => {}
+            }
         }
         Self {
-            input,
-            text: before.get(start..).unwrap_or_default(),
-            in_comment: lexemes
-                .last()
-                .is_some_and(|l| K::from_raw(l.kind) == K::COMMENT),
+            input: step.pipe.and_then(|at| before.get(..at)),
+            text: before
+                .get(step.word.unwrap_or(before.len())..)
+                .unwrap_or_default(),
+            in_comment: lexemes.last().is_some_and(|l| l.0 == K::COMMENT),
         }
     }
 
@@ -851,10 +911,9 @@ pub(crate) struct OpenCall<'a> {
 pub(crate) fn innermost_call(before: &str) -> Option<OpenCall<'_>> {
     // Each open parenthesis: where it is, its commas, where its last argument starts.
     let mut open: Vec<(usize, u32, usize)> = Vec::new();
-    for lexeme in lex_kql(before) {
-        let end = usize::from(lexeme.range.end());
-        match K::from_raw(lexeme.kind) {
-            K::L_PAREN => open.push((usize::from(lexeme.range.start()), 0, end)),
+    for (kind, start, end) in lexemes_before(before) {
+        match kind {
+            K::L_PAREN => open.push((start, 0, end)),
             K::R_PAREN => {
                 open.pop();
             }
