@@ -9,6 +9,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::read_real;
 
 verus! {
@@ -21,6 +23,16 @@ pub fn read(text: &str) -> (bits: u64)
         bits == read_real(text@),
 {
     text.parse::<f64>().unwrap_or(f64::NAN).to_bits()
+}
+
+/// The bits of the double nearest to a whole number.
+#[verifier::external_body]
+#[allow(clippy::cast_precision_loss, reason = "the nearest double is what is asked for")]
+pub fn nearest(n: i64) -> (bits: u64)
+    ensures
+        number::nearest(n as int, 1) == Some(bits),
+{
+    (n as f64).to_bits()
 }
 
 } // verus!

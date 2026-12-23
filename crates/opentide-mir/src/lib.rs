@@ -13,6 +13,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod address;
+mod constant;
 mod json;
 mod module;
 mod moment;

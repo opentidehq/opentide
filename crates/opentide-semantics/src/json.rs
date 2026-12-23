@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::text::{duration_text, int_text, ip_text, time_text};
-use crate::value::{Text, Value};
+use crate::value::{Record, Text, Value};
 
 verus! {
 
@@ -182,21 +182,23 @@ pub open spec fn value_of(j: Json) -> Value
                     },
             ),
         ),
-        Json::Object(items) => Value::Map(
-            crate::value::over(
-                Seq::empty(),
-                Seq::new(
-                    items.len(),
-                    |i: int|
-                        if 0 <= i < items.len() {
-                            (items[i].0, value_of(items[i].1))
-                        } else {
-                            (Seq::empty(), Value::Missing)
-                        },
-                ),
-            ),
-        ),
+        Json::Object(items) => Value::Map(crate::value::over(Seq::empty(), entries(items))),
     }
+}
+
+/// The members of an object as values with names.
+pub open spec fn entries(items: Seq<(Text, Json)>) -> Record
+    decreases items,
+{
+    Seq::new(
+        items.len(),
+        |i: int|
+            if 0 <= i < items.len() {
+                (items[i].0, value_of(items[i].1))
+            } else {
+                (Seq::empty(), Value::Missing)
+            },
+    )
 }
 
 /// "**As text**, a `bool` is `true` or `false`; […] a map its JSON. A list of

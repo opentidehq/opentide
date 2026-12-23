@@ -1,0 +1,279 @@
+//! The value of a constant: any JSON value, or one of a type that JSON does
+//! not have.
+
+use std::cmp::Ordering;
+
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form::{self, depth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::{entries, value_of as meant};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Order, Record, over, texts, with};
+
+use crate::json::{Json, Kind};
+#[cfg(verus_keep_ghost)]
+use crate::json::{json, members};
+use crate::read::characters;
+use crate::shape::{Problem, find, wrong};
+#[cfg(verus_keep_ghost)]
+use crate::shape::{all_inside, inside, lemma_inside, sound};
+use crate::value::Value;
+#[cfg(verus_keep_ghost)]
+use crate::value::{record_of, value_of, values_of};
+use crate::{address, moment};
+
+/// Which of two texts comes first, by code point.
+#[verus_spec(r =>
+    ensures
+        r == match texts(a@, b@) {
+            Order::Before => Ordering::Less,
+            Order::Tied => Ordering::Equal,
+            Order::After => Ordering::Greater,
+        },
+)]
+pub(crate) fn compare(a: &str, b: &str) -> Ordering {
+    let (first, second) = (characters(a), characters(b));
+    let mut i: usize = 0;
+    proof! {
+        assert(first@.skip(0) =~= first@);
+        assert(second@.skip(0) =~= second@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= first@.len(),
+            i <= second@.len(),
+            texts(a@, b@) == texts(first@.skip(i as int), second@.skip(i as int)),
+        decreases first@.len() - i,
+    ))]
+    while i < first.len() && i < second.len() {
+        proof! {
+            assert(first@.skip(i as int).skip(1) =~= first@.skip(i as int + 1));
+            assert(second@.skip(i as int).skip(1) =~= second@.skip(i as int + 1));
+        }
+        let (one, other) = (first[i] as u32, second[i] as u32);
+        if one < other {
+            return Ordering::Less;
+        }
+        if one > other {
+            return Ordering::Greater;
+        }
+        i += 1;
+    }
+    if i < second.len() {
+        Ordering::Less
+    } else if i < first.len() {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+/// Gives a name a value, in place of the one it has.
+#[verus_spec(
+    ensures
+        record_of(*final(all)) == with(record_of(*old(all)), name@, value_of(v)),
+)]
+fn set(all: &mut Vec<(String, Value)>, name: String, v: Value) {
+    let mut i = all.len();
+    proof_decl! {
+        let ghost was = record_of(*all);
+        let ghost held = all@;
+        let ghost entry = (name@, value_of(v));
+    }
+    proof! {
+        assert(was.take(i as int) =~= was);
+        assert(was.skip(i as int) =~= Seq::empty());
+        assert(with(was, entry.0, entry.1) + Seq::empty() =~= with(was, entry.0, entry.1));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == held,
+            was == record_of(*all),
+            was == record_of(*old(all)),
+            was.len() == all@.len(),
+            entry == (name@, value_of(v)),
+            with(was, entry.0, entry.1) == with(was.take(i as int), entry.0, entry.1) + was.skip(i as int),
+        ensures
+            i == 0 || texts(was[i - 1].0, entry.0) is Before,
+        decreases i,
+    ))]
+    while i > 0 {
+        proof! {
+            assert(was.take(i as int).last() == was[i - 1]);
+            assert(was.take(i as int).drop_last() =~= was.take(i - 1));
+            assert(was[i - 1].0 == all@[i - 1].0@);
+        }
+        match compare(all[i - 1].0.as_str(), name.as_str()) {
+            Ordering::Less => break,
+            Ordering::Equal => {
+                proof! { assert(with(was.take(i as int), entry.0, entry.1) == was.take(i - 1).push(entry)); }
+                all.set(i - 1, (name, v));
+                proof! {
+                    assert(record_of(*all) =~= was.take(i - 1).push(entry) + was.skip(i as int));
+                }
+                return;
+            }
+            Ordering::Greater => {
+                proof! {
+                    assert(with(was.take(i - 1), entry.0, entry.1).push(was[i - 1]) + was.skip(i as int)
+                        =~= with(was.take(i - 1), entry.0, entry.1) + was.skip(i - 1));
+                }
+                i -= 1;
+            }
+        }
+    }
+    all.insert(i, (name, v));
+    proof! {
+        if i > 0 {
+            assert(was.take(i as int).last() == was[i - 1]);
+        }
+        assert(record_of(*all) =~= was.take(i as int).push(entry) + was.skip(i as int));
+        assert(i == 0 ==> was.take(0).push(entry) =~= seq![entry]);
+    }
+}
+
+verus! {
+
+/// The first members of an object as values with names.
+spec fn pairs_of(of: Seq<(String, Json)>) -> Record {
+    Seq::new(of.len(), |i: int| (of[i].0@, meant(json(of[i].1))))
+}
+
+} // verus!
+
+/// The value a JSON value writes.
+#[verus_spec(r =>
+    requires
+        sound(*j),
+    ensures
+        value_of(r) == meant(json(*j)),
+    decreases depth(json(*j)),
+)]
+pub(crate) fn plain(j: &Json) -> Value {
+    proof! { lemma_inside(*j); }
+    match &j.kind {
+        // A sound value has none: every whole number fits 64 bits.
+        Kind::Huge(..) => {
+            proof! { assert(false); }
+            Value::Missing
+        }
+        Kind::Null => Value::Missing,
+        Kind::Bool(b) => Value::Bool(*b),
+        Kind::Int(n) => Value::Int(*n),
+        Kind::Real(bits) => Value::Real(*bits),
+        Kind::Str(s) => Value::Str(s.clone()),
+        Kind::List(of) => {
+            let mut all: Vec<Value> = Vec::new();
+            let mut i: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= of@.len(),
+                    all_inside(of@, *j),
+                    all@.len() == i,
+                    forall|k: int| 0 <= k < i ==> value_of(#[trigger] all@[k]) == meant(json(of@[k])),
+                decreases of@.len() - i,
+            ))]
+            while i < of.len() {
+                let v = plain(&of[i]);
+                all.push(v);
+                i += 1;
+            }
+            proof! { assert(values_of(all) =~= meant(json(*j))->List_0); }
+            Value::List(all)
+        }
+        Kind::Object(of) => {
+            let mut all: Vec<(String, Value)> = Vec::new();
+            let mut i: usize = 0;
+            proof! {
+                assert(pairs_of(of@.take(0)) =~= Seq::empty());
+                assert(record_of(all) =~= Seq::empty());
+            }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= of@.len(),
+                    forall|k: int| 0 <= k < of@.len() ==> inside((#[trigger] of@[k]).1, *j),
+                    record_of(all) == over(Seq::empty(), pairs_of(of@.take(i as int))),
+                decreases of@.len() - i,
+            ))]
+            while i < of.len() {
+                let v = plain(&of[i].1);
+                set(&mut all, of[i].0.clone(), v);
+                proof! {
+                    let next = pairs_of(of@.take(i as int + 1));
+                    assert(next.drop_last() =~= pairs_of(of@.take(i as int)));
+                }
+                i += 1;
+            }
+            proof! {
+                assert(of@.take(of@.len() as int) =~= of@);
+                assert(pairs_of(of@) =~= entries(members(of@)));
+            }
+            Value::Map(all)
+        }
+    }
+}
+
+/// The value of `{"const": v}`, with `"type"` for a time, a duration, an
+/// address and a double.
+#[verus_spec(r =>
+    requires
+        sound(*j),
+    ensures
+        match r {
+            Ok(v) => form::constant(json(*j)) == Some(value_of(v)),
+            Err(_) => form::constant(json(*j)) is None,
+        },
+)]
+pub(crate) fn constant(j: &Json) -> Result<Value, Problem> {
+    let Some(v) = find(j, "const") else {
+        return Err(wrong(j, "`const` is missing"));
+    };
+    let Some(kind) = find(j, "type") else {
+        return Ok(plain(v));
+    };
+    let Kind::Str(kind_name) = &kind.kind else {
+        return Err(wrong(kind, "a type is time, duration, ip or real"));
+    };
+    let kind_name = kind_name.as_str();
+    proof! {
+        reveal_strlit("time");
+        reveal_strlit("duration");
+        reveal_strlit("ip");
+        reveal_strlit("real");
+    }
+    match &v.kind {
+        Kind::Str(s) => {
+            let s = s.as_str();
+            if kind_name == "time" {
+                if let Some(n) = moment::time(s) {
+                    return Ok(Value::Time(n));
+                }
+            } else if kind_name == "duration" {
+                if let Some(n) = moment::duration(s) {
+                    return Ok(Value::Duration(n));
+                }
+            } else if kind_name == "ip" {
+                if let Some(n) = address::network(s) {
+                    if n.prefix.is_none() {
+                        return Ok(Value::Ip(n.six, n.number));
+                    }
+                }
+            }
+        }
+        Kind::Real(bits) => {
+            if kind_name == "real" {
+                return Ok(Value::Real(*bits));
+            }
+        }
+        Kind::Int(n) => {
+            if kind_name == "real" {
+                return Ok(Value::Real(opentide_real::nearest(*n)));
+            }
+        }
+        _ => {}
+    }
+    Err(wrong(v, "this constant is not of its type"))
+}
