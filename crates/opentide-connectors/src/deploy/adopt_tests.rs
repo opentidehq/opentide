@@ -913,3 +913,42 @@ fn only_a_recorded_rule_that_names_its_marker_is_looked_up_when_gone() {
     let unmarked = DeployRequest::new("old", Operation::Update, b"{}".to_vec());
     assert!(!looks_up_gone(&unmarked, "old"));
 }
+
+/// deployment 1.20: a marked delete that may not look up an unbound rule
+/// (`no_gone_lookup`) is done once its recorded rule is gone, and no lookup by
+/// its marker finds another rule to delete, even one only it carries. The
+/// flag is a delete's alone: a marked update still looks up.
+#[test]
+fn a_delete_without_gone_lookup_is_done_when_the_recorded_rule_is_gone() {
+    let request = recorded(Operation::Delete).without_gone_lookup();
+    assert!(!looks_up_gone(&request, "old"));
+    let (result, targets, looked) = run_all(
+        &request,
+        ids(&["r-7"]),
+        vec![Ok(Sent::Gone(gone(Operation::Delete)))],
+    );
+    assert_eq!(looked, 0);
+    assert_eq!(targets, [Target::Existing("old".into())]);
+    assert_eq!(result.unwrap(), gone(Operation::Delete));
+
+    // Without the flag, the same delete looks up and deletes what it finds.
+    let (_, targets, looked) = run_all(
+        &recorded(Operation::Delete),
+        ids(&["r-7"]),
+        vec![
+            Ok(Sent::Gone(gone(Operation::Delete))),
+            Ok(Sent::Done(DeployOutcome::new(None, Operation::Delete))),
+        ],
+    );
+    assert_eq!(looked, 1);
+    assert_eq!(
+        targets,
+        [
+            Target::Existing("old".into()),
+            Target::Existing("r-7".into())
+        ]
+    );
+
+    let update = recorded(Operation::Update).without_gone_lookup();
+    assert!(looks_up_gone(&update, "old"));
+}

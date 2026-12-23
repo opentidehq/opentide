@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod combine;
 pub mod cql;
 pub mod datadog;
+pub mod embedded;
 pub mod eql;
 pub mod esql;
 pub mod exabeam;

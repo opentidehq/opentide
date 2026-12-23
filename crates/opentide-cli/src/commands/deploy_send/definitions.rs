@@ -381,7 +381,11 @@ impl Sender<'_, '_> {
             } else {
                 format!(" (applied: {})", outcome.landed.join(", "))
             };
-            let message = format!("{}: {}{landed}", failure.code, failure.message);
+            let message = format!(
+                "{}: {}{landed}",
+                failure.code,
+                record_bound(item, &failure.message)
+            );
             self.fail_definition(result, item, &message);
         }
     }
@@ -390,6 +394,25 @@ impl Sender<'_, '_> {
     fn fail_definition(&mut self, result: &mut RuleResult, item: &Item, message: &str) {
         self.rule_error(result, message);
         self.definitions.hold(&item.tenant, &item.key.name);
+    }
+}
+
+/// The connector's ending for an id bound to another name or append flag
+/// on the tenant, which assumes the state file bound it.
+const STATE_FILE_BOUND: &str = ": the state file does not name this entry";
+
+/// *message* as it reads for *item*: an entry the inflight record bound
+/// (one retire handed to production, or a pull request's staging entry) is
+/// named by the record, not the state file, so the ending says so.
+fn record_bound(item: &Item, message: &str) -> String {
+    match message.strip_suffix(STATE_FILE_BOUND) {
+        Some(head) if item.from_record => format!(
+            "{head}: the inflight record names this id for the entry, and the tenant's entry \
+             under it is another one now; fix it on the tenant, or remove the entry from \
+             .opentide/inflight/sysdig-falco/{}.json",
+            item.tenant
+        ),
+        _ => message.to_owned(),
     }
 }
 

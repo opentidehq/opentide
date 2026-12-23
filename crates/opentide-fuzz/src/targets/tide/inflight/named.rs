@@ -14,7 +14,7 @@ use opentide_workspace::state::fold_named::{
 };
 use opentide_workspace::state::inflight::{Change, FalcoId, FalcoRecord, MacroKey, MacrosRecord};
 use opentide_workspace::state::replay::{replay_falco, replay_macros};
-use opentide_workspace::state::retire::{Action, Outcome};
+use opentide_workspace::state::retire::{Action, Left, Outcome};
 use opentide_workspace::state::retire_named::{
     NamedFacts, NamedHeld, NamedPlan, NamedRetirement, plan_falco, plan_macros, settle_falco,
     settle_macros,
@@ -241,7 +241,11 @@ fn settles<K: Debug>(
     holds: &dyn Fn(&NamedRetirement<K>) -> bool,
 ) -> Verdict {
     for (index, retirement) in retirements.iter().enumerate() {
-        ensure(holds(retirement) == keeps(outcomes.get(index)), || {
+        // An entry the `RELEASE`-tenant guard leaves is handed to production
+        // and stays in the record, whatever its outcome (deployment-state
+        // 1.40).
+        let kept = handed(retirement) || keeps(outcomes.get(index));
+        ensure(holds(retirement) == kept, || {
             format!(
                 "settled wrongly with {:?}: {retirement:?}",
                 outcomes.get(index)
@@ -249,6 +253,13 @@ fn settles<K: Debug>(
         })?;
     }
     Ok(())
+}
+
+/// Whether *retirement* hands its entry to production: left by the
+/// `RELEASE`-tenant guard, it stays in the record for production to bind
+/// (deployment-state 1.40; sysdig-falco 1.4, splunk-macros 1.3).
+fn handed<K>(retirement: &NamedRetirement<K>) -> bool {
+    retirement.held == NamedHeld::Entry && retirement.action == Action::Leave(Left::Production)
 }
 
 /// A plan fails when, and only when, a fact it asked for could not be read.
@@ -693,9 +704,12 @@ fn appends_first(retirements: &[NamedRetirement<Key>]) -> Verdict {
     )
 }
 
+/// Once everything is retired, a second run retires nothing again but the
+/// entries handed to production, which stay until production writes them
+/// into the state file.
 fn nothing_left<R, K: Debug>(plan: Result<NamedPlan<R, K>, String>) -> Verdict {
     let plan = plan.map_err(|error| format!("a retired record: {error}"))?;
-    ensure(plan.retirements.is_empty(), || {
+    ensure(plan.retirements.iter().all(handed), || {
         format!("a retired record retires again: {:?}", plan.retirements)
     })
 }
@@ -1280,6 +1294,18 @@ mod tests {
         }
         assert!(nothing_left(Ok(plan.clone())).is_err());
         assert!(nothing_left::<(), Key>(Err("no".into())).is_err());
+        // An entry handed to production stays whatever its outcome, and is
+        // the only thing a second run may plan again.
+        let mut handed = plan.clone();
+        handed.retirements.truncate(1);
+        handed.retirements[0].action = Action::Leave(Left::Production);
+        for outcome in [Outcome::Left, Outcome::Deleted, Outcome::Failed] {
+            assert_eq!(settles(&handed.retirements, &[outcome], &|_| true), Ok(()));
+            assert!(settles(&handed.retirements, &[outcome], &|_| false).is_err());
+        }
+        assert_eq!(nothing_left(Ok(handed.clone())), Ok(()));
+        handed.retirements[0].held = NamedHeld::Displaced;
+        assert!(nothing_left(Ok(handed)).is_err());
         let done = settle_falco(plan.clone(), &[Outcome::Deleted; 2]);
         assert_eq!(nothing_left(Ok(planned(false, &done))), Ok(()));
         assert_eq!(unread(&Ok::<_, String>(1), false), Ok(()));

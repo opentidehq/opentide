@@ -1,0 +1,78 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "elastic",
+      "profile": "file"
+    },
+    "text": "FROM logs-*\n| WHERE QSTR(\"host.nam:[1 TO 5} AND process.pid:x and user.name:\\\"a b\") OR QSTR(\"a:(b\")",
+    "diagnostics": [
+      {
+        "code": "lucene_parse_error",
+        "severity": "error",
+        "range": "1:64-1:69",
+        "message": "Lucene syntax error: a quoted phrase is never closed"
+      },
+      {
+        "code": "lucene_lowercase_operator",
+        "severity": "warning",
+        "range": "1:50-1:53",
+        "message": "`and` is a search term in Lucene, not an operator; operators are upper case (`AND`)",
+        "suggestion": "AND"
+      },
+      {
+        "code": "lucene_parse_error",
+        "severity": "error",
+        "range": "1:85-1:85",
+        "message": "Lucene syntax error: missing `)`"
+      },
+      {
+        "code": "esql_metadata_id",
+        "severity": "warning",
+        "range": "0:0-0:4",
+        "message": "non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)",
+        "suggestion": "METADATA _id, _version, _index"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:11 type",
+      "1:0-1:1 operator.pipe",
+      "1:2-1:7 keyword",
+      "1:8-1:12 function.builtin",
+      "1:12-1:13 punctuation.bracket",
+      "1:13-1:14 string",
+      "1:14-1:22 property",
+      "1:22-1:23 operator",
+      "1:23-1:24 punctuation.bracket",
+      "1:24-1:25 number",
+      "1:26-1:28 keyword",
+      "1:29-1:30 number",
+      "1:30-1:31 punctuation.bracket",
+      "1:32-1:35 keyword",
+      "1:36-1:47 property",
+      "1:47-1:48 operator",
+      "1:48-1:49 string",
+      "1:50-1:53 string",
+      "1:54-1:63 property",
+      "1:63-1:64 operator",
+      "1:66-1:67 string",
+      "1:68-1:69 string",
+      "1:69-1:70 string",
+      "1:70-1:71 punctuation.bracket",
+      "1:72-1:74 keyword",
+      "1:75-1:79 function.builtin",
+      "1:79-1:80 punctuation.bracket",
+      "1:80-1:81 string",
+      "1:81-1:82 property",
+      "1:82-1:83 operator",
+      "1:83-1:84 punctuation.bracket",
+      "1:84-1:85 string",
+      "1:85-1:86 string",
+      "1:86-1:87 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -36,6 +36,8 @@
 //! - `depth`: in a text that parses and names no unknown command, a run of more
 //!   than 300 `(` nests the expression that deep, and is said to (the parser's
 //!   limit, 1,100, is a syntax error).
+//! - `embedded`: the query inside `KQL("…")` or `QSTR("…")` has there what it has on
+//!   its own (`super::embedded`).
 
 use std::sync::LazyLock;
 
@@ -78,6 +80,7 @@ pub fn exercise(text: &str, diagnostics: &[Diagnostic], tokens: &[HighlightToken
             known_fault(text, opentide_esql::output_columns(text).as_deref()),
         ),
         ("esql_depth", depth_fault(text, diagnostics, parses)),
+        ("esql_embedded", super::embedded::fault(text, diagnostics)),
     ];
     for (code, fault) in faults {
         if let Some(fault) = fault {

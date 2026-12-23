@@ -15820,16 +15820,21 @@ fn a_pull_request_records_a_derived_address_on_a_preview_tenant_only() {
     );
 }
 
-/// A pull request's `RELEASE` run that deletes a Carbon Black Cloud rule
-/// (its status maps to `DELETION`, so its report leaves deployment off)
-/// removes the address the record bound: the copy is gone, so the cleanup
-/// has nothing to delete. A binding of another address is left alone.
+/// A pull request's run that deletes a Carbon Black Cloud rule (its status
+/// maps to `DELETION`, so its report leaves deployment off) on a
+/// `PREVIEW`-only tenant removes the address the record bound: the copy is
+/// gone, so the cleanup has nothing to delete. A binding of another address
+/// is left alone. On a tenant that accepts `RELEASE` the address may be the
+/// default branch's (deployment 1.20): nothing is sent, the rule is skipped
+/// with `deployment_state_shard_kept`, and the record keeps the binding for
+/// the staging cleanup.
 #[test]
 fn a_pull_request_s_delete_removes_the_derived_address_it_bound() {
     let uuid = "00000000-0000-4000-8003-000000000005";
-    for (held, kept) in [
-        (format!("\"{uuid}\""), false),
-        ("\"other\"".to_owned(), true),
+    for (held, preview_only, deleted, kept) in [
+        (format!("\"{uuid}\""), true, true, false),
+        ("\"other\"".to_owned(), true, true, true),
+        (format!("\"{uuid}\""), false, false, true),
     ] {
         let ws = workspace(
             "carbon_black_cloud",
@@ -15845,6 +15850,16 @@ fn a_pull_request_s_delete_removes_the_derived_address_it_bound() {
                 ),
             )],
         );
+        if preview_only {
+            let config = ws
+                .path()
+                .join(".opentide/configurations/platforms/carbon_black_cloud.toml");
+            let text = std::fs::read_to_string(&config).unwrap().replace(
+                "strategies = [\"PREVIEW\", \"RELEASE\"]",
+                "strategies = [\"PREVIEW\"]",
+            );
+            std::fs::write(&config, text).unwrap();
+        }
         write_record(ws.path(), uuid, "carbon_black_cloud", "lab", &held);
         let events = tempfile::tempdir().unwrap();
         let mut pairs: Vec<(String, String)> = pull_request_41(events.path())
@@ -15853,14 +15868,17 @@ fn a_pull_request_s_delete_removes_the_derived_address_it_bound() {
             .collect();
         pairs.push(("CBC_TOKEN".to_owned(), "token".to_owned()));
         let (registry, seen) = scripted("carbon_black_cloud", Vec::new());
+        // A PREVIEW run routes a DELETION status with --wide.
         let args = Args {
-            strategies: vec!["RELEASE".into()],
+            strategies: vec![if preview_only { "PREVIEW" } else { "RELEASE" }.into()],
+            wide: preview_only,
             all: true,
             platform: Some("carbon_black_cloud".into()),
             keep_deprecated: Some(true),
             ..Args::default()
         };
-        let (sent, text) = deploy_with(ws.path(), &args, &Env::from_pairs(pairs), &registry, 0);
+        let (sent, text) = deploy_logged(ws.path(), &args, &Env::from_pairs(pairs), &registry);
+        let case = format!("{held} preview_only={preview_only}");
         assert_eq!(
             seen.seen
                 .lock()
@@ -15868,17 +15886,27 @@ fn a_pull_request_s_delete_removes_the_derived_address_it_bound() {
                 .iter()
                 .map(|(_, op)| *op)
                 .collect::<Vec<_>>(),
-            [Operation::Delete],
-            "{text}"
+            if deleted {
+                vec![Operation::Delete]
+            } else {
+                vec![]
+            },
+            "{case}: {text}"
         );
+        let status = if deleted { "deployed" } else { "skipped" };
         assert!(
-            rows(&sent).iter().all(|(status, _)| status == "deployed"),
-            "{text}"
+            rows(&sent).iter().all(|(row, _)| row == status),
+            "{case}: {text}"
+        );
+        assert_eq!(
+            text.contains("deployment_state_shard_kept"),
+            !deleted,
+            "{case}: {text}"
         );
         assert_eq!(
             !record_of(ws.path(), uuid).is_empty(),
             kept,
-            "{held}: {text}"
+            "{case}: {text}"
         );
     }
 }

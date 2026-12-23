@@ -2197,29 +2197,108 @@ fn a_record_owned_entry_that_is_unchanged_is_still_written_into_the_state_file()
     );
 }
 
-/// An entry whose changes the forge reports all closed is not the
-/// workspace's: its name is taken, and nothing is written.
+/// An entry whose changes the forge reports all closed, whose key the run's
+/// file defines for the tenant, is the one retire handed to production
+/// (sysdig-falco 1.4): production binds it by the record's id, updates it to
+/// the file's content and writes it into the state file; the record is left
+/// for the next retire.
 #[test]
-fn a_record_entry_whose_changes_are_all_closed_is_refused_as_name_taken() {
+fn a_closed_record_entry_the_file_defines_is_handed_to_production() {
     let tenant = holding(7, "proc.name = sh");
     let (rt, server) = serve(&tenant);
     let ws = workspace(&server.uri(), OWNED, &[]);
-    inflight(ws.path());
+    let record = inflight(ws.path());
     std::fs::write(
         ws.path().join("states.json"),
         r#"{"github": {"41": "closed"}}"#,
     )
     .unwrap();
     let (code, document, err) = json_run(ws.path(), &["--change-states", "states.json"]);
-    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
-    let error = owned_error(&document);
-    assert!(error.starts_with("sysdig_falco_name_taken:"), "{error}");
-    assert!(
-        writes(&rt, &server).is_empty(),
-        "{:?}",
-        writes(&rt, &server)
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["entries"][0]["id"], "7", "{recorded}");
+    assert_eq!(recorded["entries"][0]["name"], "noisy_shell", "{recorded}");
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
     );
+}
+
+/// An entry handed to production is still checked by its id: the tenant's
+/// entry under the record's id now has another name, so nothing is written,
+/// the run fails, and the error names the inflight record, not the state
+/// file (deployment-state 1.40).
+#[test]
+fn a_handed_entry_whose_id_holds_another_name_is_refused() {
+    let tenant = Tenant::new();
+    tenant.hold(
+        "macro",
+        7,
+        "renamed_by_hand",
+        false,
+        json!({"condition": "proc.name = sh"}),
+    );
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let record = inflight(ws.path());
+    std::fs::write(
+        ws.path().join("states.json"),
+        r#"{"github": {"41": "closed"}}"#,
+    )
+    .unwrap();
+    let (code, document, err) = json_run(ws.path(), &["--change-states", "states.json"]);
+    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), Vec::<String>::new());
+    let error = owned_error(&document);
+    assert!(error.contains("'renamed_by_hand'"), "{error}");
+    assert!(
+        error.contains("the inflight record names this id"),
+        "{error}"
+    );
+    assert!(!error.contains("the state file does not name"), "{error}");
     assert!(state(ws.path()).is_none());
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+}
+
+/// An entry whose changes the forge reports all closed, whose key the run's
+/// file does not define, is not the workspace's: a full run that retires
+/// definitions neither binds nor retires it, and writes nothing of it.
+#[test]
+fn a_closed_record_entry_the_file_does_not_define_is_not_productions() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let other =
+        "[[macros]]\nname = \"other\"\ncondition = \"proc.name = x\"\ntenants = [\"eu3\"]\n";
+    let ws = workspace(&server.uri(), other, &[]);
+    let record = inflight(ws.path());
+    std::fs::write(
+        ws.path().join("states.json"),
+        r#"{"github": {"41": "closed"}}"#,
+    )
+    .unwrap();
+    let (code, document, err) = json_run(
+        ws.path(),
+        &["--change-states", "states.json", "--retire-definitions"],
+    );
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let out = document.to_compact();
+    assert!(!out.contains("noisy_shell"), "{out}");
+    assert_eq!(writes(&rt, &server), ["POST /api/secure/falco/macros"]);
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(
+        recorded["entries"].as_array().unwrap().len(),
+        1,
+        "{recorded}"
+    );
+    assert_eq!(recorded["entries"][0]["name"], "other", "{recorded}");
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
 }
 
 /// The record binds by id: the name under another id, the recorded one gone,

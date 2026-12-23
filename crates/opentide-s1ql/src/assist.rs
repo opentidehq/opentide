@@ -404,18 +404,71 @@ fn ocsf_value_hover(path: &str, kind: K, text: &str) -> Option<String> {
     }
 }
 
-/// The field that the literal at token `k` is compared to: the tokens before it, over literals,
-/// commas, an opening parenthesis and white space, are an operator that takes values and then the
-/// field.
+/// The field that the literal at token `k` is compared to: the literal is the right side of an
+/// operator that takes values, alone or in parentheses, or a value of an `in` list, and the
+/// field is the operator's left side. A number with a sign is no literal here (`-4` is not `4`),
+/// and neither is a part of a sum (`4 - 1`).
 fn compared_field<'a>(tokens: &[Tok<'a>], k: usize) -> Option<&'a str> {
     let mut i = previous_significant(tokens, k)?;
-    while matches!(tokens[i].0, K::STRING | K::NUMBER | K::COMMA | K::L_PAREN) {
+    let mut listed = false;
+    // Back over the values before it, a sign before each or not, to the list's parenthesis.
+    while tokens[i].0 == K::COMMA {
+        listed = true;
+        let value = previous_significant(tokens, i)?;
+        if !matches!(
+            tokens[value].0,
+            K::STRING
+                | K::RAW_STRING
+                | K::TRIPLE_STRING
+                | K::NUMBER
+                | K::TRUE_KW
+                | K::FALSE_KW
+                | K::NULL_KW
+        ) {
+            return None;
+        }
+        i = previous_significant(tokens, value)?;
+        if tokens[i].0 == K::MINUS {
+            i = previous_significant(tokens, i)?;
+        }
+    }
+    if listed && tokens[i].0 != K::L_PAREN {
+        return None;
+    }
+    let mut opened = 0_usize;
+    while tokens[i].0 == K::L_PAREN {
+        opened += 1;
         i = previous_significant(tokens, i)?;
     }
-    if !matches!(
-        tokens[i].0,
-        K::EQ | K::EQ_EQ | K::BANG_EQ | K::IN_KW | K::EQ_ANYCASE
-    ) {
+    // What follows the literal and the parentheses it stands in: those of a group or a call around
+    // the comparison are not the value's.
+    let mut after = tokens
+        .iter()
+        .skip(k + 1)
+        .map(|token| token.0)
+        .filter(|kind| !kind.is_trivia())
+        .peekable();
+    while opened > 0 && after.next_if_eq(&K::R_PAREN).is_some() {
+        opened -= 1;
+    }
+    match after.next() {
+        Some(K::PLUS | K::MINUS | K::SLASH | K::PERCENT) => return None,
+        // `* contains 'x'` is a term of its own.
+        Some(K::STAR) if !matches!(after.next(), Some(K::CONTAINS_KW | K::MATCHES_KW)) => {
+            return None;
+        }
+        _ => {}
+    }
+    let operator = tokens[i].0;
+    let takes = if listed {
+        operator == K::IN_KW
+    } else {
+        matches!(
+            operator,
+            K::EQ | K::EQ_EQ | K::BANG_EQ | K::IN_KW | K::EQ_ANYCASE
+        )
+    };
+    if !takes {
         return None;
     }
     let field = previous_significant(tokens, i)?;
@@ -899,6 +952,17 @@ mod tests {
             ("severity_id in (5, 4)", 19),
             ("severity_id in:anycase ('5', '4')", 30),
             ("severity_id = 0_4", 15),
+            // After a value of any kind in the list, one with a sign included.
+            ("severity_id in (-1, 4)", 20),
+            ("severity_id in (r'5', \"\"\"5\"\"\", 4)", 31),
+            ("severity_id in (true, false, null, 4)", 35),
+            ("severity_id = 4 * contains 'x'", 14),
+            ("severity_id = 4 * matches 'x'", 14),
+            // Arithmetic on the comparison, not on its value.
+            ("(severity_id = 4) - 1 = 0", 15),
+            ("(severity_id in (5, 4)) + 1 = 1", 20),
+            ("count(severity_id = (4)) * 100 > 1", 21),
+            ("severity_id = (4)", 15),
         ] {
             assert_eq!(hover(source, offset).as_deref(), Some(high), "{source}");
         }
@@ -934,6 +998,17 @@ mod tests {
             ("lower(severity_id) = 4", 21),
             ("severity_id < 4", 14),
             ("severity_id = -4", 15),
+            ("severity_id in (5, -4)", 20),
+            // No value of the comparison: a part of its right side, or an argument after it.
+            ("severity_id = 5 - (4)", 19),
+            ("severity_id = -(4)", 16),
+            ("if(severity_id == 5 - 1, 4, 2)", 25),
+            ("if(severity_id == 5, 4, 2)", 21),
+            ("f(severity_id in 5, 4)", 20),
+            ("severity_id = 4 - 1", 14),
+            ("severity_id = (4) * 2", 15),
+            ("severity_id = ((4) * 2)", 16),
+            ("(severity_id = ((4)) / 2)", 17),
             ("4", 0),
         ] {
             assert_eq!(hover(source, offset), None, "{source}");

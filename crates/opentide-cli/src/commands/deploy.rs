@@ -646,12 +646,16 @@ fn with_kept(
     ) else {
         return;
     };
+    // The registry row the plan's `adopt` reads (`dry_run::plan_changes`).
+    let adopts = opentide_schema::platforms::adopts_by_marker;
     let mut touched = false;
     let mut uncounted = 0;
     let rows: Vec<Json> = rows
         .iter()
         .map(|row| {
-            let Some(change) = change_of(row).filter(|change| !change.retired) else {
+            // A row that fails is never kept: the run fails the rule.
+            let Some(change) = change_of(row).filter(|change| !change.retired && !change.fails)
+            else {
                 return row.clone();
             };
             // The run's own flag: a run that commits the shards itself deletes.
@@ -659,10 +663,11 @@ fn with_kept(
                 workspace.fs().as_ref(),
                 &change,
                 workspace.root(),
-                &runs,
-                args.persist_state_externally,
+                (&runs, args.persist_state_externally),
                 cx.env,
                 &owned.config,
+                &adopts,
+                workspace.index(),
             )
             .map(|kept| kept.message);
             let disabled = kept_disable(
@@ -738,8 +743,7 @@ fn kept_disable(
         workspace.fs().as_ref(),
         change,
         workspace.root(),
-        runs,
-        args.persist_state_externally,
+        (runs, args.persist_state_externally),
         cx.env,
         &owned.config,
     )?;
@@ -1009,14 +1013,31 @@ fn retirement_row(
                 workspace.fs().as_ref(),
                 &change,
                 workspace.root(),
-                runs,
-                persist,
+                (runs, persist),
                 cx.env,
                 &owned.config,
+                &|_| false,
+                workspace.index(),
             ) {
                 members.insert("kept".to_owned(), Json::Bool(true));
                 members.insert("reason".to_owned(), Json::str(&kept.message));
             }
+        }
+        // An address the default branch may deploy (deployment 1.20).
+        Request::Delete { .. }
+            if let Some(kept) = retirement.production_address().and_then(|address| {
+                super::deploy_send::kept_address(
+                    &change,
+                    &address,
+                    workspace.root(),
+                    (runs, false),
+                    cx.env,
+                    &owned.config,
+                )
+            }) =>
+        {
+            members.insert("kept".to_owned(), Json::Bool(true));
+            members.insert("reason".to_owned(), Json::str(&kept.message));
         }
         Request::Delete {
             rule_id,
