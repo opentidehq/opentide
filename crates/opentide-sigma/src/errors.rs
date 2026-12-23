@@ -29,17 +29,22 @@ pub(crate) fn diagnostic(
     Diagnostic::error(codes::SIGMA_PARSE_ERROR, message, lines.range(span))
 }
 
-/// The byte offset a syntax error is reported at.
-pub(crate) fn offset(error: &SyntaxError, source: &str) -> usize {
-    usize::from(error.anchor(source.len()))
-}
-
 /// The message and span of a syntax error: the token the parser stopped at, or the end of the
 /// last one before it.
 fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, ByteSpan) {
-    let at = usize::from(error.anchor(source.len()));
-    let next = token_right_of(root, error.gap.end())
-        .filter(|t| t.text_range().start() == error.gap.end() && !t.text_range().is_empty());
+    let next =
+        token_over(root, error.gap.end()).filter(|t| t.text_range().start() == error.gap.end());
+    // A document that ends too early (an unclosed `[`) ends before the marker that follows it, as
+    // it does before the end of the file: the marker is not what is wrong.
+    let ended = next
+        .as_ref()
+        .is_some_and(|t| matches!(t.kind(), SyntaxKind::DOC_START | SyntaxKind::DOC_END));
+    let next = next.filter(|_| !ended);
+    let at = usize::from(if ended {
+        error.gap.start()
+    } else {
+        error.anchor(source.len())
+    });
     let mut span = next.as_ref().map_or(ByteSpan::new(at, at), |t| {
         let range = t.text_range();
         ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
@@ -55,7 +60,12 @@ fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, By
         .unwrap_or("");
     if in_condition
         && gap.contains('\n')
-        && let Some(last) = token_ending_at(root, error.gap.start())
+        // A gap starts where a token ends: that token holds the byte before it.
+        && let Some(last) = error
+            .gap
+            .start()
+            .checked_sub(1.into())
+            .and_then(|before| token_over(root, before))
     {
         let range = last.text_range();
         span = ByteSpan::new(usize::from(range.start()), usize::from(range.end()));
@@ -79,64 +89,76 @@ fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, By
     (text, span)
 }
 
-/// `root.token_at_offset(offset).right_biased()` without the recursion: rowan's
-/// `token_at_offset` descends once per tree level, and a file nested to the grammar's limit is
-/// a tree thousands of levels deep.
-fn token_right_of(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
-    let mut found = None;
-    for token in root
-        .descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-    {
-        let range = token.text_range();
-        if range.start() > offset {
-            break;
-        }
-        if range.end() >= offset {
-            found = Some(token);
+/// The token that holds the byte at `offset`; `None` at the end of the file. One binary search a
+/// level, so the errors of a file of many broken documents do not each walk the file
+/// (opentide#4491), and no recursion: rowan's `token_at_offset` recurses once a level, and a file
+/// nested to the grammar's limit is a tree thousands of levels deep.
+fn token_over(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
+    let byte = rowan::TextRange::at(offset, 1.into());
+    let mut node = root.clone();
+    loop {
+        #[cfg(test)]
+        STEPS.set(STEPS.get() + 1);
+        match node.child_or_token_at_range(byte)? {
+            rowan::NodeOrToken::Node(child) => node = child,
+            rowan::NodeOrToken::Token(token) => return Some(token),
         }
     }
-    found
 }
 
-/// The last token before `offset`: the one that ends there, a syntax error's gap starting where
-/// a token ends (the tokens tile the source, and an empty one is followed by a token that starts
-/// where it does).
-fn token_ending_at(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
-    root.descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-        .take_while(|token| token.text_range().start() < offset)
-        .last()
+#[cfg(test)]
+thread_local! {
+    /// The levels [`token_over`] went down on this thread.
+    static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The syntax errors a file's documents each report, and which documents are broken.
 pub(crate) struct PerDocument<'e> {
-    /// For each document of the file, in order, whether it has a syntax error.
+    /// For each document of the file, in order, whether it has a syntax error; empty when none has.
     pub(crate) documents: Vec<bool>,
     /// The first error of each broken document, in order: its one diagnostic.
     pub(crate) errors: Vec<&'e SyntaxError>,
 }
 
-/// Assigns each syntax error to the document it falls in (a document runs from its first token
-/// to the start of the next) and keeps the first of each: a document that does not parse gets
-/// exactly one `sigma_parse_error` and no other check, the documents after it are still checked.
+/// Assigns each syntax error to the document it falls in, and keeps the first of each: a document
+/// that does not parse gets exactly one `sigma_parse_error` and no other check, the documents
+/// after it are still checked.
+///
+/// A document runs from its first token to the start of the next. An error at the `---` that
+/// starts the next one belongs to the document before, which ended too early (an unclosed `[`): a
+/// marker is never itself an error.
 pub(crate) fn per_document<'e>(
     root: &SyntaxNode,
     errors: &'e [SyntaxError],
     source: &str,
 ) -> PerDocument<'e> {
-    let starts: Vec<usize> = root
+    if errors.is_empty() {
+        // Nothing to place: no document is broken, however many there are.
+        return PerDocument {
+            documents: Vec::new(),
+            errors: Vec::new(),
+        };
+    }
+    // Where each document starts, and whether it does with its marker.
+    let starts: Vec<(usize, bool)> = root
         .children()
         .filter(|n| n.kind() == SyntaxKind::DOCUMENT)
-        .map(|n| usize::from(n.text_range().start()))
+        .map(|n| {
+            let marker = n
+                .first_child_or_token()
+                .is_some_and(|first| first.kind() == SyntaxKind::DOC_START);
+            (usize::from(n.text_range().start()), marker)
+        })
         .collect();
     let mut documents = vec![false; starts.len()];
     let mut first: Vec<&SyntaxError> = Vec::new();
     for error in errors {
-        let at = offset(error, source);
+        let at = usize::from(error.anchor(source.len()));
         // The last document that starts at or before the error; a file's leading blanks and an
         // error before the first document belong to the first.
-        let index = starts.partition_point(|&s| s <= at).saturating_sub(1);
+        let index = starts
+            .partition_point(|&(start, marker)| start < at || (start == at && !marker))
+            .saturating_sub(1);
         match documents.get_mut(index) {
             Some(broken) if !*broken => {
                 *broken = true;
@@ -159,7 +181,7 @@ pub(crate) fn per_document<'e>(
 
 #[cfg(test)]
 mod tests {
-    use super::describe;
+    use super::{STEPS, describe, per_document, token_over};
 
     /// The message of `source`'s first syntax error and the text it is at.
     fn first(source: &str) -> (String, &str) {
@@ -170,6 +192,44 @@ mod tests {
             message,
             source.get(span.start..span.end).unwrap_or("<no text>"),
         )
+    }
+
+    #[test]
+    fn a_byte_is_in_one_token() {
+        let source = "a: 'é'\n---\n- [b, {c: d}]\n";
+        let (root, _) = crate::parser::parse(source);
+        for offset in 0..source.len() {
+            let at = rowan::TextSize::try_from(offset).expect("a short text");
+            let walked = root
+                .descendants_with_tokens()
+                .filter_map(rowan::NodeOrToken::into_token)
+                .find(|t| t.text_range().contains(at));
+            assert!(walked.is_some(), "{offset}");
+            assert_eq!(token_over(&root, at), walked, "{offset}");
+        }
+        assert_eq!(token_over(&root, root.text_range().end()), None);
+    }
+
+    #[test]
+    fn describing_each_documents_error_does_not_walk_the_file() {
+        // An undefined alias, a refused escape, and a condition that stops early (two lookups).
+        for broken in [
+            "a: *q\n",
+            "a: \"\\q\"\n",
+            "detection:\n  s:\n    a: b\n  condition: s and\nx: 1\n",
+        ] {
+            let count = 200;
+            let source = format!("{broken}---\n").repeat(count);
+            let (root, parse) = crate::parser::parse(&source);
+            let found = per_document(&root, &parse.errors, &source);
+            assert_eq!(found.errors.len(), count, "{broken:?}");
+            STEPS.set(0);
+            for error in &found.errors {
+                describe(&root, error, &source);
+            }
+            // At most two lookups an error, each a few levels deep whatever the file's length.
+            assert!(STEPS.get() <= count * 2 * 12, "{broken:?}: {}", STEPS.get());
+        }
     }
 
     #[test]
@@ -277,6 +337,75 @@ mod tests {
                 "Sigma syntax error: expected a condition after `and`".to_owned(),
                 ""
             )
+        );
+    }
+
+    /// Each document's syntax errors as `analyze` reports them: its line and message, and the
+    /// lines of the other findings.
+    fn reported(source: &str) -> Vec<(u32, String)> {
+        crate::analyze(source, crate::Dialect::Standard)
+            .diagnostics
+            .into_iter()
+            .map(|d| (d.range.start.line, format!("{}: {}", d.code, d.message)))
+            .collect()
+    }
+
+    #[test]
+    fn a_document_that_ends_too_early_keeps_its_error() {
+        let rule =
+            "title: b\nlogsource:\n  product: linux\ndetection:\n  s:\n    a: 1\n  condition: s\n";
+        let sequence = "the flow sequence is never closed: missing `]`";
+        let mapping = "the flow mapping is never closed: missing `}`";
+        for (broken, line, message) in [
+            ("a: [b\n", 0, sequence),
+            ("a: [b,\n  c\n\n# why\n", 1, sequence),
+            ("title: a\nlogsource: {product: linux\n", 1, mapping),
+        ] {
+            let expected = [(
+                line,
+                format!("sigma_parse_error: Sigma syntax error: {message}"),
+            )];
+            // At the end of the file, before the next document's marker, and before `...`.
+            for after in [
+                String::new(),
+                format!("---\n{rule}"),
+                format!("...\n---\n{rule}"),
+                format!("...\n{rule}"),
+            ] {
+                let source = format!("{broken}{after}");
+                assert_eq!(reported(&source), expected, "{source}");
+            }
+            // The document after a broken one is still checked, and so is one before it.
+            let source = format!("{broken}---\n{}", rule.replace("title: b\n", ""));
+            let found = reported(&source);
+            assert_eq!(found.len(), 2, "{found:?}");
+            assert_eq!(found[0], expected[0]);
+            assert!(
+                found[1].1.starts_with("sigma_missing_attribute"),
+                "{found:?}"
+            );
+            let source = format!("{rule}---\n{broken}---\n{rule}");
+            let found = reported(&source);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].0, 8 + line, "{found:?}");
+        }
+        // A condition that stops early is its own document's too, at its last word.
+        let early = rule.replace("condition: s\n", "condition: s and\n");
+        assert_eq!(
+            reported(&format!("{early}---\n{rule}")),
+            [(
+                6,
+                "sigma_parse_error: Sigma syntax error near `and`: expected a condition after `and`"
+                    .to_owned()
+            )]
+        );
+        // An error at the first token of a document with no marker is that document's.
+        assert_eq!(
+            reported(&format!("{rule}...\n]\n---\n{rule}"))
+                .iter()
+                .map(|(line, _)| *line)
+                .collect::<Vec<_>>(),
+            [8]
         );
     }
 }

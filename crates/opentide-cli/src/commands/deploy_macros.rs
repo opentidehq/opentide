@@ -37,6 +37,8 @@ use opentide_core::splunk_macros::{
 };
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::splunk_macros::{self as file, Entry};
+use opentide_workspace::state::fold_named::production_owns;
+use opentide_workspace::state::inflight::MacrosRecord;
 use opentide_workspace::{OsFs, Workspace};
 
 use crate::env::Env;
@@ -65,6 +67,10 @@ pub(crate) struct Item {
     pub want: Option<wire::Macro>,
     /// What the tenant's state file records for the identity.
     pub recorded: Option<StateEntry>,
+    /// *recorded* is the inflight record's, not the state file's: the run
+    /// writes it into the state file even when the macro is unchanged
+    /// ([`owned_by_record`]).
+    pub from_record: bool,
 }
 
 impl Item {
@@ -274,6 +280,72 @@ pub(crate) struct Search<'a> {
     pub rules: &'a IndexMap<String, Vec<String>>,
     /// The environment: a tenant's `setup.app` placeholder.
     pub env: &'a Env,
+    /// What the forge says of a change, when the run can persist state: it
+    /// then reads each `RELEASE` tenant's macros record for ownership
+    /// ([`owned_by_record`]). `None` in a run that cannot.
+    pub owning: Option<&'a crate::commands::deploy_send::Owning<'a>>,
+}
+
+/// *read*'s value, or `None` with its error added to *issues*: the run is
+/// refused on it.
+fn refused_on<T>(
+    issues: &mut Vec<Issue>,
+    read: Result<T, opentide_workspace::state::shard::StateError>,
+) -> Option<T> {
+    read.map_err(|error| {
+        issues.push(Issue {
+            code: error.code,
+            message: error.message,
+        });
+    })
+    .ok()
+}
+
+/// What *tenant*'s macros record makes the workspace's in a production run
+/// (deployment-state 1.33, "Production reads the records for ownership";
+/// splunk-macros 1.2): each macro the record lists for a change not known to
+/// be closed, bound by its identity (app, name, arity). Only on a tenant that
+/// accepts `RELEASE`, in a run that can persist state; nothing otherwise. The
+/// deploy then updates the macro, with the checks of a recorded one, and
+/// writes it into the state file; the record is never written.
+///
+/// # Errors
+///
+/// The record does not read: the tenant's ownership is unknown, so the run
+/// is refused as for a state file out of shape.
+fn owned_by_record(
+    search: &Search<'_>,
+    tenant: &str,
+) -> Result<BTreeMap<Identity, StateEntry>, opentide_workspace::state::shard::StateError> {
+    let Some(ask) = search.owning else {
+        return Ok(BTreeMap::new());
+    };
+    let tables = plan::tenants(&search.owned.config, &PlatformKey::new(PLATFORM));
+    if !crate::commands::deploy_send::accepts_release(tables, tenant) {
+        return Ok(BTreeMap::new());
+    }
+    let workspace = search.workspace;
+    let root = workspace.root();
+    let record = MacrosRecord::load(workspace.fs().as_ref(), root, tenant).map_err(|error| {
+        let dir = opentide_workspace::state::inflight::macros_record_dir(root);
+        crate::commands::deploy_send::slashed_record(error, root, &dir, tenant)
+    })?;
+    Ok(record
+        .entries
+        .iter()
+        .filter(|entry| production_owns(&entry.changes, ask))
+        .map(|entry| {
+            let identity = Identity::new(
+                entry.key.app.clone(),
+                entry.key.name.clone(),
+                usize::try_from(entry.key.arity).unwrap_or(usize::MAX),
+            );
+            // The two crates name the same two words.
+            let sharing = wire::Sharing::parse(entry.sharing.as_str()).unwrap_or_default();
+            let recorded = StateEntry::new(&identity, sharing, entry.updated.clone());
+            (identity, recorded)
+        })
+        .collect())
 }
 
 /// *app* as deploy reads it: a `$NAME` placeholder from *env* (left as
@@ -456,18 +528,12 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
         if !opened(full, plan_tenant, search) {
             continue;
         }
-        let state = match wire::load_state(workspace.fs().as_ref(), root, &tenant.name) {
-            Ok(state) => state,
-            Err(error) => {
-                // A state file out of shape is refused, not skipped: a run
-                // that planned nothing for the tenant would retire nothing
-                // and recreate what it holds.
-                run.issues.push(Issue {
-                    code: error.code,
-                    message: error.message.clone(),
-                });
-                continue;
-            }
+        // A state file out of shape is refused, not skipped: a run that
+        // planned nothing for the tenant would retire nothing and recreate
+        // what it holds.
+        let state = wire::load_state(workspace.fs().as_ref(), root, &tenant.name);
+        let Some(state) = refused_on(&mut run.issues, state) else {
+            continue;
         };
         let mine: Vec<wire::Macro> = read
             .entries
@@ -478,6 +544,10 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
         if mine.is_empty() && state.entries.is_empty() {
             continue;
         }
+        // So is a record out of shape: the tenant's ownership is unknown.
+        let Some(owned) = refused_on(&mut run.issues, owned_by_record(search, &tenant.name)) else {
+            continue;
+        };
         let called: Option<BTreeSet<Identity>> = (!full).then(|| {
             let uuids = search
                 .rules
@@ -498,9 +568,14 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             {
                 continue;
             }
+            // The state file wins over the record for the same identity.
+            let held = state.get(&identity);
+            let from_record = held.is_none() && owned.contains_key(&identity);
+            let recorded = held.or_else(|| owned.get(&identity)).cloned();
             items.push(Item {
                 tenant: tenant.name.clone(),
-                recorded: state.get(&identity).cloned(),
+                recorded,
+                from_record,
                 identity,
                 want: Some(want),
             });
@@ -530,6 +605,7 @@ fn left_the_file(items: &mut Vec<Item>, tenant: &str, state: &MacroState) {
             identity,
             want: None,
             recorded: Some(recorded.clone()),
+            from_record: false,
         });
     }
 }

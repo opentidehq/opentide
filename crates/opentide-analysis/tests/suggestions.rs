@@ -90,7 +90,7 @@ fn help_is_kept(d: &Diagnostic) {
 /// Near misses of a known name whose messages named none of the words, so
 /// that they printed `try: …` (#1950): a near miss is a replacement.
 #[cfg(feature = "queries")]
-const NOW_REPLACEMENTS: [&str; 23] = [
+const NOW_REPLACEMENTS: [&str; 24] = [
     "kql_table_misspelt",
     "kql_unknown_column",
     "spl_unknown_datamodel",
@@ -113,6 +113,7 @@ const NOW_REPLACEMENTS: [&str; 23] = [
     "datadog_ocsf_value",
     "s1ql_field_near_miss",
     "s1ql_ocsf_field",
+    "s1ql_ocsf_value",
     "spl_datamodel_value",
     "graylog_schema_field",
 ];

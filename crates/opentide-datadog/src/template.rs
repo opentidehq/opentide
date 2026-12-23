@@ -1023,11 +1023,15 @@ fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<Templ
             proof_with! { Tracked(reads) }
             word_end(text, close, end)
         } else {
-            proof_with! { Ghost(end as int), Tracked(reads) }
-            let next = char_end(bytes, at);
             proof_with! { Tracked(reads) }
             let word = word_end(text, at, end);
-            if word < next { next } else { word }
+            if word == at {
+                // No word starts here: the character alone.
+                proof_with! { Ghost(end as int), Tracked(reads) }
+                char_end(bytes, at)
+            } else {
+                word
+            }
         };
         proof! {
             if lead < 0x80 {

@@ -7,6 +7,8 @@
 
 opentide gives every detection an ontology and a taxonomy, so it stays threat-aligned, maintainable and fast to ship, with or without agents. It validates objects, generates schemas, deploys rules, and documents content across fourteen security platforms: Microsoft Sentinel, Microsoft Defender, Splunk Enterprise Security, SentinelOne, CrowdStrike Falcon, HarfangLab, Carbon Black Cloud, Elastic Security, Sysdig Secure, Bitdefender GravityZone, Graylog, Exabeam New-Scale SIEM, Google Security Operations and Datadog Cloud SIEM.
 
+**Machine speed, with people above the loop.** Agents write detections, opentide checks them and your pipeline deploys them. Today one step waits for a person, the merge. We are building towards people setting the limits and seeing only the exceptions, end to end: see [Where people stand](https://opentide.org/docs/usage/why-opentide/#where-people-stand).
+
 ## Install
 
 ```bash

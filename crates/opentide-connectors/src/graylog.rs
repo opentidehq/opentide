@@ -38,7 +38,7 @@ use crate::connector::{
     QueryOutcome, QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext,
     TenantState,
 };
-use crate::deploy::adopt::{Listing, Sent, Target};
+use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
 use crate::deploy::listing::{ListedRule, Listings};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -1002,6 +1002,26 @@ impl From<ApiError> for Unlisted {
     }
 }
 
+/// The failure of a *definition* holding fields that *tenant*'s Graylog
+/// *version* does not take, or `None`.
+fn unsupported(
+    definition: &opentide_compile::json::Object,
+    version: Version,
+    tenant: &str,
+) -> Option<DeployFailure> {
+    let fields = graylog::unsupported_fields(definition, version);
+    (!fields.is_empty()).then(|| {
+        DeployFailure::new(
+            FIELD_UNSUPPORTED,
+            format!(
+                "tenant {tenant} runs Graylog {version}, which does not take {} of the body, so \
+                 nothing is sent; compile the rule for Graylog {version} (`opentide deploy` does)",
+                fields.join(", ")
+            ),
+        )
+    })
+}
+
 /// Keeps *tenant*'s listing of the run (in *listings*) in step with what
 /// deploying *target* did: a definition recorded under *state* that is not
 /// *target* (a create, or a definition gone created again) is added from
@@ -1017,6 +1037,8 @@ fn noted(
 ) {
     match state {
         IdChange::Record(id) if id != target => {
+            // *target* is empty for a create; else the definition gone.
+            listings.forget(tenant, target);
             // The definition as the listing shows it: the bare one, as the
             // update sends it (the create wraps it in `entity` from 7.0).
             if let Some(listed) = Listed::of(&update_body(compiled, id)) {
@@ -1119,7 +1141,9 @@ impl Lookup<'_> {
     /// What the lookup read: the ids of the tenant's definitions that carry
     /// the rule's marker, in listing order, from the run's listing (taken now
     /// when there is none), as the seam reads it
-    /// ([`crate::deploy::adopt::Listing`]).
+    /// ([`crate::deploy::adopt::Listing`]): [`Listing::StillListed`] when the
+    /// tenant still lists *gone*, the recorded id it answered not found
+    /// ([`Listings::proving`]).
     ///
     /// # Errors
     ///
@@ -1129,13 +1153,15 @@ impl Lookup<'_> {
     async fn listing(
         &self,
         client: &Client<'_>,
+        gone: Option<&str>,
         located: impl Fn(DeployFailure) -> DeployFailure,
     ) -> Result<Listing, DeployError> {
         let listed = self
             .listings
-            .get(client.tenant(), || list_definitions(client));
+            .proving(client.tenant(), gone, || list_definitions(client));
         match listed.await {
-            Ok(listed) => Ok(Listing::Complete(
+            Ok(None) => Ok(Listing::StillListed),
+            Ok(Some(listed)) => Ok(Listing::Complete(
                 listed
                     .iter()
                     .filter(|definition| definition.marked(self.uuid, self.version))
@@ -2180,17 +2206,8 @@ impl Deployer for Graylog {
                 Some(version) => version,
                 None => Self::read_version(cx).await?,
             };
-            let unsupported = graylog::unsupported_fields(&definition, version);
-            if !unsupported.is_empty() {
-                return Err(DeployError::rule(located(DeployFailure::new(
-                    FIELD_UNSUPPORTED,
-                    format!(
-                        "tenant {tenant} runs Graylog {version}, which does not take {} of the \
-                         body, so nothing is sent; compile the rule for Graylog {version} \
-                         (`opentide deploy` does)",
-                        unsupported.join(", ")
-                    ),
-                ))));
+            if let Some(failure) = unsupported(&definition, version, tenant) {
+                return Err(DeployError::rule(located(failure)));
             }
             // The rule's marker, as the lookup reads it: the rule's uuid the
             // request names when it adopts, else the one `opentide deploy`
@@ -2209,7 +2226,10 @@ impl Deployer for Graylog {
                 version,
             };
             let client = Client::new(cx);
-            let find = || lookup.listing(&client, located);
+            let find = |gone: Option<String>| {
+                let (lookup, client) = (&lookup, &client);
+                async move { lookup.listing(client, gone.as_deref(), located).await }
+            };
             let was_gone = std::sync::atomic::AtomicBool::new(false);
             let sent = std::sync::atomic::AtomicBool::new(false);
             let apply = |target: Target| async {
@@ -2238,13 +2258,17 @@ impl Deployer for Graylog {
                     marked: marker.is_some(),
                 };
                 let mut outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
-                noted(
-                    &self.listings,
-                    tenant,
-                    &target_id,
-                    (&outcome.state, outcome.gone),
-                    &compiled,
-                );
+                // One the seam is about to look up is left for that lookup to
+                // judge (#4507).
+                if !(outcome.gone && looks_up_gone(request, &target_id)) {
+                    noted(
+                        &self.listings,
+                        tenant,
+                        &target_id,
+                        (&outcome.state, outcome.gone),
+                        &compiled,
+                    );
+                }
                 let gone = outcome.gone;
                 if gone {
                     was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -4320,7 +4344,7 @@ mod tests {
         );
         assert_eq!(
             kept_after("d1", &IdChange::Record("d2".into())).await,
-            [listed("d1", "held"), listed("d2", "new")]
+            [listed("d2", "new")]
         );
     }
 }

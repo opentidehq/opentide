@@ -11,7 +11,7 @@
 
 use opentide_connectors::splunk::Splunk;
 use opentide_connectors::splunk::macros::{
-    self as wire, MacroAction, MacroDeploy, MacroFinish, MacroOutcome, Retire,
+    self as wire, MacroAction, MacroDeploy, MacroFinish, MacroOutcome, Retire, StateChange,
 };
 
 use super::log::MacroRow;
@@ -218,8 +218,10 @@ impl Sender<'_, '_> {
     /// and settles *result* on it.
     fn settle_macro(&mut self, item: &Item, result: &mut RuleResult, outcome: &MacroOutcome) {
         result.action = outcome.action.map(|action| action.as_str().to_owned());
+        let owned = owned_change(item, outcome);
+        let state = owned.as_ref().unwrap_or(&outcome.state);
         if let Err(error) =
-            deploy_macros::record(self.workspace, &item.tenant, &item.identity, &outcome.state)
+            deploy_macros::record(self.workspace, &item.tenant, &item.identity, state)
         {
             self.fail_macro(result, item, &error);
         }
@@ -277,6 +279,17 @@ fn search_failed_on(results: &[RuleResult], tenant: &str) -> bool {
             && result.splunk_macro.is_none()
             && result.status == "failed"
     })
+}
+
+/// What a production run writes into the state file for a macro it owns by
+/// the inflight record (deployment-state 1.33, "Production reads the records
+/// for ownership"): the record's binding, when the deploy left it as it was
+/// and nothing failed, so ownership is recorded where production keeps it.
+/// `None` for every other item: *outcome*'s own change stands.
+fn owned_change(item: &Item, outcome: &MacroOutcome) -> Option<StateChange> {
+    let recorded = item.recorded.as_ref()?;
+    (item.from_record && outcome.failure.is_none() && matches!(outcome.state, StateChange::Keep))
+        .then(|| StateChange::Record(recorded.clone()))
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ highlighting, hover, completion and signature help.
 
 ## Place
 
-foundation, tier 4: depends on opentide-core, -ecs, -lucene, -highlight, -parse. Used by opentide-analysis.
+foundation, tier 4: depends on opentide-core, -ecs, -kuery and -lucene (the queries inside `KQL()` and `QSTR()`; Lucene's regular expressions), -highlight, -parse. Used by opentide-analysis.
 
 ## Layout
 
@@ -22,6 +22,7 @@ and the leaves' highlight), `src/assist.rs` (hover, completion, signature help),
 - `src/version.rs`: the stack versions and release lines.
 - `src/columns.rs`: the output columns.
 - `src/ecs.rs`: the indices `FROM` reads and their ECS checks.
+- `src/embedded.rs`: the query inside `KQL("…")` and `QSTR("…")`, its findings and tokens put back at their place in the string, and `query_at` for hover and completion.
 
 ## Invariants
 

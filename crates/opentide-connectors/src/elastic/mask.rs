@@ -45,7 +45,7 @@ fn blank(out: &mut Vec<u8>, s: usize, e: usize) {
 /// Whether `b[i]` and `b[i + 1]` are `x` and `y`.
 #[verus_spec(r => ensures r == (i + 1 < b.len() && b@[i as int] == x && b@[i as int + 1] == y))]
 fn two(b: &[u8], i: usize, x: u8, y: u8) -> bool {
-    i < b.len() && b.len() - i >= 2 && b[i] == x && b[i + 1] == y
+    i < b.len() && b[i] == x && b.len() - i >= 2 && b[i + 1] == y
 }
 
 /// Whether `b[i..i + 3]` is three quotes.
@@ -55,7 +55,7 @@ fn two(b: &[u8], i: usize, x: u8, y: u8) -> bool {
             as int + 2] == 34u8),
 )]
 fn quotes3(b: &[u8], i: usize) -> bool {
-    i < b.len() && b.len() - i >= 3 && b[i] == 34 && b[i + 1] == 34 && b[i + 2] == 34
+    i < b.len() && b[i] == 34 && b.len() - i >= 3 && b[i + 1] == 34 && b[i + 2] == 34
 }
 
 /// The first position at or after `from` where three quotes are, else the end.

@@ -44,7 +44,7 @@ fn run_all(
     let result = crate::runtime::block_on(deploy(
         &CODES,
         request,
-        || {
+        |_| {
             looked.set(looked.get() + 1);
             async { found }
         },
@@ -410,8 +410,8 @@ fn an_update_whose_recorded_rule_is_gone_creates_it_when_no_other_carries_the_ma
             .with_events(vec![DeployEvent::new("acme_rule_created")]);
     let (result, targets, looked) = run_all(
         &recorded(Operation::Update),
-        // The stale id itself, still listed, and one bound to another rule.
-        ids(&["old", "b-1"]),
+        // One bound to another rule.
+        ids(&["b-1"]),
         vec![
             Ok(Sent::Gone(gone(Operation::Update))),
             Ok(Sent::Done(created)),
@@ -440,7 +440,7 @@ fn a_recorded_rule_that_is_gone_is_replaced_by_the_one_that_carries_the_marker()
         let answer = DeployOutcome::with_id_change(IdChange::Keep, "r-7", operation);
         let (result, targets, looked) = run_all(
             &recorded(operation),
-            ids(&["old", "r-7"]),
+            ids(&["r-7"]),
             vec![Ok(Sent::Gone(gone(operation))), Ok(Sent::Done(answer))],
         );
         assert_eq!(looked, 1, "{operation:?}");
@@ -535,7 +535,7 @@ fn an_outcome_that_adopted_is_not_gone() {
 fn a_delete_whose_recorded_rule_is_gone_and_unmatched_is_done() {
     let (result, targets, looked) = run_all(
         &recorded(Operation::Delete),
-        ids(&["old"]),
+        ids(&[]),
         vec![Ok(Sent::Gone(gone(Operation::Delete)))],
     );
     assert_eq!(looked, 1);
@@ -547,7 +547,7 @@ fn a_delete_whose_recorded_rule_is_gone_and_unmatched_is_done() {
 fn a_disable_whose_recorded_rule_is_gone_and_unmatched_is_missing_and_forgets_it() {
     let (result, targets, looked) = run_all(
         &recorded(Operation::Disable),
-        ids(&["old"]),
+        ids(&[]),
         vec![Ok(Sent::Gone(gone(Operation::Disable)))],
     );
     assert_eq!(looked, 1);
@@ -692,7 +692,7 @@ fn a_create_answered_gone_fails_the_rule_and_is_never_a_success() {
         // A create with no id the lookup found nowhere.
         (request(Operation::Create), ids(&[])),
         // An update whose recorded rule was gone, created again.
-        (recorded(Operation::Update), ids(&["old"])),
+        (recorded(Operation::Update), ids(&[])),
     ] {
         let answers = if request.adopt {
             vec![Ok(Sent::Gone(gone(Operation::Create)))]
@@ -841,4 +841,75 @@ fn a_gone_rule_with_no_marker_is_never_a_success_with_nothing_done() {
         error.partial.as_deref().unwrap().warnings,
         gone(Operation::Update).warnings
     );
+}
+
+/// #4507: a recorded rule answered not found that the tenant still lists,
+/// with its marker or without it, is not known to be gone: nothing more is
+/// written, whatever the operation and whatever else carries the marker, and
+/// no partial outcome forgets its id.
+#[test]
+fn a_recorded_rule_that_is_still_listed_is_not_gone() {
+    for operation in [Operation::Update, Operation::Disable, Operation::Delete] {
+        for found in [
+            Ok(Listing::StillListed),
+            ids(&["old"]),
+            ids(&["r-7", " old "]),
+        ] {
+            let (result, targets, looked) = run_all(
+                &recorded(operation),
+                found,
+                vec![Ok(Sent::Gone(gone(operation)))],
+            );
+            assert_eq!(looked, 1);
+            assert_eq!(targets, [Target::Existing("old".into())], "{operation:?}");
+            let error = result.unwrap_err();
+            assert_eq!(error.failure.code, "acme_rule_lookup_failed");
+            assert_eq!(error.failure.field("rule_id"), Some("old"));
+            assert!(error.failure.message.contains("Acme rule old"));
+            assert!(error.failure.message.contains(UUID));
+            assert_eq!(error.scope, DeployScope::Rule);
+            assert!(error.partial.is_none(), "{operation:?}");
+        }
+    }
+}
+
+/// The lookup of a rule answered not found is told its id; that of a rule
+/// with no recorded id is told none.
+#[test]
+fn the_lookup_is_told_the_id_answered_not_found() {
+    for (request, told) in [
+        (recorded(Operation::Delete), Some("old".to_owned())),
+        (request(Operation::Create), None),
+    ] {
+        let heard = RefCell::new(None);
+        let done = crate::runtime::block_on(deploy(
+            &CODES,
+            &request,
+            |gone| {
+                *heard.borrow_mut() = Some(gone);
+                async { ids(&[]) }
+            },
+            |target| async move {
+                Ok(match target {
+                    Target::Create => Sent::Done(DeployOutcome::new(None, Operation::Create)),
+                    Target::Existing(_) => Sent::Gone(gone(Operation::Delete)),
+                })
+            },
+        ))
+        .unwrap();
+        assert!(done.is_ok());
+        assert_eq!(heard.into_inner(), Some(told));
+    }
+}
+
+#[test]
+fn only_a_recorded_rule_that_names_its_marker_is_looked_up_when_gone() {
+    let refusal = DeployFailure::new("deployment_state_ignored", "state is ignored");
+    let recorded = recorded(Operation::Update);
+    assert!(looks_up_gone(&recorded, "old"));
+    assert!(!looks_up_gone(&recorded, "r-7"));
+    assert!(!looks_up_gone(&recorded.refusing_recreate(refusal), "old"));
+    assert!(!looks_up_gone(&request(Operation::Create), UUID));
+    let unmarked = DeployRequest::new("old", Operation::Update, b"{}".to_vec());
+    assert!(!looks_up_gone(&unmarked, "old"));
 }

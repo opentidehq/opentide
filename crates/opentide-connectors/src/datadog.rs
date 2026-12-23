@@ -64,7 +64,7 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
-use crate::deploy::adopt::{Listing, Sent, Target};
+use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
 use crate::deploy::listing::Moment;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -1773,14 +1773,14 @@ async fn gone(
         }
         return Ok(());
     }
-    listings.forget(&listing_key(session), rule_id);
     if rule.marked {
-        // Row 3b (RFC 0041): the rule has no binding any more. The deployer
-        // looks it up by its tag, then adopts a copy an earlier run made, or
-        // creates it again ([`crate::deploy::adopt::deploy`]).
+        // Row 3b (RFC 0041): the deployer looks it up by its tag, then fails
+        // the rule when the org still lists it, adopts a copy an earlier run
+        // made, or creates it again ([`crate::deploy::adopt::deploy`]).
         outcome.gone = true;
         return Ok(());
     }
+    listings.forget(&listing_key(session), rule_id);
     outcome.warnings.push(recreated(rule_id));
     if let Some((code, message)) = &rule.recreate_refusal {
         outcome.failure = Some(Event::new(code, message.clone()));
@@ -1948,11 +1948,13 @@ fn listing_key(session: &Session<'_>) -> String {
 /// ([`Listings`]), with the rules the run created since added to it: any
 /// listing of the run serves, since a rule is looked up before it is
 /// created. A listing begun this way never settles an unconfirmed create,
-/// which needs one begun after it.
+/// which needs one begun after it. [`Listing::StillListed`] when the org
+/// still lists *gone*, the recorded id it answered not found
+/// ([`proving`](crate::deploy::listing::Listings::proving)).
 ///
 /// A listing that failed for this rule's reason (a refusal, a rate limit)
-/// is `Ok(Err(why))`, kept for the run: the next rule looked up fails at
-/// once.
+/// is `Ok(Err(why))`, kept for the run when it has no listing: the next rule
+/// looked up fails at once.
 ///
 /// # Errors
 ///
@@ -1961,18 +1963,26 @@ pub async fn rules_marked(
     session: &Session<'_>,
     listings: &Listings,
     uuid: &str,
-) -> Result<Result<Vec<String>, String>, Failure> {
+    gone: Option<&str>,
+) -> Result<Result<Listing, String>, Failure> {
     let key = listing_key(session);
     if let Some(why) = listings.failure(&key) {
         return Ok(Err(why));
     }
-    let why = match listings.get(&key, || session.list_rules()).await {
-        Ok(listed) => return Ok(Ok(marked_ids(&listed, &marker(uuid)))),
+    let load = || session.list_rules();
+    let why = match listings.proving(&key, gone, load).await {
+        Ok(Some(listed)) => {
+            return Ok(Ok(Listing::Complete(marked_ids(&listed, &marker(uuid)))));
+        }
+        Ok(None) => return Ok(Ok(Listing::StillListed)),
         Err(Failure::Api(error)) => error.to_string(),
         Err(Failure::RateLimited(message)) => message,
         Err(other) => return Err(other),
     };
-    listings.keep_failure(&key, why.clone());
+    // A listing kept from before still serves the rules it can.
+    if listings.kept(&key).is_none() {
+        listings.keep_failure(&key, why.clone());
+    }
     Ok(Err(why))
 }
 
@@ -2602,17 +2612,20 @@ impl Deployer for Datadog {
             } else {
                 request.uuid.as_deref().unwrap_or(&request.rule_id)
             };
-            let find = || async {
-                match rules_marked(&session, &self.listings, uuid).await {
-                    Ok(Ok(ids)) => Ok(Listing::Complete(ids)),
-                    Ok(Err(why)) => {
-                        let event = lookup_failed(&why, uuid);
-                        Err(DeployError::rule(located(DeployFailure::new(
-                            event.code,
-                            event.message,
-                        ))))
+            let find = |gone: Option<String>| {
+                let (session, tenant_failed) = (&session, &tenant_failed);
+                async move {
+                    match rules_marked(session, &self.listings, uuid, gone.as_deref()).await {
+                        Ok(Ok(listing)) => Ok(listing),
+                        Ok(Err(why)) => {
+                            let event = lookup_failed(&why, uuid);
+                            Err(DeployError::rule(located(DeployFailure::new(
+                                event.code,
+                                event.message,
+                            ))))
+                        }
+                        Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
                     }
-                    Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
                 }
             };
             // A create after the recorded rule was found gone creates it again.
@@ -2648,6 +2661,11 @@ impl Deployer for Datadog {
                     let gone = std::mem::take(&mut outcome.gone);
                     if gone {
                         was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
+                        // One the seam is about to look up is left for that
+                        // lookup to judge (#4507).
+                        if !looks_up_gone(request, &rule_id) {
+                            self.listings.forget(&listing_key(session), &rule_id);
+                        }
                     }
                     let done = reported(outcome, &rule_id, request.operation, refusal, tenant)?;
                     Ok(if gone {

@@ -1,12 +1,13 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Elastic (#4228, #4232,
-//! #4233, #4434):
+//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig, HarfangLab, Elastic, Splunk
+//! and Microsoft Sentinel (#4228, #4232, #4233, #4423, #4434):
 //! a git workspace at its default-branch tip, an inflight id record, and a
 //! stand-in tenant of the platform that makes the ownership check.
-//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Elastic
-//! are wiremock servers;
-//! CrowdStrike talks only to its region's URL, so it is replayed through the
-//! cassette proxy. Every answer is synthetic.
+//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig, HarfangLab
+//! and Elastic are wiremock servers;
+//! CrowdStrike talks only to its region's URL, Splunk only over HTTPS, and
+//! Microsoft Sentinel only to ARM, so they are replayed through the cassette
+//! proxy. Every answer is synthetic.
 
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
@@ -919,6 +920,623 @@ fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
     }
 }
 
+/// The HarfangLab YARA copy: the id the tenant gave it.
+const HARFANGLAB_COPY: &str = "17";
+const HARFANGLAB_FILE: &str = "/api/data/threat_intelligence/YaraFile/17/";
+
+/// A HarfangLab tenant holding, at `path`, `rule` of its own source of that
+/// kind, until it is deleted.
+fn harfanglab(path: String, rule: Value) -> Tenant {
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path() == path) {
+            ("GET", true) => ok(&rule),
+            ("DELETE", true) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// [`HARFANGLAB_COPY`] as the tenant answers it, its marker meta
+/// `id = <marker>`.
+fn harfanglab_file(marker: &str) -> Value {
+    json!({"id": HARFANGLAB_COPY, "source_id": "yara-src",
+        "content": format!("rule r {{ meta: id = \"{marker}\" condition: true }}")})
+}
+
+/// Runs the command on a HarfangLab record binding *id* against *server*.
+fn retire_harfanglab(server: &Tenant, id: &str) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsigma_source_id = \
+             \"sigma-src\"\nyara_source_id = \"yara-src\"\n",
+            server.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "harfanglab", id);
+    let report = retire(
+        ws.path(),
+        &[
+            ("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned()),
+            ("NO_PROXY".to_owned(), "*".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// A HarfangLab YARA file that carries the rule's marker is read by its id
+/// and deleted, and its record removed.
+#[test]
+fn harfanglab_deletes_a_closed_changes_marked_yara_file() {
+    let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(UUID));
+    let (report, record, _ws) = retire_harfanglab(&server, HARFANGLAB_COPY);
+    assert_deleted(&report, HARFANGLAB_COPY, &record);
+    assert_eq!(
+        server.calls(),
+        [
+            format!("GET {HARFANGLAB_FILE}"),
+            format!("DELETE {HARFANGLAB_FILE}"),
+        ]
+    );
+}
+
+/// A HarfangLab YARA file with another rule's marker is only read: left, and
+/// the record forgets it.
+#[test]
+fn harfanglab_leaves_a_yara_file_with_another_rules_marker() {
+    let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(OTHER));
+    let (report, record, _ws) = retire_harfanglab(&server, HARFANGLAB_COPY);
+    assert_left(&report, HARFANGLAB_COPY, &record);
+    assert_eq!(server.calls(), [format!("GET {HARFANGLAB_FILE}")]);
+}
+
+/// A HarfangLab Sigma rule, recorded at its rule's UUID, is read there and
+/// deleted, and its record removed.
+#[test]
+fn harfanglab_deletes_a_closed_changes_sigma_rule() {
+    let path = format!("/api/data/threat_intelligence/SigmaRule/{UUID}/");
+    let server = harfanglab(path.clone(), json!({"id": UUID, "source_id": "sigma-src"}));
+    let (report, record, _ws) = retire_harfanglab(&server, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(
+        server.calls(),
+        [format!("GET {path}"), format!("DELETE {path}")]
+    );
+}
+
+/// A HarfangLab `sigma` block's body.
+const HARFANGLAB_SIGMA: &str = "    sigma:\n      logsource:\n        category: process_creation\n        \
+     product: windows\n      selections:\n        - name: selection\n          field: Image\n          \
+     value: cmd.exe\n      condition: selection\n";
+/// A HarfangLab `yara` block's body.
+const HARFANGLAB_YARA: &str = "    yara:\n      meta:\n        context: [file]\n        os: Windows\n      \
+     strings: '$a = \"loader\"'\n      condition: $a\n";
+
+/// Runs the command on a `RELEASE` tenant whose tip deploys the rule with a
+/// HarfangLab block of *body*, its record holding *copy* as *held* (`binding`
+/// or `duplicates`).
+fn retire_harfanglab_release(server: &Tenant, body: &str, held: &str, copy: &str) -> Report {
+    let (report, record, _ws) = retire_harfanglab_tip(server, body, held, copy, true);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(!record.exists(), "{report:?}");
+    report
+}
+
+/// Runs the command with the tip's HarfangLab block of *body*, its record
+/// holding *copy* as *held*, on `lab`, which accepts `RELEASE` when *release*.
+/// A second tenant, `other`, accepts both. The report, the record's path and
+/// the workspace.
+fn retire_harfanglab_tip(
+    server: &Tenant,
+    body: &str,
+    held: &str,
+    copy: &str,
+    release: bool,
+) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsigma_source_id = \
+             \"sigma-src\"\nyara_source_id = \"yara-src\"\n",
+            server.server.uri()
+        ),
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/harfanglab.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let text = if release {
+        text.replace("[\"PREVIEW\"]", "[\"PREVIEW\", \"RELEASE\"]")
+    } else {
+        text
+    };
+    let other = format!(
+        "\n[[tenants]]\nname = \"other\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\
+         [tenants.setup]\nurl = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n\
+         sigma_source_id = \"sigma-src\"\nyara_source_id = \"yara-src\"\n",
+        server.server.uri()
+    );
+    std::fs::write(&config, text + &other).unwrap();
+    let rules = ws.path().join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(
+        rules.join(format!("{UUID}.yaml")),
+        format!(
+            "name: Staged rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A \
+             rule.\nresponse:\n  alert_severity: High\nconfigurations:\n  harfanglab:\n    \
+             status: PRODUCTION\n{body}"
+        ),
+    )
+    .unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "release"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    let record = write_record(ws.path(), "harfanglab", copy);
+    if held == "duplicates" {
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+        value["changes"] = json!({});
+        value["platforms"] = json!({});
+        value["duplicates"] = json!({"harfanglab": {"lab": [copy]}});
+        std::fs::write(&record, value.to_string()).unwrap();
+    }
+    let report = retire(
+        ws.path(),
+        &[
+            ("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned()),
+            ("NO_PROXY".to_owned(), "*".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// On a `RELEASE` tenant a closed change's YARA file, bound or listed under
+/// `duplicates`, is production's while the tip deploys the rule as a YARA
+/// file, and not while the tip deploys it as a Sigma rule (harfanglab-1.0
+/// 1.25): then it is deleted after the ownership check.
+#[test]
+fn harfanglab_deletes_a_yara_copy_while_the_tip_deploys_a_sigma_rule() {
+    for held in ["binding", "duplicates"] {
+        for (body, outcome, calls) in [
+            (
+                HARFANGLAB_SIGMA,
+                "deleted",
+                vec![
+                    format!("GET {HARFANGLAB_FILE}"),
+                    format!("DELETE {HARFANGLAB_FILE}"),
+                ],
+            ),
+            (HARFANGLAB_YARA, "left", Vec::new()),
+        ] {
+            let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(UUID));
+            let report = retire_harfanglab_release(&server, body, held, HARFANGLAB_COPY);
+            let retired = entries(&report, "staging_retired");
+            assert_eq!(retired.len(), 1, "{held}: {report:?}");
+            assert_eq!(field(&retired[0], "outcome"), outcome, "{held}: {report:?}");
+            assert_eq!(field(&retired[0], "id"), HARFANGLAB_COPY);
+            assert_eq!(server.calls(), calls, "{held} {outcome}");
+        }
+    }
+}
+
+/// A record from before YARA ids were stored holds the rule's UUID. On a
+/// `RELEASE` tenant whose tip deploys the rule as a YARA file, both its reads
+/// answer not found, and the YARA file the listing finds with the rule's
+/// marker is production's: left, and the entry forgotten, nothing deleted
+/// (harfanglab-1.0 1.27).
+#[test]
+fn harfanglab_leaves_productions_marked_file_for_a_uuid_record() {
+    let sigma = format!("/api/data/threat_intelligence/SigmaRule/{UUID}/");
+    let file = format!("/api/data/threat_intelligence/YaraFile/{UUID}/");
+    let listing = "/api/data/threat_intelligence/YaraFile/";
+    let not_found = json!({"detail": "Not found."});
+    let page = json!({"count": 1, "next": null, "results": [harfanglab_file(UUID)]});
+    let server = Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", path) if path == sigma || path == file => {
+                ResponseTemplate::new(404).set_body_json(&not_found)
+            }
+            ("GET", path) if path == listing => ok(&page),
+            _ => ResponseTemplate::new(599),
+        },
+    );
+    let report = retire_harfanglab_release(&server, HARFANGLAB_YARA, "binding", UUID);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "outcome"), "left", "{report:?}");
+    assert_eq!(field(&retired[0], "id"), UUID);
+    let calls = server.calls();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(
+        calls[0],
+        format!("GET /api/data/threat_intelligence/SigmaRule/{UUID}/")
+    );
+    assert_eq!(
+        calls[1],
+        format!("GET /api/data/threat_intelligence/YaraFile/{UUID}/")
+    );
+    assert!(
+        calls[2].starts_with("GET /api/data/threat_intelligence/YaraFile/"),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|call| call.starts_with("DELETE")),
+        "{calls:?}"
+    );
+}
+
+/// A tenant whose Sigma rule at the rule's UUID is not found, whose YARA file
+/// there answers *file* (`None`: not found), and whose listing holds
+/// *listed*, each with the rule's marker.
+fn harfanglab_uuid(file: Option<Value>, listed: &[&str]) -> Tenant {
+    let sigma = format!("/api/data/threat_intelligence/SigmaRule/{UUID}/");
+    let at = format!("/api/data/threat_intelligence/YaraFile/{UUID}/");
+    let listing = "/api/data/threat_intelligence/YaraFile/";
+    let not_found = json!({"detail": "Not found."});
+    let results: Vec<Value> = listed
+        .iter()
+        .map(|id| {
+            json!({"id": id, "source_id": "yara-src",
+                "content": format!("rule r {{ meta: id = \"{UUID}\" condition: true }}")})
+        })
+        .collect();
+    let page = json!({"count": results.len(), "next": null, "results": results});
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", path) if path == sigma => ResponseTemplate::new(404).set_body_json(&not_found),
+            ("GET", path) if path == at => match &file {
+                Some(file) => ok(file),
+                None => ResponseTemplate::new(404).set_body_json(&not_found),
+            },
+            ("GET", path) if path == listing => ok(&page),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// A record holding the rule's UUID, whose YARA file answers at that address
+/// with the rule's marker, on a `RELEASE` tenant whose tip deploys the rule
+/// there as a YARA file: production's, left and the entry forgotten, nothing
+/// deleted (harfanglab-1.0 1.28).
+#[test]
+fn harfanglab_leaves_productions_yara_file_at_the_uuid_address() {
+    let file = json!({"id": UUID, "source_id": "yara-src",
+        "content": format!("rule r {{ meta: id = \"{UUID}\" condition: true }}")});
+    let server = harfanglab_uuid(Some(file), &[]);
+    let report = retire_harfanglab_release(&server, HARFANGLAB_YARA, "binding", UUID);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "outcome"), "left", "{report:?}");
+    assert_eq!(
+        server.calls(),
+        [
+            format!("GET /api/data/threat_intelligence/SigmaRule/{UUID}/"),
+            format!("GET /api/data/threat_intelligence/YaraFile/{UUID}/"),
+        ]
+    );
+}
+
+/// The Splunk staging copy: the saved search's name.
+const SPLUNK_COPY: &str = "Staged rule";
+const SPLUNK_SAVED: &str = "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/";
+const SPLUNK_SEARCH: &str =
+    "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/Staged+rule";
+/// The Splunk token of the replay, redacted in its requests.
+const SPLUNK_SECRET: &str = "replayed-splunk-token";
+
+/// A Splunk answer: *status*, and *body* as JSON when it is an object, else
+/// as text (Splunk's XML).
+type SplunkAnswer = (u16, Value);
+
+/// Splunk's JSON answer holding the saved search *name* with *content*.
+fn splunk_entry(name: &str, content: &Value) -> SplunkAnswer {
+    (200, json!({"entry": [{"name": name, "content": content}]}))
+}
+
+/// [`SPLUNK_COPY`] with the description *description*.
+fn splunk_described(description: &str) -> SplunkAnswer {
+    splunk_entry(
+        SPLUNK_COPY,
+        &json!({"description": description, "search": "index=x"}),
+    )
+}
+
+/// Splunk's own not-found, in JSON (the read's `output_mode=json`).
+fn splunk_missing_json() -> SplunkAnswer {
+    (
+        404,
+        json!({"messages": [{"type": "ERROR",
+        "text": "Could not find object id=Staged rule"}]}),
+    )
+}
+
+/// Splunk's own not-found, in XML (the `DELETE`'s).
+fn splunk_missing_xml() -> SplunkAnswer {
+    (
+        404,
+        Value::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<response>\n  <messages>\n    \
+        <msg type=\"ERROR\">Could not find object id=Staged rule</msg>\n  </messages>\n</response>\n",
+        ),
+    )
+}
+
+/// Runs the command on a Splunk record of [`SPLUNK_COPY`] against a replay
+/// whose read of it answers *read* and, when *delete* is some, whose
+/// `DELETE` answers that.
+fn retire_splunk(read: SplunkAnswer, delete: Option<SplunkAnswer>) -> Replayed {
+    retire_splunk_named(SPLUNK_COPY, "Staged+rule", read, delete, false)
+}
+
+/// [`retire_splunk`] on the saved search *name*, `encoded` in its URL, and,
+/// when *second*, a second record ([`OTHER`]'s, binding `Other rule`),
+/// whose read the replay does not hold.
+fn retire_splunk_named(
+    name: &str,
+    encoded: &str,
+    read: SplunkAnswer,
+    delete: Option<SplunkAnswer>,
+    second: bool,
+) -> Replayed {
+    let search = format!("{SPLUNK_SAVED}{encoded}");
+    let cassette =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/splunk/deploy.json");
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let template = cassette.interactions[0].clone();
+    let answer = |method: &str, url: String, (status, body): SplunkAnswer| {
+        let mut interaction = template.clone();
+        interaction.request.method = method.into();
+        interaction.request.url = url;
+        interaction.response.status = status;
+        let (kind, text) = match body {
+            Value::String(text) => ("text/xml", text),
+            other => ("application/json", other.to_string()),
+        };
+        interaction.response.headers = vec![("content-type".to_owned(), kind.to_owned())];
+        interaction.response.body = Body::Text(text);
+        interaction
+    };
+    let mut interactions = vec![answer("GET", format!("{search}?output_mode=json"), read)];
+    if let Some(delete) = delete {
+        interactions.push(answer("DELETE", search.clone(), delete));
+    }
+    cassette.interactions = interactions;
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SPLUNK_SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let mut env = proxy.client_env(ca.path().to_str().unwrap());
+    env.push(("SPLUNK_TOKEN".to_owned(), SPLUNK_SECRET.to_owned()));
+    let ws = workspace(
+        "splunk",
+        "url = \"splunk.invalid\"\ntoken = \"$SPLUNK_TOKEN\"\n",
+    );
+    let record = write_record(ws.path(), "splunk", name);
+    if second {
+        let binding = serde_json::to_string(name).unwrap();
+        let other = std::fs::read_to_string(&record)
+            .unwrap()
+            .replace(UUID, OTHER)
+            .replace(&format!("\"lab\": {binding}"), "\"lab\": \"Other rule\"");
+        assert!(other.contains("Other rule"), "{other}");
+        std::fs::write(record.with_file_name(format!("{OTHER}.json")), other).unwrap();
+    }
+    let report = retire(ws.path(), &env);
+    Replayed {
+        report,
+        record,
+        calls: proxy
+            .requests()
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url))
+            .collect(),
+        mismatches: proxy.verify().len(),
+        _ws: ws,
+    }
+}
+
+/// A saved search whose description's last non-empty line is the rule's
+/// marker is read, then deleted, and its record removed.
+#[test]
+fn splunk_deletes_a_closed_changes_marked_copy() {
+    let marked = format!("Finds X.\n\nopentide rule {UUID}\n\n");
+    let run = retire_splunk(splunk_described(&marked), Some((200, json!({}))));
+    assert_deleted(&run.report, SPLUNK_COPY, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            format!("GET {SPLUNK_SEARCH}?output_mode=json"),
+            format!("DELETE {SPLUNK_SEARCH}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A saved search of that name without its rule's marker (another uuid,
+/// another last line, the marker in another case, no description) is only
+/// read:
+/// left, and the record forgets it.
+#[test]
+fn splunk_leaves_a_copy_without_its_rules_marker() {
+    for read in [
+        splunk_described(&format!("Finds X.\n\nopentide rule {OTHER}")),
+        splunk_described(&format!("opentide rule {UUID}\nWritten by hand.")),
+        splunk_described(&format!("OpenTide Rule {UUID}")),
+        splunk_entry(SPLUNK_COPY, &json!({"search": "index=x"})),
+    ] {
+        let run = retire_splunk(read, None);
+        assert_left(&run.report, SPLUNK_COPY, &run.record);
+        assert_eq!(run.calls, [format!("GET {SPLUNK_SEARCH}?output_mode=json")]);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// Splunk's own not-found to the read is gone, with no `DELETE`; to the
+/// `DELETE`, gone too.
+#[test]
+fn splunk_counts_its_own_not_found_as_gone() {
+    let run = retire_splunk(splunk_missing_json(), None);
+    assert_deleted(&run.report, SPLUNK_COPY, &run.record);
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(splunk_described(&marked), Some(splunk_missing_xml()));
+    assert_deleted(&run.report, SPLUNK_COPY, &run.record);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// Any other `404` is the route's (a wrong app), and a refused `DELETE`
+/// fails too: the copy is kept for the next run.
+#[test]
+fn splunk_keeps_a_copy_behind_a_route_404_or_a_refused_delete() {
+    let route = (
+        404,
+        json!({"messages": [{"type": "ERROR", "text": "Action forbidden."}]}),
+    );
+    let run = retire_splunk(route, None);
+    assert_kept(&run.report, &run.record, "404");
+    assert_kept(
+        &run.report,
+        &run.record,
+        "\"Staged rule\" in /servicesNS/nobody/search/ of tenant \"lab\"",
+    );
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(splunk_described(&marked), Some((500, json!({}))));
+    assert_kept(&run.report, &run.record, "500");
+    assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+    // A `DELETE` answered with another `2xx` than `200` is not deleted.
+    let run = retire_splunk(splunk_described(&marked), Some((202, json!({}))));
+    assert_kept(&run.report, &run.record, "202");
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A `200` that is not that saved search (another name, two entries, no
+/// `content`, no `entry`) proves nothing: kept, and nothing is deleted.
+#[test]
+fn splunk_keeps_a_copy_whose_read_is_not_that_saved_search() {
+    let marked = json!({"description": format!("opentide rule {UUID}")});
+    for read in [
+        splunk_entry("Staged rule 2", &marked),
+        (
+            200,
+            json!({"entry": [{"name": SPLUNK_COPY, "content": marked},
+            {"name": SPLUNK_COPY, "content": marked}]}),
+        ),
+        (200, json!({"entry": [{"name": SPLUNK_COPY}]})),
+        (200, json!({})),
+    ] {
+        let run = retire_splunk(read, None);
+        assert_kept(&run.report, &run.record, "not that saved search");
+        assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// A not-found that is not this saved search's (another object named, a
+/// message of another type than `ERROR`, the bare words with no id) is the
+/// route's: the copy is kept, in JSON and in XML, on the read and on the
+/// `DELETE`.
+#[test]
+fn splunk_keeps_a_copy_behind_a_not_found_naming_another_object() {
+    let json_message =
+        |kind: &str, text: &str| (404, json!({"messages": [{"type": kind, "text": text}]}));
+    let xml_message = |text: &str| {
+        (
+            404,
+            Value::from(format!(
+                "<response><messages><msg type=\"ERROR\">{text}</msg></messages></response>"
+            )),
+        )
+    };
+    for read in [
+        json_message("ERROR", "Could not find object id=Other rule"),
+        json_message("ERROR", "Could not find object id=Staged rule 2"),
+        json_message("WARN", "Could not find object id=Staged rule"),
+        json_message("ERROR", "Could not find object"),
+        xml_message("Could not find object id=Other rule"),
+    ] {
+        let run = retire_splunk(read.clone(), None);
+        assert_kept(&run.report, &run.record, "HTTP 404");
+        assert_eq!(run.calls.len(), 1, "{read:?}: {:?}", run.calls);
+        assert_eq!(run.mismatches, 0);
+    }
+    // The words with another status than 404 are not the not-found.
+    let run = retire_splunk(
+        (
+            200,
+            json!({"messages": [{"type": "ERROR", "text": "Could not find object id=Staged rule"}]}),
+        ),
+        None,
+    );
+    assert_kept(&run.report, &run.record, "is not that saved search");
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(
+        splunk_described(&marked),
+        Some(xml_message("Could not find object id=Other rule")),
+    );
+    assert_kept(&run.report, &run.record, "HTTP 404");
+    assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A refused token fails the tenant: the next record's saved search on it
+/// is not asked for.
+#[test]
+fn splunk_fails_the_tenant_on_a_refused_token() {
+    let refused = (
+        401,
+        json!({"messages": [{"type": "WARN", "text": "call not properly authenticated"}]}),
+    );
+    let run = retire_splunk_named(SPLUNK_COPY, "Staged+rule", refused, None, true);
+    assert_eq!(
+        run.report.outcome.exit_code,
+        ExitCode::Failure,
+        "{:?}",
+        run.report
+    );
+    assert!(run.record.exists());
+    assert_eq!(
+        entries(&run.report, "staging_retire_failed").len(),
+        2,
+        "{:?}",
+        run.report
+    );
+    assert_eq!(run.calls, [format!("GET {SPLUNK_SEARCH}?output_mode=json")]);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A name with reserved characters is URL-encoded in the path, as deploy
+/// encodes it, and compared to the answer's name as recorded.
+#[test]
+fn splunk_encodes_the_saved_searchs_name() {
+    let name = "a/b & c?é";
+    let encoded = "a%2Fb+%26+c%3F%C3%A9";
+    let read = splunk_entry(
+        name,
+        &json!({"description": format!("opentide rule {UUID}")}),
+    );
+    let run = retire_splunk_named(name, encoded, read, Some((200, json!({}))), false);
+    assert_deleted(&run.report, name, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            format!("GET {SPLUNK_SAVED}{encoded}?output_mode=json"),
+            format!("DELETE {SPLUNK_SAVED}{encoded}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
 /// The Elastic rules route, and the `rule_id` query of [`UUID`]'s rule.
 const ELASTIC_RULES: &str = "/api/detection_engine/rules";
 const ELASTIC_QUERY: &str = "rule_id=00000000-0000-4000-8099-000000000201";
@@ -1158,6 +1776,43 @@ fn elastic_retires_in_the_tenants_space() {
     );
 }
 
+/// The marked file a UUID record's listing finds is production's only on a
+/// `RELEASE` tenant whose tip deploys the rule there as a YARA file, and only
+/// alone (harfanglab-1.0 1.27, 1.28). Otherwise the entry is kept,
+/// `staging_retire_failed`, and nothing is deleted: a tenant without
+/// `RELEASE`, a tip whose YARA block targets another tenant, two marked files.
+#[test]
+fn harfanglab_keeps_a_uuid_record_whose_marked_file_is_not_proven_productions() {
+    let other = HARFANGLAB_YARA.replacen("    yara:", "    tenants: [other]\n    yara:", 1);
+    for (case, body, release, listed) in [
+        ("no RELEASE", HARFANGLAB_YARA, false, &["17"][..]),
+        ("another tenant", other.as_str(), true, &["17"][..]),
+        ("two files", HARFANGLAB_YARA, true, &["17", "19"][..]),
+    ] {
+        let server = harfanglab_uuid(None, listed);
+        let (report, record, _ws) = retire_harfanglab_tip(&server, body, "binding", UUID, release);
+        assert_ne!(
+            report.outcome.exit_code,
+            ExitCode::Success,
+            "{case}: {report:?}"
+        );
+        assert!(record.exists(), "{case}: {report:?}");
+        assert!(
+            entries(&report, "staging_retired").is_empty(),
+            "{case}: {report:?}"
+        );
+        let failed = entries(&report, "staging_retire_failed");
+        assert_eq!(failed.len(), 1, "{case}: {report:?}");
+        assert_eq!(field(&failed[0], "outcome"), "failed", "{case}: {report:?}");
+        assert_eq!(field(&failed[0], "id"), UUID);
+        let calls = server.calls();
+        assert!(
+            !calls.iter().any(|call| call.starts_with("DELETE")),
+            "{case}: {calls:?}"
+        );
+    }
+}
+
 /// A Sysdig copy whose name another rule also holds is read and looked up,
 /// and nothing is written (sysdig-1.25, Retire one rule, step 1): the run
 /// fails with `staging_retire_failed`, and the record keeps the entry for
@@ -1192,4 +1847,245 @@ fn sysdig_keeps_a_copy_whose_name_another_rule_holds() {
             format!("GET {SYSDIG_LOOKUP}?name=Staged+rule"),
         ]
     );
+}
+
+/// The Sentinel rule's ARM URL, as the replay matches it.
+fn sentinel_rule(id: &str) -> String {
+    format!(
+        "https://management.azure.com/subscriptions/sub-0001/resourceGroups/soc-rg/providers/\
+         Microsoft.OperationalInsights/workspaces/soc%20workspace/providers/\
+         Microsoft.SecurityInsights/alertRules/{id}?api-version=2025-10-01-preview"
+    )
+}
+
+/// The Sentinel client secret of the replay, redacted in its requests.
+const SENTINEL_SECRET: &str = "replayed-sentinel-secret";
+
+/// ARM's own not-found for the rule [`UUID`].
+fn arm_not_found() -> (u16, Value) {
+    (
+        404,
+        json!({"error": {"code": "NotFound",
+            "message": format!("Alert rule with id '{UUID}' was not found.")}}),
+    )
+}
+
+/// Runs the command on a Sentinel record binding *binding* (and, when
+/// *second*, a second record, [`OTHER`]'s, whose read the replay does not
+/// hold), against a replay of the sign-in of `sentinel/deploy`, then the
+/// read of the rule answered *read* and, when some, its `DELETE` answered
+/// *delete*.
+fn retire_sentinel(
+    binding: &str,
+    read: Option<(u16, Value)>,
+    delete: Option<(u16, Value)>,
+    second: bool,
+) -> Replayed {
+    let cassette =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/sentinel/deploy.json");
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let template = cassette.interactions[6].clone();
+    let answer = |method: &str, (status, body): (u16, Value)| {
+        let mut interaction = template.clone();
+        interaction.request.method = method.into();
+        interaction.request.url = sentinel_rule(binding);
+        interaction.response.status = status;
+        interaction.response.headers =
+            vec![("content-type".to_owned(), "application/json".to_owned())];
+        interaction.response.body = Body::Text(match body {
+            Value::String(text) => text,
+            other => other.to_string(),
+        });
+        interaction
+    };
+    let mut interactions = vec![
+        cassette.interactions[0].clone(),
+        cassette.interactions[1].clone(),
+    ];
+    interactions.extend(read.map(|read| answer("GET", read)));
+    interactions.extend(delete.map(|delete| answer("DELETE", delete)));
+    cassette.interactions = interactions;
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SENTINEL_SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let mut env = proxy.client_env(ca.path().to_str().unwrap());
+    env.push(("AZURE_CLIENT_SECRET".to_owned(), SENTINEL_SECRET.to_owned()));
+    let ws = workspace(
+        "sentinel",
+        "resource_group = \"soc-rg\"\nworkspace_name = \"soc workspace\"\nworkspace_id = \
+         \"11111111-2222-4333-8444-555555555555\"\nazure_tenant_id = \"contoso-tenant-id\"\n\
+         azure_subscription_id = \"sub-0001\"\nazure_client_id = \"opentide-app-id\"\n\
+         azure_client_secret = \"$AZURE_CLIENT_SECRET\"\n",
+    );
+    let record = write_record(ws.path(), "sentinel", binding);
+    if second {
+        let other = std::fs::read_to_string(&record)
+            .unwrap()
+            .replace(UUID, OTHER);
+        std::fs::write(record.with_file_name(format!("{OTHER}.json")), other).unwrap();
+    }
+    let report = retire(ws.path(), &env);
+    Replayed {
+        report,
+        record,
+        calls: proxy
+            .requests()
+            .iter()
+            .filter(|request| request.url.starts_with("https://management.azure.com/"))
+            .map(|request| request.method.clone())
+            .collect(),
+        mismatches: proxy.verify().len(),
+        _ws: ws,
+    }
+}
+
+/// A rule of a kind deploy writes, read as that rule, is deleted; ARM
+/// answers the `DELETE` `200` or `204`, and a read that answers no `name`
+/// is that rule too.
+#[test]
+fn sentinel_deletes_a_closed_changes_copy() {
+    for (read, deleted) in [
+        (json!({"name": UUID, "kind": "Scheduled"}), 200),
+        (json!({"name": UUID, "kind": "NRT", "properties": {}}), 204),
+        (json!({"kind": "Scheduled"}), 200),
+    ] {
+        let run = retire_sentinel(UUID, Some((200, read)), Some((deleted, json!(""))), false);
+        assert_deleted(&run.report, UUID, &run.record);
+        assert_eq!(run.calls, ["GET", "DELETE"]);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// A rule of a kind deploy never writes is only read: left, and the record
+/// forgets it.
+#[test]
+fn sentinel_leaves_a_rule_of_another_kind() {
+    for kind in [
+        "Fusion",
+        "MicrosoftSecurityIncidentCreation",
+        "scheduled",
+        "nrt",
+    ] {
+        let read = json!({"name": UUID, "kind": kind});
+        let run = retire_sentinel(UUID, Some((200, read)), None, false);
+        assert_left_because(&run.report, UUID, &run.record, "not proven opentide's");
+        assert_eq!(run.calls, ["GET"]);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// ARM's own not-found to the read is gone, with no `DELETE`; to the
+/// `DELETE`, gone too.
+#[test]
+fn sentinel_counts_arms_not_found_as_gone() {
+    let run = retire_sentinel(UUID, Some(arm_not_found()), None, false);
+    assert_deleted(&run.report, UUID, &run.record);
+    assert_eq!(run.calls, ["GET"]);
+    let read = json!({"name": UUID, "kind": "Scheduled"});
+    let run = retire_sentinel(UUID, Some((200, read)), Some(arm_not_found()), false);
+    assert_deleted(&run.report, UUID, &run.record);
+    assert_eq!(run.calls, ["GET", "DELETE"]);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// Any other `404` is the route's (a workspace that is not there, a
+/// `NotFound` that only quotes the request's path), to the read or to the
+/// `DELETE`, and a refused `DELETE` fails too: the copy is kept for the
+/// next run. (The status is asserted as `HTTP <status>`: the uuid holds
+/// `400`.)
+#[test]
+fn sentinel_keeps_a_copy_behind_a_route_404_or_a_refused_delete() {
+    let workspace = json!({"error": {"code": "WorkspaceNotFound",
+        "message": "The workspace 'soc workspace' was not found."}});
+    let path = json!({"error": {"code": "NotFound",
+        "message": "The resource '/subscriptions/sub-0001/resourceGroups/soc-rg' was not found."}});
+    for route in [&workspace, &path] {
+        let run = retire_sentinel(UUID, Some((404, route.clone())), None, false);
+        assert_kept(&run.report, &run.record, "HTTP 404");
+        assert_eq!(run.calls, ["GET"]);
+        assert_eq!(run.mismatches, 0);
+    }
+    let read = json!({"name": UUID, "kind": "Scheduled"});
+    let run = retire_sentinel(
+        UUID,
+        Some((200, read.clone())),
+        Some((404, workspace)),
+        false,
+    );
+    assert_kept(&run.report, &run.record, "HTTP 404");
+    assert_eq!(run.calls, ["GET", "DELETE"]);
+    assert_eq!(run.mismatches, 0);
+    let refused = json!({"error": {"code": "BadRequest", "message": "Rule is in use."}});
+    let run = retire_sentinel(UUID, Some((200, read.clone())), Some((400, refused)), false);
+    assert_kept(&run.report, &run.record, "HTTP 400");
+    assert_eq!(run.calls, ["GET", "DELETE"]);
+    assert_eq!(run.mismatches, 0);
+    // A `DELETE` answered with another `2xx` than `200` or `204` is not
+    // deleted.
+    let run = retire_sentinel(UUID, Some((200, read)), Some((202, json!(""))), false);
+    assert_kept(&run.report, &run.record, "HTTP 202, not 200 or 204");
+    assert_eq!(run.calls, ["GET", "DELETE"]);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A `2xx` that is not that rule (another rule's name, no `kind`, a `kind`
+/// that is not a string, not an object, not JSON) proves nothing: kept, and
+/// nothing is deleted.
+#[test]
+fn sentinel_keeps_a_copy_whose_read_is_not_that_rule() {
+    for read in [
+        json!({"name": OTHER, "kind": "Scheduled"}),
+        json!({"name": null, "kind": "Scheduled"}),
+        json!({"name": UUID}),
+        json!({}),
+        json!({"name": UUID, "kind": 3}),
+        json!([{"name": UUID, "kind": "Scheduled"}]),
+        json!("<html>gateway</html>"),
+    ] {
+        let run = retire_sentinel(UUID, Some((200, read)), None, false);
+        assert_kept(&run.report, &run.record, "analytics rule");
+        assert_eq!(run.calls, ["GET"]);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// A binding that is not the rule's uuid is left with nothing sent.
+#[test]
+fn sentinel_leaves_another_binding_with_nothing_sent() {
+    let run = retire_sentinel("detect-lab-rule", None, None, false);
+    assert_left_because(
+        &run.report,
+        "detect-lab-rule",
+        &run.record,
+        "not proven opentide's",
+    );
+    assert!(run.calls.is_empty(), "{:?}", run.calls);
+}
+
+/// A refused credential fails the tenant: the next record's rule on it is
+/// not asked for.
+#[test]
+fn sentinel_fails_the_tenant_on_a_refused_credential() {
+    let refused = json!({"error": {"code": "AuthorizationFailed",
+        "message": "The client does not have authorization to perform action."}});
+    let run = retire_sentinel(UUID, Some((403, refused)), None, true);
+    assert_eq!(
+        run.report.outcome.exit_code,
+        ExitCode::Failure,
+        "{:?}",
+        run.report
+    );
+    assert!(run.record.exists());
+    assert_eq!(
+        entries(&run.report, "staging_retire_failed").len(),
+        2,
+        "{:?}",
+        run.report
+    );
+    assert_eq!(run.calls, ["GET"]);
+    assert_eq!(run.mismatches, 0);
 }
