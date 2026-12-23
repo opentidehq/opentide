@@ -1503,6 +1503,49 @@ fn an_unreadable_record_is_an_error_only_for_a_run_that_records() {
     assert!(seen_sysdig(&fs, ws, UUID, "lab", false).unwrap().is_none());
 }
 
+/// A record's Sysdig binding says whether it names a tuning (sysdig-1.1,
+/// line 591); a `duplicates` entry is no binding, whatever it says, and no
+/// other platform's binding is one.
+#[test]
+fn record_bindings_flag_a_sysdig_tuning_binding_only() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+    record
+        .bind("sentinel_one", "lab", &ExternalId::Int(41), pr(9))
+        .unwrap();
+    let mut tuning = sysdig_bound("10", vec![]);
+    tuning.recorded.tuning = true;
+    record.bind_sysdig("lab", &tuning, pr(9)).unwrap();
+    record
+        .bind_sysdig("dev", &sysdig_bound("11", vec![]), pr(9))
+        .unwrap();
+    record
+        .duplicates
+        .entry("sysdig".to_owned())
+        .or_default()
+        .insert(
+            "lab".to_owned(),
+            vec![json!({"id": "12", "name": "Old", "policies": [], "tuning": true})],
+        );
+    record.save(&fs).unwrap();
+    let (ids, unusable) = record_bindings(&fs, ws);
+    let found: Vec<(&str, &str, bool)> = ids
+        .iter()
+        .map(|bound| (bound.platform.as_str(), bound.id.as_str(), bound.tuning))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("sentinel_one", "41", false),
+            ("sysdig", "11", false),
+            ("sysdig", "10", true),
+            ("sysdig", "12", false),
+        ]
+    );
+    assert!(unusable.is_empty());
+}
+
 /// Every id a record binds, with who binds it: a rule's bindings, Sysdig's
 /// included, and the ids under `displaced` and `duplicates`, as text or a
 /// Sysdig object's `id`, which no rule owns; an unreadable record is named.

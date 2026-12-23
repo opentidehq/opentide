@@ -576,6 +576,12 @@ pub struct Client<'a> {
     /// in [`Client::elsewhere`], yet bound by none, so a tuning under one
     /// holds its name.
     retiring: BTreeSet<String>,
+    /// The ids deployment state binds as tunings, every rule's, this one's
+    /// included ([`DeployRequest::tunings_bound`]), and those the run
+    /// created for other rules: a binding names its tuning (sysdig-1.1, line
+    /// 591), so none takes a tuning's name, unless it is also in
+    /// [`Client::retiring`].
+    tunings: BTreeSet<String>,
     /// The rule's marker tag, for a request that names it: a replacement
     /// looks the new name up by it before it creates.
     marker: Option<String>,
@@ -614,6 +620,7 @@ impl<'a> Client<'a> {
             raw_refusals: false,
             elsewhere: None,
             retiring: BTreeSet::new(),
+            tunings: BTreeSet::new(),
             marker: None,
             owner: String::new(),
             unknown: None,
@@ -631,15 +638,18 @@ impl<'a> Client<'a> {
 
     /// The same client for a request that names its rule's marker, the
     /// rule's *uuid*: *bound* are the ids bound to other rules on the tenant,
-    /// which, with those the run created for other rules, no tuning is taken
-    /// by and no rule is adopted from; *retiring* are those of them no
-    /// binding names, which still hold a tuning's name; *unknown* says why
-    /// they are not all known.
+    /// which, with those the run created for other rules, no rule is adopted
+    /// from; *tunings* are the ids deployment state binds as tunings, this
+    /// rule's included, which, with those the run created for other rules,
+    /// no tuning's name is taken by; *retiring* are the ids no binding names,
+    /// which still hold a tuning's name; *unknown* says why they are not all
+    /// known.
     #[must_use]
     fn marked(
         mut self,
         uuid: &str,
         bound: &[String],
+        tunings: &[String],
         retiring: &[String],
         unknown: Option<&str>,
     ) -> Self {
@@ -648,6 +658,7 @@ impl<'a> Client<'a> {
         self.marker = Some(opentide_compile::sysdig::marker_tag(uuid));
         self.unknown = unknown.map(str::to_owned);
         let created = self.policies.created_for_others(uuid);
+        self.tunings = tunings.iter().chain(&created).cloned().collect();
         self.elsewhere = Some(bound.iter().cloned().chain(created).collect());
         self
     }
@@ -1921,12 +1932,18 @@ async fn check_name(
         .into());
     };
     if rule.tuning {
-        let mut elsewhere = client.elsewhere.clone().unwrap_or_default();
-        elsewhere.retain(|id| !client.retiring.contains(id));
+        // A tuning a binding names (any rule's, this one's included) shares
+        // the name; another rule's binding that is not a tuning, or an id a
+        // record retires, does not make one bound.
+        let named: BTreeSet<String> = client
+            .tunings
+            .difference(&client.retiring)
+            .cloned()
+            .collect();
         return Ok(preflight::check_tuning_name(
             &rules,
             &rule.name,
-            &elsewhere,
+            &named,
             client.tenant(),
         )?);
     }
@@ -3094,6 +3111,7 @@ impl Deployer for Sysdig {
                 client = client.marked(
                     marker_uuid(request),
                     &request.bound_elsewhere,
+                    &request.tunings_bound,
                     &request.retiring,
                     request.bound_unknown.as_deref(),
                 );

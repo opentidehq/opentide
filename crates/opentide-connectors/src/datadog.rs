@@ -62,7 +62,7 @@ use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten,
+    QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
 use crate::deploy::adopt::{Listing, Sent, Target};
 use crate::error::ConnectorError;
@@ -872,6 +872,15 @@ impl<'a> Session<'a> {
     /// or an [`ApiError`] (drift: Datadog's `404` body does not name the id,
     /// so it cannot be told from a route's).
     async fn read_rule(&self, rule_id: &str, gone_on_404: bool) -> Result<Option<Object>, Failure> {
+        Ok(self
+            .read_held(rule_id, gone_on_404)
+            .await?
+            .filter(|rule| rule.get("isDeleted") != Some(&Json::Bool(true))))
+    }
+
+    /// [`Self::read_rule`], with a rule read `isDeleted: true` returned as
+    /// Datadog holds it, so its `id` can be compared first.
+    async fn read_held(&self, rule_id: &str, gone_on_404: bool) -> Result<Option<Object>, Failure> {
         let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, rule_id)?);
         let action = format!("GET {path}");
         let reply = self
@@ -884,9 +893,7 @@ impl<'a> Session<'a> {
             return Err(api_error(&action, &reply.answer).into());
         }
         match reply.answer.json() {
-            Some(Json::Object(rule)) => {
-                Ok((rule.get("isDeleted") != Some(&Json::Bool(true))).then_some(rule))
-            }
+            Some(Json::Object(rule)) => Ok(Some(rule)),
             _ => Err(ApiError::new(action, reply.answer.status, "the answer is not a rule").into()),
         }
     }
@@ -1075,11 +1082,40 @@ fn listed(rule: Json) -> Option<Listed> {
     if id.is_empty() {
         return None;
     }
-    let tags = match rule.get("tags") {
+    Some(Listed {
+        id,
+        tags: tags_of(&rule),
+    })
+}
+
+/// A rule's tags, as Datadog holds them; none when it answers no list.
+fn tags_of(rule: &Object) -> Vec<String> {
+    match rule.get("tags") {
         Some(Json::Array(tags)) => tags.iter().map(Json::to_text).collect(),
         _ => Vec::new(),
-    };
-    Some(Listed { id, tags })
+    }
+}
+
+/// Whether *tags* hold the tag *tag*: a whole tag equal to it once trimmed,
+/// exact case. The one marker match of adoption ([`marked_ids`]) and of a
+/// staging delete ([`Deployer::retire_staged`]).
+fn holds_tag(tags: &[String], tag: &str) -> bool {
+    let tag = tag.trim();
+    tags.iter().any(|held| held.trim() == tag)
+}
+
+/// Whether *id* may be retired: at most 64 bytes of `a`-`z`, `0`-`9` and
+/// `-`, not empty, with no `-` at either end. Datadog documents no id format,
+/// but the planner compares ids as exact strings, so a variant of another
+/// rule's id (padded, upper case, a list, a path) must never reach a
+/// `DELETE`; a refused id only leaves a copy behind.
+fn is_retirable_rule_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+        && !id.starts_with('-')
+        && !id.ends_with('-')
 }
 
 /// The org's listings a run took, one a tenant, and the order of the
@@ -1992,10 +2028,9 @@ fn uuid_tag(body: &Json) -> Option<String> {
 /// longer value) or differs in case is no match.
 #[must_use]
 pub fn marked_ids(listed: &[Listed], tag: &str) -> Vec<String> {
-    let tag = tag.trim();
     listed
         .iter()
-        .filter(|listed| listed.tags.iter().any(|held| held.trim() == tag))
+        .filter(|listed| holds_tag(&listed.tags, tag))
         .map(|listed| listed.id.clone())
         .collect()
 }
@@ -2655,12 +2690,7 @@ impl Deployer for Datadog {
                     ))
                 })?
             };
-            let tenant_failed = |failure: TenantFailure| {
-                let mut failed =
-                    DeployError::tenant(located(DeployFailure::new(failure.code, failure.message)));
-                failed.connector = failure.error;
-                failed
-            };
+            let tenant_failed = |failure: TenantFailure| tenant_error(tenant, failure);
             let session = match self.session(cx) {
                 Ok(session) => session,
                 Err(Failure::NoAnswer(error)) => return Err(DeployError::from(error)),
@@ -2734,6 +2764,221 @@ impl Deployer for Datadog {
             };
             crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await
         })
+    }
+
+    /// A pull request's staging copy, deleted once its ownership is checked
+    /// (deployment-state "The ownership check", datadog-1.0 "Retiring a closed
+    /// pull request").
+    ///
+    /// The id is used exactly as given: one that is not 1 to 64 of `a`-`z`,
+    /// `0`-`9` and `-`, with no `-` at either end, is [`Retired::Left`], with
+    /// nothing sent. The rule is read by its id
+    /// (`GET /api/v2/security_monitoring/rules/{id}`): one read
+    /// `isDeleted: true`, or a `404` once the org's listing lacks the id
+    /// (a route answers `404` too, #3849), is [`Retired::Gone`], with no
+    /// `DELETE`. A rule read `isDefault: true` is [`Retired::Left`]: a
+    /// default rule is never deleted. So is one whose
+    /// `tags` do not hold the rule's `opentide_uuid:<uuid>` tag
+    /// ([`marker`]), except for a `displaced` copy
+    /// ([`StagedDelete::displaced`]). Then the `DELETE`, whose `404` is
+    /// confirmed the same way: [`Retired::Gone`], or [`Retired::Deleted`]
+    /// when it answered a `DELETE` resent after a gateway's error. A copy deleted or gone leaves the run's
+    /// listing, so a later adoption in the run never finds it.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or answers another rule, a `404` the listing does
+    /// not confirm, or a `DELETE` Datadog refuses, is the rule's failure ([`RULE_INVALID`] for a `400`,
+    /// [`RATE_LIMITED`], else [`REQUEST_FAILED`]): nothing is deleted on a
+    /// failed read. A refused key (`401`, `403`) or no answer stops the
+    /// tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+}
+
+/// A staging delete's failure on rule *id*: the rule's, or, for a refused
+/// key or no answer, the tenant's.
+fn retire_failed(tenant: &str, id: &str, failure: Failure) -> DeployError {
+    let status = match &failure {
+        Failure::Api(error) => Some(error.status),
+        Failure::RateLimited(_) => Some(429),
+        Failure::Tenant(_) | Failure::NoAnswer(_) => None,
+    };
+    let event = match rule_failure(failure) {
+        Ok(event) => event,
+        Err(failure) => return tenant_error(tenant, TenantFailure::of(failure)),
+    };
+    let mut failure = DeployFailure::new(
+        event.code,
+        format!(
+            "{}; rule {id} of tenant {tenant:?} is left for the next run",
+            event.message
+        ),
+    )
+    .with_field("platform", PLATFORM)
+    .with_field("tenant", tenant);
+    if let Some(status) = status {
+        failure = failure.with_status(status);
+    }
+    for (key, value) in event.fields {
+        failure = failure.with_field(key, value);
+    }
+    DeployError::rule(failure)
+}
+
+/// A tenant's failure, as a deploy's and a staging delete's error.
+fn tenant_error(tenant: &str, failure: TenantFailure) -> DeployError {
+    let mut failed = DeployError::tenant(
+        DeployFailure::new(failure.code, failure.message)
+            .with_field("platform", PLATFORM)
+            .with_field("tenant", tenant),
+    );
+    failed.connector = failure.error;
+    failed
+}
+
+impl Datadog {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        let id = request.id();
+        if !is_retirable_rule_id(id) {
+            return Ok(Retired::Left(format!(
+                "{id:?} is not a Datadog rule id opentide retires (at most 64 of a-z, 0-9 and \
+                 -, with no - at either end)"
+            )));
+        }
+        let failed = |failure: Failure| retire_failed(tenant, id, failure);
+        let session = match self.session(cx) {
+            Ok(session) => session,
+            Err(Failure::NoAnswer(error)) => return Err(DeployError::from(error)),
+            Err(failure) => return Err(tenant_error(tenant, TenantFailure::of(failure))),
+        };
+        let forget = || self.listings.remove(&listing_key(&session), id);
+        // A `404`, which a route answers too, is gone only once the org's
+        // listing lacks the id, as a deploy confirms one (#3849).
+        let unconfirmed = |action: &str, shown: String| {
+            failed(
+                ApiError::new(
+                    action.to_owned(),
+                    404,
+                    format!(
+                        "HTTP 404, which a route answers too, so Datadog rule {id} is not known \
+                         gone: {shown}"
+                    ),
+                )
+                .into(),
+            )
+        };
+        let rule = match session.read_held(id, false).await {
+            Ok(Some(rule)) => rule,
+            // Not read, with no 404 to read as gone.
+            Ok(None) => {
+                return Err(failed(
+                    ApiError::new(format!("GET {RULES_PATH}/{id}"), 404, "no rule").into(),
+                ));
+            }
+            Err(Failure::Api(error)) if error.status == 404 => {
+                let action = format!("GET {RULES_PATH}/{id}");
+                return match self.unlisted(&session, id).await {
+                    Ok(None) => {
+                        forget();
+                        Ok(Retired::Gone)
+                    }
+                    Ok(Some(shown)) => Err(unconfirmed(&action, shown)),
+                    Err(failure) => Err(failed(failure)),
+                };
+            }
+            Err(failure) => return Err(failed(failure)),
+        };
+        // A `2xx` that is not this rule (a proxy's `{}`) proves nothing:
+        // nothing is deleted on it.
+        if !matches!(rule.get("id"), Some(Json::Str(held)) if held == id) {
+            return Err(failed(
+                ApiError::new(
+                    format!("GET {RULES_PATH}/{id}"),
+                    200,
+                    "the answer is not the rule asked for",
+                )
+                .into(),
+            ));
+        }
+        // Read `isDeleted: true`, once it is this rule: Datadog's own word
+        // that it is gone.
+        if rule.get("isDeleted") == Some(&Json::Bool(true)) {
+            forget();
+            return Ok(Retired::Gone);
+        }
+        if rule.get("isDefault") == Some(&Json::Bool(true)) {
+            return Ok(Retired::Left(format!(
+                "Datadog rule {id} is a default rule (isDefault: true), which opentide never \
+                 deletes"
+            )));
+        }
+        if request.marker_required() {
+            let tag = marker(request.uuid());
+            if !holds_tag(&tags_of(&rule), &tag) {
+                return Ok(Retired::Left(format!(
+                    "Datadog rule {id} does not carry the marker of its rule, the tag {tag}"
+                )));
+            }
+        }
+        let retired = match session.delete_rule(id).await {
+            Ok(Deleted::Deleted) => Retired::Deleted,
+            Ok(Deleted::NotFound { action, resent }) => match self.unlisted(&session, id).await {
+                // A resent `DELETE`'s `404` is the first copy's work.
+                Ok(None) if resent => Retired::Deleted,
+                Ok(None) => Retired::Gone,
+                Ok(Some(shown)) => return Err(unconfirmed(&action, shown)),
+                Err(failure) => return Err(failed(failure)),
+            },
+            Err(failure) => return Err(failed(failure)),
+        };
+        forget();
+        Ok(retired)
+    }
+
+    /// After a `404` for rule *id*: `None` when the org's listing, taken
+    /// after it ([`Listings::after`]), lacks the id; else what the listing
+    /// showed (it still holds the id, or it failed), and the rule is not
+    /// known gone.
+    ///
+    /// # Errors
+    ///
+    /// A listing the tenant refused or that got no answer.
+    async fn unlisted(&self, session: &Session<'_>, id: &str) -> Result<Option<String>, Failure> {
+        let answered = self.listings.tick();
+        let key = listing_key(session);
+        match self
+            .listings
+            .after(&key, answered, || session.list_rules())
+            .await
+        {
+            Ok(listed) if listed.iter().all(|listed| listed.id != id) => Ok(None),
+            Ok(_) => Ok(Some(
+                "the org's rule listing still holds the rule".to_owned(),
+            )),
+            Err(Failure::Api(error)) => Ok(Some(format!(
+                "listing the org's rules to confirm it gone failed ({error})"
+            ))),
+            Err(Failure::RateLimited(message)) => Ok(Some(format!(
+                "listing the org's rules to confirm it gone failed ({message})"
+            ))),
+            Err(other) => Err(other),
+        }
     }
 }
 

@@ -363,6 +363,7 @@ mod tests {
                     | "crowdstrike"
                     | "google_secops"
                     | "graylog"
+                    | "datadog"
                     | "exabeam"
             );
             let deployer = registry
