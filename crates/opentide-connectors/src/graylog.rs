@@ -52,9 +52,13 @@ pub const PLATFORM: &str = "graylog";
 /// does, so a token with only the permissions deploy documents reads the
 /// version.
 pub const ROOT_PATH: &str = "/api/";
-/// A read every token that deploys may make (`eventdefinitions:read`), one row
-/// of it: the probe's proof that Graylog accepts the token.
-pub const PROBE_PATH: &str = "/api/events/definitions/paginated?page=1&per_page=1";
+/// The id of no event definition: Graylog gives a definition a `MongoDB`
+/// `ObjectId`, which starts with the time it was made. What a read of it
+/// answers says what the token may read ([`Client::reads_every_definition`]).
+const NO_DEFINITION: &str = "000000000000000000000000";
+/// The permission a deploy's lookup by marker, and `doctor --live`, need: held
+/// whole, not for named definitions (`eventdefinitions:read:<id>`).
+const READ_PERMISSION: &str = "eventdefinitions:read";
 /// The message search.
 pub const MESSAGES_PATH: &str = "/api/search/messages";
 /// The header Graylog requires on every write.
@@ -773,6 +777,47 @@ impl<'a> Client<'a> {
         Ok(Self::json(&answer, &method, &path))
     }
 
+    /// Whether the token may read every event definition: `GET
+    /// /api/events/definitions/{id}` of an id no definition has
+    /// ([`NO_DEFINITION`]). Graylog checks the permission before it looks the
+    /// id up, so its own `404` ([`ApiError::definition_missing`]) means the
+    /// token holds `eventdefinitions:read` whole, and a `403` that it holds
+    /// none, or only that of named definitions (one shared with its user, or
+    /// that its user made). Recorded from Graylog 6.3.5 and 7.2.2; 6.3.0,
+    /// 7.0.16, 7.1.13 and 7.2.3 answer the same.
+    ///
+    /// The listing cannot say so: it answers `200` and leaves out, of
+    /// `pagination.total` too, each definition the token may not read (#4472).
+    ///
+    /// Any other answer proves nothing, a `2xx` included, and is the error.
+    async fn reads_every_definition(&self) -> Result<Result<(), ApiError>, CodedError> {
+        let unproven = |status: u16, message: String| ApiError {
+            method: crate::transport::Method::GET.as_str().to_owned(),
+            path: delete_path(NO_DEFINITION),
+            status,
+            message,
+            errors: Vec::new(),
+        };
+        Ok(match self.get(NO_DEFINITION).await? {
+            Err(error) if error.definition_missing(NO_DEFINITION) => Ok(()),
+            Err(error) if error.forbidden() => Err(unproven(
+                error.status,
+                format!(
+                    "the token's user may not read every event definition ({READ_PERMISSION}), \
+                     and Graylog leaves the ones it may not read out of its listing: {}",
+                    error.detail()
+                ),
+            )),
+            Err(error) => Err(error),
+            Ok(_) => Err(unproven(
+                200,
+                "an answer for an event definition that does not exist, so it does not say \
+                 what the token may read"
+                    .to_owned(),
+            )),
+        })
+    }
+
     /// `GET /api/events/notifications/{id}`: whether Graylog holds the
     /// notification (`eventnotifications:read`). A `404` is the rule's
     /// [`ApiError`] ([`ApiError::notification_missing`] tells a notification
@@ -834,7 +879,8 @@ pub const RULE_ADOPTED: &str = "graylog_rule_adopted";
 /// Several definitions of the tenant carry one rule's marker: the rule fails
 /// and nothing is written.
 pub const RULE_DUPLICATED: &str = "graylog_rule_duplicated";
-/// The lookup by marker failed (a refused or unreadable listing, a page
+/// The lookup by marker failed (a token that may not read every definition, a
+/// refused or unreadable listing, a page
 /// short of its total, or more than [`LISTING_MAX_PAGES`] pages): the rule
 /// fails and nothing is created.
 pub const RULE_LOOKUP_FAILED: &str = "graylog_rule_lookup_failed";
@@ -1057,6 +1103,10 @@ fn total_of(body: &Json) -> Option<u64> {
 /// leaves the count below the total while short of [`LISTING_PAGE_SIZE`] (or empty) is a shortfall, not an end; an
 /// answer that is not a page of definitions, or has no such total, fails; and
 /// the [`LISTING_MAX_PAGES`]th page read short of the total is the cap.
+///
+/// The token is first shown to read every definition
+/// ([`Client::reads_every_definition`]): the listing leaves out the ones it
+/// may not read without a word, and the marked one could be among them.
 async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> {
     let method = crate::transport::Method::GET;
     let failed = |path: &str, status: u16, message: &str| ApiError {
@@ -1066,6 +1116,7 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
         message: message.to_owned(),
         errors: Vec::new(),
     };
+    client.reads_every_definition().await??;
     let mut found: Vec<Listed> = Vec::new();
     let mut ids = std::collections::BTreeSet::new();
     let mut without_id = 0_usize;
@@ -2076,28 +2127,38 @@ fn resolve(cx: TenantContext<'_>) -> Result<(), ConnectorError> {
 
 impl Prober for Graylog {
     /// The credentials resolved as a deploy resolves them (Graylog has no
-    /// sign-in), then one page of one definition ([`PROBE_PATH`]): the root
-    /// ([`ROOT_PATH`]) answers anyone, so it says nothing of the token, and
-    /// the list needs the token and `eventdefinitions:read`, which every
-    /// deploy needs. Only the answer's status is judged. A 401 is
-    /// `authentication_failed`, a 403 too; any other non-2xx `tenant_refused`.
+    /// sign-in), then the read that says whether the token may read every
+    /// event definition (`Client::reads_every_definition`), which every
+    /// deploy needs. Neither the root ([`ROOT_PATH`]), which answers anyone,
+    /// nor the definitions listing, which answers `200` and an empty page to
+    /// a token that may read none, says so. A 401 is `authentication_failed`,
+    /// a 403 too; any answer but Graylog's own 404 `tenant_refused`.
     fn probe<'a>(&'a self, cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
         crate::connector::probing(async move {
             resolve(cx)?;
             let tenant = &cx.tenant.label.tenant;
-            let status = match Client::new(cx)
-                .send(crate::transport::Method::GET, PROBE_PATH, None, None)
-                .await?
-            {
-                Ok(answer) => answer.status,
-                Err(error) => error.status,
+            let Err(error) = Client::new(cx).reads_every_definition().await? else {
+                return Ok(());
             };
-            crate::connector::probe_verdict(
+            if error.forbidden() {
+                return crate::connector::probe_verdict(
+                    PLATFORM,
+                    tenant,
+                    &format!("reading every event definition, which needs {READ_PERMISSION}"),
+                    error.status,
+                );
+            }
+            Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
-                "reading the event definitions",
-                status,
-            )
+                Some(error.status),
+                format!(
+                    "{PLATFORM} tenant '{tenant}' answered HTTP {} to {} {}, not Graylog's own \
+                     404 for an event definition that does not exist: check the tenant's url",
+                    error.status, error.method, error.path
+                ),
+                None,
+            ))
         })
     }
 }

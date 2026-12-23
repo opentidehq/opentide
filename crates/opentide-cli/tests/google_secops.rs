@@ -384,10 +384,24 @@ fn a_tenant_failure_after_the_create_records_the_created_id() {
 }
 
 /// A rule to disable whose new text Google refuses, then that turns out to
-/// be gone (its scope update answers 404): the rule fails with the verify
-/// error, and its id is forgotten all the same, as the tenant lost it.
+/// be gone (its scope update answers 404), is looked up by its marker all the
+/// same (#4345). None carrying it, there is nothing to disable: the rule is
+/// skipped, its text's failure moot, and its id forgotten. A rule list that
+/// fails fails the rule, and keeps its id.
 #[test]
-fn a_rule_to_disable_that_is_gone_is_forgotten_after_its_failure() {
+fn a_rule_to_disable_that_is_gone_is_looked_up_whatever_its_text() {
+    let none = ResponseTemplate::new(200).set_body_json(serde_json::json!({"rules": []}));
+    disables_a_lost_rule(none, "skipped", "so there is nothing to disable", false);
+    let refused = ResponseTemplate::new(400).set_body_json(serde_json::json!({
+        "error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "no list"}
+    }));
+    disables_a_lost_rule(refused, "failed", "google_secops_rule_lookup_failed", true);
+}
+
+/// Disables a recorded rule whose text does not compile and which its last
+/// update finds gone, over a rule list answering *list*: its row is *row*
+/// and says *reason*, and its id is *kept* or not.
+fn disables_a_lost_rule(list: ResponseTemplate, row: &str, reason: &str, kept: bool) {
     let runtime = runtime();
     let rule = format!("/v1/{}/rules/{RULE_ID}", resource());
     let server = runtime.block_on(async {
@@ -422,6 +436,12 @@ fn a_rule_to_disable_that_is_gone_is_forgotten_after_its_failure() {
             .expect(1)
             .mount(&server)
             .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/{}/rules", resource())))
+            .respond_with(list)
+            .expect(1)
+            .mount(&server)
+            .await;
         server
     });
     let (ws, env) = workspace(&server.uri(), "DISABLED");
@@ -445,20 +465,11 @@ fn a_rule_to_disable_that_is_gone_is_forgotten_after_its_failure() {
     let (sent, stderr) = deploy(ws.path(), &env);
     runtime.block_on(server.verify());
     let rows = rows(&sent);
-    assert_eq!(rows[0].0, "failed", "{stderr}");
-    assert!(
-        rows[0]
-            .1
-            .as_deref()
-            .unwrap_or_default()
-            .starts_with("google_secops_verify_failed: "),
-        "{rows:?}"
-    );
-    assert!(
-        !shard.exists(),
-        "{}",
-        std::fs::read_to_string(&shard).unwrap_or_default()
-    );
+    assert_eq!(rows[0].0, row, "{stderr}");
+    let said = format!("{rows:?}\n{stderr}");
+    assert!(said.contains(reason), "{said}");
+    assert!(!said.contains("google_secops_verify_failed"), "{said}");
+    assert_eq!(shard.exists(), kept, "{said}");
 }
 
 /// #3849: a `REMOVED` rule whose binding names a rule Google no longer has
