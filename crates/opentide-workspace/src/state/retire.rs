@@ -289,15 +289,16 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
 }
 
 /// Whether the record goes on listing *retirement*, a Sysdig rule under
-/// `duplicates`, which is then not retired (deployment-state 1.38):
+/// `duplicates`, which is then not retired, nor as the rule another entry
+/// replaces (deployment-state 1.38):
 ///
 /// - a production run is about to take it back ([`to_take_back`]): the
 ///   tenant accepts `RELEASE`, and the tip deploys its name. Deleted now, the
 ///   run that has just taken it would lose it; forgotten, a tuning, which
 ///   carries no marker, could never be taken;
 /// - the shard binds it while the record binds another rule, which
-///   *retired*, the record's bindings to retire, does not hold: the list is
-///   how the fold knows that binding is older than the shard's.
+///   *planned*, every retirement, does not hold: the list is how the fold
+///   knows that binding is older than the shard's.
 ///
 /// # Errors
 ///
@@ -307,17 +308,24 @@ fn stays_listed(
     shard: &Shard,
     record: &DeploymentRecord,
     retirement: &Retirement,
-    retired: &[Retirement],
+    planned: &[Retirement],
 ) -> Result<bool, StateError> {
     let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
     let id = retirement.id.as_str();
-    if retirement.held != Held::Duplicate || platform != sysdig::PLATFORM {
+    let listed = platform == sysdig::PLATFORM
+        && matches!(retirement.held, Held::Duplicate | Held::Replaced)
+        && record
+            .duplicates
+            .get(platform)
+            .and_then(|tenants| tenants.get(tenant))
+            .is_some_and(|list| list.iter().any(|entry| id_of(entry) == id));
+    if !listed {
         return Ok(false);
     }
     if shard.get(platform, tenant) == Some(id) {
         let bound = record.get(platform, tenant).filter(|bound| *bound != id);
         return Ok(bound.is_some_and(|bound| {
-            !retired
+            !planned
                 .iter()
                 .any(|other| other.held == Held::Binding && at(other) == (platform, tenant, bound))
         }));
@@ -556,10 +564,20 @@ pub fn plan(
         }
     }
     for retirement in listed(facts, shard, record)? {
-        if !stays_listed(facts, shard, record, &retirement, &retirements)? {
-            add(retirement, &mut retirements);
-        }
+        add(retirement, &mut retirements);
     }
+    let mut stays = Vec::with_capacity(retirements.len());
+    for retirement in &retirements {
+        stays.push(stays_listed(
+            facts,
+            shard,
+            record,
+            retirement,
+            &retirements,
+        )?);
+    }
+    let mut stays = stays.into_iter();
+    retirements.retain(|_| !stays.next().unwrap_or_default());
     Ok(Plan {
         record: next,
         retirements: replaced_first(retirements),

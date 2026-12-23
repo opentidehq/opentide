@@ -60,6 +60,13 @@ pub const UNCONFIRMED: &str = "splunk_macro_unconfirmed";
 /// The code of an identity the tenant holds and the state file does not
 /// record.
 pub const NAME_TAKEN: &str = "splunk_macro_name_taken";
+/// The code of a staging run's read of an identity that failed: nothing is
+/// written, never a create (splunk-macros 1.2, "Outcomes").
+pub const LOOKUP_FAILED: &str = "splunk_macro_lookup_failed";
+/// The code (a log record at `WARNING` that does not raise the run's
+/// warnings) of a macro a pull-request run bound through the tenant's
+/// inflight record (splunk-macros 1.2, "Outcomes").
+pub const ADOPTED: &str = "splunk_macro_adopted";
 /// The code of a macro to retire on a tenant with no committed snapshot.
 pub const UNVERIFIED: &str = "splunk_macro_unverified";
 /// The code of a macro to retire that something still calls.
@@ -101,11 +108,13 @@ pub enum MacroCode {
     RetireSkipped,
     /// [`MANAGED`], an error.
     Managed,
+    /// [`LOOKUP_FAILED`], an error.
+    LookupFailed,
 }
 
 impl MacroCode {
     /// Every code, in the order of the enum.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Changed,
         Self::Overwritten,
         Self::Recreated,
@@ -117,6 +126,7 @@ impl MacroCode {
         Self::Retirable,
         Self::RetireSkipped,
         Self::Managed,
+        Self::LookupFailed,
     ];
 
     /// The code's text.
@@ -134,6 +144,7 @@ impl MacroCode {
             Self::Retirable => RETIRABLE,
             Self::RetireSkipped => RETIRE_SKIPPED,
             Self::Managed => MANAGED,
+            Self::LookupFailed => LOOKUP_FAILED,
         }
     }
 
@@ -688,6 +699,10 @@ pub struct MacroDeploy {
     /// and the message. It refuses a create, and the create again of a lost
     /// macro, before any request.
     pub create_refusal: Option<(&'static str, String)>,
+    /// A pull or merge request's run, which records in the tenant's inflight
+    /// record: its read of an unrecorded identity has the outcomes of
+    /// splunk-macros 1.2, "Pull-request staging".
+    pub staging: bool,
 }
 
 impl MacroDeploy {
@@ -698,7 +713,15 @@ impl MacroDeploy {
             wanted,
             recorded: None,
             create_refusal: None,
+            staging: false,
         }
+    }
+
+    /// The same deploy, by a pull-request run when *staging*.
+    #[must_use]
+    pub fn with_staging(mut self, staging: bool) -> Self {
+        self.staging = staging;
+        self
     }
 
     /// The same deploy, recorded as *recorded* says.
@@ -1282,9 +1305,22 @@ impl Splunk {
         let identity = wanted.identity();
         let Some(bound) = &deploy.recorded else {
             // Preflight: an unrecorded identity the tenant holds is someone
-            // else's.
-            if let Some(held) = Self::get_macro(cx, &identity).await? {
-                return Err(name_taken(&identity, &held).into());
+            // else's. A staging read that fails writes nothing (splunk-macros
+            // 1.2, "Outcomes").
+            let held = match Self::get_macro(cx, &identity).await {
+                Err(Failure::Macro(error)) if deploy.staging => {
+                    return Err(MacroError::new(
+                        LOOKUP_FAILED,
+                        error.status,
+                        format!("{}; the macro {identity} is not created", error.message),
+                    )
+                    .into());
+                }
+                read => read?,
+            };
+            if let Some(held) = held {
+                let staging = deploy.staging.then_some(cx.tenant.label.tenant.as_str());
+                return Err(name_taken(&identity, &held, staging).into());
             }
             return Self::create(cx, deploy, outcome).await;
         };
@@ -1696,26 +1732,36 @@ fn overwritten(identity: &Identity, why: &str) -> MacroError {
     )
 }
 
-fn name_taken(identity: &Identity, held: &HeldMacro) -> MacroError {
+/// The identity is held unrecorded. In a staging run (*staging*, the
+/// tenant), the message names the tenant and says what to do: the macro may
+/// be one an earlier run of this change created without a record
+/// (splunk-macros 1.2, "A fork, or a run that cannot publish the record").
+fn name_taken(identity: &Identity, held: &HeldMacro, staging: Option<&str>) -> MacroError {
     let shipped = if held.removable {
         ""
     } else {
         ", shipped by the app"
     };
-    MacroError::new(
-        NAME_TAKEN,
-        None,
-        format!(
-            "the tenant already holds the macro {identity} (owner {}{shipped}) and the state \
-             file does not record it: it is someone else's, and nothing is written. Adopt it \
-             by writing it into the tenant's state file by hand, or rename the entry",
-            if held.owner.is_empty() {
-                "unknown"
-            } else {
-                &held.owner
-            }
+    let owner = if held.owner.is_empty() {
+        "unknown"
+    } else {
+        &held.owner
+    };
+    let message = match staging {
+        Some(tenant) => format!(
+            "tenant '{tenant}' already holds the macro {identity} (owner {owner}{shipped}), and \
+             neither the state file nor the inflight record names it. It may be one an earlier \
+             run of this change created without a record (a fork's pipeline, or a record that \
+             was never published). Rerun from a branch of the repository instead of a fork, or \
+             delete the macro {identity} on the staging tenant and rerun"
         ),
-    )
+        None => format!(
+            "the tenant already holds the macro {identity} (owner {owner}{shipped}) and the state \
+             file does not record it: it is someone else's, and nothing is written. Adopt it by \
+             writing it into the tenant's state file by hand, or rename the entry"
+        ),
+    };
+    MacroError::new(NAME_TAKEN, None, message)
 }
 
 /// A macro's failure as the error of a public read.
