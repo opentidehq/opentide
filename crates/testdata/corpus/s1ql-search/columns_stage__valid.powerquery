@@ -1,0 +1,3 @@
+// prod:columns_stage valid
+event.type = 'IP Connect'
+| columns endpoint.name, peer = dst.ip.address, "Remote port" = dst.port.number

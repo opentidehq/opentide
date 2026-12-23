@@ -1,0 +1,49 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/top_stage__valid.powerquery
+---
+QUERY@0..88
+  COMPARISON@0..25
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..25
+      STRING@13..25 "'IP Connect'"
+  WHITESPACE@25..26 "\n"
+  TOP_STAGE@26..88
+    PIPE@26..27 "|"
+    WHITESPACE@27..28 " "
+    COMMAND@28..31 "top"
+    WHITESPACE@31..32 " "
+    NUMBER@32..33 "5"
+    WHITESPACE@33..34 " "
+    ASSIGNMENT@34..48
+      IDENT@34..38 "hits"
+      WHITESPACE@38..39 " "
+      EQ@39..40 "="
+      WHITESPACE@40..41 " "
+      CALL@41..48
+        IDENT@41..46 "count"
+        ARG_LIST@46..48
+          L_PAREN@46..47 "("
+          R_PAREN@47..48 ")"
+    COMMA@48..49 ","
+    WHITESPACE@49..50 " "
+    ASSIGNMENT@50..70
+      CALL@50..70
+        IDENT@50..53 "sum"
+        ARG_LIST@53..70
+          L_PAREN@53..54 "("
+          FIELD@54..69
+            IDENT@54..69 "dst.port.number"
+          R_PAREN@69..70 ")"
+    WHITESPACE@70..71 " "
+    BY_CLAUSE@71..88
+      BY_KW@71..73 "by"
+      WHITESPACE@73..74 " "
+      ASSIGNMENT@74..88
+        FIELD@74..88
+          IDENT@74..88 "dst.ip.address"

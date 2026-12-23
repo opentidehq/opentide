@@ -1,0 +1,42 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/savelookup_stage__valid.powerquery
+---
+QUERY@0..83
+  GROUP_STAGE@0..49
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "group"
+    WHITESPACE@7..8 " "
+    ASSIGNMENT@8..32
+      IDENT@8..12 "last"
+      WHITESPACE@12..13 " "
+      EQ@13..14 "="
+      WHITESPACE@14..15 " "
+      CALL@15..32
+        IDENT@15..21 "newest"
+        ARG_LIST@21..32
+          L_PAREN@21..22 "("
+          FIELD@22..31
+            IDENT@22..31 "timestamp"
+          R_PAREN@31..32 ")"
+    WHITESPACE@32..33 " "
+    BY_CLAUSE@33..49
+      BY_KW@33..35 "by"
+      WHITESPACE@35..36 " "
+      ASSIGNMENT@36..49
+        FIELD@36..49
+          IDENT@36..49 "endpoint.name"
+  WHITESPACE@49..50 "\n"
+  SAVELOOKUP_STAGE@50..83
+    PIPE@50..51 "|"
+    WHITESPACE@51..52 " "
+    COMMAND@52..62 "savelookup"
+    WHITESPACE@62..63 " "
+    SOURCE_NAME@63..74
+      STRING@63..74 "'last_seen'"
+    COMMA@74..75 ","
+    WHITESPACE@75..76 " "
+    SOURCE_NAME@76..83
+      STRING@76..83 "'merge'"

@@ -2,17 +2,22 @@
 """Generate data/catalogs/s1ql/, the S1QL 2.0 catalogues, from SentinelOne's PowerQuery references.
 
 S1QL 2.0 (specifications `specs/languages/s1ql-1.0.md`, language id `s1ql`) is the filter
-expression of a STAR rule body: the initial filter of a PowerQuery, with no pipe. SentinelOne
-publishes the language's references in Sentinel-One/ai-siem
-(`plugins/s1-secops-skills/skills/powerquery/references/`, AGPL-3.0). This script reads four of
-them as data and writes the five catalogue files of ADR 0013's form:
+expression of a STAR rule body (profile `rule`): the initial filter of a PowerQuery, with no
+pipe. A hunt (profile `search`) is the whole PowerQuery: that filter, then `| command` stages.
+SentinelOne publishes the language's references in Sentinel-One/ai-siem
+(`plugins/s1-secops-skills/skills/powerquery/references/`, AGPL-3.0). This script reads six of
+them as data and writes the six catalogue files of ADR 0013's form:
 
 - ``fields.toml``: the field paths of ``fields-and-schema.md``'s tables (and of ``o365-fields.md``,
   which names none), each with a type and a summary;
 - ``values.toml``: the ``event.type`` and ``event.category`` values of ``fields-and-schema.md``'s
   core table;
-- ``functions.toml``: the scalar functions of ``functions-reference.md`` a filter expression can
-  call, with the arity read from the signatures;
+- ``functions.toml``: the functions and methods of ``functions-reference.md`` and of
+  ``commands-reference.md``'s aggregate table, with the arity read from the signatures and a kind:
+  ``scalar`` (a filter expression can call it, so a rule body too), ``aggregate``, ``window`` or
+  ``array`` (a pipeline only). A name of two kinds (``min``) has one row per kind;
+- ``commands.toml``: the pipeline commands, the headings of ``commands-reference.md`` and the
+  subject of ``datasource-command.md``;
 - ``shortcuts.toml``: the ``#name`` shortcut fields of ``syntax-and-operators.md`` section 3;
 - ``operators.toml``: the text operators of its section 2, with the modifiers its examples show.
 
@@ -22,8 +27,8 @@ values the four references name only in prose or in a sibling document) is writt
 sidecar ``scripts/engine/s1ql_catalog_summaries.toml``. The run fails when the sidecar lacks a
 summary for a name the references list, or holds one for a name they no longer list, so an
 upstream change is read before the catalogue follows it. An entry of the sidecar that adds a
-name (``extra_field``, ``extra_value``) names the file that documents it, and the run fails
-unless that file holds the name.
+name (``extra_field``, ``extra_value``, ``extra_function``, ``extra_command``) names the file that
+documents it, and the run fails unless that file holds the name.
 
 The source is pinned by commit (``PINNED_COMMIT``): a checkout at another commit fails the run
 unless ``--allow-other-commit`` is given, so a catalogue change is a reviewed change of the pin.
@@ -79,6 +84,17 @@ BARE_FUNCTION = re.compile(r"^[a-z][a-z0-9_]*$")
 #: Sections of functions-reference.md that hold row-level scalar functions, by their number.
 FUNCTION_SECTIONS = ("1", "2", "4", "5", "8", "9")
 
+#: What a function reads, which is where a query may call it. `scalar`: one row's values.
+#: `aggregate`: the rows of a `group` (or `top`). `window`: the result set or the query's time
+#: window. `array`: an array, or a string cut into one. A rule body has the scalar ones only.
+#: The rows are written in this order, and in the references' order within a kind.
+FUNCTION_KINDS = ("scalar", "aggregate", "window", "array")
+#: An aggregate that names a percentile with no parentheses (`p10 p50 p90`).
+PERCENTILE = re.compile(r"^p\d+(?: p\d+)*$")
+
+#: `(name, kind)` to the fewest and the most arguments.
+Arities = dict[tuple[str, str], tuple[int, int]]
+
 
 @dataclass(frozen=True)
 class Sidecar:
@@ -89,9 +105,12 @@ class Sidecar:
     extra_fields: list[dict[str, str]]
     values: dict[str, dict[str, str]]
     extra_values: list[dict[str, str]]
-    functions: dict[str, str]
-    function_arity: dict[str, tuple[int, int]]
-    function_exclusions: dict[str, str]
+    functions: dict[tuple[str, str], str]
+    function_arity: dict[tuple[str, str], tuple[int, int]]
+    window_functions: list[str]
+    extra_functions: list[dict[str, str]]
+    commands: dict[str, str]
+    extra_commands: list[dict[str, str]]
     operators: dict[str, str]
     shortcuts: dict[str, str]
 
@@ -226,8 +245,10 @@ def arity(args: str) -> tuple[int, int]:
     """The fewest and the most arguments of a signature's argument list.
 
     ``x, y`` is two; a bracketed part (``ip[, locale]``, ``[ts,] unit``) is optional; a comma
-    inside a quoted string (``"lat,lon"``) does not separate.
+    inside a quoted string (``"lat,lon"``) does not separate; an argument that ends in dots
+    (``b[, c ...]``) repeats, so the most is -1.
     """
+    variadic = args.rstrip("] ").endswith(("...", "…"))
     required = 0
     optional = 0
     depth = 0
@@ -264,10 +285,107 @@ def arity(args: str) -> tuple[int, int]:
     close()
     if depth or quote:
         raise SystemExit(f"unbalanced signature: ({args})")
-    return required, required + optional
+    return required, -1 if variadic else required + optional
 
 
-def read_functions(text: str) -> dict[str, tuple[int, int]]:
+def widen(found: Arities, key: tuple[str, str], bounds: tuple[int, int]) -> None:
+    """Add a signature: a function with one row per form takes the widest of them."""
+    old = found.get(key)
+    if old is not None:
+        most = -1 if -1 in (old[1], bounds[1]) else max(old[1], bounds[1])
+        bounds = (min(old[0], bounds[0]), most)
+    found[key] = bounds
+
+
+def read_aggregates(functions: str, commands: str) -> Arities:
+    """The aggregates of commands-reference.md's table, then those functions-reference.md adds."""
+    found: Arities = {}
+    group = next((b for t, b in sections(commands).items() if t.startswith("4.")), "")
+    table = sections(group, "### ").get("Aggregate function cheat-sheet")
+    if table is None:
+        raise SystemExit("commands-reference.md: no aggregate table in section 4")
+    confirmed = next((ln for ln in functions.splitlines() if ln.startswith("**Confirmed w")), None)
+    if confirmed is None:
+        raise SystemExit("functions-reference.md: no list of confirmed aggregates")
+    listed = [s for cells in table_rows(table) for s in spans(cells[0])]
+    for span in [*listed, *spans(confirmed)]:
+        call = CALL.match(span)
+        if call:
+            widen(found, (call.group(1), "aggregate"), arity(call.group(2)))
+        elif PERCENTILE.match(span):
+            for name in span.split():
+                widen(found, (name, "aggregate"), (1, 1))
+    return found
+
+
+def read_windows(functions: str) -> Arities:
+    """The functions of section 6's row-level table: `running_*`, `overall_*` and the percentages.
+
+    The table writes the later names of a row without parentheses; they take the argument the
+    row's first name (`overall_sum(expr)`) takes.
+    """
+    found: Arities = {}
+    section = next((b for t, b in sections(functions).items() if t.startswith("6.")), "")
+    title = next((t for t in sections(section, "### ") if t.startswith("Row-level")), None)
+    if title is None:
+        raise SystemExit("functions-reference.md: no row-level table in section 6")
+    for cells in table_rows(sections(section, "### ")[title]):
+        first: tuple[int, int] | None = None
+        for span in spans(cells[0]):
+            call = CALL.match(span)
+            if call:
+                bounds = arity(call.group(2))
+                first = first or bounds
+                widen(found, (call.group(1), "window"), bounds)
+            elif BARE_FUNCTION.match(span) and first:
+                widen(found, (span, "window"), first)
+    return found
+
+
+def read_arrays(functions: str) -> Arities:
+    """The functions and methods of section 7.
+
+    The reference writes `array`, `array_from_json` and `array_to_json` as calls and every other
+    one as a method, without the value it is called on. A row counts that value, as the scalar
+    rows do (`len(x)` is `x.len()`), so a method has one argument more than its signature.
+    """
+    found: Arities = {}
+    section = next((b for t, b in sections(functions).items() if t.startswith("7.")), None)
+    if section is None:
+        raise SystemExit("functions-reference.md: no array section")
+    parts = sections(section, "### ")
+    listed: list[str] = []
+    for title in ("Creation / conversion", "Operations (chainable)", "Array-to-primitive"):
+        if title not in parts:
+            raise SystemExit(f"functions-reference.md: no {title!r} part in section 7")
+        listed += [s for cells in table_rows(parts[title]) for s in spans(cells[0])]
+        first = next((ln for ln in parts[title].splitlines() if ln.startswith("`")), "")
+        listed += spans(first)
+    for span in listed:
+        call = CALL.match(span)
+        if call:
+            low, high = arity(call.group(2))
+            if not call.group(1).startswith("array"):
+                low, high = low + 1, high if high < 0 else high + 1
+            widen(found, (call.group(1), "array"), (low, high))
+    return found
+
+
+def read_commands(commands: str, datasource: str) -> list[str]:
+    """The commands: section headings that name one or more (`limit` / `nolimit`).
+
+    `datasource` has a page of its own, whose title names it.
+    """
+    names: list[str] = []
+    for title in sections(commands):
+        names += [s for s in spans(title) if BARE_FUNCTION.match(s)]
+    names += [s for s in spans(datasource.splitlines()[0]) if BARE_FUNCTION.match(s)]
+    if "filter" not in names or "datasource" not in names:
+        raise SystemExit("commands-reference.md, datasource-command.md: the headings moved")
+    return unique(names, "commands")
+
+
+def read_scalars(text: str) -> dict[str, tuple[int, int]]:
     """The scalar functions of the reference's sections 1, 2, 4, 5, 8 and 9, with their arity.
 
     Table rows give each signature (a function with optional arguments has one row per form, or
@@ -354,9 +472,20 @@ def read_sidecar(path: Path) -> Sidecar:
         extra_fields=list(data.get("extra_field", [])),
         values={f: dict(v) for f, v in data.get("values", {}).items()},
         extra_values=list(data.get("extra_value", [])),
-        functions=dict(data.get("functions", {})),
-        function_arity={n: (a[0], a[1]) for n, a in data.get("function_arity", {}).items()},
-        function_exclusions=dict(data.get("function_exclusions", {})),
+        functions={
+            (name, kind): summary
+            for kind, table in data.get("functions", {}).items()
+            for name, summary in table.items()
+        },
+        function_arity={
+            (name, kind): (bounds[0], bounds[1])
+            for kind, table in data.get("function_arity", {}).items()
+            for name, bounds in table.items()
+        },
+        window_functions=list(data.get("window_functions", {}).get("names", [])),
+        extra_functions=list(data.get("extra_function", [])),
+        commands=dict(data.get("commands", {})),
+        extra_commands=list(data.get("extra_command", [])),
         operators=dict(data.get("operators", {})),
         shortcuts=dict(data.get("shortcuts", {})),
     )
@@ -445,19 +574,71 @@ def build_values(ai_siem: Path, side: Sidecar) -> list[tuple[str, str, str]]:
     return rows
 
 
-def build_functions(ai_siem: Path, side: Sidecar) -> list[tuple[str, int, int, str]]:
-    found = read_functions(read_reference(ai_siem, "functions-reference.md"))
-    # A function the sidecar excludes is one the reference lists but a filter cannot call.
-    for name in side.function_exclusions:
-        if name not in found:
-            raise SystemExit(f"{SIDECAR.name}, [function_exclusions]: {name} is not listed")
-    kept = {n: a for n, a in found.items() if n not in side.function_exclusions}
-    for name, bounds in side.function_arity.items():
-        if name in kept:
-            raise SystemExit(f"{name}: [function_arity] overrides a signature the reference gives")
-        kept[name] = bounds
-    match_summaries("[functions]", kept, side.functions)
-    return [(n, kept[n][0], kept[n][1], side.functions[n]) for n in kept]
+def build_functions(ai_siem: Path, side: Sidecar) -> list[tuple[str, str, int, int, str]]:
+    functions = read_reference(ai_siem, "functions-reference.md")
+    commands = read_reference(ai_siem, "commands-reference.md")
+    scalars = read_scalars(functions)
+    # A function the sidecar calls a window function is one the reference lists among the time
+    # functions but a rule body cannot call: it has no time window.
+    for name in side.window_functions:
+        if name not in scalars:
+            raise SystemExit(f"{SIDECAR.name}, [window_functions]: {name} is not listed")
+    found: Arities = {}
+    for name, bounds in scalars.items():
+        found[name, "window" if name in side.window_functions else "scalar"] = bounds
+    found |= read_aggregates(functions, commands)
+    found |= read_windows(functions)
+    arrays = read_arrays(functions)
+    found |= arrays
+    # Every array method is a function too, `array_<method>`, with the array as its first
+    # argument: SentinelOne's dashboards call `array_map`, `array_slice`, `array_split`, ...
+    # The function form has the method's row, its summary included.
+    calls = {f"array_{name}": name for name, _ in arrays if not name.startswith("array")}
+    for call_name, name in calls.items():
+        found[call_name, "array"] = arrays[name, "array"]
+    for entry in side.extra_functions:
+        check_documented(ai_siem, entry, "name")
+        call = CALL.match(entry["signature"])
+        key = (entry["name"], entry["kind"])
+        if call is None or call.group(1) != entry["name"]:
+            raise SystemExit(f"{entry['name']}: `signature` is not a call of it")
+        if key in found:
+            raise SystemExit(f"{entry['name']}: an extra_function the references' tables list")
+        found[key] = arity(call.group(2))
+    for key, bounds in side.function_arity.items():
+        name, kind = key
+        if found.get(key, (0, -1))[1] != -1:
+            raise SystemExit(f"{name} ({kind}): [function_arity] overrides a signature with bounds")
+        found[key] = bounds
+    kinds = {kind for _, kind in (*found, *side.functions)}
+    if not kinds <= set(FUNCTION_KINDS):
+        raise SystemExit(f"unknown function kinds: {sorted(kinds - set(FUNCTION_KINDS))}")
+    match_summaries(
+        "[functions]",
+        (f"{name} ({kind})" for name, kind in found if name not in calls),
+        (f"{name} ({kind})" for name, kind in side.functions),
+    )
+    return [
+        (name, kind, *found[name, kind], side.functions[calls.get(name, name), kind])
+        for wanted in FUNCTION_KINDS
+        for name, kind in found
+        if kind == wanted
+    ]
+
+
+def build_commands(ai_siem: Path, side: Sidecar) -> list[tuple[str, str]]:
+    names = read_commands(
+        read_reference(ai_siem, "commands-reference.md"),
+        read_reference(ai_siem, "datasource-command.md"),
+    )
+    match_summaries("[commands]", names, side.commands)
+    rows = [(name, side.commands[name]) for name in names]
+    for entry in side.extra_commands:
+        check_documented(ai_siem, entry, "name")
+        if entry["name"] in names:
+            raise SystemExit(f"{entry['name']}: an extra_command the headings already list")
+        rows.append((entry["name"], entry["summary"]))
+    return rows
 
 
 def build_shortcuts(ai_siem: Path, side: Sidecar) -> list[tuple[str, str]]:
@@ -530,18 +711,35 @@ def render_values(rows: list[tuple[str, str, str]]) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
-def render_functions(rows: list[tuple[str, int, int, str]]) -> str:
+def render_functions(rows: list[tuple[str, str, int, int, str]]) -> str:
     out = header(
         PINNED_COMMIT,
         "functions-reference.md",
-        "Functions: the row-level scalar functions a filter expression can call; -1 is variadic.",
+        "Functions by kind: a rule body can call the scalar ones only; -1 is variadic.",
     )
-    for name, low, high, summary in rows:
+    for name, kind, low, high, summary in rows:
         out += [
             "[[function]]",
             f"name = {toml_string(name)}",
+            f"kind = {toml_string(kind)}",
             f"min_args = {low}",
             f"max_args = {high}",
+            f"summary = {toml_string(summary)}",
+            "",
+        ]
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def render_commands(rows: list[tuple[str, str]]) -> str:
+    out = header(
+        PINNED_COMMIT,
+        "commands-reference.md",
+        "Pipeline commands: its headings, then what datasource-command.md documents.",
+    )
+    for name, summary in rows:
+        out += [
+            "[[command]]",
+            f"name = {toml_string(name)}",
             f"summary = {toml_string(summary)}",
             "",
         ]
@@ -586,6 +784,7 @@ def generate(ai_siem: Path, side: Sidecar) -> dict[Path, str]:
         OUT / "fields.toml": render_fields(build_fields(ai_siem, side)),
         OUT / "values.toml": render_values(build_values(ai_siem, side)),
         OUT / "functions.toml": render_functions(build_functions(ai_siem, side)),
+        OUT / "commands.toml": render_commands(build_commands(ai_siem, side)),
         OUT / "shortcuts.toml": render_shortcuts(build_shortcuts(ai_siem, side)),
         OUT / "operators.toml": render_operators(build_operators(ai_siem, side)),
     }

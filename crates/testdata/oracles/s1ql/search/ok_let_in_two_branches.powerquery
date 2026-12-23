@@ -1,0 +1,1 @@
+| union (event.type = 'IP Connect' | let kind = 'ip' | columns kind), (event.type = 'DNS Resolved' | let kind = 'dns' | columns kind)

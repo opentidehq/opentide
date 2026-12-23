@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | filter endpoint.name not in ('lab-1', 'lab-2')

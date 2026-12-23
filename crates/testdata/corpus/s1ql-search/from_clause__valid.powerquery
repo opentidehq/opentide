@@ -1,0 +1,2 @@
+// prod:from_clause valid
+| parse "host=$h$" from src.process.cmdline + ' '

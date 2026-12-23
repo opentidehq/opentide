@@ -1,0 +1,101 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/lambda__valid.powerquery
+---
+QUERY@0..125
+  LET_STAGE@0..125
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..5 "let"
+    WHITESPACE@5..6 " "
+    ASSIGNMENT@6..44
+      IDENT@6..8 "up"
+      WHITESPACE@8..9 " "
+      EQ@9..10 "="
+      WHITESPACE@10..11 " "
+      CALL@11..44
+        IDENT@11..20 "array_map"
+        ARG_LIST@20..44
+          L_PAREN@20..21 "("
+          LAMBDA@21..37
+            FUNC_KW@21..25 "func"
+            L_PAREN@25..26 "("
+            IDENT@26..27 "x"
+            R_PAREN@27..28 ")"
+            WHITESPACE@28..29 " "
+            ARROW@29..31 "->"
+            WHITESPACE@31..32 " "
+            ADD_EXPR@32..37
+              FIELD@32..33
+                IDENT@32..33 "x"
+              WHITESPACE@33..34 " "
+              PLUS@34..35 "+"
+              WHITESPACE@35..36 " "
+              LITERAL@36..37
+                NUMBER@36..37 "1"
+          COMMA@37..38 ","
+          WHITESPACE@38..39 " "
+          FIELD@39..43
+            IDENT@39..43 "tags"
+          R_PAREN@43..44 ")"
+    COMMA@44..45 ","
+    WHITESPACE@45..46 " "
+    ASSIGNMENT@46..81
+      IDENT@46..50 "none"
+      WHITESPACE@50..51 " "
+      EQ@51..52 "="
+      WHITESPACE@52..53 " "
+      CALL@53..81
+        IDENT@53..62 "array_map"
+        ARG_LIST@62..81
+          L_PAREN@62..63 "("
+          LAMBDA@63..74
+            FUNC_KW@63..67 "func"
+            L_PAREN@67..68 "("
+            R_PAREN@68..69 ")"
+            WHITESPACE@69..70 " "
+            ARROW@70..72 "->"
+            WHITESPACE@72..73 " "
+            LITERAL@73..74
+              NUMBER@73..74 "0"
+          COMMA@74..75 ","
+          WHITESPACE@75..76 " "
+          FIELD@76..80
+            IDENT@76..80 "tags"
+          R_PAREN@80..81 ")"
+    COMMA@81..82 ","
+    WHITESPACE@82..83 " "
+    ASSIGNMENT@83..125
+      IDENT@83..87 "both"
+      WHITESPACE@87..88 " "
+      EQ@88..89 "="
+      WHITESPACE@89..90 " "
+      CALL@90..125
+        IDENT@90..101 "tags.reduce"
+        ARG_LIST@101..125
+          L_PAREN@101..102 "("
+          LAMBDA@102..121
+            FUNC_KW@102..106 "func"
+            L_PAREN@106..107 "("
+            IDENT@107..108 "a"
+            COMMA@108..109 ","
+            WHITESPACE@109..110 " "
+            IDENT@110..111 "b"
+            R_PAREN@111..112 ")"
+            WHITESPACE@112..113 " "
+            ARROW@113..115 "->"
+            WHITESPACE@115..116 " "
+            ADD_EXPR@116..121
+              FIELD@116..117
+                IDENT@116..117 "a"
+              WHITESPACE@117..118 " "
+              PLUS@118..119 "+"
+              WHITESPACE@119..120 " "
+              FIELD@120..121
+                IDENT@120..121 "b"
+          COMMA@121..122 ","
+          WHITESPACE@122..123 " "
+          LITERAL@123..124
+            NUMBER@123..124 "0"
+          R_PAREN@124..125 ")"

@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | group n = count() | compare week = timeshift('-7d') | limit 1

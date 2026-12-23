@@ -1,0 +1,3 @@
+// prod:let_stage invalid
+event.type = 'DNS Resolved'
+| let name =

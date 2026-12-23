@@ -1,0 +1,3 @@
+// prod:top_stage valid
+event.type = 'IP Connect'
+| top 5 hits = count(), sum(dst.port.number) by dst.ip.address

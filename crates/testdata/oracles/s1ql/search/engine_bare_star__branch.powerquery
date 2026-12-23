@@ -1,0 +1,1 @@
+| union (* | group n = count()), (event.type = 'IP Connect' | group n = count())

@@ -1,0 +1,45 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/quoted_key__valid.powerquery
+---
+QUERY@0..76
+  COMPARISON@0..23
+    FIELD@0..19
+      IDENT@0..9 "unmapped."
+      QUOTED_KEY@9..19
+        STRING@9..19 "\"event id\""
+    WHITESPACE@19..20 " "
+    EQ@20..21 "="
+    WHITESPACE@21..22 " "
+    LITERAL@22..23
+      NUMBER@22..23 "4"
+  WHITESPACE@23..24 " "
+  FILTER_STAGE@24..76
+    PIPE@24..25 "|"
+    WHITESPACE@25..26 " "
+    COMMAND@26..32 "filter"
+    WHITESPACE@32..33 " "
+    AND_EXPR@33..76
+      COMPARISON@33..53
+        FIELD@33..49
+          IDENT@33..42 "unmapped."
+          QUOTED_KEY@42..47
+            STRING@42..47 "'a b'"
+          IDENT@47..49 ".c"
+        WHITESPACE@49..50 " "
+        EQ@50..51 "="
+        WHITESPACE@51..52 " "
+        LITERAL@52..53
+          NUMBER@52..53 "1"
+      WHITESPACE@53..54 " "
+      COMPARISON@54..76
+        FIELD@54..72
+          IDENT@54..65 "unmapped.x."
+          QUOTED_KEY@65..72
+            TRIPLE_STRING@65..72 "\"\"\"y\"\"\""
+        WHITESPACE@72..73 " "
+        EQ@73..74 "="
+        WHITESPACE@74..75 " "
+        ALL_FIELDS@75..76
+          STAR@75..76 "*"

@@ -1,0 +1,99 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/on_clause__valid.powerquery
+---
+QUERY@0..91
+  JOIN_STAGE@0..91
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    JOIN_KIND@2..7 "outer"
+    WHITESPACE@7..8 " "
+    COMMAND@8..12 "join"
+    WHITESPACE@12..13 " "
+    BRANCH@13..45
+      L_PAREN@13..14 "("
+      COMPARISON@14..19
+        FIELD@14..15
+          IDENT@14..15 "a"
+        WHITESPACE@15..16 " "
+        EQ@16..17 "="
+        WHITESPACE@17..18 " "
+        LITERAL@18..19
+          NUMBER@18..19 "1"
+      WHITESPACE@19..20 " "
+      GROUP_STAGE@20..44
+        PIPE@20..21 "|"
+        WHITESPACE@21..22 " "
+        COMMAND@22..27 "group"
+        WHITESPACE@27..28 " "
+        ASSIGNMENT@28..39
+          IDENT@28..29 "n"
+          WHITESPACE@29..30 " "
+          EQ@30..31 "="
+          WHITESPACE@31..32 " "
+          CALL@32..39
+            IDENT@32..37 "count"
+            ARG_LIST@37..39
+              L_PAREN@37..38 "("
+              R_PAREN@38..39 ")"
+        WHITESPACE@39..40 " "
+        BY_CLAUSE@40..44
+          BY_KW@40..42 "by"
+          WHITESPACE@42..43 " "
+          ASSIGNMENT@43..44
+            FIELD@43..44
+              IDENT@43..44 "k"
+      R_PAREN@44..45 ")"
+    COMMA@45..46 ","
+    WHITESPACE@46..47 " "
+    BRANCH@47..79
+      L_PAREN@47..48 "("
+      COMPARISON@48..53
+        FIELD@48..49
+          IDENT@48..49 "a"
+        WHITESPACE@49..50 " "
+        EQ@50..51 "="
+        WHITESPACE@51..52 " "
+        LITERAL@52..53
+          NUMBER@52..53 "2"
+      WHITESPACE@53..54 " "
+      GROUP_STAGE@54..78
+        PIPE@54..55 "|"
+        WHITESPACE@55..56 " "
+        COMMAND@56..61 "group"
+        WHITESPACE@61..62 " "
+        ASSIGNMENT@62..73
+          IDENT@62..63 "m"
+          WHITESPACE@63..64 " "
+          EQ@64..65 "="
+          WHITESPACE@65..66 " "
+          CALL@66..73
+            IDENT@66..71 "count"
+            ARG_LIST@71..73
+              L_PAREN@71..72 "("
+              R_PAREN@72..73 ")"
+        WHITESPACE@73..74 " "
+        BY_CLAUSE@74..78
+          BY_KW@74..76 "by"
+          WHITESPACE@76..77 " "
+          ASSIGNMENT@77..78
+            FIELD@77..78
+              IDENT@77..78 "k"
+      R_PAREN@78..79 ")"
+    WHITESPACE@79..80 " "
+    ON_CLAUSE@80..91
+      ON_KW@80..82 "on"
+      WHITESPACE@82..83 " "
+      FIELD@83..84
+        IDENT@83..84 "k"
+      COMMA@84..85 ","
+      WHITESPACE@85..86 " "
+      COMPARISON@86..91
+        FIELD@86..87
+          IDENT@86..87 "n"
+        WHITESPACE@87..88 " "
+        EQ@88..89 "="
+        WHITESPACE@89..90 " "
+        FIELD@90..91
+          IDENT@90..91 "m"
