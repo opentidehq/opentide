@@ -10,9 +10,10 @@
 
 use opentide_connectors::sysdig::{
     self, BindingChange, Client, DefinitionAction, DefinitionDeploy, DefinitionFinish,
-    DefinitionOutcome, PolicyIndex, Retire,
+    DefinitionOutcome, FalcoStaging, PolicyIndex, Retire,
 };
 use opentide_schema::platforms::PlatformId;
+use opentide_workspace::state::inflight::{Change, FalcoRecord};
 
 use super::{Batch, Connection, DeployLog, Raised, RuleResult, Sender, Stops};
 use crate::commands::deploy_definitions::{self, Item, PLATFORM};
@@ -39,6 +40,11 @@ impl Sender<'_, '_> {
     ) -> Result<bool, Raised> {
         let tenant = batch.tenant.name.as_str();
         let definitions = self.definitions;
+        // A pull-request run records in the tenant's inflight record, and its
+        // lookup has the outcomes of sysdig-falco 1.3, "Pull-request staging".
+        let named = self.named_change();
+        let staging = named.as_ref().map(|_| self.falco_staging(tenant));
+        let persists = self.with_planning(|planning| planning.persists());
         for item in definitions.of(tenant).filter(|item| item.writes()) {
             if self.interrupted() {
                 return Err(Raised::new("interrupted").stopping(Stops::Run));
@@ -51,7 +57,8 @@ impl Sender<'_, '_> {
             )
             .with_recorded(item.recorded.clone())
             .with_base_in_run(item.base_in_run)
-            .with_create_refusal(self.create_refusal(tenant));
+            .with_create_refusal(self.create_refusal(tenant))
+            .with_staging(staging.clone());
             let indexed = PolicyIndex::default();
             let outcome = self.block(async {
                 Client::new(self.context(connection), &indexed)
@@ -69,10 +76,33 @@ impl Sender<'_, '_> {
                     return Ok(true);
                 }
             };
-            self.settle(item, &mut result, &outcome);
+            self.settle(item, &mut result, &outcome, (persists, named.as_ref()));
             log.finished(result);
         }
         Ok(false)
+    }
+
+    /// What a pull-request run's lookup on *tenant* knows: the ids its state
+    /// file and its inflight record hold, under any key (the plan refused a
+    /// file that does not read).
+    fn falco_staging(&self, tenant: &str) -> FalcoStaging {
+        let workspace = self.workspace;
+        let mut ids: Vec<String> = deploy_definitions::state_of(workspace, tenant)
+            .entries
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        if let Ok(record) = FalcoRecord::load(workspace.fs().as_ref(), workspace.root(), tenant) {
+            ids.extend(record.entries.into_iter().map(|entry| entry.id));
+            ids.extend(
+                record
+                    .duplicates
+                    .into_iter()
+                    .chain(record.displaced)
+                    .map(|held| held.id),
+            );
+        }
+        FalcoStaging::new(ids)
     }
 
     /// What left the file, on each tenant that has such entries, once the
@@ -146,7 +176,11 @@ impl Sender<'_, '_> {
                     return Ok(());
                 }
             };
-            self.settle(item, &mut result, &outcome);
+            let run = (
+                self.with_planning(|planning| planning.persists()),
+                self.named_change(),
+            );
+            self.settle(item, &mut result, &outcome, (run.0, run.1.as_ref()));
             if outcome.action == Some(DefinitionAction::Retire) && outcome.failure.is_none() {
                 self.forget_appends_of(item);
                 // Gone from the tenant: what the snapshot, taken before the
@@ -168,14 +202,16 @@ impl Sender<'_, '_> {
     /// is ignored by git, or this run in CI cannot keep the id it would return
     /// (deployment-state 1.16, "The run cannot persist state").
     fn create_refusal(&self, tenant: &str) -> Option<(&'static str, String)> {
-        let error = self.with_planning(|planning| {
+        let Some(error) = self.with_planning(|planning| {
             planning.name_keyed_refusal(
                 "sysdig-falco",
                 PLATFORM,
                 tenant,
                 opentide_schema::platforms::SYSDIG_FALCO_ADOPTS_BY_NAME,
             )
-        })?;
+        }) else {
+            return self.unrecordable(tenant, "Sysdig Falco entry", "sysdig-falco");
+        };
         let message = if error.code == "deployment_state_unpersisted" {
             format!(
                 "a create of a Sysdig Falco entry on tenant {tenant:?} in this CI run cannot \
@@ -260,13 +296,49 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// Writes what *outcome* changes in the state file, logs its warnings, and
-    /// settles *result* on it.
-    fn settle(&mut self, item: &Item, result: &mut RuleResult, outcome: &DefinitionOutcome) {
+    /// Writes what *outcome* changes, logs its warnings, and settles *result*
+    /// on it. Where it is written is the run's (*run*: whether it can persist
+    /// state, and a pull-request run's change): the state file, or, for an
+    /// entry the state file does not bind in a pull-request run, the
+    /// tenant's inflight record with the run's change (sysdig-falco 1.3,
+    /// "Pull-request staging"). A run that can neither persist state nor
+    /// record writes only what the state file already binds: it records
+    /// nowhere (deployment-state, "The run cannot persist state").
+    fn settle(
+        &mut self,
+        item: &Item,
+        result: &mut RuleResult,
+        outcome: &DefinitionOutcome,
+        run: (bool, Option<&Change>),
+    ) {
+        let (persists, named) = run;
         result.action = outcome.action.map(|action| action.as_str().to_owned());
-        let owned = owned_change(item, outcome);
-        let state = owned.as_ref().unwrap_or(&outcome.state);
-        match deploy_definitions::record(self.workspace, &item.tenant, &item.key, state) {
+        let state_bound = item.recorded.is_some() && !item.from_record;
+        let written = match named {
+            Some(change) if !state_bound => {
+                if item.from_record && adopted(outcome) {
+                    // A log record only: the run's warnings are not raised.
+                    tracing::warn!(
+                        code = sysdig::FALCO_ENTRY_ADOPTED,
+                        tenant = item.tenant.as_str(),
+                        kind = item.key.kind.as_str(),
+                        name = item.key.name.as_str(),
+                        append = item.key.append,
+                        id = item.recorded.as_ref().map(|held| held.id.as_str()),
+                        "{}",
+                        sysdig::FALCO_ENTRY_ADOPTED
+                    );
+                }
+                record_inflight(self.workspace, item, outcome, change)
+            }
+            _ if !persists && !state_bound => Ok(None),
+            _ => {
+                let owned = owned_change(item, outcome);
+                let state = owned.as_ref().unwrap_or(&outcome.state);
+                deploy_definitions::record(self.workspace, &item.tenant, &item.key, state)
+            }
+        };
+        match written {
             Ok(Some(id)) => result.external_id = Some(id),
             Ok(None) => {}
             Err(error) => self.fail_definition(result, item, &error),
@@ -326,6 +398,86 @@ fn rule_failed_on(results: &[super::log::RuleResult], tenant: &str) -> bool {
             && result.tenant.as_deref() == Some(tenant)
             && result.status == "failed"
     })
+}
+
+/// Whether a pull-request run bound *outcome*'s entry through the inflight
+/// record (`sysdig_falco_entry_adopted`): it read the recorded id and wrote
+/// or kept it, rather than finding it gone and creating it again.
+fn adopted(outcome: &DefinitionOutcome) -> bool {
+    outcome.failure.is_none()
+        && outcome.action.is_some()
+        && !outcome
+            .warnings
+            .iter()
+            .any(|warning| warning.event == sysdig::FALCO_RECREATED)
+}
+
+/// Writes *outcome* of *item* into its tenant's Falco inflight record, with
+/// *change*, under the writers' lock: a new or changed binding is bound, and
+/// an entry the record bound that the deploy kept is bound again, so the
+/// record lists this change as a holder; a forgotten one is unbound. The id,
+/// when the binding is new.
+///
+/// # Errors
+///
+/// The record cannot be written: `deployment_state_write_failed`, naming the
+/// id Sysdig holds (the entry is not removed), as for a shard.
+fn record_inflight(
+    workspace: &opentide_workspace::Workspace,
+    item: &Item,
+    outcome: &DefinitionOutcome,
+    change: &Change,
+) -> Result<Option<String>, String> {
+    let (id, version) = match &outcome.state {
+        BindingChange::Record(entry) => (entry.id.clone(), entry.version),
+        BindingChange::Keep => match &item.recorded {
+            Some(held) if item.from_record && outcome.failure.is_none() => {
+                (held.id.clone(), held.version)
+            }
+            _ => return Ok(None),
+        },
+        BindingChange::Forget => {
+            return opentide_workspace::state::falco_record_write(
+                &opentide_workspace::OsFs,
+                workspace.root(),
+                &item.tenant,
+                |record| Ok(record.unbind(&item.key)),
+            )
+            .map(|_| None)
+            .map_err(|error| {
+                format!(
+                    "deployment_state_write_failed: the {} '{}' left the tenant, but the inflight \
+                     record of tenant {} could not be written ({}: {})",
+                    item.key.kind.as_str(),
+                    item.key.name,
+                    item.tenant,
+                    error.code,
+                    error.message
+                )
+            });
+        }
+    };
+    let fresh = item.recorded.as_ref().map(|held| held.id.as_str()) != Some(id.as_str());
+    opentide_workspace::state::falco_record_write(
+        &opentide_workspace::OsFs,
+        workspace.root(),
+        &item.tenant,
+        |record| record.bind(&item.key, &id, version, change.clone()),
+    )
+    .map_err(|error| {
+        format!(
+            "deployment_state_write_failed: Sysdig holds the {} '{}'{} (id {id}) on tenant {}, but \
+             the inflight record could not be written ({}: {}). The entry was not removed; write \
+             it into the record, or delete it on the staging tenant, before this change runs again",
+            item.key.kind.as_str(),
+            item.key.name,
+            if item.key.append { " (an append)" } else { "" },
+            item.tenant,
+            error.code,
+            error.message
+        )
+    })?;
+    Ok(fresh.then_some(id))
 }
 
 /// What a production run writes into the state file for an entry it owns by

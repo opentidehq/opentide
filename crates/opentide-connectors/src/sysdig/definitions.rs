@@ -40,6 +40,17 @@ use crate::transport::Method;
 pub const BASE_MISSING: &str = "sysdig_falco_base_missing";
 /// The code of a base whose name the tenant already defines.
 pub const NAME_TAKEN: &str = "sysdig_falco_name_taken";
+/// The code of a staging create refused because the tenant holds the key
+/// more than once unrecorded: two bases of the name, or an append of the
+/// name with the same text (sysdig-falco 1.3, "Outcomes").
+pub const ENTRY_DUPLICATED: &str = "sysdig_falco_entry_duplicated";
+/// The code of a staging create whose lookup failed: nothing is written,
+/// never a create (sysdig-falco 1.3, "Outcomes").
+pub const ENTRY_LOOKUP_FAILED: &str = "sysdig_falco_entry_lookup_failed";
+/// The code (a log record at `WARNING` that does not raise the run's
+/// warnings) of an entry a pull-request run bound through the tenant's
+/// inflight record (sysdig-falco 1.3, "Outcomes").
+pub const ENTRY_ADOPTED: &str = "sysdig_falco_entry_adopted";
 /// The code of a bound entry that Sysdig manages.
 pub const MANAGED: &str = "sysdig_falco_managed";
 /// The code of a definition's write that was refused: the rules that name it
@@ -109,6 +120,29 @@ pub struct DefinitionDeploy {
     /// and the message. It refuses a create, and the create again of a lost
     /// entry, before any vendor call.
     pub create_refusal: Option<(&'static str, String)>,
+    /// A pull or merge request's run, which records in the tenant's inflight
+    /// record: its lookup's outcomes are those of sysdig-falco 1.3,
+    /// "Pull-request staging". `None` in any other run.
+    pub staging: Option<Staging>,
+}
+
+/// What a pull-request run's lookup knows of the tenant (sysdig-falco 1.3,
+/// "Outcomes").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Staging {
+    /// The ids the tenant's state file and inflight record bind, under any
+    /// key: an append among them is recorded, not a duplicate.
+    pub recorded_ids: Vec<String>,
+}
+
+impl Staging {
+    /// A staging run's lookup, *recorded_ids* bound by the state file or the
+    /// record.
+    #[must_use]
+    pub fn new(recorded_ids: Vec<String>) -> Self {
+        Self { recorded_ids }
+    }
 }
 
 impl DefinitionDeploy {
@@ -122,7 +156,16 @@ impl DefinitionDeploy {
             recorded: None,
             base_in_run: false,
             create_refusal: None,
+            staging: None,
         }
+    }
+
+    /// The same entry, deployed by a pull-request run when *staging* is
+    /// set.
+    #[must_use]
+    pub fn with_staging(mut self, staging: Option<Staging>) -> Self {
+        self.staging = staging;
+        self
     }
 
     /// The same entry, a create of it refused with *refusal* (the code and
@@ -925,7 +968,28 @@ impl Client<'_> {
     /// sysdig-falco-1.0, "Preflight": before any write for an entry.
     async fn preflight(&self, def: &DefinitionDeploy, bound: Option<&str>) -> Result<(), Failure> {
         let kind = def.content.kind();
-        let entries = self.entries_named(kind, &def.name).await?;
+        let entries = match (self.entries_named(kind, &def.name).await, &def.staging) {
+            (Ok(entries), _) => entries,
+            // A staging lookup that fails writes nothing: without it, the
+            // create could add a second copy (sysdig-falco 1.3, "Outcomes").
+            (Err(Failure::Rule(error)), Some(_)) => {
+                return Err(ApiError {
+                    code: ENTRY_LOOKUP_FAILED,
+                    status: error.status,
+                    message: format!(
+                        "{}; the {} '{}' is not created",
+                        error.message,
+                        kind.as_str(),
+                        def.name
+                    ),
+                }
+                .into());
+            }
+            (Err(error), _) => return Err(error),
+        };
+        if let Some(staging) = &def.staging {
+            self.staging_duplicates(def, &entries, staging, bound)?;
+        }
         if def.append {
             let base = entries.iter().any(|entry| !entry.append);
             if !base && !def.base_in_run {
@@ -946,26 +1010,104 @@ impl Client<'_> {
             .iter()
             .find(|entry| !entry.append && Some(entry.id_text().as_str()) != bound)
         {
-            return Err(ApiError {
-                code: NAME_TAKEN,
-                status: None,
-                message: format!(
-                    "the {} '{}' is already defined on the tenant (id {}{}); Sysdig refuses a \
-                     second base of a name. Append to it, or write its id into the \
-                     tenant's state file by hand",
+            let managed = if taken.managed() {
+                ", managed by Sysdig"
+            } else {
+                ""
+            };
+            let message = if def.staging.is_some() {
+                format!(
+                    "the {kind} '{name}' is already defined on tenant '{tenant}' (id {id}{managed}), \
+                     and neither the state file nor the inflight record names it. It may be one an \
+                     earlier run of this change created without a record (a fork's pipeline, or a \
+                     record that was never published). Rerun from a branch of the repository \
+                     instead of a fork, or delete the {kind} '{name}' in Sysdig on the staging \
+                     tenant and rerun",
+                    kind = kind.as_str(),
+                    name = def.name,
+                    tenant = self.cx.tenant.label.tenant,
+                    id = taken.id_text(),
+                )
+            } else {
+                format!(
+                    "the {} '{}' is already defined on the tenant (id {}{managed}); Sysdig refuses \
+                     a second base of a name. Append to it, or write its id into the tenant's \
+                     state file by hand",
                     kind.as_str(),
                     def.name,
                     taken.id_text(),
-                    if taken.managed() {
-                        ", managed by Sysdig"
-                    } else {
-                        ""
-                    }
-                ),
+                )
+            };
+            return Err(ApiError {
+                code: NAME_TAKEN,
+                status: None,
+                message,
             }
             .into());
         }
         Ok(())
+    }
+
+    /// A staging create refused because the tenant holds its key more than
+    /// once, unrecorded ([`ENTRY_DUPLICATED`], sysdig-falco 1.3, "Outcomes"):
+    /// for a base, more than one base of the name; for an append, one or more
+    /// appends of the name that no file binds whose text equals the entry's.
+    /// Every id is named. An append of other text is another team's, and
+    /// does not stop the create.
+    fn staging_duplicates(
+        &self,
+        def: &DefinitionDeploy,
+        entries: &[Entry],
+        staging: &Staging,
+        bound: Option<&str>,
+    ) -> Result<(), Failure> {
+        let kind = def.content.kind();
+        let unrecorded = |entry: &&Entry| {
+            let id = entry.id_text();
+            Some(id.as_str()) != bound && !staging.recorded_ids.contains(&id)
+        };
+        let ids: Vec<String> = if def.append {
+            entries
+                .iter()
+                .filter(|entry| entry.append)
+                .filter(unrecorded)
+                .filter(|entry| same_content(&def.content, &entry.content(kind)))
+                .map(Entry::id_text)
+                .collect()
+        } else {
+            let bases: Vec<String> = entries
+                .iter()
+                .filter(|entry| !entry.append)
+                .map(Entry::id_text)
+                .collect();
+            if bases.len() > 1 { bases } else { Vec::new() }
+        };
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let what = if def.append {
+            format!(
+                "an append to the {} '{}' with this text",
+                kind.as_str(),
+                def.name
+            )
+        } else {
+            format!("the base {} '{}'", kind.as_str(), def.name)
+        };
+        Err(ApiError {
+            code: ENTRY_DUPLICATED,
+            status: None,
+            message: format!(
+                "tenant '{}' already holds {what} more than this run can tell apart (ids {}), \
+                 and no file binds {}: nothing is written, so no second copy is made. Adopt the \
+                 one to keep by writing its id into the tenant's state file, or delete the others \
+                 in Sysdig",
+                self.cx.tenant.label.tenant,
+                ids.join(", "),
+                if ids.len() == 1 { "it" } else { "them" },
+            ),
+        }
+        .into())
     }
 
     async fn finish(

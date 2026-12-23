@@ -13,3 +13,5 @@ sysdig_falco_name_taken: the list 'ci_runners' is already defined on the tenant 
 ## How to fix
 
 Make the entry an append (`append = true`) to the base the tenant has, rename it, or adopt the existing entry by writing it into the tenant's state file `.opentide/states/sysdig-falco/<tenant>.json` as `{"append": false, "id": "5120", "kind": "list", "name": "ci_runners"}`; the next deploy reads it and updates it from then on.
+
+In a pull or merge request run, an entry the tenant's inflight record binds is the workspace's, not this code (`sysdig_falco_entry_adopted`). A base neither file binds is still this code, and the message names the tenant and says what to do: it may be one an earlier run of this change created without publishing its record, from a fork's pipeline for example. Rerun from a branch of the repository instead of a fork, or delete it in Sysdig on the staging tenant and rerun.

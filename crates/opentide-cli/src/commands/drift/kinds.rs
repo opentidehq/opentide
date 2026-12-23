@@ -219,8 +219,9 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
         selecting: false,
         keys: &[],
         rules: &none,
-        // Drift compares; it never reads the records for ownership.
-        owning: None,
+        // A `PREVIEW`-only tenant's record is its state, read as a
+        // pull-request run reads it (deployment-state "Drift").
+        ownership: crate::commands::deploy_send::Ownership::PreviewOnly,
     });
     let issues: Vec<(&str, String)> = run
         .issues
@@ -375,7 +376,7 @@ fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&s
         keys: &[],
         rules: &none,
         env,
-        owning: None,
+        ownership: crate::commands::deploy_send::Ownership::PreviewOnly,
     });
     let issues: Vec<(&str, String)> = run
         .issues

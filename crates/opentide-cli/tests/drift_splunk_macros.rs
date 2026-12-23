@@ -839,3 +839,73 @@ fn a_404_that_is_not_the_stanzas_not_found_is_the_route_and_not_reached() {
     // The route's failure ends the reads of the tenant: one read only.
     assert_eq!(stand.lines().len(), 1, "{:?}", stand.lines());
 }
+
+/// deployment-state "Drift": on a tenant that only pull requests reach, the
+/// macros inflight record is the tenant's state, read as a pull-request run
+/// reads it: a macro it records is compared, not `not_deployed`. A tenant
+/// that accepts `RELEASE` keeps its state in the state file alone.
+#[test]
+fn on_a_preview_only_tenant_drift_reads_the_macros_the_inflight_record_holds() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let fresh = "[[macros]]\nname = \"fresh\"\ndefinition = 'index=x'\ntenants = [\"prod\"]\n";
+    let record = serde_json::to_string_pretty(&json!({
+        "entries": [{
+            "app": "search",
+            "arity": 0,
+            "changes": [{
+                "number": 41,
+                "platform": "github",
+                "recorded_at": "2026-12-21T10:15:00+00:00",
+                "url": "https://github.com/o/r/pull/41",
+            }],
+            "name": "fresh",
+            "owner": "nobody",
+            "sharing": "app",
+            "updated": "2026-12-01T00:00:00+00:00",
+        }],
+        "schema": "splunk.macros.inflight::1.0",
+        "tenant": "prod",
+    }))
+    .unwrap();
+    for (strategies, read) in [
+        ("[\"PREVIEW\"]", true),
+        ("[\"PREVIEW\", \"RELEASE\"]", false),
+    ] {
+        let stand = Stand::default();
+        stand.put("search", "fresh", "index=x");
+        let ws = workspace(fresh);
+        let config = ws
+            .path()
+            .join(".opentide/configurations/platforms/splunk.toml");
+        let text = std::fs::read_to_string(&config).unwrap().replace(
+            "strategies = [\"PREVIEW\", \"RELEASE\"]",
+            &format!("strategies = {strategies}"),
+        );
+        std::fs::write(&config, text).unwrap();
+        let path = ws.path().join(".opentide/inflight/splunk-macros/prod.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &record).unwrap();
+        let (code, document, err) = drift(&stand, ws.path(), &KIND);
+        if read {
+            assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+            assert!(findings(&document).is_empty(), "{}", document.to_compact());
+            assert_eq!(
+                stand.lines(),
+                ["GET /servicesNS/nobody/search/configs/conf-macros/fresh"]
+            );
+        } else {
+            assert_eq!(
+                findings(&document),
+                [("fresh/0".into(), "not_deployed".into(), vec![], vec![])],
+                "{strategies}"
+            );
+            assert!(stand.lines().is_empty(), "{:?}", stand.lines());
+        }
+        assert!(state(ws.path()).is_none());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            record,
+            "never written"
+        );
+    }
+}

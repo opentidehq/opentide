@@ -28,8 +28,8 @@ pub mod sysdig;
 mod write;
 
 pub use write::{
-    inflight_created, inflight_deleted, inflight_derived, inflight_sysdig, inflight_used,
-    record_created, record_deleted, record_sysdig,
+    falco_record_write, inflight_created, inflight_deleted, inflight_derived, inflight_sysdig,
+    inflight_used, macros_record_write, record_created, record_deleted, record_sysdig,
 };
 
 /// The `schema` a shard declares.
