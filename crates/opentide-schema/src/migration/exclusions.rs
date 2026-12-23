@@ -106,6 +106,9 @@ fn find<'t>(root: Node<'t>, fill: &Fill<'_>) -> Result<Vec<Old<'t>>, String> {
             .iter()
             .filter_map(|item| pair(*item, "name")?.1.as_str().map(str::to_owned))
             .collect();
+        // Entries compile in name order, so a position is padded to the width
+        // of the count: `legacy-02` sorts before `legacy-10`.
+        let width = items.len().to_string().len();
         for (index, item) in items.iter().copied().enumerate() {
             if pair(item, "query").is_none() && pair(item, "tenant").is_none() {
                 continue;
@@ -123,7 +126,7 @@ fn find<'t>(root: Node<'t>, fill: &Fill<'_>) -> Result<Vec<Old<'t>>, String> {
                 return Err(format!("{at}: remove the empty `expires`"));
             }
             let name = pair(item, "name").is_none().then(|| {
-                let base = format!("legacy-{}", index + 1);
+                let base = format!("legacy-{:0width$}", index + 1);
                 let mut name = base.clone();
                 let mut again = 1_usize;
                 while names.contains(&name) || fill.taken.contains(&name) {

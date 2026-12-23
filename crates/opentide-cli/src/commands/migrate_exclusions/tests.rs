@@ -177,3 +177,50 @@ fn the_options_are_checked() {
         assert!(owner(text).is_err(), "{text:?}");
     }
 }
+
+/// Before 1.0 the queries were appended to the block's in list order; after it
+/// entries compile in name order. With twelve, `legacy-10` must not sort
+/// before `legacy-2`.
+#[test]
+fn twelve_migrated_entries_compile_to_the_text_they_compiled_to_before() {
+    use std::fmt::Write as _;
+
+    let mut list = String::new();
+    let mut before = String::from("T");
+    for n in 1..=12 {
+        writeln!(
+            list,
+            "      - query: '| where H != \"h{n}\"'\n        reason: r"
+        )
+        .unwrap();
+        write!(before, "\n| where H != \"h{n}\"").unwrap();
+    }
+    let rule = format!(
+        "name: r\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000010\nconfigurations:\n  \
+         sentinel:\n    query: T\n    exclusions:\n{list}"
+    );
+    let dir = workspace(&[(FILE, &rule)]);
+    run_in(dir.path(), &args(true));
+    let written = text(dir.path(), FILE);
+    assert!(written.contains("name: legacy-01\n"), "{written}");
+    assert!(written.contains("name: legacy-12\n"), "{written}");
+    let document = opentide_compile::Rule::new(
+        opentide_schema::node::load(&written)
+            .unwrap()
+            .root_node()
+            .unwrap(),
+        None,
+    );
+    let platform = opentide_schema::platforms::PlatformId::parse("sentinel").unwrap();
+    let after = opentide_compile::exclusions::compile_written(
+        "T",
+        document
+            .block("sentinel")
+            .and_then(|block| block.get("exclusions")),
+        platform,
+        "prod",
+        jiff::civil::date(2026, 12, 23),
+    )
+    .unwrap();
+    assert_eq!(after, before);
+}

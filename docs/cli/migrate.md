@@ -28,7 +28,7 @@ A Sentinel or Microsoft Defender `exclusions` entry written with `query` or `ten
 | `query` | `raw`, the same text |
 | `tenant: a` | `tenants: [a]`; an empty or `null` tenant stays every tenant |
 | `let` | `let`, unchanged |
-| no `name` | `name: legacy-<n>`, `<n>` the entry's position in the list from 1, with `-2`, `-3` when the list or `exclusions.toml` has that name |
+| no `name` | `name: legacy-<n>`, `<n>` the entry's position in the list from 1, zero-padded to the width of the count (`legacy-01` to `legacy-12`) so that name order, the order entries compile in, is the list's order, with `-2`, `-3` when the list or `exclusions.toml` has that name |
 | no `owner` | `owner`, from `--exclusions-owner` |
 | no `expires`, with a tenant | `expires`, today (UTC) plus `--exclusions-expire-in` |
 
