@@ -11,7 +11,9 @@ use opentide_workspace::MemoryFs;
 use opentide_workspace::state::fold::{self, ChangeStates, Folded, Merged, Outcome as Fate};
 use opentide_workspace::state::inflight::{Change, DeploymentRecord};
 use opentide_workspace::state::replay::replay_deployment;
-use opentide_workspace::state::retire::{self, Action, Held, Left, Outcome, Plan, Retirement};
+use opentide_workspace::state::retire::{
+    self, Action, Held, Left, Outcome, Plan, Retirement, TipCopy,
+};
 use opentide_workspace::state::shard::StateError;
 use opentide_workspace::state::shard::{Shard, state_dir};
 use opentide_workspace::state::{stores_ids, sysdig};
@@ -37,6 +39,9 @@ enum List {
     Displaced,
     Duplicates,
 }
+
+/// The platform whose YARA files production finds by their marker.
+const HARFANGLAB: &str = "harfanglab";
 
 /// What the forge, the tenants and the tip say of a record.
 struct Answers {
@@ -66,8 +71,13 @@ impl Answers {
         self.facts.answer(&format!("release|{platform}|{tenant}"))
     }
 
-    fn deploys(&self, platform: &str, tenant: &str) -> Option<bool> {
-        self.facts.answer(&format!("deploys|{platform}|{tenant}"))
+    fn deploys(&self, platform: &str, tenant: &str, copy: TipCopy) -> Option<bool> {
+        let question = match copy {
+            TipCopy::Any => "deploys",
+            TipCopy::YaraFile => "deploys a file",
+        };
+        self.facts
+            .answer(&format!("{question}|{platform}|{tenant}"))
     }
 
     fn targets(&self, platform: &str, tenant: &str) -> Option<bool> {
@@ -110,7 +120,7 @@ impl Answers {
             &retire::Facts {
                 closed: &|change| self.closed(change),
                 release_tenant: &|p, t| answer(self.release(p, t)),
-                tip_deploys: &|p, t| answer(self.deploys(p, t)),
+                tip_deploys: &|p, t, copy| answer(self.deploys(p, t, copy)),
                 tip_targets: &|p, t| answer(self.targets(p, t)),
                 tip_derives: &|p, t, id| answer(self.derives(p, t, id)),
                 owned_elsewhere: &|p, t, id| answer(self.elsewhere(p, t, id)),
@@ -863,10 +873,22 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
                 // A listed entry, and the rule it replaces, is its own proof; a
                 // replacement of the shard's own rule is not what production
                 // deploys, which is the shard's id.
-                from == Held::Binding
+                // Production finds a HarfangLab YARA file (what is not a
+                // Sigma rule's address) by its marker: with no shard, a
+                // duplicate can be the one it adopts.
+                let file = platform == HARFANGLAB;
+                let adopted = file
+                    && retirement.held == Held::Duplicate
+                    && shard.get(platform, tenant).is_none();
+                let bound = from == Held::Binding
                     && !(retirement.held == Held::Binding
-                        && record.replaces_shards(shard, platform, tenant))
-                    && answers.deploys(platform, tenant) == Some(true)
+                        && record.replaces_shards(shard, platform, tenant));
+                let copy = if file {
+                    TipCopy::YaraFile
+                } else {
+                    TipCopy::Any
+                };
+                (bound || adopted) && answers.deploys(platform, tenant, copy) == Some(true)
             };
         let expected = if owned((record, shard, answers), place, retirement.held) {
             Action::Leave(Left::OwnedElsewhere)
@@ -1372,7 +1394,7 @@ mod tests {
                     ..none.facts.clone()
                 });
                 if answers.release(S1, "lab") == Some(true)
-                    && answers.deploys(S1, "lab") == Some(yes == "deploys")
+                    && answers.deploys(S1, "lab", TipCopy::Any) == Some(yes == "deploys")
                     && answers.elsewhere(S1, "lab", "41") == Some(false)
                     && answers.elsewhere(S1, "lab", "42") == Some(false)
                 {
@@ -1486,6 +1508,45 @@ mod tests {
             assert_eq!(plan.retirements[0].marker_required, marker);
             assert_eq!(spares(&listed, &empty, &none, &plan), Ok(()));
             assert!(unmarked(&listed, &plan).is_err());
+        }
+    }
+
+    #[test]
+    fn a_harfanglab_file_production_adopts_is_guarded_by_its_kind() {
+        let told = |file: bool| {
+            (0..65_536_u32)
+                .map(|bits| {
+                    Answers::of(Facts {
+                        answers: (0..16).map(|at| Some(bits >> at & 1 == 1)).collect(),
+                        ..answers(false).facts
+                    })
+                })
+                .find(|told| {
+                    let deploys = |copy| told.deploys(HARFANGLAB, "lab", copy);
+                    told.release(HARFANGLAB, "lab") == Some(true)
+                        && told.elsewhere(HARFANGLAB, "lab", "5a") == Some(false)
+                        && deploys(TipCopy::YaraFile) == Some(file)
+                        && deploys(TipCopy::Any) == Some(!file)
+                })
+                .expect("the questions have answers of their own")
+        };
+        let lists = json!({"duplicates": {HARFANGLAB: {"lab": ["5a"]}}});
+        let (listed, empty) = (record(&json!({}), 1, &lists), shard(&json!({})));
+        let binds = shard(&json!({HARFANGLAB: {"lab": "6b"}}));
+        for (shard, file, expected) in [
+            (&empty, true, Action::Leave(Left::Production)),
+            (&empty, false, Action::Delete),
+            (&binds, true, Action::Delete),
+        ] {
+            let told = told(file);
+            let mut plan = told.plan(&listed, shard).0.expect("plans");
+            assert_eq!(plan.retirements[0].action, expected);
+            assert_eq!(spares(&listed, shard, &told, &plan), Ok(()));
+            plan.retirements[0].action = match expected {
+                Action::Delete => Action::Leave(Left::Production),
+                Action::Leave(_) => Action::Delete,
+            };
+            assert!(spares(&listed, shard, &told, &plan).is_err());
         }
     }
 
