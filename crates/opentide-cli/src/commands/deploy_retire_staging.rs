@@ -711,6 +711,7 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
             jiff::Timestamp::MIN
         },
         derived: OnceCell::new(),
+        environment: Environment::from_pairs(cx.env.iter()),
     };
     let mut tenants = Tenants {
         cx,
@@ -824,6 +825,8 @@ struct Retiring<'r> {
     stale_before: jiff::Timestamp,
     /// What the tip derives on each tenant, read once, when first asked.
     derived: OnceCell<Result<super::deploy_send::Deployed, String>>,
+    /// The run's variables, which resolve a tenant's setup.
+    environment: Environment,
 }
 
 impl Retiring<'_> {
@@ -917,21 +920,29 @@ impl Retiring<'_> {
             let targets = |platform: &str, tenant: &str| {
                 self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
             };
+            // On a platform whose retire searches the whole org (Carbon
+            // Black Cloud), the guard asks about every tenant of that org.
             let release_tenant = |platform: &str, tenant: &str| -> Answer {
-                Ok(super::deploy_send::accepts_release(
-                    opentide_compile::plan::tenants(
-                        self.compile.config,
-                        &PlatformKey::new(platform),
-                    ),
-                    tenant,
-                ))
+                let tables = opentide_compile::plan::tenants(
+                    self.compile.config,
+                    &PlatformKey::new(platform),
+                );
+                Ok(self
+                    .same_org(platform, tenant)
+                    .iter()
+                    .any(|name| super::deploy_send::accepts_release(tables, name)))
             };
             let deploys = |platform: &str, tenant: &str, copy: TipCopy| match copy {
                 TipCopy::Any => self.routes(uuid, (platform, tenant), StatusStrategy::Release),
                 TipCopy::YaraFile => self.routes_yara(uuid, (platform, tenant)),
             };
-            let derives = |platform: &str, tenant: &str, address: &str| {
-                self.derives(platform, tenant, address)
+            let derives = |platform: &str, tenant: &str, address: &str| -> Answer {
+                for name in self.same_org(platform, tenant) {
+                    if self.derives(platform, &name, address)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
             };
             let elsewhere = |platform: &str, tenant: &str, id: &str| {
                 owners.elsewhere(uuid, platform, tenant, id)
@@ -1003,6 +1014,54 @@ impl Retiring<'_> {
             Ok(settled) => owners.replace_record(uuid, &settled),
             Err(message) => ran.unread.push(Unread { path, message }),
         }
+    }
+
+    /// The configured tenants of *platform* that the retire of a copy on
+    /// *tenant* reaches: *tenant* alone, but on Carbon Black Cloud, whose
+    /// retire searches every watchlist of the org, every tenant of the same
+    /// org (its `url`, without a trailing `/`, and its `org_key`), *tenant*
+    /// first (platform-carbon-black-cloud 1.10). A tenant whose `url` or
+    /// `org_key` this run cannot resolve (a variable only the production
+    /// job sets) may be the same org, and counts as one: the `RELEASE` guard
+    /// then leaves the copy, which can be removed by hand, rather than
+    /// delete production's report.
+    fn same_org(&self, platform: &str, tenant: &str) -> Vec<String> {
+        let mut names = vec![tenant.to_owned()];
+        if platform != opentide_connectors::carbon_black::PLATFORM {
+            return names;
+        }
+        let tables =
+            opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
+        let org = |name: &str| -> Option<(String, String)> {
+            let table = tables.iter().find(|table| table.name == name)?;
+            let setup = table.setup.as_object().cloned().unwrap_or_default();
+            let opened = Tenant::from_setup(
+                platform,
+                name,
+                &setup,
+                &self.environment,
+                opentide_connectors::credentials::Mode::Counting,
+                &opentide_connectors::HttpSettings::default(),
+            )
+            .ok()?;
+            let url = opened.secret("url").ok()?.expose().trim_end_matches('/');
+            let key = opened.secret("org_key").ok()?.expose();
+            Some((url.to_owned(), key.to_owned()))
+        };
+        let own = org(tenant);
+        for table in tables {
+            if table.name == tenant {
+                continue;
+            }
+            let same = match (&own, org(&table.name)) {
+                (Some(own), Some(other)) => *own == other,
+                _ => true,
+            };
+            if same {
+                names.push(table.name.clone());
+            }
+        }
+        names
     }
 
     /// Whether the tip derives *address* on *tenant* of *platform*.

@@ -2639,3 +2639,158 @@ fn carbon_black_leaves_a_rule_the_tip_deploys_on_a_release_tenant() {
     calls.push(cbc_call("DELETE", CBC_COPY));
     assert_eq!(org.calls(), calls);
 }
+
+/// A workspace whose Carbon Black Cloud tenants are `lab`, PREVIEW only, at
+/// *url* with the watchlist `opentide`, and `prod`, RELEASE only, of the
+/// setup *prod* (`ssl`, `url`, `org_key` and `token` lines), with the
+/// watchlist `opentide-prod`; its tip holds [`UUID`]'s rule at `PRODUCTION`,
+/// its block's own lines *block* added.
+fn cbc_org_workspace(url: &str, prod: &str, block: &str) -> tempfile::TempDir {
+    let ws = workspace("carbon_black_cloud", &cbc_setup(url));
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/carbon_black_cloud.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[[tenants]]\nname = \"prod\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\n{prod}\
+         watchlist = \"opentide-prod\"\n"
+    ));
+    std::fs::write(&config, text).unwrap();
+    let rules = ws.path().join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(
+        rules.join("staged.yaml"),
+        format!(
+            "name: Staged rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A rule.\n\
+             response:\n  alert_severity: High\nconfigurations:\n  carbon_black_cloud:\n    \
+             status: PRODUCTION\n    query: process_name:cmd.exe\n{block}"
+        ),
+    )
+    .unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "rule"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    ws
+}
+
+/// The `prod` tenant's setup lines at *url*, of the org *org_key*.
+fn cbc_prod(url: &str, org_key: &str) -> String {
+    format!("ssl = true\nurl = \"{url}\"\norg_key = \"{org_key}\"\ntoken = \"$CBC_TOKEN\"\n")
+}
+
+/// Runs the command on `lab`'s record of [`UUID`] in *ws*, with *env* and
+/// the token.
+fn retire_lab(ws: &Path, env: &[(&str, &str)]) -> (Report, PathBuf) {
+    let record = write_record(ws, "carbon_black_cloud", UUID);
+    let mut pairs = vec![("CBC_TOKEN".to_owned(), "token".to_owned())];
+    pairs.extend(env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+    (retire(ws, &pairs), record)
+}
+
+/// Retire searches every watchlist of the org, so a staging tenant of the
+/// org a `RELEASE` tenant shares (the same `url`, its trailing `/` aside,
+/// and `org_key`) is guarded by what the tip deploys to that tenant too
+/// (platform-carbon-black-cloud 1.10): with only production's report on the
+/// org (the staging copy deleted by hand, or its write lost), or with both
+/// reports, the copy is left, with nothing sent, and the record forgets it.
+#[test]
+fn carbon_black_leaves_a_copy_on_an_org_the_tip_deploys_to_through_another_tenant() {
+    let prod_only = carbon_black(
+        cbc_watchlist(&[CBC_COPY]),
+        vec![(CBC_COPY, cbc_report(CBC_COPY, &[UUID]))],
+        ResponseTemplate::new(204),
+    );
+    let both = carbon_black_holding(&[UUID], ResponseTemplate::new(204));
+    // Production's report, and the staging copy in its own watchlist.
+    let both_reports = carbon_black(
+        ok(&json!({"results": [
+            {"id": "wl-1", "name": "opentide", "report_ids": [CBC_OTHER_REPORT]},
+            {"id": "wl-2", "name": "opentide-prod", "report_ids": [CBC_COPY]},
+        ]})),
+        vec![
+            (CBC_OTHER_REPORT, cbc_report(CBC_OTHER_REPORT, &[UUID])),
+            (CBC_COPY, cbc_report(CBC_COPY, &[UUID])),
+        ],
+        ResponseTemplate::new(204),
+    );
+    for org in [&prod_only, &both, &both_reports] {
+        let uri = org.server.uri();
+        for prod_url in [uri.clone(), format!("{uri}/")] {
+            let ws = cbc_org_workspace(&uri, &cbc_prod(&prod_url, "ORGKEY01"), "");
+            let (report, record) = retire_lab(ws.path(), &[]);
+            assert_left_because(&report, UUID, &record, "deployed by the default branch");
+            assert_eq!(
+                field(&entries(&report, "staging_retired")[0], "reason"),
+                "deployed by the default branch"
+            );
+            assert!(org.calls().is_empty(), "{:?}", org.calls());
+        }
+    }
+}
+
+/// A block whose own `watchlist:` both tenants of the org share: the staging
+/// deploy wrote production's report itself, so the guard leaves it, with
+/// nothing sent.
+#[test]
+fn carbon_black_leaves_a_report_a_block_watchlist_shares_with_production() {
+    let org = carbon_black(
+        ok(&json!({"results": [{"id": "wl-9", "name": "shared", "report_ids": [CBC_COPY]}]})),
+        vec![(CBC_COPY, cbc_report(CBC_COPY, &[UUID]))],
+        ResponseTemplate::new(204),
+    );
+    let uri = org.server.uri();
+    let ws = cbc_org_workspace(&uri, &cbc_prod(&uri, "ORGKEY01"), "    watchlist: shared\n");
+    let (report, record) = retire_lab(ws.path(), &[]);
+    assert_left_because(&report, UUID, &record, "deployed by the default branch");
+    assert!(org.calls().is_empty(), "{:?}", org.calls());
+}
+
+/// A `RELEASE` tenant whose `url` or `org_key` this run cannot resolve (a
+/// variable only the production job sets) may be the same org: the copy is
+/// left, with nothing sent. Once the variable resolves to another org, the
+/// guard does not reach it, and the copy is deleted.
+#[test]
+fn carbon_black_counts_an_unresolved_release_tenant_as_the_same_org() {
+    let org = carbon_black_holding(&[UUID], ResponseTemplate::new(204));
+    let uri = org.server.uri();
+    for prod in [
+        cbc_prod("$CBC_PROD_URL", "ORGKEY01"),
+        cbc_prod(&uri, "$CBC_PROD_ORG"),
+    ] {
+        let ws = cbc_org_workspace(&uri, &prod, "");
+        let (report, record) = retire_lab(ws.path(), &[]);
+        assert_left_because(&report, UUID, &record, "deployed by the default branch");
+        assert!(org.calls().is_empty(), "{:?}", org.calls());
+    }
+    let ws = cbc_org_workspace(&uri, &cbc_prod(&uri, "$CBC_PROD_ORG"), "");
+    let (report, record) = retire_lab(ws.path(), &[("CBC_PROD_ORG", "ORGKEY02")]);
+    assert_deleted(&report, UUID, &record);
+    let mut calls = cbc_reads();
+    calls.push(cbc_call("DELETE", CBC_COPY));
+    assert_eq!(org.calls(), calls);
+}
+
+/// A `RELEASE` tenant of another org (another `org_key`, or another `url`)
+/// is not the staging tenant's: the tip deploying the rule there does not
+/// guard the copy, which is deleted.
+#[test]
+fn carbon_black_deletes_a_copy_whose_org_no_release_tenant_shares() {
+    let org = carbon_black_holding(&[UUID], ResponseTemplate::new(204));
+    let uri = org.server.uri();
+    for prod in [
+        cbc_prod(&uri, "ORGKEY02"),
+        cbc_prod("https://prod.cbc.invalid", "ORGKEY01"),
+    ] {
+        let ws = cbc_org_workspace(&uri, &prod, "");
+        let before = org.calls().len();
+        let (report, record) = retire_lab(ws.path(), &[]);
+        assert_deleted(&report, UUID, &record);
+        let mut calls = cbc_reads();
+        calls.push(cbc_call("DELETE", CBC_COPY));
+        assert_eq!(org.calls()[before..], calls);
+    }
+}
