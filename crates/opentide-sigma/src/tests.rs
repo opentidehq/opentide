@@ -600,6 +600,9 @@ fn an_alias_has_no_properties() {
         "a: &x 1\nb: *x\n",
         "a: &x 1\nb: [*x]\n",
         "a: &x 1\n*x : 2\n",
+        // The anchor and the tag are the mapping's, whose first key is an alias.
+        "a: &x 1\nb: &y\n  *x : 2\n",
+        "a: &x 1\nb: !!map\n  *x : 2\n",
     ] {
         assert!(parses(source), "{source:?}");
     }
