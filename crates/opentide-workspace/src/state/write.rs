@@ -1489,6 +1489,74 @@ mod inflight_tests {
         }
     }
 
+    /// What the other readers make of a record a rule renamed twice left (44
+    /// bound for the shard's 42, 43 listed), a tuning's the same. Closed: 44
+    /// and 43 are deleted, 42 never. Merged: the shard takes 44 with its
+    /// `replaces`, and 43 stays for the cleanup. Replayed over another
+    /// change's rename to 45: 45 is listed too.
+    #[test]
+    fn a_rule_renamed_twice_is_retired_folded_and_replayed_whole() {
+        use super::super::fold::{Merged, Outcome, fold};
+        use super::super::replay::replay_deployment;
+        use super::super::retire::{Action, Facts, plan};
+        let listed = |record: &DeploymentRecord| -> Vec<String> {
+            let lists = record.duplicates["sysdig"]["lab"].iter();
+            lists.map(|entry| super::id_of(entry).to_owned()).collect()
+        };
+        for tuning in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let of = |id: &str, name: &str, old: bool| {
+                let old = old.then(|| Replaced::new("42", "Old").with_tuning(tuning));
+                let recorded = Recorded::new(name, vec![]).with_tuning(tuning);
+                SysdigBinding::new(id, recorded.replacing(old))
+            };
+            let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+            shard.set_sysdig("lab", &of("42", "Old", false)).unwrap();
+            shard.save(&OsFs).unwrap();
+            let write = |id: &str, name: &str, by: u64| {
+                let (binding, none) = (of(id, name, true), OffTenant::default());
+                inflight_sysdig(&OsFs, ws, UUID, "lab", &binding, &none, &change(by)).unwrap();
+                DeploymentRecord::load(&OsFs, ws, UUID).unwrap()
+            };
+            let mut base = write("43", "New", 7);
+            let mut tip = write("45", "Theirs", 41);
+            base.save(&OsFs).unwrap();
+            let ours = write("44", "Third", 7);
+            assert_eq!(listed(&ours), ["43"]);
+
+            let facts = Facts {
+                closed: &|_| true,
+                release_tenant: &|_, _| Ok(true),
+                tip_deploys: &|_, _, _| Ok(true),
+                tip_targets: &|_, _| Ok(true),
+                tip_derives: &|_, _, _| Ok(false),
+                owned_elsewhere: &|_, _, _| Ok(false),
+            };
+            let retired = plan(&ours, &shard, &facts).unwrap().retirements;
+            let ids: Vec<_> = retired.iter().map(|r| (r.id.as_str(), r.action)).collect();
+            assert_eq!(ids, [("44", Action::Delete), ("43", Action::Delete)]);
+
+            let (mut record, mut moved) = (ours.clone(), shard.clone());
+            let merged = |_: &Change| Merged::MergedIntoDefault;
+            let done = fold(
+                &mut record,
+                &mut moved,
+                &merged,
+                &|_, _| true,
+                None,
+                &|_, _, _| false,
+            );
+            assert_eq!(done.unwrap().bindings[0].outcome, Outcome::Moved);
+            assert_eq!(moved.sysdig_binding("lab"), Some(of("44", "Third", true)));
+            assert_eq!(listed(&record), ["43"]);
+
+            replay_deployment(&base, &ours, &mut tip, "r.json").unwrap();
+            assert_eq!(tip.sysdig_binding("lab"), Some(of("44", "Third", true)));
+            assert_eq!(listed(&tip), ["43", "45"]);
+        }
+    }
+
     /// What `duplicates` and `displaced` hold already: each id once, sorted;
     /// one bound again leaves the list, one displaced stays where it is; and
     /// a tuning is listed as one, without the rule it replaced.

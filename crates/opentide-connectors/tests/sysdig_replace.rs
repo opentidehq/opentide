@@ -819,6 +819,7 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
             gone: false,
             marked: Vec::new(),
             lost: false,
+            ended: retired("42"),
         }
     );
     let mut expected = vec![

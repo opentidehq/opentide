@@ -1755,7 +1755,6 @@ async fn run(
                 Stance::Again(lost) => Some(lost.as_str()),
                 _ => None,
             };
-            outcome.ended.gone.extend(bound.map(str::to_owned));
             create(client, rule, &wanted, bound, recorded, outcome).await?;
             // A replacement whose new rule was lost goes on with this one.
             return finish(client, rule, &rule.name, outcome).await;
@@ -3815,8 +3814,8 @@ impl Sender<'_, '_> {
             );
             return Ok(adopt::Sent::Gone(gone));
         }
-        // A copy sent to in place of the recorded rule: that rule is gone
-        // (row 3b).
+        // Sent as a create, or to a copy, in place of the recorded rule: that
+        // rule is gone (row 3b).
         if !sent_to_recorded && !request.adopt && request.operation != Operation::Create {
             outcome.ended.gone.push(request.rule_id.clone());
         }
