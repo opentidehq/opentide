@@ -22,7 +22,8 @@
 //! - a binding whose id this run kept, and only changed what goes beside it
 //!   (a Sysdig rule's policies, a Falco entry's version), sets that only
 //!   while the tip binds the same id; one the tip bound to another id since
-//!   keeps the tip's;
+//!   keeps the tip's. The rule only the tip says that id replaces stays the
+//!   one it replaces;
 //! - a binding left with no change is removed: a record's lists are never
 //!   empty. The id the tip bound there moves to `duplicates`, for the
 //!   cleanup, unless this run took it out of its own record (it deleted it):
@@ -265,6 +266,25 @@ impl Bound {
         }
     }
 
+    /// Takes the replacement *other* is making, when this binding makes none:
+    /// whether it did.
+    fn replace_as(&mut self, other: &Self) -> bool {
+        let (Some(Value::Object(own)), Some(Value::Object(other))) =
+            (&mut self.object, &other.object)
+        else {
+            return false;
+        };
+        if own.contains_key("replaces") {
+            return false;
+        }
+        for key in ["replaces", "replaces_name", "replaces_tuning"] {
+            if let Some(value) = other.get(key) {
+                own.insert(key.to_owned(), value.clone());
+            }
+        }
+        true
+    }
+
     /// Whether the binding is *id*, or a Sysdig rename still replacing it.
     fn holds(&self, id: &str) -> bool {
         self.id == id
@@ -316,6 +336,33 @@ fn ids<'r>(
         .map_or(&[], Vec::as_slice)
 }
 
+/// Whether *record* binds or lists *id* on the tenant.
+fn names(record: &DeploymentRecord, platform: &str, tenant: &str, id: &str) -> bool {
+    let lists = [&record.displaced, &record.duplicates];
+    record.get(platform, tenant) == Some(id)
+        || lists
+            .iter()
+            .flat_map(|held| ids(held, platform, tenant))
+            .any(|item| id_of(item) == id)
+}
+
+/// The rule only the tip says the *kept* Sysdig rule replaces: this run bound
+/// the same rule before the rename's record was published, and neither its
+/// base nor its own binding names the other. The kept binding takes the
+/// replacement over; when it is replacing another rule itself, the answer is
+/// the tip's rule, to be listed. No id is forgotten.
+fn still_replaced(
+    kept: &mut Bound,
+    base: Option<&Bound>,
+    tip: Option<&Bound>,
+    retired: impl Fn(&str) -> bool,
+) -> Option<Value> {
+    let tip = tip.filter(|tip| tip.id == kept.id)?;
+    let (id, object) = tip.object.as_ref().and_then(replaced)?;
+    let known = kept.holds(&id) || base.is_some_and(|base| base.holds(&id)) || retired(&id);
+    (!known && !kept.replace_as(tip)).then_some(object)
+}
+
 /// Replays *ours*' delta from *base* onto *tip*, one deployment record
 /// ([module docs](self)); the `deployment_state_conflict` lines, *path* the
 /// record's path as printed.
@@ -335,7 +382,7 @@ pub fn replay_deployment(
     let all: BTreeSet<_> = slots(base).into_iter().chain(slots(ours)).collect();
     for (platform, tenant) in &all {
         let sides = [base, ours, &*tip].map(|record| bound(record, platform, tenant));
-        let merged = merge_slot(
+        let mut merged = merge_slot(
             as_slot(sides[0].as_ref()),
             as_slot(sides[1].as_ref()),
             as_slot(sides[2].as_ref()),
@@ -355,23 +402,24 @@ pub fn replay_deployment(
         );
         // An id the run took out of its own lists (a retire deleted it) is
         // not set aside again, whoever binds it at the tip.
-        let retired = |id: &str| {
-            let listed = |record: &DeploymentRecord| {
-                record.get(platform, tenant) == Some(id)
-                    || [&record.displaced, &record.duplicates].iter().any(|held| {
-                        ids(held, platform, tenant)
-                            .iter()
-                            .any(|item| id_of(item) == id)
-                    })
-            };
-            listed(base) && !listed(ours)
-        };
+        let retired =
+            |id: &str| names(base, platform, tenant, id) && !names(ours, platform, tenant, id);
         let listed = |duplicates: &[Value], id: &str| {
             displaced
                 .iter()
                 .chain(duplicates)
                 .any(|item| id_of(item) == id)
         };
+        let [base_bound, _, tip_bound] = sides
+            .each_ref()
+            .map(|side| side.as_ref().map(|(value, _)| value));
+        if let Some((kept, _)) = &mut merged.slot
+            && let Some(object) = still_replaced(kept, base_bound, tip_bound, retired)
+            && !listed(&duplicates, id_of(&object))
+        {
+            duplicates.push(object);
+            duplicates.sort_by(|a, b| id_of(a).cmp(id_of(b)));
+        }
         if let Some(aside) = &merged.aside {
             if !retired(&aside.id) {
                 if let Some((kept, _)) = &merged.slot {

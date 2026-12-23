@@ -879,9 +879,11 @@ fn with_definitions(
         selecting: args.selecting(),
         keys: &[],
         rules: &rules,
-        owning: states
-            .is_some()
-            .then_some(&ask as &super::deploy_send::Owning<'_>),
+        ownership: super::deploy_send::Ownership::of(
+            states.is_some(),
+            &ask,
+            records_inflight(workspace, cx, args),
+        ),
     });
     if let Some(issue) = run.issues.first() {
         let message = run
@@ -942,9 +944,11 @@ fn with_macros(
         keys: &[],
         rules: &rules,
         env: cx.env,
-        owning: states
-            .is_some()
-            .then_some(&ask as &super::deploy_send::Owning<'_>),
+        ownership: super::deploy_send::Ownership::of(
+            states.is_some(),
+            &ask,
+            records_inflight(workspace, cx, args),
+        ),
     });
     let mut issues = run.issues.clone();
     if issues.is_empty() {
