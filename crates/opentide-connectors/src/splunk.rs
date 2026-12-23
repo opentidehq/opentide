@@ -119,19 +119,32 @@ impl Reply {
             )
     }
 
-    /// [`Reply::object_missing`], said in JSON (`output_mode=json`): HTTP
-    /// 404 and a `messages` entry whose `text` is Splunk's not-found.
-    fn object_missing_json(&self) -> bool {
-        self.answer.status == 404
-            && self.answer.json().is_some_and(|body| {
-                matches!(body.get("messages"), Some(Json::Array(messages))
-                if messages.iter().any(|message| {
-                    message
+    /// Whether this is Splunk's not-found for the saved search *name*
+    /// itself: HTTP 404 and the message `Could not find object id=<name>`,
+    /// in XML or, for `output_mode=json`, as a `messages` entry of type
+    /// `ERROR` (splunk 1.7, retire step 2). A not-found naming another
+    /// object, or of another type, is not this saved search's.
+    fn names_missing(&self, name: &str) -> bool {
+        if self.answer.status != 404 {
+            return false;
+        }
+        let expected = format!("{NOT_FOUND} id={name}");
+        if matches!(
+            xml_message(self.answer.text().as_bytes()),
+            XmlDetail::Message(text) if text.trim() == expected
+        ) {
+            return true;
+        }
+        self.answer.json().is_some_and(|body| {
+            matches!(body.get("messages"), Some(Json::Array(messages))
+            if messages.iter().any(|message| {
+                message.get("type").and_then(Json::as_str) == Some("ERROR")
+                    && message
                         .get("text")
                         .and_then(Json::as_str)
-                        .is_some_and(|text| text.starts_with(NOT_FOUND))
-                }))
-            })
+                        .is_some_and(|text| text.trim() == expected)
+            }))
+        })
     }
 
     /// The error a failed answer is for a call that is not about one saved
@@ -2317,7 +2330,7 @@ impl Splunk {
             None,
         )
         .await?;
-        if read.object_missing_json() || read.object_missing() {
+        if read.names_missing(name) {
             return Ok(Retired::Gone);
         }
         read.log_failure();
@@ -2360,7 +2373,7 @@ impl Splunk {
             )));
         }
         let deleted = Self::send(cx, crate::transport::Method::DELETE, &path, None).await?;
-        if deleted.object_missing() || deleted.object_missing_json() {
+        if deleted.names_missing(name) {
             return Ok(Retired::Gone);
         }
         deleted.log_failure();

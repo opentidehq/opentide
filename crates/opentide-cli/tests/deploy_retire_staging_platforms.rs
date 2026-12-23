@@ -1134,6 +1134,54 @@ fn splunk_keeps_a_copy_whose_read_is_not_that_saved_search() {
     }
 }
 
+/// A not-found that is not this saved search's (another object named, a
+/// message of another type than `ERROR`, the bare words with no id) is the
+/// route's: the copy is kept, in JSON and in XML, on the read and on the
+/// `DELETE`.
+#[test]
+fn splunk_keeps_a_copy_behind_a_not_found_naming_another_object() {
+    let json_message =
+        |kind: &str, text: &str| (404, json!({"messages": [{"type": kind, "text": text}]}));
+    let xml_message = |text: &str| {
+        (
+            404,
+            Value::from(format!(
+                "<response><messages><msg type=\"ERROR\">{text}</msg></messages></response>"
+            )),
+        )
+    };
+    for read in [
+        json_message("ERROR", "Could not find object id=Other rule"),
+        json_message("ERROR", "Could not find object id=Staged rule 2"),
+        json_message("WARN", "Could not find object id=Staged rule"),
+        json_message("ERROR", "Could not find object"),
+        xml_message("Could not find object id=Other rule"),
+    ] {
+        let run = retire_splunk(read.clone(), None);
+        assert_kept(&run.report, &run.record, "HTTP 404");
+        assert_eq!(run.calls.len(), 1, "{read:?}: {:?}", run.calls);
+        assert_eq!(run.mismatches, 0);
+    }
+    // The words with another status than 404 are not the not-found.
+    let run = retire_splunk(
+        (
+            200,
+            json!({"messages": [{"type": "ERROR", "text": "Could not find object id=Staged rule"}]}),
+        ),
+        None,
+    );
+    assert_kept(&run.report, &run.record, "is not that saved search");
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(
+        splunk_described(&marked),
+        Some(xml_message("Could not find object id=Other rule")),
+    );
+    assert_kept(&run.report, &run.record, "HTTP 404");
+    assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+}
+
 /// A refused token fails the tenant: the next record's saved search on it
 /// is not asked for.
 #[test]
