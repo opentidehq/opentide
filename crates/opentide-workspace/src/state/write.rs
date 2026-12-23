@@ -318,6 +318,60 @@ pub fn inflight_derived(
     })
 }
 
+/// A pull or merge request run that deploys a rule, on a tenant that accepts
+/// `RELEASE`, at an address production deploys there, while the inflight id
+/// record binds it to another address production does not: that former
+/// address moves to `duplicates` (sorted, distinct), as [`inflight_derived`]
+/// moves it, and the binding goes with its changes, since the address the
+/// rule has now is production's and is never recorded (deployment-state
+/// 1.25, splunk-1.0 1.10: a Splunk rule renamed back). `staging_cleanup`
+/// deletes the former address. The address moved; `None` when the record
+/// binds none.
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`: the record cannot be used or written.
+pub fn inflight_superseded(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+) -> Result<Option<String>, StateError> {
+    let mut former = None;
+    inflight_write(fs, workspace, object_uuid, |record| {
+        let Some(held) = record.unbind(platform, tenant) else {
+            return Ok(None);
+        };
+        let mut list: Vec<Value> = record
+            .duplicates
+            .get(platform)
+            .and_then(|tenants| tenants.get(tenant.trim()))
+            .cloned()
+            .unwrap_or_default();
+        let at = list.partition_point(|item| item.as_str().unwrap_or_default() < held.as_str());
+        if list.get(at).and_then(Value::as_str) != Some(held.as_str()) {
+            list.insert(at, Value::String(held.clone()));
+        }
+        record.set_duplicates(platform, tenant, list)?;
+        former = Some(held);
+        Ok(Some(()))
+    })
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{platform} rule {object_uuid} is now at an address production deploys on tenant \
+                 {:?}, but the inflight id record could not move its former address to \
+                 duplicates ({})",
+                tenant.trim(),
+                write_error_text(&error)
+            ),
+        )
+    })?;
+    Ok(former)
+}
+
 /// [`record_sysdig`] for a pull or merge request run: the inflight id
 /// record binds the tenant's Sysdig rule as *binding* says and lists
 /// *change*. A rule the record named before and *binding* does not goes to
@@ -1336,7 +1390,8 @@ mod inflight_tests {
     use super::super::shard::{ExternalId, Shard};
     use super::super::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
     use super::{
-        inflight_created, inflight_deleted, inflight_derived, inflight_sysdig, inflight_unbound,
+        inflight_created, inflight_deleted, inflight_derived, inflight_superseded, inflight_sysdig,
+        inflight_unbound,
     };
     use serde_json::{Value, json};
 
@@ -1453,6 +1508,33 @@ mod inflight_tests {
         inflight_derived(&OsFs, ws, UUID, "splunk", "prod", "Rule - Z", &change(41)).unwrap();
         let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
         assert_eq!(at(&record), [json!("Rule - A"), json!("Rule - C")]);
+    }
+
+    /// A rule now at an address production deploys loses its binding, whose
+    /// address joins `duplicates` beside the ones there (sorted, once); a
+    /// record that binds nothing there is not written.
+    #[test]
+    fn a_superseded_binding_moves_to_duplicates_and_unbinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        assert_eq!(
+            inflight_superseded(&OsFs, ws, UUID, "splunk", "lab").unwrap(),
+            None
+        );
+        assert!(!record_dir(ws).exists());
+        inflight_derived(&OsFs, ws, UUID, "splunk", "lab", "Rule - C", &change(41)).unwrap();
+        inflight_derived(&OsFs, ws, UUID, "splunk", "lab", "Rule - B", &change(41)).unwrap();
+        assert_eq!(
+            inflight_superseded(&OsFs, ws, UUID, "splunk", "lab").unwrap(),
+            Some("Rule - B".to_owned())
+        );
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("splunk", "lab"), None);
+        assert!(record.changes_of("splunk", "lab").is_empty());
+        assert_eq!(
+            record.duplicates["splunk"]["lab"],
+            [json!("Rule - B"), json!("Rule - C")]
+        );
     }
 
     /// A HarfangLab record may list the YARA id it binds under `duplicates`
