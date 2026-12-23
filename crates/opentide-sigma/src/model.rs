@@ -138,6 +138,25 @@ pub(crate) struct Scalar {
     pub(crate) span: ByteSpan,
 }
 
+impl Scalar {
+    /// Whether the value is a float that is no number to compare: `.inf`, `-.inf`, `.nan`, or a
+    /// decimal past what a float holds (`1.0e+999`), which PyYAML reads as an infinity.
+    pub(crate) fn is_not_finite(&self) -> bool {
+        if self.ty != Type::Float {
+            return false;
+        }
+        let digits = self.text.trim_start_matches(['+', '-']);
+        // A sexagesimal (`1:30.5`) is no Rust float, and no infinity.
+        digits
+            .strip_prefix('.')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic()))
+            || digits
+                .replace('_', "")
+                .parse::<f64>()
+                .is_ok_and(f64::is_infinite)
+    }
+}
+
 /// What a value is, shallowly: the shape the checks ask about.
 #[derive(Debug, Clone)]
 pub(crate) enum Shape {
@@ -200,13 +219,24 @@ impl Shape {
     }
 }
 
-/// The scalar a `SCALAR` node holds; `None` for one that holds no token (an empty value).
+/// The scalar a `SCALAR` node holds; `None` for one that holds no token (an empty value). One
+/// tagged `!!str` is a string however it is written.
 fn scalar_of_node(node: &SyntaxNode) -> Option<Scalar> {
-    let token = node
+    let mut string = false;
+    for token in node
         .children_with_tokens()
         .filter_map(rowan::NodeOrToken::into_token)
-        .find(|t| is_scalar_token(t.kind()))?;
-    Some(scalar_of(&token))
+    {
+        if is_scalar_token(token.kind()) {
+            let mut scalar = scalar_of(&token);
+            if string {
+                scalar.ty = Type::Str;
+            }
+            return Some(scalar);
+        }
+        string |= token.kind() == K::TAG && token.text() == "!!str";
+    }
+    None
 }
 
 /// Whether a token is the body of a scalar (not an anchor, a tag or trivia).
@@ -320,6 +350,17 @@ pub(crate) fn key_of(entry: &ast::MappingEntry) -> Option<(String, ByteSpan)> {
             }
             Some((parts.text(), span(k.syntax().text_range())))
         }
+    }
+}
+
+/// Whether the mapping `node` gives `name` a value: an entry that is not null, or a merge key
+/// (`<<: *base`), which may bring it from an alias no check looks through.
+pub(crate) fn has_value(node: &SyntaxNode, name: &str) -> bool {
+    match get(node, name).map(|e| Shape::of(e.value())) {
+        Some(Shape::Missing) => false,
+        Some(Shape::Scalar(s)) => s.ty != Type::Null,
+        Some(_) => true,
+        None => get(node, "<<").is_some(),
     }
 }
 

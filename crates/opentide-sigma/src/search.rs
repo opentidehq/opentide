@@ -6,7 +6,7 @@
 //! The field entries are the ones the walk kept; the checks read each entry's key and the shape of
 //! its value, never the tree below.
 //!
-//! Verus: out of scope (rule 5): the modifier combinations of sigma-1.0; `is_network` is `std::net`'s parse (rule 4); the wildcard reading is `wildcard`'s, proved
+//! Verus: out of scope (rule 5): the modifier combinations of sigma-1.0; `network` is `std::net`'s parse and a mask (rule 4); the wildcard reading is `wildcard`'s, proved
 
 use crate::ast;
 use crate::attributes::{Ctx, Top, find, is_reserved, what};
@@ -124,7 +124,12 @@ fn identifier(id: &Id, sink: &mut Sink) {
                 format!("the search identifier `{name}` has no value"),
             );
         }
-        Shape::Scalar(_) | Shape::Alias(_) | Shape::Condition(_) => {}
+        Shape::Scalar(s) => {
+            if s.is_not_finite() {
+                not_finite(&s, sink);
+            }
+        }
+        Shape::Alias(_) | Shape::Condition(_) => {}
         Shape::Map(map) => {
             if model::entries(&map).is_empty() {
                 sink.error(
@@ -151,6 +156,7 @@ fn identifier(id: &Id, sink: &mut Sink) {
                 .count();
             for item in &items {
                 match item {
+                    Shape::Scalar(s) if s.is_not_finite() => not_finite(s, sink),
                     Shape::Seq(_) => sink.error(
                         code,
                         item.span().unwrap_or(id.span),
@@ -186,6 +192,18 @@ enum Val {
     Scalar(Scalar),
     /// An alias: its type is unknown and no check looks through it.
     Alias,
+}
+
+/// A value that is an infinity or not a number: Sigma compares neither.
+fn not_finite(value: &Scalar, sink: &mut Sink) {
+    sink.error(
+        codes::SIGMA_ATTRIBUTE_TYPE,
+        value.span,
+        format!(
+            "`{}` is not a value Sigma compares: write a finite number, or quote it to match the text",
+            value.text
+        ),
+    );
 }
 
 /// The pySigma long names of the regular expression flags.
@@ -283,19 +301,38 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
             );
         }
     }
+    for value in &vals {
+        let Val::Scalar(s) = value else { continue };
+        if !s.is_not_finite() {
+            continue;
+        }
+        // One finding each: HarfangLab's own code where its tenant refuses any decimal.
+        if ctx.dialect == Dialect::HarfangLab
+            && comparison(&mods).is_some()
+            && !mods.iter().any(|(m, _)| *m == "version")
+        {
+            comparison_decimal(&mods, s, sink);
+        } else {
+            not_finite(s, sink);
+        }
+    }
     if !unknown {
         combinations(ctx, &mods, &vals, sink);
     }
     unknown_field(ctx, ls, &key, sink);
 }
 
+/// The first comparison modifier of a chain.
+fn comparison<'a>(mods: &[(&'a str, ByteSpan)]) -> Option<&'a str> {
+    mods.iter()
+        .map(|(m, _)| *m)
+        .find(|m| matches!(*m, "gt" | "gte" | "lt" | "lte"))
+}
+
 /// A decimal compared with `gt`, `gte`, `lt` or `lte`: HarfangLab's tenant refuses it (#4220).
 /// Whether it takes an integer the issue does not say, so an integer is left alone.
 fn comparison_decimal(mods: &[(&str, ByteSpan)], value: &Scalar, sink: &mut Sink) {
-    if let Some((name, _)) = mods
-        .iter()
-        .find(|(m, _)| matches!(*m, "gt" | "gte" | "lt" | "lte"))
-    {
+    if let Some(name) = comparison(mods) {
         sink.error(
             codes::SIGMA_COMPARISON_DECIMAL,
             value.span,
@@ -391,8 +428,9 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
     let any_of = |names: &[&str]| names.iter().any(|n| has(n));
     let scalars = || {
         vals.iter().filter_map(|v| match v {
-            Val::Scalar(s) => Some(s),
-            Val::Alias => None,
+            // `.inf` and `.nan` have their finding already (`field`).
+            Val::Scalar(s) if !s.is_not_finite() => Some(s),
+            Val::Scalar(_) | Val::Alias => None,
         })
     };
     for (i, (name, span)) in mods.iter().enumerate() {
@@ -555,12 +593,17 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
             if has("re") {
                 regex(ctx.dialect, s, sink);
             }
-            if has("cidr") && !is_network(&s.text) {
-                sink.error(
-                    codes::SIGMA_INVALID_CIDR,
-                    s.span,
-                    format!("`{}` is not an IPv4 or IPv6 network", s.text),
-                );
+            if has("cidr")
+                && let Err(fault) = network(&s.text)
+            {
+                let message = match fault {
+                    NotNetwork::Form => format!("`{}` is not an IPv4 or IPv6 network", s.text),
+                    NotNetwork::HostBits(network) => format!(
+                        "`{}` is an address in a network, not a network: write `{network}`",
+                        s.text
+                    ),
+                };
+                sink.error(codes::SIGMA_INVALID_CIDR, s.span, message);
             }
         }
     }
@@ -719,28 +762,56 @@ fn has_lazy_quantifier(pattern: &str) -> bool {
     false
 }
 
-/// An IPv4 or IPv6 network (`10.0.0.0/8`, `fc00::/7`) or a single address.
-pub(crate) fn is_network(text: &str) -> bool {
+/// Why a `cidr` value is no network.
+#[derive(Debug, PartialEq, Eq)]
+enum NotNetwork {
+    /// It is no address, or its prefix length is none.
+    Form,
+    /// The address has bits set after the prefix (`10.0.0.1/8`): the network it is in.
+    HostBits(String),
+}
+
+/// Whether `text` is an IPv4 or IPv6 network (`10.0.0.0/8`, `fc00::/7`), with no host bits set,
+/// or a single address.
+fn network(text: &str) -> Result<(), NotNetwork> {
     let (address, length) = match text.split_once('/') {
         Some((a, l)) => (a, Some(l)),
         None => (text, None),
     };
-    let Ok(ip) = address.parse::<IpAddr>() else {
-        return false;
-    };
+    let ip: IpAddr = address.parse().map_err(|_| NotNetwork::Form)?;
     let Some(length) = length else {
-        return true;
+        return Ok(());
     };
-    let max = if ip.is_ipv4() { 32 } else { 128 };
-    !length.is_empty()
-        && length.bytes().all(|c| c.is_ascii_digit())
-        && length.parse::<u8>().is_ok_and(|n| n <= max)
+    if !length.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(NotNetwork::Form);
+    }
+    let length: u32 = length.parse().map_err(|_| NotNetwork::Form)?;
+    // The network's address: the bits after the prefix cleared (a shift by the whole width, for
+    // a prefix of 0, clears them all).
+    let base = match ip {
+        IpAddr::V4(v4) => {
+            let host = 32u32.checked_sub(length).ok_or(NotNetwork::Form)?;
+            let mask = u32::MAX.checked_shl(host).unwrap_or(0);
+            IpAddr::from((v4.to_bits() & mask).to_be_bytes())
+        }
+        IpAddr::V6(v6) => {
+            let host = 128u32.checked_sub(length).ok_or(NotNetwork::Form)?;
+            let mask = u128::MAX.checked_shl(host).unwrap_or(0);
+            IpAddr::from((v6.to_bits() & mask).to_be_bytes())
+        }
+    };
+    if base == ip {
+        Ok(())
+    } else {
+        Err(NotNetwork::HostBits(format!("{base}/{length}")))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_REGEX, has_inline_flags, has_lazy_quantifier, is_network, regex, rust_regex_error,
+        MAX_REGEX, NotNetwork, has_inline_flags, has_lazy_quantifier, network, regex,
+        rust_regex_error,
     };
     use crate::check::Sink;
     use crate::model::{Scalar, Type};
@@ -1157,8 +1228,6 @@ mod tests {
             ("3.10", "a number"),
             ("3.2", "a number"),
             ("3.2e+5", "a number"),
-            (".inf", "a number"),
-            (".nan", "a number"),
             ("true", "a boolean"),
             ("null", "null"),
             ("2024-01-01", "a date"),
@@ -1332,7 +1401,7 @@ mod tests {
 
     #[test]
     fn a_network_length_is_digits_up_to_the_family_s_width() {
-        for (text, network) in [
+        for (text, is_one) in [
             ("10.0.0.0/8", true),
             ("10.0.0.0/32", true),
             ("10.0.0.0/33", false),
@@ -1342,7 +1411,59 @@ mod tests {
             ("fc00::/129", false),
             ("10.0.0.1", true),
         ] {
-            assert_eq!(is_network(text), network, "{text}");
+            assert_eq!(network(text).is_ok(), is_one, "{text}");
         }
+    }
+
+    /// pySigma's verdicts (Python's `ip_network`, strict), which refuse host bits.
+    #[test]
+    fn a_network_has_no_host_bits_set() {
+        for text in [
+            "10.0.0.1/32",
+            "0.0.0.0/0",
+            "10.128.0.0/9",
+            "10.0.0.0/08",
+            "fc00::/7",
+            "::1/128",
+            "::/0",
+            "::ffff:10.0.0.0/104",
+        ] {
+            assert_eq!(network(text), Ok(()), "{text}");
+        }
+        for (text, inside) in [
+            ("10.0.0.1/8", "10.0.0.0/8"),
+            ("10.128.0.0/8", "10.0.0.0/8"),
+            ("192.168.1.130/25", "192.168.1.128/25"),
+            ("10.0.0.1/31", "10.0.0.0/31"),
+            ("1.0.0.0/0", "0.0.0.0/0"),
+            ("fc00::1/7", "fc00::/7"),
+            ("fe00::/6", "fc00::/6"),
+            ("::1/0", "::/0"),
+            ("::3/127", "::2/127"),
+        ] {
+            assert_eq!(
+                network(text),
+                Err(NotNetwork::HostBits(inside.to_owned())),
+                "{text}"
+            );
+        }
+        // A netmask is no length (sigma-1.0's exception to pySigma).
+        for text in ["10.0.0.0/255.0.0.0", "10.0.0.300/8", "::/129", "a/8"] {
+            assert_eq!(network(text), Err(NotNetwork::Form), "{text}");
+        }
+        assert_eq!(
+            coded("\n    a|cidr: 10.0.0.1/8", codes::SIGMA_INVALID_CIDR),
+            one(
+                "`10.0.0.1/8` is an address in a network, not a network: write `10.0.0.0/8`",
+                "10.0.0.1/8"
+            )
+        );
+        assert_eq!(
+            coded("\n    a|cidr: 10.0.0.300/8", codes::SIGMA_INVALID_CIDR),
+            one(
+                "`10.0.0.300/8` is not an IPv4 or IPv6 network",
+                "10.0.0.300/8"
+            )
+        );
     }
 }

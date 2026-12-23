@@ -461,6 +461,15 @@ fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink)
             }
             continue;
         };
+        for key in ["id", "type"] {
+            if !model::has_value(&map, key) {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    model::span(map.text_range()),
+                    format!("a `related` entry has an `id` and a `type`: this one has no `{key}`"),
+                );
+            }
+        }
         for entry in model::entries(&map) {
             let Some((name, key_span)) = key_of(&entry) else {
                 continue;
@@ -506,7 +515,7 @@ fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink)
     }
 }
 
-/// `logsource` is a mapping of strings.
+/// `logsource` is a mapping of strings, and names a `category`, a `product` or a `service`.
 fn logsource_type(top: &Top, shape: &Shape, sink: &mut Sink) {
     match shape {
         Shape::Map(map) => {
@@ -526,6 +535,17 @@ fn logsource_type(top: &Top, shape: &Shape, sink: &mut Sink) {
                     };
                     let _ = string(&inner, &value, sink);
                 }
+            }
+            if !["category", "product", "service"]
+                .iter()
+                .any(|key| model::has_value(map, key))
+            {
+                sink.error(
+                    codes::SIGMA_MISSING_ATTRIBUTE,
+                    top.span,
+                    "`logsource` has none of `category`, `product` and `service`: it names no log source"
+                        .to_owned(),
+                );
             }
         }
         Shape::Alias(_) => {}

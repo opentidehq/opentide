@@ -113,11 +113,28 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
     let Some((_, map)) = section_of(kind, top) else {
         return;
     };
-    // The condition's own type: a string, or a list of strings.
+    // The condition's own type: a string, or a list of strings; a filter's is one string.
     if let Some(entry) = model::get(&map, "condition") {
+        let expected = if kind == Document::Filter {
+            "a string in a filter"
+        } else {
+            "a string, or a list of strings"
+        };
         match Shape::of(entry.value()) {
             Shape::Condition(_) | Shape::Alias(_) => {}
+            Shape::Seq(seq) if kind == Document::Filter => sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                model::span(seq.text_range()),
+                format!("`condition` is {expected}, not a list"),
+            ),
             Shape::Seq(seq) => {
+                if model::items(&seq).is_empty() {
+                    sink.error(
+                        codes::SIGMA_ATTRIBUTE_TYPE,
+                        model::span(seq.text_range()),
+                        format!("`condition` is {expected}, not an empty list"),
+                    );
+                }
                 for (item, whole) in model::items_at(&seq) {
                     if !matches!(item, Shape::Condition(_) | Shape::Alias(_)) {
                         sink.error(
@@ -134,17 +151,17 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 model::key_of(&entry)
                     .map_or_else(|| model::span(entry.syntax().text_range()), |k| k.1),
-                "`condition` has no value: it is a string, or a list of strings".to_owned(),
+                format!("`condition` has no value: it is {expected}"),
             ),
             Shape::Scalar(s) if s.ty == Type::Null => sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 s.span,
-                "`condition` is a string, or a list of strings, not null".to_owned(),
+                format!("`condition` is {expected}, not null"),
             ),
             other => sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 other.span().unwrap_or_else(|| ByteSpan::new(0, 0)),
-                "`condition` is a string, or a list of strings".to_owned(),
+                format!("`condition` is {expected}"),
             ),
         }
     }
@@ -528,6 +545,13 @@ mod tests {
                 "{empty:?}"
             );
         }
+        assert_eq!(
+            condition_type(" []"),
+            [(
+                "`condition` is a string, or a list of strings, not an empty list".to_owned(),
+                "[]".to_owned()
+            )]
+        );
         // A key spelt with an escape is the condition, to the parser as to the checks
         // (opentide#4312): its `~` is a null, and its `5` a condition naming `5`.
         let rule = |key: &str, value: &str| {

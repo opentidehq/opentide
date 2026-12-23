@@ -29,17 +29,22 @@ pub(crate) fn diagnostic(
     Diagnostic::error(codes::SIGMA_PARSE_ERROR, message, lines.range(span))
 }
 
-/// The byte offset a syntax error is reported at.
-pub(crate) fn offset(error: &SyntaxError, source: &str) -> usize {
-    usize::from(error.anchor(source.len()))
-}
-
 /// The message and span of a syntax error: the token the parser stopped at, or the end of the
 /// last one before it.
 fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, ByteSpan) {
-    let at = usize::from(error.anchor(source.len()));
     let next = token_right_of(root, error.gap.end())
         .filter(|t| t.text_range().start() == error.gap.end() && !t.text_range().is_empty());
+    // A document that ends too early (an unclosed `[`) ends before the marker that follows it, as
+    // it does before the end of the file: the marker is not what is wrong.
+    let ended = next
+        .as_ref()
+        .is_some_and(|t| matches!(t.kind(), SyntaxKind::DOC_START | SyntaxKind::DOC_END));
+    let next = next.filter(|_| !ended);
+    let at = usize::from(if ended {
+        error.gap.start()
+    } else {
+        error.anchor(source.len())
+    });
     let mut span = next.as_ref().map_or(ByteSpan::new(at, at), |t| {
         let range = t.text_range();
         ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
@@ -117,26 +122,38 @@ pub(crate) struct PerDocument<'e> {
     pub(crate) errors: Vec<&'e SyntaxError>,
 }
 
-/// Assigns each syntax error to the document it falls in (a document runs from its first token
-/// to the start of the next) and keeps the first of each: a document that does not parse gets
-/// exactly one `sigma_parse_error` and no other check, the documents after it are still checked.
+/// Assigns each syntax error to the document it falls in, and keeps the first of each: a document
+/// that does not parse gets exactly one `sigma_parse_error` and no other check, the documents
+/// after it are still checked.
+///
+/// A document runs from its first token to the start of the next. An error at the `---` that
+/// starts the next one belongs to the document before, which ended too early (an unclosed `[`): a
+/// marker is never itself an error.
 pub(crate) fn per_document<'e>(
     root: &SyntaxNode,
     errors: &'e [SyntaxError],
     source: &str,
 ) -> PerDocument<'e> {
-    let starts: Vec<usize> = root
+    // Where each document starts, and whether it does with its marker.
+    let starts: Vec<(usize, bool)> = root
         .children()
         .filter(|n| n.kind() == SyntaxKind::DOCUMENT)
-        .map(|n| usize::from(n.text_range().start()))
+        .map(|n| {
+            let marker = n
+                .first_child_or_token()
+                .is_some_and(|first| first.kind() == SyntaxKind::DOC_START);
+            (usize::from(n.text_range().start()), marker)
+        })
         .collect();
     let mut documents = vec![false; starts.len()];
     let mut first: Vec<&SyntaxError> = Vec::new();
     for error in errors {
-        let at = offset(error, source);
+        let at = usize::from(error.anchor(source.len()));
         // The last document that starts at or before the error; a file's leading blanks and an
         // error before the first document belong to the first.
-        let index = starts.partition_point(|&s| s <= at).saturating_sub(1);
+        let index = starts
+            .partition_point(|&(start, marker)| start < at || (start == at && !marker))
+            .saturating_sub(1);
         match documents.get_mut(index) {
             Some(broken) if !*broken => {
                 *broken = true;
@@ -277,6 +294,75 @@ mod tests {
                 "Sigma syntax error: expected a condition after `and`".to_owned(),
                 ""
             )
+        );
+    }
+
+    /// Each document's syntax errors as `analyze` reports them: its line and message, and the
+    /// lines of the other findings.
+    fn reported(source: &str) -> Vec<(u32, String)> {
+        crate::analyze(source, crate::Dialect::Standard)
+            .diagnostics
+            .into_iter()
+            .map(|d| (d.range.start.line, format!("{}: {}", d.code, d.message)))
+            .collect()
+    }
+
+    #[test]
+    fn a_document_that_ends_too_early_keeps_its_error() {
+        let rule =
+            "title: b\nlogsource:\n  product: linux\ndetection:\n  s:\n    a: 1\n  condition: s\n";
+        let sequence = "the flow sequence is never closed: missing `]`";
+        let mapping = "the flow mapping is never closed: missing `}`";
+        for (broken, line, message) in [
+            ("a: [b\n", 0, sequence),
+            ("a: [b,\n  c\n\n# why\n", 1, sequence),
+            ("title: a\nlogsource: {product: linux\n", 1, mapping),
+        ] {
+            let expected = [(
+                line,
+                format!("sigma_parse_error: Sigma syntax error: {message}"),
+            )];
+            // At the end of the file, before the next document's marker, and before `...`.
+            for after in [
+                String::new(),
+                format!("---\n{rule}"),
+                format!("...\n---\n{rule}"),
+                format!("...\n{rule}"),
+            ] {
+                let source = format!("{broken}{after}");
+                assert_eq!(reported(&source), expected, "{source}");
+            }
+            // The document after a broken one is still checked, and so is one before it.
+            let source = format!("{broken}---\n{}", rule.replace("title: b\n", ""));
+            let found = reported(&source);
+            assert_eq!(found.len(), 2, "{found:?}");
+            assert_eq!(found[0], expected[0]);
+            assert!(
+                found[1].1.starts_with("sigma_missing_attribute"),
+                "{found:?}"
+            );
+            let source = format!("{rule}---\n{broken}---\n{rule}");
+            let found = reported(&source);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].0, 8 + line, "{found:?}");
+        }
+        // A condition that stops early is its own document's too, at its last word.
+        let early = rule.replace("condition: s\n", "condition: s and\n");
+        assert_eq!(
+            reported(&format!("{early}---\n{rule}")),
+            [(
+                6,
+                "sigma_parse_error: Sigma syntax error near `and`: expected a condition after `and`"
+                    .to_owned()
+            )]
+        );
+        // An error at the first token of a document with no marker is that document's.
+        assert_eq!(
+            reported(&format!("{rule}...\n]\n---\n{rule}"))
+                .iter()
+                .map(|(line, _)| *line)
+                .collect::<Vec<_>>(),
+            [8]
         );
     }
 }
