@@ -370,6 +370,7 @@ mod tests {
                     | "elastic"
                     | "splunk"
                     | "sentinel"
+                    | "microsoft_defender"
             );
             let deployer = registry
                 .get(platform)
