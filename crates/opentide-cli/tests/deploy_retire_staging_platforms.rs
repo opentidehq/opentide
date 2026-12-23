@@ -1,13 +1,13 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig, Elastic and
+//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig, Elastic, Splunk and
 //! Microsoft Defender (#4228, #4232, #4233, #4434):
 //! a git workspace at its default-branch tip, an inflight id record, and a
 //! stand-in tenant of the platform that makes the ownership check.
 //! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Elastic
 //! are wiremock servers;
-//! CrowdStrike talks only to its region's URL, and Microsoft Defender only to
-//! Entra ID and Graph, so they are replayed through the cassette proxy. Every
-//! answer is synthetic.
+//! CrowdStrike talks only to its region's URL, Splunk only over HTTPS, and
+//! Microsoft Defender only to Entra ID and Graph, so they are replayed through
+//! the cassette proxy. Every answer is synthetic.
 
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
@@ -167,17 +167,6 @@ fn assert_deleted(report: &Report, id: &str, record: &Path) {
     );
 }
 
-/// The run failed, kept the record, and its one failed entry's message
-/// says *why*.
-fn assert_kept(report: &Report, record: &Path, why: &str) {
-    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
-    assert!(record.exists());
-    let failed = entries(report, "staging_retire_failed");
-    assert_eq!(failed.len(), 1, "{report:?}");
-    let message = field(&failed[0], "message");
-    assert!(message.contains(why), "{message}");
-}
-
 /// The run succeeded, reports `id` left for its marker and removed the record.
 fn assert_left(report: &Report, id: &str, record: &Path) {
     assert_left_because(report, id, record, "marker");
@@ -194,6 +183,17 @@ fn assert_left_because(report: &Report, id: &str, record: &Path, why: &str) {
     let reason = field(&retired[0], "reason");
     assert!(reason.contains(why), "{reason}");
     assert!(!record.exists());
+}
+
+/// The run failed, kept the record, and its one failed entry's message
+/// says *why*.
+fn assert_kept(report: &Report, record: &Path, why: &str) {
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(record.exists());
+    let failed = entries(report, "staging_retire_failed");
+    assert_eq!(failed.len(), 1, "{report:?}");
+    let message = field(&failed[0], "message");
+    assert!(message.contains(why), "{message}");
 }
 
 /// A wiremock tenant and every request it saw.
@@ -920,57 +920,114 @@ fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
     }
 }
 
-/// The Defender staging copy: `opentide-` and the rule's uuid.
-const DEFENDER_COPY: &str = "opentide-00000000-0000-4000-8099-000000000201";
-const DEFENDER_RULES: &str = "https://graph.microsoft.com/beta/security/rules/detectionRules";
-/// The Defender client secret of the replay, redacted in its requests.
-const DEFENDER_SECRET: &str = "replayed-defender-secret";
+/// The Splunk staging copy: the saved search's name.
+const SPLUNK_COPY: &str = "Staged rule";
+const SPLUNK_SAVED: &str = "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/";
+const SPLUNK_SEARCH: &str =
+    "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/Staged+rule";
+/// The Splunk token of the replay, redacted in its requests.
+const SPLUNK_SECRET: &str = "replayed-splunk-token";
 
-/// Graph's not-found answer to the `DELETE` of [`DEFENDER_COPY`].
-fn defender_not_found() -> String {
-    json!({"error": {"code": "NotFound", "message": format!("Rule {DEFENDER_COPY} was not found")}})
-        .to_string()
+/// A Splunk answer: *status*, and *body* as JSON when it is an object, else
+/// as text (Splunk's XML).
+type SplunkAnswer = (u16, Value);
+
+/// Splunk's JSON answer holding the saved search *name* with *content*.
+fn splunk_entry(name: &str, content: &Value) -> SplunkAnswer {
+    (200, json!({"entry": [{"name": name, "content": content}]}))
 }
 
-/// Runs the command on a Defender record of *binding* against a replay of
-/// the Entra ID sign-in of `defender/query`, then one `DELETE` of
-/// [`DEFENDER_COPY`] for each of *answers*, answered with its status and
-/// body.
-fn retire_defender(binding: &str, answers: &[(u16, String)]) -> Replayed {
+/// [`SPLUNK_COPY`] with the description *description*.
+fn splunk_described(description: &str) -> SplunkAnswer {
+    splunk_entry(
+        SPLUNK_COPY,
+        &json!({"description": description, "search": "index=x"}),
+    )
+}
+
+/// Splunk's own not-found, in JSON (the read's `output_mode=json`).
+fn splunk_missing_json() -> SplunkAnswer {
+    (
+        404,
+        json!({"messages": [{"type": "ERROR",
+        "text": "Could not find object id=Staged rule"}]}),
+    )
+}
+
+/// Splunk's own not-found, in XML (the `DELETE`'s).
+fn splunk_missing_xml() -> SplunkAnswer {
+    (
+        404,
+        Value::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<response>\n  <messages>\n    \
+        <msg type=\"ERROR\">Could not find object id=Staged rule</msg>\n  </messages>\n</response>\n",
+        ),
+    )
+}
+
+/// Runs the command on a Splunk record of [`SPLUNK_COPY`] against a replay
+/// whose read of it answers *read* and, when *delete* is some, whose
+/// `DELETE` answers that.
+fn retire_splunk(read: SplunkAnswer, delete: Option<SplunkAnswer>) -> Replayed {
+    retire_splunk_named(SPLUNK_COPY, "Staged+rule", read, delete, false)
+}
+
+/// [`retire_splunk`] on the saved search *name*, `encoded` in its URL, and,
+/// when *second*, a second record ([`OTHER`]'s, binding `Other rule`),
+/// whose read the replay does not hold.
+fn retire_splunk_named(
+    name: &str,
+    encoded: &str,
+    read: SplunkAnswer,
+    delete: Option<SplunkAnswer>,
+    second: bool,
+) -> Replayed {
+    let search = format!("{SPLUNK_SAVED}{encoded}");
     let cassette =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/defender/query.json");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/splunk/deploy.json");
     let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
-    let token = cassette.interactions[0].clone();
-    let mut interactions = vec![token.clone()];
-    for (status, body) in answers {
-        let mut deleted = token.clone();
-        deleted.request.method = "DELETE".into();
-        deleted.request.url = format!("{DEFENDER_RULES}/{DEFENDER_COPY}");
-        deleted.request.headers = vec![
-            ("authorization".to_owned(), "Bearer REDACTED".to_owned()),
-            ("content-type".to_owned(), "application/json".to_owned()),
-        ];
-        deleted.request.body = Body::Text(String::new());
-        deleted.response.status = *status;
-        deleted.response.body = Body::Text(body.clone());
-        interactions.push(deleted);
+    let template = cassette.interactions[0].clone();
+    let answer = |method: &str, url: String, (status, body): SplunkAnswer| {
+        let mut interaction = template.clone();
+        interaction.request.method = method.into();
+        interaction.request.url = url;
+        interaction.response.status = status;
+        let (kind, text) = match body {
+            Value::String(text) => ("text/xml", text),
+            other => ("application/json", other.to_string()),
+        };
+        interaction.response.headers = vec![("content-type".to_owned(), kind.to_owned())];
+        interaction.response.body = Body::Text(text);
+        interaction
+    };
+    let mut interactions = vec![answer("GET", format!("{search}?output_mode=json"), read)];
+    if let Some(delete) = delete {
+        interactions.push(answer("DELETE", search.clone(), delete));
     }
     cassette.interactions = interactions;
     let proxy = Proxy::start(
         Mode::Replay { cassette },
-        Redaction::new([DEFENDER_SECRET.to_owned()]),
+        Redaction::new([SPLUNK_SECRET.to_owned()]),
     )
     .unwrap();
     let mut ca = tempfile::NamedTempFile::new().unwrap();
     ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
     let mut env = proxy.client_env(ca.path().to_str().unwrap());
-    env.push(("DEFENDER_SECRET".to_owned(), DEFENDER_SECRET.to_owned()));
+    env.push(("SPLUNK_TOKEN".to_owned(), SPLUNK_SECRET.to_owned()));
     let ws = workspace(
-        "microsoft_defender",
-        "tenant_id = \"contoso-tenant-id\"\nclient_id = \"opentide-app-id\"\nclient_secret = \
-         \"$DEFENDER_SECRET\"\n",
+        "splunk",
+        "url = \"splunk.invalid\"\ntoken = \"$SPLUNK_TOKEN\"\n",
     );
-    let record = write_record(ws.path(), "microsoft_defender", binding);
+    let record = write_record(ws.path(), "splunk", name);
+    if second {
+        let binding = serde_json::to_string(name).unwrap();
+        let other = std::fs::read_to_string(&record)
+            .unwrap()
+            .replace(UUID, OTHER)
+            .replace(&format!("\"lab\": {binding}"), "\"lab\": \"Other rule\"");
+        assert!(other.contains("Other rule"), "{other}");
+        std::fs::write(record.with_file_name(format!("{OTHER}.json")), other).unwrap();
+    }
     let report = retire(ws.path(), &env);
     Replayed {
         report,
@@ -985,55 +1042,162 @@ fn retire_defender(binding: &str, answers: &[(u16, String)]) -> Replayed {
     }
 }
 
-/// A Defender copy under the rule's own id is deleted with no read first
-/// (`204`), and its record removed.
+/// A saved search whose description's last non-empty line is the rule's
+/// marker is read, then deleted, and its record removed.
 #[test]
-fn microsoft_defender_deletes_a_closed_changes_copy_by_its_own_id() {
-    let run = retire_defender(DEFENDER_COPY, &[(204, String::new())]);
-    assert_deleted(&run.report, DEFENDER_COPY, &run.record);
+fn splunk_deletes_a_closed_changes_marked_copy() {
+    let marked = format!("Finds X.\n\nopentide rule {UUID}\n\n");
+    let run = retire_splunk(splunk_described(&marked), Some((200, json!({}))));
+    assert_deleted(&run.report, SPLUNK_COPY, &run.record);
     assert_eq!(
         run.calls,
         [
-            "POST https://login.microsoftonline.com/contoso-tenant-id/oauth2/v2.0/token".to_owned(),
-            format!("DELETE {DEFENDER_RULES}/{DEFENDER_COPY}"),
+            format!("GET {SPLUNK_SEARCH}?output_mode=json"),
+            format!("DELETE {SPLUNK_SEARCH}"),
         ]
     );
     assert_eq!(run.mismatches, 0);
 }
 
-/// A `404` to the `DELETE` that names the rule is Graph's own not-found: a
-/// copy already gone, counted as deleted (microsoft-defender 1.10).
+/// A saved search of that name without its rule's marker (another uuid,
+/// another last line, the marker in another case, no description) is only
+/// read:
+/// left, and the record forgets it.
 #[test]
-fn microsoft_defender_counts_its_own_not_found_as_gone() {
-    let run = retire_defender(DEFENDER_COPY, &[(404, defender_not_found())]);
-    assert_deleted(&run.report, DEFENDER_COPY, &run.record);
-    assert_eq!(run.mismatches, 0);
-}
-
-/// Any other `404` (an empty body, Graph's "Resource not found for the
-/// segment" of a route it does not know) is the route's: the copy is kept
-/// for the next run, and nothing more is sent (microsoft-defender 1.10,
-/// #3849).
-#[test]
-fn microsoft_defender_keeps_a_copy_behind_a_route_404() {
-    let segment = json!({"error": {"code": "BadRequest",
-        "message": "Resource not found for the segment 'detectionRules'."}})
-    .to_string();
-    for body in [String::new(), segment] {
-        let run = retire_defender(DEFENDER_COPY, &[(404, body)]);
-        assert_kept(&run.report, &run.record, "HTTP 404");
-        assert_kept(&run.report, &run.record, "the route's");
-        assert_eq!(
-            run.calls.last().map(String::as_str),
-            Some(&*format!("DELETE {DEFENDER_RULES}/{DEFENDER_COPY}"))
-        );
-        assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+fn splunk_leaves_a_copy_without_its_rules_marker() {
+    for read in [
+        splunk_described(&format!("Finds X.\n\nopentide rule {OTHER}")),
+        splunk_described(&format!("opentide rule {UUID}\nWritten by hand.")),
+        splunk_described(&format!("OpenTide Rule {UUID}")),
+        splunk_entry(SPLUNK_COPY, &json!({"search": "index=x"})),
+    ] {
+        let run = retire_splunk(read, None);
+        assert_left(&run.report, SPLUNK_COPY, &run.record);
+        assert_eq!(run.calls, [format!("GET {SPLUNK_SEARCH}?output_mode=json")]);
         assert_eq!(run.mismatches, 0);
     }
 }
 
-/// Defender's failure entry, the one the run reports.
-fn defender_failure(run: &Replayed) -> String {
+/// Splunk's own not-found to the read is gone, with no `DELETE`; to the
+/// `DELETE`, gone too.
+#[test]
+fn splunk_counts_its_own_not_found_as_gone() {
+    let run = retire_splunk(splunk_missing_json(), None);
+    assert_deleted(&run.report, SPLUNK_COPY, &run.record);
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(splunk_described(&marked), Some(splunk_missing_xml()));
+    assert_deleted(&run.report, SPLUNK_COPY, &run.record);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// Any other `404` is the route's (a wrong app), and a refused `DELETE`
+/// fails too: the copy is kept for the next run.
+#[test]
+fn splunk_keeps_a_copy_behind_a_route_404_or_a_refused_delete() {
+    let route = (
+        404,
+        json!({"messages": [{"type": "ERROR", "text": "Action forbidden."}]}),
+    );
+    let run = retire_splunk(route, None);
+    assert_kept(&run.report, &run.record, "404");
+    assert_kept(
+        &run.report,
+        &run.record,
+        "\"Staged rule\" in /servicesNS/nobody/search/ of tenant \"lab\"",
+    );
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(splunk_described(&marked), Some((500, json!({}))));
+    assert_kept(&run.report, &run.record, "500");
+    assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+    // A `DELETE` answered with another `2xx` than `200` is not deleted.
+    let run = retire_splunk(splunk_described(&marked), Some((202, json!({}))));
+    assert_kept(&run.report, &run.record, "202");
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A `200` that is not that saved search (another name, two entries, no
+/// `content`, no `entry`) proves nothing: kept, and nothing is deleted.
+#[test]
+fn splunk_keeps_a_copy_whose_read_is_not_that_saved_search() {
+    let marked = json!({"description": format!("opentide rule {UUID}")});
+    for read in [
+        splunk_entry("Staged rule 2", &marked),
+        (
+            200,
+            json!({"entry": [{"name": SPLUNK_COPY, "content": marked},
+            {"name": SPLUNK_COPY, "content": marked}]}),
+        ),
+        (200, json!({"entry": [{"name": SPLUNK_COPY}]})),
+        (200, json!({})),
+    ] {
+        let run = retire_splunk(read, None);
+        assert_kept(&run.report, &run.record, "not that saved search");
+        assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// A not-found that is not this saved search's (another object named, a
+/// message of another type than `ERROR`, the bare words with no id) is the
+/// route's: the copy is kept, in JSON and in XML, on the read and on the
+/// `DELETE`.
+#[test]
+fn splunk_keeps_a_copy_behind_a_not_found_naming_another_object() {
+    let json_message =
+        |kind: &str, text: &str| (404, json!({"messages": [{"type": kind, "text": text}]}));
+    let xml_message = |text: &str| {
+        (
+            404,
+            Value::from(format!(
+                "<response><messages><msg type=\"ERROR\">{text}</msg></messages></response>"
+            )),
+        )
+    };
+    for read in [
+        json_message("ERROR", "Could not find object id=Other rule"),
+        json_message("ERROR", "Could not find object id=Staged rule 2"),
+        json_message("WARN", "Could not find object id=Staged rule"),
+        json_message("ERROR", "Could not find object"),
+        xml_message("Could not find object id=Other rule"),
+    ] {
+        let run = retire_splunk(read.clone(), None);
+        assert_kept(&run.report, &run.record, "HTTP 404");
+        assert_eq!(run.calls.len(), 1, "{read:?}: {:?}", run.calls);
+        assert_eq!(run.mismatches, 0);
+    }
+    // The words with another status than 404 are not the not-found.
+    let run = retire_splunk(
+        (
+            200,
+            json!({"messages": [{"type": "ERROR", "text": "Could not find object id=Staged rule"}]}),
+        ),
+        None,
+    );
+    assert_kept(&run.report, &run.record, "is not that saved search");
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(
+        splunk_described(&marked),
+        Some(xml_message("Could not find object id=Other rule")),
+    );
+    assert_kept(&run.report, &run.record, "HTTP 404");
+    assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A refused token fails the tenant: the next record's saved search on it
+/// is not asked for.
+#[test]
+fn splunk_fails_the_tenant_on_a_refused_token() {
+    let refused = (
+        401,
+        json!({"messages": [{"type": "WARN", "text": "call not properly authenticated"}]}),
+    );
+    let run = retire_splunk_named(SPLUNK_COPY, "Staged+rule", refused, None, true);
     assert_eq!(
         run.report.outcome.exit_code,
         ExitCode::Failure,
@@ -1041,54 +1205,36 @@ fn defender_failure(run: &Replayed) -> String {
         run.report
     );
     assert!(run.record.exists());
-    let failed = entries(&run.report, "staging_retire_failed");
-    assert_eq!(failed.len(), 1, "{:?}", run.report);
-    field(&failed[0], "message").to_owned()
-}
-
-/// Any other answer fails the copy, and the record keeps it for the next
-/// run: the `DELETE` was sent, and Graph's refusal is the reason.
-#[test]
-fn microsoft_defender_keeps_a_copy_graph_refuses_to_delete() {
-    let run = retire_defender(DEFENDER_COPY, &[(403, String::new())]);
-    let message = defender_failure(&run);
-    assert!(message.contains("HTTP 403"), "{message}");
     assert_eq!(
-        run.calls.last(),
-        Some(&format!("DELETE {DEFENDER_RULES}/{DEFENDER_COPY}"))
-    );
-    assert_eq!(run.mismatches, 0);
-}
-
-/// A `503` is sent again, three times, as every Graph request is; still
-/// refused, the copy is kept.
-#[test]
-fn microsoft_defender_retries_a_busy_delete_then_keeps_the_copy() {
-    let busy = vec![(503, String::new()); 4];
-    let run = retire_defender(DEFENDER_COPY, &busy);
-    let message = defender_failure(&run);
-    assert!(message.contains("503"), "{message}");
-    let deletes = run
-        .calls
-        .iter()
-        .filter(|call| call.starts_with("DELETE"))
-        .count();
-    assert_eq!(deletes, 4, "{:?}", run.calls);
-    assert_eq!(run.mismatches, 0);
-}
-
-/// A binding that is not the rule's own id is never sent a request: left,
-/// and the record forgets it.
-#[test]
-fn microsoft_defender_leaves_a_binding_that_is_not_the_rules_own_id() {
-    let other = "opentide-00000000-0000-4000-8099-000000000202";
-    let run = retire_defender(other, &[]);
-    assert_left_because(&run.report, other, &run.record, "not proven opentide's");
-    assert!(
-        !run.calls.iter().any(|call| call.starts_with("DELETE")),
+        entries(&run.report, "staging_retire_failed").len(),
+        2,
         "{:?}",
-        run.calls
+        run.report
     );
+    assert_eq!(run.calls, [format!("GET {SPLUNK_SEARCH}?output_mode=json")]);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A name with reserved characters is URL-encoded in the path, as deploy
+/// encodes it, and compared to the answer's name as recorded.
+#[test]
+fn splunk_encodes_the_saved_searchs_name() {
+    let name = "a/b & c?é";
+    let encoded = "a%2Fb+%26+c%3F%C3%A9";
+    let read = splunk_entry(
+        name,
+        &json!({"description": format!("opentide rule {UUID}")}),
+    );
+    let run = retire_splunk_named(name, encoded, read, Some((200, json!({}))), false);
+    assert_deleted(&run.report, name, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            format!("GET {SPLUNK_SAVED}{encoded}?output_mode=json"),
+            format!("DELETE {SPLUNK_SAVED}{encoded}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
 }
 
 /// The Elastic rules route, and the `rule_id` query of [`UUID`]'s rule.
@@ -1363,5 +1509,176 @@ fn sysdig_keeps_a_copy_whose_name_another_rule_holds() {
             format!("GET {SYSDIG_RULE}"),
             format!("GET {SYSDIG_LOOKUP}?name=Staged+rule"),
         ]
+    );
+}
+
+/// The Defender staging copy: `opentide-` and the rule's uuid.
+const DEFENDER_COPY: &str = "opentide-00000000-0000-4000-8099-000000000201";
+const DEFENDER_RULES: &str = "https://graph.microsoft.com/beta/security/rules/detectionRules";
+/// The Defender client secret of the replay, redacted in its requests.
+const DEFENDER_SECRET: &str = "replayed-defender-secret";
+
+/// Graph's not-found answer to the `DELETE` of [`DEFENDER_COPY`].
+fn defender_not_found() -> String {
+    json!({"error": {"code": "NotFound", "message": format!("Rule {DEFENDER_COPY} was not found")}})
+        .to_string()
+}
+
+/// Runs the command on a Defender record of *binding* against a replay of
+/// the Entra ID sign-in of `defender/query`, then one `DELETE` of
+/// [`DEFENDER_COPY`] for each of *answers*, answered with its status and
+/// body.
+fn retire_defender(binding: &str, answers: &[(u16, String)]) -> Replayed {
+    let cassette =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/defender/query.json");
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let token = cassette.interactions[0].clone();
+    let mut interactions = vec![token.clone()];
+    for (status, body) in answers {
+        let mut deleted = token.clone();
+        deleted.request.method = "DELETE".into();
+        deleted.request.url = format!("{DEFENDER_RULES}/{DEFENDER_COPY}");
+        deleted.request.headers = vec![
+            ("authorization".to_owned(), "Bearer REDACTED".to_owned()),
+            ("content-type".to_owned(), "application/json".to_owned()),
+        ];
+        deleted.request.body = Body::Text(String::new());
+        deleted.response.status = *status;
+        deleted.response.body = Body::Text(body.clone());
+        interactions.push(deleted);
+    }
+    cassette.interactions = interactions;
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([DEFENDER_SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let mut env = proxy.client_env(ca.path().to_str().unwrap());
+    env.push(("DEFENDER_SECRET".to_owned(), DEFENDER_SECRET.to_owned()));
+    let ws = workspace(
+        "microsoft_defender",
+        "tenant_id = \"contoso-tenant-id\"\nclient_id = \"opentide-app-id\"\nclient_secret = \
+         \"$DEFENDER_SECRET\"\n",
+    );
+    let record = write_record(ws.path(), "microsoft_defender", binding);
+    let report = retire(ws.path(), &env);
+    Replayed {
+        report,
+        record,
+        calls: proxy
+            .requests()
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url))
+            .collect(),
+        mismatches: proxy.verify().len(),
+        _ws: ws,
+    }
+}
+
+/// A Defender copy under the rule's own id is deleted with no read first
+/// (`204`), and its record removed.
+#[test]
+fn microsoft_defender_deletes_a_closed_changes_copy_by_its_own_id() {
+    let run = retire_defender(DEFENDER_COPY, &[(204, String::new())]);
+    assert_deleted(&run.report, DEFENDER_COPY, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            "POST https://login.microsoftonline.com/contoso-tenant-id/oauth2/v2.0/token".to_owned(),
+            format!("DELETE {DEFENDER_RULES}/{DEFENDER_COPY}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A `404` to the `DELETE` that names the rule is Graph's own not-found: a
+/// copy already gone, counted as deleted (microsoft-defender 1.10).
+#[test]
+fn microsoft_defender_counts_its_own_not_found_as_gone() {
+    let run = retire_defender(DEFENDER_COPY, &[(404, defender_not_found())]);
+    assert_deleted(&run.report, DEFENDER_COPY, &run.record);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// Any other `404` (an empty body, Graph's "Resource not found for the
+/// segment" of a route it does not know) is the route's: the copy is kept
+/// for the next run, and nothing more is sent (microsoft-defender 1.10,
+/// #3849).
+#[test]
+fn microsoft_defender_keeps_a_copy_behind_a_route_404() {
+    let segment = json!({"error": {"code": "BadRequest",
+        "message": "Resource not found for the segment 'detectionRules'."}})
+    .to_string();
+    for body in [String::new(), segment] {
+        let run = retire_defender(DEFENDER_COPY, &[(404, body)]);
+        assert_kept(&run.report, &run.record, "HTTP 404");
+        assert_kept(&run.report, &run.record, "the route's");
+        assert_eq!(
+            run.calls.last().map(String::as_str),
+            Some(&*format!("DELETE {DEFENDER_RULES}/{DEFENDER_COPY}"))
+        );
+        assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// Defender's failure entry, the one the run reports.
+fn defender_failure(run: &Replayed) -> String {
+    assert_eq!(
+        run.report.outcome.exit_code,
+        ExitCode::Failure,
+        "{:?}",
+        run.report
+    );
+    assert!(run.record.exists());
+    let failed = entries(&run.report, "staging_retire_failed");
+    assert_eq!(failed.len(), 1, "{:?}", run.report);
+    field(&failed[0], "message").to_owned()
+}
+
+/// Any other answer fails the copy, and the record keeps it for the next
+/// run: the `DELETE` was sent, and Graph's refusal is the reason.
+#[test]
+fn microsoft_defender_keeps_a_copy_graph_refuses_to_delete() {
+    let run = retire_defender(DEFENDER_COPY, &[(403, String::new())]);
+    let message = defender_failure(&run);
+    assert!(message.contains("HTTP 403"), "{message}");
+    assert_eq!(
+        run.calls.last(),
+        Some(&format!("DELETE {DEFENDER_RULES}/{DEFENDER_COPY}"))
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A `503` is sent again, three times, as every Graph request is; still
+/// refused, the copy is kept.
+#[test]
+fn microsoft_defender_retries_a_busy_delete_then_keeps_the_copy() {
+    let busy = vec![(503, String::new()); 4];
+    let run = retire_defender(DEFENDER_COPY, &busy);
+    let message = defender_failure(&run);
+    assert!(message.contains("503"), "{message}");
+    let deletes = run
+        .calls
+        .iter()
+        .filter(|call| call.starts_with("DELETE"))
+        .count();
+    assert_eq!(deletes, 4, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A binding that is not the rule's own id is never sent a request: left,
+/// and the record forgets it.
+#[test]
+fn microsoft_defender_leaves_a_binding_that_is_not_the_rules_own_id() {
+    let other = "opentide-00000000-0000-4000-8099-000000000202";
+    let run = retire_defender(other, &[]);
+    assert_left_because(&run.report, other, &run.record, "not proven opentide's");
+    assert!(
+        !run.calls.iter().any(|call| call.starts_with("DELETE")),
+        "{:?}",
+        run.calls
     );
 }

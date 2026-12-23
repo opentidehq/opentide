@@ -121,7 +121,7 @@ pub fn completions_dialect(source: &str, offset: usize, dialect: Dialect) -> Vec
         return Vec::new();
     };
     match dialect {
-        Dialect::Elastic => completions(source, offset),
+        Dialect::Elastic | Dialect::Esql { .. } => completions(source, offset),
         Dialect::Graylog => {
             let mut items = completions(source, offset);
             for item in graylog::completions() {
