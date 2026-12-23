@@ -3865,6 +3865,7 @@ dependencies = [
  "opentide-dataset",
  "opentide-ecs",
  "opentide-highlight",
+ "opentide-kuery",
  "opentide-lucene",
  "opentide-parse",
  "opentide-spec",

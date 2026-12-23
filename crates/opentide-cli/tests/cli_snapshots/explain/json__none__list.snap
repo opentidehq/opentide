@@ -1709,6 +1709,10 @@ exit: 0
       "meaning": "Lucene syntax inside a Kibana KQL (kuery) query."
     },
     {
+      "code": "kuery_mixed_operators",
+      "meaning": "`and` and `or` are mixed without parentheses in the string of `KQL()`, and Elasticsearch groups them otherwise than Kibana."
+    },
+    {
       "code": "kuery_parse_error",
       "meaning": "The Kibana KQL (kuery) query does not parse."
     },

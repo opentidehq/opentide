@@ -4,7 +4,7 @@
 
 use crate::highlight::capture;
 use crate::syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode, SyntaxToken};
-use crate::{AnalyzeResult, Kibana, cut, parser};
+use crate::{AnalyzeResult, Kibana, cut, elasticsearch, parser};
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::TokenSet;
@@ -17,6 +17,36 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 
+/// The parser that runs a query: what the checks and their messages depend on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reader {
+    /// Kibana's, for a rule with `language: kuery`.
+    Kibana(Kibana),
+    /// Elasticsearch's, for ES|QL's `KQL()` ([`crate::elasticsearch`]).
+    Elasticsearch,
+}
+
+impl Reader {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Kibana(_) => "Kibana",
+            Self::Elasticsearch => "Elasticsearch",
+        }
+    }
+
+    fn is_kibana(self) -> bool {
+        matches!(self, Self::Kibana(_))
+    }
+
+    /// Whether a `not ` inside an unquoted value is text ([`Kibana::reads_embedded_not`]).
+    fn reads_embedded_not(self) -> bool {
+        match self {
+            Self::Kibana(kibana) => kibana.reads_embedded_not(),
+            Self::Elasticsearch => true,
+        }
+    }
+}
+
 /// [`crate::analyze`]: one walk, then the checks in its order, then the
 /// highlight from the captures it gathered.
 #[expect(
@@ -26,12 +56,15 @@ use vstd::string::StringSliceAdditionalSpecFns;
 pub(crate) fn analyze(
     source: &str,
     lucene_parses: fn(&str) -> bool,
-    kibana: Kibana,
+    reader: Reader,
 ) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     // Kibana reads `or`, `and`, and `not` as keywords only with whitespace
     // after them; at the end of the query or before `)` they are value text.
-    let parsed = parser::parse_memo_on(source, kibana.reads_embedded_not());
+    let parsed = match reader {
+        Reader::Kibana(kibana) => parser::parse_memo_on(source, kibana.reads_embedded_not()),
+        Reader::Elasticsearch => elasticsearch::parse_memo(source),
+    };
     let (root, parse) = &*parsed;
     let lines = LineIndex::new(source);
     // Recovery builds fragments after a syntax error that Kibana never
@@ -41,7 +74,7 @@ pub(crate) fn analyze(
     // One walk over the tree (ADR 0014 §5a): it gathers the highlight, the
     // characters no token takes and the elements the checks read, which
     // run after it, in the walk's order, as they need every error token.
-    let walked = walk(root);
+    let walked = walk(root, !reader.is_kibana());
     // The characters no token takes (a lone `\`), sorted: a node glued to
     // one (`process\-name`) is part of the same broken word.
     let error_tokens = ErrorSpans::new(walked.error_tokens);
@@ -65,7 +98,7 @@ pub(crate) fn analyze(
         match element {
             NodeOrToken::Node(node) => match node.kind() {
                 K::UnquotedLiteral => {
-                    if !kibana.reads_embedded_not() {
+                    if !reader.reads_embedded_not() {
                         diagnostics.extend(embedded_not(&node, source, &lines));
                     }
                     if !glued(&node)
@@ -76,27 +109,62 @@ pub(crate) fn analyze(
                         }
                         lucene_signals.push(sign);
                     }
-                    diagnostics.extend(unquoted_escapes(&node, source, &lines));
-                    diagnostics.extend(question_mark(&node, source, &lines));
+                    if reader.is_kibana() {
+                        diagnostics.extend(unquoted_escapes(&node, source, &lines));
+                    } else {
+                        // Elasticsearch reads `\not` as `not`.
+                        let start = bounds(node.text_range()).0;
+                        let value = text(node.text_range(), source);
+                        diagnostics.extend(elasticsearch::unquoted_surrogate(value, start, &lines));
+                    }
+                    diagnostics.extend(question_mark(&node, source, &lines, reader));
                 }
                 K::NestedQuery => diagnostics.extend(exclusive_range(&node, source, &lines)),
                 K::RangeExpression => diagnostics.extend(range_type(&node, source, &lines)),
                 K::ValueExpression if !recovered(&node) => {
-                    diagnostics.extend(free_text(&node, source, &lines));
+                    diagnostics.extend(free_text(&node, source, &lines, reader));
                 }
                 _ => {}
             },
             NodeOrToken::Token(token) => match token.kind() {
-                K::OrKw | K::AndKw | K::NotKw => {
+                K::OrKw | K::AndKw | K::NotKw if reader.is_kibana() => {
                     diagnostics.extend(keyword_spacing(&token, source, &lines));
                 }
-                K::QuotedString => diagnostics.extend(quoted_string(&token, &lines)),
+                K::QuotedString => {
+                    let refused = (!reader.is_kibana())
+                        .then(|| {
+                            elasticsearch::quoted_string(&token, parse.errors.is_empty(), &lines)
+                        })
+                        .flatten();
+                    match refused {
+                        Some((d, runs_on)) => {
+                            // A string that runs on to a later quote breaks what follows it:
+                            // the parser's error there is this one.
+                            if runs_on {
+                                let at = (d.range.start.line, d.range.start.character);
+                                diagnostics.retain(|e| {
+                                    e.code != codes::KUERY_PARSE_ERROR
+                                        || (e.range.start.line, e.range.start.character) < at
+                                });
+                            }
+                            diagnostics.push(d);
+                        }
+                        None => diagnostics.extend(quoted_string(&token, &lines, reader)),
+                    }
+                }
                 _ => {}
             },
         }
     }
+    if !reader.is_kibana() && parse.errors.is_empty() {
+        diagnostics.extend(elasticsearch::mixed_operators(
+            &walked.chains,
+            source,
+            &lines,
+        ));
+    }
     let lucene_only = !parse.errors.is_empty() && lucene_parses(source);
-    if let Some(d) = looks_like_lucene(lucene_only, source, &lines, &lucene_signals) {
+    if let Some(d) = looks_like_lucene(lucene_only, source, &lines, &lucene_signals, reader) {
         diagnostics.push(d);
     }
     let tokens = tokens_in(spec, &lines, &walked.spans).unwrap_or_default();
@@ -460,7 +528,7 @@ fn unquoted_escapes(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> V
 
 /// Inside quotes Kibana turns `\t`, `\r`, and `\n` into control characters
 /// (`"C:\temp"` searches a TAB), and `*` is a literal asterisk.
-fn quoted_string(token: &SyntaxToken, lines: &LineIndex<'_>) -> Vec<Diagnostic> {
+fn quoted_string(token: &SyntaxToken, lines: &LineIndex<'_>, reader: Reader) -> Vec<Diagnostic> {
     let t = token.text();
     let (start, _) = bounds(token.text_range());
     let mut out = Vec::new();
@@ -475,7 +543,8 @@ fn quoted_string(token: &SyntaxToken, lines: &LineIndex<'_>) -> Vec<Diagnostic> 
             Diagnostic::warning(
                 codes::KUERY_ESCAPE,
                 format!(
-                    "Kibana turns `\\{next}` inside quotes into a control character; write `\\\\{next}` for a backslash"
+                    "{} turns `\\{next}` inside quotes into a control character; write `\\\\{next}` for a backslash",
+                    reader.name()
                 ),
                 range(lines, ByteSpan::new(at, at + 2)),
             )
@@ -496,8 +565,17 @@ fn quoted_string(token: &SyntaxToken, lines: &LineIndex<'_>) -> Vec<Diagnostic> 
 }
 
 /// `?` is not a wildcard in KQL: `jo?n` searches the text `jo?n`.
-fn question_mark(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+fn question_mark(
+    node: &SyntaxNode,
+    source: &str,
+    lines: &LineIndex<'_>,
+    reader: Reader,
+) -> Option<Diagnostic> {
     let t = text(node.text_range(), source);
+    // Elasticsearch runs a keyword value with a `*` as a `wildcard` query, where `?` is one too.
+    if !reader.is_kibana() && t.contains('*') {
+        return None;
+    }
     let i = t.find('?')?;
     // A URL query string (`/path?x=1`, `/api/secrets?limit*`) is a real
     // question mark: a path before it and none after it.
@@ -518,7 +596,13 @@ fn question_mark(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Opti
 /// A value with no field. Kibana searches it in every field
 /// (`index.query.default_field`), and after `f:a and` it is easy to read
 /// `b` as part of `f`.
-fn free_text(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<Diagnostic> {
+fn free_text(
+    node: &SyntaxNode,
+    source: &str,
+    lines: &LineIndex<'_>,
+    reader: Reader,
+) -> Option<Diagnostic> {
+    let who = reader.name();
     let value = text(node.text_range(), source);
     if value.trim() == "*" {
         return None;
@@ -551,11 +635,11 @@ fn free_text(node: &SyntaxNode, source: &str, lines: &LineIndex<'_>) -> Option<D
                 );
             let first = field_value(&left).map_or("", |v| text(v.text_range(), source));
             format!(
-                "`{value}` has no field, so Kibana searches it in every field, not in `{field}`; to search `{field}` write `{field}:({first} {op} {value})`"
+                "`{value}` has no field, so {who} searches it in every field, not in `{field}`; to search `{field}` write `{field}:({first} {op} {value})`"
             )
         }
         _ => format!(
-            "`{value}` has no field, so Kibana searches it in every field (`index.query.default_field`); name the field (`field:{value}`)"
+            "`{value}` has no field, so {who} searches it in every field (`index.query.default_field`); name the field (`field:{value}`)"
         ),
     };
     let mut d = Diagnostic::warning(
@@ -574,6 +658,7 @@ fn looks_like_lucene(
     source: &str,
     lines: &LineIndex<'_>,
     found: &[LuceneSign],
+    reader: Reader,
 ) -> Option<Diagnostic> {
     let mut signals: Vec<&str> = Vec::new();
     let mut seen: Vec<LuceneSign> = Vec::new();
@@ -591,8 +676,13 @@ fn looks_like_lucene(
         Diagnostic::warning(
             codes::KUERY_LOOKS_LIKE_LUCENE,
             format!(
-                "this query reads like Lucene ({}); if it is an Elastic rule, set `language: lucene`",
-                signals.join(", ")
+                "this query reads like Lucene ({}); {}",
+                signals.join(", "),
+                if reader.is_kibana() {
+                    "if it is an Elastic rule, set `language: lucene`"
+                } else {
+                    "`QSTR()` takes a Lucene query"
+                }
             ),
             range(lines, ByteSpan::new(0, source.len())),
         )
@@ -1219,6 +1309,8 @@ struct Walked {
     error_nodes: Vec<SyntaxNode>,
     /// The nodes and tokens a check reads, in preorder.
     checked: Vec<SyntaxElement>,
+    /// The runs of clauses and values that `and` joins, in preorder.
+    chains: Vec<SyntaxNode>,
 }
 
 #[cfg(test)]
@@ -1227,13 +1319,15 @@ thread_local! {
     pub(crate) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Visits each element of `root` once, in preorder.
-fn walk(root: &SyntaxNode) -> Walked {
+/// Visits each element of `root` once, in preorder. `chains` are gathered when asked for: only
+/// Elasticsearch's reading checks them.
+fn walk(root: &SyntaxNode, chains: bool) -> Walked {
     let mut walked = Walked {
         spans: Vec::new(),
         error_tokens: Vec::new(),
         error_nodes: Vec::new(),
         checked: Vec::new(),
+        chains: Vec::new(),
     };
     opentide_parse::walk_once(root, |element, _| {
         #[cfg(test)]
@@ -1243,6 +1337,7 @@ fn walk(root: &SyntaxNode) -> Walked {
                 K::UnquotedLiteral | K::NestedQuery | K::RangeExpression | K::ValueExpression => {
                     walked.checked.push(NodeOrToken::Node(node));
                 }
+                K::AndQuery | K::AndList if chains => walked.chains.push(node),
                 K::Error => walked.error_nodes.push(node),
                 _ => {}
             },

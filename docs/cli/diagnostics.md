@@ -437,6 +437,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`kuery_free_text`](#kuery_free_text) | A value with no field searches every field. |
 | [`kuery_looks_like_lucene`](#kuery_looks_like_lucene) | The query reads like Lucene; language: lucene may be meant. |
 | [`kuery_lucene_syntax`](#kuery_lucene_syntax) | Lucene syntax inside a Kibana KQL (kuery) query. |
+| [`kuery_mixed_operators`](#kuery_mixed_operators) | `and` and `or` are mixed without parentheses in the string of `KQL()`, and Elasticsearch groups them otherwise than Kibana. |
 | [`kuery_parse_error`](#kuery_parse_error) | The Kibana KQL (kuery) query does not parse. |
 | [`kuery_question_mark`](#kuery_question_mark) | ? is a literal in Kibana KQL (kuery), not a single-character wildcard. |
 | [`kuery_quoted_wildcard`](#kuery_quoted_wildcard) | A wildcard inside quotes is a literal * in Kibana KQL (kuery). |
@@ -1565,6 +1566,8 @@ Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefe
 
 When GravityZone refused a create for its name, or a retried create may have landed, and the listing then fails, the rule keeps that failure (`bitdefender_name_conflict`, `bitdefender_create_unconfirmed`) and this code is a warning before it.
 
+The same code is reported when GravityZone answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ### Example
 
 ```text illustrative
@@ -1574,6 +1577,8 @@ bitdefender_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-00000
 ### How to fix
 
 Run the deploy again. If it keeps failing, check that the API key may call `getCustomRulesList` (the Incidents API).
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## bitdefender_rule_missing
 
@@ -2555,6 +2560,8 @@ The same code is reported when:
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the tenant refuses (the sign-in, or a `401` for a new token too) stop the tenant instead (`authentication_failed`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
 
+The same code is reported when CrowdStrike answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ### Example
 
 ```text illustrative
@@ -2564,6 +2571,8 @@ crowdstrike_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-00000
 ### How to fix
 
 Run the deploy again. If it keeps failing, check that the API client may read correlation rules.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## crowdstrike_unsupported
 
@@ -3286,6 +3295,8 @@ Listing the org's rules to find a Datadog rule by its `opentide_uuid` tag failed
 
 Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`) for a rule with no recorded id on the tenant, or a recorded rule gone from it. Deploy looks the rule up by its tag before it creates it (`datadog_rule_adopted`), with `GET /api/v2/security_monitoring/rules`, every page of 100. The listing was refused (a non-2xx answer other than a refused key), stayed rate limited, answered something that is not a list of rules, or held more than 100 000 rules. Deploy never reads a failed listing as "no rule holds the tag", so the rule fails and nothing is written: a create then could make a second copy of a rule an earlier run made.
 
+The same code is reported when Datadog answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept. On a delete or a disable, the same answer is `datadog_request_failed`, and the id is kept too.
+
 ### Example
 
 ```text illustrative
@@ -3295,6 +3306,8 @@ datadog_rule_lookup_failed: the lookup of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9
 ### How to fix
 
 Read the listing's error at the end of the message. A rate limit passes: deploy again. Check that the application key can read detection rules (`security_monitoring_rules_read`). Once the listing answers, deploy again.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## datadog_rule_missing
 
@@ -5180,6 +5193,8 @@ Listing the tenant's rules to find an Exabeam rule by its `opentide:` marker fai
 
 Severity: error. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`) for a rule with no recorded id on the tenant, or a recorded rule whose `PUT` answered `404`. Deploy looks the rule up by the last line of its `description` (`opentide: <uuid>`) before it creates it (`exabeam_rule_adopted`), in the unfiltered `GET /correlation-rules/v2/rules`. The listing was refused (a non-2xx answer other than a refused key), answered something that is not a list of rules, held rules and no `description` to read a marker from, carried a paging member (a next token or link), or counted (`total`, `count`) a number of rules other than the ones it listed. Deploy never reads such a listing as "no rule holds the marker", so the rule fails and nothing is written: a create then could make a second copy of a rule an earlier run made.
 
+The same code is reported when Exabeam answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept. On a delete or a disable, the same answer is `exabeam_request_failed`, and the id is kept too.
+
 ### Example
 
 ```text illustrative
@@ -5189,6 +5204,8 @@ exabeam_rule_lookup_failed: listing the tenant's rules to find the rule with the
 ### How to fix
 
 Read the listing's error at the end of the message. Check that the API key can read correlation rules, and that the tenant's rules carry a description. Once the listing answers whole, deploy again.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## exabeam_rule_missing
 
@@ -6460,6 +6477,8 @@ An adoption whose rule id is not a UUID fails the same way: no marker can name i
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the instance refuses, or an instance that cannot be reached, stop the tenant instead (`google_secops_tenant_unauthorized`, `google_secops_tenant_unreachable`). A listing that failed is not kept: the tenant's next rule lists again.
 
+The same code is reported when Google answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept. On a delete, the same answer is `google_secops_request_failed`, and the id is kept too.
+
 ### Example
 
 ```text illustrative
@@ -6469,6 +6488,8 @@ google_secops_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000
 ### How to fix
 
 Run the deploy again. If it keeps failing, check that the credentials may list rules (`chronicle.rules.list`).
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## google_secops_rule_missing
 
@@ -7215,6 +7236,8 @@ Listing the tenant's event definitions to find a Graylog rule by its opentide ma
 
 Severity: error. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`) for a rule with no recorded id on the tenant, or whose recorded definition is gone. Deploy looks the rule up by its marker before it creates it (`graylog_rule_adopted`), with `GET /api/events/definitions/paginated`, page after page of 100 until the definitions read reach the answer's `pagination.total`. Graylog leaves out of that listing, and of its total, each definition the token's user may not read, and still answers 200, so deploy first reads an id no definition has (`GET /api/events/definitions/000000000000000000000000`): a user that may read every definition is answered Graylog's own 404 (`Event definition <id> doesn't exist`), one that may read none, or only some, 403. Any answer but that 404 is a failed lookup. So is a listing that was refused (a non-2xx answer other than a refused token), that answered something that is not a page of definitions (no `elements` list, or no `pagination.total`), that came back short or empty with fewer definitions read than the largest `pagination.total` a page gave (also when definitions were created or deleted while it was read), or that needed more than 50 pages (5,000 definitions). Deploy never reads a failed lookup as "no definition carries the marker", so the rule fails and nothing is written: a create then could make a second copy of a definition an earlier run made.
 
+The same code is reported when Graylog answers that the recorded definition does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the definition, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ### Example
 
 ```text illustrative
@@ -7224,6 +7247,8 @@ graylog_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000
 ### How to fix
 
 Read the error at the end of the message. For an HTTP 403, give the token's user a role with `eventdefinitions:read`, not limited to one definition (`eventdefinitions:read:<id>`): Graylog's `Event Definition Creator` role and definitions shared with the user are not enough. `opentide doctor --live` checks it. For a 404 that is not Graylog's own, check the tenant's `url` and any proxy in front of it. Once the lookup answers, deploy again. A tenant of more than 5,000 definitions cannot be looked up: remove the definitions it does not need.
+
+When the message says that the tenant still lists the recorded definition, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## graylog_schedule
 
@@ -8369,6 +8394,25 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
+
+## kuery_mixed_operators
+
+`and` and `or` are mixed without parentheses in the string of `KQL()`, and Elasticsearch groups them otherwise than Kibana.
+
+Elasticsearch reads the string of `KQL("…")` with a grammar of its own. There `and` and `or` bind equally and group to the right, so `a:1 and b:2 or c:3` is `a:1 and (b:2 or c:3)`. Kibana's search bar and a `language: kuery` rule read the same text as `(a:1 and b:2) or c:3`. In a list of values they group to the left: `a:(1 or 2 and 3)` is `a:((1 or 2) and 3)`. Only a query the two read differently is reported.
+
+Reported by the analysis engine in an ES|QL query, at the operator: as a warning, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows it too.
+
+### Example
+
+```text illustrative
+FROM logs-* METADATA _id
+| WHERE KQL("host.name:a and user.name:b or user.name:c")
+```
+
+### How to fix
+
+Add parentheses around the clauses that belong together: `KQL("host.name:a and (user.name:b or user.name:c)")` or `KQL("(host.name:a and user.name:b) or user.name:c")`. Then run `opentide lint --check queries` again.
 
 ## kuery_parse_error
 
@@ -10710,6 +10754,8 @@ The same code is reported when:
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. A refused API token (`401`) stops the tenant instead (`sentinel_one_unauthorized`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
 
+The same code is reported when SentinelOne answers that the recorded rule does not exist, yet still lists it (in any scope or group the token reads). A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ### Example
 
 ```text illustrative
@@ -10719,6 +10765,8 @@ sentinel_one_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-0000
 ### How to fix
 
 Run the deploy again. If it keeps failing, check that the API token may list the STAR rules of the site or account.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## share_failed
 
@@ -12474,6 +12522,8 @@ Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::s
 
 Every retire sends the same lookup before a rule that is not a tuning leaves its policies (sysdig-1.25, Retire one rule): a delete (`DELETION`, `--prune`), the old rule of a replacement, and `opentide deploy retire-staging`'s staging copies. A retire needs no `tags`: the lookup fails when it is refused, or its answer is not a list of objects that each have an `id`, or a rule's `name` is not text. A lookup that lists no rule with the retired id finds the rule already gone, and counts it as retired, only when no read found the rule (the old rule of a pending replacement, which is not read). After a read that found it (a delete, a `--prune`, `retire-staging`), the read and the lookup disagree: that fails with this code, its message saying the lookup does not list the rule. On a failure the rule is not taken out of its policies or deleted, and its id stays in deployment state. On a replacement the old rule stays pending (`replaces`), and the run reports `sysdig_deploy_partial` with this code as its cause, since the new rule was already created; while it is pending, the new rule gets no later update until the lookup answers and the old name is the old rule's alone. In `retire-staging` the entry fails with `staging_retire_failed`, and the record keeps the entry for the next run.
 
+The same code is reported when Sysdig answers that the recorded rule does not exist, yet still lists it, under its name or the one it was deployed under. A tuning is checked too. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept. On a delete, the same answer is `sysdig_request_failed`, and the id is kept too.
+
 ### Example
 
 ```text illustrative
@@ -12483,6 +12533,8 @@ sysdig_rule_lookup_failed: the lookup of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a
 ### How to fix
 
 Read the lookup's error at the end of the message. A rate limit passes: deploy again. Check that the token's role can read rules. Once the lookup answers, deploy again.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## sysdig_rule_name_taken
 

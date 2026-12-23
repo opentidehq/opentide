@@ -1,0 +1,5 @@
+- **`opentide validate` and `opentide lint` check the query inside ES|QL's `KQL("…")` and `QSTR("…")`** ([#4475](https://github.com/opentidehq/opentide/issues/4475)). The string of `KQL()` is checked as KQL and the string of `QSTR()` as Lucene, with each finding at its place in the string. A syntax error there, such as an unclosed parenthesis, now fails `validate`; before, Elasticsearch was the first to refuse it.
+  - New warning `kuery_mixed_operators`: Elasticsearch gives `and` and `or` the same precedence in `KQL()`, so `a and b or c` is `a and (b or c)` there, unlike in Kibana
+  - `esql_unavailable` marks what Elasticsearch 8.19 does not read in `KQL()`, such as a list of values (`user.name:(a or b)`)
+  - ECS fields and values are checked where the `FROM` indices hold ECS documents. A value of the wrong type is an error in `KQL()` and a warning in `QSTR()`, which skips the clause
+  - The editor highlights the inner query, and its hover and completion know the ECS fields

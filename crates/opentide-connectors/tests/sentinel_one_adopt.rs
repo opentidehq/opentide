@@ -713,10 +713,7 @@ fn a_recorded_rule_the_console_lost_is_replaced_by_the_one_that_carries_its_mark
 #[test]
 fn a_lost_recorded_rule_with_no_other_marked_rule_is_created_again_by_the_seam_on_an_update() {
     let run = Run::new();
-    // The recorded rule itself carries the marker in the listing (the console
-    // answers its update with a 404 all the same): it is not its own
-    // replacement. Another rule's marker is nobody's.
-    run.console.hold(STALE, UUID);
+    // Another rule's marker is nobody's.
     run.console.state().put_status.insert(STALE.to_owned(), 404);
     run.console.hold(TWIN, OTHER_UUID);
     let outcome = run.send(&recorded(STALE, Operation::Update)).unwrap();
@@ -730,10 +727,30 @@ fn a_lost_recorded_rule_with_no_other_marked_rule_is_created_again_by_the_seam_o
     assert_eq!(outcome.warnings, []);
 }
 
+/// #4507: the console answers the recorded rule's update with a 404 and still
+/// lists it, marked or not: it is not known to be gone, so nothing is written
+/// beside it, whatever other rule carries the marker, and its id is kept.
+#[test]
+fn a_recorded_rule_answered_404_that_is_still_listed_fails_the_lookup() {
+    for marker in [UUID, OTHER_UUID] {
+        for operation in [Operation::Update, Operation::Disable] {
+            let run = Run::new();
+            run.console.hold(STALE, marker);
+            run.console.state().put_status.insert(STALE.to_owned(), 404);
+            run.console.hold(HELD, UUID);
+            let error = run.send(&recorded(STALE, operation)).unwrap_err();
+            assert_eq!(calls(&run), strings(&[&format!("PUT {STALE}"), "LIST"]));
+            assert_eq!(error.scope, DeployScope::Rule);
+            assert_eq!(error.failure.code, sentinel_one::RULE_LOOKUP_FAILED);
+            assert_eq!(error.failure.field("rule_id"), Some(STALE));
+            assert!(error.partial.is_none(), "{operation:?}");
+        }
+    }
+}
+
 #[test]
 fn a_lost_recorded_rule_with_no_other_marked_rule_fails_a_disable_as_missing() {
     let run = Run::new();
-    run.console.hold(STALE, UUID);
     run.console.state().put_status.insert(STALE.to_owned(), 404);
     run.console.hold(TWIN, OTHER_UUID);
     let error = run.send(&recorded(STALE, Operation::Disable)).unwrap_err();
@@ -769,7 +786,6 @@ fn a_lost_recorded_rule_that_state_cannot_replace_fails_with_the_refusal_unlooke
 #[test]
 fn several_replacements_for_a_lost_recorded_rule_fail_the_rule() {
     let run = Run::new();
-    run.console.hold(STALE, UUID);
     run.console.state().put_status.insert(STALE.to_owned(), 404);
     run.console.hold(TWIN, UUID);
     run.console.hold(HELD, UUID);
@@ -777,7 +793,6 @@ fn several_replacements_for_a_lost_recorded_rule_fail_the_rule() {
     assert_eq!(calls(&run), strings(&[&format!("PUT {STALE}"), "LIST"]));
     assert_eq!(error.scope, DeployScope::Rule);
     assert_eq!(error.failure.code, sentinel_one::RULE_DUPLICATED);
-    // The recorded rule is not one of them.
     assert_eq!(
         error.failure.field("ids"),
         Some(format!("{HELD},{TWIN}").as_str())

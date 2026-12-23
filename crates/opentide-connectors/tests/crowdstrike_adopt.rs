@@ -834,24 +834,15 @@ async fn a_recorded_rule_the_tenant_lost_is_replaced_by_the_one_that_carries_its
 #[tokio::test]
 async fn a_lost_recorded_rule_with_no_other_marked_rule_is_created_again_on_an_update() {
     let run = Run::new().await;
-    // The recorded rule itself carries the marker in the listing (its single
-    // read says it is not there all the same): it is not its own
-    // replacement. Another rule's marker is nobody's.
-    run.hold(STALE, &described(UUID));
+    // Another rule's marker is nobody's.
     run.hold(TWIN, &described(OTHER_UUID));
-    run.state.lock().unwrap().hide_first_read_of = Some(STALE.to_owned());
     let outcome = run
         .send(&run.platform(), &recorded(STALE, Operation::Update))
         .await
         .unwrap();
     assert_eq!(
         run.calls().await,
-        [
-            "READ stale-0003",
-            "LIST",
-            "READ stale-0003,twin-0002",
-            "POST"
-        ]
+        ["READ stale-0003", "LIST", "READ twin-0002", "POST"]
     );
     // The update's rule, taken back as a create: no id, and no tactic or
     // technique sent as "" to clear them.
@@ -874,19 +865,44 @@ async fn a_lost_recorded_rule_with_no_other_marked_rule_is_created_again_on_an_u
     assert_eq!(applied, Applied::Updated);
 }
 
+/// #4507: the single read lacks the recorded rule and the listing holds it,
+/// marked or not: it is not known to be gone, so nothing is written beside
+/// it, whatever other rule carries the marker, and its id is kept.
+#[tokio::test]
+async fn a_recorded_rule_read_as_not_found_that_is_still_listed_fails_the_lookup() {
+    for description in [described(UUID), "written by hand".to_owned()] {
+        for operation in [Operation::Update, Operation::Disable] {
+            let run = Run::new().await;
+            run.hold(STALE, &description);
+            run.hold(HELD, &described(UUID));
+            run.state.lock().unwrap().hide_first_read_of = Some(STALE.to_owned());
+            let error = run
+                .send(&run.platform(), &recorded(STALE, operation))
+                .await
+                .unwrap_err();
+            assert_eq!(error.scope, DeployScope::Rule);
+            assert_eq!(error.failure.code, crowdstrike::RULE_LOOKUP_FAILED);
+            assert_eq!(error.failure.field("rule_id"), Some(STALE));
+            assert!(error.partial.is_none(), "{operation:?}");
+            assert_eq!(
+                run.calls().await,
+                ["READ stale-0003", "LIST", "READ stale-0003,held-0001"]
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_lost_recorded_rule_with_no_other_marked_rule_fails_a_disable_as_missing() {
     let run = Run::new().await;
-    run.hold(STALE, &described(UUID));
     run.hold(TWIN, &described(OTHER_UUID));
-    run.state.lock().unwrap().hide_first_read_of = Some(STALE.to_owned());
     let error = run
         .send(&run.platform(), &recorded(STALE, Operation::Disable))
         .await
         .unwrap_err();
     assert_eq!(
         run.calls().await,
-        ["READ stale-0003", "LIST", "READ stale-0003,twin-0002"]
+        ["READ stale-0003", "LIST", "READ twin-0002"]
     );
     assert_eq!(error.failure.code, "external_id_missing");
     let message = format!(
@@ -925,23 +941,16 @@ async fn several_replacements_for_a_lost_recorded_rule_fail_the_rule() {
     let run = Run::new().await;
     run.hold(HELD, &described(UUID));
     run.hold(TWIN, &described(UUID));
-    run.hold(STALE, &described(UUID));
-    run.state.lock().unwrap().hide_first_read_of = Some(STALE.to_owned());
     let error = run
         .send(&run.platform(), &recorded(STALE, Operation::Update))
         .await
         .unwrap_err();
     assert_eq!(
         run.calls().await,
-        [
-            "READ stale-0003",
-            "LIST",
-            "READ held-0001,twin-0002,stale-0003"
-        ]
+        ["READ stale-0003", "LIST", "READ held-0001,twin-0002"]
     );
     assert_eq!(error.scope, DeployScope::Rule);
     assert_eq!(error.failure.code, crowdstrike::RULE_DUPLICATED);
-    // The recorded rule is not one of them.
     assert_eq!(error.failure.field("ids"), Some("held-0001,twin-0002"));
     assert_eq!(
         error.failure.message,

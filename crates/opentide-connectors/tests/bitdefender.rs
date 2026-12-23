@@ -2371,6 +2371,48 @@ fn a_recorded_rule_gone_adopts_the_rule_that_carries_the_marker() {
     assert_eq!(outcome.remote_id.as_deref(), Some(FIRST_ID));
 }
 
+/// #4507: GravityZone answers -32002 for the recorded rule and still lists it,
+/// marked or not: it is not known to be gone, so nothing is written beside it
+/// and its id is kept.
+#[test]
+fn a_recorded_rule_not_found_that_is_still_listed_fails_the_lookup() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    for tags in [vec![marker(UUID)], Vec::new()] {
+        let run = Run::new();
+        run.hold(GONE, "Out of reach", &tags);
+        run.hold(HELD_ID, "Staged again", &[marker(UUID)]);
+        run.script(|body| answer(200, &error(&body["id"], -32002, "Resource not found", None)));
+        let request =
+            DeployRequest::new(GONE, Operation::Update, create_body()).marked(UUID, Vec::new());
+        let failed = run
+            .send(&bitdefender::Bitdefender::default(), &request)
+            .unwrap_err();
+        assert_eq!(run.methods(), ["updateCustomRule", "getCustomRulesList"]);
+        assert_eq!(failed.failure.code, bitdefender::RULE_LOOKUP_FAILED);
+        assert_eq!(failed.failure.field("rule_id"), Some(GONE));
+        assert!(failed.partial.is_none());
+    }
+}
+
+/// The rule such a request creates again is the one the rest of the run finds
+/// by its marker, in place of the gone one.
+#[test]
+fn a_rule_created_again_unlooked_is_the_one_found_after() {
+    use opentide_connectors::connector::{DeployRequest, Operation};
+    let run = Run::new();
+    let platform = bitdefender::Bitdefender::default();
+    run.hold(GONE, "Staged", &[marker(UUID)]);
+    let found = run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_eq!(found.remote_id.as_deref(), Some(GONE));
+    run.state().rules.remove(GONE);
+    let by_id = DeployRequest::new(GONE, Operation::Update, create_body());
+    let again = run.send(&platform, &by_id).unwrap();
+    assert_eq!(again.remote_id.as_deref(), Some(FIRST_ID));
+    let found = run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_eq!(found.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(found.events[0], adopted_event(FIRST_ID));
+}
+
 /// A request that names no rule UUID (the SDK's): a recorded rule that is
 /// gone is created again here, unlooked, as before the seam.
 #[test]
@@ -2465,7 +2507,7 @@ fn a_lost_rule_adopted_on_a_name_conflict_is_not_said_recreated() {
 #[test]
 fn a_recorded_rule_gone_with_none_or_several_marked() {
     use opentide_connectors::connector::{DeployRequest, Operation};
-    // None but the gone id itself, as a stale listing has it: created again.
+    // None: created again.
     let request =
         DeployRequest::new(GONE, Operation::Update, create_body()).marked(UUID, Vec::new());
     let none = Run::new();
@@ -2474,7 +2516,7 @@ fn a_recorded_rule_gone_with_none_or_several_marked() {
         answer(
             200,
             &json!({"jsonrpc": "2.0", "id": body["id"], "result": {
-                "items": [{"id": GONE, "name": "x", "tags": [format!("opentide:{UUID}")]}],
+                "items": [],
                 "pagesCount": 1,
             }}),
         )
