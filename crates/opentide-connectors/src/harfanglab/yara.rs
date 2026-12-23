@@ -15,7 +15,7 @@
 //! Framework's form (`count`, `next`, `results`), and that it returns `id`, `content` and
 //! `source_id` for each file. An answer in another form fails the lookup, never passes it. A
 //! create's answer is known: HarfangLab 6.3.25 gives the id in its `status` entry
-//! ([`created_id`]).
+//! (`created_id`).
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
