@@ -9,7 +9,7 @@
 //! (#4606).
 //!
 //! Each platform names the `setup` keys that tell its backends apart
-//! ([`key`]). Two tenants are of one backend unless a key shows otherwise: a
+//! (`key`). Two tenants are of one backend unless a key shows otherwise: a
 //! variable this run does not set, or a login that differs where the address
 //! does not name the organization, leaves it open ([`Peer::certain`] is then
 //! `false`), and the guards keep the rule. No value read here is ever put in

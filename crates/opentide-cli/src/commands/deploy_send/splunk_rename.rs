@@ -68,7 +68,6 @@ pub(super) fn decide(
     if leaves_production {
         return Rename::Send(RenameCleanup::Nothing {
             own: own().filter(|own| staged(own)),
-            elsewhere: None,
         });
     }
     let Some(record) = record else {
@@ -221,10 +220,13 @@ impl Sender<'_, '_> {
             this_change(self.cx.env),
             (deleting, &staged),
         );
-        if let Rename::Send(RenameCleanup::Nothing { elsewhere, .. }) = &mut rename {
-            *elsewhere = self.with_planning(|planning| {
+        if let Rename::Send(RenameCleanup::Nothing { own }) = &mut rename
+            && let Some(shared) = self.with_planning(|planning| {
                 planning.production_elsewhere(PLATFORM, tenant, release_tenant)
-            });
+            })
+        {
+            let own = own.take();
+            rename = Rename::Send(RenameCleanup::NothingShared { own, shared });
         }
         rename
     }
@@ -388,10 +390,7 @@ mod tests {
         );
         assert_eq!(
             release(&record, None, &|_| true),
-            Rename::Send(RenameCleanup::Nothing {
-                own: None,
-                elsewhere: None
-            })
+            Rename::Send(RenameCleanup::Nothing { own: None })
         );
     }
 
@@ -429,10 +428,7 @@ mod tests {
         let (_dir, alone) = record_alone();
         assert_eq!(
             release(&alone, pr(41), &|_| true),
-            Rename::Send(RenameCleanup::Nothing {
-                own: None,
-                elsewhere: None
-            })
+            Rename::Send(RenameCleanup::Nothing { own: None })
         );
     }
 
@@ -454,17 +450,13 @@ mod tests {
             release(&record, pr(41), &|_| true),
             Rename::Send(RenameCleanup::Nothing {
                 own: Some("Old".to_owned()),
-                elsewhere: None,
             })
         );
         // The tip unread, or the name production's: the record keeps it, so
         // the cleanup does not say it moved.
         assert_eq!(
             release(&record, pr(41), &|_| false),
-            Rename::Send(RenameCleanup::Nothing {
-                own: None,
-                elsewhere: None
-            })
+            Rename::Send(RenameCleanup::Nothing { own: None })
         );
         assert_eq!(
             decide(
