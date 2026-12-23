@@ -8,7 +8,7 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
             artifact; without one, the last commit a day before the head), the
             diff base..head of the `.rs` files (a file whose mutants an earlier
             night's time box did not reach, from that night's base, for up to
-            CARRY_DAYS), its mutants (`cargo mutants --list`) and the shards to
+            CARRY_DAYS) without the lines that only moved, its mutants (`cargo mutants --list`) and the shards to
             split them into, by each package's measured cost per mutant (the
             last night's `costs`, else SEED_SECONDS): a package that needs more
             than one shard's time gets shards of its own (`--package P --shard
@@ -64,8 +64,9 @@ import re
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
@@ -692,16 +693,169 @@ def carried_files(
     return due, dropped
 
 
-def night_diff(base: str, head: str, carried: Mapping[str, str], git: Run) -> str:
-    """The `.rs` changes base..head, each carried file from its own base instead."""
+# --- Moved lines -------------------------------------------------------------------
+
+#: The letters and digits a run of added lines shares with removed ones to be a move and not a
+#: coincidence (git's own bound for `--color-moved`).
+MOVED = 20
+_HUNK = re.compile(r"@@ -(\d+)(,0)?[,\d]* \+(\d+)(,0)?[,\d]* @@(.*)")
+_VERUS = re.compile(r"^[ \t]*verus!\s*\{", re.MULTILINE)
+
+
+@dataclass
+class Hunk:
+    """One hunk of a file's diff: its first line on each side, its header's end and its body."""
+
+    old: int
+    new: int
+    tail: str
+    lines: list[str]
+
+    def removed(self) -> Iterator[tuple[int, str]]:
+        """The lines it removes: their number in the old file and their text, trimmed."""
+        old = [line for line in self.lines if line[0] in " -"]
+        return ((n, t[1:].strip()) for n, t in enumerate(old, self.old) if t[0] == "-")
+
+
+def read_hunks(section: str) -> tuple[str, list[Hunk]]:
+    """One file's diff as its header and its hunks."""
+    header, *texts = re.split(r"^(?=@@ )", section, flags=re.MULTILINE)
+    hunks: list[Hunk] = []
+    for text in texts:
+        first, *lines = text.removesuffix("\n").split("\n")
+        match = _HUNK.fullmatch(first)
+        if match is None:
+            raise ValueError(f"not a hunk header: {first!r}")
+        # A side with no line names the line before it.
+        old, new = (int(match[i]) + (match[i + 1] is not None) for i in (1, 3))
+        hunks.append(Hunk(old, new, match[5], lines))
+    return header, hunks
+
+
+def write_hunks(header: str, hunks: Sequence[Hunk]) -> str:
+    """The diff of one file, its hunks counted again; empty when no line of it changed."""
+    written: list[str] = []
+    shift = 0
+    for hunk in hunks:
+        signs = [line[0] for line in hunk.lines]
+        old, new = (signs.count(" ") + signs.count(sign) for sign in "-+")
+        if "+" not in signs and "-" not in signs:
+            continue
+        written.append(
+            f"@@ -{hunk.new - shift - (old == 0)},{old} +{hunk.new - (new == 0)},{new} @@"
+            + "\n".join([hunk.tail, *hunk.lines])
+            + "\n"
+        )
+        shift += new - old
+    return header + "".join(written) if written else ""
+
+
+def _never_mutated(text: str) -> list[range]:
+    """The lines of a source that stand in a `verus!` block: a macro, which no night mutated."""
+    found: list[range] = []
+    end = 0
+    while (block := _VERUS.search(text, end)) is not None:
+        end = _closing(text, block.end() - 1)
+        found.append(range(text.count("\n", 0, block.start()) + 1, text.count("\n", 0, end) + 2))
+    return found
+
+
+def without_moves(parts: Sequence[tuple[str, str]], git: Run, excluded: Sequence[str] = ()) -> str:
+    """The diffs of `parts` (each with the commit it starts from) as one, the lines that only
+    moved turned into context, which cargo-mutants does not mutate: splitting a file is not new
+    code (`git diff -M` knows only files moved whole).
+
+    A run of added lines is a move when the night removed the same run elsewhere, whatever its
+    indentation. Each removed line pays for one added line, so a copy is new. No source of a move
+    are lines no earlier night could mutate: those of a `verus!` block, and those of a file
+    `.cargo/mutants.toml` excludes (`excluded`).
+
+    Not git's `--color-moved`: it does not say where a run came from, and it cannot see one
+    between a carried file and the rest, which are diffed from different commits.
+    """
+    sections = [(since, *read_hunks(text)) for since, diff in parts for text in cut(diff).values()]
+    # The removed lines, trimmed, by section and number in the old file; and where each text was.
+    gone: dict[tuple[int, int], str] = {}
+    places: dict[str, list[tuple[int, int]]] = {}
+    for at, (since, header, hunks) in enumerate(sections):
+        source = re.search(r"^--- a/(.+)$", header, re.MULTILINE)
+        removed = [line for hunk in hunks for line in hunk.removed()]
+        if source is None or not removed or any(fnmatch(source[1], g) for g in excluded):
+            continue
+        macros = _never_mutated(git("git", "show", f"{since}:{source[1]}"))
+        for number, text in removed:
+            if not any(number in lines for lines in macros):
+                gone[at, number] = text
+                places.setdefault(text, []).append((at, number))
+
+    def shared(added: Sequence[str], start: int, at: int, number: int) -> int:
+        """How many lines added from `start` on the night removed from line `number` on."""
+        size = 0
+        while gone.get((at, number + size)) == added[start + size]:
+            size += 1
+        return size
+
+    for lines in (hunk.lines for _, _, hunks in sections for hunk in hunks):
+        # The added lines, trimmed; a newline, which no trimmed line equals, for any other.
+        added = [line[1:].strip() if line[0] == "+" else "\n" for line in lines] + ["\n"]
+        origin: dict[int, tuple[int, int]] = {}
+        for start, text in enumerate(added):
+            # A run starts at a line with a word in it: a `}` is in thousands of places.
+            if start in origin or not re.search(r"\w", text):
+                continue
+            size, at, number = max(
+                ((shared(added, start, *place), *place) for place in places.get(text, ())),
+                default=(0, 0, 0),
+            )
+            if len(re.findall(r"[^\W_]", "".join(added[start : start + size]))) >= MOVED:
+                origin |= {start + n: (at, number + n) for n in range(size)}
+                for n in range(size):
+                    del gone[at, number + n]
+        for index, (at, number) in origin.items():
+            # Beside a line it did not move with, a moved line stays new: code was put in, taken
+            # out or put in another order there. An added line beside it says so itself.
+            if all(
+                origin.get(index + step, (at, number + step)) == (at, number + step)
+                and (index + step in origin or lines[index + step][0] != " ")
+                for step in (-1, 1)
+                if 0 <= index + step < len(lines)
+            ):
+                lines[index] = " " + lines[index][1:]
+    return "".join(write_hunks(header, hunks) for _, header, hunks in sections)
+
+
+def cut(diff: str) -> dict[str, str]:
+    """A diff by file (its path at the head, or the path it had), without the files it changes no
+    line of."""
+    files: dict[str, str] = {}
+    for section in re.split(r"^(?=diff --git )", diff, flags=re.MULTILINE):
+        header = section.split("\n@@ ", 1)[0]
+        for path in re.findall(r"^(?:--- a|\+\+\+ b)/(.+)$", header, re.MULTILINE)[-1:]:
+            files[path] = section
+    return files
+
+
+def excluded_globs(root: Path) -> list[str]:
+    """The files `.cargo/mutants.toml` keeps out of every run."""
+    settings = root / ".cargo" / "mutants.toml"
+    if not settings.is_file():
+        return []
+    return tomllib.loads(settings.read_text(encoding="utf-8")).get("exclude_globs", [])
+
+
+def night_diff(
+    base: str, head: str, carried: Mapping[str, str], git: Run, excluded: Sequence[str] = ()
+) -> str:
+    """The `.rs` changes base..head, each carried file from its own base instead, without the
+    lines that only moved."""
 
     def diff(since: str, *paths: str) -> str:
         # -M: a moved file's unchanged lines are not new code.
         return git("git", "diff", "--no-ext-diff", "--no-color", "-M", since, head, "--", *paths)
 
-    parts = [diff(base, "*.rs", *(f":(exclude){file}" for file in carried))]
-    parts += [diff(since, file) for file, since in carried.items()]
-    return "".join(part for part in parts if part.strip())
+    parts = [(base, diff(base, "*.rs", *(f":(exclude){file}" for file in carried)))]
+    parts += [(since, diff(since, file)) for file, since in carried.items()]
+    return without_moves(parts, git, excluded)
 
 
 # --- Proved code -------------------------------------------------------------------
@@ -1081,7 +1235,7 @@ def plan(
     selection = exclusion_args(root) if kind is TESTS else selection_args(root)
     (out / BASES_FILE).write_text(json.dumps(carried, indent=2) + "\n", encoding="utf-8")
     if base is not None:
-        diff = night_diff(base, head, carried, git)
+        diff = night_diff(base, head, carried, git, excluded_globs(root))
         (out / "mutants.diff").write_text(diff, encoding="utf-8")
         if diff.strip() and (selection or kind is TESTS):
             listed = cargo(

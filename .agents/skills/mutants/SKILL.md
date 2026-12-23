@@ -140,7 +140,8 @@ night on the Rust lines that changed since the commit the last night tested (`mu
 on the whole workspace and never on a pull request. Section "Every night" of `test-strength.md` is
 the full contract. In short:
 
-1. **Plan.** `git diff -M <base> <head> -- '*.rs'`, then `cargo mutants --list --in-diff`, cut into
+1. **Plan.** `git diff -M <base> <head> -- '*.rs'` without the lines that only moved (a split file is
+   not new code), then `cargo mutants --list --in-diff`, cut into
    shards by time: each package's seconds per mutant (measured by the last report, kept in
    `mutants-state`'s `costs`) times its mutants, at most 72 minutes a shard. A slow package gets
    shards of its own (`--package P --shard k/n`), fast ones share (at most 16 shards, 12 at once).
