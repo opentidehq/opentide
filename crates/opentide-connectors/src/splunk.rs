@@ -2322,7 +2322,7 @@ impl Splunk {
         }
         read.log_failure();
         if read.failed() {
-            return Err(refused_call(cx, &read).into());
+            return Err(retire_failed(cx, &read, name, &namespace));
         }
         // A `200` that is not this saved search (a proxy's `{}`, another
         // name, no `content`) proves nothing: nothing is deleted on it.
@@ -2332,13 +2332,16 @@ impl Splunk {
                 tenant,
                 Some(read.answer.status),
                 format!(
-                    "Splunk's answer for the saved search {name:?} in {namespace} is not that \
-                     saved search; it is left for the next run"
+                    "Splunk's answer for the saved search {name:?} in {namespace} of tenant \
+                     {tenant:?} is not that saved search; it is left for the next run"
                 ),
                 None,
             )
             .into());
         };
+        // Every entry needs the marker, a `displaced` one too: the spec
+        // makes the check mandatory, and no fold writes a Splunk `displaced`
+        // (splunk 1.7, ownership before delete).
         let marker = format!(
             "{}{}",
             opentide_compile::splunk::RULE_MARKER,
@@ -2361,11 +2364,35 @@ impl Splunk {
             return Ok(Retired::Gone);
         }
         deleted.log_failure();
-        if deleted.failed() {
-            return Err(refused_call(cx, &deleted).into());
+        // A `200` is deleted; any other answer, another `2xx` included,
+        // fails the copy (splunk 1.7, step 3).
+        if deleted.answer.status != 200 {
+            return Err(retire_failed(cx, &deleted, name, &namespace));
         }
         Ok(Retired::Deleted)
     }
+}
+
+/// The error a failed retire read or `DELETE` is: [`refused_call`]'s scope
+/// (a `401` the tenant's), its message naming the saved search, the app and
+/// the tenant.
+fn retire_failed(
+    cx: TenantContext<'_>,
+    reply: &Reply,
+    name: &str,
+    namespace: &str,
+) -> crate::connector::DeployError {
+    let tenant = &cx.tenant.label.tenant;
+    let message = format!(
+        "{}; the saved search {name:?} in {namespace} of tenant {tenant:?} is left for the \
+         next run",
+        reply.http_error()
+    );
+    let status = Some(reply.answer.status);
+    if reply.answer.status == 401 {
+        return ConnectorError::authentication(PLATFORM, tenant, status, message).into();
+    }
+    ConnectorError::refused(PLATFORM, tenant, status, message, None).into()
 }
 
 /// The description of the saved search *name* that *answer*

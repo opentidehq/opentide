@@ -915,6 +915,7 @@ fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
 
 /// The Splunk staging copy: the saved search's name.
 const SPLUNK_COPY: &str = "Staged rule";
+const SPLUNK_SAVED: &str = "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/";
 const SPLUNK_SEARCH: &str =
     "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/Staged+rule";
 /// The Splunk token of the replay, redacted in its requests.
@@ -961,6 +962,20 @@ fn splunk_missing_xml() -> SplunkAnswer {
 /// whose read of it answers *read* and, when *delete* is some, whose
 /// `DELETE` answers that.
 fn retire_splunk(read: SplunkAnswer, delete: Option<SplunkAnswer>) -> Replayed {
+    retire_splunk_named(SPLUNK_COPY, "Staged+rule", read, delete, false)
+}
+
+/// [`retire_splunk`] on the saved search *name*, `encoded` in its URL, and,
+/// when *second*, a second record ([`OTHER`]'s, binding `Other rule`),
+/// whose read the replay does not hold.
+fn retire_splunk_named(
+    name: &str,
+    encoded: &str,
+    read: SplunkAnswer,
+    delete: Option<SplunkAnswer>,
+    second: bool,
+) -> Replayed {
+    let search = format!("{SPLUNK_SAVED}{encoded}");
     let cassette =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/splunk/deploy.json");
     let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
@@ -978,13 +993,9 @@ fn retire_splunk(read: SplunkAnswer, delete: Option<SplunkAnswer>) -> Replayed {
         interaction.response.body = Body::Text(text);
         interaction
     };
-    let mut interactions = vec![answer(
-        "GET",
-        format!("{SPLUNK_SEARCH}?output_mode=json"),
-        read,
-    )];
+    let mut interactions = vec![answer("GET", format!("{search}?output_mode=json"), read)];
     if let Some(delete) = delete {
-        interactions.push(answer("DELETE", SPLUNK_SEARCH.to_owned(), delete));
+        interactions.push(answer("DELETE", search.clone(), delete));
     }
     cassette.interactions = interactions;
     let proxy = Proxy::start(
@@ -1000,7 +1011,16 @@ fn retire_splunk(read: SplunkAnswer, delete: Option<SplunkAnswer>) -> Replayed {
         "splunk",
         "url = \"splunk.invalid\"\ntoken = \"$SPLUNK_TOKEN\"\n",
     );
-    let record = write_record(ws.path(), "splunk", SPLUNK_COPY);
+    let record = write_record(ws.path(), "splunk", name);
+    if second {
+        let binding = serde_json::to_string(name).unwrap();
+        let other = std::fs::read_to_string(&record)
+            .unwrap()
+            .replace(UUID, OTHER)
+            .replace(&format!("\"lab\": {binding}"), "\"lab\": \"Other rule\"");
+        assert!(other.contains("Other rule"), "{other}");
+        std::fs::write(record.with_file_name(format!("{OTHER}.json")), other).unwrap();
+    }
     let report = retire(ws.path(), &env);
     Replayed {
         report,
@@ -1074,11 +1094,21 @@ fn splunk_keeps_a_copy_behind_a_route_404_or_a_refused_delete() {
     );
     let run = retire_splunk(route, None);
     assert_kept(&run.report, &run.record, "404");
+    assert_kept(
+        &run.report,
+        &run.record,
+        "\"Staged rule\" in /servicesNS/nobody/search/ of tenant \"lab\"",
+    );
     assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
     let marked = format!("opentide rule {UUID}");
     let run = retire_splunk(splunk_described(&marked), Some((500, json!({}))));
     assert_kept(&run.report, &run.record, "500");
     assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+    // A `DELETE` answered with another `2xx` than `200` is not deleted.
+    let run = retire_splunk(splunk_described(&marked), Some((202, json!({}))));
+    assert_kept(&run.report, &run.record, "202");
     assert_eq!(run.mismatches, 0);
 }
 
@@ -1102,4 +1132,52 @@ fn splunk_keeps_a_copy_whose_read_is_not_that_saved_search() {
         assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
         assert_eq!(run.mismatches, 0);
     }
+}
+
+/// A refused token fails the tenant: the next record's saved search on it
+/// is not asked for.
+#[test]
+fn splunk_fails_the_tenant_on_a_refused_token() {
+    let refused = (
+        401,
+        json!({"messages": [{"type": "WARN", "text": "call not properly authenticated"}]}),
+    );
+    let run = retire_splunk_named(SPLUNK_COPY, "Staged+rule", refused, None, true);
+    assert_eq!(
+        run.report.outcome.exit_code,
+        ExitCode::Failure,
+        "{:?}",
+        run.report
+    );
+    assert!(run.record.exists());
+    assert_eq!(
+        entries(&run.report, "staging_retire_failed").len(),
+        2,
+        "{:?}",
+        run.report
+    );
+    assert_eq!(run.calls, [format!("GET {SPLUNK_SEARCH}?output_mode=json")]);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A name with reserved characters is URL-encoded in the path, as deploy
+/// encodes it, and compared to the answer's name as recorded.
+#[test]
+fn splunk_encodes_the_saved_searchs_name() {
+    let name = "a/b & c?é";
+    let encoded = "a%2Fb+%26+c%3F%C3%A9";
+    let read = splunk_entry(
+        name,
+        &json!({"description": format!("opentide rule {UUID}")}),
+    );
+    let run = retire_splunk_named(name, encoded, read, Some((200, json!({}))), false);
+    assert_deleted(&run.report, name, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            format!("GET {SPLUNK_SAVED}{encoded}?output_mode=json"),
+            format!("DELETE {SPLUNK_SAVED}{encoded}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
 }
