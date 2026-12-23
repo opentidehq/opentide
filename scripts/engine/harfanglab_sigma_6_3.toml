@@ -145,3 +145,451 @@ name = "agent"
 summary = "The HarfangLab agent that reported an event (`Agent*`)."
 prefixes = ["Agent"]
 categories = ["*"]
+
+# --- #4205: the fields of a Windows event log record ---------------------------------------------
+# What a HarfangLab 6.3.25 tenant's compiler accepts for the eight Windows services and for
+# windows/eventlog, which take the same fields (#4197's recording of 2026-12-23: 86 names, the shared
+# families aside), and `EventID`, a catalogue field of eventlog the tenant accepts (#4199). The seven
+# the tenant refuses on eventlog (Computer, Keywords, Level, Message, Opcode, Provider, Task) are
+# not members. opentide-sigma gives a service with no category this family and eventlog's shared
+# families; `categories` is empty until eventlog takes the family too (#4197).
+
+[[field_sets]]
+name = "eventlog"
+summary = "The fields of a Windows event log record, which the Windows services and `eventlog` take."
+categories = []
+
+[[set_fields]]
+set = "eventlog"
+name = "Accesses"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "AccessMask"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "AccountExpires"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "AccountName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "AllowedToDelegateTo"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "AttributeLDAPDisplayName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "AuditPolicyChanges"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "AuthenticationPackageName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "CallingProcessName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "Channel"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ComputerAccountChange"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ComputerName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "DestinationAddress"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "DestinationPort"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "DisplayName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "DnsHostName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "event_data"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "EventDataBinary"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "EventDataParam1"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "EventDataParam2"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "EventID"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "FailureCode"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "GroupName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "GroupSid"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "HiveName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "HomeDirectory"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "HomePath"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ImpersonationLevel"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "IpAddress"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "LDAPDisplayName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "LogName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "LogonHours"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "LogonProcessName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "LogonType"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "MemberSid"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "NewTargetUserName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "NewUacValue"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ObjectClass"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ObjectName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ObjectType"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ObjectValueName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "OldTargetUserName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "OldUacValue"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "OperationType"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "PasswordLastSet"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "Path"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "PrimaryGroupId"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "PrivilegeList"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ProfilePath"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "Properties"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "RelativeTargetName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "SamAccountName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ScriptPath"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ServiceFileName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ServiceName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ServicePrincipalNames"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "ShareName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "SidHistory"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "Source"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "SourceAddress"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "SourceNetworkAddress"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "SourcePort"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "Status"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "SubjectDomainName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "SubjectLogonId"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "SubjectUserName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "SubjectUserSid"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetDomainName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetOutboundUserName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetSid"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetUserName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetUserSid"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "TaskName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "TicketEncryptionType"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "TicketOptions"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "updatelist"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "updateRevisionNumber"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "updateTitle"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "user_data"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserAccountControl"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserParameters"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserPrincipalName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserWorkstations"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "Value"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "Workstation"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+
+[[set_fields]]
+set = "eventlog"
+name = "WorkstationName"
+summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
