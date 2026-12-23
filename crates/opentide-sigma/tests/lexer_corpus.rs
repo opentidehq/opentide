@@ -201,9 +201,9 @@ fn lexer_texts() -> Vec<String> {
     out
 }
 
-/// The parser's input is a gate, which returns lexemes that tile unchanged: the scans' own tile,
-/// for the first lexing and for `splice`'s, so a flaw in a scan is this test failing and not a tree that misses
-/// bytes.
+/// The parser's input is a gate: lexemes that tile come back unchanged, any others are replaced.
+/// The scans' own must tile, in the first lexing and in `splice`'s, so a flaw in a scan is this
+/// test failing and not a tree that misses bytes.
 #[test]
 fn the_scans_tile_without_the_gate() {
     for text in lexer_texts() {

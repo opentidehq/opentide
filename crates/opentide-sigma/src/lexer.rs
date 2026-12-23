@@ -160,8 +160,8 @@ impl<'s> Lexer<'s> {
     }
 
     /// The column of `at`, in characters, on the current line. The calls on one line come in
-    /// order; `at` is before `col_pos` only for a quoted scalar that began on a line above, whose
-    /// column is 0 (`advance` starts the last line's count there).
+    /// order; `at` is before `col_pos` only for a quoted scalar that began on a line above, or its
+    /// anchors and tags, whose column is 0 (`advance` starts the last line's count there).
     fn col(&mut self, at: usize) -> i64 {
         let between = self
             .text
@@ -1164,6 +1164,18 @@ mod tests {
                 (K::PLAIN, "foo\n bar"),
             ]
         );
+    }
+
+    #[test]
+    fn a_quoted_key_that_began_on_a_line_above_is_at_column_zero() {
+        // Its value goes on over a line indented by one, though the key starts at column 2.
+        for key in ["\"a\nb\"", "&x \"a\nb\""] {
+            assert_eq!(
+                lexed(&format!("  {key}: c\n d")).last(),
+                Some(&(K::PLAIN, "c\n d")),
+                "{key:?}"
+            );
+        }
     }
 
     #[test]
