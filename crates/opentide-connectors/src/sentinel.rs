@@ -1379,8 +1379,26 @@ impl Sentinel {
                  never writes (only Scheduled or NRT): not proven opentide's"
             )));
         }
-        match self.delete(cx, id).await? {
-            Ok(()) => Ok(Retired::Deleted),
+        let url = Self::rules_url(cx, Some(id))?;
+        match self
+            .arm(cx, crate::transport::Method::DELETE, &url, None)
+            .await?
+        {
+            // A `200` or `204` is deleted; another `2xx` (a `202` that only
+            // accepted it) is not (sentinel 1.7, retire step 3).
+            Ok(answer) if matches!(answer.status, 200 | 204) => Ok(Retired::Deleted),
+            Ok(answer) => Err(ConnectorError::refused(
+                PLATFORM,
+                tenant,
+                Some(answer.status),
+                format!(
+                    "ARM answered the DELETE of the analytics rule {id} with HTTP {}, not 200 \
+                     or 204; it is left for the next run",
+                    answer.status
+                ),
+                None,
+            )
+            .into()),
             Err(error) if error.status == 404 && rule_not_found(&error, id) => Ok(Retired::Gone),
             Err(error) => Err(retire_refused(cx, error)),
         }

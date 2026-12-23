@@ -1069,20 +1069,42 @@ fn sentinel_counts_arms_not_found_as_gone() {
     assert_eq!(run.mismatches, 0);
 }
 
-/// Any other `404` is the route's (a workspace that is not there), and a
-/// refused `DELETE` fails too: the copy is kept for the next run.
+/// Any other `404` is the route's (a workspace that is not there, a
+/// `NotFound` that only quotes the request's path), to the read or to the
+/// `DELETE`, and a refused `DELETE` fails too: the copy is kept for the
+/// next run. (The status is asserted as `HTTP <status>`: the uuid holds
+/// `400`.)
 #[test]
 fn sentinel_keeps_a_copy_behind_a_route_404_or_a_refused_delete() {
-    let route = json!({"error": {"code": "WorkspaceNotFound",
+    let workspace = json!({"error": {"code": "WorkspaceNotFound",
         "message": "The workspace 'soc workspace' was not found."}});
-    let run = retire_sentinel(UUID, Some((404, route)), None, false);
-    assert_kept(&run.report, &run.record, "404");
-    assert_eq!(run.calls, ["GET"]);
-    assert_eq!(run.mismatches, 0);
+    let path = json!({"error": {"code": "NotFound",
+        "message": "The resource '/subscriptions/sub-0001/resourceGroups/soc-rg' was not found."}});
+    for route in [&workspace, &path] {
+        let run = retire_sentinel(UUID, Some((404, route.clone())), None, false);
+        assert_kept(&run.report, &run.record, "HTTP 404");
+        assert_eq!(run.calls, ["GET"]);
+        assert_eq!(run.mismatches, 0);
+    }
     let read = json!({"name": UUID, "kind": "Scheduled"});
+    let run = retire_sentinel(
+        UUID,
+        Some((200, read.clone())),
+        Some((404, workspace)),
+        false,
+    );
+    assert_kept(&run.report, &run.record, "HTTP 404");
+    assert_eq!(run.calls, ["GET", "DELETE"]);
+    assert_eq!(run.mismatches, 0);
     let refused = json!({"error": {"code": "BadRequest", "message": "Rule is in use."}});
-    let run = retire_sentinel(UUID, Some((200, read)), Some((400, refused)), false);
-    assert_kept(&run.report, &run.record, "400");
+    let run = retire_sentinel(UUID, Some((200, read.clone())), Some((400, refused)), false);
+    assert_kept(&run.report, &run.record, "HTTP 400");
+    assert_eq!(run.calls, ["GET", "DELETE"]);
+    assert_eq!(run.mismatches, 0);
+    // A `DELETE` answered with another `2xx` than `200` or `204` is not
+    // deleted.
+    let run = retire_sentinel(UUID, Some((200, read)), Some((202, json!(""))), false);
+    assert_kept(&run.report, &run.record, "HTTP 202, not 200 or 204");
     assert_eq!(run.calls, ["GET", "DELETE"]);
     assert_eq!(run.mismatches, 0);
 }
@@ -1094,6 +1116,7 @@ fn sentinel_keeps_a_copy_behind_a_route_404_or_a_refused_delete() {
 fn sentinel_keeps_a_copy_whose_read_is_not_that_rule() {
     for read in [
         json!({"name": OTHER, "kind": "Scheduled"}),
+        json!({"name": null, "kind": "Scheduled"}),
         json!({"name": UUID}),
         json!({}),
         json!({"name": UUID, "kind": 3}),
