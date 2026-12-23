@@ -2039,6 +2039,47 @@ fn an_unconfirmed_create_adopted_that_fails_keeps_the_adopted_id() {
     }
 }
 
+/// The key refused for the listing that would settle an unconfirmed create
+/// stops the tenant, and the user is still told that a create was sent twice.
+#[test]
+fn a_listing_refused_after_an_unconfirmed_create_keeps_the_retried_warning() {
+    let run = Run::new();
+    run.script(|_| ResponseTemplate::new(200).set_delay(Duration::from_secs(2)));
+    run.script(|body| {
+        let details = Some("The rule name already exists");
+        answer(200, &error(&body["id"], -32602, "Invalid params", details))
+    });
+    run.script(|_| ResponseTemplate::new(401));
+    let (tenant, http) = run.tenant("", Duration::from_millis(300));
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let request = named_create();
+    let failed =
+        block_on(bitdefender::Bitdefender::default().deploy_with(cx, &request, &run.pacer))
+            .unwrap()
+            .unwrap_err();
+    assert_eq!(
+        run.methods(),
+        ["createCustomRule", "createCustomRule", "getCustomRulesList"]
+    );
+    assert_eq!(
+        (failed.scope, failed.failure.code),
+        (DeployScope::Tenant, bitdefender::TENANT_UNAUTHORIZED)
+    );
+    let partial = failed.partial.as_deref().unwrap();
+    assert_eq!(partial.warnings.len(), 1);
+    assert_eq!(partial.warnings[0].code, bitdefender::CREATE_RETRIED);
+    assert_eq!(
+        (partial.remote_id.as_deref(), partial.events.len()),
+        (None, 0)
+    );
+    assert_eq!(state_after(failed, None), StateChange::None);
+}
+
 /// #4323: a recorded rule gone, a lookup that finds none, then a name conflict
 /// whose rule is adopted and refuses the update: nothing was created again,
 /// so no `bitdefender_rule_recreated`, and the adopted id replaces the stale

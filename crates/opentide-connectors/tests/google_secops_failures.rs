@@ -594,6 +594,47 @@ fn an_unarchive_that_answers_not_found_is_the_rule_gone() {
     });
 }
 
+/// #4345: a `404` that is not Google's own (a proxy's page, another status in
+/// the envelope) never reads as the rule gone, whichever request it answers:
+/// the rule fails, stays bound, and no second one is created.
+#[test]
+fn a_404_that_is_not_googles_never_creates_a_second_rule() {
+    let page = || ResponseTemplate::new(404).set_body_string("<html>Not Found</html>");
+    let other = || google_error(404, "FAILED_PRECONDITION", "m");
+    let requests = [
+        (on("GET", &rule_path()), "google_secops_request_failed"),
+        (on("GET", &deployment()), "google_secops_request_failed"),
+        (
+            patch(&deployment(), "archived"),
+            "google_secops_deployment_failed",
+        ),
+        (patch(&rule_path(), "text"), "google_secops_request_failed"),
+        (patch(&rule_path(), "scope"), "google_secops_request_failed"),
+        (
+            patch(&deployment(), "enabled"),
+            "google_secops_deployment_failed",
+        ),
+    ];
+    for (at, (request, code)) in requests.into_iter().enumerate() {
+        runtime().block_on(async {
+            let api = server().await;
+            let answered = if at % 2 == 0 { page() } else { other() };
+            // Mounted first, so it answers before the rules held below.
+            serve(&api, request, answered, 1).await;
+            bound_rule(&api, "rule old {}").await;
+            serve(&api, on("POST", VERIFY), verified(), ..).await;
+            serve(&api, on("PATCH", &rule_path()), ok(), ..).await;
+            serve(&api, on("PATCH", &deployment()), ok(), ..).await;
+            serve(&api, on("POST", "/rules"), ok(), 0).await;
+            let outcome = deploy(&api, &rule(Action::Update(ID.to_owned()))).await;
+            assert_eq!(codes(&outcome).0, [code], "request {at}");
+            assert_eq!(outcome.state, IdChange::Keep, "request {at}");
+            assert!(!codes(&outcome).1.contains(&"google_secops_rule_recreated"));
+            api.verify().await;
+        });
+    }
+}
+
 /// The run state of a rule just created is not a bound rule's: a `404` there
 /// fails the rule, its id recorded, and it is not created a second time.
 #[test]

@@ -206,6 +206,11 @@ async fn creates(api: &MockServer, times: u64) {
     .await;
 }
 
+/// No rule is created.
+async fn creates_nothing(api: &MockServer) {
+    serve(api, on("POST", "/rules"), ok(), 0).await;
+}
+
 /// `id` held with an older text, enabled: its update verifies and patches
 /// the text.
 async fn holds(api: &MockServer, id: &str) {
@@ -1032,33 +1037,92 @@ fn a_recorded_rule_lost_at_its_deployment_update_with_none_marked_is_created_aga
     });
 }
 
-/// A disable whose text does not compile, and whose rule then answers `404`:
-/// the rule fails with the compile error, never a success, and its lost id
-/// is forgotten, so the next deploy looks it up by its marker.
+/// A disable of the recorded rule `ID`, naming its marker.
+fn marked_disable() -> DeployRequest {
+    DeployRequest::new(ID, Operation::Disable, body(UUID)).marked(UUID, Vec::new())
+}
+
+/// `text`, verified once for each of `times` rules, does not compile.
+async fn does_not_compile(api: &MockServer, times: u64) {
+    let error = json!({"message": "bad", "severity": "ERROR", "position": {"startLine": 1}});
+    let refused = answer(200, json!({"compilationDiagnostics": [error]}));
+    serve(api, on("POST", ":verifyRuleText"), refused, times).await;
+}
+
+/// The warning of a rule to disable that the instance lost.
+const MISSING: (&str, &str) = (
+    "google_secops_rule_missing",
+    "the recorded rule no longer exists on the instance; its id is removed",
+);
+
+/// #4345: a disable whose rule is lost at its run state disables the rule
+/// that carries its marker, whether or not the text compiles: one that does
+/// not fails the rule, which is disabled and recorded all the same.
 #[test]
-fn a_disable_that_failed_before_its_rule_was_found_gone_keeps_the_failure() {
+fn a_disable_that_finds_its_rule_gone_last_disables_the_marked_rule() {
+    for compiles in [true, false] {
+        runtime().block_on(async {
+            let api = server().await;
+            let (old, times) = if compiles {
+                (text(UUID), 0)
+            } else {
+                (format!("{}\n", text(UUID)), 2)
+            };
+            lost_after_its_reads(&api, old.clone(), false).await;
+            does_not_compile(&api, times).await;
+            serve(&api, listing(), page(&[(HELD, old.clone())]), 1).await;
+            let held = answer(200, json!({"text": old, "etag": "e1"}));
+            serve(&api, on("GET", &format!("/rules/{HELD}")), held, 1).await;
+            let deployment = format!("/rules/{HELD}/deployment");
+            let enabled = answer(200, json!({"enabled": true}));
+            serve(&api, on("GET", &deployment), enabled, 1).await;
+            let disabled = on("PATCH", &deployment).and(wiremock::matchers::body_partial_json(
+                json!({"enabled": false}),
+            ));
+            serve(&api, disabled, ok(), 1).await;
+            creates_nothing(&api).await;
+            let sent = deploy(&api, &marked_disable()).await;
+            let done = if compiles {
+                sent.unwrap()
+            } else {
+                let error = sent.unwrap_err();
+                assert_eq!(error.scope, DeployScope::Rule);
+                assert_eq!(error.failure.code, "google_secops_verify_failed");
+                assert_eq!(error.more, []);
+                *error.partial.unwrap()
+            };
+            assert_eq!(done.remote_id.as_deref(), Some(HELD));
+            assert_eq!(events(&done), [named("google_secops_rule_adopted", HELD)]);
+            if compiles {
+                assert_eq!(warnings(&done), [MISSING]);
+            }
+            api.verify().await;
+        });
+    }
+}
+
+/// With no marked rule there is nothing to disable, so the text that does
+/// not compile is no failure: the id is missing, and forgotten.
+#[test]
+fn a_disable_that_does_not_compile_and_finds_no_rule_is_the_missing_id() {
     runtime().block_on(async {
         let api = server().await;
         lost_after_its_reads(&api, "rule old {}".to_owned(), false).await;
-        let error = json!({"message": "bad", "severity": "ERROR", "position": {"startLine": 1}});
-        let refused = answer(200, json!({"compilationDiagnostics": [error]}));
-        serve(&api, on("POST", ":verifyRuleText"), refused, 1).await;
-        serve(&api, listing(), page(&[(HELD, text(UUID))]), 0).await;
-        let disable =
-            DeployRequest::new(ID, Operation::Disable, body(UUID)).marked(UUID, Vec::new());
-        let error = deploy(&api, &disable).await.unwrap_err();
-        assert_eq!(error.scope, DeployScope::Rule);
-        assert_eq!(error.failure.code, "google_secops_verify_failed");
+        does_not_compile(&api, 1).await;
+        serve(&api, listing(), page(&[]), 1).await;
+        creates_nothing(&api).await;
+        let error = deploy(&api, &marked_disable()).await.unwrap_err();
+        assert_eq!(error.failure.code, "external_id_missing");
         assert_eq!(error.more, []);
         let partial = error.partial.as_deref().unwrap();
         assert_eq!(partial.remote_id, None);
         assert_eq!(events(partial), []);
         assert_eq!(
             warnings(partial),
-            [(
-                "google_secops_rule_missing",
-                "the recorded rule no longer exists on the instance; its id is removed"
-            )]
+            [
+                MISSING,
+                ("external_id_missing", error.failure.message.as_str())
+            ]
         );
         api.verify().await;
     });

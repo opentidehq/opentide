@@ -1597,7 +1597,8 @@ fn list_url(setup: &Setup, cursor: Option<&str>) -> String {
 /// "Pull-request staging", #4375).
 fn item_scope(item: &Object) -> Option<String> {
     let held = |key: &str| item.get(key).filter(|value| !value.is_null());
-    if held("groupId").is_some() {
+    // An empty id names no group.
+    if held("groupId").is_some_and(Json::is_filled) {
         return None;
     }
     held("siteId")
@@ -3377,11 +3378,15 @@ mod tests {
                 assert_eq!(marked_item(&json(group), tenant), Ok(None), "{group}");
             }
         }
-        let no_group = r#"{"id":"1","groupId":null,"siteId":"77","accountId":"4242"}"#;
-        assert_eq!(
-            marked_item(&json(no_group), "77"),
-            Ok(Some(marked("1", &[])))
-        );
+        for no_group in [
+            r#"{"id":"1","groupId":null,"siteId":"77","accountId":"4242"}"#,
+            r#"{"id":"1","groupId":"","siteId":"77","accountId":"4242"}"#,
+        ] {
+            assert_eq!(
+                marked_item(&json(no_group), "77"),
+                Ok(Some(marked("1", &[])))
+            );
+        }
         for none in [
             r#"{"id":"3"}"#,
             r#"{"id":"3","siteId":null,"accountId":null}"#,

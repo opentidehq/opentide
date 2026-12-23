@@ -1710,13 +1710,12 @@ impl Bitdefender {
             let failed = tenant_failure(error);
             // The tenant failed on the rule a create refused for its name
             // adopted: the id found is kept, as the seam keeps it (#4323).
+            // The warnings before it (a create sent again) are kept either way.
+            let done = DeployOutcome::new(None, request.operation).with_warnings(warnings);
             return Err(match &outcome.adopted {
-                Some(id) => failed.with_partial(crate::deploy::adopt::adopted(
-                    &CODES,
-                    id,
-                    DeployOutcome::new(None, request.operation).with_warnings(warnings),
-                )),
-                None => failed,
+                Some(id) => failed.with_partial(crate::deploy::adopt::adopted(&CODES, id, done)),
+                None if done.warnings.is_empty() => failed,
+                None => failed.with_partial(done),
             });
         }
         if outcome.missing {
