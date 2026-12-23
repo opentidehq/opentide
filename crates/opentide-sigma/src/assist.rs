@@ -356,7 +356,7 @@ fn hover_value(ctx: &Ctx, token: &SyntaxToken, scalar: &SyntaxNode) -> Option<St
 
 /// What a HarfangLab service is: the catalogue transcribes no service, and HarfangLab
 /// documents none one by one, so every listed service says the same.
-const HARFANGLAB_SERVICE: &str = "A Windows event log service HarfangLab's Sigma is known to take. With no `category`, no (product, category) pair applies, and the rule's fields are not checked.";
+const HARFANGLAB_SERVICE: &str = "A Windows event log service HarfangLab's Sigma takes, under `product: windows`. With no `category`, the rule's fields are those of `eventlog`, with `event_data.` and `user_data.` members.";
 
 fn describe_identifier(name: &str, definition: &ast::MappingEntry) -> String {
     let mut out = format!("**`{name}`** · search identifier");
@@ -1055,16 +1055,29 @@ mod tests {
         let offered = completions(source, source.len(), Dialect::HarfangLab);
         assert_eq!(
             offered.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
-            ["security", "system", "powershell", "windefend"]
+            [
+                "application",
+                "security",
+                "system",
+                "powershell",
+                "powershell-classic",
+                "defender",
+                "terminalservices-remoteconnectionmanager",
+                "terminalservices-localsessionmanager",
+            ]
         );
-        assert!(offered.iter().all(|c| c.documentation.as_deref()
-            == Some("A Windows event log service HarfangLab's Sigma is known to take. With no `category`, no (product, category) pair applies, and the rule's fields are not checked.")));
+        assert!(!offered.iter().any(|c| c.label == "windefend"));
+        assert!(
+            offered
+                .iter()
+                .all(|c| c.documentation.as_deref() == Some(super::HARFANGLAB_SERVICE))
+        );
         let on =
             |rule: &str, needle: &str| hover(rule, rule.find(needle)? + 1, Dialect::HarfangLab);
         assert_eq!(
             on(RULE, "security").as_deref(),
             Some(
-                "**`security`** · service\n\nA Windows event log service HarfangLab's Sigma is known to take. With no `category`, no (product, category) pair applies, and the rule's fields are not checked."
+                "**`security`** · service\n\nA Windows event log service HarfangLab's Sigma takes, under `product: windows`. With no `category`, the rule's fields are those of `eventlog`, with `event_data.` and `user_data.` members."
             )
         );
         // A service HarfangLab's Sigma is not known to take says nothing.
@@ -1074,8 +1087,37 @@ mod tests {
         let standard = labels(source);
         assert!(standard.contains(&"sysmon".to_owned()));
         assert!(standard.contains(&"windefend".to_owned()));
-        // HarfangLab offers its four alone.
+        // HarfangLab offers its eight alone.
         assert!(!offered.iter().any(|c| c.label == "sysmon"));
+    }
+
+    #[test]
+    fn harfanglab_offers_the_event_log_fields_under_a_service_alone() {
+        let source =
+            "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:\n    ";
+        let offered = completions(source, source.len(), Dialect::HarfangLab);
+        let names: Vec<&str> = offered.iter().map(|c| c.label.as_str()).collect();
+        // The `eventlog` family the tenant accepts (#4197), with none it refuses (#4199).
+        for field in [
+            "EventID",
+            "LogName",
+            "TargetUserName",
+            "LogonType",
+            "Channel",
+        ] {
+            assert!(names.contains(&field), "{field}: {names:?}");
+        }
+        for field in ["Computer", "Message", "Provider", "CommandLine"] {
+            assert!(!names.contains(&field), "{field}");
+        }
+        let logon = offered.iter().find(|c| c.label == "LogonType");
+        assert_eq!(
+            logon.and_then(|c| c.detail.as_deref()),
+            Some("field of windows security")
+        );
+        // Under another product, a listed service offers no field.
+        let linux = source.replace("windows", "linux");
+        assert!(completions(&linux, linux.len(), Dialect::HarfangLab).is_empty());
     }
 
     const PROCESS: &str =
