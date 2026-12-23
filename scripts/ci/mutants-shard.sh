@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One shard of the night's mutants, time-boxed (nightly.yml's `mutants` job; the
+# One shard of the night's mutants, time-boxed (mutants.yml's `shards` job; the
 # skill's section on the nightly, `.agents/skills/mutants/SKILL.md`). A step of its own so
 # that every exit is tested (tests/test_ci/test_mutants_shard.py) with a stand-in for
 # cargo-mutants: the shard's outcome is the files it leaves, never a malformed

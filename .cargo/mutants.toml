@@ -1,6 +1,6 @@
 # cargo-mutants (https://mutants.rs) settings, for a run by hand and for the
-# nightly's mutation testing of each night's new code (nightly.yml's `mutants`
-# jobs, scripts/ci/nightly_mutants.py: the lines changed since the last night,
+# nightly's mutation testing of each night's new code (mutants.yml,
+# scripts/ci/nightly_mutants.py: the lines changed since the last night,
 # sharded and time-boxed, an issue labelled `mutants` per pull request with
 # new survivors). #844 ran it once over everything;
 # docs/internal/test-strength.md records what it found and how the nightly runs.

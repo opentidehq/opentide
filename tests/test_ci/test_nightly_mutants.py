@@ -1138,6 +1138,19 @@ def test_a_shard_that_reached_nothing_carries_its_files(night: dict[str, Any]) -
     assert state["pending"] == {"src/lib.rs": night["base"], "src/win.rs": night["base"]}
 
 
+def test_the_only_shard_is_read_from_the_download_folder_itself(tmp_path: Path) -> None:
+    """download-artifact puts a single match straight into its path, with no folder of its name."""
+    a = entry("src/lib.rs", 2, "replace a -> bool with true")
+    write_shard(tmp_path, [a], {"caught": [a["name"]]}, 0)
+    [only] = nm.read_shards(tmp_path, "spec-shard", 1)
+    assert only.reported and only.outcomes == {a["name"]: "caught"}
+    # One of two shards came through: which one it is, nothing says, so neither reported.
+    assert not any(s.reported for s in nm.read_shards(tmp_path, "spec-shard", 2))
+    write_shard(tmp_path / "x" / "spec-shard-0", [a], {"missed": [a["name"]]}, 2)
+    [only] = nm.read_shards(tmp_path / "x", "spec-shard", 1)
+    assert only.outcomes == {a["name"]: "missed"}
+
+
 def test_a_label_lookup_that_fails_otherwise_is_an_error() -> None:
     def gh(*argv: str, stdin: str | None = None) -> str:
         raise subprocess.CalledProcessError(1, argv, stderr="gh: Server Error (HTTP 502)")

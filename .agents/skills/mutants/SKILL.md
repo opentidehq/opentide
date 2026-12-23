@@ -27,7 +27,7 @@ skill is the working loop.
 **Score** = (caught + timeout) / (caught + timeout + missed). The workspace's record so far: 80.8% to
 83.8% on #844's first whole-crate run, 93.9% to 100% after the tests #1614 added.
 
-What it mutates (cargo-mutants 27.1.0, pinned in `nightly.yml`):
+What it mutates (cargo-mutants 27.1.0, pinned in `mutants.yml`):
 
 - **Return values.** A whole body replaced by a value of its type: `()`, `0`/`1`/`-1`, `true`/`false`,
   `String::new()`/`"xyzzy".into()`, `None`/`Some(..)`, `Ok(..)`, `vec![]`, `Default::default()`.
@@ -130,9 +130,8 @@ cargo mutants --in-place --cap-lints false -p opentide-workspace --in-diff /tmp/
 
 ## 4. The nightly
 
-`nightly.yml`'s `mutants-plan`, `mutants` and `mutants-report` jobs, through
-[`scripts/ci/nightly_mutants.py`](../../../scripts/ci/nightly_mutants.py), run cargo-mutants each
-night on the Rust lines that changed since the commit the last night tested (`mutants-state`), never
+`mutants.yml` (one plan, one matrix of shards, one report, every night at 21:41 UTC), through
+[`scripts/ci/nightly_mutants.py`](../../../scripts/ci/nightly_mutants.py), runs cargo-mutants on the Rust lines that changed since the commit the last night tested (`mutants-state`), never
 on the whole workspace and never on a pull request. Section "Every night" of `test-strength.md` is
 the full contract. In short:
 
@@ -141,7 +140,7 @@ the full contract. In short:
    those that changed since the last night first, the cheapest first, then the carried ones. They are cut
    into shards by time: each package's seconds per mutant (measured by the last report, kept in
    `mutants-state`'s `costs`) times its mutants, at most 72 minutes a shard. A slow package gets
-   shards of its own (`--package P --shard k/n`), fast ones share (at most 16 shards, 12 at once).
+   shards of its own (`--package P --shard k/n`), fast ones share (at most 16 shards a kind).
    The plan's summary lists each shard's packages and estimate; `shard-args` turns `shards.json`
    into a shard's arguments.
 2. **Shards.** Each runs `cargo mutants --in-place --in-diff ... <packages, part> --shuffle
@@ -158,7 +157,7 @@ the full contract. In short:
    not finish, or one whose shard failed (a build error, or a runner that died). The base moves on,
    unless no shard reported: then the next night tests the whole window again.
 
-Only `development`'s nights file issues and move the base: a Run workflow of nightly.yml on another branch
+Only `development`'s nights file issues and move the base: a Run workflow of mutants.yml on another branch
 files nothing. A night with more than 300 new survivors files them as one issue.
 
 **A shard that dies is not a time-box problem.** `The runner has received a shutdown signal` well
@@ -200,9 +199,8 @@ If one keeps overrunning, check its seed or measured cost, not the box.
 
 ### Spec gaps: the proved functions' night
 
-The nightly's `mutants` jobs leave out the functions Verus proves (`exclude-args`). A second set
-of jobs, `spec-gaps-plan`, `spec-gaps` and `spec-gaps-report`, mutates exactly those (`plan --kind
-spec`, `exclude-args --select`, `report --kind spec`) on its own base (`spec-gaps-state`), shards
+The tests' shards leave out the functions Verus proves (`exclude-args`). The matrix's kind `spec`
+mutates exactly those (`plan --kind spec`, `exclude-args --select`, `report --kind spec`) on its own base (`spec-gaps-state`), shards
 and time box (#4122). Its oracle is not the tests alone: cargo-mutants runs as `cargo-mutants
 mutants` with `$CARGO` set to `scripts/ci/mutants-spec-cargo.sh`, which runs the proof of the
 mutated crate (`cargo run -p xtask-verus -- -p <crate>`) before the tests. A mutant that no

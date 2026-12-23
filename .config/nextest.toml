@@ -140,7 +140,7 @@ not (
 )
 """
 
-# The nightly's mutation testing (nightly.yml's `mutants` job passes
+# The nightly's mutation testing (mutants.yml's `shards` job passes
 # `--cargo-test-arg=--profile=mutants`): the default profile's tests, each
 # process under an address-space cap (MUTANTS_TEST_AS_MB, set by the job), so a
 # mutant that loops while allocating fails its test instead of exhausting the
