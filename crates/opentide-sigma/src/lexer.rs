@@ -159,12 +159,10 @@ impl<'s> Lexer<'s> {
         self.i = end;
     }
 
-    /// The column of `at`, in characters, on the current line.
+    /// The column of `at`, in characters, on the current line. The calls on one line come in
+    /// order; `at` is before `col_pos` only for a quoted scalar that began on a line above, or its
+    /// anchors and tags, whose column is 0 (`advance` starts the last line's count there).
     fn col(&mut self, at: usize) -> i64 {
-        if at < self.col_pos {
-            self.col_pos = self.line_start;
-            self.col_val = 0;
-        }
         let between = self
             .text
             .get(self.col_pos..at)
@@ -473,11 +471,9 @@ impl<'s> Lexer<'s> {
             j += 1;
         }
         loop {
-            // `j` is at a line break (or the end): move to the next line.
-            match self.at(j)? {
-                b'\r' if self.at(j + 1) == Some(b'\n') => j += 2,
-                _ => j += 1,
-            }
+            // `j` is at a line break (or the end): move past it. The `\n` of a `\r\n` is a blank
+            // line of its own.
+            j += 1;
             let line = j;
             while self.at(j) == Some(b' ') {
                 j += 1;
@@ -1131,6 +1127,112 @@ mod tests {
                 (K::NEWLINE, "\n"),
             ]
         );
+    }
+
+    #[test]
+    fn a_tag_stops_at_a_flow_indicator_only_in_a_flow() {
+        assert_eq!(
+            lexed("!a,b c"),
+            [(K::TAG, "!a,b"), (K::WHITESPACE, " "), (K::PLAIN, "c")]
+        );
+        assert_eq!(
+            lexed("[!a,b]"),
+            [
+                (K::L_BRACK, "["),
+                (K::TAG, "!a"),
+                (K::COMMA, ","),
+                (K::PLAIN, "b"),
+                (K::R_BRACK, "]"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_key_in_a_flow_leaves_the_indentation_after_it_alone() {
+        // `foo` is at the top level: a line indented by one goes on with it, as if `a` (at
+        // column 1, in the flow) were not there.
+        assert_eq!(
+            lexed("{a: 1}\nfoo\n bar"),
+            [
+                (K::L_BRACE, "{"),
+                (K::PLAIN, "a"),
+                (K::COLON, ":"),
+                (K::WHITESPACE, " "),
+                (K::PLAIN, "1"),
+                (K::R_BRACE, "}"),
+                (K::NEWLINE, "\n"),
+                (K::PLAIN, "foo\n bar"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_quoted_key_that_began_on_a_line_above_is_at_column_zero() {
+        // Its value goes on over a line indented by one, though the key starts at column 2.
+        for key in ["\"a\nb\"", "&x \"a\nb\""] {
+            assert_eq!(
+                lexed(&format!("  {key}: c\n d")).last(),
+                Some(&(K::PLAIN, "c\n d")),
+                "{key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_colon_glued_to_a_flows_bracket_is_text() {
+        // Only a quoted scalar's colon needs no blank after it.
+        assert_eq!(
+            lexed("[[a]:b, 'c':d]"),
+            [
+                (K::L_BRACK, "["),
+                (K::L_BRACK, "["),
+                (K::PLAIN, "a"),
+                (K::R_BRACK, "]"),
+                (K::PLAIN, ":b"),
+                (K::COMMA, ","),
+                (K::WHITESPACE, " "),
+                (K::SQUOTED, "'c'"),
+                (K::COLON, ":"),
+                (K::PLAIN, "d"),
+                (K::R_BRACK, "]"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plain_scalar_goes_on_past_every_kind_of_blank_line() {
+        // Each break before the last line, and that line's own indentation, which decides
+        // whether it goes on (`b` is deeper than the key `k`, at the margin it is not).
+        for breaks in ["\n", "\r", "\r\n", "\n\n", "\n\r", "\r\n\r\n", "\n \t\r\n"] {
+            let on = format!("a{breaks} b");
+            assert_eq!(
+                lexed(&format!("k: {on}")),
+                [
+                    (K::PLAIN, "k"),
+                    (K::COLON, ":"),
+                    (K::WHITESPACE, " "),
+                    (K::PLAIN, on.as_str()),
+                ],
+                "{breaks:?}"
+            );
+            assert_eq!(
+                lexed(&format!("k: a{breaks}b")).get(3),
+                Some(&(K::PLAIN, "a")),
+                "{breaks:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_block_header_takes_at_most_two_indicators() {
+        assert_eq!(lexed("|+-1"), [(K::BLOCK_HEADER, "|+-"), (K::PLAIN, "1")]);
+    }
+
+    #[test]
+    fn a_hexadecimal_escape_takes_no_sign() {
+        assert_eq!(super::read_escapes(r"\x+1", None), r"\x+1");
+        assert_eq!(super::read_escapes(r"\u+041", None), r"\u+041");
+        assert_eq!(super::read_escapes(r"\x41\u0042", None), "AB");
     }
 
     #[test]

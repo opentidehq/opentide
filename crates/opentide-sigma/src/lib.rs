@@ -267,12 +267,14 @@ pub fn debug_node_kinds() -> Vec<String> {
     syntax::node_kinds()
 }
 
-/// How many lexings of `source` the parser's tiling gate had to replace: 0 while the lexer's
-/// scans tile, so the gate is a proof obligation and never a repair. Not part of the API.
+/// The lexings the parser reads of `source`, before its tiling gate: YAML's tokens, and those with
+/// the field keys and conditions cut into pieces when there are any. Each its lexemes' kinds and
+/// byte ranges: what the lexer corpus test holds to tile, so the gate never replaces one. Not part
+/// of the API.
 #[doc(hidden)]
 #[must_use]
-pub fn debug_gate_repairs(source: &str) -> usize {
-    parser::gate_repairs(source)
+pub fn debug_lexings(source: &str) -> Vec<Vec<(SyntaxKind, std::ops::Range<usize>)>> {
+    parser::lexings(source).into_iter().map(ranges).collect()
 }
 
 /// The tree of `source` and how many syntax errors it has: what the `.ungram` conformance test
@@ -307,7 +309,12 @@ pub fn debug_roundtrip(source: &str) -> (String, usize) {
 #[doc(hidden)]
 #[must_use]
 pub fn debug_lex(source: &str) -> Vec<(SyntaxKind, std::ops::Range<usize>)> {
-    lexer::lex(source)
+    ranges(lexer::lex(source))
+}
+
+/// Each lexeme's kind and byte range.
+fn ranges(lexemes: Vec<opentide_parse::Lexeme>) -> Vec<(SyntaxKind, std::ops::Range<usize>)> {
+    lexemes
         .into_iter()
         .map(|l| (SyntaxKind::from_raw(l.kind), l.range.into()))
         .collect()

@@ -682,6 +682,37 @@ fn a_macro_both_sides_emptied_is_a_conflict_and_one_the_run_retired_is_not() {
     assert!(conflicts.is_empty(), "{conflicts:?}");
 }
 
+#[test]
+fn a_macro_the_fold_removed_while_the_run_only_refreshed_it_is_no_conflict() {
+    // Change 1 merged and production's fold removed the macro from the tip;
+    // this run only renewed change 1's entry there.
+    let refreshed = |change: Change| {
+        let mut record = macros(&[]);
+        record.bind(&mkey("a"), Sharing::App, None, change).unwrap();
+        record
+    };
+    let base = refreshed(pr(1));
+    let ours = refreshed(Change {
+        version: None,
+        ..at(1, 1, 5)
+    });
+    let mut tip = macros(&[]);
+    let conflicts = replay_macros(&base, &ours, &mut tip, "m.json").unwrap();
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+}
+
+#[test]
+fn a_change_the_run_removed_stays_removed_when_both_sides_rebound() {
+    // Both runs rebound 100; the tip's renewed change 1, which this run
+    // removed: this run's id and its removal win.
+    let base = bound(S1, "100", &[change(1), change(2)]);
+    let ours = bound(S1, "300", &[change(2)]);
+    let mut tip = bound(S1, "200", &[at(1, 2, 5), change(2)]);
+    replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert_eq!(tip.get(S1, T), Some("300"));
+    assert_eq!(numbers(tip.changes_of(S1, T)), [2]);
+}
+
 // --- properties ---
 
 /// A change list over numbers 1 to 4: each present or not, with a version,

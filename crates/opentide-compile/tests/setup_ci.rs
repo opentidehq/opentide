@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use opentide_compile::Json;
-use opentide_compile::ci::{Options, Provider, render};
+use opentide_compile::ci::{Options, Provider, render, render_cleanup};
 
 fn cases() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ci");
@@ -149,6 +149,40 @@ fn pipelines_match_the_recording() {
             ));
         } else if let Some(difference) = first_difference(&recorded, &rendered) {
             problems.push(format!("{name}: {difference}"));
+        }
+        // The staging cleanup's own file (GitHub, Azure), recorded beside
+        // the pipeline as `<case>.cleanup.yml`; none for GitLab or without
+        // the staging job.
+        let cleanup = case.with_extension("cleanup.yml");
+        let recorded = std::fs::read_to_string(&cleanup).ok();
+        let rendered = render_cleanup(&options).unwrap().map(|(_, text)| text);
+        if let (Some(dir), Some(rendered)) = (std::env::var_os("OPENTIDE_CI_RENDERED"), &rendered) {
+            std::fs::write(
+                Path::new(&dir).join(format!("{name}.cleanup.yml")),
+                rendered,
+            )
+            .unwrap();
+        }
+        match (recorded, rendered) {
+            (None, None) => {}
+            (Some(recorded), Some(rendered)) => {
+                if let Some(difference) = first_difference(&recorded, &rendered) {
+                    problems.push(format!("{name} (cleanup): {difference}"));
+                }
+            }
+            (recorded, rendered) => problems.push(format!(
+                "{name}: a cleanup file is {} but {}",
+                if recorded.is_some() {
+                    "recorded"
+                } else {
+                    "not recorded"
+                },
+                if rendered.is_some() {
+                    "rendered"
+                } else {
+                    "not rendered"
+                }
+            )),
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n\n"));
@@ -339,6 +373,13 @@ fn no_prune_writes_no_prune_and_records_it() {
     }
 }
 
+/// The inflight record folders the fold edits and the staging job publishes.
+const RECORD_FOLDERS: [&str; 3] = [
+    ".opentide/inflight/deployment",
+    ".opentide/inflight/sysdig-falco",
+    ".opentide/inflight/splunk-macros",
+];
+
 /// Every folder of deployment state the production write-back must publish
 /// (deployment-state 1.16 and 1.19): the shards, the Sysdig Falco
 /// definitions' state and the Splunk search macros' state.
@@ -349,11 +390,13 @@ const STATE_FOLDERS: [&str; 3] = [
 ];
 
 /// Each pipeline with a production write-back overlays, stages and, on a
-/// terminal failure, prints every state folder: a folder left out would lose
-/// what the deploy recorded in it (#3554).
+/// terminal failure, prints every state folder and every inflight record
+/// folder: a folder left out would lose what the deploy recorded in it
+/// (#3554), or what the fold changed in a record (#4444).
 #[test]
 fn the_production_write_back_covers_every_state_folder() {
     let listed = STATE_FOLDERS.join(" ");
+    let full = format!("{listed} {}", RECORD_FOLDERS.join(" "));
     let mut checked = 0;
     for case in cases() {
         let name = case.file_stem().unwrap().to_string_lossy().into_owned();
@@ -364,9 +407,9 @@ fn the_production_write_back_covers_every_state_folder() {
         }
         checked += 1;
         for line in [
-            format!("for state_dir in {listed}; do"),
-            format!("if git diff --cached --quiet -- {listed}; then"),
-            format!("git --no-pager diff \"$state_commit^\" \"$state_commit\" -- {listed} >&2"),
+            format!("for state_dir in {full}; do"),
+            format!("if git diff --cached --quiet -- {full}; then"),
+            format!("git --no-pager diff \"$state_commit^\" \"$state_commit\" -- {full} >&2"),
         ] {
             assert!(rendered.contains(&line), "{name}: no `{line}`");
         }

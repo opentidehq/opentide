@@ -12,14 +12,22 @@
       when: never
 {%- endmacro %}
 {#- With --drift, a scheduled pipeline, and a pipeline run by hand with
-    OPENTIDE_DRIFT set, run the drift job alone: every other job is never part
-    of one (either would otherwise deploy to production). -#}
+    OPENTIDE_DRIFT set, run the drift job alone; with the staging job, one
+    with OPENTIDE_STAGING_CLEANUP set runs `staging_cleanup` alone: every
+    other job is never part of one (either would otherwise deploy). Without
+    --drift, another schedule of the user's still runs the pipeline. -#}
+{% set scheduled = drift or staging %}
+{% set never_when = (['$CI_PIPELINE_SOURCE == "schedule"', '$OPENTIDE_DRIFT == "true"'] if drift else []) + (['$OPENTIDE_STAGING_CLEANUP == "true"'] if staging else []) %}
 {% macro not_scheduled() %}
-    - if: $CI_PIPELINE_SOURCE == "schedule" || $OPENTIDE_DRIFT == "true"
+    - if: [[ never_when | join(" || ") ]]
       when: never
 {%- endmacro %}
-{% macro install(git=false) %}
+{% macro install(git=false, reset=false) %}
   before_script:
+{% if reset %}
+    # The markers an earlier job in this checkout left (GitLab keeps .git/).
+    - [[ sh.reset_markers_plain() ]]
+{% endif %}
 {% if git %}
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
 {% endif %}
@@ -37,6 +45,7 @@
 {% set push_url = '"${OPENTIDE_PUSH_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git}"' %}
 {% set push = "git push " ~ push_url ~ ' "HEAD:$CI_DEFAULT_BRANCH"' %}
 {% set side_push = "git push " ~ push_url ~ ' "$state_commit:refs/opentide/deployment-state/$state_commit"' %}
+{% set record_side_push = "git push " ~ push_url ~ ' "$record_commit:refs/opentide/deployment-state/$record_commit"' %}
 {% set fetch = 'git fetch origin "$CI_DEFAULT_BRANCH"' %}
 {% set preamble = [sh.gitlab_push_setup() ~ "\n", 'git config user.email "gitlab-ci@opentide.local"', 'git config user.name "gitlab-ci"'] %}
 {% set image = "python:" ~ python ~ "-slim" %}
@@ -48,9 +57,16 @@ workflow:
   rules:
 {% if drift %}
     # The nightly drift schedule sets OPENTIDE_DRIFT, and so does a pipeline
-    # run by hand for drift on the default branch; any other schedule starts
-    # nothing.
+    # run by hand for drift on the default branch.
     - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_DRIFT == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+{% endif %}
+{% if staging %}
+    # The staging cleanup's schedule sets OPENTIDE_STAGING_CLEANUP, and so
+    # does a pipeline run by hand for it on the default branch.
+    - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_STAGING_CLEANUP == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+{% endif %}
+{% if drift %}
+    # Any other schedule starts nothing.
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
 {% endif %}
@@ -60,6 +76,15 @@ workflow:
 variables:
   OPENTIDE_REPO_ROOT: $CI_PROJECT_DIR
   OPENTIDE_VERSION: [[ version | scalar(4) ]]
+{% if drift %}
+  # Set to "true" by the drift schedule, or when running a pipeline by hand.
+  OPENTIDE_DRIFT: "false"
+{% endif %}
+{% if staging %}
+  # Set to "true" by the staging cleanup's schedule, or when running a
+  # pipeline by hand.
+  OPENTIDE_STAGING_CLEANUP: "false"
+{% endif %}
 
 stages:
   - validate
@@ -74,6 +99,9 @@ stages:
 {% if drift %}
   - drift
 {% endif %}
+{% if staging %}
+  - cleanup
+{% endif %}
 
 default:
   image: [[ image | scalar(4) ]]
@@ -81,7 +109,7 @@ default:
 validate:
   stage: validate
   image: [[ image | scalar(4) ]]
-{% if drift %}
+{% if scheduled %}
   rules:
 [[ not_scheduled() ]]
     - when: on_success
@@ -106,7 +134,7 @@ validate:
 generate:
   stage: generate
   image: [[ image | scalar(4) ]]
-{% if drift %}
+{% if scheduled %}
   rules:
 [[ not_scheduled() ]]
     - when: on_success
@@ -130,7 +158,7 @@ validate_query_[[ query.id ]]:
   stage: validate
   image: [[ image | scalar(4) ]]
   rules:
-{% if drift %}
+{% if scheduled %}
 [[ not_scheduled() ]]
 {% endif %}
 [[ skip_rules() ]]
@@ -148,7 +176,7 @@ validate_backtest_[[ backtest.id ]]:
   stage: validate
   image: [[ image | scalar(4) ]]
   rules:
-{% if drift %}
+{% if scheduled %}
 [[ not_scheduled() ]]
 {% endif %}
 [[ skip_rules() ]]
@@ -169,7 +197,7 @@ deploy_staging:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
-{% if drift %}
+{% if scheduled %}
 [[ not_scheduled() ]]
 {% endif %}
 [[ skip_rules() ]]
@@ -182,18 +210,49 @@ deploy_staging:
     deployment_tier: staging
     auto_stop_in: 1 week
 [[ summary("opentide staging plan") ]]
-[[ install(git=true) ]]
+[[ install(git=true, reset=true) ]]
   script:
-[[ (restore + staging_commands) | items(4) ]]
+[[ (restore + [sh.staging_overlay() ~ "\n"] + preamble + [staging_dry_run, sh.deploy_then_publish(staging_deploy, push, fetch, record_side_push) ~ "\n"]) | items(4) ]]
+  # A job cancelled after its deploy started publishes the records here (CI
+  # requirement 9). GitLab runs no after_script for a job that times out
+  # unless the runner's RUNNER_SCRIPT_TIMEOUT is below the job timeout.
+  after_script:
+[[ ([sh.publish_after_cancel(push, fetch, record_side_push) ~ "\n"]) | items(4) ]]
   needs:
     - generate
+
+# The staging cleanup (deployment-state CI requirement 10): GitLab runs no job
+# when a merge request closes, so a schedule with OPENTIDE_STAGING_CLEANUP=true
+# deletes every id a record lists under displaced or duplicates, and the
+# staging copies of a change gone stale (no run recorded it for
+# inflight_max_age, 14 days by default, and its versions are not on the
+# default branch), then publishes the records.
+staging_cleanup:
+  stage: cleanup
+  image: [[ image | scalar(4) ]]
+  rules:
+    - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_STAGING_CLEANUP == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    GIT_DEPTH: "0"
+  resource_group: [[ staging_resource_group ]]
+  # The staging environment's credentials (scoped to staging/*) reach the
+  # job; `prepare` records no deployment.
+  environment:
+    name: staging/cleanup
+    action: prepare
+[[ install(git=true, reset=true) ]]
+  script:
+[[ (preamble + [sh.cleanup_tip("$CI_DEFAULT_BRANCH") ~ "\n", sh.deploy_then_publish(staging_retire, push, fetch, record_side_push, "The staging cleanup", "ci: staging cleanup [skip ci]") ~ "\n"]) | items(4) ]]
+  after_script:
+[[ ([sh.publish_after_cancel(push, fetch, record_side_push, "the staging cleanup", "ci: staging cleanup [skip ci]") ~ "\n"]) | items(4) ]]
+  needs: []
 {% endif %}
 
 deploy_production:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
-{% if drift %}
+{% if scheduled %}
 [[ not_scheduled() ]]
 {% endif %}
 [[ skip_rules() ]]
@@ -205,7 +264,7 @@ deploy_production:
     name: production
     deployment_tier: production
 [[ summary() ]]
-[[ install(git=true) ]]
+[[ install(git=true, reset=true) ]]
   script:
 [[ (preamble + [sh.overlay(fetch) ~ "\n", dry_run, sh.deploy_then_writeback(deploy, rules, push, fetch, side_push) ~ "\n"]) | items(4) ]]
   after_script:
@@ -218,7 +277,7 @@ inflight_shards:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
-{% if drift %}
+{% if scheduled %}
 [[ not_scheduled() ]]
 {% endif %}
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
@@ -234,7 +293,7 @@ inflight_prune:
   stage: deploy
   image: [[ image | scalar(4) ]]
   rules:
-{% if drift %}
+{% if scheduled %}
 [[ not_scheduled() ]]
 {% endif %}
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -252,7 +311,7 @@ share:
   stage: share
   image: [[ image | scalar(4) ]]
   rules:
-{% if drift %}
+{% if scheduled %}
 [[ not_scheduled() ]]
 {% endif %}
 [[ skip_rules() ]]
@@ -277,7 +336,7 @@ document:
   stage: document
   image: [[ image | scalar(4) ]]
   rules:
-{% if drift %}
+{% if scheduled %}
 [[ not_scheduled() ]]
 {% endif %}
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

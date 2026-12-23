@@ -124,14 +124,18 @@ fn without_drift_nothing_changes() {
     );
 }
 
+/// The rule every GitLab job but drift and the staging cleanup leads with,
+/// with `--drift` and the staging job: a schedule, or a pipeline run by hand
+/// for either, never runs it.
+const NEVER: &str = "$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\" || $OPENTIDE_STAGING_CLEANUP == \"true\"";
+
 #[test]
 fn a_gitlab_schedule_runs_the_drift_job_alone() {
     let text = render(&options(Provider::GitLab, true)).unwrap();
     let document = data(&text);
     let schedule_never = |rules: &Json| {
         rules.as_array().unwrap().first().is_some_and(|rule| {
-            rule.get("if").and_then(Json::as_str)
-                == Some("$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\"")
+            rule.get("if").and_then(Json::as_str) == Some(NEVER)
                 && rule.get("when").and_then(Json::as_str) == Some("never")
         })
     };
@@ -149,6 +153,9 @@ fn a_gitlab_schedule_runs_the_drift_job_alone() {
         let rules = job
             .get("rules")
             .unwrap_or_else(|| panic!("{name} has no rules"));
+        if name.as_str() == "staging_cleanup" {
+            continue;
+        }
         if name.as_str() == "drift" {
             let only = rules.as_array().unwrap();
             assert_eq!(only.len(), 1);
@@ -183,12 +190,20 @@ fn a_gitlab_schedule_runs_the_drift_job_alone() {
              $OPENTIDE_DRIFT == \"true\" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
         )
     );
+    // Then the staging cleanup's schedule, and any other schedule never.
     assert_eq!(
         workflow[1].get("if").and_then(Json::as_str),
+        Some(
+            "($CI_PIPELINE_SOURCE == \"schedule\" || $CI_PIPELINE_SOURCE == \"web\") && \
+             $OPENTIDE_STAGING_CLEANUP == \"true\" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+        )
+    );
+    assert_eq!(
+        workflow[2].get("if").and_then(Json::as_str),
         Some("$CI_PIPELINE_SOURCE == \"schedule\"")
     );
     assert_eq!(
-        workflow[1].get("when").and_then(Json::as_str),
+        workflow[2].get("when").and_then(Json::as_str),
         Some("never")
     );
 }
@@ -1823,13 +1838,13 @@ fn no_gitlab_job_but_drift_runs_in_a_drift_pipeline() {
     options.sharing = true;
     let text = render(&options).unwrap();
     let document = data(&text);
-    let never = "$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\"";
+    let never = NEVER;
     let mut checked = 0;
     for (name, job) in document.as_object().unwrap() {
         let Some(rules) = job.get("rules").and_then(Json::as_array) else {
             continue;
         };
-        if name == "drift" || name == "workflow" {
+        if name == "drift" || name == "staging_cleanup" || name == "workflow" {
             continue;
         }
         let first = rules.first().unwrap();
@@ -2235,7 +2250,7 @@ fn a_drift_pipeline_never_runs_a_backtest_job() {
         let first = &rules.as_array().unwrap()[0];
         assert_eq!(
             first.get("if").and_then(Json::as_str),
-            Some("$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\""),
+            Some(NEVER),
             "{name}"
         );
         assert_eq!(

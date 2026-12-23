@@ -1047,6 +1047,18 @@ impl Splunk {
         cx: TenantContext<'_>,
         identity: &Identity,
     ) -> Result<Option<HeldMacro>, Failure> {
+        Ok(Self::read_envelope(cx, identity)
+            .await?
+            .and_then(|answer| HeldMacro::of(&answer, identity)))
+    }
+
+    /// The entry envelope Splunk answers for *identity*'s stanza, or `None`
+    /// for Splunk's own not-found (a `404` that says it could not find the
+    /// object).
+    async fn read_envelope(
+        cx: TenantContext<'_>,
+        identity: &Identity,
+    ) -> Result<Option<Value>, Failure> {
         let action = format!("read macro {identity}");
         let path = format!("{}?output_mode=json", Self::macro_path(cx, identity)?);
         let reply = Self::send(cx, Method::GET, &path, None).await?;
@@ -1064,7 +1076,7 @@ impl Splunk {
             )
             .into());
         };
-        Ok(HeldMacro::of(&answer, identity))
+        Ok(Some(answer))
     }
 
     /// A `POST` of *fields* to *path* (with `output_mode=json`); the answer's
@@ -1593,11 +1605,24 @@ impl Splunk {
             )
             .into());
         }
-        let Some(held) = Self::get_macro(cx, &identity).await? else {
-            // Already gone: nothing to delete.
+        let Some(answer) = Self::read_envelope(cx, &identity).await? else {
+            // Splunk's own not-found: already gone, nothing to delete.
             outcome.action = Some(MacroAction::Retire);
             outcome.state = StateChange::Forget;
             return Ok(());
+        };
+        // An answer without the stanza (no entry, only another app's) is no
+        // proof it is gone: the macro is kept, not forgotten undeleted.
+        let Some(held) = HeldMacro::of(&answer, &identity) else {
+            return Err(MacroError::new(
+                FAILED,
+                None,
+                format!(
+                    "read macro {identity}: Splunk's answer holds no entry for it, but is not \
+                     its not-found; it is not deleted"
+                ),
+            )
+            .into());
         };
         if !held.removable {
             return Err(MacroError::new(

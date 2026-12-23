@@ -1336,6 +1336,45 @@ fn the_engine_highlights_and_hovers_as_the_crate_does() {
 }
 
 #[test]
+fn the_engine_completes_as_the_crate_does_under_the_platforms_dialect() {
+    use opentide_highlight::{QueryEngine, Setting};
+    let source = "title: t\nstatus: ";
+    let items = crate::Engine.completions(source, source.len(), &Setting::default());
+    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "stable",
+            "test",
+            "experimental",
+            "deprecated",
+            "unsupported"
+        ]
+    );
+    assert_eq!(
+        items,
+        crate::completions(source, source.len(), Dialect::Standard)
+    );
+    // The platform picks the dialect: only the standard one has Sysmon as a service.
+    let source = "title: t\nlogsource:\n  product: windows\n  service: ";
+    let offers = |platform: &str| {
+        let setting = Setting {
+            platform,
+            ..Setting::default()
+        };
+        crate::Engine
+            .completions(source, source.len(), &setting)
+            .iter()
+            .map(|i| i.label.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(offers("splunk").iter().any(|l| l == "sysmon"));
+    let harfanglab = offers("harfanglab");
+    assert!(harfanglab.iter().any(|l| l == "security"), "{harfanglab:?}");
+    assert!(!harfanglab.iter().any(|l| l == "sysmon"), "{harfanglab:?}");
+}
+
+#[test]
 fn a_filter_without_rules_is_reported() {
     let source = "title: f\nlogsource:\n  product: windows\nfilter:\n  condition: x\n";
     let missing: Vec<String> = crate::findings(source, Dialect::Standard)
