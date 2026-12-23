@@ -359,7 +359,7 @@ fn fate(
 
 /// Whether a merged binding of another id than the shard's stays with the
 /// changes that did not merge: production does not deploy it, nor took the
-/// shard's rule back (deployment-state 1.41).
+/// shard's rule back (deployment-state 1.42).
 fn left_to_open(
     before: (&DeploymentRecord, &Shard),
     (platform, tenant): (&str, &str),
@@ -375,7 +375,7 @@ fn left_to_open(
 }
 
 /// Whether a merged binding is a rule production deploys: a Sysdig one only
-/// under its name and kind (deployment-state 1.41), any other always.
+/// under its name and kind (deployment-state 1.42), any other always.
 fn productions(record: &DeploymentRecord, platform: &str, tenant: &str, answers: &Answers) -> bool {
     if platform != sysdig::PLATFORM {
         return true;

@@ -1168,7 +1168,7 @@ fn a_harfanglab_binding_equal_to_the_uuid_never_replaces_the_shards_yara_id() {
     }
 }
 
-/// #4590 (deployment-state 1.41): a merged Sysdig binding takes the shard's
+/// #4590 (deployment-state 1.42): a merged Sysdig binding takes the shard's
 /// place only when production deploys the rule under its name and as its
 /// kind. A change that took its rename back leaves the shard as it is, and
 /// its copy to the cleanup, whether that copy replaces the shard's rule or an
@@ -1239,7 +1239,7 @@ fn a_merged_sysdig_binding_production_does_not_deploy_leaves_the_shard() {
     }
 }
 
-/// #4590 (deployment-state 1.41): a merged Sysdig binding production does not
+/// #4590 (deployment-state 1.42): a merged Sysdig binding production does not
 /// deploy stays with a change that has not merged, which alone still holds
 /// it; one production deploys moves whoever else holds it.
 #[test]

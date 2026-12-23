@@ -17858,7 +17858,7 @@ impl SysdigRename {
     }
 }
 
-/// #4590 (deployment-state 1.41): pull request 41 renames the rule (43 beside
+/// #4590 (deployment-state 1.42): pull request 41 renames the rule (43 beside
 /// production's 42), takes the file back and merges for its other changes.
 /// Production keeps 42: pull request 52, which deploys the rule under the
 /// default branch's name and then under a new one, deletes nothing of
@@ -17890,7 +17890,7 @@ fn sysdig_a_merged_change_that_took_its_rename_back_leaves_productions_rule() {
 
 /// What the default branch says of the rule once 41, which renamed it, has
 /// merged, and whether 41's rule is production's then (deployment-state
-/// 1.41): under its name, disabled too, and merged at the staging status,
+/// 1.42): under its name, disabled too, and merged at the staging status,
 /// which the push promotes only after the fold; not as a tuning of that name,
 /// not to delete, not with the tenant left out, and not when the block cannot
 /// be read, which is said.

@@ -515,7 +515,7 @@ pub(crate) fn fold_before_planning(
     };
     // A Sysdig rename makes another rule, so a merged copy is production's
     // only under the name and kind the pushed workspace gives it
-    // (deployment-state 1.41). A rule that cannot be read is not: the shard
+    // (deployment-state 1.42). A rule that cannot be read is not: the shard
     // keeps its rule, and a later push takes the copy back if it deploys it.
     let rules = std::cell::OnceCell::new();
     let names = |uuid: &str, tenant: &str, copy: (&str, bool)| {

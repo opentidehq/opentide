@@ -38,7 +38,7 @@ pub enum ProductionCopy<'n> {
     Address(&'n str),
     /// The record's rule as a Sysdig rule of this name, or as a tuning of the
     /// rule so named: a rename makes another rule, so production deploys the
-    /// copy only under its name and as its kind (deployment-state 1.41).
+    /// copy only under its name and as its kind (deployment-state 1.42).
     SysdigRule {
         /// The name the copy has on the tenant.
         name: &'n str,
@@ -299,7 +299,7 @@ fn taken_back(record: &DeploymentRecord, platform: &str, tenant: &str, former: &
 }
 
 /// Whether a merged binding of the record may take the place of the shard's
-/// (deployment-state 1.41). A Sysdig one may only when production deploys the
+/// (deployment-state 1.42). A Sysdig one may only when production deploys the
 /// rule under its name and kind: a change that took its rename back and
 /// merged for its other changes left its copy in the record, and production
 /// still runs the rule the shard binds. An id of another platform is the
@@ -347,7 +347,7 @@ fn list_replaced(
 }
 
 /// Takes the merged changes off the record's binding on *tenant* when others
-/// still hold it, and says whether they do (deployment-state 1.41).
+/// still hold it, and says whether they do (deployment-state 1.42).
 fn left_to_the_open(record: &mut DeploymentRecord, platform: &str, tenant: &str) -> bool {
     let Some(list) = record
         .changes

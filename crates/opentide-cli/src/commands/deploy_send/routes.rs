@@ -1,7 +1,7 @@
 //! Verus: out of scope (rule 3): one rule's block against one name, held row by row by tests.
 //!
 //! Whether a merged Sysdig binding is the rule production deploys, for the
-//! fold (deployment-state 1.41).
+//! fold (deployment-state 1.42).
 
 use opentide_compile::Rule;
 use opentide_compile::modifiers;
