@@ -1258,6 +1258,63 @@ def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
     assert not {"packages", "features", "filter"} & set(outputs)
 
 
+def test_codeql_starts_on_a_pull_request_only_when_a_language_may_be_analysed(
+    tmp_path: Path,
+) -> None:
+    """Rust is analysed on a release pull request, which changes the root Cargo.toml; the crates'
+    own paths would start three jobs that analyse nothing on every Rust change."""
+    workflow = load(WORKFLOWS / "codeql.yml")
+    paths = triggers(workflow)["pull_request"]["paths"]
+    assert "Cargo.toml" in paths
+    assert not [p for p in paths if p.startswith(("crates/", "bindings/", "xtask/", "vendor/"))]
+    step = next(s for s in workflow["jobs"]["analyze"]["steps"] if s.get("id") == "scope")
+    static = {k: v for k, v in step["env"].items() if k.endswith("_PATHS")}
+
+    def git(*args: str) -> None:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    def analysed(changed: str, head: str = "feat/x", labels: str = "[]") -> set[str]:
+        git("switch", "-q", "main")
+        git("switch", "-q", "-C", "change")
+        file = tmp_path / changed
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("changed", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-q", "--no-gpg-sign", "-m", "change")
+        git("switch", "-q", "-C", "merge", "main")
+        git("merge", "-q", "--no-ff", "--no-gpg-sign", "-m", "merge", "change")
+        found = set()
+        for language in workflow["jobs"]["analyze"]["strategy"]["matrix"]["language"]:
+            output = tmp_path.parent / f"{tmp_path.name}-output"
+            output.write_text("", encoding="utf-8")
+            done = run_bash(
+                step["run"],
+                tmp_path,
+                **static,
+                EVENT_NAME="pull_request",
+                LANGUAGE=language,
+                BASE_REF="development",
+                HEAD_REF=head,
+                LABELS=labels,
+                GITHUB_OUTPUT=str(output),
+            )
+            assert done.returncode == 0, done.stderr
+            if output.read_text(encoding="utf-8") == "analyse=true\n":
+                found.add(language)
+        return found
+
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "base")
+    assert analysed("crates/a/src/lib.rs") == set()
+    assert analysed("Cargo.toml") == set()
+    assert analysed("Cargo.toml", head="release/1.5.0") == {"rust"}
+    assert analysed("Cargo.toml", labels='["release"]') == {"rust"}
+    assert analysed("scripts/a.py") == {"python"}
+    assert analysed(".github/workflows/ci.yml") == {"actions"}
+    assert analysed(".github/workflows/codeql.yml") == {"python", "rust", "actions"}
+
+
 def test_the_checks_against_the_specifications_read_the_recorded_commit() -> None:
     """A merge in opentidehq/specifications must not fail a run here: both checks read the commit
     data/specifications.lock.json records. They run after the tests, so neither hides a result."""
