@@ -1050,9 +1050,11 @@ fn total_of(body: &Json) -> Option<u64> {
 }
 
 /// Every definition of the tenant, page by page (`page` from 1,
-/// `per_page=100`, no filter), until the definitions read reach the
-/// answer's `pagination.total`. A page that leaves the count below the total while
-/// short of [`LISTING_PAGE_SIZE`] (or empty) is a shortfall, not an end; an
+/// `per_page=100`, no filter), until the distinct definitions read reach the
+/// largest `pagination.total` a page gave: one deleted or created while the
+/// listing pages moves the others across pages, and a definition read twice,
+/// or a total that fell, does not stand in for one never read. A page that
+/// leaves the count below the total while short of [`LISTING_PAGE_SIZE`] (or empty) is a shortfall, not an end; an
 /// answer that is not a page of definitions, or has no such total, fails; and
 /// the [`LISTING_MAX_PAGES`]th page read short of the total is the cap.
 async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> {
@@ -1065,7 +1067,10 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
         errors: Vec::new(),
     };
     let mut found: Vec<Listed> = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    let mut without_id = 0_usize;
     let mut read = 0_usize;
+    let mut largest = 0_usize;
     for page in 1..=LISTING_MAX_PAGES {
         let path = format!("{DEFINITIONS_PATH}?page={page}&per_page={LISTING_PAGE_SIZE}");
         let answer = client.send(method.clone(), &path, None, None).await??;
@@ -1086,14 +1091,23 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
             )
             .into());
         };
-        read += items.len();
-        found.extend(items.iter().filter_map(Listed::of));
-        let total = usize::try_from(total).unwrap_or(usize::MAX);
-        if read >= total {
+        for item in items {
+            match Listed::of(item) {
+                Some(listed) if ids.insert(listed.id.clone()) => found.push(listed),
+                Some(_) => {}
+                None => without_id += 1,
+            }
+        }
+        read = ids.len() + without_id;
+        largest = largest.max(usize::try_from(total).unwrap_or(usize::MAX));
+        if read >= largest {
             return Ok(found);
         }
         if items.len() < LISTING_PAGE_SIZE {
-            return Err(Unlisted::Short { read, total });
+            return Err(Unlisted::Short {
+                read,
+                total: largest,
+            });
         }
     }
     Err(Unlisted::Capped { read })

@@ -3027,6 +3027,40 @@ fn the_listing_ends_when_the_definitions_read_reach_the_total() {
     assert_eq!(requests[1].url.query(), Some("page=2&per_page=100"));
 }
 
+/// A tenant that changes while its listing pages: a definition deleted (the
+/// total falls, and the marked one moved into the page already read) or
+/// created (one definition is read twice, and one never) leaves fewer distinct
+/// definitions than the largest total. The lookup fails: read as whole, it
+/// would create a second copy of the one it missed.
+#[test]
+fn a_listing_that_moves_between_pages_is_not_whole() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let repeated = plain(99, 1);
+    for (what, second) in [
+        ("one deleted", page_of(&[], 100)),
+        ("one read twice", page_of(&repeated, 101)),
+        ("one created", page_of(&plain(99, 2), 102)),
+    ] {
+        let (outcome, requests) = deployed(
+            |server, runtime| {
+                runtime.block_on(async {
+                    mount_listing(server, page_of(&plain(0, 100), 101)).await;
+                    mount_page(server, 2, second).await;
+                    mount_writes(server, FIRST).await;
+                });
+            },
+            &request,
+        );
+        let error = outcome.unwrap_err();
+        assert_eq!(
+            error.failure.code, "graylog_rule_lookup_failed",
+            "{what}: {error:?}"
+        );
+        assert_eq!(listings_read(&requests), 2, "{what}");
+        assert!(!wrote(&requests), "{what}");
+    }
+}
+
 /// A page past the total's end is not read, and a total of none ends on the
 /// first page.
 #[test]
