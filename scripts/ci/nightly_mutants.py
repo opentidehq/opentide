@@ -868,6 +868,7 @@ _FN = re.compile(
     r"fn\s+(?P<name>[A-Za-z_]\w*)"
 )
 _IMPL = re.compile(r"(?:unsafe\s+)?impl\b")
+_PROOF = re.compile(r"\bverus_(?:spec|verify)\b")
 _MOD = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 
 
@@ -1006,7 +1007,9 @@ def proved_exclusions(root: Path = ROOT) -> list[str]:
         if not crate.is_dir():
             raise ValueError(f"xtask/verus.toml lists {name}, which has no directory under crates/")
         for file in sorted((crate / "src").rglob("*.rs")):
-            names = proved_functions(file.read_text(encoding="utf-8"))
+            source = file.read_text(encoding="utf-8")
+            # Reading a file's items is slow: only one that names an attribute can have a proof.
+            names = proved_functions(source) if _PROOF.search(source) else []
             if not names:
                 continue
             owned = sorted({fn for owner, fn in names if owner is None})
