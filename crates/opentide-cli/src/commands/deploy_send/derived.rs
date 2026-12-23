@@ -365,6 +365,25 @@ pub(super) fn workspace_rules(workspace: &opentide_workspace::Workspace) -> Vec<
         .collect()
 }
 
+/// Why the rule *uuid* cannot be told absent from *rules*, *workspace*'s:
+/// none has its id, and a rule file that does not read may be its.
+pub(super) fn unread_rule(
+    workspace: &opentide_workspace::Workspace,
+    rules: &[Rule],
+    uuid: &str,
+) -> Option<String> {
+    if rules.iter().any(|rule| rule.uuid == uuid) {
+        return None;
+    }
+    let mut errors = workspace.index().load_errors.iter();
+    let error = errors.find(|error| error.family == "rule")?;
+    let file = error.path.file_name().unwrap_or_default().to_string_lossy();
+    Some(format!(
+        "the rule file {file} does not read: {}",
+        error.error
+    ))
+}
+
 /// The rule *text* holds, the file *relative* at the tip: `None` for a file
 /// that is not YAML or does not load as a rule.
 fn tip_rule(relative: &str, text: &str) -> Option<Rule> {

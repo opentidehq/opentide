@@ -104,10 +104,9 @@ impl Answers {
             &|platform, tenant| self.release(platform, tenant) == Some(true),
             self.facts.tip_version,
             &|platform, tenant, copy| match copy {
-                ProductionCopy::Address(id) => self.derives(platform, tenant, id) == Some(true),
+                ProductionCopy::Address(id) => self.derives(platform, tenant, id),
                 ProductionCopy::SysdigRule { name, tuning } => {
                     self.deploys(platform, tenant, TipCopy::SysdigRule { name, tuning })
-                        == Some(true)
                 }
             },
         )
@@ -332,7 +331,7 @@ fn fate(
     } else if !marked.folds(answers.release(platform, tenant) == Some(true)) {
         "Kept"
     } else if derived(platform, id) {
-        if answers.derives(platform, tenant, id) == Some(true) {
+        if answers.derives(platform, tenant, id).unwrap_or(true) {
             "Dropped"
         } else {
             "Duplicate"
@@ -341,9 +340,11 @@ fn fate(
         "Moved"
     } else if shards == Some(id) {
         "Confirmed"
-    } else if left_to_open(before, (platform, tenant), marked, answers) {
+    } else if productions(before.0, platform, tenant, answers).is_none()
+        || left_to_open(before, (platform, tenant), marked, answers)
+    {
         "Kept"
-    } else if !marked.confirmed || !productions(before.0, platform, tenant, answers) {
+    } else if !marked.confirmed || productions(before.0, platform, tenant, answers) == Some(false) {
         "Duplicate"
     } else if before.0.replaces_shards(before.1, platform, tenant) {
         "Moved"
@@ -369,25 +370,31 @@ fn left_to_open(
     let shards = before.1.get(platform, tenant);
     shards.is_some()
         && shards != before.0.get(platform, tenant)
-        && !productions(before.0, platform, tenant, answers)
+        && productions(before.0, platform, tenant, answers) == Some(false)
         && marked.list.iter().any(|change| !change.merged)
 }
 
 /// Whether a merged binding is a rule production deploys: a Sysdig one only
-/// under its name and kind (deployment-state 1.42), any other always.
-fn productions(record: &DeploymentRecord, platform: &str, tenant: &str, answers: &Answers) -> bool {
+/// under its name and kind (deployment-state 1.42), any other always. `None`
+/// when that cannot be read (1.44).
+fn productions(
+    record: &DeploymentRecord,
+    platform: &str,
+    tenant: &str,
+    answers: &Answers,
+) -> Option<bool> {
     if platform != sysdig::PLATFORM {
-        return true;
+        return Some(true);
     }
     let Some(object) = record.sysdig.get(tenant) else {
-        return false;
+        return Some(false);
     };
     let name = object
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let tuning = object.get("tuning").is_some();
-    answers.deploys(platform, tenant, TipCopy::SysdigRule { name, tuning }) == Some(true)
+    answers.deploys(platform, tenant, TipCopy::SysdigRule { name, tuning })
 }
 
 /// The name of an outcome or an action, without what it carries.
@@ -441,7 +448,10 @@ fn by_the_rules(
             answers.facts.tip_version,
         );
         let expected = fate(before, (platform, tenant), &marked, answers);
-        if expected == "Kept" && marked.folds(release) {
+        if expected == "Kept"
+            && marked.folds(release)
+            && left_to_open(before, (platform, tenant), &marked, answers)
+        {
             marked.list.retain(|change| !change.merged);
         }
         ensure(named(&binding.outcome) == expected, || {
@@ -520,7 +530,8 @@ fn same_again(
 }
 
 /// The files a fold saves, in the order the spec gives: the record with the
-/// displaced ids added (when there are any), the shard, the folded record.
+/// displaced ids, and those of unfinished replacements, added (when there
+/// are any), the shard, the folded record.
 /// Stopped after any of them, no id is lost and the next fold ends where this
 /// one would have.
 fn saves_safely(
@@ -530,12 +541,11 @@ fn saves_safely(
     again: &dyn Fn(&mut DeploymentRecord, &mut Shard) -> Result<(), StateError>,
 ) -> Verdict {
     let staged = fold::with_displaced(before.0, folded).map_err(|error| error.to_string())?;
-    let displaces = folded
-        .bindings
-        .iter()
-        .any(|binding| matches!(binding.outcome, Fate::Displaced(_)));
-    ensure(staged.is_some() == displaces, || {
-        format!("a staged record without a displaced id, or none with one: {folded:?}")
+    let lists = folded.bindings.iter().any(|binding| {
+        matches!(binding.outcome, Fate::Displaced(_)) || binding.unfinished.is_some()
+    });
+    ensure(staged.is_some() == lists, || {
+        format!("a staged record without an id to list, or none with one: {folded:?}")
     })?;
     let fs = MemoryFs::new();
     let failed = |error: std::io::Error| error.to_string();

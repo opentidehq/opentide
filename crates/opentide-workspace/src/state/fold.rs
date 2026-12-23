@@ -67,7 +67,7 @@ pub enum Outcome {
     Dropped,
     /// Stays in the record: no merged change holds it, its tenant is
     /// `PREVIEW`-only, or it is a Sysdig rule production does not deploy that
-    /// other changes still hold.
+    /// other changes still hold, or one whose rule cannot be read.
     Kept,
     /// Every change that held it is closed: it stays, its changes unmerged,
     /// for `retire-staging` to delete.
@@ -314,21 +314,24 @@ fn taken_back(record: &DeploymentRecord, platform: &str, tenant: &str, former: &
 /// rule under its name and kind: a change that took its rename back and
 /// merged for its other changes left its copy in the record, and production
 /// still runs the rule the shard binds. An id of another platform is the
-/// rule's under any name.
+/// rule's under any name. `None` when production's rule cannot be read.
 fn is_productions(
     record: &DeploymentRecord,
     platform: &str,
     tenant: &str,
-    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> bool,
-) -> bool {
-    platform != sysdig::PLATFORM
-        || record.sysdig_binding(tenant).is_some_and(|binding| {
-            let copy = ProductionCopy::SysdigRule {
-                name: &binding.recorded.name,
-                tuning: binding.recorded.tuning,
-            };
-            production_deploys(platform, tenant, copy)
-        })
+    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> Option<bool>,
+) -> Option<bool> {
+    if platform != sysdig::PLATFORM {
+        return Some(true);
+    }
+    let Some(binding) = record.sysdig_binding(tenant) else {
+        return Some(false);
+    };
+    let copy = ProductionCopy::SysdigRule {
+        name: &binding.recorded.name,
+        tuning: binding.recorded.tuning,
+    };
+    production_deploys(platform, tenant, copy)
 }
 
 /// Lists under the record's `duplicates` the rule its Sysdig binding on
@@ -448,7 +451,7 @@ fn into_shard(
     platform: &str,
     tenant: &str,
     confirmed: bool,
-    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> bool,
+    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> Option<bool>,
 ) -> Result<Outcome, StateError> {
     let Some(id) = record.get(platform, tenant).map(str::to_owned) else {
         return Ok(Outcome::Kept);
@@ -467,7 +470,13 @@ fn into_shard(
                 Outcome::Confirmed
             }
             Some(former) => {
-                let productions = is_productions(record, platform, tenant, production_deploys);
+                // What production deploys cannot be read: a later push, which
+                // can, decides, so the merged changes keep the binding.
+                let Some(productions) =
+                    is_productions(record, platform, tenant, production_deploys)
+                else {
+                    return Ok(Outcome::Kept);
+                };
                 // Production dropped the rename, and another change still
                 // has the copy: it stays that change's.
                 if !productions && left_to_the_open(record, platform, tenant) {
@@ -488,7 +497,7 @@ fn into_shard(
                 }
             }
         }
-    } else if production_deploys(platform, tenant, ProductionCopy::Address(&id)) {
+    } else if production_deploys(platform, tenant, ProductionCopy::Address(&id)) != Some(false) {
         // Production deploys the same address there: the copy is its own now.
         Outcome::Dropped
     } else {
@@ -523,9 +532,10 @@ fn into_shard(
 /// takes the place of the shard's only when production deploys the rule under
 /// its name and kind; otherwise the shard keeps its own, and the record's
 /// stays with the changes that did not merge, or moves to `duplicates` when
-/// there is none. An answer that cannot be read is the caller's to
-/// give: `true` for an address, `false` for a Sysdig rule, so that
-/// production's copy is never handed to the cleanup.
+/// there is none. `None` is an answer that cannot be read: an address then
+/// counts as production's, and a Sysdig binding stays with all its changes for
+/// a later push to decide (deployment-state 1.44), so that production's copy
+/// is never handed to the cleanup.
 ///
 /// A change counts as confirmed by the forge only when *ask* answers
 /// [`Merged::MergedIntoDefault`] now: the record keeps no provenance for
@@ -559,7 +569,7 @@ pub fn fold(
     ask: &dyn Fn(&Change) -> Merged,
     release_tenant: &dyn Fn(&str, &str) -> bool,
     tip_version: Option<u64>,
-    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> bool,
+    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> Option<bool>,
 ) -> Result<Folded, StateError> {
     record.validate()?;
     if record.object_uuid != shard.object_uuid {
