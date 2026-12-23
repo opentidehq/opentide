@@ -105,7 +105,7 @@ pub fn project_of(origin: Option<&str>, project: Option<&str>) -> Option<Project
 
 /// Whether `host` (with or without a port) is this machine: the one host the
 /// token may be sent to without TLS, which is how the tests reach a listener.
-fn is_loopback(host: &str) -> bool {
+pub(crate) fn is_loopback(host: &str) -> bool {
     let name = match host.strip_prefix('[') {
         Some(rest) => rest.split(']').next().unwrap_or(""),
         None => host.split(':').next().unwrap_or(""),

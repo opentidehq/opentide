@@ -57,10 +57,17 @@ exit: 0
 name: opentide staging cleanup
 
 # A pull request closed without merging: its staging copies are deleted.
-# Every day, and by hand: every id a record lists under displaced or
-# duplicates, and the copies of a change gone stale (no run recorded it for
-# inflight_max_age, 14 days by default, and its versions are not on the
-# default branch), are deleted.
+# Every day, and by hand: GitHub is asked which recorded pull requests
+# merged, are open or closed (opentide deploy change-states), and the copies
+# of those closed without merging are deleted, with every id a record lists
+# under displaced or duplicates. An open pull request with no run for
+# inflight_max_age (14 days by default), whose versions are not on the
+# default branch, counts as closed: its copies are deleted and its next run
+# deploys them again (raise inflight_max_age to wait longer). GitHub's answer
+# comes first: a pull request it answers open is never retired. A
+# PREVIEW-only tenant's copies the default branch no longer holds are pruned
+# too. Records keyed by name (Falco definitions, Splunk macros) are not read
+# yet (#4383).
 on:
   pull_request:
     types:
@@ -72,7 +79,8 @@ on:
   workflow_dispatch:
 
 # contents: write publishes the inflight records to main;
-# pull-requests: read reads the closed pull request.
+# pull-requests: read reads the closed pull request, and on the schedule
+# asks which recorded pull requests merged, are open or closed.
 permissions:
   contents: write
   pull-requests: read
@@ -96,15 +104,6 @@ jobs:
       group: opentide-deploy-staging
       cancel-in-progress: false
       queue: max
-    env:
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
-      CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
-      DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
-      ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
-      HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
-      S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
-      SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -116,15 +115,35 @@ jobs:
       - run: pip install "opentide==$OPENTIDE_VERSION"
       - name: Delete closed pull requests' staging copies
         id: retire
+        # The tenants' secrets reach this step alone: the checkout, the
+        # install and the publish never see them.
         env:
           CLOSED_UNMERGED: ${{ github.event.pull_request.number }}
+          GITHUB_TOKEN: ${{ github.token }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
         run: |
           rm -f "$(git rev-parse --git-path opentide-record-base)" "$(git rev-parse --git-path opentide-deploy-started)" "$(git rev-parse --git-path opentide-publish-done)" "$(git rev-parse --git-path opentide-writeback-done)"
           git fetch origin "+refs/heads/main:refs/remotes/origin/main"
           git checkout -q --detach "refs/remotes/origin/main"
           git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
+          change_states=""
+          if [ -z "$CLOSED_UNMERGED" ]; then
+            change_states="$(git rev-parse --git-path opentide-change-states.json)"
+            if ! opentide deploy change-states --output "$change_states"; then
+              rm -f -- "$change_states"
+              change_states=""
+              echo "change_states_unanswered: the forge was not asked which recorded changes closed; retire-staging runs without --change-states, and a closed change's staging copies wait for the age rule (inflight_max_age)." >&2
+            fi
+          fi
           touch "$(git rev-parse --git-path opentide-deploy-started)"
-          opentide deploy retire-staging${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"}
+          opentide deploy retire-staging${change_states:+ --change-states "$change_states"}${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"}
       # A retire that failed, was cancelled or timed out still publishes the
       # records it changed (CI requirement 9).
       - name: Publish the inflight records
@@ -488,15 +507,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    env:
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
-      CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
-      DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
-      ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
-      HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
-      S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
-      SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -507,6 +517,15 @@ jobs:
       - run: pip install "opentide==$OPENTIDE_VERSION"
       - name: Deploy staging to reviewed tenants
         id: deploy
+        env:
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
         run: |
           rm -f "$(git rev-parse --git-path opentide-record-base)" "$(git rev-parse --git-path opentide-deploy-started)" "$(git rev-parse --git-path opentide-publish-done)" "$(git rev-parse --git-path opentide-writeback-done)"
           rm -rf -- .opentide/configurations
@@ -744,15 +763,6 @@ jobs:
       queue: max
     permissions:
       contents: write
-    env:
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
-      CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
-      DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
-      ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
-      HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
-      S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
-      SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -766,22 +776,42 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git fetch origin main
-          for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
+          for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
             rm -rf -- "$state_dir"
             git rm -r -q --cached --ignore-unmatch -- "$state_dir"
             if git cat-file -e "FETCH_HEAD:$state_dir" 2>/dev/null; then
               git checkout FETCH_HEAD -- "$state_dir"
             fi
           done
-          if git diff --cached --quiet -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; then
+          if git diff --cached --quiet -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; then
             state_base=$(git rev-parse HEAD)
           else
             state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
           fi
           echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
+      # The tenants' secrets reach the dry run and the deploy alone: the
+      # checkout, the install and the write-back never see them.
       - run: opentide deploy --dry-run --strategy RELEASE --prune
+        env:
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
       - name: Deploy
         id: deploy
+        env:
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
         run: opentide deploy --strategy RELEASE --prune --skip-unconfigured
       - name: Commit deployment write-backs
         if: ${{ always() && steps.deploy.outcome != 'skipped' }}
@@ -795,6 +825,18 @@ jobs:
           for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
             if [ -d "$state_dir" ] || [ -n "$(git ls-files -- "$state_dir")" ]; then
               git add -A -- "$state_dir"
+            fi
+          done
+          for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+            if [ -d "$record_dir" ] || [ -n "$(git ls-files -- "$record_dir")" ]; then
+              if ! git add -A -- "$record_dir" 2>/dev/null; then
+                # Git refuses -u on a folder where it tracks nothing.
+                if [ -n "$(git ls-files -- "$record_dir")" ]; then
+                  git add -u -- "$record_dir"
+                fi
+                echo "inflight_record_ignored: Git ignores $record_dir, so the fold's changes to records not yet committed there are left out of the deployment state commit. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+                writeback_status=1
+              fi
             fi
           done
           git diff -z --name-only -- objects/rules > "$(git rev-parse --git-path opentide-rule-files)"
@@ -823,7 +865,7 @@ jobs:
             exit_status=$?
             if [ "$state_published" -ne 1 ]; then
               echo "The deployment state did not reach the default branch. The vendor ids this run recorded are printed below and pushed to refs/opentide/deployment-state/<commit>; record them before the next deploy." >&2
-              git --no-pager diff "$state_commit^" "$state_commit" -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros >&2 || true
+              git --no-pager diff "$state_commit^" "$state_commit" -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
               git push origin "$state_commit:refs/opentide/deployment-state/$state_commit" >&2 || true
             fi
             exit "$exit_status"
@@ -839,8 +881,6 @@ jobs:
             git fetch origin main
             if ! git rebase -q --onto FETCH_HEAD HEAD~1; then
               git rebase --abort
-              echo "The rule write-back conflicts with the default branch: pushing the deployment state alone so no vendor id is lost." >&2
-              writeback_status=1
               git reset -q --hard FETCH_HEAD
               if ! opentide deploy replay-state "$state_commit"; then
                 echo "Could not replay the deployment state onto the default branch." >&2
@@ -851,6 +891,36 @@ jobs:
                   git add -A -- "$state_dir"
                 fi
               done
+              for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+                if [ -d "$record_dir" ] || [ -n "$(git ls-files -- "$record_dir")" ]; then
+                  if ! git add -A -- "$record_dir" 2>/dev/null; then
+                    # Git refuses -u on a folder where it tracks nothing.
+                    if [ -n "$(git ls-files -- "$record_dir")" ]; then
+                      git add -u -- "$record_dir"
+                    fi
+                    echo "inflight_record_ignored: Git ignores $record_dir, so the fold's changes to records not yet committed there are left out of the deployment state commit. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+                    writeback_status=1
+                  fi
+                fi
+              done
+              # The rule write-back is kept when the default branch has not changed
+              # one of its files since this run's base: the conflict was in the state
+              # or a record a staging run published meanwhile, not in a rule.
+              git diff -z --name-only "$state_commit^" "$state_commit" -- objects/rules > "$(git rev-parse --git-path opentide-rule-files)"
+              rules_conflict=0
+              while IFS= read -r -d '' rule_file; do
+                if ! git diff --quiet "$state_commit^" HEAD -- ":(literal)$rule_file"; then
+                  rules_conflict=1
+                fi
+              done < "$(git rev-parse --git-path opentide-rule-files)"
+              if [ "$rules_conflict" -eq 1 ]; then
+                echo "The rule write-back conflicts with the default branch: pushing the deployment state alone so no vendor id is lost." >&2
+                writeback_status=1
+              else
+                while IFS= read -r -d '' rule_file; do
+                  git checkout -q "$state_commit" -- ":(literal)$rule_file"
+                done < "$(git rev-parse --git-path opentide-rule-files)"
+              fi
               if git diff --staged --quiet; then
                 echo "The default branch already holds this deployment state." >&2
                 state_published=1

@@ -90,7 +90,8 @@
 #   partly by whether the other grammar accepts the text. The Lucene engine
 #   asks `opentide_kuery::parses`; the KQL engine takes the Lucene verdict as
 #   an argument of `analyze`, which opentide-analysis passes.
-#   ES|QL and EQL (Lucene's regular expressions) sit above it.
+#   ES|QL and EQL (Lucene's regular expressions) sit above it; ES|QL also
+#   checks the queries inside `KQL()` and `QSTR()` with both (#4475).
 # - opentide-dataset (#1743) is foundation tier 0: the embedded datasets'
 #   container and its pure-Rust decoder depend on no workspace crate; every
 #   crate that compiles a dataset in uses it (at run time, and its encoder in

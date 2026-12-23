@@ -2051,6 +2051,7 @@ spl_search_operator error 0:53-0:55 '<>' is not a search operator: Splunk accept
 38..39 operator.pipe
 40..46 keyword
 47..53 property
+53..55 operator
 55..58 number
 == conformance/lint/search-operator-base-search.spl
 spl_search_operator error 0:44-0:46 '==' is not a search operator: Splunk accepts it but the comparison never matches; use '='
@@ -2109,6 +2110,7 @@ spl_search_operator error 0:53-0:55 '!~' is not a search operator: Splunk accept
 38..39 operator.pipe
 40..46 keyword
 47..53 property
+53..55 operator
 55..58 number
 == conformance/lint/search-operator-not.spl
 spl_search_operator error 0:57-0:59 '==' is not a search operator: Splunk accepts it but the comparison never matches; use '='
@@ -2152,6 +2154,7 @@ spl_search_operator error 0:53-0:55 '=>' is not a search operator: Splunk accept
 38..39 operator.pipe
 40..46 keyword
 47..53 property
+53..55 operator
 55..58 number
 == conformance/lint/search-operator-reversed-less-equal.spl
 spl_search_operator error 0:53-0:55 '=<' is not a search operator: Splunk accepts it but the comparison never matches; use '<='
@@ -2164,6 +2167,7 @@ spl_search_operator error 0:53-0:55 '=<' is not a search operator: Splunk accept
 38..39 operator.pipe
 40..46 keyword
 47..53 property
+53..55 operator
 55..58 number
 == conformance/lint/search-operator-spaced.spl
 spl_search_operator error 0:45-0:47 '==' is not a search operator: Splunk accepts it but the comparison never matches; use '='
@@ -2549,12 +2553,16 @@ spl_search_operator error 0:57-0:59 '!~' is not a search operator: Splunk accept
 17..19 operator
 19..22 number
 23..27 property
+27..29 operator
 29..32 number
 33..38 property
+38..40 operator
 40..42 number
 43..48 property
+48..50 operator
 50..52 number
 53..57 property
+57..59 operator
 59..64 variable
 == corpus/spl/field_value__valid.loose_operators_dangling.spl
 spl_search_operator error 0:17-0:19 '==' is not a search operator: Splunk accepts it but the comparison never matches; use '='
@@ -2587,12 +2595,16 @@ spl_search_operator error 0:70-0:72 '!~' is not a search operator: Splunk accept
 21..24 number
 25..28 operator
 29..33 property
+34..36 operator
 37..40 number
 41..46 property
+47..49 operator
 50..52 number
 53..58 property
+59..61 operator
 62..64 number
 65..69 property
+70..72 operator
 73..78 variable
 == corpus/spl/field_value__valid.loose_operators_subsearch.spl
 spl_search_operator error 0:25-0:27 '==' is not a search operator: Splunk accepts it but the comparison never matches; use '='
@@ -2607,6 +2619,7 @@ spl_search_operator error 0:38-0:40 '<>' is not a search operator: Splunk accept
 27..30 number
 31..33 operator
 34..38 property
+38..40 operator
 40..43 number
 44..45 operator.pipe
 46..52 keyword
@@ -2804,12 +2817,16 @@ spl_search_operator error 0:47-0:49 '!~' is not a search operator: Splunk accept
 27..29 operator
 29..30 number
 31..32 property
+32..34 operator
 34..35 number
 36..37 property
+37..39 operator
 39..40 number
 41..42 property
+42..44 operator
 44..45 number
 46..47 property
+47..49 operator
 49..50 number
 == corpus/spl/inputlookup_command__valid.no_table.spl
 spl_empty_command error 0:2-0:13 `inputlookup` with no arguments fails at run time: Splunk needs a lookup table
@@ -3035,8 +3052,10 @@ spl_search_operator error 0:50-0:52 '=>' is not a search operator: Splunk accept
 28..31 number
 32..34 operator
 35..39 property
+39..41 operator
 41..44 number
 45..50 property
+50..52 operator
 52..54 number
 55..56 operator.pipe
 57..62 keyword
@@ -3431,6 +3450,7 @@ spl_parse_error error 0:42-0:44 SPL syntax error: `tstats ... where` does not ta
 26..27 operator
 27..31 variable
 32..42 property
+42..44 operator
 44..45 variable
 46..48 keyword
 49..53 property
@@ -3445,6 +3465,7 @@ spl_parse_error error 0:42-0:44 SPL syntax error: `tstats ... where` does not ta
 26..27 operator
 27..31 variable
 32..42 property
+42..44 operator
 44..45 variable
 46..48 keyword
 49..53 property
@@ -3459,6 +3480,7 @@ spl_parse_error error 0:42-0:44 SPL syntax error: `tstats ... where` does not ta
 26..27 operator
 27..31 variable
 32..42 property
+42..44 operator
 44..45 variable
 46..48 keyword
 49..53 property
@@ -3473,6 +3495,7 @@ spl_parse_error error 0:42-0:44 SPL syntax error: `tstats ... where` does not ta
 26..27 operator
 27..31 variable
 32..42 property
+42..44 operator
 44..45 variable
 46..48 keyword
 49..53 property

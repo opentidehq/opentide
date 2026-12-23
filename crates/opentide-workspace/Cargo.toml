@@ -24,8 +24,6 @@ opentide-kql.workspace = true
 opentide-spec.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
 vstd.workspace = true
-# The revisions' JSON Schemas, whose `tide.vocab` keys the vocabulary check reads.
-schemars.workspace = true
 serde.workspace = true
 toml.workspace = true
 toml_edit.workspace = true

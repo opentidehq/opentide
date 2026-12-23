@@ -67,6 +67,7 @@ use crate::check::{
     Lines, NAMED_READ, VISITS, availability, double_invalid_escapes, expression_depth, named_nodes,
     walk,
 };
+use crate::embedded::InnerTokens;
 use crate::highlight::{self, highlight, highlight_leaves};
 use crate::syntax::SyntaxKind as K;
 use crate::{catalog, tree, version};
@@ -380,7 +381,7 @@ fn one_walk_gives_the_named_nodes_and_the_highlight() {
             "{source:?}"
         );
         assert_eq!(
-            highlight_leaves(spec, walked.leaves, &source, catalog),
+            highlight_leaves(spec, walked.leaves, &source, catalog, &InnerTokens::new()),
             highlight(spec, &tree, &source, catalog),
             "{source:?}"
         );

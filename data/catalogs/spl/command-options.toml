@@ -522,3 +522,393 @@ command = "bin"
 name = "aligntime"
 docs = "Align time bins to earliest, latest, or an epoch or relative time. Only for time-based bins."
 citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Bin"
+
+[[options]]
+command = "dedup"
+name = "keepevents"
+values = ["true", "false"]
+docs = "When true, keep every event and only clear the listed fields from the duplicates. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Dedup"
+
+[[options]]
+command = "dedup"
+name = "keepempty"
+values = ["true", "false"]
+docs = "When true, keep events where a listed field is null. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Dedup"
+
+[[options]]
+command = "dedup"
+name = "consecutive"
+values = ["true", "false"]
+docs = "When true, remove only duplicates that follow each other. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Dedup"
+
+[[options]]
+command = "dedup"
+name = "sortby"
+docs = "Sort order that decides which duplicate is kept: sortby -_time +host. Each field needs + or -."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Dedup"
+
+[[options]]
+command = "transaction"
+name = "name"
+docs = "Stanza of transactiontypes.conf to take settings from. Options in the search override it."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "maxspan"
+docs = "Longest time between the first and last event of a transaction (30s, 5m, 1h, 1d). Default -1, no limit."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "maxpause"
+docs = "Longest pause between consecutive events of a transaction (30s, 5m, 1h, 1d). Default -1, no limit."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "maxevents"
+docs = "Most events in a transaction. A negative value removes the limit. Default 1000."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "startswith"
+docs = "Search or eval(...) filter whose match starts a transaction."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "endswith"
+docs = "Search or eval(...) filter whose match ends a transaction."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "connected"
+values = ["true", "false"]
+docs = "With a field list, whether an event sharing no field value set so far opens a new transaction (true) or joins the current one (false). Default true."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "unifyends"
+values = ["true", "false"]
+docs = "When true, events matching startswith or endswith must also match a field of the field list. Default: the value of connected."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "keeporphans"
+values = ["true", "false"]
+docs = "When true, also output events that belong to no transaction, with _txn_orphan=1. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "maxopentxn"
+docs = "Open transactions kept in memory before the least recently used are evicted. Default from limits.conf."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "maxopenevents"
+docs = "Events of open transactions kept in memory before eviction starts. Default from limits.conf."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "keepevicted"
+values = ["true", "false"]
+docs = "When true, output evicted transactions, with closed_txn=0. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "delim"
+docs = "Separator between multiple values; with mvraw=true, between the events in _raw. Default is a single space."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "mvlist"
+values = ["true", "false"]
+docs = "true lists every value in arrival order, false the unique values in alphabetical order. A field list applies true to those fields only. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "mvraw"
+values = ["true", "false"]
+docs = "When true, _raw of the transaction is a multivalue field. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "transaction"
+name = "nullstr"
+docs = "Text for a missing value in fields rendered as lists. Default NULL."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[options]]
+command = "streamstats"
+name = "reset_on_change"
+values = ["true", "false"]
+docs = "When true, reset the statistics when the BY field values change. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[options]]
+command = "streamstats"
+name = "reset_before"
+docs = "Eval expression in parentheses. When true for an event, reset the statistics before computing it."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[options]]
+command = "streamstats"
+name = "reset_after"
+docs = "Eval expression in parentheses. When true for an event, reset the statistics after computing it."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[options]]
+command = "streamstats"
+name = "current"
+values = ["true", "false"]
+docs = "When false, leave the current event out of its own statistics. Default true."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[options]]
+command = "streamstats"
+name = "window"
+docs = "Number of events the statistics cover. Default 0, every event so far."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[options]]
+command = "streamstats"
+name = "time_window"
+docs = "Time span the statistics cover (5m, 2d). Events must be sorted by time."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[options]]
+command = "streamstats"
+name = "global"
+values = ["true", "false"]
+docs = "With window set, whether all events share one window (true) or each BY group has its own (false). Default true."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[options]]
+command = "streamstats"
+name = "allnum"
+values = ["true", "false"]
+docs = "When true, compute numerical statistics on a field only when every value is numerical. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[options]]
+command = "streamstats"
+name = "by"
+docs = "Split-by fields."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[options]]
+command = "eventstats"
+name = "allnum"
+values = ["true", "false"]
+docs = "When true, compute numerical statistics on a field only when every value is numerical. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Eventstats"
+
+[[options]]
+command = "eventstats"
+name = "by"
+docs = "Split-by fields."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Eventstats"
+
+[[options]]
+command = "mvexpand"
+name = "limit"
+docs = "Most values to expand for each input event. Default 0, no limit."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Mvexpand"
+
+[[options]]
+command = "top"
+name = "limit"
+docs = "Number of results to return, the same as top N. 0 returns all, up to maxresultrows. Default 10."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[options]]
+command = "top"
+name = "countfield"
+docs = "Name of the count field. Default count."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[options]]
+command = "top"
+name = "percentfield"
+docs = "Name of the percentage field. Default percent."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[options]]
+command = "top"
+name = "showcount"
+values = ["true", "false"]
+docs = "Whether to output the count field. Default true."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[options]]
+command = "top"
+name = "showperc"
+values = ["true", "false"]
+docs = "Whether to output the percentage field. Default true."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[options]]
+command = "top"
+name = "useother"
+values = ["true", "false"]
+docs = "When true, add a row for all the values cut off by the limit. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[options]]
+command = "top"
+name = "otherstr"
+docs = "Label of the row useother=true adds. Default OTHER."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[options]]
+command = "top"
+name = "by"
+docs = "Split-by fields."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[options]]
+command = "rare"
+name = "limit"
+docs = "Number of results to return. 0 returns all, up to maxresultrows. Default 10."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rare"
+
+[[options]]
+command = "rare"
+name = "countfield"
+docs = "Name of the count field. Default count."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rare"
+
+[[options]]
+command = "rare"
+name = "percentfield"
+docs = "Name of the percentage field. Default percent."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rare"
+
+[[options]]
+command = "rare"
+name = "showcount"
+values = ["true", "false"]
+docs = "Whether to output the count field. Default true."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rare"
+
+[[options]]
+command = "rare"
+name = "showperc"
+values = ["true", "false"]
+docs = "Whether to output the percentage field. Default true."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rare"
+
+[[options]]
+command = "rare"
+name = "by"
+docs = "Split-by fields."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rare"
+
+[[options]]
+command = "head"
+name = "limit"
+docs = "Number of results to return, the same as head N. Default 10."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+
+[[options]]
+command = "head"
+name = "null"
+values = ["true", "false"]
+docs = "With an expression, whether a result where it evaluates to null is kept and head goes on. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+
+[[options]]
+command = "head"
+name = "keeplast"
+values = ["true", "false"]
+docs = "With an expression, whether the result that ended the output is kept. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+
+[[options]]
+command = "map"
+name = "search"
+docs = "Search to run for each input result, as a quoted string. $field$ is replaced by the result's value."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Map"
+
+[[options]]
+command = "map"
+name = "maxsearches"
+docs = "Most searches to run. 0 does not mean unlimited. Default 10."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Map"
+
+[[options]]
+command = "append"
+name = "extendtimerange"
+values = ["true", "false"]
+docs = "When true, the time range of the whole search includes the subsearch's. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Append"
+
+[[options]]
+command = "append"
+name = "maxtime"
+docs = "Seconds the subsearch may run before it is finalized. Default 60."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Append"
+
+[[options]]
+command = "append"
+name = "maxout"
+docs = "Most result rows to take from the subsearch. Default 50000."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Append"
+
+[[options]]
+command = "makemv"
+name = "delim"
+docs = "Text to split the values on. Default is a single space."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makemv"
+
+[[options]]
+command = "makemv"
+name = "tokenizer"
+docs = "Regular expression matched repeatedly. The first capturing group of each match is a value."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makemv"
+
+[[options]]
+command = "makemv"
+name = "allowempty"
+values = ["true", "false"]
+docs = "When true, keep empty values. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makemv"
+
+[[options]]
+command = "makemv"
+name = "setsv"
+values = ["true", "false"]
+docs = "When true, also set the field to its values joined into a single value. Default false."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makemv"
+
+[[options]]
+command = "spath"
+name = "input"
+docs = "Field to extract from. Default _raw."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Spath"
+
+[[options]]
+command = "spath"
+name = "output"
+docs = "Field to write the extracted value to. Default: named after the path."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Spath"
+
+[[options]]
+command = "spath"
+name = "path"
+docs = "Location path of the value: steps separated by periods, an index in braces (items{0}.name). path= may be left out."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Spath"

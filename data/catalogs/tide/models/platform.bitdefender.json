@@ -1,0 +1,378 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BitdefenderConfig",
+  "type": "object",
+  "properties": {
+    "actions": {
+      "description": "Automatic actions.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BitdefenderActions"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "contributors": {
+      "description": "Platform contributors.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "detection": {
+      "description": "A Basic detection rule (`type: 1`, `subtype: 0`). Exactly one of `detection` and `yara`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BitdefenderDetection"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "enabled": {
+      "description": "Whether this platform block is active.",
+      "type": "boolean",
+      "default": false
+    },
+    "flags": {
+      "description": "Platform flags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "name": {
+      "description": "Platform-specific rule name.",
+      "type": "string",
+      "default": ""
+    },
+    "schema": {
+      "description": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.required": true
+    },
+    "severity": {
+      "description": "`Low`, `Medium`, or `High`. Derived from `response.alert_severity` when omitted.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "Low",
+            "Medium",
+            "High"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "description": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+      "type": "string"
+    },
+    "tags": {
+      "description": "Extra GravityZone tags. Deploy adds the derived tags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "targets": {
+      "description": "Endpoint tags, or companies on a partner tenant, the rule applies to. Neither means the\nwhole company. Default: the tenant `targets`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BitdefenderTargets"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tenants": {
+      "description": "Target tenant identifiers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "yara": {
+      "description": "A YARA detection rule (`type: 1`, `subtype: 1`). Exactly one of `detection` and `yara`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BitdefenderYara"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status"
+  ],
+  "$defs": {
+    "BitdefenderActions": {
+      "type": "object",
+      "properties": {
+        "antimalware_scan": {
+          "description": "Run an antimalware scan (type 5): `quick` or `full`.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "quick",
+                "full"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "collect_investigation_package": {
+          "description": "Collect an investigation package (type 2).",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isolate": {
+          "description": "Isolate the endpoint (type 1).",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kill_process": {
+          "description": "Kill the process (type 4): `true`, or `{include_parent, include_children}`. Basic rules\nonly.",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "$ref": "#/$defs/BitdefenderProcessScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quarantine": {
+          "description": "Quarantine the file (type 6): `true`, or `{include_parent, include_children}`.",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "$ref": "#/$defs/BitdefenderProcessScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "risk_scan": {
+          "description": "Run a risk scan (type 7).",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sandbox": {
+          "description": "Submit to the Sandbox Analyzer (type 3).",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "BitdefenderCriterion": {
+      "type": "object",
+      "properties": {
+        "any": {
+          "description": "Any of the values. Sent as `relation: \"any\"`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/CriterionValue"
+          }
+        },
+        "contains": {
+          "description": "Substring, with `*` and `?` wildcards. Sent as `relation: \"contains\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "description": "API field name (`Process.CommandLine`) from the criteria catalogue for the `target`.",
+          "type": "string"
+        },
+        "is": {
+          "description": "Exact match. Sent as `relation: \"is\"`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CriterionValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "BitdefenderDetection": {
+      "type": "object",
+      "properties": {
+        "alert": {
+          "description": "A GravityZone alert (detection) name. Sent as\n`filters: [{\"field\": \"detection\", \"value\": <alert>}]`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "criteria": {
+          "description": "At least one. All criteria must match (AND).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BitdefenderCriterion"
+          },
+          "minItems": 1
+        },
+        "target": {
+          "description": "A GravityZone detection target, as the API spells it: `process`, `file`, `connection`,\n`registry`, `user connection`, `email`, `application`, `key vault`, `role`, `policy`,\n`sharing link`, `url`, `ssh key`, `launch template`, `service principal`, `user group`,\n`automation account`, `automation account hook`, `certificate authority`, `api`, `bucket`,\n`jira project`, or `confluence page`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "criteria"
+      ]
+    },
+    "BitdefenderProcessScope": {
+      "type": "object",
+      "properties": {
+        "include_children": {
+          "description": "Also act on the child processes.",
+          "type": "boolean",
+          "default": false
+        },
+        "include_parent": {
+          "description": "Also act on the parent process.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "BitdefenderTargets": {
+      "type": "object",
+      "properties": {
+        "companies": {
+          "description": "Partner tenants: aliases from the tenant's `companies` table. Each resolves to a company\nid.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "endpoint_tags": {
+          "description": "Aliases from the tenant's `endpoint_tags` table. Each resolves to `{tagId, companyId}`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "BitdefenderYara": {
+      "type": "object",
+      "properties": {
+        "on_access": {
+          "description": "On-access scanning with this rule (`settings.status`). With `false`, the rule serves\non-demand scans only.",
+          "type": "boolean",
+          "default": true
+        },
+        "signature": {
+          "description": "The YARA signature: imports, then one or more YARA rules, written out in the block. Sent as\n`settings.yaraQuery`, verbatim.",
+          "type": "string",
+          "tide.template.multiline": true,
+          "tide.template.required": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "signature"
+      ]
+    },
+    "CriterionValue": {
+      "description": "`is: str | int`: an exact-match value.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        }
+      ]
+    }
+  }
+}

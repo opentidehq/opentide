@@ -6330,11 +6330,13 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
             .await;
         // The tenant holds no definition a marker could find (a rule with no
         // recorded id, or whose definition is lost, is looked up here).
+        graylog_reads_all(&server).await;
         wiremock::Mock::given(method("GET"))
             .and(path("/api/events/definitions/paginated"))
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({"total": 0, "count": 0, "event_definitions": []}),
-            ))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(graylog_page(&serde_json::json!([]))),
+            )
             .mount(&server)
             .await;
         wiremock::Mock::given(method("POST"))
@@ -6402,16 +6404,50 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
     server
 }
 
+/// The token may read every event definition: Graylog's own `404` for an id
+/// no definition has, which deploy reads before it lists the definitions.
+async fn graylog_reads_all(server: &wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    const UNKNOWN: &str = "000000000000000000000000";
+    wiremock::Mock::given(method("GET"))
+        .and(path(format!("/api/events/definitions/{UNKNOWN}")))
+        .respond_with(
+            wiremock::ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "type": "ApiError",
+                "message": format!("Event definition <{UNKNOWN}> doesn't exist"),
+            })),
+        )
+        .mount(server)
+        .await;
+}
+
+/// A whole listing of `definitions` in one page, as Graylog answers
+/// `GET /api/events/definitions/paginated` (recorded from 6.3.5 and 7.2.2:
+/// `crates/opentide-connectors/tests/fixtures/graylog/`).
+fn graylog_page(definitions: &serde_json::Value) -> serde_json::Value {
+    let total = definitions.as_array().map_or(0, Vec::len);
+    serde_json::json!({
+        "query": "",
+        "pagination": {"total": total, "count": total, "page": 1, "per_page": 100},
+        "total": total,
+        "sort": "title",
+        "order": "asc",
+        "elements": definitions,
+        "attributes": [],
+        "defaults": {"sort": {"id": "title", "direction": "ASC"}},
+    })
+}
+
 /// The listing of a tenant that holds no event definition: where a rule
 /// with no recorded id is looked up by its marker.
 async fn graylog_empty_listing(server: &wiremock::MockServer) {
     use wiremock::matchers::{method, path};
+    graylog_reads_all(server).await;
     wiremock::Mock::given(method("GET"))
         .and(path("/api/events/definitions/paginated"))
         .respond_with(
-            wiremock::ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({"total": 0, "count": 0, "event_definitions": []}),
-            ),
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(graylog_page(&serde_json::json!([]))),
         )
         .mount(server)
         .await;
@@ -12847,7 +12883,7 @@ impl SysdigPolicies {
     /// Rule 42, named *name*, and *policies* (`(id, rule names)`).
     fn new(name: &str, policies: &[(i64, &[&str])]) -> Self {
         let rules = Json::parse(&format!(
-            r#"{{"42": {{"id": 42, "version": 1, "name": "{name}"}}}}"#
+            r#"{{"42": {{"id": 42, "version": 1, "name": "{name}", "tags": []}}}}"#
         ))
         .unwrap();
         let listed: Vec<String> = policies
@@ -12878,7 +12914,7 @@ impl SysdigPolicies {
     /// Adds tuning *id* of the rule named *name*, as another create left it.
     fn add_tuning(&self, id: &str, name: &str) {
         let tuning = Json::parse(&format!(
-            r#"{{"id": {id}, "version": 1, "name": "{name}", "details": {{"append": true}}}}"#
+            r#"{{"id": {id}, "version": 1, "name": "{name}", "tags": [], "details": {{"append": true}}}}"#
         ))
         .unwrap();
         let mut held = self.0.lock().unwrap();
@@ -14075,12 +14111,21 @@ fn sysdig_a_pruned_rule_leaves_every_policy_holding_it() {
 
 /// A prune leaves the policies holding the name the binding records, which
 /// comes first: the tenant's rule answers another name here, which no policy
-/// holds.
+/// holds, while the lookup of the recorded name lists it.
 #[test]
 fn sysdig_a_pruned_rule_leaves_the_policies_holding_its_recorded_name() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let stand = SysdigPolicies::new("Renamed on the tenant", &[(101, &["Recorded rule"])]);
     let server = stand.mount(&rt);
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::path("/api/secure/rules/groups"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 42, "name": "Recorded rule"}]"#),
+            )
+            .with_priority(1)
+            .mount(&server),
+    );
     let uuid = "00000000-0000-4000-8099-000000000306";
     let ws = sysdig_bound(
         &server,
@@ -14099,6 +14144,45 @@ fn sysdig_a_pruned_rule_leaves_the_policies_holding_its_recorded_name() {
     let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
     assert_eq!(stand.holding("Recorded rule"), Vec::<String>::new());
+}
+
+/// A prune whose rule its read found, but which the lookup of the recorded
+/// name does not list, fails with nothing written (sysdig-1.25, Retire one
+/// rule step 1): the read and the lookup disagree, so neither proves the
+/// rule gone, and the policies keep the name.
+#[test]
+fn sysdig_a_pruned_rule_its_lookup_does_not_list_fails_with_nothing_written() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Renamed on the tenant", &[(101, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000307";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        None,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        prune: true,
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 1);
+    let rows = rows(&sent);
+    assert_eq!(rows.len(), 1, "{err}");
+    assert_eq!(rows[0].0, "failed", "{err}");
+    assert!(
+        rows[0].1.as_deref().is_some_and(|error| error.contains(
+            "its read found rule 42, but the lookup does not list it; rule 42 was not taken out \
+             of its policies or deleted"
+        )),
+        "{rows:?}"
+    );
+    assert!(err.contains("sysdig_rule_lookup_failed"), "{err}");
+    assert_eq!(stand.holding("Recorded rule"), ["101".to_owned()]);
 }
 
 /// Mounts the runtime policy `p7` (id 7) on *server*, listed and read by id,
@@ -14708,6 +14792,7 @@ fn a_pull_requests_dry_run_plans_a_record_bound_rule_as_an_update() {
 /// listing holding `listed` (one page), and the query check.
 async fn graylog_adopt_mounts(server: &wiremock::MockServer, listed: serde_json::Value) {
     use wiremock::matchers::{method, path, query_param};
+    graylog_reads_all(server).await;
     wiremock::Mock::given(method("GET"))
         .and(path("/api/"))
         .respond_with(
@@ -14717,17 +14802,11 @@ async fn graylog_adopt_mounts(server: &wiremock::MockServer, listed: serde_json:
         .expect(1)
         .mount(server)
         .await;
-    let total = listed.as_array().map_or(0, Vec::len);
     wiremock::Mock::given(method("GET"))
         .and(path("/api/events/definitions/paginated"))
         .and(query_param("page", "1"))
         .and(query_param("per_page", "100"))
-        .respond_with(
-            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "total": total, "count": total, "page": 1, "per_page": 100,
-                "event_definitions": listed,
-            })),
-        )
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(graylog_page(&listed)))
         .expect(1)
         .mount(server)
         .await;
@@ -14870,6 +14949,79 @@ fn graylog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
         "{results:?}"
     );
     assert_eq!(sent.result.exit, ExitCode::Success, "{stderr}");
+}
+
+/// Graylog lists only the definitions a token may read, 200 and an empty page
+/// to one that may read none (#4472). A rule with no recorded id then fails
+/// (`graylog_rule_lookup_failed`), naming the permission, and nothing is
+/// created: the tenant may hold a copy the token does not see.
+#[test]
+fn a_graylog_token_that_may_not_read_definitions_creates_no_rule() {
+    use wiremock::matchers::{method, path};
+    const UNKNOWN: &str = "000000000000000000000000";
+    let uuid = "00000000-0000-4000-8099-000000000472";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!("/api/events/definitions/{UNKNOWN}")))
+            .respond_with(
+                wiremock::ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                    "type": "ApiError",
+                    "message": format!("Not authorized to access resource id <{UNKNOWN}>"),
+                })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"version": "7.2.2"})),
+            )
+            .mount(&server)
+            .await;
+        graylog_empty_listing(&server).await;
+        wiremock::Mock::given(method("POST"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(201)
+                    .set_body_json(serde_json::json!({"id": GRAYLOG_CREATED})),
+            )
+            .expect(0)
+            .mount(&server)
+            .await;
+    });
+    let ws = workspace(
+        "graylog",
+        "lab",
+        &format!("url = \"{}\"\ntoken = \"token\"\n", server.uri()),
+        &[(
+            "a.yaml",
+            rule(
+                "Failed logins",
+                uuid,
+                "Failed logins.",
+                &graylog_block("STAGING", "EventID:1"),
+            ),
+        )],
+    );
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("graylog".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let env = Env::from_pairs(std::iter::empty::<(String, String)>());
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    assert_eq!(sent.result.exit, ExitCode::Failure, "{stderr}");
+    let failed = rows(&sent);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].0, "failed", "{failed:?}");
+    assert!(stderr.contains("graylog_rule_lookup_failed"), "{stderr}");
+    assert!(stderr.contains("eventdefinitions:read"), "{stderr}");
 }
 
 /// A pull request run's GitHub Actions metadata (pull request 41), its event
@@ -15852,4 +16004,128 @@ fn a_push_that_cannot_route_its_rules_drops_the_derived_address_and_says_why() {
         warned[0].contains("\"level\":\"warning\"") && warned[0].contains("NOT_A_STATUS"),
         "{text}"
     );
+}
+
+/// A Splunk macros record of `lab` holding `corp` (no arguments, in
+/// `search`) for pull request 41.
+fn macros_record(ws: &Path) -> std::path::PathBuf {
+    use opentide_workspace::OsFs;
+    use opentide_workspace::state::inflight::{Change, Forge, MacroKey, MacrosRecord};
+    let mut record = MacrosRecord::load(&OsFs, ws, "lab").unwrap();
+    let key = MacroKey {
+        app: "search".to_owned(),
+        name: "corp".to_owned(),
+        arity: 0,
+    };
+    let change = Change {
+        forge: Forge::GitHub,
+        number: 41,
+        url: "https://github.com/o/r/pull/41".to_owned(),
+        version: None,
+        recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+        merged: false,
+    };
+    record
+        .bind(
+            &key,
+            opentide_core::splunk_macros::Sharing::Global,
+            None,
+            change,
+        )
+        .unwrap();
+    std::fs::create_dir_all(record.path.parent().unwrap()).unwrap();
+    record.save(&OsFs).unwrap();
+    record.path
+}
+
+/// The `RELEASE` push that merged pull request 41, by `--change-states`.
+fn merged_push(ws: &Path, forge: &Path) -> (Args, Env) {
+    let states = forge.join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+    let _ = ws;
+    (
+        Args {
+            strategies: vec!["RELEASE".into()],
+            all: true,
+            platform: Some("splunk".into()),
+            change_states: Some(states.to_str().unwrap().to_owned()),
+            ..Args::default()
+        },
+        Env::from_pairs([
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ]),
+    )
+}
+
+/// A `RELEASE` push folds the name-keyed records too: the macro a merged
+/// pull request recorded moves into the state file, and the record, left
+/// holding nothing, is deleted.
+#[test]
+fn a_release_push_folds_a_merged_macro_into_its_state_file() {
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[],
+    );
+    let record = macros_record(ws.path());
+    let forge = tempfile::tempdir().unwrap();
+    let (args, push) = merged_push(ws.path(), forge.path());
+    let (registry, _) = scripted("splunk", Vec::new());
+    let (sent, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+    assert_eq!(sent.result.exit, ExitCode::Success, "{text}");
+    assert!(!record.exists(), "{text}");
+    let state: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(ws.path().join(".opentide/states/splunk-macros/lab.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(state["entries"][0]["name"], "corp", "{state}");
+    assert_eq!(state["entries"][0]["sharing"], "global", "{state}");
+}
+
+/// A name-keyed record the fold cannot read fails the run, even one that
+/// deploys nothing, and is listed by its path under
+/// `inflight_fold_failed`; the other records fold.
+#[test]
+fn a_name_keyed_record_that_cannot_be_folded_fails_the_run() {
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[],
+    );
+    let record = macros_record(ws.path());
+    let broken = ws.path().join(".opentide/inflight/sysdig-falco/eu3.json");
+    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    std::fs::write(&broken, "{}").unwrap();
+    let forge = tempfile::tempdir().unwrap();
+    let (args, push) = merged_push(ws.path(), forge.path());
+    let (registry, _) = scripted("splunk", Vec::new());
+    let (sent, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+    assert_eq!(sent.result.exit, ExitCode::Failure, "{text}");
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("inflight_fold_failed"),
+        "{text}"
+    );
+    let failed = value(&sent, "inflight_fold_failed");
+    let Json::Array(failed) = failed else {
+        panic!("{failed:?}")
+    };
+    assert_eq!(failed.len(), 1, "{text}");
+    let Json::Object(entry) = &failed[0] else {
+        panic!("{failed:?}")
+    };
+    assert_eq!(
+        entry.get("record"),
+        Some(&Json::from(".opentide/inflight/sysdig-falco/eu3.json"))
+    );
+    assert_eq!(
+        entry.get("code"),
+        Some(&Json::from("deployment_state_shape"))
+    );
+    assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{}");
+    assert!(!record.exists(), "{text}");
 }

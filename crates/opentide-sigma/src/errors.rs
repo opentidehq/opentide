@@ -38,8 +38,8 @@ pub(crate) fn offset(error: &SyntaxError, source: &str) -> usize {
 /// last one before it.
 fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, ByteSpan) {
     let at = usize::from(error.anchor(source.len()));
-    let next = token_right_of(root, error.gap.end())
-        .filter(|t| t.text_range().start() == error.gap.end() && !t.text_range().is_empty());
+    let next =
+        token_over(root, error.gap.end()).filter(|t| t.text_range().start() == error.gap.end());
     let mut span = next.as_ref().map_or(ByteSpan::new(at, at), |t| {
         let range = t.text_range();
         ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
@@ -55,12 +55,25 @@ fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, By
         .unwrap_or("");
     if in_condition
         && gap.contains('\n')
-        && let Some(last) = token_ending_at(root, error.gap.start())
+        // A gap starts where a token ends: that token holds the byte before it.
+        && let Some(last) = error
+            .gap
+            .start()
+            .checked_sub(1.into())
+            .and_then(|before| token_over(root, before))
     {
         let range = last.text_range();
         span = ByteSpan::new(usize::from(range.start()), usize::from(range.end()));
     }
     let message = error.message.as_str();
+    // An escape YAML refuses is reported at the escape, not at the whole scalar that holds it.
+    if let Some(token) = next.filter(|t| t.kind() == SyntaxKind::DQUOTED)
+        && let Some((at, fault)) = crate::model::bad_escape(token.text())
+        && fault.message() == message
+    {
+        let start = usize::from(token.text_range().start());
+        span = ByteSpan::new(start + at.start, start + at.end);
+    }
     let shown = source.get(span.start..span.end).unwrap_or("");
     let shown = shown.lines().next().unwrap_or("");
     let text = if matches!(error.kind, ErrorKind::TooDeep { .. }) || shown.is_empty() {
@@ -71,34 +84,27 @@ fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, By
     (text, span)
 }
 
-/// `root.token_at_offset(offset).right_biased()` without the recursion: rowan's
-/// `token_at_offset` descends once per tree level, and a file nested to the grammar's limit is
-/// a tree thousands of levels deep.
-fn token_right_of(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
-    let mut found = None;
-    for token in root
-        .descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-    {
-        let range = token.text_range();
-        if range.start() > offset {
-            break;
-        }
-        if range.end() >= offset {
-            found = Some(token);
+/// The token that holds the byte at `offset`; `None` at the end of the file. One binary search a
+/// level, so the errors of a file of many broken documents do not each walk the file
+/// (opentide#4491), and no recursion: rowan's `token_at_offset` recurses once a level, and a file
+/// nested to the grammar's limit is a tree thousands of levels deep.
+fn token_over(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
+    let byte = rowan::TextRange::at(offset, 1.into());
+    let mut node = root.clone();
+    loop {
+        #[cfg(test)]
+        STEPS.set(STEPS.get() + 1);
+        match node.child_or_token_at_range(byte)? {
+            rowan::NodeOrToken::Node(child) => node = child,
+            rowan::NodeOrToken::Token(token) => return Some(token),
         }
     }
-    found
 }
 
-/// The last token before `offset`: the one that ends there, a syntax error's gap starting where
-/// a token ends (the tokens tile the source, and an empty one is followed by a token that starts
-/// where it does).
-fn token_ending_at(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
-    root.descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-        .take_while(|token| token.text_range().start() < offset)
-        .last()
+#[cfg(test)]
+thread_local! {
+    /// The levels [`token_over`] went down on this thread.
+    static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The syntax errors a file's documents each report, and which documents are broken.
@@ -151,7 +157,7 @@ pub(crate) fn per_document<'e>(
 
 #[cfg(test)]
 mod tests {
-    use super::describe;
+    use super::{STEPS, describe, per_document, token_over};
 
     /// The message of `source`'s first syntax error and the text it is at.
     fn first(source: &str) -> (String, &str) {
@@ -162,6 +168,44 @@ mod tests {
             message,
             source.get(span.start..span.end).unwrap_or("<no text>"),
         )
+    }
+
+    #[test]
+    fn a_byte_is_in_one_token() {
+        let source = "a: 'é'\n---\n- [b, {c: d}]\n";
+        let (root, _) = crate::parser::parse(source);
+        for offset in 0..source.len() {
+            let at = rowan::TextSize::try_from(offset).expect("a short text");
+            let walked = root
+                .descendants_with_tokens()
+                .filter_map(rowan::NodeOrToken::into_token)
+                .find(|t| t.text_range().contains(at));
+            assert!(walked.is_some(), "{offset}");
+            assert_eq!(token_over(&root, at), walked, "{offset}");
+        }
+        assert_eq!(token_over(&root, root.text_range().end()), None);
+    }
+
+    #[test]
+    fn describing_each_documents_error_does_not_walk_the_file() {
+        // An undefined alias, a refused escape, and a condition that stops early (two lookups).
+        for broken in [
+            "a: *q\n",
+            "a: \"\\q\"\n",
+            "detection:\n  s:\n    a: b\n  condition: s and\nx: 1\n",
+        ] {
+            let count = 200;
+            let source = format!("{broken}---\n").repeat(count);
+            let (root, parse) = crate::parser::parse(&source);
+            let found = per_document(&root, &parse.errors, &source);
+            assert_eq!(found.errors.len(), count, "{broken:?}");
+            STEPS.set(0);
+            for error in &found.errors {
+                describe(&root, error, &source);
+            }
+            // At most two lookups an error, each a few levels deep whatever the file's length.
+            assert!(STEPS.get() <= count * 2 * 12, "{broken:?}: {}", STEPS.get());
+        }
     }
 
     #[test]
@@ -201,6 +245,62 @@ mod tests {
                 "and"
             )
         );
+    }
+
+    #[test]
+    fn an_escape_yaml_refuses_is_reported_at_the_escape() {
+        let unknown = "unknown escape in a double-quoted string (a backslash is written `\\\\`, or in single quotes)";
+        let detection = |entry: &str| format!("title: t\ndetection:\n  s:\n    a: b\n{entry}\n");
+        for (source, at, message) in [
+            // A value, a key, a field key, an item and a flow collection's key.
+            (r#"title: "a\qb""#.to_owned(), r"\q", unknown),
+            (r#""ti\qtle": a"#.to_owned(), r"\q", unknown),
+            (detection(r#"    "Image|\qre": b"#), r"\q", unknown),
+            (r#"a: [b, "\é"]"#.to_owned(), r"\é", unknown),
+            (r#"a: {"\'": b}"#.to_owned(), r"\'", unknown),
+            // A condition, on its key's line and below it.
+            (detection(r#"  condition: "s\q""#), r"\q", unknown),
+            (detection("  condition:\n    \"s\\q\""), r"\q", unknown),
+            (
+                detection("  condition:\n    - s\n    - \"\\q\""),
+                r"\q",
+                unknown,
+            ),
+            // On a later line of the scalar, and after a good escape.
+            (
+                "title: \"a\n  \\x41 b\n  \\q c\"".to_owned(),
+                r"\q",
+                unknown,
+            ),
+            (
+                r#"title: "\x4 b""#.to_owned(),
+                r"\x4",
+                "expected 2 hexadecimal digits after `\\x`",
+            ),
+            (
+                r#"title: "\uD800""#.to_owned(),
+                r"\uD800",
+                "the escape's number is no Unicode character",
+            ),
+        ] {
+            assert_eq!(
+                first(&source),
+                (format!("Sigma syntax error near `{at}`: {message}"), at),
+                "{source}"
+            );
+            // Once, however many scalars the parse cuts.
+            assert_eq!(crate::parser::parse(&source).1.errors.len(), 1, "{source}");
+        }
+        // One scalar's faults are one error, its first.
+        let two = r#"title: "\q \w""#;
+        assert_eq!(crate::parser::parse(two).1.errors.len(), 1);
+        assert_eq!(first(two).1, r"\q");
+        // Another error at such a scalar is still at the whole scalar.
+        assert_eq!(first("a: 'x' \"\\q\"\n").1, "\"\\q\"");
+        // No escape is read in a single-quoted, a plain or a block scalar.
+        for source in [r"title: 'a\q'", r"title: a\q", "title: |\n  \"a\\q\"\n"] {
+            assert!(crate::parser::parse(source).1.errors.is_empty(), "{source}");
+        }
     }
 
     #[test]

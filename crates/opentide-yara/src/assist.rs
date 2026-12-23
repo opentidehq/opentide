@@ -925,18 +925,31 @@ fn imported(source: &str) -> BTreeSet<String> {
     out
 }
 
-/// The strings defined in the rule whose text holds `offset`, read from the
-/// text so a half-written condition still completes.
+/// The text of the rule being edited at `offset`: from the last `rule` keyword
+/// that ends before it to the next one, or to the end of `source`. A keyword
+/// the cursor touches is still being typed and starts no rule yet. Before the
+/// first rule, the text starts at 0; after a rule's `}`, the rule is still the
+/// one being edited. The keywords are the tree's tokens, so a rule that does
+/// not parse yet has its own, and `rule` in a name, a comment or a string is
+/// none (#4343).
+fn rule_at(source: &str, offset: usize) -> Span {
+    let mut start = 0;
+    for keyword in crate::cst::rule_keywords(source) {
+        if keyword.1 >= offset {
+            return (start, keyword.0);
+        }
+        start = keyword.0;
+    }
+    (start, source.len())
+}
+
+/// The strings defined in the rule being edited at `offset` ([`rule_at`]),
+/// read from its text so a half-written condition still completes.
 fn strings_in_rule(source: &str, offset: usize) -> Vec<String> {
-    let offset = offset.min(source.len());
-    // The caller's offset is a char boundary, and `rule ` and `\nrule ` are
-    // ASCII: the region's ends are too.
-    let region = source.split_at_checked(offset).and_then(|(head, tail)| {
-        let rule_start = head.rfind("rule ").unwrap_or(0);
-        let tail_end = tail.find("\nrule ").map_or(source.len(), |i| offset + i);
-        source.get(rule_start..tail_end)
-    });
-    debug_assert!(region.is_some(), "{offset} in {} bytes", source.len());
+    let (start, end) = rule_at(source, offset);
+    // The ends of the text or a token's: char boundaries, in order.
+    let region = source.get(start..end);
+    debug_assert!(region.is_some(), "{start}..{end} in {}", source.len());
     let mut out = Vec::new();
     for line in region.unwrap_or_default().lines() {
         let t = line.trim_start();
@@ -1048,9 +1061,11 @@ pub fn completions_for(
             .into_iter()
             .map(|m| item(&m, "module", Some("imported module".into()), None)),
     );
-    let rule_start = head.rfind("rule ").unwrap_or(0);
+    let (rule_start, _) = rule_at(source, offset);
+    // The rules above the one being edited: a rule cannot reference itself,
+    // nor a later one. They are read from the tree `rule_at` read.
     out.extend(
-        rules(source)
+        rules_of(&crate::ast_of_tree(source))
             .into_iter()
             .filter(|r| r.name_span.0 < rule_start)
             .map(|r| item(&r.name, "reference", Some(r.detail.clone()), None)),
@@ -1441,6 +1456,174 @@ mod tests {
         assert_eq!(l, ["#ab"]);
         let l = labels("rule p { condition: true }\nrule a { condition: ");
         assert!(l.contains(&"p".to_string()) && l.contains(&"filesize".to_string()));
+    }
+
+    /// The labels of `kind` completion offers at the `|` of `text`.
+    fn offered(text: &str, kind: &str) -> Vec<String> {
+        let (head, tail) = text.split_once('|').unwrap();
+        completions(&format!("{head}{tail}"), head.len())
+            .into_iter()
+            .filter(|c| c.kind == kind)
+            .map(|c| c.label)
+            .collect()
+    }
+
+    /// The rules above the one being edited are offered, never itself nor a
+    /// later one, whatever `rule` its name, comments and strings hold (#4343).
+    #[test]
+    fn completion_offers_only_the_rules_above() {
+        // The issue's input, at the offset it gives.
+        let issue = "rule my_rule { condition: true }";
+        let labels: Vec<String> = completions(issue, issue.len() - 2)
+            .into_iter()
+            .map(|c| c.label)
+            .collect();
+        assert!(!labels.contains(&"my_rule".to_string()), "{labels:?}");
+        assert!(labels.contains(&"filesize".to_string()), "{labels:?}");
+        let cases: &[(&str, &[&str])] = &[
+            ("rule my_rule { condition: | }", &[]),
+            ("rule my_rule { condition: | true }", &[]),
+            (
+                "rule a_rule { condition: true } rule b_rule { condition: | true } rule c_rule { condition: true }",
+                &["a_rule"],
+            ),
+            // `rule ` in a comment, a string and a meta value.
+            (
+                "rule a { condition: true /* a rule here */ and | true }",
+                &[],
+            ),
+            ("rule a { // a rule here\n condition: | true }", &[]),
+            (
+                "rule a { strings: $s = \"a rule here\" condition: $s and | true }",
+                &[],
+            ),
+            (
+                "rule a { meta: d = \"a rule about\" condition: | true }",
+                &[],
+            ),
+            // Another blank, or a comment, after the keyword.
+            (
+                "rule a { condition: true }\nrule\tb { condition: | true }",
+                &["a"],
+            ),
+            (
+                "rule a { condition: true }\nrule\nb { condition: | true }",
+                &["a"],
+            ),
+            (
+                "rule a { condition: true }\nrule/**/b { condition: | true }",
+                &["a"],
+            ),
+            ("rule\ta { condition: | true }", &[]),
+            // Modifiers and tags.
+            (
+                "rule a { condition: true } private rule b : a_rule { condition: | true }",
+                &["a"],
+            ),
+            // A rule still being typed.
+            (
+                "rule a { condition: true }\nrule b_rule { condition: |",
+                &["a"],
+            ),
+            (
+                "rule a { condition: true }\nrule b_rule { condition: ( and |\nrule c { condition: true }",
+                &["a"],
+            ),
+            (
+                "rule a { condition: true }\nrule b_rule { condition: \"open and |\n}\nrule c { condition: true }",
+                &["a"],
+            ),
+            (
+                "rule a { condition: true }\nrule b_rule { strings: $h = { 4D 5A condition: |\nrule c { condition: true }",
+                &["a"],
+            ),
+            // Before, between and after rules: the rule above is the one
+            // being edited until the next one's keyword is whole.
+            ("| rule a { condition: true }", &[]),
+            ("|rule a { condition: true }", &[]),
+            (
+                "rule a { condition: true } | rule b { condition: true }",
+                &[],
+            ),
+            (
+                "rule a { condition: true } rule| b { condition: true }",
+                &[],
+            ),
+            (
+                "rule a { condition: true } rule |b { condition: true }",
+                &["a"],
+            ),
+            (
+                "rule a { condition: true } rule b { condition: true } |",
+                &["a"],
+            ),
+            ("|", &[]),
+        ];
+        for (text, rules) in cases {
+            assert_eq!(offered(text, "reference"), *rules, "{text}");
+        }
+    }
+
+    /// The strings offered are those of the rule being edited, wherever its
+    /// text holds `rule ` and however the next one starts (#4343).
+    #[test]
+    fn completion_offers_only_the_rule_s_own_strings() {
+        let strings = "strings:\n $x = \"1\"\n $y = \"a rule here\"\n $z = \"2\"\n condition:\n ";
+        for text in [
+            // A name ending in `rule`, and `rule ` in a string between the
+            // definitions and the cursor, or in a comment on either side.
+            format!("rule my_rule {{ {strings} $| }}"),
+            format!("rule a {{ {strings} /* a rule here */ $| }}"),
+            format!("rule a {{\n condition: $|\n/*\nrule x */\n {strings} true }}"),
+            // The rules around it, however their keyword is written.
+            format!(
+                "rule p {{ strings:\n $p = \"p\"\n condition: $p }}\nrule\ta {{ {strings} $| }}"
+            ),
+            format!(
+                "rule p {{ strings:\n $p = \"p\"\n condition: $p }}\nrule\na {{ {strings} $| }}"
+            ),
+            format!(
+                "rule a {{ {strings} $| }}\nrule\tn {{ strings:\n $n = \"n\"\n condition: $n }}"
+            ),
+            format!("rule a {{ {strings} $| }} rule n {{ strings:\n $n = \"n\"\n condition: $n }}"),
+            format!(
+                "rule a {{ {strings} $| }}\nprivate rule n {{ strings:\n $n = \"n\"\n condition: $n }}"
+            ),
+            // Still being typed.
+            format!("rule a_rule {{ {strings} $|"),
+            format!(
+                "rule a_rule {{ {strings} ( and $|\nrule n {{ strings:\n $n = \"n\"\n condition: $n }}"
+            ),
+        ] {
+            assert_eq!(offered(&text, "reference"), ["$x", "$y", "$z"], "{text}");
+        }
+        // Before any rule there is no string to offer.
+        let text = "$|\nrule n { strings:\n $n = \"n\"\n condition: $n }";
+        assert_eq!(offered(text, "reference"), Vec::<String>::new());
+    }
+
+    /// The rules completion reads from the tree are the parser's own.
+    #[test]
+    fn the_tree_s_rules_are_the_parser_s() {
+        for source in [
+            SIG,
+            "",
+            "rule a : t u { condition: true } rule b { condition: ( } global private rule c { condition: a }",
+            "rule a { condition: true } rule b { condition: a",
+            "é rule a { condition: true }",
+        ] {
+            let shape = |rules: Vec<RuleInfo>| -> Vec<(String, Span, Span, String)> {
+                rules
+                    .into_iter()
+                    .map(|r| (r.name, r.name_span, r.span, r.detail))
+                    .collect()
+            };
+            assert_eq!(
+                shape(rules_of(&crate::ast_of_tree(source))),
+                shape(rules(source)),
+                "{source}"
+            );
+        }
     }
 
     #[test]

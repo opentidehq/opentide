@@ -41,7 +41,7 @@ findings: 109
   falco_field_argument | error | <WS>/objects/rules/hidden-exfiltration-rule-0191.yaml | 45 | 27
   falco_output_syntax | error | <WS>/objects/rules/hidden-exfiltration-rule-0433.yaml | 84 | 30
   lucene_fuzzy | error | <WS>/objects/rules/hidden-harvest-rule-0086.yaml | 68 | 23
-  esql_unknown_function | error | <WS>/objects/rules/hidden-spray-rule-0170.yaml | 77 | 43
+  esql_unknown_command | error | <WS>/objects/rules/hidden-spray-rule-0170.yaml | 77 | 34
   kql_rule_union_star | error | <WS>/objects/rules/hidden-spray-rule-0267.yaml | 42 | 13
   kql_control_command_unsupported | error | <WS>/objects/rules/hidden-tunnel-rule-0099.yaml | 53 | 7
   eql_function_arity | error | <WS>/objects/rules/lateral-downgrade-rule-0142.yaml | 78 | 21
@@ -54,6 +54,7 @@ findings: 109
   falco_modifier_unsupported | error | <WS>/objects/rules/lateral-spray-rule-0471.yaml | 41 | 37
   duplicate_id | error | <WS>/objects/rules/persistent-beacon-rule-0004.yaml | 4 | 9
   invalid_uuid | error | <WS>/objects/rules/persistent-beacon-rule-0004.yaml | 4 | 9
+  esql_unknown_type | error | <WS>/objects/rules/persistent-beacon-rule-0247.yaml | 75 | 56
   invalid_ref | error | <WS>/objects/rules/persistent-downgrade-rule-0013.yaml | 29 | 18
   kql_unknown_function | error | <WS>/objects/rules/persistent-dropper-rule-0127.yaml | 46 | 20
   schema_validation | error | <WS>/objects/rules/persistent-harvest-rule-0024.yaml | 1 | 1
@@ -100,11 +101,10 @@ findings: 109
   schema_validation | error | <WS>/objects/rules/silent-spray-rule-0014.yaml | 9 | 13
   config_enum_unknown | error | <WS>/objects/rules/silent-spray-rule-0017.yaml | 37 | 15
   kuery_parse_error | error | <WS>/objects/rules/silent-spray-rule-0058.yaml | 77 | 19
-  esql_unknown_command | error | <WS>/objects/rules/staged-exfiltration-rule-0120.yaml | 40 | 34
   schema_validation | error | <WS>/objects/rules/staged-harvest-rule-0010.yaml | 9 | 13
   missing_uuid | error | <WS>/objects/rules/staged-implant-rule-0006.yaml | - | -
   falco_transformer | error | <WS>/objects/rules/staged-loader-rule-0345.yaml | 39 | 27
-  esql_unknown_type | error | <WS>/objects/rules/staged-relay-rule-0190.yaml | 58 | 56
+  esql_unknown_function | error | <WS>/objects/rules/staged-relay-rule-0190.yaml | 58 | 43
   kql_unknown_table | error | <WS>/objects/rules/staged-spray-rule-0032.yaml | 58 | 7
   chaining_relation_unknown | error | <WS>/objects/threats/elevated-tunnel-threat-0003.yaml | 44 | 17
   yaml_parse | error | <WS>/objects/threats/encoded-exfiltration-threat-0030.yaml | - | -

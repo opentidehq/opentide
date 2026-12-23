@@ -69,7 +69,7 @@ def definitions(sp: Space) -> int:
 def lost_definition(run: Any) -> None:
     """A definition deleted by hand in Graylog's console: drift says ``missing``; ``drift fix``
     and a plain deploy of a changed rule create it again (``graylog_definition_recreated``) and bind
-    the new id; disabling it warns ``graylog_definition_missing`` and creates nothing; deleting it
+    the new id; disabling it warns ``external_id_missing`` and creates nothing; deleting it
     is not a failure and forgets the binding."""
     version = server_version(run)
     ex = run.session.exports
@@ -131,9 +131,7 @@ def lost_definition(run: Any) -> None:
         sp.put(off, message="e2e: disable a lost rule")
         command = sp.deploy()
         run.expect(command.exit_code == 0, "disabling a lost definition exits 0")
-        run.expect(
-            warned(command, "graylog_definition_missing"), "it says graylog_definition_missing"
-        )
+        run.expect(warned(command, "external_id_missing"), "it says external_id_missing")
         run.expect(definitions(sp) == before, "and creates nothing")
         run.expect(sp.bound(off) is None, "the binding is forgotten", bound=sp.bound(off))
         # deleting a lost definition
@@ -667,7 +665,8 @@ def backtest_counts(run: Any) -> None:
 
 def auth(run: Any) -> None:
     """The credentials: the token is sent as Basic ``<token>:token``; a reader's token is refused
-    by every command that needs more (``graylog_forbidden``, HTTP 403) with nothing written; a
+    by every command that needs more with nothing written (a deploy ends at the lookup by marker,
+    ``graylog_rule_lookup_failed``, HTTP 403: the reader may read no definition, #4472); a
     revoked token is ``graylog_tenant_unauthorized`` (HTTP 401); a token written into the file
     instead of a ``$NAME`` fails the config; ``username`` and ``password`` are not setup keys."""
     ex = run.session.exports
@@ -678,8 +677,8 @@ def auth(run: Any) -> None:
         command = sp.deploy()
         run.expect(command.exit_code == 1, "a reader's deploy exits 1", exit_code=command.exit_code)
         run.expect(
-            warned(command, "graylog_forbidden"),
-            "graylog_forbidden",
+            warned(command, "graylog_rule_lookup_failed"),
+            "graylog_rule_lookup_failed",
             stderr=command.stderr[:300],
         )
         run.expect("403" in command.stderr + command.stdout, "and the message names HTTP 403")
@@ -785,6 +784,69 @@ def permissions_documented(run: Any) -> None:
             run.expect(sp.by_title(rule) is not None, "the definition is written")
     finally:
         graylog.set_role_permissions(ex, role, original)
+
+
+def permissions_unreadable(run: Any) -> None:
+    """Graylog lists only the definitions a token may read, with HTTP 200, so neither an empty
+    listing nor a short one says that a rule is not on the tenant (#4472). For a token that reads
+    none, and for one that reads only another definition, ``doctor --live`` fails and a deploy
+    whose state is lost is ``graylog_rule_lookup_failed`` with no second definition; with
+    ``eventdefinitions:read`` the same deploy adopts the one there."""
+    ex = run.session.exports
+    scoped = {"GRAYLOG_TOKEN": ex["E2E_GRAYLOG_TOKEN_SCOPED"]}
+    role = "e2e-event-definitions"
+    read = "eventdefinitions:read"
+    original = graylog.role_permissions(ex, role)
+    with space(run, "unreadable") as made, space(run, "unreadable-lost", env=scoped) as lost:
+        rule = made.rule("r", {"query": "EventID:1"})
+        other = made.rule("other", {"query": "EventID:3"})
+        made.put(rule, other)
+        run.expect(made.deploy().exit_code == 0, "an administrator's deploy creates two rules")
+        held = made.bound(rule)
+        run.expect(held is not None, "the rule is bound")
+        lost.put(rule)
+        without = [p for p in original if p != read]
+        try:
+            for what, held_permissions in (
+                ("no definition", without),
+                ("another definition only", [*without, f"{read}:{made.bound(other)}"]),
+            ):
+                graylog.set_role_permissions(ex, role, held_permissions)
+                doctor = lost.cmd("doctor", "--live")
+                reached = [
+                    check
+                    for check in doctor.get("checks", default=[]) or []
+                    if check.get("code") == "connectivity"
+                ]
+                run.expect(
+                    doctor.exit_code == 1
+                    and [check.get("status") for check in reached] == ["fail"]
+                    and read in str(reached[0].get("message")),
+                    f"reads {what}: doctor --live fails and names {read}",
+                    exit_code=doctor.exit_code,
+                    connectivity=dump(reached),
+                )
+                command = lost.deploy("--all")
+                run.expect(
+                    command.exit_code == 1 and warned(command, "graylog_rule_lookup_failed"),
+                    f"reads {what}: the deploy is graylog_rule_lookup_failed",
+                    exit_code=command.exit_code,
+                    stderr=command.stderr[:400],
+                )
+                run.expect(made.titled() == 2, "no second definition", seen=made.titled())
+                run.expect(lost.bound(rule) is None, "no state is written")
+            graylog.set_role_permissions(ex, role, original)
+            run.expect(lost.cmd("doctor", "--live").exit_code == 0, f"with {read} doctor passes")
+            command = lost.deploy("--all")
+            run.expect(
+                command.exit_code == 0 and lost.bound(rule) == held,
+                f"with {read} the deploy adopts the definition",
+                exit_code=command.exit_code,
+                stderr=command.stderr[:400],
+            )
+            run.expect(made.titled() == 2, "and creates none", seen=made.titled())
+        finally:
+            graylog.set_role_permissions(ex, role, original)
 
 
 def permissions(run: Any) -> None:
@@ -912,6 +974,7 @@ def extra_steps() -> list[Any]:
         ("graylog_backtest_counts", backtest_counts),
         ("graylog_auth", auth),
         ("graylog_permissions_documented", permissions_documented),
+        ("graylog_permissions_unreadable", permissions_unreadable),
         ("graylog_permissions", permissions),
         ("graylog_pagination", pagination),
         ("graylog_drift_fresh_rule", drift_fresh_rule),

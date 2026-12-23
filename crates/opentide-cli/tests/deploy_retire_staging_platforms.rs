@@ -1,11 +1,12 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog, Datadog, Exabeam and Sysdig (#4228, #4232, #4233):
+//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig, Elastic and Splunk
+//! (#4228, #4232, #4233, #4434):
 //! a git workspace at its default-branch tip, an inflight id record, and a
 //! stand-in tenant of the platform that makes the ownership check.
-//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam and Sysdig are
-//! wiremock servers;
-//! CrowdStrike talks only to its region's URL, so it is replayed through the
-//! cassette proxy. Every answer is synthetic.
+//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Elastic
+//! are wiremock servers;
+//! CrowdStrike talks only to its region's URL, and Splunk only over HTTPS, so
+//! they are replayed through the cassette proxy. Every answer is synthetic.
 
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
@@ -167,14 +168,31 @@ fn assert_deleted(report: &Report, id: &str, record: &Path) {
 
 /// The run succeeded, reports `id` left for its marker and removed the record.
 fn assert_left(report: &Report, id: &str, record: &Path) {
+    assert_left_because(report, id, record, "marker");
+}
+
+/// The run succeeded, reports `id` left with a reason that says *why*, and
+/// removed the record.
+fn assert_left_because(report: &Report, id: &str, record: &Path, why: &str) {
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     let retired = entries(report, "staging_retired");
     assert_eq!(retired.len(), 1, "{report:?}");
     assert_eq!(field(&retired[0], "outcome"), "left");
     assert_eq!(field(&retired[0], "id"), id);
     let reason = field(&retired[0], "reason");
-    assert!(reason.contains("marker"), "{reason}");
+    assert!(reason.contains(why), "{reason}");
     assert!(!record.exists());
+}
+
+/// The run failed, kept the record, and its one failed entry's message
+/// says *why*.
+fn assert_kept(report: &Report, record: &Path, why: &str) {
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(record.exists());
+    let failed = entries(report, "staging_retire_failed");
+    assert_eq!(failed.len(), 1, "{report:?}");
+    let message = field(&failed[0], "message");
+    assert!(message.contains(why), "{message}");
 }
 
 /// A wiremock tenant and every request it saw.
@@ -899,4 +917,596 @@ fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
         ]);
         assert_eq!(tenant.calls(), [old, new].concat(), "{old_tuning}");
     }
+}
+
+/// The Splunk staging copy: the saved search's name.
+const SPLUNK_COPY: &str = "Staged rule";
+const SPLUNK_SAVED: &str = "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/";
+const SPLUNK_SEARCH: &str =
+    "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/Staged+rule";
+/// The Splunk token of the replay, redacted in its requests.
+const SPLUNK_SECRET: &str = "replayed-splunk-token";
+
+/// A Splunk answer: *status*, and *body* as JSON when it is an object, else
+/// as text (Splunk's XML).
+type SplunkAnswer = (u16, Value);
+
+/// Splunk's JSON answer holding the saved search *name* with *content*.
+fn splunk_entry(name: &str, content: &Value) -> SplunkAnswer {
+    (200, json!({"entry": [{"name": name, "content": content}]}))
+}
+
+/// [`SPLUNK_COPY`] with the description *description*.
+fn splunk_described(description: &str) -> SplunkAnswer {
+    splunk_entry(
+        SPLUNK_COPY,
+        &json!({"description": description, "search": "index=x"}),
+    )
+}
+
+/// Splunk's own not-found, in JSON (the read's `output_mode=json`).
+fn splunk_missing_json() -> SplunkAnswer {
+    (
+        404,
+        json!({"messages": [{"type": "ERROR",
+        "text": "Could not find object id=Staged rule"}]}),
+    )
+}
+
+/// Splunk's own not-found, in XML (the `DELETE`'s).
+fn splunk_missing_xml() -> SplunkAnswer {
+    (
+        404,
+        Value::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<response>\n  <messages>\n    \
+        <msg type=\"ERROR\">Could not find object id=Staged rule</msg>\n  </messages>\n</response>\n",
+        ),
+    )
+}
+
+/// Runs the command on a Splunk record of [`SPLUNK_COPY`] against a replay
+/// whose read of it answers *read* and, when *delete* is some, whose
+/// `DELETE` answers that.
+fn retire_splunk(read: SplunkAnswer, delete: Option<SplunkAnswer>) -> Replayed {
+    retire_splunk_named(SPLUNK_COPY, "Staged+rule", read, delete, false)
+}
+
+/// [`retire_splunk`] on the saved search *name*, `encoded` in its URL, and,
+/// when *second*, a second record ([`OTHER`]'s, binding `Other rule`),
+/// whose read the replay does not hold.
+fn retire_splunk_named(
+    name: &str,
+    encoded: &str,
+    read: SplunkAnswer,
+    delete: Option<SplunkAnswer>,
+    second: bool,
+) -> Replayed {
+    let search = format!("{SPLUNK_SAVED}{encoded}");
+    let cassette =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/splunk/deploy.json");
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let template = cassette.interactions[0].clone();
+    let answer = |method: &str, url: String, (status, body): SplunkAnswer| {
+        let mut interaction = template.clone();
+        interaction.request.method = method.into();
+        interaction.request.url = url;
+        interaction.response.status = status;
+        let (kind, text) = match body {
+            Value::String(text) => ("text/xml", text),
+            other => ("application/json", other.to_string()),
+        };
+        interaction.response.headers = vec![("content-type".to_owned(), kind.to_owned())];
+        interaction.response.body = Body::Text(text);
+        interaction
+    };
+    let mut interactions = vec![answer("GET", format!("{search}?output_mode=json"), read)];
+    if let Some(delete) = delete {
+        interactions.push(answer("DELETE", search.clone(), delete));
+    }
+    cassette.interactions = interactions;
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SPLUNK_SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let mut env = proxy.client_env(ca.path().to_str().unwrap());
+    env.push(("SPLUNK_TOKEN".to_owned(), SPLUNK_SECRET.to_owned()));
+    let ws = workspace(
+        "splunk",
+        "url = \"splunk.invalid\"\ntoken = \"$SPLUNK_TOKEN\"\n",
+    );
+    let record = write_record(ws.path(), "splunk", name);
+    if second {
+        let binding = serde_json::to_string(name).unwrap();
+        let other = std::fs::read_to_string(&record)
+            .unwrap()
+            .replace(UUID, OTHER)
+            .replace(&format!("\"lab\": {binding}"), "\"lab\": \"Other rule\"");
+        assert!(other.contains("Other rule"), "{other}");
+        std::fs::write(record.with_file_name(format!("{OTHER}.json")), other).unwrap();
+    }
+    let report = retire(ws.path(), &env);
+    Replayed {
+        report,
+        record,
+        calls: proxy
+            .requests()
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url))
+            .collect(),
+        mismatches: proxy.verify().len(),
+        _ws: ws,
+    }
+}
+
+/// A saved search whose description's last non-empty line is the rule's
+/// marker is read, then deleted, and its record removed.
+#[test]
+fn splunk_deletes_a_closed_changes_marked_copy() {
+    let marked = format!("Finds X.\n\nopentide rule {UUID}\n\n");
+    let run = retire_splunk(splunk_described(&marked), Some((200, json!({}))));
+    assert_deleted(&run.report, SPLUNK_COPY, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            format!("GET {SPLUNK_SEARCH}?output_mode=json"),
+            format!("DELETE {SPLUNK_SEARCH}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A saved search of that name without its rule's marker (another uuid,
+/// another last line, the marker in another case, no description) is only
+/// read:
+/// left, and the record forgets it.
+#[test]
+fn splunk_leaves_a_copy_without_its_rules_marker() {
+    for read in [
+        splunk_described(&format!("Finds X.\n\nopentide rule {OTHER}")),
+        splunk_described(&format!("opentide rule {UUID}\nWritten by hand.")),
+        splunk_described(&format!("OpenTide Rule {UUID}")),
+        splunk_entry(SPLUNK_COPY, &json!({"search": "index=x"})),
+    ] {
+        let run = retire_splunk(read, None);
+        assert_left(&run.report, SPLUNK_COPY, &run.record);
+        assert_eq!(run.calls, [format!("GET {SPLUNK_SEARCH}?output_mode=json")]);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// Splunk's own not-found to the read is gone, with no `DELETE`; to the
+/// `DELETE`, gone too.
+#[test]
+fn splunk_counts_its_own_not_found_as_gone() {
+    let run = retire_splunk(splunk_missing_json(), None);
+    assert_deleted(&run.report, SPLUNK_COPY, &run.record);
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(splunk_described(&marked), Some(splunk_missing_xml()));
+    assert_deleted(&run.report, SPLUNK_COPY, &run.record);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// Any other `404` is the route's (a wrong app), and a refused `DELETE`
+/// fails too: the copy is kept for the next run.
+#[test]
+fn splunk_keeps_a_copy_behind_a_route_404_or_a_refused_delete() {
+    let route = (
+        404,
+        json!({"messages": [{"type": "ERROR", "text": "Action forbidden."}]}),
+    );
+    let run = retire_splunk(route, None);
+    assert_kept(&run.report, &run.record, "404");
+    assert_kept(
+        &run.report,
+        &run.record,
+        "\"Staged rule\" in /servicesNS/nobody/search/ of tenant \"lab\"",
+    );
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(splunk_described(&marked), Some((500, json!({}))));
+    assert_kept(&run.report, &run.record, "500");
+    assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+    // A `DELETE` answered with another `2xx` than `200` is not deleted.
+    let run = retire_splunk(splunk_described(&marked), Some((202, json!({}))));
+    assert_kept(&run.report, &run.record, "202");
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A `200` that is not that saved search (another name, two entries, no
+/// `content`, no `entry`) proves nothing: kept, and nothing is deleted.
+#[test]
+fn splunk_keeps_a_copy_whose_read_is_not_that_saved_search() {
+    let marked = json!({"description": format!("opentide rule {UUID}")});
+    for read in [
+        splunk_entry("Staged rule 2", &marked),
+        (
+            200,
+            json!({"entry": [{"name": SPLUNK_COPY, "content": marked},
+            {"name": SPLUNK_COPY, "content": marked}]}),
+        ),
+        (200, json!({"entry": [{"name": SPLUNK_COPY}]})),
+        (200, json!({})),
+    ] {
+        let run = retire_splunk(read, None);
+        assert_kept(&run.report, &run.record, "not that saved search");
+        assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// A not-found that is not this saved search's (another object named, a
+/// message of another type than `ERROR`, the bare words with no id) is the
+/// route's: the copy is kept, in JSON and in XML, on the read and on the
+/// `DELETE`.
+#[test]
+fn splunk_keeps_a_copy_behind_a_not_found_naming_another_object() {
+    let json_message =
+        |kind: &str, text: &str| (404, json!({"messages": [{"type": kind, "text": text}]}));
+    let xml_message = |text: &str| {
+        (
+            404,
+            Value::from(format!(
+                "<response><messages><msg type=\"ERROR\">{text}</msg></messages></response>"
+            )),
+        )
+    };
+    for read in [
+        json_message("ERROR", "Could not find object id=Other rule"),
+        json_message("ERROR", "Could not find object id=Staged rule 2"),
+        json_message("WARN", "Could not find object id=Staged rule"),
+        json_message("ERROR", "Could not find object"),
+        xml_message("Could not find object id=Other rule"),
+    ] {
+        let run = retire_splunk(read.clone(), None);
+        assert_kept(&run.report, &run.record, "HTTP 404");
+        assert_eq!(run.calls.len(), 1, "{read:?}: {:?}", run.calls);
+        assert_eq!(run.mismatches, 0);
+    }
+    // The words with another status than 404 are not the not-found.
+    let run = retire_splunk(
+        (
+            200,
+            json!({"messages": [{"type": "ERROR", "text": "Could not find object id=Staged rule"}]}),
+        ),
+        None,
+    );
+    assert_kept(&run.report, &run.record, "is not that saved search");
+    assert_eq!(run.calls.len(), 1, "{:?}", run.calls);
+    let marked = format!("opentide rule {UUID}");
+    let run = retire_splunk(
+        splunk_described(&marked),
+        Some(xml_message("Could not find object id=Other rule")),
+    );
+    assert_kept(&run.report, &run.record, "HTTP 404");
+    assert_eq!(run.calls.len(), 2, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A refused token fails the tenant: the next record's saved search on it
+/// is not asked for.
+#[test]
+fn splunk_fails_the_tenant_on_a_refused_token() {
+    let refused = (
+        401,
+        json!({"messages": [{"type": "WARN", "text": "call not properly authenticated"}]}),
+    );
+    let run = retire_splunk_named(SPLUNK_COPY, "Staged+rule", refused, None, true);
+    assert_eq!(
+        run.report.outcome.exit_code,
+        ExitCode::Failure,
+        "{:?}",
+        run.report
+    );
+    assert!(run.record.exists());
+    assert_eq!(
+        entries(&run.report, "staging_retire_failed").len(),
+        2,
+        "{:?}",
+        run.report
+    );
+    assert_eq!(run.calls, [format!("GET {SPLUNK_SEARCH}?output_mode=json")]);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A name with reserved characters is URL-encoded in the path, as deploy
+/// encodes it, and compared to the answer's name as recorded.
+#[test]
+fn splunk_encodes_the_saved_searchs_name() {
+    let name = "a/b & c?é";
+    let encoded = "a%2Fb+%26+c%3F%C3%A9";
+    let read = splunk_entry(
+        name,
+        &json!({"description": format!("opentide rule {UUID}")}),
+    );
+    let run = retire_splunk_named(name, encoded, read, Some((200, json!({}))), false);
+    assert_deleted(&run.report, name, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            format!("GET {SPLUNK_SAVED}{encoded}?output_mode=json"),
+            format!("DELETE {SPLUNK_SAVED}{encoded}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
+/// The Elastic rules route, and the `rule_id` query of [`UUID`]'s rule.
+const ELASTIC_RULES: &str = "/api/detection_engine/rules";
+const ELASTIC_QUERY: &str = "rule_id=00000000-0000-4000-8099-000000000201";
+
+/// Kibana's own answer for a rule it does not hold.
+fn kibana_not_found() -> ResponseTemplate {
+    ResponseTemplate::new(404).set_body_json(json!({"status_code": 404,
+        "message": format!("rule_id: \"{UUID}\" not found")}))
+}
+
+/// A Kibana whose rule `rule_id=`[`UUID`] reads as *read* (a status and
+/// body), and whose `DELETE` of it answers `200`.
+fn elastic(read: ResponseTemplate) -> Tenant {
+    elastic_at("", read, ok(&json!({"rule_id": UUID})))
+}
+
+/// [`elastic`] under the path *prefix* (a space's `/s/<space>`), its
+/// `DELETE` answered with *delete*.
+fn elastic_at(prefix: &'static str, read: ResponseTemplate, delete: ResponseTemplate) -> Tenant {
+    let rules = format!("{prefix}{ELASTIC_RULES}");
+    Tenant::new(move |request| {
+        if request.url.path() != rules || request.url.query() != Some(ELASTIC_QUERY) {
+            return ResponseTemplate::new(599);
+        }
+        match request.method.as_str() {
+            "GET" => read.clone(),
+            "DELETE" => delete.clone(),
+            _ => ResponseTemplate::new(599),
+        }
+    })
+}
+
+/// [`UUID`]'s rule as Kibana answers it, with *tags* and *extra* members.
+fn elastic_rule(tags: &[&str], extra: &Value) -> ResponseTemplate {
+    let mut rule = json!({"id": "8a9b0c", "rule_id": UUID, "name": "Staged rule",
+        "tags": tags, "immutable": false, "rule_source": {"type": "internal"}});
+    if let (Some(rule), Some(extra)) = (rule.as_object_mut(), extra.as_object()) {
+        rule.extend(extra.clone());
+    }
+    ok(&rule)
+}
+
+/// Runs the command on an Elastic record of *binding* against *kibana*.
+fn retire_elastic(kibana: &Tenant, binding: &str) -> (Report, PathBuf, tempfile::TempDir) {
+    retire_elastic_with(kibana, binding, "", false)
+}
+
+/// [`retire_elastic`], the tenant's setup with *more*, and, when *second*,
+/// a second record: [`OTHER`]'s, binding its own uuid, read after
+/// [`UUID`]'s.
+fn retire_elastic_with(
+    kibana: &Tenant,
+    binding: &str,
+    more: &str,
+    second: bool,
+) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "elastic",
+        &format!(
+            "url = \"{}\"\napi_key = \"$ELASTIC_KEY\"\n{more}",
+            kibana.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "elastic", binding);
+    if second {
+        let other = std::fs::read_to_string(&record)
+            .unwrap()
+            .replace(UUID, OTHER)
+            .replace(
+                &format!("\"lab\": \"{binding}\""),
+                &format!("\"lab\": \"{OTHER}\""),
+            );
+        std::fs::write(record.with_file_name(format!("{OTHER}.json")), other).unwrap();
+    }
+    let report = retire(ws.path(), &[("ELASTIC_KEY".to_owned(), "key".to_owned())]);
+    (report, record, ws)
+}
+
+/// The requests to the rule, as `METHOD`.
+fn elastic_calls(kibana: &Tenant) -> Vec<String> {
+    let rule = format!(" {ELASTIC_RULES}?{ELASTIC_QUERY}");
+    kibana
+        .calls()
+        .iter()
+        .map(|call| call.replace(&rule, ""))
+        .collect()
+}
+
+/// A rule of the binding's `rule_id` with the marker tag `opentide` is read,
+/// then deleted, and its record removed.
+#[test]
+fn elastic_deletes_a_closed_changes_marked_copy() {
+    let kibana = elastic(elastic_rule(&["opentide", "Windows"], &json!({})));
+    let (report, record, _ws) = retire_elastic(&kibana, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(elastic_calls(&kibana), ["GET", "DELETE"]);
+}
+
+/// A rule without the whole, lower-case tag `opentide` is only read: left.
+#[test]
+fn elastic_leaves_a_copy_without_the_marker_tag() {
+    for tags in [&["OpenTide"][..], &["opentide-x", "Windows"], &[]] {
+        let kibana = elastic(elastic_rule(tags, &json!({})));
+        let (report, record, _ws) = retire_elastic(&kibana, UUID);
+        assert_left(&report, UUID, &record);
+        assert_eq!(elastic_calls(&kibana), ["GET"], "{tags:?}");
+    }
+}
+
+/// An Elastic prebuilt rule is never deleted, the marker tag or not.
+#[test]
+fn elastic_leaves_a_prebuilt_rule() {
+    for extra in [
+        json!({"immutable": true}),
+        json!({"rule_source": {"type": "external"}}),
+    ] {
+        let kibana = elastic(elastic_rule(&["opentide"], &extra));
+        let (report, record, _ws) = retire_elastic(&kibana, UUID);
+        assert_left_because(&report, UUID, &record, "prebuilt");
+        assert_eq!(elastic_calls(&kibana), ["GET"], "{extra}");
+    }
+}
+
+/// Kibana's own rule-not-found to the read is gone: nothing is deleted.
+#[test]
+fn elastic_counts_kibanas_rule_not_found_as_gone() {
+    let kibana = elastic(kibana_not_found());
+    let (report, record, _ws) = retire_elastic(&kibana, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(elastic_calls(&kibana), ["GET"]);
+}
+
+/// Any other `404` is the route's (a space that does not exist): the copy
+/// fails, and the record keeps it.
+#[test]
+fn elastic_keeps_a_copy_behind_a_route_404() {
+    let route = ResponseTemplate::new(404)
+        .set_body_json(json!({"statusCode": 404, "error": "Not Found", "message": "Not Found"}));
+    let kibana = elastic(route);
+    let (report, record, _ws) = retire_elastic(&kibana, UUID);
+    assert_kept(&report, &record, "HTTP 404");
+    assert_eq!(elastic_calls(&kibana), ["GET"]);
+}
+
+/// A `200` that is not that rule (another `rule_id`, no `tags` array, not
+/// an object) proves nothing: the copy fails, kept, and nothing is deleted.
+#[test]
+fn elastic_keeps_a_copy_whose_read_is_not_that_rule() {
+    for read in [
+        elastic_rule(&["opentide"], &json!({"rule_id": OTHER})),
+        elastic_rule(&["opentide"], &json!({"tags": "opentide"})),
+        ok(&json!({})),
+        ResponseTemplate::new(200).set_body_string("<html>"),
+    ] {
+        let kibana = elastic(read);
+        let (report, record, _ws) = retire_elastic(&kibana, UUID);
+        assert_kept(&report, &record, "not that rule");
+        assert_eq!(elastic_calls(&kibana), ["GET"]);
+    }
+}
+
+/// A binding that is not the rule's own uuid is left with nothing sent.
+#[test]
+fn elastic_leaves_a_binding_that_is_not_the_rules_uuid() {
+    let kibana = elastic(elastic_rule(&["opentide"], &json!({})));
+    let (report, record, _ws) = retire_elastic(&kibana, OTHER);
+    assert_left_because(&report, OTHER, &record, "not proven opentide's");
+    assert!(kibana.calls().is_empty(), "{:?}", kibana.calls());
+}
+
+/// The `DELETE` of a checked rule: Kibana's own not-found is gone, any other
+/// `404` (the route's) or a `500` fails the copy, which the record keeps.
+#[test]
+fn elastic_reads_the_answer_to_its_delete() {
+    let marked = || elastic_rule(&["opentide"], &json!({}));
+    let kibana = elastic_at("", marked(), kibana_not_found());
+    let (report, record, _ws) = retire_elastic(&kibana, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(elastic_calls(&kibana), ["GET", "DELETE"]);
+    for (status, why) in [(404, "HTTP 404"), (500, "HTTP 500")] {
+        let answer = ResponseTemplate::new(status)
+            .set_body_json(json!({"statusCode": status, "error": "Not Found"}));
+        let kibana = elastic_at("", marked(), answer);
+        let (report, record, _ws) = retire_elastic(&kibana, UUID);
+        assert_kept(&report, &record, why);
+        assert_eq!(elastic_calls(&kibana), ["GET", "DELETE"]);
+    }
+}
+
+/// A refused key, to the read or to the delete, fails the tenant: the
+/// next record's copy on it is not asked for.
+#[test]
+fn elastic_fails_the_tenant_on_a_refused_key() {
+    let marked = || elastic_rule(&["opentide"], &json!({}));
+    for (kibana, sent) in [
+        (
+            elastic_at("", ResponseTemplate::new(401), ResponseTemplate::new(599)),
+            vec!["GET"],
+        ),
+        (
+            elastic_at("", marked(), ResponseTemplate::new(403)),
+            vec!["GET", "DELETE"],
+        ),
+    ] {
+        let (report, record, _ws) = retire_elastic_with(&kibana, UUID, "", true);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+        assert!(record.exists());
+        assert_eq!(
+            entries(&report, "staging_retire_failed").len(),
+            2,
+            "{report:?}"
+        );
+        // Nothing asked of the second record's copy: its query would be
+        // OTHER's, which no call names.
+        assert_eq!(elastic_calls(&kibana), sent);
+    }
+}
+
+/// A tenant of a space reads and deletes under `/s/<space>`.
+#[test]
+fn elastic_retires_in_the_tenants_space() {
+    let kibana = elastic_at(
+        "/s/detect-lab",
+        elastic_rule(&["opentide"], &json!({})),
+        ok(&json!({"rule_id": UUID})),
+    );
+    let (report, record, _ws) =
+        retire_elastic_with(&kibana, UUID, "space = \"detect-lab\"\n", false);
+    assert_deleted(&report, UUID, &record);
+    let calls = kibana.calls();
+    assert_eq!(
+        calls,
+        [
+            format!("GET /s/detect-lab{ELASTIC_RULES}?{ELASTIC_QUERY}"),
+            format!("DELETE /s/detect-lab{ELASTIC_RULES}?{ELASTIC_QUERY}"),
+        ]
+    );
+}
+
+/// A Sysdig copy whose name another rule also holds is read and looked up,
+/// and nothing is written (sysdig-1.25, Retire one rule, step 1): the run
+/// fails with `staging_retire_failed`, and the record keeps the entry for
+/// the next run.
+#[test]
+fn sysdig_keeps_a_copy_whose_name_another_rule_holds() {
+    let rule = json!({"id": 4200, "name": "Staged rule", "origin": "Secure UI",
+        "details": {"append": false}, "tags": [format!("opentide_uuid:{UUID}")]});
+    let other = json!({"id": 4300, "name": "Staged rule", "origin": "Sysdig",
+        "details": {"append": false}, "tags": []});
+    let tenant = Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", SYSDIG_RULE) => ok(&rule),
+            ("GET", SYSDIG_LOOKUP) => ok(&json!([rule, other])),
+            _ => ResponseTemplate::new(599),
+        },
+    );
+    let (report, record, _ws) = retire_sysdig(&tenant, &sysdig_binding());
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    let failed = entries(&report, "staging_retire_failed");
+    assert_eq!(failed.len(), 1, "{report:?}");
+    assert_eq!(field(&failed[0], "outcome"), "failed");
+    assert_eq!(field(&failed[0], "id"), SYSDIG_COPY);
+    let message = field(&failed[0], "message");
+    assert!(message.contains("with rule(s) 4300"), "{message}");
+    let kept = std::fs::read_to_string(&record).unwrap();
+    assert!(kept.contains(SYSDIG_COPY), "{kept}");
+    assert_eq!(
+        tenant.calls(),
+        [
+            format!("GET {SYSDIG_RULE}"),
+            format!("GET {SYSDIG_LOOKUP}?name=Staged+rule"),
+        ]
+    );
 }

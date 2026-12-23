@@ -50,7 +50,6 @@ plain! {
     schema::objects::platform::exabeam::ExabeamOutcome => hint::STR,
     schema::objects::platform::exabeam::ExabeamSeverity => hint::STR,
     schema::objects::platform::exabeam::ExabeamValue => type_hint_union!(hint::INT, hint::FLOAT, hint::SCALARS),
-    schema::objects::platform::exclusion::Condition => hint::DICT,
     schema::objects::platform::google_secops::MatchDirection => hint::STR,
     schema::objects::platform::google_secops::MatchType => hint::STR,
     schema::objects::platform::google_secops::RunFrequency => hint::STR,
@@ -520,7 +519,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         severity: Option<schema::objects::platform::bitdefender::Severity> = "`Low`, `Medium`, or `High`. Derived from `response.alert_severity` when omitted.",
         tags: Option<Vec<String>> = "Extra GravityZone tags. Deploy adds the derived tags.",
         targets: Option<schema::objects::platform::bitdefender::BitdefenderTargets> = "Endpoint tags, or companies on a partner tenant, the rule applies to. Neither means the\nwhole company. Default: the tenant `targets`.",
@@ -543,8 +541,7 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
-        query: String = "Lucene query. Multiline in YAML. Deploy joins lines with spaces.",
+        query: String = "Lucene process search (Query language). Multiline in YAML. Deploy joins lines with spaces.",
         organizations: Option<Vec<String>> = "Accepted. The current deployer targets the tenant\nthe run selects and does not filter on this list.",
         watchlist: Option<String> = "Watchlist name. Deploy uses the tenant watchlist when omitted. The watchlist must already\nexist.",
         tags: Option<Vec<String>> = "Extra report tags, appended after the tags opentide always writes.",
@@ -593,7 +590,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         details: schema::objects::platform::crowdstrike::CrowdstrikeDetails = "Correlation outcome, trigger mode, and alert metadata.",
         schedule: schema::objects::platform::crowdstrike::CrowdstrikeSchedule = "How often the correlation search runs and how far it looks back.",
         query: String = "Correlation filter. Multiline. Sent as the rule `filter`.",
@@ -968,21 +964,15 @@ py_model! {
 }
 
 py_model! {
-    Exclusion = schema::objects::platform::exclusion::Exclusion, "Exclusion", "One exclusion of a block.";
+    DefenderExclusion = schema::objects::platform::microsoft_defender::DefenderExclusion, "DefenderExclusion", "A per-tenant KQL fragment (`DefenderExclusion`).";
     identifier = ;
     schema_alias = ;
     rule = ;
     fields {
-        name: String = "Unique among the block's exclusions: it names the exclusion in plans, findings and\ndeployment records.",
-        reason: String = "Why the matches are expected. Never sent to the platform.",
-        owner: String = "The team or person accountable for the exclusion.",
-        expires: Option<String> = "The last day it applies (`YYYY-MM-DD`, inclusive, UTC). Required when `tenants` is set.",
-        ticket: Option<String> = "A reference (URL or key) to the decision.",
-        enabled: bool = "`false` keeps the entry without applying it.",
-        tenants: Option<Vec<String>> = "The tenants it applies to; every tenant the block reaches when left out.",
-        r#match: Option<Vec<schema::objects::platform::exclusion::Condition>> = "The conditions that must all hold. Exactly one of `match` and `raw`.",
-        raw: Option<String> = "A filter in the block's language, appended to the query (KQL: `| where`, `filter`,\n`search` or `join kind=leftanti` stages).",
-        r#let: Option<IndexMap<String,schema::objects::any::Any>> = "KQL `let` bindings, with `raw` only. Values are strings, numbers or booleans.",
+        query: String = "KQL fragment appended after the base query. The key is required. An empty string is\naccepted.",
+        reason: String = "Why the exclusion exists. Not sent to Defender.",
+        tenant: Option<String> = "Limit the exclusion to one tenant name.",
+        r#let: Option<IndexMap<String,schema::objects::any::Any>> = "KQL `let` bindings. String, number, or boolean.",
     }
 }
 
@@ -999,14 +989,14 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
-        query: String = "KQL. Multiline. Compiled with the applicable `exclusions` before deploy.",
+        query: String = "KQL. Multiline. Compiled with matching `exclusions` before deploy.",
         schedule: schema::objects::platform::microsoft_defender::DefenderSchedule = "How often the rule runs, and how far back each run reads.",
         alert: Option<schema::objects::platform::microsoft_defender::DefenderAlert> = "The alert template. Every field has a deploy-time default.",
         entities: Option<schema::objects::platform::microsoft_defender::DefenderEntities> = "Result columns mapped to the alert's entities.",
         actions: Option<schema::objects::platform::microsoft_defender::DefenderActions> = "Automated actions run on the entities a detection finds.",
         scope: Option<schema::objects::platform::microsoft_defender::DefenderScope> = "Device groups the rule applies to. Omitted: every device.",
         incident: Option<schema::objects::platform::microsoft_defender::DefenderIncident> = "**Beta-only.** Incident correlation.",
+        exclusions: Option<Vec<schema::objects::platform::microsoft_defender::DefenderExclusion>> = "Per-tenant KQL fragments appended to `query`.",
     }
 }
 
@@ -1023,7 +1013,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         r#type: schema::objects::platform::elastic::RuleType = "Rule type: `query`, `eql`, `esql`, `threshold`, `new_terms`, `threat_match` or\n`machine_learning`. Kibana cannot change the type of an existing rule in place.",
         query: Option<String> = "The event query, in the language the type selects. Multiline. Not sent for\n`machine_learning`.",
         language: Option<schema::objects::platform::elastic::QueryLanguage> = "`kuery` (KQL) or `lucene`, for the event query of `query`, `threshold`, `new_terms`, and\n`threat_match`. Compiled as `kuery` when omitted. MUST NOT be set for `eql`, `esql`, or\n`machine_learning`.",
@@ -1405,7 +1394,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         maturity: String = "Rule maturity. Mapped to HarfangLab `hl_status`.",
         confidence: String = "Analyst confidence. Mapped to `rule_confidence_override`.",
         action: String = "What the agent does on a match. Mapped to `global_state`.",
@@ -1539,6 +1527,19 @@ py_model! {
 }
 
 py_model! {
+    SentinelExclusion = schema::objects::platform::sentinel::SentinelExclusion, "SentinelExclusion", "A per-tenant KQL fragment (`SentinelExclusion`).";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        query: String = "KQL fragment appended after the base query. The key is required. An empty string is accepted\n(this field is not the non-blank rule `query`).",
+        reason: String = "Why the exclusion exists. Not sent to Sentinel.",
+        tenant: Option<String> = "Limit the exclusion to one tenant name.",
+        r#let: Option<IndexMap<String,schema::objects::any::Any>> = "KQL `let` bindings prepended to the query. Values may be string, number, or boolean. Other\ntypes are skipped. The last definition of a name wins.",
+    }
+}
+
+py_model! {
     SentinelConfig = schema::objects::platform::sentinel::SentinelConfig, "SentinelConfig", "Microsoft Sentinel analytics rule (`SentinelConfig`).";
     identifier = <schema::objects::platform::sentinel::SentinelConfig as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
     schema_alias = platform_schema: Option<String>;
@@ -1551,10 +1552,10 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
-        query: String = "KQL. Multiline. Compiled with the applicable `exclusions` before deploy.",
+        query: String = "KQL. Multiline. Compiled with matching `exclusions` before deploy.",
         scheduling: schema::objects::platform::sentinel::SentinelScheduling = "Run cadence, or NRT.",
         alert: schema::objects::platform::sentinel::SentinelAlert = "Alert and incident presentation.",
+        exclusions: Option<Vec<schema::objects::platform::sentinel::SentinelExclusion>> = "Per-tenant KQL fragments appended to `query`.",
         template: Option<schema::objects::platform::sentinel::SentinelTemplate> = "Analytics-rule template this rule was built from.",
         trigger: Option<schema::objects::platform::sentinel::SentinelTrigger> = "Result threshold. Ignored when `scheduling.nrt` is true.",
         grouping: Option<schema::objects::platform::sentinel::SentinelGrouping> = "Event grouping and incident grouping. Required at deploy.",
@@ -1646,7 +1647,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         condition: schema::objects::platform::sentinel_one::SentinelOneCondition = "Single-event or correlation query.",
         response: Option<schema::objects::platform::sentinel_one::SentinelOneResponse> = "Threat verdict and network quarantine. Omitted means neither action is sent.",
         details: Option<schema::objects::platform::sentinel_one::SentinelOneDetails> = "Overrides for name, description, severity, and expiration.",
@@ -1689,7 +1689,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         query: String = "The search the rule runs, in SPL.",
         scheduling: Option<schema::objects::platform::splunk::SplunkScheduling> = "Cron or frequency, and the search time range.",
         trigger: Option<schema::objects::platform::splunk::SplunkTrigger> = "Alert threshold, severity, and throttling.",
@@ -1904,7 +1903,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         condition: Option<String> = "Falco condition. Required for a new rule. With `append_to_rule`, the text appended to the\ntuned rule's condition, usually starting with `and not`. Multiline; deploy joins lines with\nsingle spaces.",
         append_to_rule: Option<String> = "Name of an existing Falco or Sysdig rule this block tunes.",
         source: Option<String> = "Event source, as Sysdig names it: `syscall` (the default), `awscloudtrail`,\n`azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`,\n`guardduty` or `windows`. Not the upstream plugin's `aws_cloudtrail`, which Sysdig\nnever runs, nor `observation`, which only Sysdig-managed policies hold.",
@@ -1987,7 +1985,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         query: String = "A Graylog search query, in the Graylog dialect",
         priority: Option<String> = "`Informational`, `Low`, `Medium`, `High`, or `Critical`",
         alert: bool = "`false` makes fired events plain events, not alerts",
@@ -2097,7 +2094,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         sequences: Vec<schema::objects::platform::exabeam::ExabeamSequence> = "One or more sequences, in the order the events happen. Each is a filter and a condition:\nany match, or a threshold.",
         correlation: Option<schema::objects::platform::exabeam::ExabeamCorrelation> = "Required with two or more sequences; not allowed with one.",
         severity: Option<schema::objects::platform::exabeam::ExabeamSeverity> = "`none`, `low`, `medium`, `high`, or `critical`. Derived from `response.alert_severity`\nwhen omitted.",
@@ -2159,7 +2155,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         setup: Option<String> = "YARA-L `setup` section text.",
         events: String = "YARA-L `events` section text.",
         r#match: Option<schema::objects::platform::google_secops::GoogleSecopsMatch> = "`group_by`, `window`, and `type` (`hop`, `tumbling`, `sliding` with `pivot` and\n`direction`). Required with two or more event variables.",
@@ -2295,7 +2290,6 @@ py_model! {
         flags: Option<Vec<String>> = "Platform flags.",
         tenants: Option<Vec<String>> = "Target tenant identifiers.",
         contributors: Option<Vec<String>> = "Platform contributors.",
-        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
         queries: Vec<schema::objects::platform::datadog::DatadogQuery> = "One or more searches, each with the name conditions call it by.",
         detection: Option<schema::objects::platform::datadog::DatadogDetection> = "How the queries become a match. Default: `method: threshold`, `window: 5m`.",
         cases: Vec<schema::objects::platform::datadog::DatadogCase> = "One or more cases, tested in order: the first that matches creates or updates the signal.",
@@ -2374,6 +2368,8 @@ pub mod models {
     use super::DefenderEmailTarget;
     #[pymodule_export]
     use super::DefenderEntities;
+    #[pymodule_export]
+    use super::DefenderExclusion;
     #[pymodule_export]
     use super::DefenderFileMapping;
     #[pymodule_export]
@@ -2477,8 +2473,6 @@ pub mod models {
     #[pymodule_export]
     use super::ExabeamThreshold;
     #[pymodule_export]
-    use super::Exclusion;
-    #[pymodule_export]
     use super::ExternalDetector;
     #[pymodule_export]
     use super::GoogleSecopsConfig;
@@ -2556,6 +2550,8 @@ pub mod models {
     use super::SentinelDynamicProperties;
     #[pymodule_export]
     use super::SentinelEntityMapping;
+    #[pymodule_export]
+    use super::SentinelExclusion;
     #[pymodule_export]
     use super::SentinelGrouping;
     #[pymodule_export]

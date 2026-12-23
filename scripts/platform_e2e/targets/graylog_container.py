@@ -18,10 +18,11 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import os
-from collections.abc import Iterator
-from typing import Any
+from collections.abc import Iterator, Mapping
+from typing import Any, ClassVar
 
 from harness import (
+    ADOPTS_BY_MARKER,
     BACKTEST,
     DELETE,
     DISABLE,
@@ -90,10 +91,15 @@ class GraylogSession(Session):
             DELETE,
             PRUNE,
             KEEPS_IDS,
+            ADOPTS_BY_MARKER,
             RECREATES_LOST,
             TAMPER_DELETE,
         }
     )
+    #: A dry run never calls Graylog, so it plans a rule with no recorded id as ``adopt`` ("to
+    #: create or adopt", docs/cli/deploy.md, "Rules found by their marker"); the deploy's row says
+    #: what it did.
+    actions: ClassVar[Mapping[str, str]] = {**Session.actions, "plan_create": "adopt"}
     query_for_test = "EventID:1 AND image_lc:/.*mshta\\.exe/"
 
     def __init__(self, exports: dict[str, str]) -> None:

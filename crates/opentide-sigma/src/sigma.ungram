@@ -21,7 +21,8 @@
 // - The Sigma structure is by key path: the value of the top-level `detection` is a
 //   `Detection`, its entries' values (but `condition`) `SearchIdentifier`s, a `condition`
 //   scalar a `Condition`; `logsource`, `correlation` (and its `condition`) and `filter` are
-//   read the same way. A quoted condition with an escape is not cut: one scalar token.
+//   read the same way. A field key or a condition with an escape YAML refuses is broken input,
+//   and is not cut: one `'dquoted'` token.
 // - A run of `or`s and a run of `and`s is one flat n-ary node.
 // - Comments, whitespace and line breaks are trivia tokens, in no rule.
 // - Broken input is an `Error` node in place, in no rule.

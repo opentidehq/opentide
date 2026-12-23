@@ -320,44 +320,20 @@ fn vocabulary_fields(schema: &Json) -> BTreeSet<String> {
 /// vocabulary pins applied: what the vocabulary walk reads
 /// (`index["metaschemas"]`, `build_schema_source_for_identifier`).
 pub fn revision_schema(identifier: &str) -> Option<&'static Json> {
-    use opentide_schema::objects::{
-        ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVectorV1_0, ThreatVectorV1_1,
-    };
-    static SCHEMAS: OnceLock<Vec<(&str, Json)>> = OnceLock::new();
-    let schemas = SCHEMAS.get_or_init(|| {
-        [
-            ("rule::1.0", schemars::schema_for!(RuleV1_0).to_value()),
-            ("rule::1.1", schemars::schema_for!(RuleV1_1).to_value()),
-            (
-                "threat::1.0",
-                schemars::schema_for!(ThreatVectorV1_0).to_value(),
-            ),
-            (
-                "threat::1.1",
-                schemars::schema_for!(ThreatVectorV1_1).to_value(),
-            ),
-            (
-                "objective::1.0",
-                schemars::schema_for!(ObjectiveV1_0).to_value(),
-            ),
-            (
-                "objective::1.1",
-                schemars::schema_for!(ObjectiveV1_1).to_value(),
-            ),
-        ]
-        .into_iter()
-        .map(|(id, mut schema)| {
-            if let Some(pins) = opentide_schema::PinTable::bundled().get(id) {
+    use opentide_schema::objects::fields::{OBJECT_REVISIONS, model_schema};
+    // Each made on its first use: a workspace rarely holds every revision.
+    static SCHEMAS: [OnceLock<Option<Json>>; OBJECT_REVISIONS.len()] =
+        [const { OnceLock::new() }; OBJECT_REVISIONS.len()];
+    let index = OBJECT_REVISIONS.iter().position(|id| *id == identifier)?;
+    SCHEMAS[index]
+        .get_or_init(|| {
+            let mut schema = model_schema(identifier)?.clone();
+            if let Some(pins) = opentide_schema::PinTable::bundled().get(identifier) {
                 opentide_schema::generate::schema::apply_pins(&mut schema, pins);
             }
-            (id, schema)
+            Some(schema)
         })
-        .collect()
-    });
-    schemas
-        .iter()
-        .find(|(id, _)| *id == identifier)
-        .map(|(_, schema)| schema)
+        .as_ref()
 }
 
 /// The findings of one object: its errors and its warnings.

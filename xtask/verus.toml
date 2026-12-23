@@ -63,6 +63,7 @@ files = [
   "crates/opentide-compile/src/generate/docs/text/html.rs",
   "crates/opentide-compile/src/generate/docs/text/markdown.rs",
   "crates/opentide-compile/src/graylog.rs",
+  "crates/opentide-compile/src/marker.rs",
   "crates/opentide-compile/src/microsoft_defender.rs",
   "crates/opentide-compile/src/path.rs",
   "crates/opentide-compile/src/plan.rs",
@@ -367,7 +368,9 @@ verified = [
   # folder walks end and visit each once; Splunk's schedules and lookbacks;
   # `graylog`: server versions read as `M.m[.p]` and gate the body's fields;
   # `path`: `seg`, the one encoder of a name or id written into a request's
-  # path, is one segment of it; the transport's dot-segment refusal.
+  # path, is one segment of it; the transport's dot-segment refusal;
+  # `marker`: the opentide marker of a description is its last filled line,
+  # exactly, and a listing's marked ids lose no rule and add none (#4262).
   "opentide-compile",
   # `fix` (the --fix splice), `paths`, `fs::normalise`, `state::shard`,
   # `workspace::index` (the incremental index) and `lint::stems`.
