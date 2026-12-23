@@ -15,7 +15,7 @@ xtask --`): the repository's Rust tooling, as a workspace member that is never p
 | `corpus faults --check --engine rust --only objects\|structural\|configuration` | The fault kinds the Rust model covers today, against the oracle finding for finding: the object files' findings outside the platform blocks (UC-1.3; `structural` is UC-1.2's subset, `src/corpus/structural.rs`) and the configuration files' findings (UC-1.5, `src/corpus/configuration.rs`) |
 | `codegen [--check]` | The artifacts generated from the Rust model (`opentide_schema::generate`, UC-1.8 #814; `src/codegen.rs`): writes the committed platform templates (`src/opentide/schemas/data/platform_templates`), each revision's editor schema in `data/catalogs/tide/schemas/` (bundled configuration, no workspace objects, enum essays shortened), each model's derived schema in `data/catalogs/tide/models/` (compiled in: programs read it instead of deriving it, #4263), the language server's catalogs and the diagnostics reference; `--check` fails when one is stale. It also generates the typed AST of every `crates/opentide-<lang>/src/<lang>.ungram` (and the toolkit's test grammar) into `src/generated/ast.rs` beside it (`src/astgen.rs`, `ungrammar` 1.16.1, formatted by the pinned rustfmt; epic #1219): see `crates/opentide-parse/AGENTS.md`. CI's `Engine lint` job runs it. The comparisons with the oracle's recordings (`--oracle`) were retired with them (#1142); `src/verdict.rs` stays for the schema probes' test |
 | `cassettes check`, `cassettes list` | The recorded-HTTP cassettes (UC-4.1, #831, `src/cassettes.rs`) of `tests/cassettes/scenarios.toml`, recorded from the oracle (`cassettes record` was retired with it, #1142): `check` fails on a digest that does not match (a hand edit), on anything redaction would still change and on a scenario without its cassette. A snapshot case with `cassette = "<scenario>"` is served from it by a replaying proxy, and fails unless its requests are the cassette's |
-| `bench [--engine python\|rust] [--scale 1\|10] [--json]`, `bench --check BUDGETS BENCH.json [--previous FILE]` | Runs the plan section 11 benchmarks on the heavy workspace and holds the result to [`tests/bench/budgets.toml`](../tests/bench/budgets.toml) and the base branch's last result (below) |
+| `bench [--scale 1\|10] [--json]`, `bench --check BUDGETS BENCH.json [--previous FILE]` | Runs the plan section 11 benchmarks on the heavy workspace and holds the result to [`tests/bench/budgets.toml`](../tests/bench/budgets.toml) and the base branch's last result (below) |
 | `throughput [--check\|--record\|--record-from COUNTS] [--language L ...] [--runs N] [--budgets FILE]` | Each language's parse and full analysis, over its short corpus and its external public rules, counted with callgrind (valgrind required) in the bench binary's own instructions (within 1% where the budgets were recorded, 3% elsewhere) and its calls into the allocator (within 2 calls), and held to [`tests/bench/instructions.toml`](../tests/bench/instructions.toml) (`src/throughput.rs`, #1571, [ADR 0014](../docs/internal/adr/0014-analysis-performance.md)). `--check` leaves `target/throughput/counts.json` (every count beside its budget, and each of its runs), which CI keeps from each push to `development` for the nightly's drift check (`scripts/ci/throughput_drift.py`, #2507), and on GitHub Actions prints it in the job's log. The languages and inputs are the bench binary's (`crates/opentide-analysis/benches/throughput.rs`, one row a language); `--record` writes the budgets, and `--record-from` writes them from a check's counts (its `counts.json`, its `throughput-profiles` artifact's folder or its job's log), by the same rules, refusing counts of another environment than the file names: how the budgets are recorded from CI's pinned runner ([`docs/engine/THROUGHPUT.md`](../docs/engine/THROUGHPUT.md), "Record the budgets"). The same command counts the **first use of each embedded dataset** (`datasets` in the budgets: the decode of its blob and, for the ATT&CK vocabulary, the Tide vocabularies and the KQL reference, what the first reader parses, #1743), from `crates/opentide-analysis/benches/datasets.rs` (`--language datasets` for that table alone), and a **deploy plan's modifiers** (`modifiers`: 1 000 rules × 10 tenants × 5 modifiers through `rule_for_tenant`, #3401) from `crates/opentide-compile/benches/modifiers.rs` (`--language modifiers`). Wall time and MB/s: `cargo bench -p opentide-analysis --bench throughput` ([`docs/engine/THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)) |
 | `vocab sync [--check]`, `vocab sentinel-attack [--check] [--stix-dir DIR]` | The vocabularies (UC-1.6, #812, `src/vocab/`): the bundled vocabularies and schema pins against `opentidehq/specifications` and the lockfile (CI's drift gate runs `--check`); Sentinel's ATT&CK v18 list from MITRE's STIX bundles |
 | `vocab ingest [--check\|--apply] [--no-fetch] [--stix-dir DIR] [--misp-url URL] [--specifications DIR] [--now TIMESTAMP]` | The weekly ATT&CK and MISP ingest (UC-6.3, `src/vocab/ingest/`; `.github/workflows/vocab-upstream.yml`): the latest STIX release and the MISP galaxy merged into the specifications' `att&ck`, `att&ck.groups`, `mitigations`, `datasources` and `actors` with RFC 0003 per-key versions; `--apply` writes them and runs `vocab sync`. The same data as the removed Python ingest's files, written by the `toml` crate (`ingest/value.rs`; the comparison is in [`scripts/vocabulary/README.md`](../scripts/vocabulary/README.md)) |
@@ -55,23 +55,21 @@ since the workspace forbids `unsafe`); a report holds the medians and every samp
 only when the command ended as it should (exit code, one JSON document, what the scenario expects
 of it): a command that failed early would measure nothing, so the bench stops with status 2.
 
-- `--engine python` runs the bench oracle, opentide 0.23.0 from its PyPI wheel (the correctness comparisons moved to 0.28.1; the bench keeps the release its baselines were measured on), installed with uv into
-  `<target>/xtask-bench/oracle` from [`tests/bench/oracle-requirements.txt`](../tests/bench/oracle-requirements.txt)
-  (every file's SHA-256 pinned) on a uv-managed CPython (`ORACLE_PYTHON`), bytecode compiled at
-  install. `--engine rust` builds the `opentide` binary (`-p opentide --features cli
+- A run builds the `opentide` binary (`-p opentide --features cli
   --release`, what `cargo install opentide --features cli` installs) for every command-line
   scenario, or runs `--opentide PATH` instead, which the report records as its `oracle`
   (a different binary is not compared with this checkout's results). To compare two builds,
   pass each one's binary, with `--lsp` and `--launcher` for those scenarios; `load` is always
   this checkout's, and `--opentide` refuses a selection it would not cover, `opentide-lsp --release` for the language server and opentide-workspace's `load`
-  example (`--release`) for `load`. `load` is the workspace's load and index: the oracle runs `Opentide.initialise()`
-  with its interpreter (`ORACLE_LOAD`), the Rust engine the example, each timed spawn to exit.
-- `startup` (`opentide --version`, 20 ms) and, under `--engine rust`, `explain` (30 ms) run the
+  example (`--release`) for `load`: the workspace's load and index, timed spawn to exit.
+- The oracle, opentide 0.23.0 (the retired Python CLI), is measured no more: its medians per CPU
+  stay recorded in the budgets, and a command with no plan target is held to them. The report
+  names its engine, `rust`, the one value `--engine` takes.
+- `startup` (`opentide --version`, 20 ms) and `explain` (30 ms) run the
   console script, `opentide._cli:main` (UC-3.8b, #960; UC-6.2, #841): the
   plan's startup budgets are what `pip install opentide` gives a person. The launcher is
   `.venv/bin/opentide` from `uv sync` (`--launcher PATH` names another); its warm-up runs may
-  write the package's bytecode, as a wheel's install compiles it. The oracle's start is not
-  measured. A `--version` process is smaller than xtask, so its peak RSS is the floor
+  write the package's bytecode, as a wheel's install compiles it. A `--version` process is smaller than xtask, so its peak RSS is the floor
   (below) and only its time has a budget.
 - The language server's number is spawn to the first `publishDiagnostics` for the opened rule
   (`src/bench/lsp.rs`), with the workspace as its root.
@@ -156,11 +154,8 @@ of it): a command that failed early would measure nothing, so the bench stops wi
 - CI: [`bench.yml`](../.github/workflows/bench.yml). "The last results" (`--previous`, named after the branch in the messages)
   are the last results of the workflow's comparison base, `BASE_BRANCH`: `development`
   (its nightly and manual runs), on the run's CPU model, which `bench_reference.py` writes to
-  `previous/bench.json` as an array, newest first. Only the rust engine is given last results:
-  the python engine is a fixed PyPI wheel no change here touches, so a 10% rule against its last
-  result measured the runner (one CPU model's runs differed by up to 27%, every command together)
-  and it is held to the oracle baseline of its CPU alone. Re-record the baseline only from a CI run
-  on its runner class, in a change of its own.
+  `previous/bench.json` as an array, newest first. Re-record the baseline only
+  from a CI run on its runner class, in a change of its own.
 
 ## Invariants
 

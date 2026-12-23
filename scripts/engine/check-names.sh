@@ -43,7 +43,7 @@ py_in_tree() {
   done <<<"$tracked_py"
   return 1
 }
-# Paths of the live Python baseline (see scan_paths).
+# Paths of the live or recorded Python baseline (see scan_paths).
 LIVE_BASELINE="^xtask/(src/(bench|corpus)/|tests/(cmd/(bench|corpus|usage)|bench\\.rs|corpus_)|AGENTS\\.md)"
 retired_mentions() {
   local dir="$1" hit
@@ -62,11 +62,10 @@ retired_mentions() {
 }
 # Where the scan reads: each crate's sources, tests, guide and manifest, the
 # crates' own guide, and xtask. Left out: the vendor parsers' recordings and
-# fixtures (`oracles/` folders), and the tools that still run a pinned release
-# of the Python CLI as a baseline (the benchmarks' `--engine python` and the
-# fault corpus's reference run: `xtask/src/bench`, `xtask/src/corpus`, their
-# tests and xtask's guide), which name that baseline "the oracle" because it is
-# one.
+# fixtures (`oracles/` folders), and the tools that hold a pinned release of
+# the Python CLI as a baseline (the benchmarks' recorded medians and the fault
+# corpus's reference run: `xtask/src/bench`, `xtask/src/corpus`, their tests
+# and xtask's guide), which name that baseline "the oracle" because it is one.
 scan_paths=()
 for crate in "$root"/crates/*/; do
   crate="${crate%/}"
