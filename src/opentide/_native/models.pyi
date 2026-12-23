@@ -11071,7 +11071,7 @@ class SplunkSchedule:
     def frequency(self, /) -> str | None:
         """
         `Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30
-        days. A whole number of 1 or more outside the range still converts, with no warning.
+        days. Values outside the range still convert, with a warning.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SplunkSchedule:
         """
