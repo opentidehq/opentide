@@ -441,7 +441,7 @@ fn decomposed_assembly_is_what_deploy_writes() {
     assert_eq!(yara(DEPLOYED_RULE), []);
 }
 
-/// #4600, harfanglab-1.0 1.32: a comma-joined `os` names the systems it joins, as HarfangLab
+/// #4600, harfanglab-1.0 1.33: a comma-joined `os` names the systems it joins, as HarfangLab
 /// reads it, so the editor assembles what deploy writes: `file` as each system's file context,
 /// the same as the list.
 #[test]
