@@ -294,6 +294,8 @@ impl Sender<'_, '_> {
         if state {
             self.forget(result, platform, tenant);
         }
+        // A retired rule holds no exclusion on the tenant.
+        self.write_record(result, (platform, tenant), Vec::new());
         Ok(())
     }
 }

@@ -285,6 +285,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exclusion_missing_expiry`](#exclusion_missing_expiry) | An exclusion limited to some tenants has no `expires`. |
 | [`exclusion_not_a_filter`](#exclusion_not_a_filter) | The `raw` text of an exclusion does more than remove rows from the query. |
 | [`exclusion_query`](#exclusion_query) | The query compiled with an exclusion fails the KQL check, and the query without it passes. |
+| [`exclusion_state_unreadable`](#exclusion_state_unreadable) | A record of applied exclusions is not the JSON shape opentide writes, or its name is not its `object_uuid`. |
 | [`exclusion_unknown_tenant`](#exclusion_unknown_tenant) | An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. |
 | [`exclusion_unsupported`](#exclusion_unsupported) | An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it. |
 | [`external_id_in_rule`](#external_id_in_rule) | A rule still carries a vendor rule id key, which belongs in deployment state. |
@@ -5788,6 +5789,22 @@ exclusions:
 ### How to fix
 
 Fix the `raw` text so the query followed by it is valid KQL.
+
+## exclusion_state_unreadable
+
+A record of applied exclusions is not the JSON shape opentide writes, or its name is not its `object_uuid`.
+
+Severity: warning. Reported by `opentide deploy`, which goes on and replaces the file.
+
+### Example
+
+```json
+{"schema": "exclusions.state::1.0", "object_uuid": "00000000-0000-4000-8003-000000000010", "platforms": {}}
+```
+
+### How to fix
+
+Nothing: the deploy that warned rewrote the record with what it applied. Commit it. The records of other tenants the file held are written again by the next deploy of the rule there.
 
 ## exclusion_unknown_tenant
 

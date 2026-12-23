@@ -114,6 +114,7 @@ pub const FIXTURES: &[&str] = &[
     "tide-corpus-exclusions",
     "tide-corpus-exclusions-dated",
     "tide-corpus-exclusions-filter",
+    "deploy-exclusions",
     "tide-corpus-harfanglab-sigma",
     "tide-corpus-lint-code-note",
     "tide-corpus-lint-unknown-code",
@@ -333,10 +334,12 @@ fn fixture_edited(name: &str, ws: &Path) {
         // #2494: `deploy-tenants` with a configuration key of the wrong type.
         // #3437: `deploy-tenants` with a Defender rule the tenant refuses to read.
         // #3509: `deploy-tenants` whose Sysdig bindings record earlier names.
+        // #4453: `deploy-tenants` with exclusions on a Defender rule.
         "deploy-bad-config"
         | "deploy-bad-disabled"
         | "deploy-orphan"
         | "deploy-defender-read-refused"
+        | "deploy-exclusions"
         | "deploy-sysdig-renamed"
         | "drift-not-compiled" => {
             fixture("deploy-tenants", ws);

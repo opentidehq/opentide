@@ -58,6 +58,7 @@ mod derived;
 mod elastic;
 mod ending;
 mod exabeam;
+mod exclusions;
 mod fold;
 mod fold_named;
 mod google_secops;
@@ -911,6 +912,13 @@ fn deploy(
         // `--json`"): the plan's keys, and what it is.
         deploy_definitions::replace_rows(&mut replacing, &definitions, workspace);
         deploy_macros::replace_rows(&mut replacing, &macros, workspace);
+        opentide_compile::exclusions::annotate(&mut replacing, owned.today, &|uuid| {
+            workspace
+                .index()
+                .get("rule", uuid)
+                .and_then(|object| object.root())
+                .map(Json::from_node)
+        });
         let tenant_count = tenant_count(&targets, &found);
         let started = Instant::now();
         header(cx, &runs, order.len(), tenant_count, &changes);

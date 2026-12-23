@@ -74,7 +74,10 @@ pub(super) fn strategies(
             failed(&error.to_string())
                 .with_code(opentide_schema::configuration::codes::SCHEMA_VALIDATION),
         )
-    })?;
+    })?
+    // Read once, in UTC, for every rule and tenant of the run (exclusions
+    // 1.0, "Dates").
+    .with_today(opentide_compile::exclusions::day(cx.now));
     let runs: RunStrategies =
         match strategy::parse_strategies(&args.strategies, &owned.statuses, "--strategy") {
             Ok(runs) => runs,

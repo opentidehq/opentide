@@ -4877,6 +4877,8 @@ pub mod codes {
             => "An exclusion expires within 14 days.";
         EXCLUSION_EXPIRED = "exclusion_expired"
             => "An exclusion's `expires` is past, so deploy no longer applies it.";
+        EXCLUSION_STATE_UNREADABLE = "exclusion_state_unreadable"
+            => "A record of applied exclusions, `.opentide/states/exclusions/<uuid>.json`, does not read; a deploy replaces it.";
 
         // --- Microsoft Defender rule blocks.
         DEFENDER_OUTPUT_COLUMNS = "defender_output_columns"

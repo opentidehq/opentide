@@ -388,6 +388,30 @@ fn a_deleted_sentinel_rule_is_retired_by_its_uuid_with_prune() {
 
 /// A retirement the connector reports gone (the tenant's own "no such
 /// rule", `RULE_GONE`) deleted nothing: `skipped`, already gone, counted
+/// A retired rule holds no exclusion on the tenant: its list leaves the
+/// record of applied exclusions, and the record with it (exclusions 1.0).
+#[test]
+fn a_pruned_rule_is_removed_from_the_applied_exclusions() {
+    let ws = sentinel_push();
+    let path = ws
+        .path()
+        .join(format!(".opentide/states/exclusions/{GONE}.json"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            "{{\"object_uuid\": \"{GONE}\", \"platforms\": {{\"sentinel\": {{\"lab\": [{{\"digest\": \
+             \"sha256:{}\", \"expires\": null, \"name\": \"a\", \"source\": \"rule\"}}]}}}}, \
+             \"schema\": \"exclusions.state::1.0\"}}\n",
+            "a".repeat(64)
+        ),
+    )
+    .unwrap();
+    let (registry, _) = recorder("sentinel", Vec::new());
+    deploy(ws.path(), &release("sentinel", true), &registry);
+    assert!(!path.exists());
+}
+
 /// under no `delete`, its recorded id forgotten (#3910).
 #[test]
 fn a_retirement_the_connector_reports_gone_is_skipped_and_forgotten() {

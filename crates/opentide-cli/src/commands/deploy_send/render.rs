@@ -438,6 +438,7 @@ impl Sender<'_, '_> {
                 }
                 result.changed = changed_of(&done);
                 self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
+                self.record_applied(&mut result, (platform, at.tenant), at.rule);
                 log.finished(result);
                 Ok(false)
             }
@@ -462,6 +463,8 @@ impl Sender<'_, '_> {
             RuleOutcome::Absent(_) => {
                 // Not "already gone": see [`Plan::absent_on_not_found`].
                 result.skip(&(rendering_of(at.platform).absent)(at.rule));
+                // Only a deletion is absent: nothing of it is applied there.
+                self.record_applied(&mut result, (platform, at.tenant), at.rule);
                 log.finished(result);
                 Ok(false)
             }

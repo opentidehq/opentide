@@ -592,6 +592,15 @@ fn plan_outcome(
     mark_failing(&mut planned, &failing);
     let failed = failed_before || !diagnostics.is_empty();
     let mut payload = base_payload(failed, &planned, deployed, plan_payload, diagnostics);
+    if let Some(Json::Array(rows)) = payload.get_mut("changes") {
+        let index = workspace.index();
+        crate::exclusions::annotate(rows, owned.today, &|uuid| {
+            index
+                .get("rule", uuid)
+                .and_then(|object| object.root())
+                .map(Json::from_node)
+        });
+    }
     let mut own_warnings = tenantless_warnings(workspace, &tenantless.platforms);
     own_warnings.extend(unrouted_warnings(workspace, &unrouted));
     if !unrouted.is_empty() {

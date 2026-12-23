@@ -337,6 +337,12 @@ source = "tests/golden/fixtures/deploy-falco-definitions"
 about = "`deploy-falco-definitions` whose rule is in STAGING, so a PREVIEW run sends it: a narrowed run writes the entries that rule names and nothing the file dropped (#3457)"
 edits = [{ path = "objects/rules/tune-shell.yaml", find = "    status: PRODUCTION\n", replace = "    status: STAGING\n" }]
 
+[fixtures.deploy-exclusions]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose Defender rule to create holds three exclusions: one that applies (scoped to tenant `lab` until 2999-01-01), one expired and one disabled (exclusions 1.0)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        tenants: [lab]\n        expires: 2999-01-01\n        match: [{field: DeviceName, is: scanner.lab}]\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }]
+
 [fixtures.deploy-defender-read-refused]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -2863,6 +2869,24 @@ command = "deploy"
 variant = "dry-run-defender-offline"
 args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
+
+# Exclusions 1.0: the dry run's rows say which entries apply, have expired or
+# are disabled, and its body holds the applied one alone; a deploy that sends
+# records what the tenant holds in .opentide/states/exclusions/<uuid>.json.
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions"
+args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000d1"]
+fixtures = ["deploy-exclusions"]
+
+[[case]]
+command = "deploy"
+variant = "send-exclusions"
+args = ["deploy", "--no-verify", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000d1"]
+fixtures = ["deploy-exclusions"]
+normalise = ["live-frames"]
+env = { DEFENDER_CLIENT_SECRET = "golden-stand-in-credential" }
+cassette = "golden/deploy-defender-exclusions"
 
 [[case]]
 command = "deploy"

@@ -17,13 +17,13 @@ use opentide_schema::objects::platform::exclusion::{self, Condition, Literal, Op
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::validate::exclusions::{kql_real, let_faults, let_literal};
 
-use crate::json::Json;
+use crate::json::{Json, Object};
 
 /// What is wrong with a block's exclusions for one tenant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
-    /// `exclusion_invalid`, `exclusion_field`, `exclusion_let`,
-    /// `exclusion_not_a_filter` or `exclusion_query`.
+    /// `exclusion_invalid`, `exclusion_field`, `exclusion_duplicate`,
+    /// `exclusion_let`, `exclusion_not_a_filter` or `exclusion_query`.
     pub code: &'static str,
     /// The entry at fault, by its index in `exclusions`, when one is.
     pub index: Option<usize>,
@@ -48,19 +48,218 @@ pub fn described(findings: &[Finding]) -> String {
     reasons.join("; ")
 }
 
-/// Whether `entry` applies to `tenant` on `date`: it reaches the tenant, is
-/// enabled, and `date` is not past its `expires`. An entry whose `expires` is
-/// no date (which `validate` refuses) applies to nothing.
+/// Whether `platform` compiles exclusions into the query it deploys
+/// (exclusions 1.0, "Modes per platform": `inline`).
+pub fn compiles(platform: PlatformId) -> bool {
+    matches!(
+        platform,
+        PlatformId::Sentinel | PlatformId::MicrosoftDefender
+    )
+}
+
+/// What an entry does for a tenant on a date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Compiled into the rule.
+    Applied,
+    /// Past its `expires`.
+    Expired,
+    /// `enabled: false`.
+    Disabled,
+}
+
+impl Status {
+    /// As the plan writes it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Applied => "applied",
+            Self::Expired => "expired",
+            Self::Disabled => "disabled",
+        }
+    }
+}
+
+/// What `entry` does for `tenant` on `date`: `None` when it does not reach the
+/// tenant. With no tenant, an entry that names `tenants` reaches none. The
+/// `expires` day is the last it applies; an `expires` that is no date (which
+/// `validate` refuses) applies to nothing.
+pub fn status(entry: &Exclusion, tenant: Option<&str>, date: jiff::civil::Date) -> Option<Status> {
+    let reaches = entry.tenants.as_ref().is_none_or(|tenants| {
+        tenant.is_some_and(|tenant| tenants.iter().any(|name| name == tenant))
+    });
+    if !reaches {
+        return None;
+    }
+    let current = entry
+        .expires
+        .as_deref()
+        .is_none_or(|expires| exclusion::date(expires).is_some_and(|expires| date <= expires));
+    Some(match (entry.enabled, current) {
+        (false, _) => Status::Disabled,
+        (true, false) => Status::Expired,
+        (true, true) => Status::Applied,
+    })
+}
+
+/// Whether `entry` applies to `tenant` on `date` ([`status`]).
 pub fn applies(entry: &Exclusion, tenant: &str, date: jiff::civil::Date) -> bool {
-    entry.enabled
-        && entry
-            .tenants
-            .as_ref()
-            .is_none_or(|tenants| tenants.iter().any(|name| name == tenant))
-        && entry
-            .expires
-            .as_deref()
-            .is_none_or(|expires| exclusion::date(expires).is_some_and(|expires| date <= expires))
+    status(entry, Some(tenant), date) == Some(Status::Applied)
+}
+
+/// The `exclusions` a rule's block for `platform` writes.
+fn written(rule: &Json, platform: PlatformId) -> Option<&Json> {
+    rule.get("configurations")
+        .and_then(|configurations| configurations.get(platform.as_str()))
+        .and_then(|block| block.get("exclusions"))
+        .filter(|written| !written.is_null())
+}
+
+/// The `exclusions` of a plan's row (exclusions 1.0, "Applying at deploy"):
+/// each entry of `rule`'s `platform` block that reaches `tenant`, by name,
+/// with what it does there on `date`. Empty for a platform that compiles none
+/// and for a list that does not read (its rule fails to compile).
+pub fn listed(
+    rule: &Json,
+    platform: PlatformId,
+    tenant: Option<&str>,
+    date: jiff::civil::Date,
+) -> Vec<Json> {
+    if !compiles(platform) {
+        return Vec::new();
+    }
+    let mut entries = read(written(rule, platform), platform).unwrap_or_default();
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let status = status(&entry, tenant, date)?;
+            let mut row = Object::new();
+            row.insert("name".into(), entry.name.into());
+            row.insert("source".into(), RULE_SOURCE.into());
+            row.insert("mode".into(), "inline".into());
+            row.insert("status".into(), status.as_str().into());
+            row.insert(
+                "expires".into(),
+                entry.expires.map_or(Json::Null, Json::Str),
+            );
+            row.insert("reason".into(), entry.reason.into());
+            row.insert("owner".into(), entry.owner.into());
+            Some(Json::Object(row))
+        })
+        .collect()
+}
+
+/// Adds `exclusions` ([`listed`]) to each row of a plan's `changes` that has
+/// some: `rule_of` gives the document of the rule a row names. A deletion
+/// compiles nothing, so its row lists nothing.
+pub fn annotate(
+    rows: &mut [Json],
+    date: jiff::civil::Date,
+    rule_of: &dyn Fn(&str) -> Option<Json>,
+) {
+    for row in rows {
+        let text = |key: &str| row.get(key).and_then(Json::as_str);
+        if text("action") == Some("delete") {
+            continue;
+        }
+        let Some(platform) = text("platform").and_then(PlatformId::parse) else {
+            continue;
+        };
+        let Some(rule) = text("uuid").and_then(rule_of) else {
+            continue;
+        };
+        let found = listed(&rule, platform, text("tenant"), date);
+        if found.is_empty() {
+            continue;
+        }
+        if let Json::Object(row) = row {
+            row.insert("exclusions".into(), Json::Array(found));
+        }
+    }
+}
+
+/// The `source` of an entry written in a rule.
+pub const RULE_SOURCE: &str = "rule";
+
+/// One entry a deploy compiled into a rule, as the record of applied
+/// exclusions needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compiled {
+    /// Its name.
+    pub name: String,
+    /// Its `expires`, when it has one.
+    pub expires: Option<String>,
+    /// What its digest covers (exclusions 1.0, "The record"): the compact,
+    /// key-sorted JSON of its `match`, or of its `raw` and `let`, as written.
+    pub content: String,
+}
+
+/// The entries of `written`, the `exclusions` of a `platform` block, that a
+/// deploy on `date` compiles for `tenant`, by name.
+///
+/// # Errors
+///
+/// [`read`]'s.
+pub fn compiled_entries(
+    written: Option<&Json>,
+    platform: PlatformId,
+    tenant: &str,
+    date: jiff::civil::Date,
+) -> Result<Vec<Compiled>, Vec<Finding>> {
+    let entries = read(written, platform)?;
+    let items: &[Json] = match written {
+        Some(Json::Array(items)) => items,
+        _ => &[],
+    };
+    let mut found: Vec<Compiled> = entries
+        .iter()
+        .filter(|entry| applies(entry, tenant, date))
+        .map(|entry| Compiled {
+            name: entry.name.clone(),
+            expires: entry.expires.clone(),
+            content: items
+                .iter()
+                .find(|item| item.get("name").and_then(Json::as_str) == Some(&entry.name))
+                .map(content)
+                .unwrap_or_default(),
+        })
+        .collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(found)
+}
+
+/// [`compiled_entries`] of the block `rule` holds for `platform`, on the
+/// run's date.
+///
+/// # Errors
+///
+/// [`read`]'s.
+pub fn compiled_block(
+    cx: &crate::Context<'_>,
+    rule: &crate::rule::Rule,
+    platform: PlatformId,
+    tenant: &str,
+) -> Result<Vec<Compiled>, Vec<Finding>> {
+    compiled_entries(block_written(rule, platform), platform, tenant, cx.today)
+}
+
+fn block_written(rule: &crate::rule::Rule, platform: PlatformId) -> Option<&Json> {
+    rule.block(platform.as_str())
+        .and_then(|block| block.get("exclusions"))
+        .filter(|written| !written.is_null())
+}
+
+/// The text of an entry that its digest covers. `serde_json`'s map holds its
+/// keys in order, and its compact writer keeps non-ASCII text as it is.
+fn content(entry: &Json) -> String {
+    let covered: serde_json::Map<String, serde_json::Value> = ["match", "raw", "let"]
+        .into_iter()
+        .filter_map(|key| {
+            let value = serde_json::to_value(entry.get(key)?).ok()?;
+            Some((key.to_owned(), value))
+        })
+        .collect();
+    serde_json::Value::Object(covered).to_string()
 }
 
 /// The entries a block writes at `exclusions`, read by the model's reader.
@@ -124,10 +323,7 @@ pub(crate) fn compile_block(
     platform: PlatformId,
     tenant: &str,
 ) -> Result<String, Vec<Finding>> {
-    let written = rule
-        .block(platform.as_str())
-        .and_then(|block| block.get("exclusions"))
-        .filter(|written| !written.is_null());
+    let written = block_written(rule, platform);
     compile_written(base, written, platform, tenant, cx.today)
 }
 
@@ -172,7 +368,8 @@ pub fn compile(
         return Ok(base.to_owned());
     }
     applicable.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
-    let mut findings = let_findings(&applicable);
+    let mut findings = duplicate_names(&applicable);
+    findings.extend(let_findings(&applicable));
     findings.extend(shadowed_lets(base, &applicable));
     findings.extend(raw_faults(&applicable));
     if !findings.is_empty() {
@@ -184,6 +381,23 @@ pub fn compile(
         None => Ok(query),
         Some(error) => Err(vec![attributed(base, &lets, &applicable, platform, &error)]),
     }
+}
+
+/// Entries that apply together under one name (`exclusion_duplicate`): the
+/// record of applied exclusions tells them apart by name alone. `applicable`
+/// is in name order.
+fn duplicate_names(applicable: &[(usize, &Exclusion)]) -> Vec<Finding> {
+    applicable
+        .windows(2)
+        .filter_map(|pair| match pair {
+            [(_, first), (index, second)] if first.name == second.name => Some(Finding {
+                code: codes::EXCLUSION_DUPLICATE,
+                index: Some(*index),
+                message: format!("exclusion `{}`: the name is used twice", second.name),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The `let` faults of entries that apply together

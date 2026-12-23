@@ -187,6 +187,14 @@ impl Settings<'_> {
         })
     }
 
+    /// Whether this run persists state: local, the production job's `RELEASE`
+    /// run on a push, or `--persist-state-externally`. Only such a run records
+    /// the exclusions it applied.
+    #[must_use]
+    pub fn persists(&self) -> bool {
+        self.cannot_persist().is_none()
+    }
+
     /// Where this run is, when it cannot persist state (deployment-state, "The
     /// run cannot persist state"): in CI, and not a `RELEASE` run on a push,
     /// without `--persist-state-externally`. `None` when it can.

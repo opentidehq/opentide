@@ -3784,6 +3784,14 @@ const STATE_PROBES: [&str; 8] = [
     ".opentide/states/splunk-macros/tenant.json",
 ];
 
+/// The applied exclusions' folder and a record inside it (`exclusions_ignore`).
+const EXCLUSION_PROBES: [&str; 4] = [
+    ".opentide/",
+    ".opentide/states/",
+    ".opentide/states/exclusions/",
+    ".opentide/states/exclusions/00000000-0000-4000-8000-000000000000.json",
+];
+
 /// The ignore rule that hides `.opentide/states/deployment/` of the
 /// workspace at `workspace` from git, with git's own ignore semantics:
 /// the `.gitignore` files of the work tree, the
@@ -3794,6 +3802,34 @@ const STATE_PROBES: [&str; 8] = [
 /// `GIT_WORK_TREE`, `GIT_CEILING_DIRECTORIES`, `HOME`, `XDG_CONFIG_HOME`,
 /// `GIT_CONFIG_*`), never the process's environment.
 pub fn state_ignore(workspace: &Path, env: OsEnv<'_>) -> Option<IgnoreRule> {
+    ignored_folder(
+        workspace,
+        env,
+        &STATE_PROBES,
+        ".opentide/states/deployment/",
+    )
+}
+
+/// [`state_ignore`] for the applied exclusions,
+/// `.opentide/states/exclusions/` (exclusions 1.0, "The record"): a deploy
+/// warns and goes on.
+pub fn exclusions_ignore(workspace: &Path, env: OsEnv<'_>) -> Option<IgnoreRule> {
+    ignored_folder(
+        workspace,
+        env,
+        &EXCLUSION_PROBES,
+        ".opentide/states/exclusions/",
+    )
+}
+
+/// The rule that hides one of *probes* from the third on (the first two are
+/// the folders above), *folder* standing for it when no pattern is its own.
+fn ignored_folder(
+    workspace: &Path,
+    env: OsEnv<'_>,
+    probes: &[&str],
+    folder: &str,
+) -> Option<IgnoreRule> {
     let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     let checkout_top = nearest_checkout(&root, env);
     let top = checkout_top.clone().unwrap_or_else(|| root.clone());
@@ -3829,20 +3865,20 @@ pub fn state_ignore(workspace: &Path, env: OsEnv<'_>) -> Option<IgnoreRule> {
     } else {
         format!("{prefix}/")
     };
-    let results: Vec<Option<Decided>> = STATE_PROBES
+    let results: Vec<Option<Decided>> = probes
         .iter()
         .map(|probe| format!("{prefix}{probe}"))
         .map(|path| decided_pattern(&mut stack, &path))
         .collect();
     let ignored = |found: &Option<Decided>| found.as_ref().is_some_and(|found| found.excluded);
-    if !(2..STATE_PROBES.len()).any(|at| ignored(&results[at])) {
+    if !results.iter().skip(2).any(ignored) {
         return None;
     }
     if let Some(decided) = results.iter().flatten().find(|decided| decided.excluded) {
         return Some(rule_of(decided, &top));
     }
     Some(IgnoreRule {
-        pattern: ".opentide/states/deployment/".to_owned(),
+        pattern: folder.to_owned(),
         source: None,
         line: None,
     })

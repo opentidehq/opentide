@@ -381,12 +381,14 @@ const RECORD_FOLDERS: [&str; 3] = [
 ];
 
 /// Every folder of deployment state the production write-back must publish
-/// (deployment-state 1.16 and 1.19): the shards, the Sysdig Falco
-/// definitions' state and the Splunk search macros' state.
-const STATE_FOLDERS: [&str; 3] = [
+/// (deployment-state 1.16, 1.19 and 1.37): the shards, the Sysdig Falco
+/// definitions' state, the Splunk search macros' state and the applied
+/// exclusions.
+const STATE_FOLDERS: [&str; 4] = [
     ".opentide/states/deployment",
     ".opentide/states/sysdig-falco",
     ".opentide/states/splunk-macros",
+    ".opentide/states/exclusions",
 ];
 
 /// Each pipeline with a production write-back overlays, stages and, on a

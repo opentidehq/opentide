@@ -1101,6 +1101,10 @@ exit: 0
       "meaning": "The query compiled with an exclusion fails the KQL check, and the query without it passes."
     },
     {
+      "code": "exclusion_state_unreadable",
+      "meaning": "A record of applied exclusions is not the JSON shape opentide writes, or its name is not its `object_uuid`."
+    },
+    {
       "code": "exclusion_unknown_tenant",
       "meaning": "An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there."
     },
@@ -3073,13 +3077,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "765 diagnostic codes",
+  "message": "766 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 765
+    "codes": 766
   }
 }
 

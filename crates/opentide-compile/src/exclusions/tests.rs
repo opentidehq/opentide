@@ -291,3 +291,146 @@ fn a_field_that_is_no_name_is_refused() {
     );
     assert_eq!(codes_of(found), ["exclusion_field"]);
 }
+
+/// Three entries for `fabrikam`: one that expires on `DAY`, one the day
+/// before, one disabled; and one for another tenant.
+const DATED: &str = "\
+- {name: z-today, reason: r, owner: o, match: [{field: Computer, is: a}], tenants: [fabrikam], expires: 2026-06-30}
+- {name: yesterday, reason: r, owner: o, match: [{field: Computer, is: b}], tenants: [fabrikam], expires: 2026-06-29}
+- {name: off, reason: r, owner: o, match: [{field: Computer, is: c}], enabled: false, expires: 2020-01-01}
+- {name: elsewhere, reason: r, owner: o, match: [{field: Computer, is: d}], tenants: [contoso], expires: 2026-12-31}
+- {name: always, reason: why, owner: who, match: [{field: Computer, is: e}]}
+";
+
+fn rule(exclusions: &str) -> Json {
+    let indented: String = exclusions
+        .lines()
+        .flat_map(|line| ["      ", line, "\n"])
+        .collect();
+    list(&format!(
+        "configurations:\n  sentinel:\n    exclusions:\n{indented}"
+    ))
+}
+
+#[test]
+fn the_rows_say_what_each_entry_does_on_the_date_by_name() {
+    let rows = listed(&rule(DATED), PlatformId::Sentinel, Some("fabrikam"), DAY);
+    let said: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| {
+            let text = |key: &str| row.get(key).and_then(Json::as_str).unwrap();
+            (text("name"), text("status"))
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("always", "applied"),
+            ("off", "disabled"),
+            ("yesterday", "expired"),
+            ("z-today", "applied"),
+        ]
+    );
+    assert_eq!(
+        rows[0].to_compact(),
+        r#"{"name":"always","source":"rule","mode":"inline","status":"applied","expires":null,"reason":"why","owner":"who"}"#
+    );
+    // With no tenant, the entries that name none.
+    let rows = listed(&rule(DATED), PlatformId::Sentinel, None, DAY);
+    let names: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| row.get("name").and_then(Json::as_str))
+        .collect();
+    assert_eq!(names, ["always", "off"]);
+    // A platform that compiles none lists none.
+    assert!(listed(&rule(DATED), PlatformId::Splunk, Some("fabrikam"), DAY).is_empty());
+}
+
+#[test]
+fn a_plan_row_gains_its_entries_unless_it_deletes() {
+    let mut rows = vec![
+        list("{platform: sentinel, tenant: fabrikam, uuid: a, action: update}"),
+        list("{platform: sentinel, tenant: fabrikam, uuid: a, action: delete}"),
+        list("{platform: sentinel, tenant: fabrikam, uuid: none, action: update}"),
+    ];
+    let before = rows.clone();
+    annotate(&mut rows, DAY, &|uuid| (uuid == "a").then(|| rule(DATED)));
+    assert_eq!(
+        rows[0].get("exclusions"),
+        Some(&Json::Array(listed(
+            &rule(DATED),
+            PlatformId::Sentinel,
+            Some("fabrikam"),
+            DAY
+        )))
+    );
+    assert_eq!(rows[1..], before[1..]);
+}
+
+/// What a digest covers is the entry's `match` as written, keys sorted: these
+/// are the two entries of the specification's record
+/// (`fixtures/exclusions/state/valid/`), whose digests the command line's test
+/// takes of these texts.
+#[test]
+fn the_applied_entries_carry_the_text_their_digest_covers() {
+    let written = list(
+        "\
+- name: fabrikam-qualys-scanner
+  reason: r
+  owner: o
+  expires: 2027-03-31
+  match: [{field: SourceIP, cidr: 10.20.0.0/24}]
+- name: build-agents
+  reason: r
+  owner: o
+  expires: 2027-06-30
+  match:
+    - field: DeviceName
+      is: [build-agent-01, build-agent-02]
+- {name: gone, reason: r, owner: o, raw: '| where true', expires: 2026-01-01}
+- {name: stages, reason: 'é', owner: o, raw: '| where Computer != V', let: {V: é}}
+",
+    );
+    let found = compiled_entries(Some(&written), PlatformId::Sentinel, "fabrikam", DAY).unwrap();
+    let text: Vec<(&str, Option<&str>, &str)> = found
+        .iter()
+        .map(|entry| {
+            (
+                entry.name.as_str(),
+                entry.expires.as_deref(),
+                entry.content.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        text,
+        [
+            (
+                "build-agents",
+                Some("2027-06-30"),
+                r#"{"match":[{"field":"DeviceName","is":["build-agent-01","build-agent-02"]}]}"#,
+            ),
+            (
+                "fabrikam-qualys-scanner",
+                Some("2027-03-31"),
+                r#"{"match":[{"cidr":"10.20.0.0/24","field":"SourceIP"}]}"#,
+            ),
+            (
+                "stages",
+                None,
+                r#"{"let":{"V":"é"},"raw":"| where Computer != V"}"#,
+            ),
+        ]
+    );
+}
+
+#[test]
+fn two_entries_that_apply_under_one_name_are_refused() {
+    let twice = "- {name: a, reason: r, owner: o, match: [{field: Computer, is: a}]}\n";
+    let found = run("SecurityEvent", &format!("{twice}{twice}"), "lab");
+    assert_eq!(codes_of(found), ["exclusion_duplicate"]);
+    // One of them off: one name applies.
+    let off =
+        "- {name: a, reason: r, owner: o, match: [{field: Computer, is: b}], enabled: false}\n";
+    assert!(run("SecurityEvent", &format!("{twice}{off}"), "lab").is_ok());
+}

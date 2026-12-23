@@ -22,6 +22,9 @@
 //! Falco, Splunk macros) are replayed the same way, per binding and change
 //! (`opentide_workspace::state::replay`); `written` and `removed` list the
 //! shards and records alike.
+//!
+//! The applied exclusions (`.opentide/states/exclusions/`) are replayed per
+//! platform and tenant: this run's list replaces the tip's, with no conflict.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -286,6 +289,7 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
     }
     replay_falco(root, &lookup, state_commit, &mut result)?;
     replay_splunk_macros(root, &lookup, state_commit, &mut result)?;
+    replay_exclusions(root, &lookup, state_commit, &mut result)?;
     replay_records(root, &lookup, state_commit, &mut result)?;
     Ok(result)
 }
@@ -495,6 +499,59 @@ fn replay_falco(
         } else {
             result.written.push(path.to_owned());
         }
+    }
+    Ok(())
+}
+
+/// The applied exclusions (`.opentide/states/exclusions/`, deployment-state
+/// 1.37): the same replay, per (platform, tenant). This run's list replaces
+/// the tip's, with no conflict: the later deploy is what the tenant holds. A
+/// file that does not read on either side or at the tip holds nothing.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "a record is named <uuid>.json in lower case; git lists the paths as committed"
+)]
+fn replay_exclusions(
+    root: &Path,
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    state_commit: &str,
+    result: &mut Replayed,
+) -> Result<(), ReplayError> {
+    use opentide_workspace::state::exclusions::{self, Record};
+    let changes =
+        opentide_compile::git::commit_changes(root, lookup, state_commit, exclusions::STATE_DIR)
+            .map_err(|error| ReplayError::Git(error.message()))?;
+    for change in changes
+        .iter()
+        .filter(|change| change.path.ends_with(".json"))
+    {
+        let path = change.path.as_str();
+        let uuid = Path::new(path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let side = |bytes: Option<&[u8]>| {
+            bytes
+                .and_then(|bytes| Record::parse(bytes, &uuid).ok())
+                .unwrap_or_else(|| Record::new(&uuid))
+        };
+        let base = side(change.before.as_deref());
+        let ours = side(change.after.as_deref());
+        let keys: BTreeSet<(&String, &String)> = base
+            .platforms
+            .iter()
+            .chain(&ours.platforms)
+            .flat_map(|(platform, tenants)| tenants.keys().map(move |tenant| (platform, tenant)))
+            .collect();
+        for (platform, tenant) in keys {
+            let held = ours.get(platform, tenant);
+            if base.get(platform, tenant) == held {
+                continue;
+            }
+            exclusions::write(&OsFs, root, &uuid, platform, tenant, held.to_vec())
+                .map_err(|error| ReplayError::Io(error.error))?;
+        }
+        result.note(path, !root.join(path).is_file());
     }
     Ok(())
 }
@@ -772,6 +829,73 @@ mod tests {
                 ("c".into(), "4".into())
             ]
         );
+    }
+
+    /// The applied exclusions replay per (platform, tenant): this run's list
+    /// replaces the tip's with no conflict, a tenant it removed is removed, a
+    /// tenant it did not touch keeps the tip's, and a record left with no
+    /// tenant is deleted.
+    #[test]
+    fn the_applied_exclusions_are_replayed_by_tenant() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let relative = format!(".opentide/states/exclusions/{UUID}.json");
+        let path = root.join(&relative);
+        let file = |tenants: &[(&str, &str)]| {
+            if tenants.is_empty() {
+                std::fs::remove_file(&path).unwrap();
+                return;
+            }
+            let listed: Vec<String> = tenants
+                .iter()
+                .map(|(tenant, name)| {
+                    format!(
+                        "\"{tenant}\": [{{\"digest\": \"sha256:{}\", \"expires\": null, \"name\": \"{name}\", \"source\": \"rule\"}}]",
+                        "a".repeat(64)
+                    )
+                })
+                .collect();
+            let text = format!(
+                "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"sentinel\": {{{}}}}}, \"schema\": \"exclusions.state::1.0\"}}\n",
+                listed.join(",")
+            );
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+        };
+        let held = || {
+            let record = opentide_workspace::state::exclusions::Record::parse(
+                &std::fs::read(&path).unwrap(),
+                UUID,
+            )
+            .unwrap();
+            record.platforms["sentinel"]
+                .iter()
+                .map(|(tenant, applied)| format!("{tenant}={}", applied[0].name))
+                .collect::<Vec<_>>()
+        };
+        git_in(root, &["init", "-q"]);
+        file(&[("gone", "x"), ("kept", "x"), ("soc", "x")]);
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "base"]);
+        // This run changed `soc` and removed `gone`.
+        file(&[("kept", "x"), ("soc", "mine")]);
+        git_in(root, &["commit", "-qam", "ours"]);
+        // The tip: a concurrent run changed `soc` and `kept`.
+        file(&[("gone", "x"), ("kept", "theirs"), ("soc", "theirs")]);
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert_eq!(result.written, std::slice::from_ref(&relative));
+        assert!(result.conflicts.is_empty(), "{:?}", result.conflicts);
+        assert_eq!(held(), ["kept=theirs", "soc=mine"]);
+
+        // A run that removed the last tenant of the tip's file deletes it.
+        file(&[("soc", "x")]);
+        git_in(root, &["commit", "-qam", "one"]);
+        git_in(root, &["rm", "-q", &relative]);
+        git_in(root, &["commit", "-qm", "none"]);
+        file(&[("soc", "theirs")]);
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert_eq!(result.removed, [relative]);
+        assert!(!path.exists());
     }
 
     /// The Splunk macros' state files replay by identity: this run's new

@@ -147,6 +147,9 @@ pub struct Context<'a> {
     /// `--proxy`: the reads of a dry run with credentials go through it
     /// (`deploy_read`).
     pub proxy: Option<&'a str>,
+    /// The current time: the run's date, which the exclusions' `expires` are
+    /// compared with.
+    pub now: jiff::Timestamp,
 }
 
 /// The names the snapshots give policies, by tenant and policy id
@@ -361,7 +364,8 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         }
     };
     let owned = match owned_of(&workspace) {
-        Ok(owned) => owned,
+        // The date is read once, as the deploy's run reads it.
+        Ok(owned) => owned.with_today(opentide_compile::exclusions::day(cx.now)),
         Err(refused) => return *refused,
     };
     if let Some(refusal) = prune_refused(args, &owned) {
@@ -1336,12 +1340,44 @@ fn plan_row(row: &Json, payloads: Option<&Json>, names: &Names) -> Vec<Text> {
         }
         status.push_str(&bound);
     }
+    // The exclusions the row's rule carries on its tenant (exclusions 1.0).
+    for excluded in exclusions_shown(row) {
+        if !status.is_empty() {
+            status.push_str(&format!(" {} ", glyphs::SEPARATOR));
+        }
+        status.push_str(&excluded);
+    }
     vec![
         Text::styled(&format!("{glyph} {label}"), &style),
         Text::styled(&name, &bold),
         Text::styled(&short_uuid(&uuid), &dim),
         Text::styled(&status, &dim),
     ]
+}
+
+/// What a row says of each of its `exclusions`: the entry, the home it is
+/// from, and until when it applies, or why it does not.
+fn exclusions_shown(row: &Json) -> Vec<String> {
+    let Some(Json::Array(entries)) = row.get("exclusions") else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            let name = json_text(entry.get("name"));
+            let source = json_text(entry.get("source"));
+            let expires = match entry.get("expires") {
+                Some(Json::Str(date)) => Some(date.as_str()),
+                _ => None,
+            };
+            match (json_text(entry.get("status")).as_str(), expires) {
+                ("applied", Some(date)) => format!("excludes {name} ({source}, until {date})"),
+                ("applied", None) => format!("excludes {name} ({source})"),
+                ("expired", Some(date)) => format!("{name} expired {date} ({source})"),
+                (other, _) => format!("{name} {other} ({source})"),
+            }
+        })
+        .collect()
 }
 
 /// One platform's lines: its title, then its rows under each tenant.
@@ -1600,6 +1636,23 @@ mod tests {
         assert!(
             kept.contains("status PRODUCTION") && !kept.contains("deleted"),
             "{kept}"
+        );
+    }
+
+    #[test]
+    fn a_row_names_each_exclusion_its_home_and_until_when() {
+        let cells = row_cells(
+            r#"{"action":"update","name":"Rule","platform":"sentinel","status":"PRODUCTION","tenant":"lab","uuid":"00000000-0000-4000-8047-000000000001","exclusions":[
+                {"name":"a","source":"rule","status":"applied","expires":"2027-06-30"},
+                {"name":"b","source":"rule","status":"applied","expires":null},
+                {"name":"c","source":"rule","status":"expired","expires":"2027-06-29"},
+                {"name":"d","source":"rule","status":"disabled","expires":"2027-07-01"}]}"#,
+            None,
+        );
+        assert_eq!(
+            cells[3],
+            "status PRODUCTION · excludes a (rule, until 2027-06-30) · excludes b (rule) · \
+             c expired 2027-06-29 (rule) · d disabled (rule)"
         );
     }
 

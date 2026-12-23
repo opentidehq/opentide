@@ -18,6 +18,7 @@ The normative definition is [`specs/deployment-state.md`](https://github.com/ope
 | Path | What it is | Commit it? |
 |------|------------|------------|
 | `.opentide/states/deployment/<uuid>.json` | Vendor rule id for one rule, per platform and tenant | **Yes.** Never gitignore this directory |
+| `.opentide/states/exclusions/<uuid>.json` | The exclusions each tenant holds for one rule ([Exclusions](../../cli/deploy.md#exclusions)) | **Yes.** |
 | `.opentide/states/sharing.jsonl` | Sharing cache ([`opentide share`](../../cli/share.md)) | No. Safe to delete |
 | `.opentide/inflight/` | Preview overlay. Not part of `states/` | Unchanged |
 | `.opentide/cache/deploy.lock` | The lock a deploy holds while it plans and sends. Not part of `states/` | No. Gitignored, safe to delete |

@@ -460,6 +460,15 @@ cwd = "repo"
 exit = 1
 
 [[scenario]]
+name = "golden/deploy-defender-exclusions"
+description = "deploy on Microsoft Defender's stand-in of one rule with an applied, an expired and a disabled exclusion (exclusions 1.0), recorded with the Rust CLI: sign in, GET 404, then a POST whose query excludes what the applied entry matches and nothing else."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && sed -i 's/^      title: Defender create rule$/&\\n    exclusions:\\n      - name: lab-scanner\\n        reason: The vulnerability scanner\\n        owner: soc\\n        tenants: [lab]\\n        expires: 2999-01-01\\n        match: [{field: DeviceName, is: scanner.lab}]\\n      - name: old-migration\\n        reason: A migration that ended\\n        owner: soc\\n        match: [{field: DeviceName, is: migrated.lab}]\\n        expires: 2020-01-01\\n      - name: switched-off\\n        reason: Kept for later\\n        owner: soc\\n        match: [{field: DeviceName, is: build.lab}]\\n        enabled: false/' \"$HOME/ws/objects/rules/microsoft-defender-a-create.yaml\" && exec opentide --repo \"$HOME/ws\" --json deploy --no-verify --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-0000000000d1"]
+tenant = ["{python}", "tests/cassettes/defender/tenant.py"]
+routes = ["login.microsoftonline.com", "graph.microsoft.com"]
+secrets = ["DEFENDER_CLIENT_SECRET"]
+cwd = "repo"
+
+[[scenario]]
 name = "golden/dry-run-defender-read"
 description = "deploy --dry-run on Microsoft Defender's stand-in with the tenant's credentials (#3437, microsoft-defender-1.5 Dry run), recorded with the Rust CLI: sign in, then one GET per rule of an active status or a DISABLEMENT, never a write: d1 404 (create), d2 changed on the tenant (update, naming schedule.frequency and entityMappings), d3 404 (create), d4 a DISABLEMENT the tenant lacks (absent), d6 an earlier query (update), d7 404 (create), d8 held as the body has it (unchanged); the DELETION d5 is not read."
 client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && exec opentide --repo \"$HOME/ws\" --json deploy --dry-run --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --all --keep-deprecated"]
