@@ -5077,7 +5077,7 @@ pub mod codes {
         SIGMA_MISSING_ATTRIBUTE = "sigma_missing_attribute"
             => "A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource` (with a `category`, a `product` or a `service`), `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.";
         SIGMA_ATTRIBUTE_TYPE = "sigma_attribute_type"
-            => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is `.inf` or `.nan`, or a `timespan` that is not `<n>[smhdMy]`.";
+            => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is an unquoted date, `.inf`, `.nan`, a number too large for a float or `!!binary` data, a `timespan` that is not `<n>[smhdMy]`, or, anywhere in the file, what YAML cannot load: a date the calendar does not have, or a tag it does not know or that does not fit its value.";
         SIGMA_UNKNOWN_IDENTIFIER = "sigma_unknown_identifier" suggests Replacement
             => "A Sigma condition names a search identifier the detection does not define.";
         SIGMA_PATTERN_MATCHES_NONE = "sigma_pattern_matches_none"

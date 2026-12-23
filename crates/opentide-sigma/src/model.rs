@@ -10,6 +10,7 @@
 
 use crate::ast;
 use crate::lexer::EscapeFault;
+use crate::resolve::{self, Number, Tag};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode as _;
@@ -104,6 +105,8 @@ pub(crate) enum Type {
     Float,
     /// A date or timestamp.
     Timestamp,
+    /// Bytes: a scalar tagged `!!binary`.
+    Binary,
     /// Text (a plain, quoted or block scalar).
     Str,
     /// A correlation `timespan` (`15m`).
@@ -124,6 +127,7 @@ impl Type {
             Type::Int => "an integer",
             Type::Float => "a number",
             Type::Timestamp => "a date",
+            Type::Binary => "binary data",
             Type::Str => "a string",
             Type::Duration => "a duration",
         }
@@ -139,21 +143,15 @@ pub(crate) struct Scalar {
 }
 
 impl Scalar {
-    /// Whether the value is a float that is no number to compare: `.inf`, `-.inf`, `.nan`, or a
-    /// decimal past what a float holds (`1.0e+999`), which PyYAML reads as an infinity.
+    /// Whether the value is a number Sigma cannot compare: `.inf`, `-.inf`, `.nan`, or a number
+    /// past what a float holds (`1.0e+999`, an integer of 310 digits).
     pub(crate) fn is_not_finite(&self) -> bool {
-        if self.ty != Type::Float {
-            return false;
-        }
-        let digits = self.text.trim_start_matches(['+', '-']);
-        // A sexagesimal (`1:30.5`) is no Rust float, and no infinity.
-        digits
-            .strip_prefix('.')
-            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic()))
-            || digits
-                .replace('_', "")
-                .parse::<f64>()
-                .is_ok_and(f64::is_infinite)
+        let number = match self.ty {
+            Type::Int => resolve::int(&self.text),
+            Type::Float => resolve::float(&self.text),
+            _ => return false,
+        };
+        number == Number::NotFinite
     }
 }
 
@@ -164,7 +162,8 @@ pub(crate) enum Shape {
     Missing,
     /// A scalar.
     Scalar(Scalar),
-    /// An alias (`*a`): it has no known type, and no check looks through it.
+    /// An alias (`*a`): it has no known type, and no check looks through it. So has a scalar YAML
+    /// cannot load (`!foo x`, `2024-13-45`), which the walk reports ([`load_fault`]).
     Alias(ByteSpan),
     /// A block or flow mapping.
     Map(SyntaxNode),
@@ -181,17 +180,8 @@ impl Shape {
             return Shape::Missing;
         };
         match value {
-            ast::Value::Scalar(s) => {
-                scalar_of_node(s.syntax()).map_or(Shape::Missing, Shape::Scalar)
-            }
-            ast::Value::BlockScalar(b) => Shape::Scalar(Scalar {
-                ty: Type::Str,
-                text: b
-                    .block_body_token()
-                    .map(|t| t.text().to_owned())
-                    .unwrap_or_default(),
-                span: span(b.syntax().text_range()),
-            }),
+            ast::Value::Scalar(s) => Shape::of_scalar(s.syntax()),
+            ast::Value::BlockScalar(b) => Shape::of_scalar(b.syntax()),
             ast::Value::AliasRef(a) => Shape::Alias(span(a.syntax().text_range())),
             ast::Value::BlockSequence(n) => Shape::Seq(n.syntax().clone()),
             ast::Value::FlowSequence(n) => Shape::Seq(n.syntax().clone()),
@@ -228,32 +218,55 @@ impl Shape {
     }
 }
 
-/// The scalar a `SCALAR` node holds; `None` for one that holds no token (an empty value). One
-/// tagged `!!str` is a string however it is written: with nothing after the tag, the empty one.
-fn scalar_of_node(node: &SyntaxNode) -> Option<Scalar> {
-    let mut string = false;
-    for token in node
-        .children_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-    {
-        if is_scalar_token(token.kind()) {
-            let mut scalar = scalar_of(&token);
-            if string {
-                scalar.ty = Type::Str;
+impl Shape {
+    /// The shape of a `SCALAR` or a `BLOCK_SCALAR` node: the scalar as its tag types it (`!!str`
+    /// with nothing after it is the empty string), `Missing` when it holds no value and no tag
+    /// that makes one, `Alias` when YAML cannot load it ([`load_fault`] reports it).
+    fn of_scalar(node: &SyntaxNode) -> Shape {
+        let mut tag = None;
+        let mut body = None;
+        for token in node
+            .children_with_tokens()
+            .filter_map(rowan::NodeOrToken::into_token)
+        {
+            if is_scalar_token(token.kind()) {
+                body = Some(token);
+                break;
             }
-            return Some(scalar);
+            if token.kind() == K::TAG {
+                tag = Some(resolve::tag(token.text()));
+            }
         }
-        string |=
-            token.kind() == K::TAG && matches!(token.text(), "!!str" | "!<tag:yaml.org,2002:str>");
+        // A block scalar is reported whole, its text as written.
+        let block = node.kind() == K::BLOCK_SCALAR;
+        let (kind, text, at) = match &body {
+            Some(t) if !block => (
+                t.kind(),
+                unquote(t.kind(), t.text()).into_owned(),
+                span(t.text_range()),
+            ),
+            // The number, the date or the word a tag makes of it, without the blanks around it.
+            Some(t) if tag.is_some_and(|t| t != Tag::Str) => (
+                t.kind(),
+                t.text().trim().to_owned(),
+                span(node.text_range()),
+            ),
+            Some(t) => (t.kind(), t.text().to_owned(), span(node.text_range())),
+            None if block => (K::BLOCK_BODY, String::new(), span(node.text_range())),
+            None if matches!(tag, None | Some(Tag::NonSpecific | Tag::Null)) => {
+                return Shape::Missing;
+            }
+            None => (K::PLAIN, String::new(), span(node.text_range())),
+        };
+        match typed(tag, kind, &text) {
+            Some(ty) => Shape::Scalar(Scalar { ty, text, span: at }),
+            None => Shape::Alias(at),
+        }
     }
-    string.then(|| Scalar {
-        ty: Type::Str,
-        text: String::new(),
-        span: span(node.text_range()),
-    })
 }
 
-/// Whether a token is the body of a scalar (not an anchor, a tag or trivia).
+/// Whether a token is the body of a scalar (not an anchor, a tag, a block scalar's header or
+/// trivia).
 fn is_scalar_token(kind: K) -> bool {
     matches!(
         kind,
@@ -267,26 +280,116 @@ fn is_scalar_token(kind: K) -> bool {
             | K::SQUOTED
             | K::DQUOTED
             | K::UNCLOSED_QUOTED
+            | K::BLOCK_BODY
     )
 }
 
-/// The scalar a token is.
-pub(crate) fn scalar_of(token: &SyntaxToken) -> Scalar {
-    let kind = token.kind();
-    let ty = match kind {
-        K::NULL => Type::Null,
-        K::BOOL => Type::Bool,
-        K::INT => Type::Int,
-        K::FLOAT => Type::Float,
-        K::TIMESTAMP => Type::Timestamp,
-        K::DURATION => Type::Duration,
-        _ => Type::Str,
+/// The type of the scalar `text`, written as a `kind` token after `tag`, as PyYAML constructs it;
+/// `None` when it cannot, which stops the load.
+fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
+    let number = |read: Number, ty| (read != Number::Unreadable).then_some(ty);
+    let kind = match tag {
+        None => kind,
+        Some(Tag::NonSpecific) => resolve::resolve(text),
+        Some(Tag::Null) => K::NULL,
+        Some(Tag::Bool) => return resolve::is_bool(text).then_some(Type::Bool),
+        Some(Tag::Int) => K::INT,
+        Some(Tag::Float) => K::FLOAT,
+        Some(Tag::Timestamp) => K::TIMESTAMP,
+        Some(Tag::Binary) => return Some(Type::Binary),
+        Some(Tag::Str) => return Some(Type::Str),
+        Some(Tag::Seq | Tag::Pairs | Tag::Map | Tag::Set | Tag::Key | Tag::Unknown) => return None,
     };
-    Scalar {
-        ty,
-        text: unquote(kind, token.text()).into_owned(),
-        span: span(token.text_range()),
+    match kind {
+        K::NULL => Some(Type::Null),
+        K::BOOL => Some(Type::Bool),
+        K::INT => number(resolve::int(text), Type::Int),
+        // A plain float is always one.
+        K::FLOAT if tag.is_none() => Some(Type::Float),
+        K::FLOAT => number(resolve::float(text), Type::Float),
+        K::TIMESTAMP => resolve::timestamp(text.as_bytes())
+            .is_some_and(|stamp| stamp.exists)
+            .then_some(Type::Timestamp),
+        K::DURATION => Some(Type::Duration),
+        _ => Some(Type::Str),
     }
+}
+
+/// Why YAML cannot load the value or the key that `token` (a `TAG`, an `INT` or a `TIMESTAMP`)
+/// is part of, wherever it stands in the document: a tag PyYAML's safe loader has no constructor
+/// for or that does not fit what follows it, a date the calendar does not have. pySigma stops at
+/// the first. `search` is whether it is in a `detection` or a `filter`, where Sigma takes no
+/// `!!set`, `!!omap` or `!!pairs`.
+pub(crate) fn load_fault(token: &SyntaxToken, search: bool) -> Option<String> {
+    let node = token.parent()?;
+    if token.kind() != K::TAG {
+        let tagged =
+            std::iter::successors(token.prev_sibling_or_token(), |e| e.prev_sibling_or_token())
+                .any(|e| e.kind() == K::TAG);
+        // The tag's own token answers for a tagged value.
+        if tagged || typed(None, token.kind(), token.text()).is_some() {
+            return None;
+        }
+        return Some(if token.kind() == K::TIMESTAMP {
+            format!(
+                "`{}` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text",
+                token.text()
+            )
+        } else {
+            format!(
+                "`{}` is a number without digits, so YAML cannot load the file: quote it if it is text",
+                token.text()
+            )
+        });
+    }
+    // What the tag is on: nothing (an empty value), or a scalar's body.
+    let mut body = None;
+    for next in std::iter::successors(token.next_sibling_or_token(), |e| e.next_sibling_or_token())
+    {
+        match next.kind() {
+            // The last tag is the value's.
+            K::TAG => return None,
+            kind if is_scalar_token(kind) => {
+                body = next.into_token();
+                break;
+            }
+            K::ANCHOR | K::BLOCK_HEADER | K::WHITESPACE | K::NEWLINE | K::COMMENT => {}
+            _ => break,
+        }
+    }
+    let tag = resolve::tag(token.text());
+    let loads = match node.kind() {
+        // Text cut into its pieces: Sigma reads a string (and a null key as no field's name).
+        K::CONDITION => matches!(tag, Tag::NonSpecific | Tag::Str),
+        K::FIELD_KEY => matches!(tag, Tag::NonSpecific | Tag::Str | Tag::Null | Tag::Key),
+        K::BLOCK_SEQUENCE | K::FLOW_SEQUENCE => {
+            matches!(tag, Tag::NonSpecific | Tag::Seq) || (tag == Tag::Pairs && !search)
+        }
+        K::BLOCK_MAPPING | K::FLOW_MAPPING => {
+            matches!(tag, Tag::NonSpecific | Tag::Map) || (tag == Tag::Set && !search)
+        }
+        K::KEY if tag == Tag::Key => true,
+        _ => match body {
+            Some(t) if t.kind() == K::BLOCK_BODY => {
+                typed(Some(tag), t.kind(), t.text().trim()).is_some()
+            }
+            Some(t) => typed(Some(tag), t.kind(), &unquote(t.kind(), t.text())).is_some(),
+            None => tag == Tag::NonSpecific || typed(Some(tag), K::PLAIN, "").is_some(),
+        },
+    };
+    (!loads).then(|| {
+        if tag == Tag::Unknown {
+            format!(
+                "YAML has no tag `{:.60}`, so it cannot load the file: remove the tag",
+                token.text()
+            )
+        } else {
+            format!(
+                "`{}` does not fit the value it is on, so the rule does not load: remove the tag, or correct the value",
+                token.text()
+            )
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -506,6 +609,7 @@ mod tests {
             (Type::Int, "an integer"),
             (Type::Float, "a number"),
             (Type::Timestamp, "a date"),
+            (Type::Binary, "binary data"),
             (Type::Str, "a string"),
             (Type::Duration, "a duration"),
         ] {

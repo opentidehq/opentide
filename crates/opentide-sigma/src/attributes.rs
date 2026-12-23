@@ -328,15 +328,8 @@ fn boolean(top: &Top, shape: &Shape, sink: &mut Sink) {
 /// text `YYYY/M/D`, which pySigma also accepts, is a warning.
 fn date(top: &Top, shape: &Shape, sink: &mut Sink) {
     match shape {
-        Shape::Scalar(s) if s.ty == Type::Timestamp => {
-            if !valid_calendar_date(&s.text) {
-                sink.error(
-                    codes::SIGMA_ATTRIBUTE_TYPE,
-                    s.span,
-                    format!("`{}` is not a calendar date: `{}`", top.name, s.text),
-                );
-            }
-        }
+        // One the calendar does not have is the walk's finding (`model::load_fault`).
+        Shape::Scalar(s) if s.ty == Type::Timestamp => {}
         Shape::Scalar(s) if s.ty == Type::Str => {
             if iso_date(&s.text) {
                 return;
@@ -381,10 +374,9 @@ fn iso_date(text: &str) -> bool {
     b.len() == 10 && valid_calendar_date(text) && b.get(4) == Some(&b'-') && b.get(7) == Some(&b'-')
 }
 
-/// The year, month and day of `YYYY-M-D` (YAML's timestamp, a time after it ignored) exist.
+/// The year, month and day of `YYYY-M-D` exist.
 fn valid_calendar_date(text: &str) -> bool {
-    let date = text.split([' ', 'T']).next().unwrap_or("");
-    let mut parts = date.split('-');
+    let mut parts = text.split('-');
     let (Some(y), Some(m), Some(d), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
@@ -393,15 +385,7 @@ fn valid_calendar_date(text: &str) -> bool {
     let (Ok(y), Ok(m), Ok(d)) = (y.parse::<u32>(), m.parse::<u32>(), d.parse::<u32>()) else {
         return false;
     };
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let days = match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=days).contains(&d)
+    (1..=resolve::days_in_month(y, m)).contains(&d)
 }
 
 /// `YYYY/M/D`.
@@ -782,7 +766,8 @@ fn condition(top: &Top, needs_field: bool, sink: &mut Sink) {
             n if COMPARISONS.contains(&n) => {
                 comparisons += 1;
                 match &value {
-                    Shape::Scalar(s) if s.is_not_finite() => sink.error(
+                    // An integer of any size is a count: pySigma keeps it as one.
+                    Shape::Scalar(s) if s.ty == Type::Float && s.is_not_finite() => sink.error(
                         codes::SIGMA_ATTRIBUTE_TYPE,
                         s.span,
                         format!("`{n}` compares with a finite number, not `{}`", s.text),
@@ -1047,7 +1032,12 @@ mod tests {
         for text in ["1900-02-29", "2023-02-29"] {
             assert_eq!(
                 typed(&format!("date: {text}")),
-                one(&format!("`date` is not a calendar date: `{text}`"), text),
+                one(
+                    &format!(
+                        "`{text}` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text"
+                    ),
+                    text
+                ),
                 "{text}"
             );
         }

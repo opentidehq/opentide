@@ -2627,7 +2627,14 @@ fn a_correlation_reads_its_timespan_as_text_and_compares_finite_numbers() {
             "{source}"
         );
     }
-    for value in [".inf", ".nan", "1.0e+999"] {
+    for value in [
+        ".inf",
+        ".nan",
+        "1.0e+999",
+        "2024-01-31",
+        "2024-13-31",
+        "0b_",
+    ] {
         let source = rule("5m", value);
         assert_eq!(
             found_at(&source, Dialect::Standard),
@@ -2635,4 +2642,375 @@ fn a_correlation_reads_its_timespan_as_text_and_compares_finite_numbers() {
             "{source}"
         );
     }
+    // A count is an integer of any size.
+    for value in [&"9".repeat(400), "!!int '5'", "!!float '5'"] {
+        let source = rule("5m", value);
+        assert_eq!(found_at(&source, Dialect::Standard), [], "{source}");
+    }
+    let source = rule("5m", "!foo 5");
+    assert_eq!(found_at(&source, Dialect::Standard), [(code, "!foo")]);
+}
+
+/// What `found_at` finds, but for the advice on an attribute Sigma does not name: these tests put
+/// values in one.
+fn refused(source: &str, dialect: Dialect) -> Vec<(&'static str, &str)> {
+    let mut found = found_at(source, dialect);
+    found.retain(|(code, _)| *code != codes::SIGMA_UNKNOWN_ATTRIBUTE);
+    found
+}
+
+/// A rule with the search identifier `s` written as `search`.
+fn search_rule(search: &str) -> String {
+    format!(
+        "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:{search}\n  condition: s\n"
+    )
+}
+
+/// The one finding of `source` under both dialects is a `sigma_attribute_type` error at `at`; its
+/// message.
+#[track_caller]
+fn one_type_error(source: &str, at: &str) -> String {
+    for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+        assert_eq!(
+            refused(source, dialect),
+            [(codes::SIGMA_ATTRIBUTE_TYPE, at)],
+            "{dialect:?} {source}"
+        );
+    }
+    let mut findings = crate::findings(source, Dialect::Standard);
+    findings.retain(|f| f.code != codes::SIGMA_UNKNOWN_ATTRIBUTE);
+    let finding = findings.remove(0);
+    assert_eq!(finding.severity, Severity::Error);
+    finding.message
+}
+
+/// Where a value stands in a search: a field's, one of a list's, a keyword, one of a list.
+fn search_positions(value: &str) -> [String; 5] {
+    [
+        search_rule(&format!("\n    a: {value}")),
+        search_rule(&format!("\n    a: [b, {value}]")),
+        search_rule(&format!("\n    a|contains:\n      - b\n      - {value}")),
+        search_rule(&format!(" {value}")),
+        search_rule(&format!("\n    - b\n    - {value}")),
+    ]
+}
+
+/// pySigma has no type for a date: PyYAML makes one of an unquoted text its resolver reads as a
+/// timestamp, and the rule is refused (#4529).
+#[test]
+fn an_unquoted_date_is_no_value_to_compare() {
+    for value in [
+        "2024-01-31",
+        "2024-1-3 10:00:00",
+        "2024-01-31T10:00:00Z",
+        "2024-01-31 10:00:00.5 +05:30",
+    ] {
+        for source in search_positions(value) {
+            assert_eq!(
+                one_type_error(&source, value),
+                format!(
+                    "`{value}` is a date to YAML, and Sigma compares no date: quote it to match the text"
+                )
+            );
+        }
+    }
+    // Quoted, tagged as text, or in a form the resolver leaves as text.
+    for value in [
+        "'2024-01-31'",
+        "\"2024-13-45\"",
+        "!!str 2024-01-31",
+        "2024-1-31",
+        "2024-01-31T 10:00:00",
+        "2024/01/31",
+    ] {
+        for source in search_positions(value) {
+            for dialect in [Dialect::Standard, Dialect::HarfangLab] {
+                assert_eq!(refused(&source, dialect), [], "{source}");
+            }
+        }
+    }
+}
+
+/// A modifier that refuses a date in its own words reports it once; under any other, known or
+/// not, the date is the finding.
+#[test]
+fn a_date_under_a_modifier_is_one_finding() {
+    let found = |key: &str| {
+        let source = search_rule(&format!("\n    {key}: 2024-01-31"));
+        crate::findings(&source, Dialect::Standard)
+            .into_iter()
+            .map(|f| f.code)
+            .collect::<Vec<_>>()
+    };
+    for key in ["a|contains", "a|neq", "a|cidr", "a|cased|contains"] {
+        assert_eq!(found(key), [codes::SIGMA_ATTRIBUTE_TYPE], "{key}");
+    }
+    for key in ["a|re", "a|fieldref", "a|exists", "a|gt", "a|minute"] {
+        assert_eq!(found(key), [codes::SIGMA_MODIFIER_COMBINATION], "{key}");
+    }
+    assert_eq!(
+        found("a|bogus|re"),
+        [codes::SIGMA_UNKNOWN_MODIFIER, codes::SIGMA_ATTRIBUTE_TYPE]
+    );
+}
+
+/// PyYAML stops at a date the calendar does not have, and at a radix without digits, wherever it
+/// is in the document.
+#[test]
+fn a_value_yaml_cannot_load_is_reported_wherever_it_is() {
+    for value in ["2024-13-45", "2023-02-29", "2024-01-31T24:00:00"] {
+        let custom = format!("{}x: [1, {{y: {value}}}]\n", search_rule(" b"));
+        for source in search_positions(value).into_iter().chain([custom]) {
+            assert_eq!(
+                one_type_error(&source, value),
+                format!(
+                    "`{value}` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text"
+                )
+            );
+        }
+    }
+    for value in ["0b_", "0x_", "-0x__"] {
+        let custom = format!("{}x: {value}\n", search_rule(" b"));
+        for source in search_positions(value).into_iter().chain([custom]) {
+            assert_eq!(
+                one_type_error(&source, value),
+                format!(
+                    "`{value}` is a number without digits, so YAML cannot load the file: quote it if it is text"
+                )
+            );
+        }
+    }
+    // Each of them, and none in a document that does not parse: its syntax error is its finding.
+    let source = format!("{}x: 2024-13-45\ny: 0b_\n", search_rule(" 2024-00-01"));
+    assert_eq!(refused(&source, Dialect::Standard).len(), 3);
+    let source = format!("{}x: [2024-13-45\n", search_rule(" b"));
+    assert_eq!(refused(&source, Dialect::Standard), []);
+}
+
+/// pySigma makes a float of an integer, and refuses one no float holds.
+#[test]
+fn an_integer_past_a_float_is_no_value_to_compare() {
+    let zeros = "0".repeat(309);
+    for value in [
+        format!("1{zeros}"),
+        format!("-1{zeros}"),
+        format!("0x1{zeros}"),
+        format!("1{}", ":0".repeat(200)),
+    ] {
+        for source in search_positions(&value) {
+            // `contains` refuses any number in its own words, and that one is left to this check.
+            assert_eq!(
+                one_type_error(&source, &value),
+                "a number this large is not a value Sigma compares: write one below 1.8e308, or quote it to match the text"
+            );
+        }
+    }
+    let fits = format!("1{}", "0".repeat(308));
+    for value in [
+        fits.clone(),
+        format!("'1{zeros}'"),
+        format!("!!str 1{zeros}"),
+    ] {
+        for source in [
+            search_rule(&format!("\n    a: {value}")),
+            search_rule(&format!(" [{value}]")),
+        ] {
+            assert_eq!(refused(&source, Dialect::Standard), [], "{source}");
+        }
+    }
+    assert_eq!(
+        refused(
+            &search_rule(&format!("\n    a|gt: {fits}")),
+            Dialect::HarfangLab
+        ),
+        []
+    );
+    // A short one is named.
+    assert_eq!(
+        one_type_error(&search_rule("\n    a: 1.0e+999"), "1.0e+999"),
+        "`1.0e+999` is not a value Sigma compares: write a finite number, or quote it to match the text"
+    );
+}
+
+/// A tag decides a scalar's type, quoted or not.
+#[test]
+fn a_tagged_value_is_judged_as_what_the_tag_makes_of_it() {
+    for (value, at) in [
+        ("!!float '.inf'", "'.inf'"),
+        ("!!float nan", "nan"),
+        ("!!timestamp '2024-01-31'", "'2024-01-31'"),
+        ("!!timestamp 2024-1-3", "2024-1-3"),
+        ("! '2024-01-31'", "'2024-01-31'"),
+        ("!!binary aGk=", "aGk="),
+        ("&x !!binary 'aGk='", "'aGk='"),
+        ("!!binary 5", "5"),
+    ] {
+        for source in search_positions(value) {
+            one_type_error(&source, at);
+        }
+    }
+    assert_eq!(
+        one_type_error(&search_rule("\n    a: !!binary aGk="), "aGk="),
+        "`!!binary` data is not a value Sigma compares: write the text itself, without the tag"
+    );
+    // A block scalar is judged without the blanks around it, and reported whole.
+    one_type_error(
+        &search_rule("\n    a: !!timestamp |\n      2024-01-31"),
+        "!!timestamp |\n      2024-01-31",
+    );
+    for value in [
+        "!!int '5'",
+        "!!int 5",
+        "!!float '1.5'",
+        "!!bool 'yes'",
+        "!!null ''",
+        "! 5",
+        "! 'b'",
+        "!!str .inf",
+        "!!int |\n      5",
+        "!!str |\n      2024-01-31",
+        "!!%73tr b",
+    ] {
+        let source = search_rule(&format!("\n    a: {value}"));
+        assert_eq!(refused(&source, Dialect::Standard), [], "{source}");
+    }
+    // The type a modifier reads is the tag's.
+    for (entry, at) in [("a|contains: !!int '5'", "'5'"), ("a|contains: ! ''", "''")] {
+        assert_eq!(
+            refused(&search_rule(&format!("\n    {entry}")), Dialect::Standard),
+            [(codes::SIGMA_MODIFIER_COMBINATION, at)],
+            "{entry}"
+        );
+    }
+    for entry in ["a|gt: !!int '5'", "a|exists: !!bool 'yes'"] {
+        assert_eq!(
+            refused(&search_rule(&format!("\n    {entry}")), Dialect::Standard),
+            [],
+            "{entry}"
+        );
+    }
+}
+
+/// PyYAML's safe loader stops at a tag it has no constructor for, and at one that does not fit.
+#[test]
+fn a_tag_yaml_cannot_read_is_reported_wherever_it_is() {
+    let unknown =
+        |tag: &str| format!("YAML has no tag `{tag}`, so it cannot load the file: remove the tag");
+    let misfit = |tag: &str| {
+        format!(
+            "`{tag}` does not fit the value it is on, so the rule does not load: remove the tag, or correct the value"
+        )
+    };
+    for tag in ["!foo", "!!foo", "!<int>", "!e!x"] {
+        for source in search_positions(&format!("{tag} b")) {
+            assert_eq!(one_type_error(&source, tag), unknown(tag));
+        }
+    }
+    for (value, tag) in [
+        ("!!int x", "!!int"),
+        ("!!int ''", "!!int"),
+        ("!!int", "!!int"),
+        ("!!float 2024-01-31", "!!float"),
+        ("!!bool 1", "!!bool"),
+        ("!!timestamp b", "!!timestamp"),
+        ("!!timestamp 2024-13-45", "!!timestamp"),
+        ("!!seq b", "!!seq"),
+        ("!!map b", "!!map"),
+        ("!!set b", "!!set"),
+        ("!!value b", "!!value"),
+    ] {
+        for source in search_positions(value) {
+            assert_eq!(one_type_error(&source, tag), misfit(tag));
+        }
+    }
+    let top = |entry: &str| format!("{}{entry}\n", search_rule(" b"));
+    for (entry, tag) in [
+        ("x: !foo b", "!foo"),
+        ("x: !foo", "!foo"),
+        ("x: !foo [b]", "!foo"),
+        ("x: !foo {b: c}", "!foo"),
+        ("x: !foo\n  b: c", "!foo"),
+        ("x: !foo\n  - b", "!foo"),
+        ("x: !foo |\n  b", "!foo"),
+        ("x: &y !foo b", "!foo"),
+        ("!foo x: b", "!foo"),
+    ] {
+        assert_eq!(one_type_error(&top(entry), tag), unknown(tag), "{entry}");
+    }
+    for (entry, tag) in [
+        ("x: !!int [b]", "!!int"),
+        ("x: !!seq {b: c}", "!!seq"),
+        ("x: !!map [b]", "!!map"),
+        ("x: !!int |\n  b", "!!int"),
+        ("!!int x: b", "!!int"),
+        ("x: !!value b", "!!value"),
+    ] {
+        assert_eq!(one_type_error(&top(entry), tag), misfit(tag), "{entry}");
+    }
+    for entry in [
+        "x: !!seq [b]",
+        "x: ! [b]",
+        "x: !!omap [b: c]",
+        "x: !!map {b: c}",
+        "x: ! {b: c}",
+        "x: !!set {b}",
+        "x: !!null",
+        "x: !",
+        "x: !!str",
+        "x: !!binary aGk=",
+        "x: !!timestamp 2024-1-3",
+        "x: !!float .inf",
+        "!!str x: b",
+        "!!value x: b",
+        "x: 2024-01-31",
+    ] {
+        assert_eq!(refused(&top(entry), Dialect::Standard), [], "{entry}");
+    }
+}
+
+/// Sigma's own mappings and lists take the plain YAML ones, and a condition or a field is text.
+#[test]
+fn a_tag_on_a_sigma_structure_is_the_one_it_has() {
+    let fits =
+        search_rule("\n    !!str a: !!seq [b]").replace("condition: s", "condition: !!str s");
+    assert_eq!(refused(&fits, Dialect::Standard), []);
+    let whole = search_rule(" !!map\n    a: b").replace("condition: s", "condition: ! s");
+    assert_eq!(refused(&whole, Dialect::Standard), []);
+    for (source, at) in [
+        (search_rule("\n    a: !!omap [b]"), "!!omap"),
+        (search_rule(" !!set\n    a: b"), "!!set"),
+        (search_rule("\n    !!int a: b"), "!!int"),
+        (search_rule("\n    !foo a: b"), "!foo"),
+        (
+            search_rule(" b").replace("condition: s", "condition: !!int s"),
+            "!!int",
+        ),
+        (
+            search_rule(" b").replace("condition: s", "condition: !foo s"),
+            "!foo",
+        ),
+    ] {
+        one_type_error(&source, at);
+    }
+}
+
+/// A `%TAG` directive gives the tags of its document other names, which are not judged.
+#[test]
+fn the_tags_of_a_document_that_renames_them_are_not_judged() {
+    let rule = search_rule("\n    a: !e!int 5");
+    let renamed = format!("%TAG !e! tag:yaml.org,2002:\n---\n{rule}");
+    assert_eq!(refused(&renamed, Dialect::Standard), []);
+    // The next document's are, and so are a date and a number of the first.
+    assert_eq!(
+        refused(&format!("{renamed}---\n{rule}"), Dialect::Standard),
+        [(codes::SIGMA_ATTRIBUTE_TYPE, "!e!int")]
+    );
+    assert_eq!(
+        refused(&format!("{renamed}x: 2024-13-45\n"), Dialect::Standard),
+        [(codes::SIGMA_ATTRIBUTE_TYPE, "2024-13-45")]
+    );
+    assert_eq!(
+        refused(&format!("%YAML 1.1\n---\n{rule}"), Dialect::Standard),
+        [(codes::SIGMA_ATTRIBUTE_TYPE, "!e!int")]
+    );
 }
