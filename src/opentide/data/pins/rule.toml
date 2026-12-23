@@ -13,3 +13,11 @@
 "severity" = "alert_severity::1.0"
 "techniques" = "att&ck::1.2"
 "response.alert_severity" = "alert_severity::1.0"
+
+# RFC 0012. `*` stands for any one key of a map (specs/metaschema-keywords.md).
+["rule::2.0"]
+"metadata.tlp" = "tlp::1.0"
+"rule.mitre_attack" = "att&ck::1.2"
+"rule.fidelity.blind_spots.mitigations" = "mitigations::1.0"
+"rule.analysis.steps.searches.parameters.*" = "signal.entities::1.0"
+"rule.detection.*.alert_severity" = "alert_severity::1.0"
