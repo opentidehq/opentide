@@ -1015,7 +1015,7 @@ fn a_kept_disable_of_a_renamed_rule_with_no_copy_writes_nothing() {
          production run retires it after merge"
     );
     assert!(ran.writes().is_empty(), "{:?}", ran.calls);
-    assert!(ran.events().is_empty(), "{:?}", ran.events());
+    assert_eq!(ran.events(), [sysdig::RULE_KEPT], "{:?}", ran.calls);
     // The id stays the bound rule's, with no binding written beside it.
     assert_eq!(ran.done().remote_id.as_deref(), Some("42"));
     assert!(ran.done().sysdig().is_none());

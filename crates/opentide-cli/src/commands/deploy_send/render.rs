@@ -343,6 +343,25 @@ fn changed_of(done: &DeployOutcome) -> Vec<String> {
         .collect()
 }
 
+/// A disable row 3c kept (#4549, [`RULE_KEPT`]): *result* is `skipped`, with
+/// why, as a delete it keeps is.
+///
+/// [`RULE_KEPT`]: opentide_connectors::sysdig::RULE_KEPT
+fn skip_kept(result: &mut RuleResult, done: &DeployOutcome) {
+    if done
+        .events
+        .iter()
+        .any(|event| event.name == opentide_connectors::sysdig::RULE_KEPT)
+        && let Some(warning) = done
+            .warnings
+            .iter()
+            .find(|warning| warning.code == opentide_compile::state_plan::SHARD_KEPT)
+    {
+        result.kept = true;
+        result.skip(&warning.message);
+    }
+}
+
 /// Where a rule's outcome is rendered.
 pub(super) struct At<'a> {
     /// The platform's name: a built-in's id, or a plugin's.
@@ -436,6 +455,7 @@ impl Sender<'_, '_> {
                         result.action = Some(verb.to_owned());
                     }
                 }
+                skip_kept(&mut result, &done);
                 result.changed = changed_of(&done);
                 self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 log.finished(result);
@@ -574,7 +594,8 @@ impl Sender<'_, '_> {
         let adopted = format!("{}_rule_adopted", at.platform);
         for event in done.events.iter().filter(|event| {
             if rendering.log_events {
-                event.name != adopted
+                // The kept rule's warning says it already.
+                event.name != adopted && event.name != opentide_connectors::sysdig::RULE_KEPT
             } else {
                 rendering.logged_events.contains(&event.name.as_str())
             }

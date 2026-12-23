@@ -13662,6 +13662,28 @@ fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
     }
 }
 
+/// A disable row 3c kept (#4549): the row is `skipped` with why, nothing is
+/// counted as disabled, and `changes` names no replacement.
+fn assert_kept_disable(sent: &Sent, err: &str) {
+    assert_eq!(rows(sent), vec![("skipped".to_owned(), None)], "{err}");
+    let Json::Array(results) = value(sent, "results") else {
+        panic!("no results")
+    };
+    let reason = results[0].get("reason").and_then(Json::as_str).unwrap();
+    assert!(
+        reason.contains("keeps rule 42") && reason.contains("nothing was written"),
+        "{reason}"
+    );
+    assert_eq!(summary(sent, "disable"), Some(&Json::Int(0)));
+    assert_eq!(summary(sent, "skipped"), Some(&Json::Int(1)));
+    let Json::Array(changes) = value(sent, "changes") else {
+        panic!("no changes")
+    };
+    for key in ["replaces", "replaces_name"] {
+        assert_eq!(changes[0].get(key), None, "{changes:?}");
+    }
+}
+
 /// Row 3c, a rule renamed and disabled at once (#4341, sysdig-1.1 1.26,
 /// deployment-state 1.35): the pull request's run, repeated, creates no rule
 /// and writes nothing, to the tenant or to state. The production run creates
@@ -13706,8 +13728,9 @@ fn sysdig_a_pull_request_disable_of_a_renamed_rule_creates_nothing() {
                 0,
             )
         });
-        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_kept_disable(&sent, &err);
         let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(!log.contains("sysdig_rule_kept"), "{log}");
         assert!(log.contains("deployment_state_shard_kept"), "{log}");
         assert_eq!(stand.rules(), ["42"]);
         assert_eq!(stand.holding("Old rule"), ["102"]);
@@ -13768,7 +13791,7 @@ fn sysdig_a_pull_request_disable_of_a_shard_rule_replacing_another_writes_nothin
         &opentide_connectors::builtin(),
         0,
     );
-    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_kept_disable(&sent, &err);
     assert_eq!(stand.rules(), ["42"]);
     assert_eq!(stand.holding("Old rule"), ["102"]);
     assert_eq!(shard_of(ws.path(), uuid), committed);

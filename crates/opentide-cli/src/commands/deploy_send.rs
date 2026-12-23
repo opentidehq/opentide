@@ -754,10 +754,24 @@ pub(crate) fn kept_delete(
     env: &Env,
     config: &opentide_compile::config::Config,
 ) -> Option<StateError> {
-    let tenant = change
-        .tenant
-        .as_deref()
-        .filter(|_| change.action == "delete")?;
+    if change.action != "delete" {
+        return None;
+    }
+    kept_binding(fs, change, root, runs, persist, env, config)
+}
+
+/// [`kept_delete`]'s warning for the rule of *change*, whatever its action:
+/// row 3c keeps its shard's binding on the tenant in this run.
+pub(crate) fn kept_binding(
+    fs: &dyn opentide_workspace::FileSystem,
+    change: &plan::Change,
+    root: &Path,
+    runs: &[StatusStrategy],
+    persist: bool,
+    env: &Env,
+    config: &opentide_compile::config::Config,
+) -> Option<StateError> {
+    let tenant = change.tenant.as_deref()?;
     let release_tenant = retire::accepts_release(
         plan::tenants(config, &PlatformKey::new(&change.platform)),
         tenant,
@@ -1085,6 +1099,16 @@ fn deploy(
         );
         let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
         let mut results = log.results.clone();
+        super::deploy_replace::without_kept(
+            &mut replacing,
+            results.iter().filter(|result| result.kept).map(|result| {
+                (
+                    result.platform.as_str(),
+                    result.tenant.as_deref(),
+                    result.id.as_str(),
+                )
+            }),
+        );
         // Every platform was sent to: each rule the run wrote is read back (an
         // interrupted run reads nothing more).
         let verification = (args.verify && !sender.interrupted()).then(|| {

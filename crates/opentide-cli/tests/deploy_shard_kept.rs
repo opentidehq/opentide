@@ -1363,3 +1363,104 @@ fn a_dry_run_does_not_count_refused_retirements_toward_the_bulk_guard() {
     assert_eq!(document.get("bulk"), None, "{stdout}");
     assert!(!stdout.contains("a real deploy would stop"), "{stdout}");
 }
+
+/// [`sysdig_rename`]'s workspace with the rule's file there, disabled under
+/// the name `Newer`; its record's binding a tuning when *record_tuning*, or
+/// no record at all.
+fn sysdig_disabled_rename(record_tuning: Option<bool>) -> tempfile::TempDir {
+    let (ws, record) = sysdig_rename();
+    match record_tuning {
+        None => std::fs::remove_file(&record).unwrap(),
+        Some(false) => {}
+        Some(true) => {
+            let text = std::fs::read_to_string(&record).unwrap();
+            // A tuning joins no policy.
+            let tuning = text.replace(
+                "\"name\": \"New\", \"policies\": [7]",
+                "\"name\": \"New\", \"tuning\": true, \"policies\": []",
+            );
+            assert_ne!(tuning, text);
+            std::fs::write(&record, tuning).unwrap();
+        }
+    }
+    std::fs::write(
+        ws.path().join("objects/rules/a.yaml"),
+        format!(
+            "name: Newer\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Rule.\n\
+             response:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    schema: \
+             platform::sysdig::1.0\n    status: DISABLED\n    condition: spawned_process and \
+             container\n    tags: [container]\n    policies: [7]\n"
+        ),
+    )
+    .unwrap();
+    ws
+}
+
+const DRY_SYSDIG: &[&str] = &[
+    "--strategy",
+    "RELEASE",
+    "--all",
+    "--platform",
+    "sysdig",
+    "--keep-deprecated",
+    "--dry-run",
+];
+
+/// #4549 (deployment-state row 3c): a pull request's dry run shows a disable
+/// of a renamed rule `kept` where the real run writes nothing: the rule
+/// replaced is the shard's, or a tuning the change made. A rule the change
+/// made is disabled, so its row stays a replacement; so does every row of a
+/// run that persists state itself.
+#[test]
+fn a_dry_run_keeps_a_sysdig_disable_only_where_the_run_writes_nothing() {
+    for (record_tuning, persists, replaces) in [
+        (None, false, None),
+        (Some(true), false, None),
+        (Some(false), false, Some("9")),
+        (None, true, Some("7")),
+    ] {
+        let ws = sysdig_disabled_rename(record_tuning);
+        let mut args = DRY_SYSDIG.to_vec();
+        if persists {
+            args.push("--persist-state-externally");
+        }
+        let (exit, document, stdout) = dry_run(ws.path(), &args, PR_41);
+        assert_eq!(exit, 0, "{stdout}");
+        let row = planned(&document);
+        assert_eq!(row.get("action").and_then(Json::as_str), Some("disable"));
+        assert_eq!(
+            row.get("replaces").and_then(Json::as_str),
+            replaces,
+            "{stdout}"
+        );
+        let kept = replaces.is_none();
+        assert_eq!(row.get("kept").is_some(), kept, "{stdout}");
+        assert_eq!(row.get("policies").is_none(), kept, "{stdout}");
+        let disabled = i64::from(!kept);
+        assert_eq!(
+            document
+                .get("summary")
+                .and_then(|summary| summary.get("disable")),
+            Some(&Json::Int(disabled)),
+            "{stdout}"
+        );
+        assert!(
+            document
+                .get("message")
+                .and_then(Json::as_str)
+                .unwrap()
+                .contains(&format!(" {disabled} to disable")),
+            "{stdout}"
+        );
+        if kept {
+            assert!(
+                row.get("reason")
+                    .and_then(Json::as_str)
+                    .unwrap()
+                    .contains("keeps rule 7,"),
+                "{stdout}"
+            );
+        }
+    }
+}
