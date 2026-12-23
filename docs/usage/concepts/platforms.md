@@ -28,6 +28,8 @@ opentide integrates with **fourteen detection platforms** through connectors bui
 
 The offline check is the analysis engine that ships with `pip install opentide` (`opentide validate`, `opentide validate query`, `opentide lint`, [`opentide lsp`](../../cli/lsp.md)): it parses each query in its language, with the platform's tables or dialect, and needs no tenant.
 
+Every platform must deploy to a staging tenant from a pull or merge request (create, update, disable and delete) the same as the production job does after merge ([CI/CD](../workflows/ci-cd.md)): give each platform a tenant accepting `PREVIEW`, and a new rule is previewed there before it reaches production. A platform that keeps vendor ids does so by adopting by marker: deploy writes the rule's opentide marker into what it sends, and a staging run looks the rule up on the tenant by that marker, so it updates the rule an earlier run created instead of creating a second one, and [`opentide deploy retire-staging`](../../cli/deploy.md#deploy-retire-staging) deletes the staging copy once the change closes without merging, where the platform's connector can check the copy is opentide's ([Creates outside the production job](deployment-state.md#creates-outside-the-production-job)). A [platform plugin](../../sdk/platforms.md#platform-plugins) does not adopt: in CI, only the production job creates its rules.
+
 CLI `--platform` uses **registry keys** (`microsoft_defender`, `carbon_black_cloud`, `sentinel_one`). These are runtime identifiers; every platform ships with `pip install opentide`.
 
 A Sentinel deploy reads each analytics rule before it writes it, so a rule the workspace already holds reads `unchanged` and is not written; see [`opentide deploy`](../../cli/deploy.md#unchanged-rules).
