@@ -18,8 +18,8 @@ name: Fuzzing
 # signature in a hidden marker, so a known one is not filed twice), and its
 # minimised input goes from the issue into `crates/opentide-fuzz/regressions/`
 # with the fix. Only development's nights file issues; a Run workflow on
-# another branch prints what it would file. Jobs state their permissions: only
-# `report` writes (issues), only `plan`, `merge` and `reach` read other runs' artifacts.
+# another branch prints what it would file. Jobs state their permissions: no job that
+# runs an input writes, and only the reports do (issues).
 #
 # `throughput` writes each target's inputs a second against its class's floor
 # (xtask/fuzz.toml `floor_inputs`) to the step summary and warns for a target
@@ -30,7 +30,7 @@ name: Fuzzing
 # the ratchet of xtask/coverage.toml's [fuzz] table against the last night's
 # `fuzz-reach` artifact, and uploads `reach.json` and `reach-by-target/` as
 # `fuzz-reach` (30 days). It runs the corpus's inputs, so it holds no write token
-# (`report` is the only job that has one). A fall below a floor fails the job;
+# (only the reports have one). A fall below a floor fails the job;
 # the artifact is uploaded all the same.
 #
 # The weekly deep run and the bug-history benchmark (#2782) are the Sunday
@@ -489,3 +489,29 @@ jobs:
           path: fuzz-history/history.json
           if-no-files-found: error
           retention-days: 90
+
+  # A job that failed (a crash is `report`'s, and fails none): one issue, "Fuzzing CI
+  # failure". Run workflow may take one target of fifty, so its pass closes nothing.
+  run-report:
+    name: Report
+    needs: [plan, engine, fuzz, merge, throughput, reach, report, history, history-report]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Two reports at once (the schedule and a Run workflow) would both look for the open
+    # issue before either files: one at a time.
+    concurrency:
+      group: ${{ github.workflow }}-run-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # this run's jobs, and the last scheduled run's
+      issues: write # the workflow's one issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, update or close the workflow's issue
+        run: python3 scripts/ci/run_report.py --title "Fuzzing CI failure" --partial-by-hand
