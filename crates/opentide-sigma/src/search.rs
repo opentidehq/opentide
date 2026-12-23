@@ -394,14 +394,15 @@ fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
     if fields.contains(name) {
         return;
     }
-    // A Windows event log member, under every pair (harfanglab-1.0 1.12, "Event data fields").
-    if ctx.dialect == Dialect::HarfangLab
-        && (name.starts_with("event_data.") || name.starts_with("user_data."))
-    {
+    // A Windows event log member: a field of a service or of `eventlog`, and refused elsewhere
+    // (harfanglab-1.0 1.33, "Event data fields").
+    let member = ctx.dialect == Dialect::HarfangLab && crate::logsource::is_event_log_member(name);
+    if member && ls.event_log {
         return;
     }
     let severity = match ctx.dialect {
         Dialect::Standard => Severity::Hint,
+        Dialect::HarfangLab if ls.closed || member => Severity::Error,
         Dialect::HarfangLab => Severity::Warning,
     };
     sink.suggest(
