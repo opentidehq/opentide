@@ -1,11 +1,12 @@
 ---
 source: crates/opentide-cli/tests/common/snapshot.rs
+assertion_line: 1291
 description: validate/plain/tide-corpus/sarif-stdout
 ---
 args: opentide validate --format sarif
 exit: 0
 
-━━━ stdout · json, 12585 lines
+━━━ stdout · json, 12675 lines
 {
   "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
   "runs": [

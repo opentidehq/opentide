@@ -1,5 +1,6 @@
 ---
 source: crates/opentide-cli/tests/common/snapshot.rs
+assertion_line: 1291
 description: explain/json/none/list
 ---
 args: opentide --json explain
@@ -2373,6 +2374,10 @@ exit: 0
       "meaning": "A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event."
     },
     {
+      "code": "splunk_macro_adopted",
+      "meaning": "A pull-request run bound a Splunk search macro the tenant's inflight record lists."
+    },
+    {
       "code": "splunk_macro_args",
       "meaning": "An argument name of a `[[macros]]` entry is not valid, or is given twice."
     },
@@ -2419,6 +2424,10 @@ exit: 0
     {
       "code": "splunk_macro_in_use",
       "meaning": "A Splunk search macro to retire is still called."
+    },
+    {
+      "code": "splunk_macro_lookup_failed",
+      "meaning": "A pull-request run could not read the stanza of a Splunk search macro it would create, so it did not create it."
     },
     {
       "code": "splunk_macro_managed",
@@ -2519,6 +2528,18 @@ exit: 0
     {
       "code": "sysdig_falco_duplicate",
       "meaning": "Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant."
+    },
+    {
+      "code": "sysdig_falco_entry_adopted",
+      "meaning": "A pull-request run bound a Falco macro or list by the id the tenant's inflight record names."
+    },
+    {
+      "code": "sysdig_falco_entry_duplicated",
+      "meaning": "A pull-request run found more than one Falco entry it could take for a macro or list, and wrote nothing."
+    },
+    {
+      "code": "sysdig_falco_entry_lookup_failed",
+      "meaning": "A pull-request run could not look a Falco macro or list up by name, so it did not create it."
     },
     {
       "code": "sysdig_falco_failed",
@@ -3029,13 +3050,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "754 diagnostic codes",
+  "message": "759 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 754
+    "codes": 759
   }
 }
 
