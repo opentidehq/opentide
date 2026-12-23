@@ -2224,7 +2224,7 @@ mod inflight_tests {
                 &merged,
                 &|_, _| true,
                 None,
-                &|_, _, _| false,
+                &|_, _, _| true,
             );
             assert_eq!(done.unwrap().bindings[0].outcome, Outcome::Moved);
             assert_eq!(moved.sysdig_binding("lab"), Some(of("44", "Third", true)));

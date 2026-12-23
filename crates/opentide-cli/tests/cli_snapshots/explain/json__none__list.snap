@@ -2354,7 +2354,7 @@ exit: 0
     },
     {
       "code": "sigma_unknown_field",
-      "meaning": "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields)."
+      "meaning": "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue, and an error for one its tenant refuses: under a service alone, or an `event_data.` or `user_data.` field outside a service and `eventlog`; a hint under the standard taxonomy, only where it lists that log source's fields)."
     },
     {
       "code": "sigma_unknown_identifier",
@@ -2362,7 +2362,7 @@ exit: 0
     },
     {
       "code": "sigma_unknown_logsource",
-      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy)."
+      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy)."
     },
     {
       "code": "sigma_unknown_modifier",

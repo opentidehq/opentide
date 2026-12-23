@@ -38,14 +38,20 @@ if [[ ! -x "$bin/verusfmt" ]] || [[ "$("$bin/verusfmt" --version 2>/dev/null)" !
     echo "scripts/verusfmt-install.sh: $dir is not empty and holds no verusfmt release; pass an empty or new directory" >&2
     exit 2
   fi
-  rm -rf "$dir"
-  mkdir -p "$dir"
-  tarball="$dir/verusfmt.tar.xz"
+  # Unpacked beside DIR and renamed into place, so that an interrupted
+  # download leaves no half-filled DIR and two first runs at once both end well.
+  mkdir -p "$(dirname "$dir")"
+  staging="$(mktemp -d "$dir.XXXXXX")"
+  trap 'rm -rf "$staging"' EXIT
+  tarball="$staging/verusfmt.tar.xz"
   curl --proto '=https' --tlsv1.2 -sSfL --retry 3 -o "$tarball" \
     "$repository/releases/download/v$version/verusfmt-x86_64-unknown-linux-gnu.tar.xz"
   echo "$sha256  $tarball" | sha256sum --check --quiet
-  tar -xJf "$tarball" -C "$dir"
+  tar -xJf "$tarball" -C "$staging"
   rm "$tarball"
+  rm -rf "$dir"
+  # -T: never into a DIR another run has just put there; its copy is then used.
+  mv -T "$staging" "$dir" 2>/dev/null || [[ -x "$bin/verusfmt" ]]
 fi
 found="$("$bin/verusfmt" --version)"
 if [[ "$found" != "verusfmt $version" ]]; then

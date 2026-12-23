@@ -57,7 +57,7 @@ pub const SIGMA_EMPTY: &str = "harfanglab_sigma_empty";
 
 /// What is wrong with a Sigma log source, `None` when nothing is: it names a `category`, a
 /// `service`, or both (harfanglab-1.0 1.14, #4205), and a `service` is not the empty string
-/// ([`SIGMA_EMPTY`]). Which services HarfangLab knows is the Sigma dialect's warning, not this.
+/// ([`SIGMA_EMPTY`]). Which services HarfangLab takes is the Sigma dialect's check (`sigma_unknown_logsource`), not this.
 #[must_use]
 pub fn logsource_problem(value: &HarfangLabSigmaLogSource) -> Option<String> {
     if value.service.as_deref() == Some("") {

@@ -901,7 +901,7 @@ def test_the_shard_weights_name_only_workspace_crates() -> None:
 
 def test_the_verusfmt_installer_and_the_pin_run_the_engine_lint() -> None:
     """engine-lint's `verusfmt` step (#4122) installs the release xtask/verus.toml pins and
-    holds its `[verusfmt] files` to it: a change to the installer, the pin or the command
+    holds every `verus!` block to it: a change to the installer, the pin or the command
     runs the job, with the Rust jobs' area."""
     assert plan("scripts/verusfmt-install.sh")["rust"] == "true"
     assert plan("xtask/verus.toml")["rust"] == "true"

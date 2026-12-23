@@ -5,10 +5,10 @@ use clap::Parser;
 use std::process::ExitCode;
 
 /// Format what stays in `verus!` with the pinned verusfmt (`[verusfmt]` of
-/// xtask/verus.toml): its `files`, the FILES named, or `--all`.
+/// xtask/verus.toml): the FILES named, or every file that holds some.
 ///
-/// Exit status: 0 formatted, 1 a file needs formatting or the list is wrong,
-/// 2 usage error or the formatter could not run.
+/// Exit status: 0 formatted, 1 a file needs formatting, 2 usage error or the
+/// formatter could not run.
 #[derive(Parser)]
 #[command(name = "verusfmt")]
 struct Cli {
