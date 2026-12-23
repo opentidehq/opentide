@@ -21,3 +21,12 @@
 "objective.signals.methodology" = "detection.methodology::1.0"
 "objective.signals.entities" = "signal.entities::1.0"
 "objective.mitre_attack" = "att&ck::1.2"
+
+["objective::2.0"]
+"metadata.tlp" = "tlp::1.0"
+"objective.composition.strategy" = "detection.composition::1.0"
+"objective.type" = "detection.types::1.0"
+"objective.requirements.methodology" = "detection.methodology::1.0"
+"objective.requirements.signal.severity" = "alert_severity::1.0"
+"objective.requirements.signal.entities" = "signal.entities::1.0"
+"objective.mitre_attack" = "att&ck::1.2"
