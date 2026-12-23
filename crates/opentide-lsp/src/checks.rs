@@ -858,7 +858,7 @@ impl RootChecks {
         {
             return Arc::clone(found);
         }
-        if self.workspace(root, buffers.clone()).is_none() {
+        if self.workspace(root, buffers).is_none() {
             return Arc::default();
         }
         if self.all.as_ref().is_some_and(|kept| kept.epoch == epoch)
