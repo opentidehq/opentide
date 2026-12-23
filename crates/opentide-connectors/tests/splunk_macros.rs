@@ -1610,3 +1610,47 @@ fn a_recorded_outcome_puts_a_sorted_state() {
     assert!(text.ends_with("}\n"));
     assert!(text.contains("\"schema\": \"splunk.macros.state::1.0\""));
 }
+
+/// splunk-macros 1.2, "Outcomes": a staging run's read of an unrecorded
+/// identity that fails writes nothing, as `splunk_macro_lookup_failed`; any
+/// other run keeps the read's own code.
+#[test]
+fn a_staging_read_that_fails_is_lookup_failed_and_never_a_create() {
+    for staging in [true, false] {
+        let stand = Stand::new();
+        stand.fail("GET", ARGS_PATH, Some(400), false);
+        let deploy = MacroDeploy::new(args_macro()).with_staging(staging);
+        let outcome = apply(&stand, &deploy);
+        assert_eq!(
+            failure_code(&outcome) == macros::LOOKUP_FAILED,
+            staging,
+            "{outcome:?}"
+        );
+        assert_eq!(stand.lines(), [get(ARGS_PATH)], "{staging}");
+        assert_eq!(outcome.state, StateChange::Keep);
+        assert!(stand.stanza("search", "corp_process_by_user(2)").is_none());
+    }
+}
+
+/// A staging run's `splunk_macro_name_taken` names the tenant and says what
+/// to do (splunk-macros 1.2, "A fork, or a run that cannot publish the
+/// record"); another run's does not.
+#[test]
+fn a_staging_name_taken_names_the_tenant_and_says_what_to_do() {
+    let stand = Stand::new();
+    stand.hold(args_entry());
+    let outcome = apply(&stand, &MacroDeploy::new(args_macro()).with_staging(true));
+    assert_eq!(failure_code(&outcome), macros::NAME_TAKEN);
+    let message = &outcome.failure.as_ref().unwrap().message;
+    for words in [
+        "tenant 'prod'",
+        "the macro 'corp_process_by_user(2)' in app search",
+        "earlier run of this change",
+        "Rerun from a branch of the repository",
+        "delete the macro 'corp_process_by_user(2)' in app search on the staging tenant",
+    ] {
+        assert!(message.contains(words), "{words:?} not in {message}");
+    }
+    let outcome = apply(&stand, &MacroDeploy::new(args_macro()));
+    assert!(!outcome.failure.unwrap().message.contains("Rerun"));
+}

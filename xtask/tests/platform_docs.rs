@@ -896,16 +896,6 @@ fn refusing_pull_request_creates(rows: &[Platform]) -> Vec<&'static str> {
         .collect()
 }
 
-/// The name-keyed states that do not adopt by name yet, by the constant that
-/// switches each in `crates/opentide-schema/src/platforms.rs`, with the issue
-/// that turns it on. Delete an entry when that issue's change merges, and this
-/// constant once it is empty: [`every_platform_deploys_to_staging_from_a_pull_request`]
-/// fails on an entry whose state adopts already, or that names no such state.
-const NAME_KEYED_ADOPTION_PENDING: &[(&str, &str)] = &[
-    ("SYSDIG_FALCO_ADOPTS_BY_NAME", "#4383"),
-    ("SPLUNK_MACROS_ADOPTS_BY_NAME", "#4383"),
-];
-
 /// What is wrong with each name-keyed state in `states` (its switch and
 /// whether it adopts by name) against `pending`, the exceptions: one that does
 /// not adopt refuses a pull-request create (`deployment_state_unpersisted`)
@@ -959,7 +949,8 @@ fn every_platform_deploys_to_staging_from_a_pull_request() {
                     opentide_schema::platforms::SPLUNK_MACROS_ADOPTS_BY_NAME,
                 ),
             ],
-            NAME_KEYED_ADOPTION_PENDING,
+            // Every name-keyed state adopts by name (#4383): no exception.
+            &[],
         ))
         .collect();
     assert!(
