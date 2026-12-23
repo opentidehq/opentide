@@ -330,7 +330,7 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
 
 **Re-record the budgets after a wave of proof work lands** (#3224): each crate's budget in
-`tests/bench/verus.toml` is the median of its times in the Proofs (Verus) job of the last ~12
+`tests/bench/verus.toml` is the median of its times in the `Tests / Proofs` job of the last ~12
 `development` push runs (every push proves every crate; the job's last log lines list the times), so
 a crate that grew is not failed by drift on a PR that never touched it. The limit stays
 `factor * budget + slack_s`; check that the worst run seen is still well under it.
@@ -364,7 +364,7 @@ changes, under `PR gate`, and on every push and the nightly.
 - **`rustfmt` does not format inside `verus!`.** Exec code in `verus_spec` style is plain Rust and
   rustfmt formats it. What stays in `verus!` (specs, lemmas, the contract block, and exec code not
   yet moved) is formatted by `cargo xtask verusfmt`, never by hand.
-- **A doc link to a `spec` or `proof` item** (erased in a normal build) breaks the Engine lint
+- **A doc link to a `spec` or `proof` item** (erased in a normal build) breaks `Lint / Rust`
   (`RUSTDOCFLAGS=-D warnings`): write it as a code span (#3117, #3126).
 - **`u8::is_ascii_digit` is unsupported** inside `verus!`: compare a range.
 - **A new module can tip an unrelated loop past its rlimit.** `#[verifier::spinoff_prover]` on the

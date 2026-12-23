@@ -106,7 +106,8 @@ env:
 #   facade-semver-Linux, facade-reexports-Linux
 #                   the two facade jobs that build rustdoc JSON (`cargo rustdoc
 #                   --all-features` builds each package's dependencies again)
-#   full-set-Linux  `node`, the other `facade-*` jobs and the nightly's Linux Rust jobs:
+#   facade          `facade`: the facade crate's other shapes
+#   full-set-Linux  `node` and the nightly's Linux Rust jobs:
 #                   nightly.yml's `conformance` saves it
 #
 # macOS and Windows build without a compiler cache: theirs crowded the Linux
@@ -118,7 +119,7 @@ jobs:
   # (scripts/ci/changes.py). Standard library and `cargo metadata --no-deps`
   # only, so it takes seconds.
   changes:
-    name: Changes
+    name: Plan
     # Skipped for a label CI does not read: every job needs this one, so the run
     # skips whole (a skipped job is no check run named like a required one: the
     # gate's name changes for that run, below).
@@ -129,6 +130,7 @@ jobs:
       contents: read
     outputs:
       crates: ${{ steps.plan.outputs.crates }}
+      shard_names: ${{ steps.plan.outputs.shard_names }}
       shards: ${{ steps.plan.outputs.shards }}
       profile: ${{ steps.plan.outputs.profile }}
       native: ${{ steps.plan.outputs.native }}
@@ -157,15 +159,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A pull request's head and base, for `git diff base...head`.
-          fetch-depth: 0
+          # A pull request's merge commit and its parents; a merge group's history, for its base.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
           persist-credentials: false
       - name: What this run checks
         id: plan
         env:
           EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          # What merging the pull request changes, or the group.
+          BASE_SHA: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || 'HEAD' }}
           BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
@@ -173,14 +176,17 @@ jobs:
           RUSTUP_TOOLCHAIN: stable
         run: python3 scripts/ci/changes.py
 
+  # --- Lint -----------------------------------------------------------------------------------
+
   # Each step when its inputs change: ruff, ty (on the checked-in stubs of
   # `_native`: no Rust build) when a Python file does;
   # actionlint and the CI contracts (tests/test_ci) when a workflow or they do;
   # the skills; the engine's invariant scripts when a crate does.
+  # The TextMate grammars, when highlights/ or editors/ do.
   lint:
-    name: Lint
+    name: Lint / Python, workflows, skills
     needs: changes
-    if: needs.changes.outputs.lint == 'true'
+    if: needs.changes.outputs.lint == 'true' || needs.changes.outputs.textmate == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -189,7 +195,7 @@ jobs:
       PYLINT: ${{ needs.changes.outputs.pylint }}
       CI_CONTRACTS: ${{ needs.changes.outputs.ci }}
       SKILLS: ${{ needs.changes.outputs.skills }}
-      RUST: ${{ needs.changes.outputs.rust }}
+      TEXTMATE: ${{ needs.changes.outputs.textmate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -249,10 +255,20 @@ jobs:
         if: env.CI_CONTRACTS == 'true'
         run: uv run --no-sync pytest tests/test_ci -q --no-cov -p no:cacheprovider
 
+      # The generated grammars, as VS Code reads them.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() && env.TEXTMATE == 'true' }}
+        with:
+          node-version: "22"
+      - name: TextMate grammars (vscode-textmate)
+        if: ${{ !cancelled() && env.TEXTMATE == 'true' }}
+        working-directory: highlights/test
+        run: npm ci && npm test
+
   # rustfmt, clippy and rustdoc, workspace-wide whatever changed: with a warm
   # cache, clippy re-checks only what changed.
   engine-lint:
-    name: Engine lint (fmt, clippy, doc)
+    name: Lint / Rust
     needs: changes
     # The workspace's lints. The feature and target variants are
     # engine-lint-variants', which runs beside it (this job was the PR gate's
@@ -366,7 +382,7 @@ jobs:
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
   engine-lint-variants:
-    name: Engine lint (features)
+    name: Lint / Rust features
     needs: changes
     # What engine-lint's workspace-wide run cannot see: opentide-cli without
     # its `terminal` feature. Its own job and compiler cache family
@@ -417,7 +433,7 @@ jobs:
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
   engine-lint-wasm:
-    name: Engine lint (WebAssembly targets, stubs)
+    name: Lint / Rust for WebAssembly
     needs: changes
     # What engine-lint's workspace-wide run cannot see: the WebAssembly
     # targets, opentide-schema's wasm32 build and the binding's `stubs`
@@ -481,7 +497,7 @@ jobs:
   # target: code behind a `cfg` that only Linux satisfies fails here, not in the nightly's tests.
   # No compiler cache: sccache cannot wrap the C stand-ins (scripts/ci/cross-check.sh).
   engine-lint-cross:
-    name: Engine lint (other systems)
+    name: Lint / Rust for other systems
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
@@ -511,224 +527,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: scripts/ci/cross-check.sh "${TARGET}"
 
-  # opentide's wheel, built by maturin as a release's is (#1157), for the
-  # Python jobs, which install it without compiling: a job of its own, so they
-  # start after this short build instead of after the tests (a push's Python
-  # job waited 8.4 min for the build, its tests included). Its own compiler
-  # cache family: maturin's environment and the extension's features are not
-  # the tests'. A `linux` tag (no manylinux audit): it is installed on this
-  # runner image only.
-  native:
-    name: Build the opentide wheel
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_DEV_STRIP: debuginfo
-      CARGO_INCREMENTAL: "0"
-      CARGO_TERM_COLOR: always
-      # One interpreter for PyO3's configuration: the binding is abi3, so the
-      # extension serves every Python from 3.11.
-      PYO3_PYTHON: /usr/bin/python3
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 1G
-      SCCACHE_IDLE_TIMEOUT: "0"
-    steps:
-      # The commit `python` checks out (the pull request's head, for its coverage): a wheel built
-      # from the merge commit held the base's newer code under the head's tests, and failed them
-      # when the base moved (a model version bump, 2026-12).
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-
-      - name: Set up Rust
-        id: sccache
-        uses: ./.github/actions/rust-setup
-        with:
-          tools: sccache@0.19.0
-          cache: native-v3
-
-      # maturin from its published wheel, at the version pyproject.toml's
-      # build-system pins: install-action has no prebuilt maturin 1.16.0 and
-      # compiled it from crates.io, which failed the gate now and then (#2395).
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install maturin
-        run: uv tool install "$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["build-system"]["requires"][0])')"
-
-      - name: Install mold
-        run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
-
-      # `v3`: maturin's compiles (its environment is in their sccache keys)
-      # replaced cargo's; bump it with the build's settings, or the week's
-      # copy, already saved, keeps the old compiles and none is saved: #1157's
-      # wheel took 94 s to compile against the week's copy of cargo's.
-      - name: Build the opentide wheel
-        run: maturin build --locked --profile dev --compatibility linux --out "${RUNNER_TEMP}/native"
-
-      - name: Upload the opentide wheel
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native
-          path: ${{ runner.temp }}/native/opentide-*.whl
-          if-no-files-found: error
-          retention-days: 3
-
-
-      - name: Save the compiler cache
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/sccache-save
-        with:
-          key: ${{ steps.sccache.outputs.key }}
-          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
-
-  # The committed stubs of opentide._native, which `lint`'s ty reads, against the extension's own
-  # (xtask/src/stubs.rs): built with PyO3's introspection data for Python 3.11, the abi3 floor. The
-  # tests' settings and compiler cache, which this job only reads: with the anchor's features, all
-  # but PyO3 is a crate the tests' build compiled.
-  stubs:
-    name: Generated stubs (_native)
-    needs: changes
-    if: needs.changes.outputs.stubs == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_DEV_STRIP: debuginfo
-      CARGO_INCREMENTAL: "0"
-      CARGO_TERM_COLOR: always
-      RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci/rustc-wrapper/sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 1G
-      SCCACHE_IDLE_TIMEOUT: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Rust
-        id: sccache
-        uses: ./.github/actions/rust-setup
-        with:
-          tools: sccache@0.19.0
-          cache: build-v6
-
-      - name: Install mold
-        run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
-
-      - name: Python 3.11
-        id: python311
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-
-      - name: Build the extension with its introspection data, and xtask
-        env:
-          PYO3_PYTHON: ${{ steps.python311.outputs.python-path }}
-          # `stubs`, and what the workspace turns on in the crates below (scripts/ci/changes.py).
-          FEATURES: opentide-native/stubs,opentide-ci-anchor/queries,opentide-cli/default,opentide/analysis,opentide/cli,opentide/connectors,opentide/lsp,opentide/plugins,opentide/queries
-        run: cargo build --locked -p opentide-native -p xtask -p opentide-ci-anchor --features "${FEATURES}"
-
-      - name: Generated stubs are up to date
-        run: target/debug/xtask stubs --check --library target/debug/lib_native.so
-
-      # `save` is `rust-tests`' alone.
-      - name: Compiler cache statistics
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/sccache-save
-        with:
-          key: ${{ steps.sccache.outputs.key }}
-          save: "false"
-
-  # Each language's parse and full analysis, counted with callgrind in the
-  # bench's own instructions (within 3%) and its allocator calls (within 2),
-  # and held to tests/bench/instructions.toml (#1571,
-  # ADR 0014, docs/engine/THROUGHPUT.md): when a crate the analysis depends on,
-  # the bench, the budgets or the command change. Instructions, not time: a
-  # shared runner's time varies by more than any regression worth catching.
-  # Not in `gate` since 2026-12: median 9.3 min, p90 12.8 in the week to 2026-12-11, and 15.1
-  # on this layout's second run, every other job done by 8.9. It still runs on the pull request
-  # and fails visibly there, and the nightly's `throughput-drift` reads every push's counts.
-  throughput:
-    name: Throughput (instructions)
-    needs: changes
-    if: needs.changes.outputs.throughput == 'true'
-    # Pinned to the image the budgets are recorded on (glibc 2.39, valgrind
-    # 3.22): the count leaves glibc out, but valgrind runs the code, and
-    # ubuntu-latest (glibc 2.43, valgrind 3.26) moved every count 4-17% when
-    # glibc was in it. Moving the image is recording the budgets again.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    env:
-      RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
-      # xtask's own dev build: no debuginfo (the bench builds in `bench`).
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_DEV_STRIP: debuginfo
-      CARGO_INCREMENTAL: "0"
-      CARGO_TERM_COLOR: always
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 1G
-      SCCACHE_IDLE_TIMEOUT: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Rust
-        id: sccache
-        uses: ./.github/actions/rust-setup
-        with:
-          tools: sccache@0.19.0
-          cache: throughput
-
-      - name: Install mold and valgrind
-        run: sudo apt-get install -y -q --no-install-recommends mold valgrind || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold valgrind; }
-
-      # The table goes to the step summary; budgets are recorded where this
-      # runs (its valgrind and glibc are counted: the file names them).
-      - name: Instruction counts within their budgets
-        run: cargo xtask throughput --check
-
-      # Every count beside its budget, from each push to the base branch: the
-      # nightly's `throughput-drift` reads the last three, to see a count that
-      # creeps inside the gate's 3% (scripts/ci/throughput_drift.py, #2507).
-      - name: Upload the counts
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/development' && !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: throughput-counts
-          path: target/throughput/counts.json
-          if-no-files-found: ignore
-          retention-days: 30
-
-      # The callgrind profiles, to trace a count that moved to a function
-      # (`callgrind_annotate --inclusive=yes`).
-      - name: Upload the callgrind profiles
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: throughput-profiles
-          path: target/throughput/
-          retention-days: 7
-
-      - name: Save the compiler cache
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/sccache-save
-        with:
-          key: ${{ steps.sccache.outputs.key }}
-          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+  # --- Tests ----------------------------------------------------------------------------------
 
   # The affected crates' tests, in up to five jobs (`shards`: scripts/ci/changes.py), each of which
   # builds its share, runs the checks of the binaries it built (xtask, the language server), the
@@ -736,9 +535,9 @@ jobs:
   # without the slowest; a push runs every crate's, all of them, and a first job beside the shards
   # (no `filter`) that builds the whole workspace to save the compiler cache, and tests nothing.
   rust-tests:
-    name: Rust tests (${{ matrix.shard.name }})
+    name: Tests / Rust
     needs: changes
-    if: needs.changes.outputs.shards != '[]'
+    if: needs.changes.outputs.shard_names != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -746,7 +545,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.shards) }}
+        # Names (`1/5`), which GitHub adds to the job's; what each builds is in `shards`.
+        shard: ${{ fromJSON(needs.changes.outputs.shard_names) }}
     env:
       # mold links the test binaries, the build's longest step warm.
       RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
@@ -768,10 +568,10 @@ jobs:
       SCCACHE_IDLE_TIMEOUT: "0"
       # This job's crates, which it tests; it also compiles the anchor, a crate
       # with no code (scripts/ci/changes.py, ANCHOR).
-      CRATES: ${{ matrix.shard.crates }}
-      PACKAGES: ${{ matrix.shard.packages }}
-      FEATURES: ${{ matrix.shard.features }}
-      FILTER: ${{ matrix.shard.filter }}
+      CRATES: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].crates }}
+      PACKAGES: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].packages }}
+      FEATURES: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].features }}
+      FILTER: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].filter }}
       PROFILE: ${{ needs.changes.outputs.profile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1029,9 +829,9 @@ jobs:
   # (a release pull request and the nightly) adds Python 3.11-3.13 and 3.15
   # and the `full_set` E2E tests.
   python:
-    name: Python (3.14, package and E2E, coverage)
+    name: Tests / Python
     needs: [changes, native]
-    if: needs.changes.outputs.python == 'true'
+    if: needs.changes.outputs.python == 'true' || needs.changes.outputs.gitlab == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1039,6 +839,8 @@ jobs:
       checks: write
       code-quality: write
     env:
+      PYTHON: ${{ needs.changes.outputs.python }}
+      GITLAB: ${{ needs.changes.outputs.gitlab }}
       # opentide is the build's wheel: `uv run` builds nothing, and the
       # tests that install opentide's wheel take it.
       UV_NO_SYNC: "1"
@@ -1087,6 +889,7 @@ jobs:
       # Coverage is combined across the xdist workers by pytest-cov, so the
       # gate reads the same number as a serial run.
       - name: Pytest with coverage (unit and E2E)
+        if: env.PYTHON == 'true'
         env:
           COVERAGE_CORE: sysmon
         run: |
@@ -1099,10 +902,11 @@ jobs:
             --junitxml=pytest-results.xml
 
       - name: Enforce coverage threshold
+        if: env.PYTHON == 'true'
         run: uv run coverage report
 
       - name: Upload coverage to GitHub Code Quality
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: env.PYTHON == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
           file: coverage.xml
@@ -1111,15 +915,16 @@ jobs:
           fail-on-error: false
 
       - name: Publish test report
-        if: always()
+        if: ${{ always() && env.PYTHON == 'true' }}
         uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
         with:
-          name: Pytest (${{ env.COVERAGE_PYTHON }})
+          name: Tests / Python results
           path: pytest-results.xml
           reporter: java-junit
           fail-on-error: true
 
       - name: Upload HTML coverage report
+        if: env.PYTHON == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
@@ -1127,201 +932,145 @@ jobs:
           path: htmlcov/
           retention-days: 14
 
-  # The pipeline `opentide setup ci gitlab` renders, linted with glint and
-  # gitlab-ci-verify: when the renderer, the test or the linters change.
-  gitlab-ci-lint:
-    name: GitLab CI lint
-    needs: [changes, native]
-    if: needs.changes.outputs.gitlab == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      # opentide is the build's wheel: `uv run` builds nothing, and the
-      # tests that install opentide's wheel take it.
-      UV_NO_SYNC: "1"
-      OPENTIDE_TEST_WHEELHOUSE: ${{ github.workspace }}/.native
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.COVERAGE_PYTHON }}
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: native
-          path: .native
-
-      - name: Install dependencies and the build's wheel
-        run: |
-          uv sync --group dev --no-install-project
-          uv pip install --no-deps .native/opentide-*.whl
-          # The tests import opentide from src/ (tests/conftest.py), as from an
-          # editable install: the wheel's module goes beside the sources.
-          unzip -j -o .native/opentide-*.whl 'opentide/_native.abi3.so' -d src/opentide
-
+      # The pipeline `opentide setup ci gitlab` renders, with glint and gitlab-ci-verify.
       - name: Install GitLab CI linters
+        if: ${{ !cancelled() && env.GITLAB == 'true' }}
         run: |
           bash scripts/install-gitlab-ci-linters.sh "${RUNNER_TEMP}/gitlab-ci-linters"
           echo "${RUNNER_TEMP}/gitlab-ci-linters" >> "$GITHUB_PATH"
 
       - name: Lint generated GitLab CI
+        if: ${{ !cancelled() && env.GITLAB == 'true' }}
         run: uv run pytest tests/test_ci/test_gitlab_pipeline_lint.py -m gitlab_ci_lint -q --no-cov
         env:
           OPENTIDE_GITLAB_CI_LINT: "1"
 
-  # The documentation's structure (Fumadocs-ready content; the site builds in
-  # opentidehq/website). A docs-only pull request runs this job alone.
-  docs:
-    name: Docs
-    needs: changes
-    if: needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Validate Fumadocs-ready content
-        run: scripts/validate-docs.sh
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.COVERAGE_PYTHON }}
-
-      # The docs tests that need no wheel (the pages' structure, links,
-      # snippets' syntax, the changelog); the two that run the command line
-      # and the SDK (test_docs_commands_golden.py, test_sdk_snippets.py) are
-      # the Python job's.
-      - name: Docs tests (no wheel)
-        run: |
-          uv sync --group dev --no-install-project
-          uv run --no-sync pytest tests/test_docs -q --no-cov -n 4 -p no:cacheprovider \
-            --ignore=tests/test_docs/test_docs_commands_golden.py \
-            --ignore=tests/test_docs/test_sdk_snippets.py
-
-  # The website sync guard. opentidehq/website syncs docs/ and derives its
-  # crate list from crates/*/Cargo.toml every hour ("Sync docs and deploy");
-  # whether it takes a tree is decided by one command, its
-  # `pnpm check:upstream` (scripts/check-upstream.mjs). This job runs that
-  # command on the website's main with this run's whole tree at
-  # vendor/opentide (not sparse: what the site reads is checked, whatever it
-  # reads; a git checkout: the site stamps its HEAD; not the branch
-  # the website's .gitmodules names, so the check means something on a base
-  # branch the website does not sync yet) and the specifications' main, so a
-  # tree the site would hold back fails the pull request that brings it. The
-  # steps are the website AGENTS.md's ("Upstream checks"); the checks are
-  # listed there and nowhere here. When docs/ or a crate's Cargo.toml changes
-  # (`website` in scripts/ci/changes.py), and on every push.
-  website:
-    name: Website docs sync
-    needs: changes
-    if: needs.changes.outputs.website == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      NEXT_TELEMETRY_DISABLED: "1"
-    steps:
-      - name: Check out opentidehq/website (main)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: opentidehq/website
-          ref: main
-          path: website
-          submodules: false
-          persist-credentials: false
-
-      - name: Check out this tree as vendor/opentide
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: website/vendor/opentide
-          persist-credentials: false
-
-      - name: Check out opentidehq/specifications (main) as vendor/specifications
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: opentidehq/specifications
-          ref: main
-          path: website/vendor/specifications
-          persist-credentials: false
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: website/package.json
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: website/pnpm-lock.yaml
-
-      - name: Install the website's dependencies
-        working-directory: website
-        run: pnpm install --frozen-lockfile
-
-      - name: pnpm check:upstream
-        working-directory: website
-        run: pnpm check:upstream
-
-
-  # The opentide facade crate (UC-5.1, #836), when its public API changes
-  # (crates/opentide/, or the sources, Cargo.toml or build.rs of a crate it
-  # re-exports from: FACADE_SOURCES in scripts/ci/changes.py), as five
-  # parallel jobs, each restoring the full set's compiler cache: one job ran
-  # the steps back to back for 20+ minutes (2026-11-28, run 46146921946). Its
-  # tests and doctests run in `build` with the tests' features (every feature
-  # but `stubs`, which `native`'s stubs check builds).
+  # The Verus proofs (#2588, .agents/skills/verus/SKILL.md): `cargo xtask
+  # verify` on the crates xtask/verus.toml lists, with the Verus release it
+  # pins, installed as Verus documents it (the release's prebuilt zip,
+  # checked against the pinned SHA-256: scripts/verus-install.sh) and kept by
+  # actions/cache under the pin. It runs when a verified crate (or a
+  # workspace crate one depends on), the pin, the command or the budgets
+  # change. A pull request proves only the verified crates its change reaches
+  # (`verify_packages`, scripts/ci/changes.py), in one `cargo verus focus`
+  # run that compiles the rest without proving it; a change to the pin, the
+  # command or the budgets, and a push, prove every one. The pin check runs
+  # every time, and each crate's proving time is held to its budget
+  # (tests/bench/verus.toml, #2718).
   #
-  # `facade-docs`: its docs with every feature, as docs.rs builds them.
-  facade-docs:
-    name: Facade crate (every feature's docs)
+  # The job builds only the driver, xtask-verus (#2716), never xtask and the
+  # workspace it links. Its target directory, the third-party crates Verus's
+  # Rust compiled included (#2717), is kept by actions/cache under the pin
+  # and Cargo.lock, saved from a push to a base branch with the workspace's
+  # own crates removed: they are compiled, and their proofs run, every time.
+  verify:
+    name: Tests / Proofs
     needs: changes
-    if: needs.changes.outputs.facade == 'true'
+    if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
+    # Every verified crate, the third-party crates restored, proves in about
+    # five minutes on 4 cores.
     timeout-minutes: 30
     permissions:
       contents: read
     env:
+      # Proofs read no debug information: without it the build, and the
+      # cache of its third-party crates, is smaller.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The pinned Verus
+        id: pin
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import tomllib
+          verus = tomllib.load(open("xtask/verus.toml", "rb"))["verus"]
+          print(f"key=verus-{verus['release']}-{verus['sha256'][:16]}")
+          PY
+      - name: Restore Verus
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.key }}
+      # Downloads the release only when the cache missed; installs the Rust
+      # release Verus runs on in any case.
+      - name: Install Verus
+        run: scripts/verus-install.sh "${RUNNER_TEMP}/verus" >> "$GITHUB_PATH"
+      - name: Keep Verus
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/verus
+          key: ${{ steps.pin.outputs.key }}
+      # The third-party crates under Verus's Rust and the driver's own
+      # dependencies: the copy of this Cargo.lock, else the newest of this pin.
+      - name: Restore the proof build
+        id: target
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          # A pull request may start from an older lock file's build; a push
+          # builds a new lock file's from scratch, so the cache it saves holds
+          # no third-party crate the lock file has dropped.
+          restore-keys: ${{ github.event_name == 'pull_request' && format('{0}-target-', steps.pin.outputs.key) || '' }}
+      # The driver builds with the workspace's toolchain; it runs `cargo
+      # verus` with Verus's.
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+      - name: cargo xtask verify
+        env:
+          PACKAGES: ${{ needs.changes.outputs.verify_packages }}
+        # PACKAGES is `-p` words from changes.py: one argument each, none
+        # for every crate.
+        run: |
+          read -ra pkg_args <<< "${PACKAGES}"
+          cargo run --locked --quiet --package xtask-verus -- --budget tests/bench/verus.toml "${pkg_args[@]}"
+      # Only what a later run can reuse: never a workspace crate's artefact
+      # (their proofs run every time), nor the timing report.
+      - name: Keep the proof build's third-party crates
+        if: github.event_name == 'push' && success() && steps.target.outputs.cache-hit != 'true'
+        run: scripts/ci/prune-proof-target.sh target
+      - name: Save the proof build
+        if: github.event_name == 'push' && success() && steps.target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+
+  # --- API: what programs built on opentide compile and import --------------------------------
+
+  # The facade crate (crates/opentide) in the shapes no other job builds, when its API or a crate it
+  # re-exports from changes: every feature's docs, features on their own, no query engines.
+  facade:
+    name: API / Facade builds
+    needs: changes
+    if: needs.changes.outputs.facade == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
       RUSTFLAGS: "-Dwarnings"
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_TERM_COLOR: always
       RUSTC_WRAPPER: sccache
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
-      # The server stays up for the whole job: its statistics are the run's.
+      SCCACHE_CACHE_SIZE: 1G
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The full set's compiler cache for this OS; `conformance` saves it.
-      # By content: a stale one still serves every crate that did not change.
       - name: Set up Rust
+        id: sccache
         uses: ./.github/actions/rust-setup
         with:
           tools: sccache@0.19.0
-          cache: full-set-${{ runner.os }}
+          cache: facade
 
       # docs.rs builds every feature (`[package.metadata.docs.rs]`).
       - name: rustdoc, every feature
@@ -1329,87 +1078,33 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc -p opentide --all-features --no-deps --locked
 
-  # `facade-features`: each feature with the command line in reach, built on
-  # its own: every other job unifies features, which hides a feature that
-  # leans on another for a dependency (`cli` once took opentide-cli from
-  # `queries`). `queries` brings the query engines from the domain layer and
-  # never the command line (#1142).
-  facade-features:
-    name: Facade crate (the cli and queries features on their own)
-    needs: changes
-    if: needs.changes.outputs.facade == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      RUSTFLAGS: "-Dwarnings"
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_TERM_COLOR: always
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
-      # The server stays up for the whole job: its statistics are the run's.
-      SCCACHE_IDLE_TIMEOUT: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Rust
-        uses: ./.github/actions/rust-setup
-        with:
-          tools: sccache@0.19.0
-          cache: full-set-${{ runner.os }}
-
+      # Each on its own: every other job unifies features, which hides one that leans on another for
+      # a dependency. `queries` never brings the command line.
       - name: The `cli` and `queries` features on their own
+        if: ${{ !cancelled() && steps.sccache.outcome == 'success' }}
         run: |
           cargo check -p opentide --no-default-features --features cli --locked
           cargo check -p opentide --no-default-features --features queries --locked
-          if cargo tree -p opentide --no-default-features --features queries -e normal \
-              --prefix none --locked | grep -q '^opentide-cli '; then
+          tree="$(cargo tree -p opentide --no-default-features --features queries -e normal --prefix none --locked)"
+          if grep -q '^opentide-cli ' <<< "${tree}"; then
             echo "::error::the facade's queries feature depends on opentide-cli (#1142)"
             exit 1
           fi
 
-  # `facade-tests`: `queries` is a default feature (a first program that
-  # validates with the default options needs the engines), so the build
-  # without them is the one that needs its own run: its tests
-  # (`cfg(not(feature = "queries"))`, the `engine_unavailable` message that
-  # names the feature) and, on the default features, the doctests that
-  # validate with the default options.
-  facade-tests:
-    name: Facade crate (default features, and without the query engines)
-    needs: changes
-    if: needs.changes.outputs.facade == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      RUSTFLAGS: "-Dwarnings"
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_TERM_COLOR: always
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
-      # The server stays up for the whole job: its statistics are the run's.
-      SCCACHE_IDLE_TIMEOUT: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Rust
-        uses: ./.github/actions/rust-setup
-        with:
-          tools: sccache@0.19.0
-          cache: full-set-${{ runner.os }}
-
+      # The doctests validate with the default features; the tests of the facade without the query
+      # engines (`engine_unavailable`) run nowhere else.
       - name: The default features, and the facade without the query engines
+        if: ${{ !cancelled() && steps.sccache.outcome == 'success' }}
         run: |
           cargo test -p opentide --doc --locked
           cargo test -p opentide --no-default-features --features compile --locked
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
   # `facade-semver`: the facade's own API against the base.
   #
@@ -1421,7 +1116,7 @@ jobs:
   # base branch, builds the baseline from a checkout, as before. Both
   # documents are handed to cargo-semver-checks, which builds nothing.
   facade-semver:
-    name: API against the base (cargo semver-checks)
+    name: API / Breaking changes
     needs: changes
     if: needs.changes.outputs.facade == 'true'
     runs-on: ubuntu-latest
@@ -1554,7 +1249,7 @@ jobs:
   # push (`--save-dir`) and read by a pull request (`--baseline-cache`) as the
   # facade-semver job's are; a crate the cache lacks is built.
   facade-reexports:
-    name: Re-exported API against the base (facade_semver.py)
+    name: API / Breaking changes in re-exports
     needs: changes
     if: needs.changes.outputs.facade == 'true'
     runs-on: ubuntu-latest
@@ -1668,6 +1363,146 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
+  # The committed stubs of opentide._native, which `lint`'s ty reads, against the extension's own
+  # (xtask/src/stubs.rs): built with PyO3's introspection data for Python 3.11, the abi3 floor. The
+  # tests' settings and compiler cache, which this job only reads: with the anchor's features, all
+  # but PyO3 is a crate the tests' build compiled.
+  stubs:
+    name: API / Python stubs
+    needs: changes
+    if: needs.changes.outputs.stubs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_STRIP: debuginfo
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci/rustc-wrapper/sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 1G
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: build-v6
+
+      - name: Install mold
+        run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
+
+      - name: Python 3.11
+        id: python311
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Build the extension with its introspection data, and xtask
+        env:
+          PYO3_PYTHON: ${{ steps.python311.outputs.python-path }}
+          # `stubs`, and what the workspace turns on in the crates below (scripts/ci/changes.py).
+          FEATURES: opentide-native/stubs,opentide-ci-anchor/queries,opentide-cli/default,opentide/analysis,opentide/cli,opentide/connectors,opentide/lsp,opentide/plugins,opentide/queries
+        run: cargo build --locked -p opentide-native -p xtask -p opentide-ci-anchor --features "${FEATURES}"
+
+      - name: Generated stubs are up to date
+        run: target/debug/xtask stubs --check --library target/debug/lib_native.so
+
+      # `save` is `rust-tests`' alone.
+      - name: Compiler cache statistics
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: "false"
+
+  # --- Packages: what a release ships, built and tried on Linux -------------------------------
+
+  # opentide's wheel, built by maturin as a release's is (#1157), for the
+  # Python jobs, which install it without compiling: a job of its own, so they
+  # start after this short build instead of after the tests (a push's Python
+  # job waited 8.4 min for the build, its tests included). Its own compiler
+  # cache family: maturin's environment and the extension's features are not
+  # the tests'. A `linux` tag (no manylinux audit): it is installed on this
+  # runner image only.
+  native:
+    name: Packages / Python wheel
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_STRIP: debuginfo
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      # One interpreter for PyO3's configuration: the binding is abi3, so the
+      # extension serves every Python from 3.11.
+      PYO3_PYTHON: /usr/bin/python3
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 1G
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      # The commit `python` checks out (the pull request's head, for its coverage): a wheel built
+      # from the merge commit held the base's newer code under the head's tests, and failed them
+      # when the base moved (a model version bump, 2026-12).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: native-v3
+
+      # maturin from its published wheel, at the version pyproject.toml's
+      # build-system pins: install-action has no prebuilt maturin 1.16.0 and
+      # compiled it from crates.io, which failed the gate now and then (#2395).
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install maturin
+        run: uv tool install "$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["build-system"]["requires"][0])')"
+
+      - name: Install mold
+        run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
+
+      # `v3`: maturin's compiles (its environment is in their sccache keys)
+      # replaced cargo's; bump it with the build's settings, or the week's
+      # copy, already saved, keeps the old compiles and none is saved: #1157's
+      # wheel took 94 s to compile against the week's copy of cargo's.
+      - name: Build the opentide wheel
+        run: maturin build --locked --profile dev --compatibility linux --out "${RUNNER_TEMP}/native"
+
+      - name: Upload the opentide wheel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native
+          path: ${{ runner.temp }}/native/opentide-*.whl
+          if-no-files-found: error
+          retention-days: 3
+
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
   # The Node binding (bindings/node, UC-5.3, #838): @opentide/opentide built
   # with napi-rs for linux-x64-gnu (the other seven targets are declared, and
   # built and installed in UC-5.3b); the loader and declarations napi-rs
@@ -1676,7 +1511,7 @@ jobs:
   # consumer); and its command line against this repository's console
   # script's: `--json commands` byte for byte. Nightly and on Run workflow.
   node:
-    name: Node package (napi-rs build, tests)
+    name: Packages / Node
     needs: changes
     if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-latest
@@ -1751,7 +1586,6 @@ jobs:
         working-directory: bindings/node
         run: npm test
 
-
   # The WebAssembly artifacts, in three jobs that run side by side, each with its own compiler
   # cache: one job built them one after another until 2026-12 (on a push, the browser module
   # 3.4 min, the WASI server 3.3, the WASI command line 5.8, the native servers 5.7; median
@@ -1763,7 +1597,7 @@ jobs:
   # This one: scripts/engine/build-wasm.sh's browser module (opentide-wasm, wasm-bindgen) and WASI
   # language server, each smoke-tested, and the npm packages build and pack.
   wasm:
-    name: WebAssembly (browser, WASI server, npm packages)
+    name: Packages / WebAssembly
     needs: changes
     if: needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-latest
@@ -1815,7 +1649,7 @@ jobs:
   # whose deflated size is held to the .vsix's 15 MiB; then `serve`, `mcp start` and `lsp start`
   # through that module with @opentide/wasi-host performing their requests from the cassettes.
   wasm-cli:
-    name: WebAssembly (WASI command line)
+    name: Packages / WebAssembly command line
     needs: changes
     if: needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-latest
@@ -1870,7 +1704,7 @@ jobs:
   # client, not the parser. The native servers build in a target directory of their own, at the
   # same time as the two modules: the release profile's link-time optimisation leaves cores idle.
   ts-packages:
-    name: TypeScript clients (native, worker, WASI)
+    name: Packages / TypeScript clients
     needs: changes
     if: needs.changes.outputs.ts_packages == 'true'
     runs-on: ubuntu-latest
@@ -1935,120 +1769,107 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The generated grammars as VS Code reads them (language-server#171).
-  textmate:
-    name: TextMate grammars (vscode-textmate)
-    needs: changes
-    if: needs.changes.outputs.textmate == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-      - name: TextMate grammars (vscode-textmate)
-        working-directory: highlights/test
-        run: npm ci && npm test
+  # --- The rest -------------------------------------------------------------------------------
 
-  # The Verus proofs (#2588, .agents/skills/verus/SKILL.md): `cargo xtask
-  # verify` on the crates xtask/verus.toml lists, with the Verus release it
-  # pins, installed as Verus documents it (the release's prebuilt zip,
-  # checked against the pinned SHA-256: scripts/verus-install.sh) and kept by
-  # actions/cache under the pin. It runs when a verified crate (or a
-  # workspace crate one depends on), the pin, the command or the budgets
-  # change. A pull request proves only the verified crates its change reaches
-  # (`verify_packages`, scripts/ci/changes.py), in one `cargo verus focus`
-  # run that compiles the rest without proving it; a change to the pin, the
-  # command or the budgets, and a push, prove every one. The pin check runs
-  # every time, and each crate's proving time is held to its budget
-  # (tests/bench/verus.toml, #2718).
-  #
-  # The job builds only the driver, xtask-verus (#2716), never xtask and the
-  # workspace it links. Its target directory, the third-party crates Verus's
-  # Rust compiled included (#2717), is kept by actions/cache under the pin
-  # and Cargo.lock, saved from a push to a base branch with the workspace's
-  # own crates removed: they are compiled, and their proofs run, every time.
-  verify:
-    name: Proofs (Verus)
+  # The documentation's structure and the docs tests that need no wheel, when docs/ changes; then
+  # the website's check of the tree it syncs, when docs/ or a crate's Cargo.toml does (it lists the
+  # crates). The site builds in opentidehq/website.
+  docs:
+    name: Docs
     needs: changes
-    if: needs.changes.outputs.verify == 'true'
+    if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.website == 'true'
     runs-on: ubuntu-latest
-    # Every verified crate, the third-party crates restored, proves in about
-    # five minutes on 4 cores.
-    timeout-minutes: 30
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
-      # Proofs read no debug information: without it the build, and the
-      # cache of its third-party crates, is smaller.
-      CARGO_PROFILE_DEV_DEBUG: "0"
+      DOCS: ${{ needs.changes.outputs.docs }}
+      WEBSITE: ${{ needs.changes.outputs.website }}
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.DOCS == 'true'
         with:
           persist-credentials: false
-      - name: The pinned Verus
-        id: pin
+
+      - name: Validate Fumadocs-ready content
+        if: env.DOCS == 'true'
+        run: scripts/validate-docs.sh
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: env.DOCS == 'true'
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        if: env.DOCS == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.COVERAGE_PYTHON }}
+
+      # The docs tests that need no wheel (the pages' structure, links,
+      # snippets' syntax, the changelog); the two that run the command line
+      # and the SDK (test_docs_commands_golden.py, test_sdk_snippets.py) are
+      # the Python job's.
+      - name: Docs tests (no wheel)
+        if: env.DOCS == 'true'
         run: |
-          python3 - >> "$GITHUB_OUTPUT" <<'PY'
-          import tomllib
-          verus = tomllib.load(open("xtask/verus.toml", "rb"))["verus"]
-          print(f"key=verus-{verus['release']}-{verus['sha256'][:16]}")
-          PY
-      - name: Restore Verus
-        id: cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          uv sync --group dev --no-install-project
+          uv run --no-sync pytest tests/test_docs -q --no-cov -n 4 -p no:cacheprovider \
+            --ignore=tests/test_docs/test_docs_commands_golden.py \
+            --ignore=tests/test_docs/test_sdk_snippets.py
+
+      # The website's own check of a tree it syncs, on this one: a tree the site would hold back
+      # fails here (its AGENTS.md, "Upstream checks"). After the docs tests, which read the checkout.
+      - name: Check out opentidehq/website (main)
+        if: ${{ !cancelled() && env.WEBSITE == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ${{ runner.temp }}/verus
-          key: ${{ steps.pin.outputs.key }}
-      # Downloads the release only when the cache missed; installs the Rust
-      # release Verus runs on in any case.
-      - name: Install Verus
-        run: scripts/verus-install.sh "${RUNNER_TEMP}/verus" >> "$GITHUB_PATH"
-      - name: Keep Verus
-        if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          repository: opentidehq/website
+          ref: main
+          path: website
+          submodules: false
+          persist-credentials: false
+
+      - name: Check out this tree as vendor/opentide
+        if: ${{ !cancelled() && env.WEBSITE == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ${{ runner.temp }}/verus
-          key: ${{ steps.pin.outputs.key }}
-      # The third-party crates under Verus's Rust and the driver's own
-      # dependencies: the copy of this Cargo.lock, else the newest of this pin.
-      - name: Restore the proof build
-        id: target
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          path: website/vendor/opentide
+          persist-credentials: false
+
+      - name: Check out opentidehq/specifications (main) as vendor/specifications
+        if: ${{ !cancelled() && env.WEBSITE == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: target
-          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          # A pull request may start from an older lock file's build; a push
-          # builds a new lock file's from scratch, so the cache it saves holds
-          # no third-party crate the lock file has dropped.
-          restore-keys: ${{ github.event_name == 'pull_request' && format('{0}-target-', steps.pin.outputs.key) || '' }}
-      # The driver builds with the workspace's toolchain; it runs `cargo
-      # verus` with Verus's.
-      - name: Set up Rust
-        uses: ./.github/actions/rust-setup
-      - name: cargo xtask verify
-        env:
-          PACKAGES: ${{ needs.changes.outputs.verify_packages }}
-        # PACKAGES is `-p` words from changes.py: one argument each, none
-        # for every crate.
-        run: |
-          read -ra pkg_args <<< "${PACKAGES}"
-          cargo run --locked --quiet --package xtask-verus -- --budget tests/bench/verus.toml "${pkg_args[@]}"
-      # Only what a later run can reuse: never a workspace crate's artefact
-      # (their proofs run every time), nor the timing report.
-      - name: Keep the proof build's third-party crates
-        if: github.event_name == 'push' && success() && steps.target.outputs.cache-hit != 'true'
-        run: scripts/ci/prune-proof-target.sh target
-      - name: Save the proof build
-        if: github.event_name == 'push' && success() && steps.target.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          repository: opentidehq/specifications
+          ref: main
+          path: website/vendor/specifications
+          persist-credentials: false
+
+      - name: Set up pnpm
+        if: ${{ !cancelled() && env.WEBSITE == 'true' }}
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          path: target
-          key: ${{ steps.pin.outputs.key }}-target-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          package_json_file: website/package.json
+
+      - name: Set up Node.js
+        if: ${{ !cancelled() && env.WEBSITE == 'true' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+
+      - name: Install the website's dependencies
+        if: ${{ !cancelled() && env.WEBSITE == 'true' }}
+        working-directory: website
+        run: pnpm install --frozen-lockfile
+
+      - name: pnpm check:upstream
+        if: ${{ !cancelled() && env.WEBSITE == 'true' }}
+        working-directory: website
+        run: pnpm check:upstream
 
   # The supply-chain gate (#843, deny.toml): licences of what we ship,
   # RustSec advisories (vulnerable, unsound, unmaintained, yanked), a second
@@ -2061,7 +1882,7 @@ jobs:
   # (docs/internal/supply-chain.md, "Advisories"). cargo-deny is the prebuilt
   # release, checksum-checked, at the version pinned here.
   deny:
-    name: Supply chain (cargo deny)
+    name: Supply chain
     needs: changes
     if: needs.changes.outputs.deny == 'true'
     runs-on: ubuntu-latest
@@ -2101,9 +1922,88 @@ jobs:
       - name: cargo deny (verusdoc, advisories)
         run: cargo deny --config xtask/verusdoc/deny.toml --manifest-path xtask/verusdoc/Cargo.toml --locked check advisories
 
-  # ---------------------------------------------------------------------------
-  # The one required check.
-  # ---------------------------------------------------------------------------
+  # Each language's parse and full analysis, counted with callgrind in the
+  # bench's own instructions (within 3%) and its allocator calls (within 2),
+  # and held to tests/bench/instructions.toml (#1571,
+  # ADR 0014, docs/engine/THROUGHPUT.md): when a crate the analysis depends on,
+  # the bench, the budgets or the command change. Instructions, not time: a
+  # shared runner's time varies by more than any regression worth catching.
+  # Not in `gate` since 2026-12: median 9.3 min, p90 12.8 in the week to 2026-12-11, and 15.1
+  # on this layout's second run, every other job done by 8.9. It still runs on the pull request
+  # and fails visibly there, and the nightly's `throughput-drift` reads every push's counts.
+  throughput:
+    name: Throughput (not required)
+    needs: changes
+    if: needs.changes.outputs.throughput == 'true'
+    # Pinned to the image the budgets are recorded on (glibc 2.39, valgrind
+    # 3.22): the count leaves glibc out, but valgrind runs the code, and
+    # ubuntu-latest (glibc 2.43, valgrind 3.26) moved every count 4-17% when
+    # glibc was in it. Moving the image is recording the budgets again.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
+      # xtask's own dev build: no debuginfo (the bench builds in `bench`).
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_STRIP: debuginfo
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 1G
+      SCCACHE_IDLE_TIMEOUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: sccache
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: throughput
+
+      - name: Install mold and valgrind
+        run: sudo apt-get install -y -q --no-install-recommends mold valgrind || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold valgrind; }
+
+      # The table goes to the step summary; budgets are recorded where this
+      # runs (its valgrind and glibc are counted: the file names them).
+      - name: Instruction counts within their budgets
+        run: cargo xtask throughput --check
+
+      # Every count beside its budget, from each push to the base branch: the
+      # nightly's `throughput-drift` reads the last three, to see a count that
+      # creeps inside the gate's 3% (scripts/ci/throughput_drift.py, #2507).
+      - name: Upload the counts
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/development' && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: throughput-counts
+          path: target/throughput/counts.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # The callgrind profiles, to trace a count that moved to a function
+      # (`callgrind_annotate --inclusive=yes`).
+      - name: Upload the callgrind profiles
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: throughput-profiles
+          path: target/throughput/
+          retention-days: 7
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/sccache-save
+        with:
+          key: ${{ steps.sccache.outputs.key }}
+          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+
+  # --- The one required check -----------------------------------------------------------------
 
   # Passes when `changes` succeeded and every other job it needs either
   # succeeded or was skipped: a job is skipped exactly when `changes` found it
@@ -2117,30 +2017,25 @@ jobs:
     # otherwise.
     name: ${{ (github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) && 'PR gate (label event, nothing to run)' || 'PR gate' }}
     needs:
-      - stubs
       - changes
       - lint
       - engine-lint
       - engine-lint-variants
       - engine-lint-wasm
       - engine-lint-cross
-      - native
       - rust-tests
       - python
-      - gitlab-ci-lint
-      - docs
-      - website
-      - facade-docs
-      - facade-features
-      - facade-tests
+      - verify
+      - facade
       - facade-semver
       - facade-reexports
+      - stubs
+      - native
       - node
       - wasm
       - wasm-cli
       - ts-packages
-      - textmate
-      - verify
+      - docs
       - deny
     # Not `always()`: that also runs the gate in a run that concurrency cancelled
     # (a newer push, or a label event, on the same pull request), where every

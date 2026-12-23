@@ -12,13 +12,13 @@ merges cleanly into its base, and no review thread waits on you.
 
 | Check | What it runs | Reproduce locally |
 |-------|--------------|-------------------|
-| **Lint** | ruff check + format, ty, `uv build`, `twine check`, vocab drift gate (only when bundled vocab/pins/lockfile change) | `scripts/ci-local.sh --quick` |
-| **Test (3.11 … 3.15)** | unit suite, `-n 4`; coverage gate on 3.14 only | `scripts/ci-local.sh` (`--full` adds the gate) |
-| **E2E (3.14)** | `cli_e2e` + `cli_smoke` | `uv run pytest tests/ -m "cli_e2e or cli_smoke" -q --no-cov -n 4` |
-| **GitLab CI lint** | glint + gitlab-ci-verify on rendered pipelines | `scripts/ci-local.sh --full` (installs the linters; offline it uses `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR`, else skips the lint and says so) |
-| **CLI Windows smoke** | console launcher + promotion keeping CRLF on NTFS | no local equivalent; reason about it (below) |
+| **Lint / Python, workflows, skills** | ruff check + format, ty, actionlint, `tests/test_ci`, the skills, the TextMate grammars | `scripts/ci-local.sh --quick`; `uv run pytest tests/test_ci -q --no-cov` |
+| **Lint / Rust** (and its variants) | rustfmt, clippy, rustdoc, the layer and scope checks | `scripts/ci-local.sh --quick` |
+| **Tests / Rust (k/n)** | nextest and doctests of the affected crates; one shard also runs `codegen --check` and the vocabulary drift | `cargo nextest run -p <crate>`; `scripts/ci-local.sh --full` |
+| **Tests / Python** | the package and E2E suite on the wheel `Packages / Python wheel` built; the GitLab CI lint of the pipelines `setup` renders | `scripts/ci-local.sh --full` (installs the linters; offline it uses `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR`, else skips the lint and says so) |
+| **CLI Windows smoke** (nightly) | console launcher + promotion keeping CRLF on NTFS | no local equivalent; reason about it (below) |
 | **CodeQL** | Python + Actions, `security-extended` | [`codeql`](../codeql/SKILL.md) |
-| **Throughput (instructions)** | `cargo xtask throughput --check`: every instruction count within 1% of `tests/bench/instructions.toml`, over **and under** | a count over is a regression: recover it. A count under is a gain, and a rise made on purpose is a cost: run `cargo xtask throughput --record` on an ubuntu-24.04 host with valgrind 3.22 (the file's environment line must not change), commit the file, and give the reason in the PR. Never edit the numbers by hand or loosen the band; [`THROUGHPUT.md`](../../../docs/engine/THROUGHPUT.md), "Record the budgets" |
+| **Throughput (not required)** | `cargo xtask throughput --check`: every instruction count within 1% of `tests/bench/instructions.toml`, over **and under** | a count over is a regression: recover it. A count under is a gain, and a rise made on purpose is a cost: run `cargo xtask throughput --record` on an ubuntu-24.04 host with valgrind 3.22 (the file's environment line must not change), commit the file, and give the reason in the PR. Never edit the numbers by hand or loosen the band; [`THROUGHPUT.md`](../../../docs/engine/THROUGHPUT.md), "Record the budgets" |
 
 Serial output is easier to read: `PYTEST_WORKERS=0 scripts/ci-local.sh`.
 

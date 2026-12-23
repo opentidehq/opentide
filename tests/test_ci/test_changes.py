@@ -193,8 +193,9 @@ def plan(*paths: str) -> dict[str, str]:
 
 
 def shards(outputs: dict[str, str]) -> list[dict[str, str]]:
-    """`rust-tests`' matrix."""
-    return json.loads(outputs["shards"])
+    """`rust-tests`' jobs, in the order of its matrix."""
+    planned = json.loads(outputs["shards"])
+    return [{"name": name, **planned[name]} for name in json.loads(outputs["shard_names"])]
 
 
 def filters(outputs: dict[str, str]) -> str:
@@ -532,7 +533,7 @@ def test_the_nightlys_features_are_a_full_runs() -> None:
     """nightly.yml's engine tests build with what a push's `build` builds with."""
     full: Any = changes.plan_run({"EVENT": "push"}, metadata())
     dirs, _ = changes.workspace_graph(metadata())
-    build = json.loads(full.outputs(dirs)["shards"])[0]
+    build = shards(full.outputs(dirs))[0]
     assert changes.all_features(metadata()) == build["features"]
 
 
