@@ -595,7 +595,8 @@ const HARFANGLAB_STORED: &str = r#"{"status": [{"status": true}]}"#;
 const YARA_FILES: &str = "/api/data/threat_intelligence/YaraFile/";
 
 /// A HarfangLab tenant listing `files` (harfanglab-1.0 1.18; the list's form is assumed) and
-/// answering each create of a YARA file with the id `made`.
+/// answering each create of a YARA file with the id `made`, in its `status` entry as HarfangLab
+/// 6.3.25 does (#4595).
 async fn harfanglab_yara(server: &wiremock::MockServer, files: &[serde_json::Value], made: &str) {
     use wiremock::matchers::{method, path};
     wiremock::Mock::given(method("GET"))
@@ -612,7 +613,7 @@ async fn harfanglab_yara(server: &wiremock::MockServer, files: &[serde_json::Val
         .and(path(YARA_FILES))
         .respond_with(
             wiremock::ResponseTemplate::new(201)
-                .set_body_json(serde_json::json!({"id": made, "status": [{"status": true}]})),
+                .set_body_json(serde_json::json!({"status": [{"status": true, "id": made}]})),
         )
         .with_priority(1)
         .mount(server)

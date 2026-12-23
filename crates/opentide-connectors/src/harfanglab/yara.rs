@@ -12,9 +12,10 @@
 //! `404` too): only a complete listing that holds the id in no source is.
 //!
 //! Not verified on a tenant (harfanglab-1.0, "Unverified"): that the list pages in Django REST
-//! Framework's form (`count`, `next`, `results`), that it returns `id`, `content` and
-//! `source_id` for each file, and that a create's answer carries the file's `id` at its top
-//! level. An answer in another form fails the lookup or the create, never passes it.
+//! Framework's form (`count`, `next`, `results`), and that it returns `id`, `content` and
+//! `source_id` for each file. An answer in another form fails the lookup, never passes it. A
+//! create's answer is known: HarfangLab 6.3.25 gives the id in its `status` entry
+//! ([`created_id`]).
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -530,21 +531,17 @@ impl Client<'_> {
     }
 }
 
-/// The id a create's answer gives the file, as text: that of its first `status` entry, where a
-/// HarfangLab 6.3.25 tenant writes it (`{"status": [{"status": true, "id": "..."}]}`), else the
-/// top-level one. A blank id is none.
+/// The id a create's answer gives the file (harfanglab-1.0 1.31, "Id"): the text `id` of the
+/// first `status` entry, the one that decides the write, or, in an answer with no `status`, the
+/// top-level `id` of the file echoed back. A blank id is none, and an entry without one is never
+/// made up for by a top-level `id`.
 fn created_id(answer: &Json) -> Option<String> {
-    let id = |holder: &Json| match holder.get("id")? {
-        Json::Str(id) if !id.trim().is_empty() => Some(id.clone()),
-        number @ (Json::Int(_) | Json::UInt(_)) => Some(number.to_text()),
-        _ => None,
+    let holder = match answer.get("status") {
+        Some(status) => status.as_array()?.first()?,
+        None => answer,
     };
-    answer
-        .get("status")
-        .and_then(Json::as_array)
-        .and_then(|entries| entries.first())
-        .and_then(id)
-        .or_else(|| id(answer))
+    let id = holder.get("id")?.as_str()?;
+    (!id.trim().is_empty()).then(|| id.to_owned())
 }
 
 /// The `content` of a compiled body.
