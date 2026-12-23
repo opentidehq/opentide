@@ -14,7 +14,7 @@
 //! and the specifications tag (`spec-YYYY.MM.DD.N`, their GOVERNANCE.md,
 //! "Tags") on it, or `null` when that state has none. `--check` does not
 //! compare them with the checkout, which moves on without the bundle, but
-//! refuses a tag that cannot be right ([`tag_problem`]).
+//! refuses a tag that cannot be right (`tag_problem`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
