@@ -368,41 +368,49 @@ pub(super) async fn not_proven_gone(
     })
 }
 
-/// After both addresses of a recorded value that is the rule's *uuid* answered `404`: why the
-/// rule's YARA file is not proven gone, since its id can differ from the uuid. `None` when the
-/// complete listing holds no file with the marker *uuid* in *source*, and on a tenant with no
-/// YARA source, which has none to hold one.
+/// What the complete listing says of the files that carry the marker *uuid*, after both
+/// addresses of a recorded value that is the rule's UUID answered `404` (harfanglab-1.0 1.25).
+pub(super) enum Marked {
+    /// No file of the YARA source carries it, or the tenant has no YARA source: the copy is
+    /// proven gone.
+    None,
+    /// The listing could not be read completely: why nothing is proven.
+    Unread(String),
+    /// The ids of the files of the YARA source that carry it (`with no id` for a file the
+    /// listing gives none).
+    Files(Vec<String>),
+}
+
+/// The files of *source* that carry the marker *uuid*, as a fresh complete listing shows them
+/// ([`Marked`]); a tenant with no YARA source has none.
 ///
 /// # Errors
 ///
 /// The tenant's failure while listing, or an interrupt.
-pub(super) async fn not_proven_unmarked(
+pub(super) async fn marked_files(
     client: Client<'_>,
     cache: &Cache,
     source: Option<&str>,
     uuid: &str,
-) -> Result<Option<String>, DeployError> {
+) -> Result<Marked, DeployError> {
     let Some(source) = source else {
-        return Ok(None);
+        return Ok(Marked::None);
     };
     let Ok(files) = cache.listing(client).await? else {
-        return Ok(Some(format!(
+        return Ok(Marked::Unread(format!(
             "the Sigma rule and the YARA file {uuid} answered 404, and the list of YARA files \
              could not be read completely, so it is not known that no file carries the rule's \
              marker"
         )));
     };
-    let ids: Vec<&str> = carriers(&files, source, uuid)
-        .map(|file| file.id.as_deref().unwrap_or("with no id"))
+    let ids: Vec<String> = carriers(&files, source, uuid)
+        .map(|file| file.id.clone().unwrap_or_else(|| "with no id".to_owned()))
         .collect();
-    Ok((!ids.is_empty()).then(|| {
-        format!(
-            "the Sigma rule and the YARA file {uuid} answered 404, but the tenant's YARA source \
-             holds a file with the rule's marker, meta id = \"{uuid}\": {}. The recorded value \
-             is not its id, so nothing proves which copy it is",
-            ids.join(", ")
-        )
-    }))
+    Ok(if ids.is_empty() {
+        Marked::None
+    } else {
+        Marked::Files(ids)
+    })
 }
 
 /// The listings one drift run reads, one per tenant (by name), each read on the first rule of its

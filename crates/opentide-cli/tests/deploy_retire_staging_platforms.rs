@@ -995,9 +995,9 @@ const HARFANGLAB_YARA: &str = "    yara:\n      meta:\n        context: [file]\n
      strings: '$a = \"loader\"'\n      condition: $a\n";
 
 /// Runs the command on a `RELEASE` tenant whose tip deploys the rule with a
-/// HarfangLab block of *body*, its record holding [`HARFANGLAB_COPY`], a YARA
-/// file, as *held* (`binding` or `duplicates`).
-fn retire_harfanglab_release(server: &Tenant, body: &str, held: &str) -> Report {
+/// HarfangLab block of *body*, its record holding *copy* as *held* (`binding`
+/// or `duplicates`).
+fn retire_harfanglab_release(server: &Tenant, body: &str, held: &str, copy: &str) -> Report {
     let ws = workspace(
         "harfanglab",
         &format!(
@@ -1033,13 +1033,13 @@ fn retire_harfanglab_release(server: &Tenant, body: &str, held: &str) -> Report 
         ws.path(),
         &["update-ref", "refs/remotes/origin/main", "HEAD"],
     );
-    let record = write_record(ws.path(), "harfanglab", HARFANGLAB_COPY);
+    let record = write_record(ws.path(), "harfanglab", copy);
     if held == "duplicates" {
         let mut value: Value =
             serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
         value["changes"] = json!({});
         value["platforms"] = json!({});
-        value["duplicates"] = json!({"harfanglab": {"lab": [HARFANGLAB_COPY]}});
+        value["duplicates"] = json!({"harfanglab": {"lab": [copy]}});
         std::fs::write(&record, value.to_string()).unwrap();
     }
     let report = retire(
@@ -1073,7 +1073,7 @@ fn harfanglab_deletes_a_yara_copy_while_the_tip_deploys_a_sigma_rule() {
             (HARFANGLAB_YARA, "left", Vec::new()),
         ] {
             let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(UUID));
-            let report = retire_harfanglab_release(&server, body, held);
+            let report = retire_harfanglab_release(&server, body, held, HARFANGLAB_COPY);
             let retired = entries(&report, "staging_retired");
             assert_eq!(retired.len(), 1, "{held}: {report:?}");
             assert_eq!(field(&retired[0], "outcome"), outcome, "{held}: {report:?}");
@@ -1081,6 +1081,52 @@ fn harfanglab_deletes_a_yara_copy_while_the_tip_deploys_a_sigma_rule() {
             assert_eq!(server.calls(), calls, "{held} {outcome}");
         }
     }
+}
+
+/// A record from before YARA ids were stored holds the rule's UUID. On a
+/// `RELEASE` tenant whose tip deploys the rule as a YARA file, both its reads
+/// answer not found, and the YARA file the listing finds with the rule's
+/// marker is production's: left, and the entry forgotten, nothing deleted
+/// (harfanglab-1.0 1.26).
+#[test]
+fn harfanglab_leaves_productions_marked_file_for_a_uuid_record() {
+    let sigma = format!("/api/data/threat_intelligence/SigmaRule/{UUID}/");
+    let file = format!("/api/data/threat_intelligence/YaraFile/{UUID}/");
+    let listing = "/api/data/threat_intelligence/YaraFile/";
+    let not_found = json!({"detail": "Not found."});
+    let page = json!({"count": 1, "next": null, "results": [harfanglab_file(UUID)]});
+    let server = Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", path) if path == sigma || path == file => {
+                ResponseTemplate::new(404).set_body_json(&not_found)
+            }
+            ("GET", path) if path == listing => ok(&page),
+            _ => ResponseTemplate::new(599),
+        },
+    );
+    let report = retire_harfanglab_release(&server, HARFANGLAB_YARA, "binding", UUID);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "outcome"), "left", "{report:?}");
+    assert_eq!(field(&retired[0], "id"), UUID);
+    let calls = server.calls();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(
+        calls[0],
+        format!("GET /api/data/threat_intelligence/SigmaRule/{UUID}/")
+    );
+    assert_eq!(
+        calls[1],
+        format!("GET /api/data/threat_intelligence/YaraFile/{UUID}/")
+    );
+    assert!(
+        calls[2].starts_with("GET /api/data/threat_intelligence/YaraFile/"),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|call| call.starts_with("DELETE")),
+        "{calls:?}"
+    );
 }
 
 /// A Sysdig copy whose name another rule also holds is read and looked up,

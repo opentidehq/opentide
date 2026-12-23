@@ -310,6 +310,33 @@ fn a_uuid_value_not_found_with_a_marked_file_is_a_failure() {
     assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST]);
 }
 
+/// When the default branch deploys the rule to the tenant as a YARA file, a marked file of the
+/// YARA source is production's: it is left and the entry forgotten, nothing deleted
+/// (harfanglab-1.0 1.26). An unread listing still keeps the entry.
+#[test]
+fn a_uuid_value_not_found_with_productions_marked_file_is_left() {
+    let stand = unfound(SOURCES, 200, page_of(&[("17", "yara-src", UUID)]));
+    let request = sigma_binding().production_yara(true);
+    assert_eq!(
+        stand.retire(&request).unwrap(),
+        Retired::Left(format!(
+            "the Sigma rule and the YARA file {UUID} answered 404, and the tenant's YARA source \
+             holds 17, which carries the rule's marker: the default branch deploys the rule \
+             there as a YARA file, so it is production's"
+        ))
+    );
+    assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST]);
+
+    let stand = unfound(SOURCES, 200, page_of(&[("18", "yara-src", OTHER)]));
+    assert_eq!(stand.retire(&request).unwrap(), Retired::Gone);
+    assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST]);
+
+    let stand = unfound(SOURCES, 500, String::new());
+    let error = stand.retire(&request).unwrap_err();
+    assert_eq!(error.failure.code, "harfanglab_rule_lookup_failed");
+    assert_eq!(error.scope, DeployScope::Rule);
+}
+
 /// Only the YARA source counts: a marked file of another source, or none, is not the rule's.
 #[test]
 fn a_uuid_value_not_found_with_a_marked_file_elsewhere_is_gone() {

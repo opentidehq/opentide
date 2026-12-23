@@ -13,7 +13,7 @@
 
 use opentide_compile::Json;
 
-use super::yara::{self, RULE_LOOKUP_FAILED, marker_ids};
+use super::yara::{self, Marked, RULE_LOOKUP_FAILED, marker_ids};
 use super::{Client, Kind, PLATFORM, is_rule_not_found};
 use crate::answer::Answer;
 use crate::connector::{
@@ -171,15 +171,32 @@ impl Copy<'_> {
 
     /// After both reads of a value that is the rule's UUID answered not found: gone only when
     /// no file of the YARA source carries the rule's marker (a tenant with no YARA source needs
-    /// no listing).
+    /// no listing). A marked file is production's, left and forgotten, when the tip deploys the
+    /// rule to the tenant as a YARA file (harfanglab-1.0 1.26); otherwise nothing proves which
+    /// copy it is, and the entry is kept.
     async fn both_gone(&self) -> Result<Retired, DeployError> {
         let source = yara::yara_source(self.client.cx)?;
         // A listing of its own: nothing earlier in the run is trusted.
         let cache = yara::Cache::default();
         let uuid = self.request.uuid();
-        match yara::not_proven_unmarked(self.client, &cache, source.as_deref(), uuid).await? {
-            None => Ok(Retired::Gone),
-            Some(why) => Err(self.unread(Some(404), why)),
+        match yara::marked_files(self.client, &cache, source.as_deref(), uuid).await? {
+            Marked::None => Ok(Retired::Gone),
+            Marked::Unread(why) => Err(self.unread(Some(404), why)),
+            Marked::Files(ids) if self.request.is_production_yara() => Ok(Retired::Left(format!(
+                "the Sigma rule and the YARA file {uuid} answered 404, and the tenant's YARA \
+                 source holds {}, which carries the rule's marker: the default branch deploys \
+                 the rule there as a YARA file, so it is production's",
+                ids.join(", ")
+            ))),
+            Marked::Files(ids) => Err(self.unread(
+                Some(404),
+                format!(
+                    "the Sigma rule and the YARA file {uuid} answered 404, but the tenant's YARA \
+                     source holds a file with the rule's marker, meta id = \"{uuid}\": {}. The \
+                     recorded value is not its id, so nothing proves which copy it is",
+                    ids.join(", ")
+                ),
+            )),
         }
     }
 
