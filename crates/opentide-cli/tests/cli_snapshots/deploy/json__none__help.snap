@@ -14,7 +14,7 @@ Commands:
   migrate-state   Move vendor ids from rules into deployment state
   replay-state    Replay one commit's deployment-state changes onto the checkout (CI write-back)
   retire-staging  Delete closed pull requests' staging copies (CI staging cleanup)
-  change-states   Ask the forge which recorded changes merged, are open or closed (CI staging cleanup)
+  change-states   Ask the forge which recorded changes merged, are open or closed (CI cleanup and production)
 
 Options:
       --platform <PLATFORM>

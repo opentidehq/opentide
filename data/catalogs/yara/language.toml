@@ -23,10 +23,11 @@ keywords = [
 
 # yara-1.0 "Platform profiles".
 [profile.harfanglab]
-# Whether the platform is known to accept YARA-X-only syntax (`with`, digit
-# separators, float meta, `"""` strings, booleans in `of` tuples, hex or octal
-# jump bounds, `.len()`): "refused" until a live deploy confirms it
-# (docs/internal/publishing.md, live-tenant checklist).
+# Whether the platform takes YARA-X-only syntax (`with`, digit separators, float
+# meta, `"""` strings, booleans in `of` tuples, hex or octal jump bounds,
+# `.len()`): "refused", because its agents run YARA 4.x (`engines` below), which is libyara
+# (yara-1.0, "Platform profiles"). "allowed" once the vendor documents YARA-X or
+# a live deploy confirms it (docs/internal/publishing.md, live-tenant checklist).
 yara_x_syntax = "refused"
 ascii_only = false
 # The modules HarfangLab 6.3.25's documentation lists as available on its
@@ -72,10 +73,11 @@ engine_agents = { "4.5" = "3.7 or later", "4.3" = "older than 3.7", "4.2" = "old
 filepath = "string"
 
 [profile.bitdefender]
-# Whether the platform is known to accept YARA-X-only syntax (`with`, digit
-# separators, float meta, `"""` strings, booleans in `of` tuples, hex or octal
-# jump bounds, `.len()`): "refused" until a live deploy confirms it
-# (docs/internal/publishing.md, live-tenant checklist).
+# Whether the platform takes YARA-X-only syntax (`with`, digit separators, float
+# meta, `"""` strings, booleans in `of` tuples, hex or octal jump bounds,
+# `.len()`): "refused", because its agent ships libyara, by its open-source notices
+# (yara-1.0, "Platform profiles"). "allowed" once the vendor documents YARA-X or
+# a live deploy confirms it (docs/internal/publishing.md, live-tenant checklist).
 yara_x_syntax = "refused"
 ascii_only = true
 max_characters = 30000

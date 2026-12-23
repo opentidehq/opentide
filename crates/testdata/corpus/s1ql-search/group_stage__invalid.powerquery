@@ -1,0 +1,3 @@
+// prod:group_stage invalid
+event.type = 'IP Connect'
+| group

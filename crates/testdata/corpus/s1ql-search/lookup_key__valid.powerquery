@@ -1,0 +1,2 @@
+// prod:lookup_key valid
+| lookup owner from nets by net =:cidr src.ip.address, name =:anycase lower(endpoint.name), site

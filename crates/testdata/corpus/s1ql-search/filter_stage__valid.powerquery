@@ -1,0 +1,5 @@
+// prod:filter_stage valid
+event.type = 'File Creation'
+| filter tgt.file.size > 1000 and !(tgt.file.path contains 'Temp')
+| Filter(tgt.file.extension in ('ps1', 'vbs'))
+| where endpoint.os = 'windows'

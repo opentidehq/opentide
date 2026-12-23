@@ -1,0 +1,17 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/from_clause__invalid.powerquery
+---
+QUERY@0..23
+  PARSE_STAGE@0..23
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "parse"
+    WHITESPACE@7..8 " "
+    LITERAL@8..18
+      STRING@8..18 "\"host=$h$\""
+    WHITESPACE@18..19 " "
+    FROM_CLAUSE@19..23
+      FROM_KW@19..23 "from"
+23..23: expected an argument

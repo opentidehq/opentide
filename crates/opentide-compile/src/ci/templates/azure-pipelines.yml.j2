@@ -4,17 +4,25 @@
     variable of `secrets` from the pipeline's variables: Azure gives a script
     no secret variable it does not map. A variable the pipeline does not
     define stays `$(NAME)` as written, so the script unsets it first. -#}
-{% macro script(commands, secrets=none) -%}
+{#- `forge`: the script asks the forge (`opentide deploy change-states`,
+    #4438), with the job's `SYSTEM_ACCESSTOKEN`, or the
+    `OPENTIDE_FORGE_TOKEN` a pipeline that builds a GitHub repository sets. -#}
+{% macro script(commands, secrets=none, forge=false) -%}
+{% set mapped = (["OPENTIDE_FORGE_TOKEN"] if forge else []) + (secrets or []) %}
 - script: |
     set -e
-{% if secrets %}
-    set -- [[ secrets | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+{% if mapped %}
+    set -- [[ mapped | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
 {% endif %}
     [[ commands | join("\n") | indent(4) ]]
-{%- if secrets %}
+{%- if mapped %}
 
   env:
-{%- for name in secrets %}
+{%- if forge %}
+
+    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+{%- endif %}
+{%- for name in mapped %}
 
     [[ name | scalar(4) ]]: $([[ name ]])
 {%- endfor %}
@@ -31,7 +39,7 @@
   env:
     SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 {%- endmacro %}
-{% macro steps(commands, persist=false, full_history=false, secrets=none, push_base=false, push_base_pre=none) -%}
+{% macro steps(commands, persist=false, full_history=false, secrets=none, push_base=false, push_base_pre=none, forge=false) -%}
 {% if persist or full_history %}
 - checkout: self
 {% if persist %}
@@ -49,7 +57,7 @@
 {% if push_base %}
 [[ push_base_step(push_base_pre) ]]
 {% endif %}
-[[ script(commands, secrets) ]]
+[[ script(commands, secrets, forge) ]]
 {%- endmacro %}
 {% macro job(id, name, body, condition=none) -%}
 - job: [[ id ]]
@@ -92,7 +100,7 @@
     ArtifactName: CodeAnalysisLogs
 {% endset %}
 {% set production %}
-[[ steps([skip_guard] + identity + [sh.overlay(fetch), dry_run, 'echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"', deploy], persist=true, full_history=true, secrets=credentials, push_base=true) ]]
+[[ steps([skip_guard] + identity + [sh.overlay(fetch), sh.ask_forge(reader="release"), dry_run, 'echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"', deploy], persist=true, full_history=true, secrets=credentials, push_base=true, forge=true) ]]
 [[ script([sh.azure_push_setup()] + identity + [sh.writeback(rules, push, fetch, 'opentide_push "$state_commit:refs/opentide/deployment-state/$state_commit"')], push_secrets) ]]
   displayName: Commit deployment write-backs
   condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))

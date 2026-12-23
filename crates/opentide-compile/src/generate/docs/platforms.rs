@@ -156,9 +156,18 @@ pub fn platform_label(platform: &str) -> String {
     super::text::title_case(&platform.replace('_', " "))
 }
 
-/// A response search's language, from the system it names: a platform's
-/// key or label, or the start of one.
-pub fn search_language(system: &str) -> CodeLanguage {
+/// A response search's language: the one an Elastic search names (`language`), else the one of
+/// the system it names, a platform's key or label, or the start of one.
+pub fn search_language(system: &str, language: Option<&str>) -> CodeLanguage {
+    if system == PlatformId::Elastic.as_str() {
+        return match language {
+            Some("kuery") => KUERY,
+            Some("lucene") => LUCENE,
+            Some("eql") => EQL,
+            Some("esql") => ESQL,
+            _ => TEXT,
+        };
+    }
     let wanted = system.trim().to_lowercase().replace(' ', "_");
     let keys = opentide_schema::objects::RuleConfigurations::PLATFORMS
         .iter()
@@ -245,10 +254,22 @@ mod tests {
 
     #[test]
     fn search_languages_from_the_system() {
-        assert_eq!(search_language("Microsoft Sentinel"), KQL);
-        assert_eq!(search_language("splunk"), SPL);
-        assert_eq!(search_language("Elastic"), TEXT);
-        assert_eq!(search_language("Graylog"), GRAYLOG);
-        assert_eq!(search_language("SIEM"), TEXT);
+        assert_eq!(search_language("Microsoft Sentinel", None), KQL);
+        assert_eq!(search_language("splunk", None), SPL);
+        assert_eq!(search_language("Elastic", None), TEXT);
+        assert_eq!(search_language("Graylog", None), GRAYLOG);
+        assert_eq!(search_language("SIEM", None), TEXT);
+        assert_eq!(search_language("elastic", None), TEXT);
+        for (language, shown) in [
+            ("kuery", KUERY),
+            ("lucene", LUCENE),
+            ("eql", EQL),
+            ("esql", ESQL),
+            ("kql", TEXT),
+        ] {
+            assert_eq!(search_language("elastic", Some(language)), shown);
+        }
+        // `language` is Elastic's alone.
+        assert_eq!(search_language("splunk", Some("esql")), SPL);
     }
 }

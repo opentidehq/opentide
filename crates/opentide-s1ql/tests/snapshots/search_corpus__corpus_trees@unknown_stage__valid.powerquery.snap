@@ -1,0 +1,41 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/unknown_stage__valid.powerquery
+---
+QUERY@0..73
+  COMPARISON@0..25
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..25
+      STRING@13..25 "'IP Connect'"
+  WHITESPACE@25..26 "\n"
+  UNKNOWN_STAGE@26..63
+    PIPE@26..27 "|"
+    WHITESPACE@27..28 " "
+    COMMAND@28..34 "dedupe"
+    WHITESPACE@34..35 " "
+    SKIPPED@35..48 "endpoint.name"
+    SKIPPED@48..49 ","
+    WHITESPACE@49..50 " "
+    SKIPPED@50..51 "("
+    SKIPPED@51..52 "a"
+    WHITESPACE@52..53 " "
+    SKIPPED@53..54 "|"
+    WHITESPACE@54..55 " "
+    SKIPPED@55..56 "b"
+    SKIPPED@56..57 ")"
+    WHITESPACE@57..58 " "
+    SKIPPED@58..61 "'x'"
+    WHITESPACE@61..62 " "
+    SKIPPED@62..63 "3"
+  WHITESPACE@63..64 "\n"
+  LIMIT_STAGE@64..73
+    PIPE@64..65 "|"
+    WHITESPACE@65..66 " "
+    COMMAND@66..71 "limit"
+    WHITESPACE@71..72 " "
+    NUMBER@72..73 "5"

@@ -1,0 +1,20 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/filter_stage__invalid.powerquery
+---
+QUERY@0..37
+  COMPARISON@0..28
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..28
+      STRING@13..28 "'File Creation'"
+  WHITESPACE@28..29 "\n"
+  FILTER_STAGE@29..37
+    PIPE@29..30 "|"
+    WHITESPACE@30..31 " "
+    COMMAND@31..37 "filter"
+37..37: expected an expression

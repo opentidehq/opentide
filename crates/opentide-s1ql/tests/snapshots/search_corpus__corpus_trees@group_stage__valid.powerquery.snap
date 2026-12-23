@@ -1,0 +1,74 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/group_stage__valid.powerquery
+---
+QUERY@0..142
+  COMPARISON@0..25
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..25
+      STRING@13..25 "'IP Connect'"
+  WHITESPACE@25..26 "\n"
+  GROUP_STAGE@26..132
+    PIPE@26..27 "|"
+    WHITESPACE@27..28 " "
+    COMMAND@28..33 "group"
+    WHITESPACE@33..34 " "
+    ASSIGNMENT@34..48
+      IDENT@34..38 "hits"
+      WHITESPACE@38..39 " "
+      EQ@39..40 "="
+      WHITESPACE@40..41 " "
+      CALL@41..48
+        IDENT@41..46 "count"
+        ARG_LIST@46..48
+          L_PAREN@46..47 "("
+          R_PAREN@47..48 ")"
+    COMMA@48..49 ","
+    WHITESPACE@49..50 " "
+    ASSIGNMENT@50..91
+      IDENT@50..55 "peers"
+      WHITESPACE@55..56 " "
+      EQ@56..57 "="
+      WHITESPACE@57..58 " "
+      CALL@58..91
+        IDENT@58..75 "estimate_distinct"
+        ARG_LIST@75..91
+          L_PAREN@75..76 "("
+          FIELD@76..90
+            IDENT@76..90 "dst.ip.address"
+          R_PAREN@90..91 ")"
+    WHITESPACE@91..92 " "
+    BY_CLAUSE@92..132
+      BY_KW@92..94 "by"
+      WHITESPACE@94..95 " "
+      ASSIGNMENT@95..108
+        FIELD@95..108
+          IDENT@95..108 "endpoint.name"
+      COMMA@108..109 ","
+      WHITESPACE@109..110 " "
+      ASSIGNMENT@110..132
+        IDENT@110..113 "day"
+        WHITESPACE@113..114 " "
+        EQ@114..115 "="
+        WHITESPACE@115..116 " "
+        CALL@116..132
+          IDENT@116..126 "timebucket"
+          ARG_LIST@126..132
+            L_PAREN@126..127 "("
+            LITERAL@127..131
+              STRING@127..131 "'1d'"
+            R_PAREN@131..132 ")"
+  WHITESPACE@132..133 "\n"
+  GROUP_STAGE@133..142
+    PIPE@133..134 "|"
+    WHITESPACE@134..135 " "
+    COMMAND@135..140 "group"
+    WHITESPACE@140..141 " "
+    ASSIGNMENT@141..142
+      LITERAL@141..142
+        NUMBER@141..142 "1"

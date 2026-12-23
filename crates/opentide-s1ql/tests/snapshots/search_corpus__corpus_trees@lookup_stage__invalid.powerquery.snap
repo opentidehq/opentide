@@ -1,0 +1,23 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/lookup_stage__invalid.powerquery
+---
+QUERY@0..40
+  COMPARISON@0..25
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..25
+      STRING@13..25 "'IP Connect'"
+  WHITESPACE@25..26 "\n"
+  LOOKUP_STAGE@26..40
+    PIPE@26..27 "|"
+    WHITESPACE@27..28 " "
+    COMMAND@28..34 "lookup"
+    WHITESPACE@34..35 " "
+    LOOKUP_COLUMN@35..40
+      IDENT@35..40 "owner"
+40..40: expected `from` and the name of a table (expected EQ, COMMA)

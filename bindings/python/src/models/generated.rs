@@ -278,6 +278,7 @@ py_model! {
     fields {
         purpose: String = "Why this search is run.",
         system: String = "Target platform or system.",
+        language: Option<String> = "Query language, for a `system` with more than one. Omitted with `system: elastic`: unknown.",
         query: String = "Query text.",
     }
 }
@@ -1705,7 +1706,7 @@ py_model! {
     schema_alias = ;
     rule = ;
     fields {
-        frequency: Option<String> = "`Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30\ndays. Values outside the range still convert, with a warning.",
+        frequency: Option<String> = "`Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30\ndays. A whole number of 1 or more outside the range still converts, with no warning.",
         cron: Option<String> = "Cron expression. Wins over `frequency` when both are set.",
         custom_time: Option<String> = "Anchor for `frequency` when the tenant mode is `custom`. Format `HHhmm` (`09h15`). Required\nat deploy for that mode.",
     }

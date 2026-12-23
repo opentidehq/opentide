@@ -1002,7 +1002,8 @@ struct RuleChecks {
     unreadable: Vec<Diagnostic>,
 }
 
-/// Each rule file's queries of the `wanted` platforms, checked.
+/// Each rule file's queries of the `wanted` platforms, its blocks' and its hunts'
+/// (`response.procedure.searches[]`), checked.
 fn check_rule_files(
     fs: &dyn opentide_workspace::FileSystem,
     profiles: &Profiles,
@@ -1042,11 +1043,9 @@ fn check_rule_files(
             continue;
         }
         for query in found {
-            if query.placeholder || !query.is_rule_query() {
-                continue;
-            }
-            let block = query.field_path.get(1).map(String::as_str);
-            if !block.is_some_and(|block| wanted.contains(&block)) {
+            // `platform` is the block's key or a hunt's `system`; the engine reads a hunt only
+            // when its `system` is one of those keys.
+            if query.placeholder || !wanted.contains(&query.platform.as_str()) {
                 continue;
             }
             checks.push(Check {

@@ -67,6 +67,7 @@ fn constraint_codes_read_every_model_that_reports_one() {
             "objects/platform/mod.rs",
             "objects/platform/sentinel.rs",
             "objects/platform/sysdig.rs",
+            "objects/response.rs",
         ],
         "a model reports a constraint code: add its codes to platform::constraint_codes"
     );

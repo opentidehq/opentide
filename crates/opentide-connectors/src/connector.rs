@@ -211,6 +211,11 @@ pub struct DeployRequest {
     /// the replacement, and returns this warning
     /// (`deployment_state_shard_kept`) instead. `None` otherwise.
     pub keep_bound: Option<DeployWarning>,
+    /// With [`DeployRequest::keep_bound`]: the id the shard binds on this
+    /// tenant, the rule row 3c keeps (deployment-state, Deploy decisions).
+    /// A binding the run read from the shard is that rule; one it read from
+    /// the inflight id record is the change's own. `None` when not known.
+    pub shard_bound: Option<String>,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -239,6 +244,7 @@ impl DeployRequest {
             retiring: Vec::new(),
             tunings_bound: Vec::new(),
             keep_bound: None,
+            shard_bound: None,
             state: TenantState::none(),
         }
     }
@@ -290,6 +296,14 @@ impl DeployRequest {
     #[must_use]
     pub fn keeping_bound(mut self, warning: DeployWarning) -> Self {
         self.keep_bound = Some(warning);
+        self
+    }
+
+    /// The same request with the id the shard binds on its tenant
+    /// ([`DeployRequest::shard_bound`]).
+    #[must_use]
+    pub fn with_shard_bound(mut self, id: impl Into<String>) -> Self {
+        self.shard_bound = Some(id.into());
         self
     }
 
@@ -1507,6 +1521,7 @@ pub struct StagedDelete {
     marker_required: bool,
     name: Option<String>,
     tuning: bool,
+    production_yara: bool,
 }
 
 impl StagedDelete {
@@ -1519,6 +1534,7 @@ impl StagedDelete {
             marker_required: true,
             name: None,
             tuning: false,
+            production_yara: false,
         }
     }
 
@@ -1547,6 +1563,16 @@ impl StagedDelete {
     #[must_use]
     pub fn tuning(mut self, tuning: bool) -> Self {
         self.tuning = tuning;
+        self
+    }
+
+    /// The same copy, of a rule the default-branch tip deploys to the tenant
+    /// as a YARA file when *deploys* (HarfangLab's, harfanglab-1.0 1.28): a
+    /// file carrying the rule's marker is then production's, never this
+    /// copy's.
+    #[must_use]
+    pub fn production_yara(mut self, deploys: bool) -> Self {
+        self.production_yara = deploys;
         self
     }
 
@@ -1579,6 +1605,13 @@ impl StagedDelete {
     #[must_use]
     pub fn is_tuning(&self) -> bool {
         self.tuning
+    }
+
+    /// Whether the default-branch tip deploys the rule to the tenant as a
+    /// YARA file ([`production_yara`](Self::production_yara)).
+    #[must_use]
+    pub fn is_production_yara(&self) -> bool {
+        self.production_yara
     }
 }
 

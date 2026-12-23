@@ -13407,6 +13407,127 @@ fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
     }
 }
 
+/// Row 3c, a rule renamed and disabled at once (#4341, sysdig-1.1 1.26,
+/// deployment-state 1.35): the pull request's run, repeated, creates no rule
+/// and writes nothing, to the tenant or to state. The production run creates
+/// the rule under its new name, in no policy, and retires 42.
+#[test]
+fn sysdig_a_pull_request_disable_of_a_renamed_rule_creates_nothing() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000343";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("DISABLED"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let committed = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    for _ in 0..2 {
+        let captured = Buffer::default();
+        let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+        let layer = LogLayer::new(
+            Config {
+                debug: false,
+                quiet: false,
+                json_lines: true,
+            },
+            sink,
+            Redactor::new(Vec::new(), Vec::new()),
+            || "12:00:00".to_owned(),
+        );
+        let (sent, err) = tracing::subscriber::with_default(subscriber(layer), || {
+            deploy(
+                ws.path(),
+                "sysdig",
+                &env,
+                &opentide_connectors::builtin(),
+                0,
+            )
+        });
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("deployment_state_shard_kept"), "{log}");
+        assert_eq!(stand.rules(), ["42"]);
+        assert_eq!(stand.holding("Old rule"), ["102"]);
+        assert_eq!(shard_of(ws.path(), uuid), committed);
+        assert_eq!(record_of(ws.path(), uuid), "");
+    }
+    let writes: Vec<String> = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    assert!(writes.is_empty(), "{writes:?}");
+
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["43"]);
+    assert!(stand.holding("Old rule").is_empty());
+    assert!(stand.holding("Recorded rule").is_empty());
+    let shard = shard_of(ws.path(), uuid);
+    for bound in [r#""id": "43""#, r#""policies": []"#] {
+        assert!(shard.contains(bound), "{bound}: {shard}");
+    }
+    assert!(!shard.contains("replaces"), "{shard}");
+}
+
+/// #4341 review: the shard's own binding can carry a replacement (a production
+/// replacement not yet finished, here of 41). A pull request's run that renames
+/// and disables the rule still writes nothing: rule 42, which the shard binds,
+/// stays in policy 102.
+#[test]
+fn sysdig_a_pull_request_disable_of_a_shard_rule_replacing_another_writes_nothing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000344";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("DISABLED"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102], "replaces": "41", "replaces_name": "Older rule"}"#,
+    );
+    let committed = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["42"]);
+    assert_eq!(stand.holding("Old rule"), ["102"]);
+    assert_eq!(shard_of(ws.path(), uuid), committed);
+    assert_eq!(record_of(ws.path(), uuid), "");
+    let writes: Vec<String> = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    assert!(writes.is_empty(), "{writes:?}");
+}
+
 /// Row 3c, rerun (#4232): the pull request's run is repeated from the shard as
 /// committed, which still binds rule 42. It finds rule 43, which the first run
 /// created, by its marker: no second `POST`, no `sysdig_rule_name_taken`. The
@@ -14365,6 +14486,65 @@ fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
     let record = record_of(ws.path(), uuid);
     assert!(!record.contains("replaces"), "{record}");
     assert_eq!(shard_of(ws.path(), uuid), "");
+}
+
+/// Row 3c, a second pull request: 7 renamed the rule the shard binds (43
+/// replaces 42), and 41's run uses 43, in policy 102 where the record still
+/// says 101. The record then lists both changes, policy 102, and still the
+/// rule 43 replaces.
+#[test]
+fn sysdig_a_second_pull_request_is_listed_on_a_rename_of_the_shards_rule() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(101, &["Old rule"]), (102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000317";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let shard = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let run = || {
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(stand.rules(), ["42", "43"], "{err}");
+    };
+    run();
+    // The record as pull request 7's run would have left it, with the rule in
+    // policy 101 then.
+    write_record(
+        ws.path(),
+        uuid,
+        "sysdig",
+        "lab",
+        r#"{"id": "43", "name": "Recorded rule", "policies": [101], "replaces": "42", "replaces_name": "Old rule"}"#,
+    );
+    let path = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{uuid}.json"));
+    let first = record_of(ws.path(), uuid)
+        .replace("\"number\": 41", "\"number\": 7")
+        .replace("/pull/41", "/pull/7");
+    std::fs::write(&path, first).unwrap();
+    run();
+    let record: serde_json::Value = serde_json::from_str(&record_of(ws.path(), uuid)).unwrap();
+    let binding = &record["platforms"]["sysdig"]["lab"];
+    assert_eq!(binding["id"], "43", "{record}");
+    assert_eq!(binding["replaces"], "42", "{record}");
+    assert_eq!(binding["policies"], serde_json::json!([102]), "{record}");
+    let changes = record["changes"]["sysdig"]["lab"].as_array().unwrap();
+    let numbers: Vec<_> = changes.iter().map(|change| &change["number"]).collect();
+    assert_eq!(numbers, [7, 41], "{record}");
+    assert_eq!(shard_of(ws.path(), uuid), shard);
 }
 
 /// A pull request rerun of a rule whose `from: signals` query names another
@@ -16003,6 +16183,124 @@ fn a_push_that_cannot_route_its_rules_drops_the_derived_address_and_says_why() {
     assert!(
         warned[0].contains("\"level\":\"warning\"") && warned[0].contains("NOT_A_STATUS"),
         "{text}"
+    );
+}
+
+/// A Defender DELETION answered a `404` that does not name the rule (a route
+/// Graph does not know, an empty body) is not "already gone": the row fails
+/// with `microsoft_defender_route_not_found` (microsoft-defender 1.10, #4435).
+#[test]
+fn a_defender_deletion_a_route_answers_404_fails() {
+    let scenario = "golden/deploy-defender-continues";
+    let ws = fixture("deploy-tenants");
+    let path = repo().join(format!("tests/cassettes/{scenario}.json"));
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let gone = "00000000-0000-4000-8047-0000000000d5";
+    let mut edited = 0;
+    for interaction in &mut cassette.interactions {
+        if interaction.request.method == "DELETE" && interaction.request.url.ends_with(gone) {
+            interaction.response.body = opentide_cassette::cassette::Body::Text(String::new());
+            edited += 1;
+        }
+    }
+    assert_eq!(edited, 1);
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([("DEFENDER_CLIENT_SECRET".to_owned(), SECRET.to_owned())]),
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "microsoft_defender",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let row = results
+        .iter()
+        .find(|row| row.get("id").and_then(Json::as_str) == Some(gone))
+        .unwrap_or_else(|| panic!("no row {gone}"));
+    assert_eq!(
+        row.get("status").and_then(Json::as_str),
+        Some("failed"),
+        "{row:?}"
+    );
+    let error = row.get("error").and_then(Json::as_str).unwrap_or_default();
+    assert!(
+        error.starts_with("microsoft_defender_route_not_found: "),
+        "{error}"
+    );
+}
+
+/// A Defender DISABLEMENT whose read a route answers `404` (here an HTML
+/// page that echoes the path) is not skipped as absent: the rule may still
+/// run, so it fails with `microsoft_defender_route_not_found`
+/// (microsoft-defender 1.11).
+#[test]
+fn a_defender_disablement_a_route_answers_404_fails() {
+    let scenario = "golden/deploy-defender-continues";
+    let ws = fixture("deploy-tenants");
+    let path = repo().join(format!("tests/cassettes/{scenario}.json"));
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let gone = "00000000-0000-4000-8047-0000000000d4";
+    let mut edited = 0;
+    for interaction in &mut cassette.interactions {
+        if interaction.request.method == "GET" && interaction.request.url.ends_with(gone) {
+            interaction.response.body = opentide_cassette::cassette::Body::Text(format!(
+                "<html><body>The requested URL /beta/security/rules/detectionRules/opentide-{gone} \
+                 was not found on this server.</body></html>"
+            ));
+            edited += 1;
+        }
+    }
+    assert_eq!(edited, 1);
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([("DEFENDER_CLIENT_SECRET".to_owned(), SECRET.to_owned())]),
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "microsoft_defender",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let row = results
+        .iter()
+        .find(|row| row.get("id").and_then(Json::as_str) == Some(gone))
+        .unwrap_or_else(|| panic!("no row {gone}"));
+    assert_eq!(
+        row.get("status").and_then(Json::as_str),
+        Some("failed"),
+        "{row:?}"
+    );
+    let error = row.get("error").and_then(Json::as_str).unwrap_or_default();
+    assert!(
+        error.starts_with("microsoft_defender_route_not_found: "),
+        "{error}"
     );
 }
 

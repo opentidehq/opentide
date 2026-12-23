@@ -1918,3 +1918,262 @@ fn the_root_gate_rejects_only_what_the_ocsf_near_miss_would_not_find() {
     assert!(check::root_in_reach("é"));
     assert!(!check::root_in_reach("zzzzzz"));
 }
+
+// ---- s1ql_ocsf_value -----------------------------------------------------------------------
+
+/// Asserts that `source` has exactly the hints `expected`: (the literal's text, the suggestion).
+#[track_caller]
+fn assert_ocsf_values(source: &str, expected: &[(&str, Option<&str>)]) {
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|(written, meant)| {
+            (
+                codes::S1QL_OCSF_VALUE.to_owned(),
+                Severity::Hint,
+                meant.map(str::to_owned),
+                (*written).to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(hints(source), expected, "{source:?}");
+}
+
+#[test]
+fn a_number_outside_an_ocsf_enum_is_a_hint_on_the_literal() {
+    // An id at the event's root, a one-segment name, and one of an object.
+    assert_ocsf_values("severity_id = 7", &[("7", None)]);
+    assert_ocsf_values("class_uid = 9999", &[("9999", None)]);
+    // A long, as `type_uid` is, and an integer.
+    assert_ocsf_values("type_uid = 300250", &[("300250", None)]);
+    assert_ocsf_values("actor.user.type_id = 5", &[("5", None)]);
+    assert_ocsf_values("evidences.actor.user.type_id = 5", &[("5", None)]);
+    assert_eq!(
+        codes::suggestion_kind(codes::S1QL_OCSF_VALUE),
+        Some(codes::SuggestionKind::Replacement)
+    );
+}
+
+#[test]
+fn a_value_of_the_enum_is_no_ocsf_hint() {
+    for source in [
+        "severity_id = 0",
+        "severity_id = 6",
+        "severity_id = 99",
+        "severity_id in (3, 4, 5)",
+        "class_uid = 3002",
+        "class_uid = 201001",
+        "type_uid = 300201",
+        "activity_id = 40",
+        "actor.user.type_id = 1",
+    ] {
+        assert_clean(source);
+    }
+}
+
+#[test]
+fn the_ocsf_value_hint_reads_the_equality_operators_and_no_other() {
+    for op in ["=", "==", "!="] {
+        assert_ocsf_values(&format!("severity_id {op} 7"), &[("7", None)]);
+    }
+    for op in ["in", "in:anycase", "IN"] {
+        assert_ocsf_values(&format!("severity_id {op} (7)"), &[("7", None)]);
+    }
+    // An ordering is a range: `< 7` is every severity but `Other`.
+    for op in ["<", "<=", ">", ">="] {
+        assert_clean(&format!("severity_id {op} 7"));
+    }
+    assert_clean("severity_id contains '7'");
+    assert_clean("severity_id matches '7'");
+    assert_clean("severity_id starts_with '7'");
+    // Refused for itself: the operator is wrong, whatever the value.
+    assert_error("severity_id =:anycase 7", codes::S1QL_ANYCASE_EQ);
+}
+
+#[test]
+fn each_bad_literal_of_a_list_is_a_hint_of_its_own() {
+    assert_ocsf_values("severity_id in (4, 7, 5)", &[("7", None)]);
+    assert_ocsf_values(
+        "severity_id in (7, 4, '8', -1, 'High')",
+        &[
+            ("7", None),
+            ("'8'", None),
+            ("-1", None),
+            ("'High'", Some("4")),
+        ],
+    );
+}
+
+#[test]
+fn a_number_is_read_by_its_value() {
+    // Digits in groups, a fraction of zeros, a quoted number, which S1QL converts.
+    for source in [
+        "class_uid = 3_002",
+        "severity_id = 4.0",
+        "severity_id = 4.00",
+        "severity_id = '4'",
+        "severity_id = \"4\"",
+        "severity_id = r'4'",
+        "severity_id = \"\"\"4\"\"\"",
+        "severity_id = '4.0'",
+        "severity_id = -0",
+    ] {
+        assert_clean(source);
+    }
+    for literal in [
+        "4.5",
+        "4.05",
+        "-4",
+        "7_0",
+        "'7'",
+        "'-4'",
+        "'4.5'",
+        "99999999999999999999",
+    ] {
+        assert_ocsf_values(&format!("severity_id = {literal}"), &[(literal, None)]);
+    }
+    assert_ocsf_values("severity_id in (-4, 4)", &[("-4", None)]);
+}
+
+#[test]
+fn a_caption_is_a_hint_with_its_number_as_the_suggestion() {
+    assert_ocsf_values("severity_id = 'High'", &[("'High'", Some("4"))]);
+    assert_ocsf_values("severity_id != 'high'", &[("'high'", Some("4"))]);
+    assert_ocsf_values(
+        "class_uid = 'Authentication'",
+        &[("'Authentication'", Some("3002"))],
+    );
+    assert_ocsf_values("actor.user.type_id = 'Admin'", &[("'Admin'", Some("2"))]);
+    // A caption only some class gives the number: `activity_id` 1 is `Create` first.
+    assert_ocsf_values("activity_id = 'Logon'", &[("'Logon'", Some("1"))]);
+    // A caption two classes number differently names no one number.
+    assert_ocsf_values("activity_id = 'Create'", &[("'Create'", None)]);
+    // Neither a number nor a caption.
+    assert_ocsf_values("severity_id = 'urgent'", &[("'urgent'", None)]);
+    assert_ocsf_values("severity_id = ''", &[("''", None)]);
+}
+
+#[test]
+fn the_ocsf_value_hint_says_what_the_attribute_takes() {
+    let message = |source: &str| {
+        let result = analyze(source);
+        assert_eq!(result.diagnostics.len(), 1, "{source}");
+        result.diagnostics[0].message.clone()
+    };
+    let end = "so an OCSF-normalised event never carries it";
+    let why = "(other sources may have a field of this name, so this is a hint)";
+    let takes = "(it takes 0, 1, 2, 3, 4, 5, 6, 99)";
+    assert_eq!(
+        message("severity_id = '7'"),
+        format!("`'7'` is not a value of `severity_id` in OCSF 1.10.0 {takes}, {end} {why}")
+    );
+    assert_eq!(
+        message("severity_id = 'high'"),
+        format!(
+            "`High` is the caption of 4, and `severity_id` holds a number in OCSF 1.10.0 {takes}, \
+             {end}; did you mean `4`? {why}"
+        )
+    );
+    assert_eq!(
+        message("severity_id = 'urgent'"),
+        format!(
+            "this string is no number, and `severity_id` holds a number in OCSF 1.10.0 {takes}, \
+             {end} {why}"
+        )
+    );
+    let text = message("activity_id = 'Create'");
+    assert!(
+        text.starts_with(
+            "`Create` is the caption of 1 or 6, by the event's class, and `activity_id` holds a \
+             number in OCSF 1.10.0 (it takes "
+        ) && text.contains(" values), so")
+            && !text.contains("did you mean"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_extension_uid_ocsfs_catalogue_lacks_is_no_ocsf_value_hint() {
+    // SentinelOne's own alerts are `class_uid` 99602001, of an extension the catalogue lacks.
+    for source in [
+        "dataSource.name = 'alert' class_uid = 99602001",
+        "class_uid = 400000",
+        "type_uid = 9960200101",
+        "type_uid = 40000000",
+        "category_uid = 30",
+    ] {
+        assert_clean(source);
+    }
+    // Below the boundary, and a platform extension's class that does not exist.
+    assert_ocsf_values("class_uid = 399999", &[("399999", None)]);
+    assert_ocsf_values("class_uid = 201099", &[("201099", None)]);
+    assert_ocsf_values("type_uid = 39999999", &[("39999999", None)]);
+    assert_ocsf_values("category_uid = 29", &[("29", None)]);
+    // The name decides, not the size.
+    assert_ocsf_values("severity_id = 400000", &[("400000", None)]);
+}
+
+#[test]
+fn a_field_that_is_no_ocsf_enum_has_no_ocsf_value_hint() {
+    for source in [
+        // Under one of SentinelOne's own roots, or a path OCSF lacks.
+        "event.severity_id = 7",
+        "src.severity_id = 7",
+        "url.category_ids = 7777",
+        "vendor.severity_id = 7",
+        "Severity_id = 7",
+        // Free-form, no enum, not an integer.
+        "unmapped.severity_id = 7",
+        "src_endpoint.port = 7",
+        "time = 7",
+        "actor.user.name = 7",
+        "http_request.http_method = 'FETCH'",
+        "is_alert = 7",
+        // The names beside the ids are text any source writes.
+        "class_name = 'Nothing'",
+        "severity = 'urgent'",
+        "status = 'odd'",
+        // No whole path on the left.
+        "flag_ids[*] = 777",
+        "lower(severity_id) = 7",
+        "any(severity_id, status_id) = 7",
+        "7 = severity_id",
+    ] {
+        assert_clean(source);
+    }
+}
+
+#[test]
+fn what_is_no_literal_value_is_no_ocsf_value_hint() {
+    for source in [
+        "severity_id = true",
+        "severity_id = false",
+        "severity_id = *",
+        "severity_id != null",
+        "severity_id in (true, false)",
+        "severity_id = status_id",
+        "severity_id = abs(7)",
+        "severity_id = 7 + 1",
+        "severity_id = -status_id",
+        "severity_id = -'7'",
+        "severity_id",
+    ] {
+        assert_clean(source);
+    }
+    assert_error("severity_id = null", codes::S1QL_NULL_COMPARISON);
+}
+
+#[test]
+fn the_ocsf_value_hint_sits_beside_the_other_findings() {
+    assert_eq!(
+        found("severity_id = 7 and severity_id = 4"),
+        [codes::S1QL_OCSF_VALUE, codes::S1QL_CONTRADICTION]
+    );
+    // A misspelt path has its own hint, and its value none.
+    assert_eq!(
+        found("actor.usr.type_id = 5"),
+        [codes::S1QL_OCSF_FIELD],
+        "the path, not the value"
+    );
+}
+
+mod search;

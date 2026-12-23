@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | group named = count(dst.port.number = *) by endpoint.name

@@ -329,17 +329,58 @@ pub fn inflight_sysdig(
     })
 }
 
-/// Whether the rule's shard binds *tenant* of *platform*: a run that used
-/// that binding leaves the inflight id record alone. A shard that cannot be
-/// read binds nothing here; the run's own read of it refused the rule first.
-fn shard_binds(
+/// Whether the shard's binding of *tenant* of *platform* is the one a pull or
+/// merge request run used, which then leaves the inflight id record alone:
+/// the shard binds the tenant, and the record's binding does not replace
+/// that one ([`DeploymentRecord::replaces_shards`], the rule of a Sysdig
+/// rename). A shard that cannot be read binds nothing here, and a record
+/// that cannot replaces nothing; the run's own read refused the rule first.
+fn shard_wins(
     fs: &dyn WriteFs,
     workspace: &Path,
     object_uuid: &str,
     platform: &str,
     tenant: &str,
 ) -> bool {
-    Shard::load(fs, workspace, object_uuid).is_ok_and(|shard| shard.get(platform, tenant).is_some())
+    Shard::load(fs, workspace, object_uuid).is_ok_and(|shard| {
+        shard.get(platform, tenant).is_some()
+            && !DeploymentRecord::load(fs, workspace, object_uuid)
+                .is_ok_and(|record| record.replaces_shards(&shard, platform, tenant))
+    })
+}
+
+/// [`inflight_used`] for Sysdig: *binding*, as the run left it, is recorded
+/// whole with *change*, unless the shard's binding is the one it used. A
+/// binding that replaces the shard's keeps its `replaces` when the run
+/// finished the replacement: such a run cannot write the shard, whose
+/// deleted rule would else win over the record's.
+///
+/// # Errors
+///
+/// As [`inflight_sysdig`].
+pub fn inflight_sysdig_used(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    tenant: &str,
+    binding: &super::sysdig::SysdigBinding,
+    change: &Change,
+) -> Result<(), StateError> {
+    let platform = super::sysdig::PLATFORM;
+    if shard_wins(fs, workspace, object_uuid, platform, tenant) {
+        return Ok(());
+    }
+    let mut binding = binding.clone();
+    if binding.recorded.replaces.is_none()
+        && let Ok(shard) = Shard::load(fs, workspace, object_uuid)
+        && let Ok(record) = DeploymentRecord::load(fs, workspace, object_uuid)
+        && record.replaces_shards(&shard, platform, tenant)
+    {
+        binding.recorded.replaces = record
+            .sysdig_binding(tenant)
+            .and_then(|held| held.recorded.replaces);
+    }
+    inflight_sysdig(fs, workspace, object_uuid, tenant, &binding, change).map(|_| ())
 }
 
 /// The id the rule's inflight id record binds on *tenant* of *platform*, for
@@ -374,7 +415,7 @@ pub fn inflight_deleted(
 ) -> Result<(), StateError> {
     // The run deleted through the shard's binding, which wins: the record's
     // (another id) is not this delete's.
-    if shard_binds(fs, workspace, object_uuid, platform, tenant) {
+    if shard_wins(fs, workspace, object_uuid, platform, tenant) {
         return Ok(());
     }
     // The id the delete unbinds, as the record held it: named when the
@@ -417,7 +458,7 @@ pub fn inflight_used(
     change: &Change,
 ) -> Result<Option<String>, StateError> {
     // The shard's binding wins: a run that used it leaves the record alone.
-    if shard_binds(fs, workspace, object_uuid, platform, tenant) {
+    if shard_wins(fs, workspace, object_uuid, platform, tenant) {
         return Ok(None);
     }
     let id = record_id(fs, workspace, object_uuid, platform, tenant);
@@ -1136,6 +1177,75 @@ mod inflight_tests {
         shard.save(&OsFs).unwrap();
         inflight_deleted(&OsFs, ws, UUID, "sysdig", "lab").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    /// A pull request's rename of the rule the shard binds is the binding a
+    /// run uses (deployment-state row 3c): the run is listed on it, what it
+    /// left is recorded, `replaces` stays while the shard binds the old rule,
+    /// and a delete forgets it. The shard is never touched.
+    #[test]
+    fn a_rename_of_the_shards_sysdig_rule_is_used_and_deleted_in_the_record() {
+        use super::super::sysdig::Replaced;
+        use super::{inflight_sysdig, inflight_sysdig_used, inflight_used};
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard.set_sysdig("lab", &sysdig("50", vec![101])).unwrap();
+        shard.save(&OsFs).unwrap();
+        let shard_before = Shard::load(&OsFs, ws, UUID).unwrap();
+        let renamed = |policies: Vec<i64>| {
+            let mut binding = sysdig("60", policies);
+            binding.recorded.replaces = Some(Replaced::new("50", "former"));
+            binding
+        };
+        let held = || {
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            (
+                record.sysdig_binding("lab"),
+                record.changes_of("sysdig", "lab").to_vec(),
+            )
+        };
+        inflight_sysdig(&OsFs, ws, UUID, "lab", &renamed(vec![101]), &change(7)).unwrap();
+        // Another pull request's run used it.
+        let used = inflight_used(&OsFs, ws, UUID, "sysdig", "lab", &change(41)).unwrap();
+        assert_eq!(used.as_deref(), Some("60"));
+        assert_eq!(
+            held(),
+            (Some(renamed(vec![101])), vec![change(7), change(41)])
+        );
+        // One that moved it to another policy records that too.
+        inflight_sysdig_used(&OsFs, ws, UUID, "lab", &renamed(vec![102]), &change(42)).unwrap();
+        let listed = vec![change(7), change(41), change(42)];
+        assert_eq!(held(), (Some(renamed(vec![102])), listed.clone()));
+        // One that deleted rule 50 still says it is replaced: the shard binds it.
+        let finished = sysdig("60", vec![103]);
+        inflight_sysdig_used(&OsFs, ws, UUID, "lab", &finished, &change(42)).unwrap();
+        assert_eq!(held(), (Some(renamed(vec![103])), listed));
+        inflight_deleted(&OsFs, ws, UUID, "sysdig", "lab").unwrap();
+        assert_eq!(held(), (None, vec![]));
+        assert_eq!(Shard::load(&OsFs, ws, UUID).unwrap(), shard_before);
+    }
+
+    /// A record that replaces another rule than the shard's does not win: the
+    /// run used the shard's binding, and the record is left alone.
+    #[test]
+    fn a_rename_of_another_rule_than_the_shards_is_left_alone() {
+        use super::super::sysdig::Replaced;
+        use super::{inflight_sysdig, inflight_sysdig_used, inflight_used};
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard.set_sysdig("lab", &sysdig("50", vec![])).unwrap();
+        shard.save(&OsFs).unwrap();
+        let mut renamed = sysdig("60", vec![101]);
+        renamed.recorded.replaces = Some(Replaced::new("51", "former"));
+        inflight_sysdig(&OsFs, ws, UUID, "lab", &renamed, &change(7)).unwrap();
+        let before = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        let used = inflight_used(&OsFs, ws, UUID, "sysdig", "lab", &change(41)).unwrap();
+        assert_eq!(used, None);
+        inflight_sysdig_used(&OsFs, ws, UUID, "lab", &sysdig("50", vec![]), &change(41)).unwrap();
+        inflight_deleted(&OsFs, ws, UUID, "sysdig", "lab").unwrap();
+        assert_eq!(DeploymentRecord::load(&OsFs, ws, UUID).unwrap(), before);
     }
 
     use std::path::Path;

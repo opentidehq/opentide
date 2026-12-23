@@ -29,6 +29,7 @@ use crate::connector::{
     DeployRequest, DeployScope, Operation, RULE_GONE, TenantContext, TenantState,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
+use crate::deploy::listing::Listings;
 use crate::deploy::outcome::IdChange;
 use crate::error::ConnectorError;
 
@@ -68,20 +69,21 @@ pub fn marker_ids(content: &str) -> Vec<String> {
         .collect()
 }
 
-/// One YARA file as the tenant listed it.
+/// One YARA file as the tenant listed it, or as the run created it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YaraFile {
     /// Its id, `None` when the tenant listed `null`.
     pub id: Option<String>,
     /// The source it is in, `None` when it has none.
     pub source_id: Option<String>,
-    /// The markers its `content` carries ([`marker_ids`]).
+    /// The markers its `content` carries ([`marker_ids`]); of a file the run created, its own
+    /// rule's alone.
     pub markers: Vec<String>,
 }
 
 /// Why a listing does not say what the tenant holds.
 #[derive(Debug, Clone)]
-enum Incomplete {
+pub(super) enum Incomplete {
     /// A page failed or did not read.
     Failed(String),
     /// [`PAGE_CAP`] pages read, with more to read.
@@ -91,28 +93,37 @@ enum Incomplete {
 }
 
 /// A tenant's listing, read or not complete.
-type Listed = Result<Arc<Vec<YaraFile>>, Incomplete>;
+pub(super) type Listed = Result<Arc<Vec<YaraFile>>, Incomplete>;
 
-/// A tenant's listing for the run, `None` until a rule needs it.
-#[derive(Default)]
-pub(super) struct Cache(tokio::sync::Mutex<Option<Listed>>);
+/// The listings of a run, by tenant name ([`Listings`]): each read on the first rule of its
+/// tenant that needs it and kept, one that is not complete with it.
+pub(super) type Cache = Listings<Listed>;
 
-impl Cache {
-    /// The run's listing, read by the first caller and kept, a listing that is not complete
-    /// with it. A failure of the tenant or an interrupt is returned and not kept.
-    async fn listing(&self, client: Client<'_>) -> Result<Listed, DeployError> {
-        let mut held = self.0.lock().await;
-        if let Some(listed) = held.as_ref() {
-            return Ok(listed.clone());
+/// The run's listing of *client*'s tenant. A failure of the tenant or an interrupt is returned
+/// and not kept.
+async fn listing(client: Client<'_>, cache: &Cache) -> Result<Listed, DeployError> {
+    let load = || async move {
+        match list(client).await {
+            Ok(files) => Ok(Ok(Arc::new(files))),
+            Err(Stopped::Incomplete(why)) => Ok(Err(why)),
+            Err(Stopped::Tenant(error)) => Err(*error),
         }
-        let listed = match list(client).await {
-            Ok(files) => Ok(Arc::new(files)),
-            Err(Stopped::Incomplete(why)) => Err(why),
-            Err(Stopped::Tenant(error)) => return Err(*error),
-        };
-        *held = Some(listed.clone());
-        Ok(listed)
-    }
+    };
+    let listed = cache.get(&client.cx.tenant.label.tenant, load).await?;
+    Ok(Listed::clone(&listed))
+}
+
+/// Keeps *tenant*'s listing of the run in step with a file the run wrote: *id* leaves it, and
+/// *file*, the one created under that id, takes its place. An incomplete listing stays one.
+fn noted(cache: &Cache, tenant: &str, id: &str, file: Option<YaraFile>) {
+    let id = id.to_owned();
+    cache.note(tenant, move |listed| {
+        if let Ok(files) = listed {
+            let files = Arc::make_mut(files);
+            files.retain(|held| held.id.as_deref() != Some(&id));
+            files.extend(file.clone());
+        }
+    });
 }
 
 /// The state one run keeps for a HarfangLab tenant: its YARA listing, empty until a rule needs
@@ -123,17 +134,14 @@ pub fn tenant_state() -> TenantState {
     TenantState::of(AssertUnwindSafe(Cache::default()))
 }
 
-/// The YARA files the run listed on the tenant of *state*, when it listed them completely. It
-/// never lists: `None` before a rule needed the listing, while one is being read, and after one
-/// that was not complete.
+/// The YARA files the run listed on *tenant*, the one of *state*, when it listed them
+/// completely, with the files the run created since and without those it deleted. It never lists: `None` before a rule needed the
+/// listing, while one is being read, and after one that was not complete.
 #[must_use]
-pub fn listed(state: &TenantState) -> Option<Arc<Vec<YaraFile>>> {
+pub fn listed(state: &TenantState, tenant: &str) -> Option<Arc<Vec<YaraFile>>> {
     let cache = state.get::<AssertUnwindSafe<Cache>>()?;
-    let held = cache.0.0.try_lock().ok()?;
-    match held.as_ref() {
-        Some(Ok(files)) => Some(Arc::clone(files)),
-        _ => None,
-    }
+    let listed = cache.0.kept(tenant)?;
+    listed.as_ref().as_ref().ok().map(Arc::clone)
 }
 
 /// Why a listing stopped.
@@ -249,7 +257,16 @@ fn file_of(item: &Json) -> Result<YaraFile, Stopped> {
 /// The source the tenant's YARA files go to, as compile picks it: `yara_source_id`, else the
 /// deprecated `source_id`; a blank one is not set.
 pub(crate) fn yara_source(cx: TenantContext<'_>) -> Result<Option<String>, ConnectorError> {
-    for key in ["yara_source_id", "source_id"] {
+    kind_source(cx, "yara_source_id")
+}
+
+/// The source a kind's rules go to: the tenant's *key*, else the deprecated `source_id`; a
+/// blank one is not set.
+pub(super) fn kind_source(
+    cx: TenantContext<'_>,
+    key: &str,
+) -> Result<Option<String>, ConnectorError> {
+    for key in [key, "source_id"] {
         if let Some(value) = cx.tenant.optional_secret(key)?
             && !value.expose().trim().is_empty()
         {
@@ -277,7 +294,7 @@ async fn find(
                 .to_owned(),
         ));
     };
-    Ok(match cache.listing(client).await? {
+    Ok(match listing(client, cache).await? {
         Ok(files) => Listing::Complete(candidates(&files, source, uuid)),
         Err(Incomplete::Failed(why)) => return Err(lookup_failed(why)),
         Err(Incomplete::Capped(read)) => Listing::Capped { read },
@@ -285,12 +302,21 @@ async fn find(
     })
 }
 
-/// The ids of *files* that carry the marker *uuid* and are in *source*.
-fn candidates(files: &[YaraFile], source: &str, uuid: &str) -> Vec<String> {
+/// The *files* that carry the marker *uuid* and are in *source*.
+fn carriers<'f>(
+    files: &'f [YaraFile],
+    source: &'f str,
+    uuid: &'f str,
+) -> impl Iterator<Item = &'f YaraFile> {
     files
         .iter()
-        .filter(|file| file.source_id.as_deref() == Some(source))
-        .filter(|file| file.markers.iter().any(|marker| marker == uuid))
+        .filter(move |file| file.source_id.as_deref() == Some(source))
+        .filter(move |file| file.markers.iter().any(|marker| marker == uuid))
+}
+
+/// The ids of *files* that carry the marker *uuid* and are in *source*.
+fn candidates(files: &[YaraFile], source: &str, uuid: &str) -> Vec<String> {
+    carriers(files, source, uuid)
         .filter_map(|file| file.id.clone())
         .collect()
 }
@@ -303,66 +329,96 @@ async fn proven_gone(
     source: Option<&str>,
     id: &str,
 ) -> Result<(), DeployError> {
-    let kept = "Nothing was written and the recorded id is kept.";
-    let why = if source.is_none() {
-        format!(
-            "YARA file {id} answered 404, and with no `yara_source_id` or `source_id` set \
-             nothing proves it gone. {kept}"
-        )
-    } else {
-        match cache.listing(client).await? {
-            Ok(files) => match files.iter().find(|file| file.id.as_deref() == Some(id)) {
-                None => return Ok(()),
-                Some(file) => format!(
-                    "YARA file {id} answered 404, but the tenant lists it in {}: check \
-                     `yara_source_id`. {kept}",
-                    file.source_id
-                        .as_deref()
-                        .map_or_else(|| "no source".to_owned(), |held| format!("source {held}"))
-                ),
-            },
-            Err(_) => format!(
-                "YARA file {id} answered 404, and the list of YARA files could not be read \
-                 completely, so it is not known to be gone. {kept}"
-            ),
-        }
+    let Some(why) = not_proven_gone(client, cache, source, id).await? else {
+        return Ok(());
     };
+    let why = format!("{why}. Nothing was written and the recorded id is kept.");
     Err(DeployError::rule(
         DeployFailure::new(RULE_LOOKUP_FAILED, why).with_field("rule_id", id),
     ))
 }
 
-/// The listings one drift run reads, one per tenant (by name), each read on the first rule of its
-/// tenant that needs it and kept for the run ([`crate::connector::Auditor::begin_run`] forgets
-/// them).
-#[derive(Default)]
-pub(super) struct Listings(std::sync::Mutex<std::collections::BTreeMap<String, Arc<Cache>>>);
-
-impl std::fmt::Debug for Listings {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Listings")
+/// Why the recorded *id*, which answered `404`, is not proven gone: `None` when the complete
+/// listing holds it in no source.
+///
+/// # Errors
+///
+/// The tenant's failure while listing, or an interrupt.
+pub(super) async fn not_proven_gone(
+    client: Client<'_>,
+    cache: &Cache,
+    source: Option<&str>,
+    id: &str,
+) -> Result<Option<String>, DeployError> {
+    if source.is_none() {
+        return Ok(Some(format!(
+            "YARA file {id} answered 404, and with no `yara_source_id` or `source_id` set \
+             nothing proves it gone"
+        )));
     }
+    Ok(match listing(client, cache).await? {
+        Ok(files) => files
+            .iter()
+            .find(|file| file.id.as_deref() == Some(id))
+            .map(|file| {
+                format!(
+                    "YARA file {id} answered 404, but the tenant lists it in {}: check \
+                     `yara_source_id`",
+                    file.source_id
+                        .as_deref()
+                        .map_or_else(|| "no source".to_owned(), |held| format!("source {held}"))
+                )
+            }),
+        Err(_) => Some(format!(
+            "YARA file {id} answered 404, and the list of YARA files could not be read \
+             completely, so it is not known to be gone"
+        )),
+    })
 }
 
-impl Listings {
-    /// Forgets every tenant's listing: a run never answers with an older run's.
-    pub(super) fn forget(&self) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-    }
+/// What the complete listing says of the files that carry the marker *uuid*, after both
+/// addresses of a recorded value that is the rule's UUID answered `404` (harfanglab-1.0 1.25).
+pub(super) enum Marked {
+    /// No file of the YARA source carries it, or the tenant has no YARA source: the copy is
+    /// proven gone.
+    None,
+    /// The listing could not be read completely: why nothing is proven.
+    Unread(String),
+    /// The ids of the files of the YARA source that carry it (`with no id` for a file the
+    /// listing gives none).
+    Files(Vec<String>),
+}
 
-    /// The listing of *tenant* for the run, not read until a rule needs it.
-    pub(super) fn of(&self, tenant: &str) -> Arc<Cache> {
-        Arc::clone(
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(tenant.to_owned())
-                .or_default(),
-        )
-    }
+/// The files of *source* that carry the marker *uuid*, as a fresh complete listing shows them
+/// ([`Marked`]); a tenant with no YARA source has none.
+///
+/// # Errors
+///
+/// The tenant's failure while listing, or an interrupt.
+pub(super) async fn marked_files(
+    client: Client<'_>,
+    cache: &Cache,
+    source: Option<&str>,
+    uuid: &str,
+) -> Result<Marked, DeployError> {
+    let Some(source) = source else {
+        return Ok(Marked::None);
+    };
+    let Ok(files) = listing(client, cache).await? else {
+        return Ok(Marked::Unread(format!(
+            "the Sigma rule and the YARA file {uuid} answered 404, and the list of YARA files \
+             could not be read completely, so it is not known that no file carries the rule's \
+             marker"
+        )));
+    };
+    let ids: Vec<String> = carriers(&files, source, uuid)
+        .map(|file| file.id.clone().unwrap_or_else(|| "with no id".to_owned()))
+        .collect();
+    Ok(if ids.is_empty() {
+        Marked::None
+    } else {
+        Marked::Files(ids)
+    })
 }
 
 /// What drift's lookup by marker found (harfanglab-1.0, "Drift read-back"): no candidate, or the
@@ -399,8 +455,7 @@ pub(super) async fn drift_find(
     uuid: &str,
 ) -> Result<Found, AuditError> {
     let source = source.ok_or(AuditError::coded(RULE_LOOKUP_FAILED))?;
-    let files = cache
-        .listing(client)
+    let files = listing(client, cache)
         .await
         .map_err(|error| audit_failure(&error))?
         .map_err(|_| AuditError::coded(RULE_LOOKUP_FAILED))?;
@@ -425,8 +480,7 @@ pub(super) async fn drift_gone(
     if source.is_none() {
         return Err(failed);
     }
-    let files = cache
-        .listing(client)
+    let files = listing(client, cache)
         .await
         .map_err(|error| audit_failure(&error))?
         .map_err(|_| failed)?;
@@ -482,6 +536,12 @@ impl Client<'_> {
     }
 }
 
+/// The `content` of a compiled body.
+fn content_of(body: &[u8]) -> Option<String> {
+    let body: Json = serde_json::from_slice(body).ok()?;
+    Some(body.get("content")?.as_str()?.to_owned())
+}
+
 /// A YARA rule's deploy (deployment-state, "Deploy decisions", rows 3b, 4 and 7): *rule* is its
 /// compiled body, empty for a delete that sends none.
 pub(super) async fn deploy(
@@ -520,10 +580,26 @@ pub(super) async fn deploy(
     } else {
         request.uuid.as_deref().unwrap_or(&request.rule_id)
     };
+    let tenant = cx.tenant.label.tenant.as_str();
     let apply = |target: Target| async move {
         match target {
             Target::Create => {
                 let id = client.create_yara_file(rule).await?;
+                if let Some(id) = &id {
+                    // Its own rule's marker alone: a signature is sent as written, and another
+                    // rule whose uuid it holds too must not adopt a file this rule records.
+                    let mut markers = content_of(rule)
+                        .as_deref()
+                        .map(marker_ids)
+                        .unwrap_or_default();
+                    markers.retain(|marker| marker == uuid);
+                    let file = YaraFile {
+                        id: Some(id.clone()),
+                        source_id: source.map(str::to_owned),
+                        markers,
+                    };
+                    noted(cache, tenant, id, Some(file));
+                }
                 let mut done = DeployOutcome::new(id.clone(), Operation::Create);
                 // A blank record is a create that gave no id: the rule fails.
                 done.id_change = Some(IdChange::Record(id.unwrap_or_default()));
@@ -531,6 +607,7 @@ pub(super) async fn deploy(
             }
             Target::Existing(id) if request.operation == Operation::Delete => {
                 if client.delete_rule(super::Kind::Yara, &id).await? {
+                    noted(cache, tenant, &id, None);
                     Ok(Sent::Done(DeployOutcome::new(Some(id), Operation::Delete)))
                 } else {
                     proven_gone(client, cache, source, &id).await?;
@@ -556,7 +633,13 @@ pub(super) async fn deploy(
             }
         }
     };
-    adopt::deploy(&CODES, request, || find(client, cache, source, uuid), apply).await
+    adopt::deploy(
+        &CODES,
+        request,
+        |_| find(client, cache, source, uuid),
+        apply,
+    )
+    .await
 }
 
 #[cfg(test)]

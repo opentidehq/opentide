@@ -49,7 +49,7 @@ pub use opentide_core::{
 pub use opentide_highlight::{HighlightResult, HighlightToken, SemanticTokens};
 
 use crate::tide::TideAnalyzeResult;
-use opentide_highlight::{HighlightSpec, encode_lsp_semantic_tokens};
+use opentide_highlight::{HighlightSpec, Setting, encode_lsp_semantic_tokens};
 
 // The README's example runs as a doctest, so the crates.io page cannot drift.
 #[doc = include_str!("../README.md")]
@@ -914,7 +914,7 @@ pub fn hover(
                 if let Some(md) = splunk_macro_hover(host, text, &inj, inner) {
                     return Some(md);
                 }
-                return query_hover(inj.language, &inj.inner, inner, &inj.platform);
+                return query_hover(inj.language, &inj.inner, inner, &inj.editor_setting());
             }
             // Only a Sysdig rule, and only with snapshots, pays for the
             // cursor and the policies (the throughput budgets).
@@ -929,7 +929,7 @@ pub fn hover(
             let workspace = workspace_index(host);
             crate::tide::hover_tide_scoped(text, offset, &workspace, host.signal_scope().as_ref())
         }
-        query => query_hover(query, text, offset, ""),
+        query => query_hover(query, text, offset, &Setting::default()),
     }
 }
 
@@ -1001,18 +1001,23 @@ pub fn splunk_macro_entry(host: &dyn WorkspaceHost, text: &str, offset: usize) -
 }
 
 /// Hover inside one query language: its engine's, then, for the Elastic
-/// languages, the ECS field under the cursor. `platform` selects the KQL and
-/// Lucene dialects.
-fn query_hover(language: LanguageId, text: &str, offset: usize, platform: &str) -> Option<String> {
+/// languages, the ECS field under the cursor. The setting's platform selects the
+/// KQL and Lucene dialects, and its profile S1QL's (a hunt is a pipeline).
+fn query_hover(
+    language: LanguageId,
+    text: &str,
+    offset: usize,
+    setting: &Setting<'_>,
+) -> Option<String> {
     // Configuration hover needs the file's path (configuration_hover), and
     // Tide YAML is not a query language: neither has an engine.
     if let Some(inner) = inner_query(language, text, offset) {
-        return query_hover(inner.language, &inner.text, inner.offset, platform);
+        return query_hover(inner.language, &inner.text, inner.offset, setting);
     }
     let engine = engines::engine(language)?;
     engine
-        .hover(text, offset, &editor_setting(platform))
-        .or_else(|| ecs_applies(language, platform).then(|| ecs::hover(text, offset))?)
+        .hover(text, offset, setting)
+        .or_else(|| ecs_applies(language, setting.platform).then(|| ecs::hover(text, offset))?)
 }
 
 /// The query the cursor is in inside ES|QL's `KQL("…")` or `QSTR("…")` (#4475): its own
@@ -1025,14 +1030,6 @@ fn inner_query(
     (language == LanguageId::Esql)
         .then(|| opentide_esql::query_at(text, offset))
         .flatten()
-}
-
-/// What the editor hooks read: the platform, which picks the dialect.
-fn editor_setting(platform: &str) -> opentide_highlight::Setting<'_> {
-    opentide_highlight::Setting {
-        platform,
-        ..opentide_highlight::Setting::default()
-    }
 }
 
 /// Whether a query in `language` on `platform` reads ECS fields: ES|QL, EQL,
@@ -1089,7 +1086,7 @@ pub fn completions(
                 if let Some(items) = splunk_macro_completions(host, text, &inj, &query, at) {
                     return items;
                 }
-                return query_completions(inj.language, &query, at, &inj.platform);
+                return query_completions(inj.language, &query, at, &inj.editor_setting());
             }
             if let Some(policies) = sysdig_policies_for(host, text) {
                 let cursor = crate::tide::yaml_cursor(text, offset);
@@ -1107,7 +1104,7 @@ pub fn completions(
                 host.signal_scope().as_ref(),
             )
         }
-        query => query_completions(query, text, offset, ""),
+        query => query_completions(query, text, offset, &Setting::default()),
     }
 }
 
@@ -1115,18 +1112,18 @@ fn query_completions(
     language: LanguageId,
     text: &str,
     offset: usize,
-    platform: &str,
+    setting: &Setting<'_>,
 ) -> Vec<CompletionItem> {
     // Configuration completion needs the file's path
     // (configuration_completions): no engine, as for Tide YAML.
     if let Some(inner) = inner_query(language, text, offset) {
-        return query_completions(inner.language, &inner.text, inner.offset, platform);
+        return query_completions(inner.language, &inner.text, inner.offset, setting);
     }
     let Some(engine) = engines::engine(language) else {
         return Vec::new();
     };
-    let mut items = engine.completions(text, offset, &editor_setting(platform));
-    if ecs_applies(language, platform) {
+    let mut items = engine.completions(text, offset, setting);
+    if ecs_applies(language, setting.platform) {
         ecs::complete(language, text, offset, &mut items);
     }
     items
@@ -1162,9 +1159,9 @@ pub fn signature_help(
     match language {
         LanguageId::TideYaml => {
             let (inj, inner) = crate::tide::injection_at_offset(text, offset)?;
-            query_signature_help(inj.language, &inj.inner, inner, &inj.platform)
+            query_signature_help(inj.language, &inj.inner, inner, &inj.editor_setting())
         }
-        query => query_signature_help(query, text, offset, ""),
+        query => query_signature_help(query, text, offset, &Setting::default()),
     }
 }
 
@@ -1172,9 +1169,9 @@ fn query_signature_help(
     language: LanguageId,
     text: &str,
     offset: usize,
-    platform: &str,
+    setting: &Setting<'_>,
 ) -> Option<SignatureHelp> {
-    engines::engine(language)?.signature_help(text, offset, &editor_setting(platform))
+    engines::engine(language)?.signature_help(text, offset, setting)
 }
 
 #[cfg(test)]

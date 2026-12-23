@@ -493,6 +493,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_nrt_query`](#microsoft_defender_nrt_query) | A Microsoft Defender rule runs continuously (`frequency: NRT`), and its query is one Microsoft documents NRT cannot run. |
 | [`microsoft_defender_placeholder_limit`](#microsoft_defender_placeholder_limit) | A Microsoft Defender alert title or description references more than the three columns Graph accepts. |
 | [`microsoft_defender_required_columns`](#microsoft_defender_required_columns) | A Microsoft Defender query's output lacks a column a custom detection needs. |
+| [`microsoft_defender_route_not_found`](#microsoft_defender_route_not_found) | Graph answered `404` to a Microsoft Defender rule call, but not with its own not-found for the rule, so the rule was not read as gone or absent and nothing was written. |
 | [`microsoft_defender_rule_absent`](#microsoft_defender_rule_absent) | A Microsoft Defender rule to disable is not on the tenant, so nothing was disabled or created. |
 | [`microsoft_defender_rule_conflict`](#microsoft_defender_rule_conflict) | Graph refused to create a Microsoft Defender rule because another rule most likely holds its display name or alert title. |
 | [`microsoft_defender_schema`](#microsoft_defender_schema) | A Microsoft Defender block's `schema` names another schema. |
@@ -542,35 +543,49 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`risk_band`](#risk_band) | The risk score is outside the band of the rule's severity. |
 | [`rule_status_unknown`](#rule_status_unknown) | A `sharing.toml` block lists a rule status your configuration does not declare. |
 | [`s1ql_all_field_search`](#s1ql_all_field_search) | `* contains …` or `* matches …` in an S1QL query: valid, but it searches every field, which is slow in a rule body. |
+| [`s1ql_ambiguous_hyphen`](#s1ql_ambiguous_hyphen) | A hyphen without spaces in a SentinelOne hunt joins names of which the query already uses one (`total-errors` after `total`), so SentinelOne cannot tell a name from a subtraction and refuses it (HTTP 400 `Identifier is ambiguous`). |
 | [`s1ql_any_quoted_field`](#s1ql_any_quoted_field) | A string literal in the field list of `any()` or `all()`, which SentinelOne refuses (HTTP 400 `Expected ")"`): the list takes bare field names, with an escaped space for a name that holds one. |
 | [`s1ql_anycase_eq`](#s1ql_anycase_eq) | `=:anycase` or `==:anycase` in an S1QL query, which matches nothing on a populated field: write `in:anycase ('value')`. |
 | [`s1ql_backtick`](#s1ql_backtick) | A backtick-quoted name in an S1QL query, which SentinelOne refuses (`Don't understand [`]`): write the dotted field name bare. |
 | [`s1ql_bare_star`](#s1ql_bare_star) | A SentinelOne rule body is `*`, or starts with a `*` that is not the left side of `contains` or `matches`: the console refuses it (`Don't understand [*]`). |
 | [`s1ql_bracket_key`](#s1ql_bracket_key) | A bracketed key (`field['key']`) in an S1QL query, which SentinelOne refuses (HTTP 400). |
+| [`s1ql_columns_star`](#s1ql_columns_star) | A SentinelOne hunt asks for every column with `columns *`, which SentinelOne refuses (HTTP 400). |
+| [`s1ql_command_position`](#s1ql_command_position) | A command of a SentinelOne hunt stands where SentinelOne refuses it. |
 | [`s1ql_contradiction`](#s1ql_contradiction) | An S1QL query ANDs one field with `=` to two different literals: no event carries both, so it matches nothing. Write `field in ('a', 'b')`. |
+| [`s1ql_dot_quote`](#s1ql_dot_quote) | A `columns`, `group` or `let` of a SentinelOne hunt names a field with a quoted key after a dot (`unmapped."user id"`), which SentinelOne refuses there (HTTP 400). |
+| [`s1ql_duplicate_let`](#s1ql_duplicate_let) | A `let` of a SentinelOne hunt defines a name that a `let` of the same pipeline has already defined, which SentinelOne refuses (HTTP 400 `duplicate definition of field`). |
 | [`s1ql_event_type_case`](#s1ql_event_type_case) | An S1QL `event.type` or `event.category` compared to a value that equals a documented one only without regard to case: `event.type` is matched exactly, so the rule matches nothing. |
 | [`s1ql_field_near_miss`](#s1ql_field_near_miss) | A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own. |
+| [`s1ql_first_last_without_sort`](#s1ql_first_last_without_sort) | A `group` of a SentinelOne hunt uses `first()` or `last()` with no `sort` before it, which SentinelOne refuses (`requires a previous sort command`). |
 | [`s1ql_hyphen_field`](#s1ql_hyphen_field) | A hyphen without spaces joins two dotted field names into one name in an S1QL query (`a.b-c.d`), which is null when no such field exists: write `a.b - c.d` to subtract. |
 | [`s1ql_indexed_array`](#s1ql_indexed_array) | An indexed array field (`resources[0].name`, or the name quoted) in an S1QL query, which SentinelOne refuses (HTTP 400): use the `[*]` wildcard accessor. |
 | [`s1ql_legacy_operator`](#s1ql_legacy_operator) | An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning). |
 | [`s1ql_literal_backslash`](#s1ql_literal_backslash) | A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`. |
+| [`s1ql_named_subquery`](#s1ql_named_subquery) | A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support. |
+| [`s1ql_nolimit_subquery`](#s1ql_nolimit_subquery) | A SentinelOne hunt has a `nolimit` and a membership subquery (`field in (filter | ...)`), which SentinelOne refuses together. |
 | [`s1ql_not_star`](#s1ql_not_star) | `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`. |
-| [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
+| [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
 | [`s1ql_ocsf_field`](#s1ql_ocsf_field) | A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event. |
+| [`s1ql_ocsf_value`](#s1ql_ocsf_value) | A literal compared with an OCSF enum attribute in an S1QL query (`severity_id`, `class_uid`, any `*_id`) is not one of the numbers OCSF defines for it, so no OCSF-normalised event carries it. |
 | [`s1ql_parse_error`](#s1ql_parse_error) | The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`. |
 | [`s1ql_pipe_in_rule`](#s1ql_pipe_in_rule) | A SentinelOne rule body holds a single `|`: a rule body is one filter expression, and the console refuses a pipeline (`Don't understand [|]`). |
+| [`s1ql_presence_in_expression`](#s1ql_presence_in_expression) | A SentinelOne hunt uses `field = *` as a value: in `let`, in `columns`, or in the argument of an aggregate. SentinelOne refuses it there (HTTP 400 `Don't understand [*]`). |
 | [`s1ql_regex_backslash`](#s1ql_regex_backslash) | A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash. |
 | [`s1ql_regex_dot`](#s1ql_regex_dot) | An unescaped dot between two word characters in the pattern of an S1QL `matches`, which matches any character. |
 | [`s1ql_regex_too_long`](#s1ql_regex_too_long) | The pattern of an S1QL `matches` is longer than 1,000 bytes, SentinelOne's ceiling for a regular expression. |
-| [`s1ql_shortcut_field`](#s1ql_shortcut_field) | A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body: SentinelOne auto-disables the rule (`Don't understand [#]`). Name the fields. |
+| [`s1ql_shortcut_field`](#s1ql_shortcut_field) | A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body, where SentinelOne auto-disables the rule, or after a `|` in a hunt, which it refuses (`Don't understand [#]`). Name the fields. |
+| [`s1ql_sort_direction`](#s1ql_sort_direction) | A key of `sort` in a SentinelOne hunt is followed by `asc` or `desc`, which SentinelOne refuses (HTTP 400). |
 | [`s1ql_subquery_leading_not`](#s1ql_subquery_leading_not) | A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term. |
+| [`s1ql_subquery_position`](#s1ql_subquery_position) | A membership subquery (`field in (filter | ...)`) of a SentinelOne hunt stands after a `group`, a `sort` or a `limit`, which SentinelOne refuses (HTTP 400 `subqueries can't be used after group, sort, or limit`). |
 | [`s1ql_subquery_too_long`](#s1ql_subquery_too_long) | A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses. |
+| [`s1ql_unknown_command`](#s1ql_unknown_command) | A stage of a SentinelOne hunt starts with a word that is no PowerQuery command, so SentinelOne refuses the query (HTTP 400 `Unknown command`). |
 | [`s1ql_unknown_function`](#s1ql_unknown_function) | A call to a name the S1QL function reference does not list, which SentinelOne refuses (HTTP 400 `Unknown function`). |
 | [`s1ql_unparenthesised_negation`](#s1ql_unparenthesised_negation) | A `!` or `not` in an S1QL query negates the bare field, not the comparison that follows (or stands before `in` or a word operator): the rule matches nothing, or every event. Write `!(field contains 'x')`. |
 | [`schema_missing`](#schema_missing) | An object has no `metadata.schema`, so no schema can check it. |
 | [`schema_validation`](#schema_validation) | An object does not match the schema its `metadata.schema` names. |
 | [`schemas_fresh`](#schemas_fresh) | Every JSON schema this opentide version generates exists and matches what `opentide generate schemas` writes now. |
 | [`scope_no_match`](#scope_no_match) | A `--file`, `--uuid` or `--type` selection matched no object, so nothing was validated. |
+| [`search_language`](#search_language) | A search under `response.procedure.searches` sets `language` with a `system` other than `elastic`, or to a value that is not one of Elastic's languages. |
 | [`self_signal`](#self_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries. |
 | [`sentinel_frequency`](#sentinel_frequency) | A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days. |
 | [`sentinel_lookback`](#sentinel_lookback) | A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency. |
@@ -584,13 +599,13 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
 | [`sigma_aggregation`](#sigma_aggregation) | A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented. |
 | [`sigma_all_of_them`](#sigma_all_of_them) | A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`. |
-| [`sigma_attribute_type`](#sigma_attribute_type) | A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `condition` that is null or not a string, or a `timespan` that is not `<n>[smhdMy]`. |
+| [`sigma_attribute_type`](#sigma_attribute_type) | A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is `.inf` or `.nan`, or a `timespan` that is not `<n>[smhdMy]`. |
 | [`sigma_comparison_decimal`](#sigma_comparison_decimal) | A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only). |
 | [`sigma_duplicate_key`](#sigma_duplicate_key) | A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test. |
-| [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block. |
+| [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block, or is one with host bits set (`10.0.0.1/8` for `10.0.0.0/8`). |
 | [`sigma_invalid_regex`](#sigma_invalid_regex) | A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning). |
-| [`sigma_missing_attribute`](#sigma_missing_attribute) | A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory. |
-| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`). |
+| [`sigma_missing_attribute`](#sigma_missing_attribute) | A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource` (with a `category`, a `product` or a `service`), `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory. |
+| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`). |
 | [`sigma_modifier_unsupported`](#sigma_modifier_unsupported) | A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule. |
 | [`sigma_parse_error`](#sigma_parse_error) | The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line, an escape YAML does not have in a double-quoted string) or a condition with a syntax error; only the first is reported. |
 | [`sigma_pattern_matches_none`](#sigma_pattern_matches_none) | A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection. |
@@ -1578,6 +1593,8 @@ Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefe
 
 When GravityZone refused a create for its name, or a retried create may have landed, and the listing then fails, the rule keeps that failure (`bitdefender_name_conflict`, `bitdefender_create_unconfirmed`) and this code is a warning before it.
 
+The same code is reported when GravityZone answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ### Example
 
 ```text illustrative
@@ -1587,6 +1604,8 @@ bitdefender_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-00000
 ### How to fix
 
 Run the deploy again. If it keeps failing, check that the API key may call `getCustomRulesList` (the Incidents API).
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## bitdefender_rule_missing
 
@@ -1847,7 +1866,7 @@ Run `opentide migrate carbon-black-report --apply`, or delete the key. On its ne
 
 A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field.
 
-Severity: warning. Reported by the query checks and the language server on `configurations.carbon_black_cloud.query`, and on hunts whose `system` is `carbon_black_cloud`, at the field name, with the field it is close to as the suggestion. The field list is the engine's Carbon Black process search catalog. A field far from every catalog field is not reported, because the catalog may not list it.
+Severity: warning. Reported by `opentide lint` (its `queries` check), the MCP server's `validate_query` and an editor running `opentide lsp start` on `configurations.carbon_black_cloud.query`, and on hunts whose `system` is `carbon_black_cloud`, at the field name, with the field it is close to as the suggestion. The field list is the engine's Carbon Black process search catalog. A field far from every catalog field is not reported, because the catalog may not list it.
 
 ### Example
 
@@ -2568,6 +2587,8 @@ The same code is reported when:
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the tenant refuses (the sign-in, or a `401` for a new token too) stop the tenant instead (`authentication_failed`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
 
+The same code is reported when CrowdStrike answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ### Example
 
 ```text illustrative
@@ -2577,6 +2598,8 @@ crowdstrike_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-00000
 ### How to fix
 
 Run the deploy again. If it keeps failing, check that the API client may read correlation rules.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## crowdstrike_unsupported
 
@@ -3299,6 +3322,8 @@ Listing the org's rules to find a Datadog rule by its `opentide_uuid` tag failed
 
 Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`) for a rule with no recorded id on the tenant, or a recorded rule gone from it. Deploy looks the rule up by its tag before it creates it (`datadog_rule_adopted`), with `GET /api/v2/security_monitoring/rules`, every page of 100. The listing was refused (a non-2xx answer other than a refused key), stayed rate limited, answered something that is not a list of rules, or held more than 100 000 rules. Deploy never reads a failed listing as "no rule holds the tag", so the rule fails and nothing is written: a create then could make a second copy of a rule an earlier run made.
 
+The same code is reported when Datadog answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept. On a delete or a disable, the same answer is `datadog_request_failed`, and the id is kept too.
+
 ### Example
 
 ```text illustrative
@@ -3308,6 +3333,8 @@ datadog_rule_lookup_failed: the lookup of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9
 ### How to fix
 
 Read the listing's error at the end of the message. A rate limit passes: deploy again. Check that the application key can read detection rules (`security_monitoring_rules_read`). Once the listing answers, deploy again.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## datadog_rule_missing
 
@@ -5193,6 +5220,8 @@ Listing the tenant's rules to find an Exabeam rule by its `opentide:` marker fai
 
 Severity: error. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`) for a rule with no recorded id on the tenant, or a recorded rule whose `PUT` answered `404`. Deploy looks the rule up by the last line of its `description` (`opentide: <uuid>`) before it creates it (`exabeam_rule_adopted`), in the unfiltered `GET /correlation-rules/v2/rules`. The listing was refused (a non-2xx answer other than a refused key), answered something that is not a list of rules, held rules and no `description` to read a marker from, carried a paging member (a next token or link), or counted (`total`, `count`) a number of rules other than the ones it listed. Deploy never reads such a listing as "no rule holds the marker", so the rule fails and nothing is written: a create then could make a second copy of a rule an earlier run made.
 
+The same code is reported when Exabeam answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept. On a delete or a disable, the same answer is `exabeam_request_failed`, and the id is kept too.
+
 ### Example
 
 ```text illustrative
@@ -5202,6 +5231,8 @@ exabeam_rule_lookup_failed: listing the tenant's rules to find the rule with the
 ### How to fix
 
 Read the listing's error at the end of the message. Check that the API key can read correlation rules, and that the tenant's rules carry a description. Once the listing answers whole, deploy again.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## exabeam_rule_missing
 
@@ -6792,6 +6823,8 @@ An adoption whose rule id is not a UUID fails the same way: no marker can name i
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the instance refuses, or an instance that cannot be reached, stop the tenant instead (`google_secops_tenant_unauthorized`, `google_secops_tenant_unreachable`). A listing that failed is not kept: the tenant's next rule lists again.
 
+The same code is reported when Google answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept. On a delete, the same answer is `google_secops_request_failed`, and the id is kept too.
+
 ### Example
 
 ```text illustrative
@@ -6801,6 +6834,8 @@ google_secops_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000
 ### How to fix
 
 Run the deploy again. If it keeps failing, check that the credentials may list rules (`chronicle.rules.list`).
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## google_secops_rule_missing
 
@@ -7547,6 +7582,8 @@ Listing the tenant's event definitions to find a Graylog rule by its opentide ma
 
 Severity: error. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`) for a rule with no recorded id on the tenant, or whose recorded definition is gone. Deploy looks the rule up by its marker before it creates it (`graylog_rule_adopted`), with `GET /api/events/definitions/paginated`, page after page of 100 until the definitions read reach the answer's `pagination.total`. Graylog leaves out of that listing, and of its total, each definition the token's user may not read, and still answers 200, so deploy first reads an id no definition has (`GET /api/events/definitions/000000000000000000000000`): a user that may read every definition is answered Graylog's own 404 (`Event definition <id> doesn't exist`), one that may read none, or only some, 403. Any answer but that 404 is a failed lookup. So is a listing that was refused (a non-2xx answer other than a refused token), that answered something that is not a page of definitions (no `elements` list, or no `pagination.total`), that came back short or empty with fewer definitions read than the largest `pagination.total` a page gave (also when definitions were created or deleted while it was read), or that needed more than 50 pages (5,000 definitions). Deploy never reads a failed lookup as "no definition carries the marker", so the rule fails and nothing is written: a create then could make a second copy of a definition an earlier run made.
 
+The same code is reported when Graylog answers that the recorded definition does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the definition, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ### Example
 
 ```text illustrative
@@ -7556,6 +7593,8 @@ graylog_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000
 ### How to fix
 
 Read the error at the end of the message. For an HTTP 403, give the token's user a role with `eventdefinitions:read`, not limited to one definition (`eventdefinitions:read:<id>`): Graylog's `Event Definition Creator` role and definitions shared with the user are not enough. `opentide doctor --live` checks it. For a 404 that is not Graylog's own, check the tenant's `url` and any proxy in front of it. Once the lookup answers, deploy again. A tenant of more than 5,000 definitions cannot be looked up: remove the definitions it does not need.
+
+When the message says that the tenant still lists the recorded definition, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## graylog_schedule
 
@@ -9510,6 +9549,22 @@ configurations:
 
 Keep the columns the message names in the query's output: `| project Timestamp, ReportId, DeviceId, AccountUpn`.
 
+## microsoft_defender_route_not_found
+
+Graph answered `404` to a Microsoft Defender rule call, but not with its own not-found for the rule, so the rule was not read as gone or absent and nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `microsoft_defender` tenant (microsoft-defender-1.0, 1.11): a `DELETE` (a `REMOVED` rule, or `--prune`), or a `DISABLEMENT`'s `GET` or `PATCH`, of `{base}/opentide-<uuid>` was answered `404`. `opentide deploy retire-staging` never shows this code: a staging copy's `DELETE` answered the same way is `staging_retire_failed`, whose message is this one's. Only a JSON body whose `error.message` names the rule id, and not its path `/opentide-<uuid>`, is Graph's not-found for the rule. Any other `404` (an empty body, an HTML page, or a message that echoes the request URI, such as ASP.NET's `No HTTP resource was found that matches the request URI '…'`) is a route's: a proxy, a wrong base URL or an API version Graph does not serve there. Behind it the rule may still run, so the rule fails on that tenant instead of being skipped. A staging copy's binding is kept for the next run.
+
+### Example
+
+```text illustrative
+microsoft_defender_route_not_found: Graph refused to delete detection rule opentide-00000000-0000-4000-8003-0000000000d5 on tenant contoso: HTTP 404 (No HTTP resource was found that matches the request URI 'https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8003-0000000000d5'.); the answer is not Graph's JSON not-found naming the rule, so it is the route's: the rule is kept
+```
+
+### How to fix
+
+Check what answers the tenant's Graph requests: a proxy in front of `graph.microsoft.com` that rewrites or blocks the path, or a network that serves its own `404` page. Run the deploy again once Graph itself answers; a rule that is really gone then reads as skipped.
+
 ## microsoft_defender_rule_absent
 
 A Microsoft Defender rule to disable is not on the tenant, so nothing was disabled or created.
@@ -10209,7 +10264,7 @@ Raise the timeout with `--check-timeout SECONDS` or `OPENTIDE_QUERY_CHECK_TIMEOU
 
 A `//` comment in a query that YAML folds into one line comments out the lines after it.
 
-Severity: error. Reported by the analysis engine on a rule or hunt query written as a `>` block, or as a plain or quoted value on several lines: YAML joins those lines with spaces, so the query the platform runs is one line, and a `//` comment on one of them runs to its end. The lines after the comment are then part of it: the filter you read is not the one deployed, and the rule can match every event. `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and an editor running `opentide lsp start` shows it. It applies to the query languages opentide checks offline whose comments are `//`: KQL (Sentinel, Defender), ES|QL and EQL (Elastic), CQL (CrowdStrike), YARA (HarfangLab, Bitdefender, the HarfangLab rule assembled from its fields included) and YARA-L (Google SecOps). SentinelOne's PowerQuery has no offline engine, so its queries are not checked. A comment followed only by blank or comment lines loses nothing and is not reported, nor is a line that is more indented than the comment, which YAML keeps on a line of its own.
+Severity: error. Reported by the analysis engine on a rule or hunt query written as a `>` block, or as a plain or quoted value on several lines: YAML joins those lines with spaces, so the query the platform runs is one line, and a `//` comment on one of them runs to its end. The lines after the comment are then part of it: the filter you read is not the one deployed, and the rule can match every event. `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and an editor running `opentide lsp start` shows it. It applies to the query languages opentide checks offline whose comments are `//`: KQL (Sentinel, Defender), ES|QL and EQL (Elastic), CQL (CrowdStrike), YARA (HarfangLab, Bitdefender, the HarfangLab rule assembled from its fields included), YARA-L (Google SecOps) and S1QL (SentinelOne, a hunt's PowerQuery included). A comment followed only by blank or comment lines loses nothing and is not reported, nor is a line that is more indented than the comment, which YAML keeps on a line of its own.
 
 ### Example
 
@@ -10444,6 +10499,26 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
+## s1ql_ambiguous_hyphen
+
+A hyphen without spaces in a SentinelOne hunt joins names of which the query already uses one (`total-errors` after `total`), so SentinelOne cannot tell a name from a subtraction and refuses it (HTTP 400 `Identifier is ambiguous`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+A hyphen is a character of a name in S1QL (`user-agent`). Reported in `let`, `group` and `columns`, when the first or the second part of the name is one that the same pipeline read or defined before. A catalogued field, or a name the pipeline defined whole, is not reported.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group total = count(), errors = count(event.login.loginIsSuccessful = false) by src.process.user
+| let ok = total-errors
+```
+
+### How to fix
+
+Put spaces around the minus: `| let ok = total - errors`.
+
 ## s1ql_any_quoted_field
 
 A string literal in the field list of `any()` or `all()`, which SentinelOne refuses (HTTP 400 `Expected ")"`): the list takes bare field names, with an escaped space for a name that holds one.
@@ -10524,6 +10599,44 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
+## s1ql_columns_star
+
+A SentinelOne hunt asks for every column with `columns *`, which SentinelOne refuses (HTTP 400).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+`columns` takes the fields to show, by name; there is no wildcard.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| columns *
+```
+
+### How to fix
+
+Name the fields: `| columns event.time, src.process.user`.
+
+## s1ql_command_position
+
+A command of a SentinelOne hunt stands where SentinelOne refuses it.
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+`join` and `union` read their rows from the queries in their parentheses, so each is the first command of its query, with no filter before it. `transpose` and `compare` reshape the final table, so each is the last command, and a `limit` or a `nolimit` goes before it. The rule holds in each query of its own: a branch of a `join` or a `union` may start with a `union`.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| union (event.type = 'Logout'), (event.type = 'DNS Resolved')
+```
+
+### How to fix
+
+Start with the command (`| union (event.type = 'Login'), (event.type = 'Logout')`), or end with it.
+
 ## s1ql_contradiction
 
 An S1QL query ANDs one field with `=` to two different literals: no event carries both, so it matches nothing. Write `field in ('a', 'b')`.
@@ -10539,6 +10652,45 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_dot_quote
+
+A `columns`, `group` or `let` of a SentinelOne hunt names a field with a quoted key after a dot (`unmapped."user id"`), which SentinelOne refuses there (HTTP 400).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+The form is not reported in the other stages, where no refusal of it is known.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| columns unmapped."user id"
+```
+
+### How to fix
+
+Write the flattened name, with a backslash before a character that ends a name: `| columns unmapped.user\ id`.
+
+## s1ql_duplicate_let
+
+A `let` of a SentinelOne hunt defines a name that a `let` of the same pipeline has already defined, which SentinelOne refuses (HTTP 400 `duplicate definition of field`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+A name is defined once in a pipeline, in one `let` stage or in two. The queries in parentheses of a `join`, a `union` or an `in` are pipelines of their own, and may use the name again.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| let score = 1
+| let score = score + 1
+```
+
+### How to fix
+
+Give the second value a name of its own: `| let total_score = score + 1`.
 
 ## s1ql_event_type_case
 
@@ -10571,6 +10723,25 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_first_last_without_sort
+
+A `group` of a SentinelOne hunt uses `first()` or `last()` with no `sort` before it, which SentinelOne refuses (`requires a previous sort command`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+The rows of a hunt have no order until a `sort` gives them one, so there is no first or last row to take.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group latest = last(src.process.user) by endpoint.name
+```
+
+### How to fix
+
+Sort first (`| sort event.time` before the `group`), or ask for the value at an extreme: `max_by(src.process.user, event.time)`.
 
 ## s1ql_hyphen_field
 
@@ -10636,6 +10807,45 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
+## s1ql_named_subquery
+
+A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support.
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+A query in parentheses stands on the right of `in` (`src.process.user in (event.type = 'Login' | columns src.process.user)`), and as a branch of `join` and `union`. It is not a value.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| let admins = (event.type = 'Group Creation' | columns src.process.user)
+```
+
+### How to fix
+
+Put the query where it is used, on the right of `in`, or join the two with `join`.
+
+## s1ql_nolimit_subquery
+
+A SentinelOne hunt has a `nolimit` and a membership subquery (`field in (filter | ...)`), which SentinelOne refuses together.
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+It is one finding for the whole query, wherever the two stand, on the first `nolimit`.
+
+### Example
+
+```text illustrative
+src.process.user in (event.type = 'Login' | columns src.process.user)
+| nolimit
+| columns src.process.user
+```
+
+### How to fix
+
+Drop `nolimit` (a `limit` sets the number of rows), or write the values in place of the subquery.
+
 ## s1ql_not_star
 
 `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`.
@@ -10654,7 +10864,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## s1ql_null_comparison
 
-`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`.
+`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`.
 
 Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -10685,6 +10895,26 @@ actor.usr.name = 'alice'
 ### How to fix
 
 Write the attribute the hint names (`actor.user.name`). If the field is the producer's own, it is not an OCSF attribute: leave it, or write it under `unmapped.` where the data source puts its own fields.
+
+## s1ql_ocsf_value
+
+A literal compared with an OCSF enum attribute in an S1QL query (`severity_id`, `class_uid`, any `*_id`) is not one of the numbers OCSF defines for it, so no OCSF-normalised event carries it.
+
+Severity: hint. Reported by the analysis engine on an S1QL 2.0 query (profile `rule`): on a `sentinel_one` block's `single_event.query` and `sub_queries[].query` in `opentide validate` and the editor, and on a `.s1ql` file. A hint never fails a run.
+
+SentinelOne AI SIEM normalises third-party data to the Open Cybersecurity Schema Framework and stores the OCSF attributes at the event root, with no prefix. An OCSF `*_id` attribute holds one number of a fixed list (`severity_id`: 0 to 6 and 99; `class_uid`: the uid of an event class, `3002` for Authentication; `type_uid`: `class_uid * 100 + activity_id`). A rule does not name the class it reads, so at the event root a value is reported only when no class has it. The root is shared with other sources, which may have a field of the same name, so this is a hint and not a warning.
+
+Each literal of `=`, `==`, `!=`, `in` and `in:anycase` is checked, those of a list one by one. A quoted number is the number (`'4'` is `4`). A string that is the caption of one number (`severity_id = 'High'`) has that number suggested. An ordering (`severity_id >= 4`), `true`, `false`, `null`, `*`, another field, a call and arithmetic are not checked, nor is a field with an accessor or one under a root SentinelOne's own fields use (`src`, `tgt`, `event`, `url`, ...). The name attributes (`class_name`, `severity`) are not checked either: other sources write their own text under those names. The uids of a vendor's own OCSF extension (a `class_uid` from 400000, such as SentinelOne's alerts at `99602001`, a `type_uid` from 40000000, a `category_uid` from 30) are not checked, because OCSF's catalog does not hold them.
+
+### Example
+
+```text illustrative
+severity_id = 7
+```
+
+### How to fix
+
+Use a number OCSF lists (`severity_id in (4, 5)`), and write a caption as its number (`severity_id = 4` for High). If the field is the producer's own and not the OCSF attribute, leave it.
 
 ## s1ql_parse_error
 
@@ -10717,6 +10947,25 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_presence_in_expression
+
+A SentinelOne hunt uses `field = *` as a value: in `let`, in `columns`, or in the argument of an aggregate. SentinelOne refuses it there (HTTP 400 `Don't understand [*]`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+`= *` tests that a field is present in a filter: the start of a query and `| filter`. In a value the test is a comparison with `null`, which is the form a filter refuses (`s1ql_null_comparison`). The `where` of an aggregate's argument is not checked.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group named = count(src.process.user = *) by endpoint.name
+```
+
+### How to fix
+
+Compare with `null`: `count(src.process.user != null)` for presence, `== null` for absence.
 
 ## s1ql_regex_backslash
 
@@ -10768,7 +11017,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## s1ql_shortcut_field
 
-A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body: SentinelOne auto-disables the rule (`Don't understand [#]`). Name the fields.
+A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body, where SentinelOne auto-disables the rule, or after a `|` in a hunt, which it refuses (`Don't understand [#]`). Name the fields.
 
 Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -10781,6 +11030,26 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_sort_direction
+
+A key of `sort` in a SentinelOne hunt is followed by `asc` or `desc`, which SentinelOne refuses (HTTP 400).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+PowerQuery writes the direction before the key: `-` sorts downwards, and nothing (or `+`) upwards.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group logins = count() by src.process.user
+| sort logins desc
+```
+
+### How to fix
+
+Write the sign before the key: `| sort -logins`.
 
 ## s1ql_subquery_leading_not
 
@@ -10798,6 +11067,26 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
+## s1ql_subquery_position
+
+A membership subquery (`field in (filter | ...)`) of a SentinelOne hunt stands after a `group`, a `sort` or a `limit`, which SentinelOne refuses (HTTP 400 `subqueries can't be used after group, sort, or limit`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+The stages counted are those of the pipeline the subquery stands in: a `group` inside the parentheses is right.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group logins = count() by src.process.user
+| filter src.process.user in (event.type = 'Logout' | columns src.process.user)
+```
+
+### How to fix
+
+Filter with the subquery first, then group.
+
 ## s1ql_subquery_too_long
 
 A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses.
@@ -10813,6 +11102,25 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_unknown_command
+
+A stage of a SentinelOne hunt starts with a word that is no PowerQuery command, so SentinelOne refuses the query (HTTP 400 `Unknown command`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+The commands are those SentinelOne's PowerQuery reference documents: `filter`, `columns`, `let`, `group`, `sort`, `limit`, `nolimit`, `parse`, `lookup`, `dataset`, `savelookup`, `datasource`, `join`, `union`, `transpose`, `compare` and `top`, in any case. A near miss of one of them has it suggested, and `head` and `take`, other languages' names for it, have `limit`. What follows an unknown command, up to the next `|`, is not checked.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| head 10
+```
+
+### How to fix
+
+Use the command SentinelOne documents: `| limit 10`.
 
 ## s1ql_unknown_function
 
@@ -10914,6 +11222,32 @@ opentide validate --file objects/rules/sentinel-kql-rul.yaml
 ### How to fix
 
 Fix the path, file name or UUID. A `--file` path that does not exist on disk is reported as `file_not_found` instead. A path matches only that file; a bare file name matches every object file with that name. Every `--file` target must match. For `share`, name a target `opentide share targets` lists, and enable it in `sharing.toml`.
+
+## search_language
+
+A search under `response.procedure.searches` sets `language` with a `system` other than `elastic`, or to a value that is not one of Elastic's languages.
+
+Severity: error. Reported by `opentide validate` (schema check) and an editor running `opentide lsp start`, at the search's `language`. Elastic is the one system with several query languages, so its searches name theirs: `kuery` (Kibana KQL), `lucene`, `eql` or `esql` (ES|QL). With any other platform the `system` alone gives the language, and a system opentide does not know has none to check.
+
+### Example
+
+```yaml
+response:
+  procedure:
+    searches:
+      - purpose: Parent processes of the alerting process
+        system: elastic
+        language: kql        # Kibana KQL is written `kuery`
+        query: 'process.name : "cmd.exe"'
+      - purpose: The same process in Sentinel
+        system: sentinel
+        language: kuery      # Sentinel searches are always KQL
+        query: DeviceProcessEvents | where FileName == "cmd.exe"
+```
+
+### How to fix
+
+With `system: elastic`, write `kuery`, `lucene`, `eql` or `esql`. With any other `system`, remove `language`. An Elastic search without `language` is valid, but `opentide validate` cannot check its query.
 
 ## self_signal
 
@@ -11041,6 +11375,8 @@ The same code is reported when:
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. A refused API token (`401`) stops the tenant instead (`sentinel_one_unauthorized`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
 
+The same code is reported when SentinelOne answers that the recorded rule does not exist, yet still lists it (in any scope or group the token reads). A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ### Example
 
 ```text illustrative
@@ -11050,6 +11386,8 @@ sentinel_one_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-0000
 ### How to fix
 
 Run the deploy again. If it keeps failing, check that the API token may list the STAR rules of the site or account.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## share_failed
 
@@ -11165,7 +11503,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_attribute_type
 
-A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `condition` that is null or not a string, or a `timespan` that is not `<n>[smhdMy]`.
+A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is `.inf` or `.nan`, or a `timespan` that is not `<n>[smhdMy]`.
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -11213,7 +11551,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_invalid_cidr
 
-A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block.
+A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block, or is one with host bits set (`10.0.0.1/8` for `10.0.0.0/8`).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -11245,7 +11583,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_missing_attribute
 
-A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.
+A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource` (with a `category`, a `product` or a `service`), `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -11261,7 +11599,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_modifier_combination
 
-A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).
+A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -12805,6 +13143,8 @@ Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::s
 
 Every retire sends the same lookup before a rule that is not a tuning leaves its policies (sysdig-1.25, Retire one rule): a delete (`DELETION`, `--prune`), the old rule of a replacement, and `opentide deploy retire-staging`'s staging copies. A retire needs no `tags`: the lookup fails when it is refused, or its answer is not a list of objects that each have an `id`, or a rule's `name` is not text. A lookup that lists no rule with the retired id finds the rule already gone, and counts it as retired, only when no read found the rule (the old rule of a pending replacement, which is not read). After a read that found it (a delete, a `--prune`, `retire-staging`), the read and the lookup disagree: that fails with this code, its message saying the lookup does not list the rule. On a failure the rule is not taken out of its policies or deleted, and its id stays in deployment state. On a replacement the old rule stays pending (`replaces`), and the run reports `sysdig_deploy_partial` with this code as its cause, since the new rule was already created; while it is pending, the new rule gets no later update until the lookup answers and the old name is the old rule's alone. In `retire-staging` the entry fails with `staging_retire_failed`, and the record keeps the entry for the next run.
 
+The same code is reported when Sysdig answers that the recorded rule does not exist, yet still lists it, under its name or the one it was deployed under. A tuning is checked too. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept. On a delete, the same answer is `sysdig_request_failed`, and the id is kept too.
+
 ### Example
 
 ```text illustrative
@@ -12814,6 +13154,8 @@ sysdig_rule_lookup_failed: the lookup of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a
 ### How to fix
 
 Read the lookup's error at the end of the message. A rate limit passes: deploy again. Check that the token's role can read rules. Once the lookup answers, deploy again.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.
 
 ## sysdig_rule_name_taken
 

@@ -595,6 +595,9 @@ pub struct Client<'a> {
     /// stays as it is, so a rename does not retire it; the warning's code.
     /// `None` otherwise.
     kept: Option<&'static str>,
+    /// With [`Client::kept`]: the id the shard binds on the tenant
+    /// ([`DeployRequest::shard_bound`]), `None` when not known.
+    shard_bound: Option<String>,
 }
 
 impl std::fmt::Debug for Client<'_> {
@@ -625,14 +628,17 @@ impl<'a> Client<'a> {
             owner: String::new(),
             unknown: None,
             kept: None,
+            shard_bound: None,
         }
     }
 
     /// The same client for a run that keeps the rule deployment state binds
-    /// (row 3c, the request's [`DeployRequest::keep_bound`]).
+    /// (row 3c, the request's [`DeployRequest::keep_bound`]), *shard_bound*
+    /// the id the shard binds there, when known.
     #[must_use]
-    fn keeping(mut self) -> Self {
+    fn keeping(mut self, shard_bound: Option<String>) -> Self {
         self.kept = Some(SHARD_KEPT);
+        self.shard_bound = shard_bound;
         self
     }
 
@@ -1757,8 +1763,12 @@ async fn run(
         // retires the old one too, else the rule created again takes the
         // policies, then the old one is retired.
         if rule.disable {
-            // Row 3b: a copy that carries the marker is disabled in its
+            // Row 3b: a rule the tenant still lists is not known to be gone
+            // (#4507); else a copy that carries the marker is disabled in its
             // place, before the old rule is retired.
+            if *stance == Stance::Probe {
+                refuse_still_listed(client, rule, rule_id).await?;
+            }
             if let Some(copy) = marked_copy(client, rule, rule_id, outcome).await? {
                 update_copy(client, rule, &copy).await?;
                 outcome.state = IdChange::Record(copy);
@@ -1977,6 +1987,9 @@ async fn named_answer(client: &Client<'_>, name: &str) -> Result<Arc<Json>, Fail
 /// `find`): the ids [`marked_ids`] answers. A tuning carries no marker and is
 /// never adopted: *marker* `None` finds none, and sends nothing (its create
 /// checks the name by itself, [`check_name`]).
+/// [`Listing::StillListed`](adopt::Listing::StillListed) when the tenant still
+/// lists *gone*, the recorded id it answered not found, by the name or by
+/// *recorded*, the name it was deployed under; a tuning too.
 ///
 /// # Errors
 ///
@@ -1986,12 +1999,70 @@ async fn find_marked(
     client: &Client<'_>,
     name: &str,
     marker: Option<&str>,
+    gone: Option<(&str, Option<&str>)>,
 ) -> Result<adopt::Listing, Failure> {
+    if let Some((gone, recorded)) = gone
+        && still_named(client, name, recorded, gone).await?
+    {
+        return Ok(adopt::Listing::StillListed);
+    }
     let ids = match marker {
         Some(marker) => marked_ids(client, name, marker).await?,
         None => Vec::new(),
     };
     Ok(adopt::Listing::Complete(ids))
+}
+
+/// Whether the tenant still lists the rule *gone*, which it answered not
+/// found, under the name *name* or the one it was deployed under, *recorded*
+/// (#4507): asked afresh when the kept lookup of a name holds it, since that
+/// may predate the rule's deletion.
+///
+/// # Errors
+///
+/// As [`marked_ids`].
+async fn still_named(
+    client: &Client<'_>,
+    name: &str,
+    recorded: Option<&str>,
+    gone: &str,
+) -> Result<bool, Failure> {
+    let former = recorded.filter(|recorded| *recorded != name);
+    for name in std::iter::once(name).chain(former) {
+        let kept = client.policies.looked_up(name).is_some();
+        let mut listed = named_ids(client, name).await?;
+        if kept && listed.iter().any(|id| id == gone) {
+            client.policies.forget_lookup(name);
+            listed = named_ids(client, name).await?;
+        }
+        if listed.iter().any(|id| id == gone) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The ids of the rules the tenant lists for *name*, whatever their tags.
+///
+/// # Errors
+///
+/// As [`marked_ids`].
+async fn named_ids(client: &Client<'_>, name: &str) -> Result<Vec<String>, Failure> {
+    let answer = named_answer(client, name).await?;
+    let rules = preflight::named_rules(&answer).ok_or_else(|| unidentified(name))?;
+    Ok(rules.into_iter().map(|(id, _, _)| id).collect())
+}
+
+/// The failure of a lookup of *name* whose answer cannot be read as rules.
+fn unidentified(name: &str) -> Failure {
+    ApiError::request(
+        None,
+        format!(
+            "look up rule name '{name}': the response is not a list of rules, each with an id \
+             and tags"
+        ),
+    )
+    .into()
 }
 
 /// The ids of the rules named *name* that carry *marker* and are not bound
@@ -2004,18 +2075,52 @@ async fn find_marked(
 /// "none").
 async fn marked_ids(client: &Client<'_>, name: &str, marker: &str) -> Result<Vec<String>, Failure> {
     let answer = named_answer(client, name).await?;
-    let Some(rules) = preflight::identified_rules(&answer) else {
-        return Err(ApiError::request(
-            None,
-            format!(
-                "look up rule name '{name}': the response is not a list of rules, each with an \
-                 id and tags"
-            ),
-        )
-        .into());
-    };
+    let rules = preflight::identified_rules(&answer).ok_or_else(|| unidentified(name))?;
     let elsewhere = client.elsewhere.clone().unwrap_or_default();
     Ok(preflight::candidates(&rules, name, marker, &elsewhere))
+}
+
+/// [`RULE_LOOKUP_FAILED`] for *client*'s rule: *why*. Nothing was written.
+fn lookup_failed(client: &Client<'_>, status: Option<u16>, why: &str) -> Failure {
+    ApiError {
+        code: RULE_LOOKUP_FAILED,
+        status,
+        message: format!(
+            "the lookup of rule {} by its opentide marker failed, so nothing was written: {why}",
+            client.owner
+        ),
+    }
+    .into()
+}
+
+/// Checks that the tenant no longer lists *rule_id*, the recorded id of
+/// *rule* it answered not found ([`still_named`]), where the deploy looks the
+/// rule up by itself.
+///
+/// # Errors
+///
+/// [`RULE_LOOKUP_FAILED`] when it does, or when the lookup failed; the
+/// tenant's failure. Nothing was written.
+async fn refuse_still_listed(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    rule_id: &str,
+) -> Result<(), Failure> {
+    let recorded = rule.recorded.as_ref().map(|held| held.name.as_str());
+    match still_named(client, &rule.name, recorded, rule_id).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(lookup_failed(
+            client,
+            None,
+            &format!(
+                "the tenant answered not found for Sysdig rule {rule_id}, the one recorded, but \
+                 still lists it, so it is not known to be gone and its id is kept. Check that the \
+                 token can change that rule, then deploy again."
+            ),
+        )),
+        Err(Failure::Rule(error)) => Err(lookup_failed(client, error.status, &error.message)),
+        Err(tenant) => Err(tenant),
+    }
 }
 
 /// The rule a replacement of rule *old_id* takes as its new one instead of
@@ -2038,18 +2143,7 @@ async fn marked_copy(
     let Some(marker) = client.marker.as_deref().filter(|_| !rule.tuning) else {
         return Ok(None);
     };
-    let failed = |status: Option<u16>, why: &str| -> Failure {
-        ApiError {
-            code: RULE_LOOKUP_FAILED,
-            status,
-            message: format!(
-                "the lookup of rule {} by its opentide marker failed, so nothing was written: \
-                 {why}",
-                client.owner
-            ),
-        }
-        .into()
-    };
+    let failed = |status, why: &str| lookup_failed(client, status, why);
     if let Some(why) = &client.unknown {
         return Err(failed(
             None,
@@ -2253,7 +2347,9 @@ fn retire_steps(old: &Replaced) -> Vec<String> {
 /// desired policy, read back; only then is the old rule retired: out of
 /// every policy that holds it, then deleted, and `replaces` dropped. A step
 /// that fails after the create is [`DEPLOY_PARTIAL`], and the next deploy
-/// finishes the replacement ([`finish`]).
+/// finishes the replacement ([`finish`]). A run that keeps the bound rule
+/// (row 3c) replaces no rule to disable by one it would create
+/// ([`keep_disabled`]).
 async fn replace(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -2279,6 +2375,9 @@ async fn replace(
     };
     if copy.is_none() {
         check_name(client, rule, Some(&old.id)).await?;
+    }
+    if let Some(event) = client.kept.filter(|_| rule.disable && copy.is_none()) {
+        return keep_disabled(client, event, rule, &old, outcome).await;
     }
     let targets = replacement_targets(client, rule).await?;
     let mut todo: Vec<String> = targets
@@ -2329,6 +2428,69 @@ async fn replace(
         .run(client, rule, &mut steps, outcome)
         .await
         .map_err(|failure| steps.unfinished(failure, true))
+}
+
+/// A rule to disable that row 3c would replace by creating a rule in no policy,
+/// which the run could not record (sysdig-1.26; deployment-state 1.35, row
+/// 3c): none is created, and the name has been checked free. When *old* is
+/// the rule the shard binds, or that is not known, nothing is written: a
+/// shard binding may carry a replacement of its own (a production replacement
+/// not yet finished), and the shard's rule stays in its policies. Otherwise,
+/// with a replacement pending, *old* is the rule an earlier run of this change
+/// made, recorded with the shard's rule as `replaces`: it leaves its policies
+/// under the name it holds. A tuning leaves none: the policies that hold its
+/// name hold the rule it tunes.
+async fn keep_disabled(
+    client: &Client<'_>,
+    event: &'static str,
+    rule: &RuleDeploy,
+    old: &Replaced,
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    let change = if old.name == rule.name {
+        "no longer a tuning".to_owned()
+    } else {
+        format!("renamed to '{}'", rule.name)
+    };
+    // The change's own rule: a record binding, which a pending replacement of
+    // the shard's rule names; never the shard's rule itself.
+    let own = outcome
+        .replaces
+        .clone()
+        .filter(|_| client.shard_bound.as_deref().is_some_and(|id| id != old.id));
+    let detail = match own {
+        None => format!(
+            "the rule is disabled and {change}, and this run cannot persist state, so it keeps \
+             rule {} ('{}'), which deployment state binds: nothing was written; the production \
+             run retires it after merge",
+            old.id, old.name
+        ),
+        Some(bound) => {
+            let done = if old.tuning {
+                "nothing was written".to_owned()
+            } else {
+                let held = RuleDeploy {
+                    name: old.name.clone(),
+                    tuning: false,
+                    ..rule.clone()
+                };
+                let recorded = rule
+                    .recorded
+                    .as_ref()
+                    .map_or(&[][..], |recorded| recorded.policies.as_slice());
+                reconcile(client, &held, recorded, outcome).await?;
+                format!("it disables rule {} ('{}') instead", old.id, old.name)
+            };
+            format!(
+                "the rule is disabled and {change}, and this run cannot persist state, so it \
+                 creates no further rule: {done}; it keeps rule {} ('{}'), which deployment \
+                 state binds, and the production run retires it after merge",
+                bound.id, bound.name
+            )
+        }
+    };
+    outcome.warnings.push(Warning { event, detail });
+    Ok(())
 }
 
 /// Finishes the replacement pending in *outcome* (the recorded binding's
@@ -2429,8 +2591,15 @@ impl Switch<'_> {
         // stays pending; production retires it.
         if let Some(event) = client.kept {
             let kept = outcome.replaces.as_ref();
-            // None is pending once the block is back under its name.
-            if let Some(kept) = kept.filter(|kept| kept.name != self.name) {
+            // None is pending once the block is back under its name. A pending
+            // replacement the block renames again is reported once, by that
+            // rename (`replace`), which keeps or disables this rule; a rename
+            // back to the kept rule's name reports nothing else, so it is
+            // reported here (sysdig-1.26).
+            let renamed_again = self.resuming && rule.name != self.name;
+            if let Some(kept) = kept
+                .filter(|kept| kept.name != self.name && !(renamed_again && rule.name != kept.name))
+            {
                 outcome.warnings.push(Warning {
                     event,
                     detail: format!(
@@ -3206,7 +3375,7 @@ impl Deployer for Sysdig {
                 );
             }
             if request.keep_bound.is_some() {
-                client = client.keeping();
+                client = client.keeping(request.shard_bound.clone());
             }
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
             let delete = request.operation == Operation::Delete;
@@ -3284,9 +3453,12 @@ impl Deployer for Sysdig {
                     adopt::Sent::Done(done) | adopt::Sent::Gone(done) => Ok(done),
                 };
             }
-            let find = || async {
+            let sender = &sender;
+            let find = |gone: Option<String>| async move {
                 let tag = sender.client.marker.as_deref().filter(|_| !sender.tuning);
-                match find_marked(&sender.client, &sender.name, tag).await {
+                let recorded = request.recorded.as_ref().map(|held| held.name.as_str());
+                let gone = gone.as_deref().map(|id| (id, recorded));
+                match find_marked(&sender.client, &sender.name, tag, gone).await {
                     Ok(listing) => Ok(listing),
                     Err(Failure::Tenant(error)) => Err(tenant_failure(error)),
                     Err(Failure::Rule(error)) => Err(rule_failure((error, None), tenant)),

@@ -25,6 +25,7 @@
 
 pub mod compare;
 pub mod leftover_yara;
+mod retire;
 pub mod yara;
 
 use compare::Compared;
@@ -36,8 +37,8 @@ use serde::Deserialize;
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Row, SetupFinding, TenantContext, TimeWindow, columns_of, flatten,
-    probe_verdict,
+    QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete, TenantContext, TimeWindow,
+    columns_of, flatten, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -1214,8 +1215,8 @@ pub fn sources_detail() -> String {
 /// endpoint of its own kind, and the telemetry runner. No live validator.
 #[derive(Debug, Default)]
 pub struct HarfangLab {
-    /// The YARA listing of each tenant one drift run reads ([`yara::Listings`]).
-    listings: yara::Listings,
+    /// The YARA listing of each tenant one drift run reads.
+    listings: yara::Cache,
 }
 
 impl Prober for HarfangLab {
@@ -1262,6 +1263,21 @@ impl Prober for HarfangLab {
 }
 
 impl Deployer for HarfangLab {
+    /// The staging copy of a closed pull request, read by its recorded id and deleted only
+    /// once it is the file or rule asked for, of the tenant's own source of its kind and, for a
+    /// YARA file that is not `displaced`, carrying its rule's marker.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, crate::connector::DeployError>> {
+        Box::pin(retire::retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+
     /// The console's `url` and `api_token`: nothing is sent.
     fn open<'a>(
         &'a self,
@@ -1477,19 +1493,19 @@ impl HarfangLab {
             status => Err(AuditError::answered(status)),
         };
         let uuid = request.uuid.as_deref();
-        let cache = self.listings.of(&cx.tenant.label.tenant);
+        let cache = &self.listings;
         let source = yara::drift_source(cx)?;
         if uuid != Some(request.rule_id.as_str()) {
             let answer = client.read_rule(Kind::Yara, &request.rule_id).await?;
             if let Some(held) = read(&answer)? {
                 return Ok(audit_held(request, Some(&held)));
             }
-            yara::drift_gone(client, &cache, source.as_deref(), &request.rule_id).await?;
+            yara::drift_gone(client, cache, source.as_deref(), &request.rule_id).await?;
         }
         let Some(uuid) = uuid else {
             return Err(AuditError::coded(yara::RULE_LOOKUP_FAILED));
         };
-        match yara::drift_find(client, &cache, source.as_deref(), uuid).await? {
+        match yara::drift_find(client, cache, source.as_deref(), uuid).await? {
             yara::Found::Nothing if request.expect == Expect::Present && request.disabled => {
                 Ok(Audit {
                     found: None,
@@ -1524,7 +1540,7 @@ pub fn names_yara_source(cx: TenantContext<'_>) -> bool {
 impl crate::connector::Auditor for HarfangLab {
     /// Forgets every tenant's YARA listing: a run never answers with an older run's.
     fn begin_run(&self) {
-        self.listings.forget();
+        self.listings.clear();
     }
 
     /// `GET` of the rule at its kind's endpoint ([`rule_path`]), and the verdict of

@@ -1,0 +1,2 @@
+// prod:union_stage valid
+| union (event.type = 'Logon' | columns endpoint.name), (event.type = 'Logout' | columns endpoint.name)

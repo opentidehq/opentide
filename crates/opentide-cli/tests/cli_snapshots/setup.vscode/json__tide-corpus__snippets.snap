@@ -789,6 +789,7 @@ response:
     #searches:
       #- purpose: 
         #system: 
+        #language: 
         #query: |
           #...
     #containment: 
@@ -1663,6 +1664,7 @@ response:
     #searches:
       #- purpose: 
         #system: 
+        #language: 
         #query: |
           #...
     #containment: 
@@ -2774,6 +2776,7 @@ threat:
             "    #searches:",
             "      #- purpose: ",
             "        #system: ",
+            "        #language: ",
             "        #query: |",
             "          #...",
             "    #containment: ",

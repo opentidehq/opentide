@@ -1,0 +1,2 @@
+// prod:lambda invalid
+| let up = array_map(func(x) -> , tags)

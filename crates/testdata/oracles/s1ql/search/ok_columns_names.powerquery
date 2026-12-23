@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | columns "Host name" = endpoint.name, port = dst.port.number, dst.ip.address

@@ -1,0 +1,1 @@
+| datasource assets | where (resourceType = 'AD User') | limit 5

@@ -109,7 +109,7 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   `opentide-connectors` and its row in the registry
   ([`platforms.rs`](../../../crates/opentide-schema/src/platforms.rs): `runner_languages`,
   `offline_languages`). Where they name different languages (SentinelOne's rules are S1QL 2.0,
-  while its `opentide query` runner is PowerQuery: the engine checks the rule blocks as S1QL and leaves hunts unchecked), settle which one the engine checks, for rule
+  while its hunts and its `opentide query` runner are PowerQuery: one engine reads both, as S1QL's `rule` and `search` profiles), settle which one the engine checks, for rule
   blocks and for hunts, in an issue before writing code.
 - [ ] **The sources.** The grammar's reference, the field and function reference the catalogs
   come from, and public rules for the conformance corpus, each with its licence. Where one is not

@@ -187,9 +187,12 @@ impl Settings<'_> {
         })
     }
 
-    /// Whether this run persists state: local, the production job's `RELEASE`
-    /// run on a push, or `--persist-state-externally`. Only such a run records
-    /// the exclusions it applied.
+    /// Whether this run can persist state (deployment-state, "The run cannot
+    /// persist state"): a production run, a local one, or one passed
+    /// `--persist-state-externally`. Such a run reads the name-keyed inflight
+    /// records for ownership on a tenant that accepts `RELEASE`
+    /// (deployment-state 1.33).
+    /// Only such a run records the exclusions it applied.
     #[must_use]
     pub fn persists(&self) -> bool {
         self.cannot_persist().is_none()
@@ -276,6 +279,21 @@ impl Settings<'_> {
         let shard = Shard::load(fs, self.root, uuid).ok()?;
         let id = shard.get(platform, tenant)?;
         self.shard_kept(uuid, platform, tenant, id, &shard.path, release_tenant)
+    }
+
+    /// The id the shard of *uuid* binds on *tenant* of *platform*, read
+    /// through *fs*: the rule row 3c keeps. `None` without one, or when the
+    /// shard cannot be read.
+    #[must_use]
+    pub fn shard_bound(
+        &self,
+        fs: &dyn FileSystem,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+    ) -> Option<String> {
+        let shard = Shard::load(fs, self.root, uuid).ok()?;
+        shard.get(platform, tenant).map(str::to_owned)
     }
 
     /// Create, update or delete the rule *uuid* on *tenant* of *platform*,

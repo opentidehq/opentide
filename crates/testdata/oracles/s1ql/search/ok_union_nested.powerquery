@@ -1,0 +1,1 @@
+| union (| union (event.type = 'IP Connect' | columns endpoint.name), (event.type = 'DNS Resolved' | columns endpoint.name)), (| limit 1 | columns endpoint.name = 'none')

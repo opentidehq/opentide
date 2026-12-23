@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | sort timestamp | group opener = first(event.dns.request), closer = last(event.dns.request) by endpoint.name

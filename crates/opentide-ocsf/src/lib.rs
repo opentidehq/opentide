@@ -32,6 +32,9 @@
 //! - [`Resolved::enum_values`]: the values of an `*_id` attribute, and
 //!   [`Resolved::caption_values`] the closed captions of its paired name attribute
 //!   (`class_uid` and `class_name`).
+//! - [`Resolved::captions`]: every caption of an id's numbers, where the classes differ on one.
+//! - [`is_unheld_extension_uid`]: whether a uid belongs to an extension the catalog lacks, which no
+//!   check can judge; [`listed`], an enum's values as a message writes them.
 //! - [`class_by_uid`], [`class_by_name`], [`category_by_uid`], [`object`], [`extension`].
 //!
 //! The namespace is closed: OCSF fixes every attribute name, so a name outside it is a mistake or a
@@ -659,6 +662,65 @@ pub fn extension_by_uid(uid: u32) -> Option<&'static Extension> {
     catalog().extension_by_uid(uid)
 }
 
+/// Whether `number` of the event's uid attribute `name` belongs to an OCSF extension the
+/// catalogue does not hold, so it cannot be checked (it holds the core schema and the
+/// Windows, Linux and macOS extensions; a vendor's own is not in it).
+///
+/// An extension's class is numbered `extension_uid * 100000 + category_uid * 1000 + uid` (the
+/// Windows extension, uid 2, has `registry_key_activity` as class 201001) and its type
+/// `class_uid * 100 + activity_id`; the platform extensions are uids 1 to 3 and a vendor's are
+/// registered from 4 to 999 (`extensions.md` of ocsf-schema). The core schema's classes are four
+/// digits and its types six or seven, so a class from 100000 and a type from 10000000 are an
+/// extension's, and the extension is the number divided by 100000 (a class) or 10000000 (a
+/// type). One the catalogue holds is checked like a core value (`201001` is a class,
+/// `201099` is not, and neither is `101001`, for Linux defines no class); one it does not hold
+/// is never reported: whether it exists is that extension's to say. An extension's category is
+/// defined with an id of 30 or more (the README of ocsf-schema's `extensions/`: "Category IDs
+/// must be >= 30 to avoid collisions with core"; the core ones are 1 to 8, and no platform
+/// extension defines one), so a category from 30 is a vendor's and is spared too.
+#[must_use]
+pub fn is_unheld_extension_uid(name: &str, number: i64) -> bool {
+    let unheld = |first: i64| {
+        // The extension's uid: 0 is a core value, and one the catalogue holds is checked.
+        u32::try_from(number / first)
+            .ok()
+            .filter(|&extension| extension > 0)
+            .is_some_and(|extension| extension_by_uid(extension).is_none())
+    };
+    match name {
+        "class_uid" => unheld(EXTENSION_CLASS_UID),
+        "type_uid" => unheld(EXTENSION_TYPE_UID),
+        "category_uid" => number >= EXTENSION_CATEGORY_UID,
+        _ => false,
+    }
+}
+
+/// The first `class_uid` of an OCSF extension (extension uid 1, category 0, class 0), and the
+/// divisor that gives the extension's uid.
+const EXTENSION_CLASS_UID: i64 = 100_000;
+/// The first `type_uid` of an OCSF extension: [`EXTENSION_CLASS_UID`] times 100, and the divisor
+/// that gives the extension's uid.
+const EXTENSION_TYPE_UID: i64 = 10_000_000;
+/// The first `category_uid` an extension defines.
+const EXTENSION_CATEGORY_UID: i64 = 30;
+
+/// The longest enum [`listed`] writes out.
+pub const LIST_LIMIT: usize = 12;
+
+/// How an enum's values read in a message: all of them up to [`LIST_LIMIT`], else how many there
+/// are (`88 values`).
+#[must_use]
+pub fn listed(values: &[&EnumValue]) -> String {
+    if values.len() > LIST_LIMIT {
+        return format!("{} values", values.len());
+    }
+    values
+        .iter()
+        .map(|v| v.value.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The object type named `name`.
 #[must_use]
 pub fn object(name: &str) -> Option<&'static Object> {
@@ -804,6 +866,29 @@ impl Catalog {
     }
 }
 
+/// The (number, caption) pairs of each root attribute's enum, over the dictionary and every class,
+/// by number then caption, each once: built on the first [`Resolved::captions`].
+fn root_captions() -> &'static HashMap<&'static str, Vec<&'static EnumValue>> {
+    static CAPTIONS: OnceLock<HashMap<&'static str, Vec<&'static EnumValue>>> = OnceLock::new();
+    CAPTIONS.get_or_init(|| {
+        let catalog = catalog();
+        let mut all: HashMap<&str, Vec<&EnumValue>> = HashMap::new();
+        for attribute in catalog.attributes() {
+            all.entry(&attribute.name)
+                .or_default()
+                .extend(&attribute.enum_values);
+        }
+        for (name, values) in catalog.classes().iter().flat_map(|c| &c.enums) {
+            all.entry(name).or_default().extend(values);
+        }
+        for values in all.values_mut() {
+            values.sort_by_key(|v| (v.number(), v.caption.as_str()));
+            values.dedup();
+        }
+        all
+    })
+}
+
 impl Resolved {
     /// The last segment of the path.
     #[must_use]
@@ -820,6 +905,23 @@ impl Resolved {
             return Vec::new();
         }
         catalog().enum_in(self.container, self.name())
+    }
+
+    /// Every caption the attribute's numbers have, by number then caption: [`Resolved::enum_values`] with each
+    /// caption kept where the classes caption one number differently. `activity_id` 1 is `Create`
+    /// for one class and `Logon` for another, and `Create` is 1 for one and 6 for another, so a
+    /// caption names a number at the event root only when a single number has it.
+    #[must_use]
+    pub fn captions(&self) -> Vec<&'static EnumValue> {
+        if !self.free_form && self.container == Container::Root {
+            return root_captions()
+                .get(self.name())
+                .cloned()
+                .unwrap_or_default();
+        }
+        let mut values = self.enum_values();
+        values.sort_by_key(|v| v.number());
+        values
     }
 
     /// For a name attribute (`class_name`, `severity`), the captions of the id attribute it pairs

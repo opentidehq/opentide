@@ -1,4 +1,6 @@
-// The tree of an S1QL 2.0 rule body (specs/languages/s1ql-1.0.md, "Grammar").
+// The tree of an S1QL 2.0 rule body (specs/languages/s1ql-1.0.md, "Grammar"), and of a hunt: a
+// PowerQuery pipeline (profile `search`). Every node from `Stage` on, and `Subquery`, `Lambda`,
+// `MethodCall`, `WhereClause` and `QuotedKey`, stands only in a hunt.
 //
 // Quoted names are the lexer's tokens (src/lexer.rs): `ident` is a run of name characters that is
 // no keyword (a field path, a function name); `number` is digits with `_` separators and an
@@ -10,15 +12,22 @@
 // `legacy_operator` is a 1.0 operator (`ContainsCIS`, `In Contains`); `bad_modifier` a keyword
 // with a modifier it does not take; `eq_anycase` is `=:anycase` or `==:anycase`.
 //
+// The words of a pipeline are names the parser re-kinds where a stage reads them, in any case:
+// `command` (`filter`), `join_kind` (`left`), `by`, `from`, `on`, `where`, `with_totals`, `limit`
+// (`transpose`'s), `direction` (`asc`, `desc`), `func`; `lookup_modifier` is the `:cidr` of `=:cidr`;
+// `dollar` is the `$` touching a name; `skipped` is any token in the body of a command the engine does not know.
+//
 // Precedence, tightest first: a prefix operator (`!`, `not`, unary `-`), `*` `/` `%`, `+` `-`, a
 // comparison, AND (written or implied), OR, the ternary. Every run of one operator is one flat
 // node, so a 20,000-term chain is not 20,000 levels deep.
 
-Query = Expr?
+// A rule body is the expression alone; a hunt's pipeline may start with its first `|`.
+Query = Expr? Stage*
 
 Expr =
   TernaryExpr | OrExpr | AndExpr | Comparison | AddExpr | MulExpr | PrefixExpr | ParenExpr
 | FieldSet | Call | AllFields | ShortcutField | RegexShorthand | Field | Literal
+| MethodCall | Lambda | Subquery
 
 // `cond ? a : b`; the `:` has spaces around it.
 TernaryExpr = condition:Expr '?' then_branch:Expr ':' else_branch:Expr
@@ -46,8 +55,8 @@ AddExpr = Expr (('+' | '-') Expr)*
 
 MulExpr = Expr (('*' | '/' | '%') Expr)*
 
-// `!a`, `not a`, `-a`.
-PrefixExpr = operator:('!' | 'not' | '-') operand:Expr
+// `!a`, `not a`, `-a`; `+a` in a hunt.
+PrefixExpr = operator:('!' | 'not' | '-' | '+') operand:Expr
 
 ParenExpr = '(' Expr ')'
 
@@ -60,8 +69,8 @@ FieldArg = Field | Literal
 // `name(args)`, `a.b.len()`, and a method chained after a call: `s.substr(1).len()`.
 Call = receiver:Call? name:'ident' ArgList
 
-// The arguments of a call: `(a, b)`.
-ArgList = '(' (Expr (',' Expr)*)? ')'
+// The arguments of a call: `(a, b)`; in a hunt, an aggregate's can end in `where`.
+ArgList = '(' (Expr WhereClause? (',' Expr WhereClause?)*)? ')'
 
 // `*`: all fields, or presence on the right of `=`.
 AllFields = '*'
@@ -70,8 +79,9 @@ ShortcutField = 'shortcut'
 
 RegexShorthand = 'regex_string'
 
-// `src.process.name`, `resources[*].name`, a quoted name (refused by a check).
-Field = name:('ident' | 'backtick') (Accessor tail:'ident'?)*
+// `src.process.name`, `resources[*].name`, a quoted name (refused by a check); `$name` in a hunt.
+// `field."key"` is read in a hunt, and refused by a check in the stages SentinelOne refuses it in.
+Field = 'dollar'? name:('ident' | 'backtick') ((Accessor | QuotedKey) tail:'ident'?)*
 
 // `[*]` reads any element; `[0]` and `['key']` are read, and refused by a check.
 Accessor = '[' key:('*' | 'number' | 'string' | 'raw_string' | 'triple_string') ']'
@@ -84,3 +94,99 @@ Literal =
   value:(
     'string' | 'raw_string' | 'triple_string' | 'number' | 'true' | 'false' | 'null'
   )
+
+// ---- The pipeline of a hunt ----------------------------------------------------------------
+
+Stage =
+  FilterStage | ColumnsStage | LetStage | GroupStage | SortStage | LimitStage | NolimitStage
+| ParseStage | LookupStage | DatasetStage | SavelookupStage | DatasourceStage | JoinStage
+| UnionStage | TransposeStage | CompareStage | TopStage | UnknownStage
+
+FilterStage = '|' 'command' Expr
+
+ColumnsStage = '|' 'command' Assignment (',' Assignment)*
+
+LetStage = '|' 'command' Assignment (',' Assignment)*
+
+GroupStage = '|' 'command' (Assignment (',' Assignment)*)? ByClause?
+
+SortStage = '|' 'command' SortKey (',' SortKey)*
+
+LimitStage = '|' 'command' 'number'?
+
+NolimitStage = '|' 'command'
+
+// `parse "…" from message`, `parse "…"` alone, and `parse from message "…"`.
+ParseStage = '|' 'command' (Literal | FromClause)*
+
+FromClause = 'from' Expr
+
+LookupStage = '|' 'command' LookupColumn (',' LookupColumn)* 'from' SourceName LookupBy?
+
+DatasetStage = '|' 'command' SourceName
+
+SavelookupStage = '|' 'command' SourceName (',' SourceName)*
+
+// `datasource alerts from sentinelone`.
+DatasourceStage = '|' 'command' (SourceName | 'from')*
+
+// `| sql left join a = (…), (…) on a.x = b.y`.
+JoinStage = '|' 'join_kind'* 'command' Branch (',' Branch)* OnClause?
+
+UnionStage = '|' 'command' Branch (',' Branch)*
+
+TransposeStage = '|' 'command' Expr OnClause? 'with_totals'? ('limit' 'number')?
+
+CompareStage = '|' 'command' Assignment
+
+TopStage = '|' 'command' 'number' Assignment (',' Assignment)* ByClause?
+
+// A command the engine does not know: its body is not read.
+UnknownStage = '|' 'command' 'skipped'*
+
+// `name = value`, `"Pretty Name" = value`, or the value alone.
+Assignment =
+  (name:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') '=')?
+  value:Expr
+
+ByClause = 'by' Assignment (',' Assignment)*
+
+// The direction word is read so that a check can refuse it.
+SortKey = sign:('+' | '-')? Expr 'direction'?
+
+// A column of the table, and the name it takes.
+LookupColumn =
+  (name:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') '=')?
+  column:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string')
+
+LookupBy = 'by' LookupKey (',' LookupKey)*
+
+// `net =:cidr src.ip`: the table's column, then the event's value; or one name for both.
+LookupKey =
+  column:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string')
+  (operator:('=' | '==' | 'eq_anycase') 'lookup_modifier'? value:Expr)?
+
+// A table, a dataset or a data source: quoted, or one run of name characters (`2024-hosts.csv`).
+SourceName =
+  'string' | 'raw_string' | 'triple_string' | ('ident' | 'number' | 'bad_number' | '-')*
+
+// One query of a `join` or a `union`.
+Branch =
+  (name:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') '=')?
+  '(' Expr? Stage* ')'
+
+OnClause = 'on' Expr (',' Expr)*
+
+// `field in (query | stage …)`; anywhere else a check refuses it.
+Subquery = '(' Expr? Stage* ')'
+
+WhereClause = 'where' Expr
+
+// `func(x, y) -> x + y`.
+Lambda = 'func' '(' (parameters:'ident' (',' parameters:'ident')*)? ')' '->' body:Expr
+
+// A method on anything but a call: `(a + b).len()`, `resources[*].name.len()`.
+// Without arguments it is a path into the value: `array_get(resources, 0).name`.
+MethodCall = receiver:Expr name:'ident' ArgList?
+
+QuotedKey = 'string' | 'raw_string' | 'triple_string'
