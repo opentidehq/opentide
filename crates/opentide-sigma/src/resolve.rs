@@ -32,8 +32,8 @@ pub(crate) fn resolve(text: &str) -> K {
     }
 }
 
-/// What `!` makes of a quoted or a block scalar that holds `text`, as [`resolve`] does of a plain
-/// one. A text with a line break in it is a string: only a plain scalar's is folded.
+/// What `!` makes of a scalar that loads as `text`, as [`resolve`] does of a plain one's source. A
+/// text with a line break in it is a string: the ones a scalar's lines fold at are gone.
 pub(crate) fn resolve_text(text: &str) -> K {
     if text.contains(['\n', '\r']) {
         K::PLAIN
@@ -221,11 +221,14 @@ fn byte(b: &[u8], at: &mut usize, any: &[u8]) -> Option<()> {
 
 /// The end of the blanks at `from`. A plain scalar may continue on the next line, and YAML reads
 /// that line break and the blanks around it as one space; `None` past two breaks, which it reads
-/// as a line break. (A line break in the text of a quoted or a block scalar is one:
-/// [`resolve_text`].)
+/// as a line break. (A line break in the text a scalar loads as is one: [`resolve_text`].)
 fn blanks(b: &[u8], from: usize) -> Option<usize> {
     let end = run(b, from, |c| matches!(c, b' ' | b'\t' | b'\r' | b'\n'));
-    let mut breaks = b.get(from..end)?.iter().filter(|&&c| c == b'\n');
+    // `\r\n` is one break.
+    let mut breaks = (from..end).filter(|&i| match b.get(i) {
+        Some(b'\r') => b.get(i + 1) != Some(&b'\n'),
+        c => c == Some(&b'\n'),
+    });
     (breaks.next().is_none() || breaks.next().is_none()).then_some(end)
 }
 
@@ -257,23 +260,23 @@ pub(crate) enum Number {
     Unreadable,
 }
 
-/// The digits of the longest decimal integer that every float holds.
-const SAFE_DIGITS: usize = 308;
+/// `text` without the `_` PyYAML drops from a number.
+fn without_underscores(text: &str) -> Cow<'_, str> {
+    if text.contains('_') {
+        Cow::Owned(text.replace('_', ""))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
 
 /// `text` as PyYAML constructs an integer of it (`!!int`, or a plain scalar that resolves to
 /// one).
 pub(crate) fn int(text: &str) -> Number {
-    // Nearly every number; and digits outside ASCII, which Python reads, are left unjudged.
-    let short = text.len() <= SAFE_DIGITS
-        && match text.as_bytes() {
-            [b'0'] => true,
-            [b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
-            _ => false,
-        };
-    if short || !text.is_ascii() {
+    // Digits outside ASCII, which PyYAML reads, are left unjudged.
+    if !text.is_ascii() {
         return Number::Finite;
     }
-    let text = text.replace('_', "");
+    let text = without_underscores(text);
     let body = text.strip_prefix(['+', '-']).unwrap_or(&text);
     let size = if let Some(digits) = body.strip_prefix("0b") {
         Size::of(digits, 2)
@@ -285,7 +288,9 @@ pub(crate) fn int(text: &str) -> Number {
         // Sexagesimal (`1:30`), or one group: a decimal.
         body.split(':')
             .try_fold(Size::default(), |mut size, group| {
-                size.push(60, &Size::of(group, 10)?);
+                let group = Size::of(group, 10)?;
+                size.over |= group.over;
+                size.push(60, group.limbs.get(..group.used).unwrap_or_default());
                 Some(size)
             })
     };
@@ -301,11 +306,7 @@ pub(crate) fn float(text: &str) -> Number {
     if !text.is_ascii() {
         return Number::Finite;
     }
-    let text = if text.contains('_') {
-        Cow::Owned(text.replace('_', ""))
-    } else {
-        Cow::Borrowed(text)
-    };
+    let text = without_underscores(text);
     let body = text.strip_prefix(['+', '-']).unwrap_or(&text);
     if body.eq_ignore_ascii_case(".inf") || body.eq_ignore_ascii_case(".nan") {
         return Number::NotFinite;
@@ -320,7 +321,7 @@ pub(crate) fn float(text: &str) -> Number {
         let Ok(digits) = group.trim().parse::<f64>() else {
             return Number::Unreadable;
         };
-        value += digits * unit;
+        value = digits.mul_add(unit, value);
         unit *= 60.0;
     }
     if f64::abs(value) <= f64::MAX / 1024.0 * (1.0 + 1e-12) {
@@ -335,24 +336,34 @@ pub(crate) fn float(text: &str) -> Number {
 struct Size {
     /// 32 bits a limb, the least significant first.
     limbs: [u64; 32],
+    /// How many of the limbs the number has reached.
+    used: usize,
     /// Whether it took more than the limbs hold.
     over: bool,
 }
 
 impl Size {
-    /// Multiplies by `radix` and adds `more`.
-    fn push(&mut self, radix: u64, more: &Size) {
-        self.over |= more.over;
+    /// Multiplies by `radix` and adds the number `more` is the limbs of.
+    fn push(&mut self, radix: u64, more: &[u64]) {
         if self.over {
             return;
         }
+        self.used = self.used.max(more.len());
         let mut carry = 0;
-        for (limb, more) in self.limbs.iter_mut().zip(&more.limbs) {
+        let more = more.iter().chain(std::iter::repeat(&0));
+        for (limb, more) in self.limbs.iter_mut().take(self.used).zip(more) {
             let n = *limb * radix + more + carry;
             *limb = n & 0xFFFF_FFFF;
             carry = n >> 32;
         }
-        self.over = carry > 0;
+        if carry > 0 {
+            if let Some(limb) = self.limbs.get_mut(self.used) {
+                *limb = carry;
+                self.used += 1;
+            } else {
+                self.over = true;
+            }
+        }
     }
 
     /// The number PyYAML reads in `text`: blanks around it, a sign, the radix's prefix,
@@ -374,15 +385,8 @@ impl Size {
             return None;
         }
         let mut size = Size::default();
-        let mut digit = Size::default();
-        // The zeros in front of the first digit count for nothing.
-        let mut leading = true;
         for c in text.chars() {
-            digit.limbs[0] = u64::from(c.to_digit(radix)?);
-            leading &= digit.limbs[0] == 0;
-            if !leading {
-                size.push(u64::from(radix), &digit);
-            }
+            size.push(u64::from(radix), &[u64::from(c.to_digit(radix)?)]);
         }
         Some(size)
     }

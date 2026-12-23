@@ -154,7 +154,7 @@ fn standard(
             code,
             Severity::Hint,
             p.span,
-            format!("`{}` is not a product of the SigmaHQ taxonomy", p.text),
+            format!("`{}` is not a product of the SigmaHQ taxonomy", p.shown()),
             catalog.suggest_product(&p.text),
         );
         return;
@@ -177,7 +177,7 @@ fn standard(
             c.span,
             format!(
                 "`{}` is not a category of {shown} in the SigmaHQ taxonomy",
-                c.text
+                c.shown()
             ),
             catalog.suggest_category(product, &c.text),
         );
@@ -192,7 +192,7 @@ fn standard(
             s.span,
             format!(
                 "`{}` is not a service of {shown} in the SigmaHQ taxonomy",
-                s.text
+                s.shown()
             ),
             catalog.suggest_service(product, &s.text),
         );
@@ -269,7 +269,8 @@ fn harfanglab(
             c.span,
             format!(
                 "`{}` is not a category of the HarfangLab product {}",
-                c.text, p.text
+                c.shown(),
+                p.text
             ),
             catalog.suggest_category(Some(&p.text), &c.text),
         ),
@@ -289,7 +290,7 @@ fn harfanglab_service(service: &Scalar, sink: &mut Sink) {
         service.span,
         format!(
             "`{}` is not a service HarfangLab's Sigma is known to take ({})",
-            service.text,
+            service.shown(),
             HARFANGLAB_SERVICES.join(", ")
         ),
         opentide_core::suggest::closest(&service.text, HARFANGLAB_SERVICES),

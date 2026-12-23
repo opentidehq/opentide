@@ -155,6 +155,16 @@ pub(crate) fn one_line(text: &str) -> Cow<'_, str> {
 }
 
 impl Scalar {
+    /// The text as a message quotes it: a line break, which only a block scalar or a quoted one
+    /// has, as `\\n`.
+    pub(crate) fn shown(&self) -> Cow<'_, str> {
+        if self.text.contains(['\n', '\r']) {
+            Cow::Owned(self.text.replace('\n', "\\n").replace('\r', "\\r"))
+        } else {
+            Cow::Borrowed(&self.text)
+        }
+    }
+
     /// Whether the value is a number Sigma cannot compare: `.inf`, `-.inf`, `.nan`, or a number
     /// past what a float holds (`1.0e+999`, an integer of 310 digits).
     pub(crate) fn is_not_finite(&self) -> bool {
@@ -246,6 +256,7 @@ impl Shape {
     /// that makes one, `Alias` when YAML cannot load it ([`load_fault`] reports it).
     fn of_scalar(node: &SyntaxNode) -> Shape {
         let mut tag = None;
+        let mut header = None;
         let mut body = None;
         for token in node
             .children_with_tokens()
@@ -255,8 +266,10 @@ impl Shape {
                 body = Some(token);
                 break;
             }
-            if token.kind() == K::TAG {
-                tag = Some(resolve::tag(token.text()));
+            match token.kind() {
+                K::TAG => tag = Some(resolve::tag(token.text())),
+                K::BLOCK_HEADER => header = Some(token),
+                _ => {}
             }
         }
         // A block scalar is reported whole.
@@ -266,10 +279,7 @@ impl Shape {
             _ => span(node.text_range()),
         };
         let (kind, text) = match &body {
-            Some(t) if block && matches!(tag, None | Some(Tag::Str)) => {
-                (t.kind(), Cow::Borrowed(t.text()))
-            }
-            Some(t) => (t.kind(), loaded(t, tag)),
+            Some(t) => (t.kind(), loaded(t, header.as_ref())),
             None if block => (K::BLOCK_BODY, Cow::Borrowed("")),
             None if matches!(tag, None | Some(Tag::NonSpecific | Tag::Null)) => {
                 return Shape::Missing;
@@ -288,55 +298,157 @@ impl Shape {
     }
 }
 
-/// The text YAML loads from a scalar's token: its quotes and escapes read, or a block scalar's
-/// indentation, folding and last line breaks.
-fn loaded(token: &SyntaxToken, tag: Option<Tag>) -> Cow<'_, str> {
-    if token.kind() == K::BLOCK_BODY {
-        Cow::Owned(block_text(token, tag))
+/// The text YAML loads from a scalar's token: its quotes and escapes read and its lines folded, or
+/// the text of the block scalar that `header` opens.
+fn loaded<'t>(token: &'t SyntaxToken, header: Option<&SyntaxToken>) -> Cow<'t, str> {
+    let (kind, text) = (token.kind(), token.text());
+    if kind == K::BLOCK_BODY {
+        return Cow::Owned(block_text(token, header.map_or("", |t| t.text())));
+    }
+    if !text.contains('\n') && !text.contains('\r') {
+        return unquote(kind, text);
+    }
+    let folded = fold(
+        &one_break(text),
+        matches!(kind, K::DQUOTED | K::UNCLOSED_QUOTED),
+    );
+    Cow::Owned(unquote(kind, &folded).into_owned())
+}
+
+/// A quoted or a plain scalar of several lines as YAML folds it: the blanks around a line break
+/// go, one break is a blank, and of more the first goes. Where `backslash`, what a backslash is
+/// before stays, and a line break it is before goes.
+fn fold(text: &str, backslash: bool) -> String {
+    let blank = [' ', '\t', '\n'];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find([' ', '\t', '\n', '\\']) {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let escaped = from.strip_prefix('\\');
+        let run = escaped.unwrap_or(from);
+        let joined = backslash && run.starts_with('\n');
+        if escaped.is_some() && !joined {
+            // The backslash, and the character it escapes.
+            let next = run.chars().next().filter(|_| backslash);
+            let end = 1 + next.map_or(0, char::len_utf8);
+            let (pair, after) = from.split_at(end);
+            out.push_str(pair);
+            rest = after;
+            continue;
+        }
+        let after = run.trim_start_matches(blank);
+        let blanks = run.strip_suffix(after).unwrap_or(run);
+        match blanks.matches('\n').count() {
+            0 => out.push_str(blanks),
+            1 if escaped.is_some() => {}
+            1 => out.push(' '),
+            many => out.extend(std::iter::repeat_n('\n', many - 1)),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `text` with each of its line breaks (`\n`, `\r\n` or `\r`) as `\n`.
+fn one_break(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
     } else {
-        unquote(token.kind(), token.text())
+        Cow::Borrowed(text)
     }
 }
 
-/// The text of the block scalar whose body `token` is. Where its header gives the
-/// indentation in digits, the blanks past it are text: which they are is not worked out, so `!`,
-/// which types the text, finds them all in it (a string), and any other tag none.
-fn block_text(token: &SyntaxToken, tag: Option<Tag>) -> String {
-    let header = std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
-        .find(|t| t.kind() == K::BLOCK_HEADER);
-    let header = header.as_ref().map_or("", |t| t.text());
-    let body = token.text().replace("\r\n", "\n").replace('\r', "\n");
-    let indent = |line: &str| line.len() - line.trim_start_matches(' ').len();
-    // The first line that holds text gives the indentation.
-    let digits = header.contains(|c: char| c.is_ascii_digit());
-    let base = body
-        .lines()
-        .filter(|_| !(digits && tag == Some(Tag::NonSpecific)))
-        .find(|line| !line.trim_start_matches(' ').is_empty())
-        .map_or(0, indent);
-    let lines: Vec<&str> = body
-        .lines()
-        .map(|line| line.get(base..).unwrap_or(""))
-        .collect();
-    // Folding joins the lines of one paragraph; a blank or an indented line keeps its breaks.
-    let folds = header.starts_with('>')
-        && !lines
-            .iter()
-            .any(|line| line.is_empty() || line.starts_with([' ', '\t']));
-    let mut text = lines.join(if folds { " " } else { "\n" });
-    // The line breaks after it: none kept (`-`), one, or all (`+`: two stand for any number).
+/// The text of the block scalar whose body `token` is, under `header` (`|`, `>-`, `|2+`), as
+/// PyYAML scans it: the indentation goes, `>` folds two lines that start with no blank, and the
+/// header says which of the last line breaks stay.
+fn block_text(token: &SyntaxToken, header: &str) -> String {
+    let body = one_break(token.text());
+    let width = |line: &str| line.len() - line.trim_start_matches(' ').len();
+    let indent = match header.bytes().find(u8::is_ascii_digit) {
+        Some(digit) => parent_column(token) + usize::from(digit - b'0'),
+        // The first line that holds text gives it.
+        None => body
+            .split('\n')
+            .find(|line| !line.trim_start_matches(' ').is_empty())
+            .map_or(0, width),
+    };
+    let folds = header.starts_with('>');
+    let mut text = String::with_capacity(body.len() + 1);
+    // The empty lines since the last one with text, and, once there is one, whether that starts
+    // with no blank.
+    let mut empty = 0;
+    let mut flush = None;
+    let mut push = |line: &str| {
+        let line = line.get(indent.min(width(line))..).unwrap_or("");
+        if line.is_empty() {
+            empty += 1;
+            return;
+        }
+        let flushes = !line.starts_with([' ', '\t']);
+        match flush {
+            None => {}
+            Some(true) if folds && flushes => {
+                if empty == 0 {
+                    text.push(' ');
+                }
+            }
+            Some(_) => text.push('\n'),
+        }
+        text.extend(std::iter::repeat_n('\n', empty));
+        text.push_str(line);
+        empty = 0;
+        flush = Some(flushes);
+    };
+    for line in body.split('\n') {
+        push(line);
+    }
+    // The blank lines after the body, which the lexer leaves out of it: one with more blanks than
+    // the indentation is text.
+    let mut ended = false;
+    let mut blank: Option<SyntaxToken> = None;
+    for next in std::iter::successors(token.next_token(), SyntaxToken::next_token)
+        .take_while(|t| matches!(t.kind(), K::NEWLINE | K::WHITESPACE))
+    {
+        if next.kind() == K::WHITESPACE {
+            blank = Some(next);
+            continue;
+        }
+        let line = blank.take();
+        if ended {
+            push(line.as_ref().map_or("", |t| t.text()));
+        }
+        ended = true;
+    }
+    if ended {
+        push(blank.as_ref().map_or("", |t| t.text()));
+    }
+    // What follows the last break counts as an empty line too.
     let kept = match header {
         h if h.contains('-') => 0,
-        h if h.contains('+') => 2,
-        _ => 1,
+        h if h.contains('+') => empty,
+        _ => empty.min(1),
     };
-    let breaks = std::iter::successors(token.next_token(), SyntaxToken::next_token)
-        .take_while(|t| matches!(t.kind(), K::NEWLINE | K::WHITESPACE))
-        .filter(|t| t.kind() == K::NEWLINE)
-        .take(kept)
-        .count();
-    text.extend(std::iter::repeat_n('\n', breaks));
+    text.extend(std::iter::repeat_n('\n', kept));
     text
+}
+
+/// The column of the mapping or the sequence a block scalar is in, which the digit of its header
+/// counts from; 0 outside one.
+fn parent_column(token: &SyntaxToken) -> usize {
+    let mut entry = None;
+    for node in token.parent_ancestors() {
+        if matches!(node.kind(), K::BLOCK_MAPPING | K::BLOCK_SEQUENCE) {
+            break;
+        }
+        entry = Some(node);
+    }
+    let first = entry.and_then(|node| node.first_token());
+    std::iter::successors(first.and_then(|t| t.prev_token()), SyntaxToken::prev_token)
+        .take_while(|t| !t.text().ends_with(['\n', '\r']))
+        .map(|t| t.text().len())
+        .sum()
 }
 
 /// Whether YAML cannot load a collection or a condition for the tag on it ([`load_fault`]
@@ -380,20 +492,16 @@ fn is_scalar_token(kind: K) -> bool {
     )
 }
 
-/// The type of the scalar `text`, written as a `kind` token after `tag`, as PyYAML constructs it;
+/// The type of the scalar that loads as `text`, written as a `kind` token after `tag`, as PyYAML
+/// constructs it;
 /// `None` when it cannot, which stops the load.
 fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
     let number = |read: Number, ty| (read != Number::Unreadable).then_some(ty);
-    let raw = !matches!(
-        kind,
-        K::SQUOTED | K::DQUOTED | K::UNCLOSED_QUOTED | K::BLOCK_BODY
-    );
     // PyYAML's patterns let one line break end a text, and its table of booleans does not.
     // (No plain scalar ends in one.)
     let line = text.strip_suffix('\n').unwrap_or(text);
     let kind = match tag {
         None => kind,
-        Some(Tag::NonSpecific) if raw => resolve::resolve(text),
         Some(Tag::NonSpecific) => resolve::resolve_text(line),
         Some(Tag::Null) => K::NULL,
         Some(Tag::Bool) => return resolve::is_bool(text).then_some(Type::Bool),
@@ -409,7 +517,8 @@ fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
         K::BOOL => (line.len() == text.len()).then_some(Type::Bool),
         K::INT => number(resolve::int(text), Type::Int),
         K::FLOAT => number(resolve::float(text), Type::Float),
-        K::TIMESTAMP if !raw && line.contains(['\n', '\r']) => None,
+        // Folded, so a line break left in it is one, and no pattern of PyYAML's has one.
+        K::TIMESTAMP if line.contains(['\n', '\r']) => None,
         K::TIMESTAMP => resolve::timestamp(line.as_bytes())
             .is_some_and(|stamp| stamp.exists)
             .then_some(Type::Timestamp),
@@ -424,7 +533,7 @@ fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
 /// the first.
 pub(crate) fn load_fault(token: &SyntaxToken) -> Option<String> {
     if token.kind() != K::TAG {
-        if typed(None, token.kind(), token.text()).is_some() {
+        if typed(None, token.kind(), &loaded(token, None)).is_some() {
             return None;
         }
         let tagged =
@@ -448,6 +557,7 @@ pub(crate) fn load_fault(token: &SyntaxToken) -> Option<String> {
     }
     let node = token.parent()?;
     // What the tag is on: nothing (an empty value), or a scalar's body.
+    let mut header = None;
     let mut body = None;
     for next in std::iter::successors(token.next_sibling_or_token(), |e| e.next_sibling_or_token())
     {
@@ -458,7 +568,8 @@ pub(crate) fn load_fault(token: &SyntaxToken) -> Option<String> {
                 body = next.into_token();
                 break;
             }
-            K::ANCHOR | K::BLOCK_HEADER | K::WHITESPACE | K::NEWLINE | K::COMMENT => {}
+            K::BLOCK_HEADER => header = next.into_token(),
+            K::ANCHOR | K::WHITESPACE | K::NEWLINE | K::COMMENT => {}
             _ => break,
         }
     }
@@ -481,7 +592,7 @@ pub(crate) fn load_fault(token: &SyntaxToken) -> Option<String> {
         }
         K::KEY if tag == Tag::Key => true,
         _ => match body {
-            Some(t) => typed(Some(tag), t.kind(), &loaded(&t, Some(tag))).is_some(),
+            Some(t) => typed(Some(tag), t.kind(), &loaded(&t, header.as_ref())).is_some(),
             None => tag == Tag::NonSpecific || typed(Some(tag), K::PLAIN, "").is_some(),
         },
     };
