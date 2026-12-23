@@ -448,13 +448,12 @@ impl Walker<'_> {
                 span(star.syntax().text_range()),
             );
         }
-        self.event_type_case(&op, lhs.as_ref(), rhs.as_ref());
-        self.ocsf_value(&op, lhs.as_ref(), rhs.as_ref());
+        self.compared_values(&op, lhs.as_ref(), rhs.as_ref());
     }
 
-    /// `s1ql_ocsf_value`: each literal an OCSF enum attribute ([`ocsf_enum`]) is compared with that
-    /// OCSF does not give it.
-    fn ocsf_value(
+    /// The checks of the values a plain field path is compared with for equality. The path is read
+    /// once for both, for every comparison of a query comes here.
+    fn compared_values(
         &mut self,
         op: &SyntaxToken,
         lhs: Option<&ast::Expr>,
@@ -463,7 +462,7 @@ impl Walker<'_> {
         if !matches!(op.kind(), K::EQ | K::EQ_EQ | K::BANG_EQ | K::IN_KW) {
             return;
         }
-        let Some(ast::Expr::Field(field)) = lhs else {
+        let (Some(ast::Expr::Field(field)), Some(rhs)) = (lhs, rhs) else {
             return;
         };
         let Some(name) = field.name().filter(|t| t.kind() == K::IDENT) else {
@@ -472,21 +471,27 @@ impl Walker<'_> {
         if field.accessors().next().is_some() {
             return;
         }
+        let path = name.text();
+        if path == "event.type" || path == "event.category" {
+            self.event_type_case(op, path, rhs);
+        } else {
+            self.ocsf_value(path, rhs);
+        }
+    }
+
+    /// `s1ql_ocsf_value`: each literal the OCSF enum attribute `path` ([`ocsf_enum`]) is compared
+    /// with that OCSF does not give it.
+    fn ocsf_value(&mut self, path: &str, rhs: &ast::Operand) {
+        // The gate comes first: most comparisons end at its first test, before a literal is decoded.
+        let Some(attribute) = ocsf_enum(path) else {
+            return;
+        };
         let literals: Vec<(Held, TextRange)> = match rhs {
-            Some(ast::Operand::Expr(rhs)) => held_operand(rhs).into_iter().collect(),
-            Some(ast::Operand::List(list)) => list
+            ast::Operand::Expr(rhs) => held_operand(rhs).into_iter().collect(),
+            ast::Operand::List(list) => list
                 .literals()
                 .filter_map(|lit| Some((held(&lit, false)?, lit.syntax().text_range())))
                 .collect(),
-            None => return,
-        };
-        // Most comparisons end here or at the gate's first test: nothing is resolved for them.
-        if literals.is_empty() {
-            return;
-        }
-        let path = name.text();
-        let Some(attribute) = ocsf_enum(path) else {
-            return;
         };
         let values = attribute.enum_values();
         let version = opentide_ocsf::catalog().version();
@@ -525,37 +530,16 @@ impl Walker<'_> {
         }
     }
 
-    /// `s1ql_event_type_case`: a string that is a documented value of `event.type` or
-    /// `event.category` only without regard to case.
-    fn event_type_case(
-        &mut self,
-        op: &SyntaxToken,
-        lhs: Option<&ast::Expr>,
-        rhs: Option<&ast::Operand>,
-    ) {
-        let exact_operator = match op.kind() {
-            K::EQ | K::EQ_EQ | K::BANG_EQ => true,
-            K::IN_KW => !op.text().to_ascii_lowercase().ends_with(":anycase"),
-            _ => false,
-        };
-        if !exact_operator {
-            return;
-        }
-        let Some(ast::Expr::Field(field)) = lhs else {
-            return;
-        };
-        let Some(name) = field.name() else { return };
-        if field.accessors().next().is_some() || name.kind() != K::IDENT {
-            return;
-        }
-        let path = name.text();
-        if path != "event.type" && path != "event.category" {
+    /// `s1ql_event_type_case`: a string that is a documented value of `path` (`event.type` or
+    /// `event.category`) only without regard to case.
+    fn event_type_case(&mut self, op: &SyntaxToken, path: &str, rhs: &ast::Operand) {
+        if op.kind() == K::IN_KW && op.text().to_ascii_lowercase().ends_with(":anycase") {
             return;
         }
         let literals: Vec<ast::Literal> = match rhs {
-            Some(ast::Operand::Expr(ast::Expr::Literal(l))) => vec![l.clone()],
-            Some(ast::Operand::List(list)) => list.literals().collect(),
-            _ => return,
+            ast::Operand::Expr(ast::Expr::Literal(l)) => vec![l.clone()],
+            ast::Operand::Expr(_) => return,
+            ast::Operand::List(list) => list.literals().collect(),
         };
         let catalog = Catalog::cached();
         for lit in literals {
