@@ -572,23 +572,28 @@ fn leave_older(
     change: &Change,
 ) -> Result<(), StateError> {
     let platform = super::sysdig::PLATFORM;
-    let failed = |error: &str| {
+    let failed = |error: &str, then: &str| {
         StateError::new(
             "deployment_state_write_failed",
             format!(
                 "the inflight id record of {object_uuid} may still list this change against an \
-                 older {platform} rule on tenant {:?}, and could not be updated ({error}). The \
-                 next run of this change writes it again.",
+                 older {platform} rule on tenant {:?}, and could not be updated ({error}). {then}",
                 tenant.trim()
             ),
         )
     };
+    let unread = |error: StateError| {
+        failed(
+            &error.message,
+            "Repair the file, then deploy this change again.",
+        )
+    };
     let shards = Shard::load(fs, workspace, object_uuid)
-        .map_err(|error| failed(&error.message))?
+        .map_err(unread)?
         .sysdig_binding(tenant);
     let named = |id: &str| shards.as_ref().is_some_and(|shards| names(shards, id));
     let older = DeploymentRecord::load(fs, workspace, object_uuid)
-        .map_err(|error| failed(&error.message))?
+        .map_err(unread)?
         .sysdig_binding(tenant)
         .filter(|older| !named(&older.id));
     let Some(older) = older else {
@@ -619,7 +624,12 @@ fn leave_older(
         Ok(released)
     })
     .map(|_| ())
-    .map_err(|error| failed(&write_error_text(&error)))
+    .map_err(|error| {
+        failed(
+            &write_error_text(&error),
+            "The next run of this change writes it again.",
+        )
+    })
 }
 
 /// The id the rule's inflight id record binds on *tenant* of *platform*, for
@@ -722,7 +732,8 @@ pub fn inflight_released(
         StateError::new(
             "deployment_state_write_failed",
             format!(
-                "{platform} took back the rule the shard binds for {object_uuid} on tenant {:?},                  but the inflight id record could not be updated ({})",
+                "{platform} took back the rule the shard binds for {object_uuid} on tenant {:?}, \
+                 but the inflight id record could not be updated ({})",
                 tenant.trim(),
                 write_error_text(&error)
             ),
@@ -2135,6 +2146,7 @@ mod inflight_tests {
             error.message.contains("may still list this change"),
             "{error}"
         );
+        assert!(error.message.contains("Repair the file"), "{error}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     }
 
