@@ -47,7 +47,7 @@ Attackers automate, so detection has to move at machine speed. It cannot when ev
 
 **What waits for a person today** is the merge. Your repository's branch protection and environments decide who approves it.
 
-**What has to come first.** A person can step out of a decision only when a check can make it. Two proposals work on that, and both are drafts: [query contracts](https://opentide.org/docs/specifications/rfcs/0040-query-contracts/) prove what a rule's query catches, and [exclusions](https://opentide.org/docs/specifications/rfcs/0025-exclusions-on-every-platform/) carry an owner and an expiry date. Until then opentide never merges a change by itself.
+**What has to come first.** A person can step out of a decision only when a check can make it. Two proposals work on that, and neither has shipped yet: [query contracts](https://opentide.org/docs/specifications/rfcs/0040-query-contracts/) prove what a rule's query catches, and [exclusions](https://opentide.org/docs/specifications/rfcs/0025-exclusions-on-every-platform/) carry an owner and an expiry date. Until then opentide never merges a change by itself.
 
 ## Design principles
 
