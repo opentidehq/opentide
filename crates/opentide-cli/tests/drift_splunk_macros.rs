@@ -848,7 +848,10 @@ fn a_404_that_is_not_the_stanzas_not_found_is_the_route_and_not_reached() {
 fn on_a_preview_only_tenant_drift_reads_the_macros_the_inflight_record_holds() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let record = fresh_record();
-    for (strategies, read) in [("[\"PREVIEW\"]", true), ("[\"PREVIEW\", \"RELEASE\"]", false)] {
+    for (strategies, read) in [
+        ("[\"PREVIEW\"]", true),
+        ("[\"PREVIEW\", \"RELEASE\"]", false),
+    ] {
         let stand = Stand::default();
         stand.put("search", "fresh", "index=x");
         let (ws, path) = with_record(strategies, &record);
@@ -869,7 +872,11 @@ fn on_a_preview_only_tenant_drift_reads_the_macros_the_inflight_record_holds() {
             assert!(stand.lines().is_empty(), "{:?}", stand.lines());
         }
         assert!(state(ws.path()).is_none());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), record, "never written");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            record,
+            "never written"
+        );
     }
 }
 
@@ -880,7 +887,9 @@ const FRESH: &str = "[[macros]]\nname = \"fresh\"\ndefinition = 'index=x'\ntenan
 /// the tenant's macros inflight record; the record's path.
 fn with_record(strategies: &str, record: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let ws = workspace(FRESH);
-    let config = ws.path().join(".opentide/configurations/platforms/splunk.toml");
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/splunk.toml");
     let toml = std::fs::read_to_string(&config).unwrap().replace(
         "strategies = [\"PREVIEW\", \"RELEASE\"]",
         &format!("strategies = {strategies}"),

@@ -247,8 +247,8 @@ When more than one applies, the first of `drift_fix_failed`, `drift_fix_invalid`
 | `field_unset` | neither the block nor a shared field sets it, and an unset key is not added |
 | `follows_enabled` | a Splunk search macro disabled on the tenant: the entry's `enabled` says whether opentide deploys it, which is a person's decision |
 | `forward_normalises` | the forward mapping would not send the text as held, so it would not compile back to it |
-| `held_by_inflight_record` | a Falco definition or Splunk search macro only the tenant's inflight record binds: the pull request's staging run fixes it |
 | `full_run_needed` | a lingering Falco definition is deleted only by a full run, which `drift fix` does not start |
+| `held_by_inflight_record` | a Falco definition or Splunk search macro only the tenant's inflight record binds: the pull request's staging run fixes it |
 | `label_unset` | the policy's table has no `name` label, and an unset key is not added |
 | `layered_entry` | a configuration layer replaces the file's entries, so editing the file would not change what applies |
 | `lingering` | the object lingers: keeping it means choosing a status, a person's decision |

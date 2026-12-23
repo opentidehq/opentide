@@ -86,6 +86,10 @@ pub const REASON_CODES: &[(&str, &str)] = &[
         "a lingering Falco definition is deleted only by a full run, which `drift fix` does not start",
     ),
     (
+        "held_by_inflight_record",
+        "a Falco definition or Splunk search macro only the tenant's inflight record binds: the pull request's staging run fixes it",
+    ),
+    (
         "not_compared",
         "the deploy would send an object that was not compared: `--kind` left its kind out, or it could not be read",
     ),

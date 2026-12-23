@@ -210,7 +210,7 @@ impl Sender<'_, '_> {
     fn create_refusal(&self, tenant: &str, append: bool) -> Option<(&'static str, String)> {
         let Some(error) = self.with_planning(|planning| {
             let adopts = opentide_schema::platforms::SYSDIG_FALCO_ADOPTS_BY_NAME
-                && !(append && !planning.records_inflight());
+                && (!append || planning.records_inflight());
             planning.name_keyed_refusal("sysdig-falco", PLATFORM, tenant, adopts)
         }) else {
             return self.unrecordable(tenant, "Sysdig Falco entry", "sysdig-falco");

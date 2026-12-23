@@ -58,6 +58,8 @@ struct Held {
     stanzas: BTreeMap<(String, String), Value>,
     seen: Vec<String>,
     refuse_create: Vec<String>,
+    /// Stanzas whose update Splunk answers `400`.
+    refuse_update: Vec<String>,
     clock: u32,
 }
 
@@ -172,6 +174,12 @@ impl Stand {
                     stanza,
                 ],
             ) => {
+                if held.refuse_update.iter().any(|refused| refused == stanza) {
+                    return (
+                        400,
+                        json!({"messages": [{"type": "ERROR", "text": "Bad definition"}]}),
+                    );
+                }
                 match held
                     .stanzas
                     .get_mut(&((*app).to_owned(), (*stanza).to_owned()))
@@ -1406,4 +1414,31 @@ fn a_pull_request_run_that_leaves_the_recorded_macro_unchanged_still_lists_its_c
     let record = macros_record(ws.path()).unwrap();
     assert_eq!(holders(&record), [41, 42]);
     assert_eq!(record["entries"][0]["updated"], HELD_UPDATED, "{record}");
+}
+
+/// An update of the macro the record binds that Splunk refuses lists no
+/// change: the run holds nothing it did not write (#4571's review).
+#[test]
+fn a_pull_request_run_whose_update_fails_does_not_list_its_change() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=old");
+    stand
+        .0
+        .lock()
+        .unwrap()
+        .refuse_update
+        .push("noisy".to_owned());
+    let ws = workspace(OWNED);
+    let record = inflight(ws.path());
+    let (code, document, err) = pull_request_run(&stand, ws.path(), 42);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        writes(&stand),
+        ["POST /servicesNS/nobody/search/configs/conf-macros/noisy"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+    assert!(state(ws.path()).is_none());
 }

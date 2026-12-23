@@ -2784,7 +2784,13 @@ fn a_push_run_that_records_nowhere_refuses_an_append_create_but_not_a_base() {
     let (code, out, err) = cli_in(
         ws.path(),
         &[
-            "--json", "deploy", "--platform", "sysdig", "--strategy", "PREVIEW", "--all",
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
         ],
         &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")],
     );
@@ -2846,7 +2852,16 @@ fn drift_fix_only_reports_an_entry_the_inflight_record_alone_binds() {
     let (code, out, err) = cli(
         ws.path(),
         &[
-            &["--json", "drift", "fix", "--to", "tenant", "--yes", "--platform", "sysdig"][..],
+            &[
+                "--json",
+                "drift",
+                "fix",
+                "--to",
+                "tenant",
+                "--yes",
+                "--platform",
+                "sysdig",
+            ][..],
             &kind,
         ]
         .concat(),
@@ -2856,7 +2871,11 @@ fn drift_fix_only_reports_an_entry_the_inflight_record_alone_binds() {
     let fixes = rows(&document, "fixes");
     assert_eq!(fixes.len(), 1, "{out}");
     assert_eq!(text(fixes[0], "result"), "reported", "{out}");
-    assert_eq!(text(fixes[0], "reason_code"), "held_by_inflight_record", "{out}");
+    assert_eq!(
+        text(fixes[0], "reason_code"),
+        "held_by_inflight_record",
+        "{out}"
+    );
     assert!(
         writes(&rt, &server).is_empty(),
         "{:?}",
