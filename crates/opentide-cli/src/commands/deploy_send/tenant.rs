@@ -404,7 +404,8 @@ impl<'s, 'c> Sender<'s, 'c> {
 /// than adopt what that shard may bind. (The inflight records' bindings,
 /// `displaced` and `duplicates` join them in #4231.)
 ///
-/// A Sysdig tuning a binding names shares its name (sysdig-1.1, line 591):
+/// A Sysdig tuning a binding names shares its name (sysdig 1.22, sysdig-1.1
+/// line 591):
 /// one a shard binds, in every run, and one only a record binds only in a
 /// run that writes the records (*staging*), whose copies they are. A run that
 /// persists state reads no record's tuning as its own: it refuses the name

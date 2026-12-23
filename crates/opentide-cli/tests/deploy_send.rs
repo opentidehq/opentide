@@ -13703,7 +13703,7 @@ enum Held {
 /// persists state reads no record's tuning as its own, so there the record's
 /// holds the name, as do one listed under a record's `duplicates`, which is
 /// no binding, and one bound by a binding that is not a tuning's
-/// (sysdig-1.1, line 591).
+/// (sysdig 1.22, sysdig-1.1 line 591).
 #[test]
 #[expect(
     clippy::too_many_lines,
