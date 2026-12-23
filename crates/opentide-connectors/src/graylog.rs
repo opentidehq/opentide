@@ -39,6 +39,7 @@ use crate::connector::{
     TenantState,
 };
 use crate::deploy::adopt::{Listing, Sent, Target};
+use crate::deploy::listing::{ListedRule, Listings};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, Obj, lenient, object};
@@ -951,6 +952,12 @@ impl Listed {
     }
 }
 
+impl ListedRule for Listed {
+    fn is(&self, id: &str) -> bool {
+        self.id == id
+    }
+}
+
 /// The marker of the rule *uuid* on a server of *version*, as a message
 /// names it: the tag from 7.2, the description line before.
 fn marker_text(uuid: &str, version: Version) -> String {
@@ -995,94 +1002,29 @@ impl From<ApiError> for Unlisted {
     }
 }
 
-/// A tenant's listing, shared by the rules that look it up.
-type Kept = std::sync::Arc<tokio::sync::OnceCell<std::sync::Arc<Vec<Listed>>>>;
-
-/// The tenants' listings a run took, one a tenant: a tenant is listed at
-/// most once per run, lazily, however many rules look for their marker, and
-/// rules that look at once wait for the one listing. A listing that failed
-/// is not kept.
-#[derive(Debug, Default)]
-struct Listings {
-    taken: std::sync::Mutex<std::collections::BTreeMap<String, Kept>>,
-}
-
-impl Listings {
-    /// The tenant's listing, taken now when the run has none.
-    async fn of(&self, client: &Client<'_>) -> Result<std::sync::Arc<Vec<Listed>>, Unlisted> {
-        let cell = std::sync::Arc::clone(
-            self.taken
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(client.tenant().to_owned())
-                .or_default(),
-        );
-        cell.get_or_try_init(|| async { list_definitions(client).await.map(std::sync::Arc::new) })
-            .await
-            .map(std::sync::Arc::clone)
-    }
-
-    /// Keeps the tenant's listing in step with what deploying *target*
-    /// did: a definition recorded under *state* that is not *target* (a
-    /// create, or a definition gone created again) is added from *compiled*,
-    /// so a later lookup of its marker finds it rather than create a second;
-    /// *target* deleted or found gone (*forgotten*) is taken out, so a later
-    /// lookup does not adopt a definition that is no longer there.
-    fn created(
-        &self,
-        cx: TenantContext<'_>,
-        target: &str,
-        (state, forgotten): (&IdChange, bool),
-        compiled: &CompiledDefinition,
-    ) {
-        match state {
-            IdChange::Record(id) if id != target => {
-                // The definition as the listing shows it: the bare one, as
-                // the update sends it (the create wraps it in `entity` from
-                // 7.0).
-                if let Some(listed) = Listed::of(&update_body(compiled, id)) {
-                    self.replace(cx, |rules| {
-                        let mut grown = Vec::clone(rules);
-                        grown.push(listed);
-                        grown
-                    });
-                }
+/// Keeps *tenant*'s listing of the run (in *listings*) in step with what
+/// deploying *target* did: a definition recorded under *state* that is not
+/// *target* (a create, or a definition gone created again) is added from
+/// *compiled*, so a later lookup of its marker finds it rather than create a
+/// second; *target* deleted or found gone (*forgotten*) is taken out, so a
+/// later lookup does not adopt a definition that is no longer there.
+fn noted(
+    listings: &Listings<Vec<Listed>>,
+    tenant: &str,
+    target: &str,
+    (state, forgotten): (&IdChange, bool),
+    compiled: &CompiledDefinition,
+) {
+    match state {
+        IdChange::Record(id) if id != target => {
+            // The definition as the listing shows it: the bare one, as the
+            // update sends it (the create wraps it in `entity` from 7.0).
+            if let Some(listed) = Listed::of(&update_body(compiled, id)) {
+                listings.record(tenant, id, listed);
             }
-            _ if forgotten || matches!(state, IdChange::Forget) => self.replace(cx, |rules| {
-                rules
-                    .iter()
-                    .filter(|listed| listed.id != target)
-                    .cloned()
-                    .collect()
-            }),
-            _ => {}
         }
-    }
-
-    /// The tenant's kept listing, when it has one, replaced by *change*'s.
-    fn replace(&self, cx: TenantContext<'_>, change: impl FnOnce(&Vec<Listed>) -> Vec<Listed>) {
-        let mut taken = self
-            .taken
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(cell) = taken.get_mut(&cx.tenant.label.tenant) else {
-            return;
-        };
-        let Some(rules) = cell.get() else {
-            return;
-        };
-        let changed = change(rules);
-        *cell = std::sync::Arc::new(tokio::sync::OnceCell::new_with(Some(std::sync::Arc::new(
-            changed,
-        ))));
-    }
-
-    /// Forgets the tenant's listing: a run never answers with an older run's.
-    fn forget(&self, tenant: &str) {
-        self.taken
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(tenant);
+        _ if forgotten || matches!(state, IdChange::Forget) => listings.forget(tenant, target),
+        _ => {}
     }
 }
 
@@ -1168,7 +1110,7 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
 /// `metadata.uuid` and the tenant's version.
 #[derive(Clone, Copy)]
 struct Lookup<'a> {
-    listings: &'a Listings,
+    listings: &'a Listings<Vec<Listed>>,
     uuid: &'a str,
     version: Version,
 }
@@ -1189,7 +1131,10 @@ impl Lookup<'_> {
         client: &Client<'_>,
         located: impl Fn(DeployFailure) -> DeployFailure,
     ) -> Result<Listing, DeployError> {
-        match self.listings.of(client).await {
+        let listed = self
+            .listings
+            .get(client.tenant(), || list_definitions(client));
+        match listed.await {
             Ok(listed) => Ok(Listing::Complete(
                 listed
                     .iter()
@@ -2067,7 +2012,7 @@ fn refused(tenant: &str, error: &ApiError) -> ConnectorError {
 pub struct Graylog {
     /// The tenants' listings of the run, which a rule with no recorded id is
     /// looked up in by its marker ([`Deployer::begin`] forgets a tenant's).
-    listings: Listings,
+    listings: Listings<Vec<Listed>>,
 }
 
 impl Graylog {
@@ -2189,7 +2134,7 @@ impl Deployer for Graylog {
                 failed
             })?;
             // A run never answers with an older run's listing.
-            self.listings.forget(&cx.tenant.label.tenant);
+            self.listings.invalidate(&cx.tenant.label.tenant);
             Ok(TenantState::of(Self::read_version(cx).await?))
         })
     }
@@ -2293,8 +2238,13 @@ impl Deployer for Graylog {
                     marked: marker.is_some(),
                 };
                 let mut outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
-                self.listings
-                    .created(cx, &target_id, (&outcome.state, outcome.gone), &compiled);
+                noted(
+                    &self.listings,
+                    tenant,
+                    &target_id,
+                    (&outcome.state, outcome.gone),
+                    &compiled,
+                );
                 let gone = outcome.gone;
                 if gone {
                     was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2401,7 +2351,7 @@ impl Graylog {
         let held = match client.get(id).await.map_err(tenant_failure)? {
             Ok(held) => held,
             Err(error) if error.definition_missing(id) => {
-                self.forget_definition(cx, id);
+                self.listings.forget(tenant, id);
                 return Ok(Retired::Gone);
             }
             Err(error) => return Err(failed(&error)),
@@ -2436,20 +2386,8 @@ impl Graylog {
             Err(error) if error.definition_missing(id) => Retired::Gone,
             Err(error) => return Err(failed(&error)),
         };
-        self.forget_definition(cx, id);
+        self.listings.forget(tenant, id);
         Ok(retired)
-    }
-
-    /// Takes the definition *id*, deleted or found gone, out of the run's
-    /// listing of the tenant.
-    fn forget_definition(&self, cx: TenantContext<'_>, id: &str) {
-        self.listings.replace(cx, |rules| {
-            rules
-                .iter()
-                .filter(|listed| listed.id != id)
-                .cloned()
-                .collect()
-        });
     }
 }
 
@@ -4349,25 +4287,8 @@ mod tests {
     /// A definition recorded under another id than the one sent to is added
     /// to the kept listing; one recorded under the id sent to is there
     /// already, and is not listed twice.
-    #[test]
-    fn the_kept_listing_takes_a_definition_recorded_under_a_new_id_once() {
-        let env = crate::Environment::from_pairs(Vec::<(String, String)>::new());
-        let tenant = crate::Tenant::from_setup(
-            PLATFORM,
-            "lab",
-            &Object::new(),
-            &env,
-            crate::credentials::Mode::Counting,
-            &HttpSettings::default(),
-        )
-        .unwrap();
-        let http = crate::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let cx = TenantContext {
-            tenant: &tenant,
-            http: &http,
-            cancel: &cancel,
-        };
+    #[tokio::test]
+    async fn the_kept_listing_takes_a_definition_recorded_under_a_new_id_once() {
         let compiled = CompiledDefinition {
             uuid: "u1".into(),
             title: "t".into(),
@@ -4381,23 +4302,24 @@ mod tests {
             tags: Vec::new(),
             description: description.into(),
         };
-        let kept_after = |target: &str, state: &IdChange| {
+        let kept_after = async |target: &str, state: &IdChange| {
             let listings = Listings::default();
-            let kept = std::sync::Arc::new(vec![listed("d1", "held")]);
-            listings.taken.lock().unwrap().insert(
-                "lab".into(),
-                std::sync::Arc::new(tokio::sync::OnceCell::new_with(Some(kept))),
-            );
-            listings.created(cx, target, (state, false), &compiled);
-            let taken = listings.taken.lock().unwrap();
-            Vec::clone(taken["lab"].get().unwrap())
+            let read = async || {
+                let kept = listings.get("lab", || async {
+                    Ok::<_, std::convert::Infallible>(vec![listed("d1", "held")])
+                });
+                Vec::clone(&*kept.await.unwrap())
+            };
+            assert_eq!(read().await, [listed("d1", "held")]);
+            noted(&listings, "lab", target, (state, false), &compiled);
+            read().await
         };
         assert_eq!(
-            kept_after("d1", &IdChange::Record("d1".into())),
+            kept_after("d1", &IdChange::Record("d1".into())).await,
             [listed("d1", "held")]
         );
         assert_eq!(
-            kept_after("d1", &IdChange::Record("d2".into())),
+            kept_after("d1", &IdChange::Record("d2".into())).await,
             [listed("d1", "held"), listed("d2", "new")]
         );
     }

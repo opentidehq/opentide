@@ -65,6 +65,9 @@ src/opentide/data/diagnostics/*.md -text
 # byte with the recorded one (crates/opentide-schema/tests/catalog.rs): the bytes as
 # committed, LF, on a Windows checkout too.
 data/catalogs/tide/generated/*.json -text
+# The model schemas a test and `cargo xtask codegen --check` compare byte for byte with what
+# the models derive (crates/opentide-schema/src/generate/model_schemas.rs).
+data/catalogs/tide/models/*.json -text
 # The agent skills and entrypoint templates `setup skills` writes (compiled into
 # the Rust CLI with include_bytes!): the same bytes on every checkout.
 src/opentide/data/setup/skills/** -text

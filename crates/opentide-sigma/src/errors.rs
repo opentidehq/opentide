@@ -32,8 +32,8 @@ pub(crate) fn diagnostic(
 /// The message and span of a syntax error: the token the parser stopped at, or the end of the
 /// last one before it.
 fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, ByteSpan) {
-    let next = token_right_of(root, error.gap.end())
-        .filter(|t| t.text_range().start() == error.gap.end() && !t.text_range().is_empty());
+    let next =
+        token_over(root, error.gap.end()).filter(|t| t.text_range().start() == error.gap.end());
     // A document that ends too early (an unclosed `[`) ends before the marker that follows it, as
     // it does before the end of the file: the marker is not what is wrong.
     let ended = next
@@ -60,7 +60,12 @@ fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, By
         .unwrap_or("");
     if in_condition
         && gap.contains('\n')
-        && let Some(last) = token_ending_at(root, error.gap.start())
+        // A gap starts where a token ends: that token holds the byte before it.
+        && let Some(last) = error
+            .gap
+            .start()
+            .checked_sub(1.into())
+            .and_then(|before| token_over(root, before))
     {
         let range = last.text_range();
         span = ByteSpan::new(usize::from(range.start()), usize::from(range.end()));
@@ -84,34 +89,27 @@ fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, By
     (text, span)
 }
 
-/// `root.token_at_offset(offset).right_biased()` without the recursion: rowan's
-/// `token_at_offset` descends once per tree level, and a file nested to the grammar's limit is
-/// a tree thousands of levels deep.
-fn token_right_of(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
-    let mut found = None;
-    for token in root
-        .descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-    {
-        let range = token.text_range();
-        if range.start() > offset {
-            break;
-        }
-        if range.end() >= offset {
-            found = Some(token);
+/// The token that holds the byte at `offset`; `None` at the end of the file. One binary search a
+/// level, so the errors of a file of many broken documents do not each walk the file
+/// (opentide#4491), and no recursion: rowan's `token_at_offset` recurses once a level, and a file
+/// nested to the grammar's limit is a tree thousands of levels deep.
+fn token_over(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
+    let byte = rowan::TextRange::at(offset, 1.into());
+    let mut node = root.clone();
+    loop {
+        #[cfg(test)]
+        STEPS.set(STEPS.get() + 1);
+        match node.child_or_token_at_range(byte)? {
+            rowan::NodeOrToken::Node(child) => node = child,
+            rowan::NodeOrToken::Token(token) => return Some(token),
         }
     }
-    found
 }
 
-/// The last token before `offset`: the one that ends there, a syntax error's gap starting where
-/// a token ends (the tokens tile the source, and an empty one is followed by a token that starts
-/// where it does).
-fn token_ending_at(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxToken> {
-    root.descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-        .take_while(|token| token.text_range().start() < offset)
-        .last()
+#[cfg(test)]
+thread_local! {
+    /// The levels [`token_over`] went down on this thread.
+    static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The syntax errors a file's documents each report, and which documents are broken.
@@ -183,7 +181,7 @@ pub(crate) fn per_document<'e>(
 
 #[cfg(test)]
 mod tests {
-    use super::describe;
+    use super::{STEPS, describe, per_document, token_over};
 
     /// The message of `source`'s first syntax error and the text it is at.
     fn first(source: &str) -> (String, &str) {
@@ -194,6 +192,44 @@ mod tests {
             message,
             source.get(span.start..span.end).unwrap_or("<no text>"),
         )
+    }
+
+    #[test]
+    fn a_byte_is_in_one_token() {
+        let source = "a: 'é'\n---\n- [b, {c: d}]\n";
+        let (root, _) = crate::parser::parse(source);
+        for offset in 0..source.len() {
+            let at = rowan::TextSize::try_from(offset).expect("a short text");
+            let walked = root
+                .descendants_with_tokens()
+                .filter_map(rowan::NodeOrToken::into_token)
+                .find(|t| t.text_range().contains(at));
+            assert!(walked.is_some(), "{offset}");
+            assert_eq!(token_over(&root, at), walked, "{offset}");
+        }
+        assert_eq!(token_over(&root, root.text_range().end()), None);
+    }
+
+    #[test]
+    fn describing_each_documents_error_does_not_walk_the_file() {
+        // An undefined alias, a refused escape, and a condition that stops early (two lookups).
+        for broken in [
+            "a: *q\n",
+            "a: \"\\q\"\n",
+            "detection:\n  s:\n    a: b\n  condition: s and\nx: 1\n",
+        ] {
+            let count = 200;
+            let source = format!("{broken}---\n").repeat(count);
+            let (root, parse) = crate::parser::parse(&source);
+            let found = per_document(&root, &parse.errors, &source);
+            assert_eq!(found.errors.len(), count, "{broken:?}");
+            STEPS.set(0);
+            for error in &found.errors {
+                describe(&root, error, &source);
+            }
+            // At most two lookups an error, each a few levels deep whatever the file's length.
+            assert!(STEPS.get() <= count * 2 * 12, "{broken:?}: {}", STEPS.get());
+        }
     }
 
     #[test]

@@ -35,19 +35,15 @@
 
 use std::sync::Arc;
 
-use schemars::generate::SchemaSettings;
+use schemars::Schema;
 use schemars::transform::Transform;
-use schemars::{JsonSchema, Schema};
 use serde_json::{Map, Value, json};
 
-use crate::configuration::models::VisibilityConfig;
 use crate::configuration::types::StatusStrategy;
 use crate::keys;
-use crate::objects::objective::{ObjectiveV1_0, ObjectiveV1_1};
+use crate::objects::fields::model_schema;
 use crate::objects::platform::schema::root_extras as platform_root_extras;
 use crate::objects::platform::{PLATFORM_CONFIG_MODELS, Registered};
-use crate::objects::rule::{RuleV1_0, RuleV1_1};
-use crate::objects::threat::{ThreatVectorV1_0, ThreatVectorV1_1};
 use crate::pins::{PinTable, Pins};
 use crate::tree::{Items, Node, NodeRef, Value as NodeValue};
 use crate::vocab::offer::{Offer, VocabOptions, offer_of};
@@ -55,6 +51,7 @@ use crate::vocab::{VocabRef, Vocabularies, bundled_offer};
 
 use super::annotate::annotate_editor_schema;
 use super::json::Json;
+use super::model_schemas;
 use super::workspace::enabled_platforms;
 
 /// What a revision's schema draws on besides its model: the workspace's
@@ -68,25 +65,10 @@ pub struct Sources {
     pub vocabularies: Arc<Vocabularies>,
 }
 
-/// The schemars schema of `T`, draft 2020-12.
-pub fn model_schema<T: JsonSchema>() -> Schema {
-    SchemaSettings::draft2020_12()
-        .into_generator()
-        .into_root_schema_for::<T>()
-}
-
 /// The derived schema of a registered object revision, or `None` for an
 /// identifier that names none.
 pub fn revision_model_schema(identifier: &str) -> Option<Schema> {
-    Some(match identifier {
-        "rule::1.0" => model_schema::<RuleV1_0>(),
-        "rule::1.1" => model_schema::<RuleV1_1>(),
-        "threat::1.0" => model_schema::<ThreatVectorV1_0>(),
-        "threat::1.1" => model_schema::<ThreatVectorV1_1>(),
-        "objective::1.0" => model_schema::<ObjectiveV1_0>(),
-        "objective::1.1" => model_schema::<ObjectiveV1_1>(),
-        _ => return None,
-    })
+    Schema::try_from(model_schema(identifier)?.clone()).ok()
 }
 
 /// The editor schema of the object revision `identifier`, every transform
@@ -136,10 +118,10 @@ fn transformed(identifier: &str, sources: &Sources, recompose: bool) -> Option<S
 const VOCAB_KEYWORDS: [&str; 2] = [keys::VOCAB, keys::VOCAB_SCOPED];
 
 /// `visibility.toml`'s schema as `generate schemas` writes it: the
-/// configuration schema of [`VisibilityConfig`] (one schema source for the
+/// configuration schema of `VisibilityConfig` (one schema source for the
 /// file, #374).
 pub fn visibility_schema() -> Schema {
-    let mut schema = model_schema::<VisibilityConfig>();
+    let mut schema = model_schemas::schema("visibility.toml").unwrap_or_default();
     InlineRoot.transform(&mut schema);
     StripFrameworkKeywords.transform(&mut schema);
     schema.insert("title".to_owned(), "visibility.toml".into());

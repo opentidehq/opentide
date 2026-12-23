@@ -445,15 +445,12 @@ pub fn unknown_property(chars: &[char]) -> Option<(usize, usize)> {
     while i < len {
         if chars[i] != '\\' {
             i += 1;
-        } else if len - i < 2 {
-            // A lone backslash ends the pattern.
+        } else if len - i < 3 {
+            // `\pX` is the shortest property: a shorter escape ends the pattern without one.
             return None;
         } else if chars[i + 1] == 'Q' {
             i = after_quote(chars, i + 2);
         } else if chars[i + 1] == 'p' || chars[i + 1] == 'P' {
-            if len - i < 3 {
-                return None;
-            }
             // The name and the index after the escape.
             let (from, to, end);
             if chars[i + 2] == '{' {
@@ -2230,6 +2227,53 @@ mod tests {
         assert_eq!(checked(r"\18", Dialect::YARAL), Err(Refusal::BackReference));
     }
 
+    /// `\Q..\E` quotes up to the first `\E`, and what follows is read as a pattern again; without
+    /// an `\E` the quote runs to the end.
+    #[test]
+    fn a_quote_ends_at_its_backslash_e() {
+        for (pattern, yaral, exabeam) in [
+            (r"\Qa.b\Ec+", r"a\.bc+", r"\x{61}\x{2E}\x{62}c+"),
+            (r"x\Q.\E.\Q+\E", r"x\..\+", r"x\x{2E}.\x{2B}"),
+            (r"\Q\d\E\d", r"\\d\d", r"\x{5C}\x{64}\d"),
+            (r"\Q.E", r"\.E", r"\x{2E}\x{45}"),
+            (r"\Q.\", r"\.\\", r"\x{2E}\x{5C}"),
+        ] {
+            assert_eq!(
+                checked(pattern, Dialect::YARAL).as_deref(),
+                Ok(yaral),
+                "{pattern}"
+            );
+            assert_eq!(
+                checked(pattern, Dialect::EXABEAM).as_deref(),
+                Ok(exabeam),
+                "{pattern}"
+            );
+        }
+    }
+
+    /// RE2 has no look-around, ahead or behind, positive or negative. `(?<a` and `(?P<a` open a
+    /// named group.
+    #[test]
+    fn every_look_around_is_refused_as_one() {
+        for d in [Dialect::EXABEAM, Dialect::YARAL] {
+            for pattern in [
+                "(?=a)",
+                r"^(?!.*\.exe$)",
+                "(?<=cmd )/c",
+                r"(?<!\\)powershell",
+            ] {
+                assert_eq!(checked(pattern, d), Err(Refusal::LookAround), "{pattern}");
+            }
+            for pattern in ["(?<a>x)", "(?P<a>x)"] {
+                assert_eq!(
+                    checked(pattern, d).as_deref(),
+                    Ok("(?P<n_a>x)"),
+                    "{pattern}"
+                );
+            }
+        }
+    }
+
     /// Exabeam reads RE2's braced escapes whole, as YARA-L does.
     #[test]
     fn exabeam_reads_braced_escapes_whole() {
@@ -2338,6 +2382,34 @@ mod tests {
         assert_eq!(strict("(?!a)"), Err(Fault::LookAround(2, 4)));
         assert_eq!(strict("(?<=a)b"), Err(Fault::LookAround(2, 4)));
         assert_eq!(strict("(?<!a)b"), Err(Fault::LookAround(2, 4)));
+    }
+
+    /// The strict reader's class escapes pass as written, in a class too; its assertions pass
+    /// outside a class only.
+    #[test]
+    fn strict_class_escapes_and_assertions() {
+        for c in ['d', 'D', 's', 'S', 'w', 'W'] {
+            for pattern in [format!(r"a\{c}+"), format!(r"[a\{c}]")] {
+                assert_eq!(strict(&pattern).as_ref(), Ok(&pattern), "{pattern}");
+            }
+        }
+        for c in ['A', 'z', 'b', 'B'] {
+            let pattern = format!(r"\{c}a");
+            assert_eq!(strict(&pattern).as_ref(), Ok(&pattern), "{pattern}");
+            let class = format!(r"[\{c}]");
+            assert_eq!(strict(&class), Err(Fault::BadEscape(c)), "{class}");
+        }
+        assert_eq!(strict(r"a\Z"), Err(Fault::BadEscape('Z')));
+    }
+
+    /// A repetition with nothing before it is refused at the operator's span, with the lazy `?`
+    /// after it as in RE2's own message.
+    #[test]
+    fn a_strict_repetition_needs_an_operand() {
+        assert_eq!(strict("*a"), Err(Fault::NoArgument(0, 1)));
+        assert_eq!(strict("cmd|+x"), Err(Fault::NoArgument(4, 5)));
+        assert_eq!(strict("ab(*?c)"), Err(Fault::NoArgument(3, 5)));
+        assert_eq!(strict("a|{2}?"), Err(Fault::NoArgument(2, 6)));
     }
 
     /// `\p` names a property, `\P` and `^` negate it (twice is not negated), braced or not.
@@ -2457,6 +2529,7 @@ mod tests {
             (r"\Pp", r"\Pp"),
             (r"\\\p{Letter}", r"\p{Letter}"),
             (r"\Q\E\p{Letter}", r"\p{Letter}"),
+            (r"abc\Q\E\p{Letter}", r"\p{Letter}"),
             // No brace: the name is the one character after `\p`, of any width.
             (r"\p^", r"\p^"),
             (r"\p^L", r"\p^"),
@@ -2487,7 +2560,12 @@ mod tests {
             r"\E\p{Greek}",
             r"\p{Letter",
             r"\p",
+            r"\P",
             r"\",
+            r"\d",
+            r"\Q",
+            r"\p{Greek}\d",
+            r"ab\p",
             "p{Letter}",
             r"\x{Letter}",
         ] {

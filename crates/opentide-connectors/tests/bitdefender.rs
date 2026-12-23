@@ -1703,6 +1703,32 @@ fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
     );
 }
 
+/// So does the rule a create refused for its name found by its marker, gone
+/// when it was updated (#4305): a later adoption in the run creates the rule
+/// from the listing it has; it never addresses the gone id.
+#[test]
+fn a_rule_gone_on_a_name_conflict_is_not_found_by_its_marker_after() {
+    use opentide_connectors::connector::Operation;
+    let run = Run::new();
+    run.hold(HELD_ID, NAME, &[marker(UUID)]);
+    run.answer_updates(|body| answer(200, &error(&body["id"], -32002, "Resource not found", None)));
+    let platform = bitdefender::Bitdefender::default();
+    let failed = run.send(&platform, &named_create()).unwrap_err();
+    assert_eq!(failed.failure.code, bitdefender::REQUEST_FAILED);
+    run.state().rules.remove(HELD_ID);
+    let created = run.send(&platform, &adoption(Operation::Create)).unwrap();
+    assert_eq!(created.remote_id.as_deref(), Some(FIRST_ID));
+    assert_eq!(
+        run.methods(),
+        [
+            "createCustomRule",
+            "getCustomRulesList",
+            "updateCustomRule",
+            "createCustomRule"
+        ]
+    );
+}
+
 /// An adoption whose rule id is not a UUID names no marker: it fails the
 /// lookup and writes nothing, never a create.
 #[test]

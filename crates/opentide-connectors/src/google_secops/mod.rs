@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use opentide_compile::Json;
 use opentide_compile::google_secops::{default_endpoint, instance_resource};
+use opentide_compile::marker::Marked;
 use opentide_schema::objects::platform::google_secops::assemble::{AssembledRule, SectionPlace};
 use opentide_schema::objects::platform::google_secops::yaral::SECTION_KEYS;
 
@@ -44,6 +45,7 @@ use crate::{Environment, TenantLabel};
 use self::auth::{Authorizer, Clock};
 use self::client::{Client, Failure};
 use crate::deploy::adopt::{Listing, Sent, Target};
+use crate::deploy::listing::Listings;
 
 /// The platform's identifier.
 pub const PLATFORM: &str = "google_secops";
@@ -124,7 +126,7 @@ pub struct GoogleSecops {
     clock: Clock,
     authorizers: Mutex<BTreeMap<TenantLabel, Arc<Authorizer>>>,
     /// Each tenant's rules as listed by marker, once per run.
-    marked: Mutex<BTreeMap<TenantLabel, deploy::MarkedSlot>>,
+    marked: Listings<Vec<Marked>>,
     /// How fast a backtest may call (`backtest::google_secops`).
     pub(crate) pace: Arc<crate::backtest::google_secops::Pace>,
 }
@@ -147,7 +149,7 @@ impl GoogleSecops {
             env,
             clock,
             authorizers: Mutex::new(BTreeMap::new()),
-            marked: Mutex::new(BTreeMap::new()),
+            marked: Listings::default(),
             pace: crate::backtest::google_secops::Pace::shared(),
         }
     }
@@ -157,12 +159,6 @@ impl GoogleSecops {
     pub fn paced(mut self, pace: crate::backtest::google_secops::Pace) -> Self {
         self.pace = Arc::new(pace);
         self
-    }
-
-    /// Where the tenant's rules, listed by marker, are kept for the run.
-    fn marked_slot(&self, tenant: &TenantLabel) -> deploy::MarkedSlot {
-        let mut kept = self.marked.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(kept.entry(tenant.clone()).or_default())
     }
 
     /// The tenant's authorizer, its credentials loaded on first use.
@@ -477,10 +473,7 @@ impl Deployer for GoogleSecops {
         &'a self,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
-        self.marked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&cx.tenant.label);
+        self.marked.invalidate(&cx.tenant.label.tenant);
         Box::pin(async move {
             self.open(cx)
                 .await
@@ -567,8 +560,8 @@ impl Deployer for GoogleSecops {
                     _ => String::new(),
                 }
             };
-            let slot = self.marked_slot(&cx.tenant.label);
-            let lookup = deploy::Lookup::of(&slot, &uuid, &request.bound_elsewhere);
+            let kept = (&self.marked, tenant);
+            let lookup = deploy::Lookup::of(&self.marked, tenant, &uuid, &request.bound_elsewhere);
             let located = |failure: DeployFailure| {
                 failure
                     .with_field("platform", PLATFORM)
@@ -604,7 +597,7 @@ impl Deployer for GoogleSecops {
                     target,
                     &lost,
                 );
-                noted(sent, request, addressed, &slot, lookup.as_ref())
+                noted(sent, request, addressed, kept, lookup.as_ref())
             };
             crate::deploy::adopt::deploy(&CODES, request, find, apply).await
         })
@@ -673,7 +666,6 @@ impl GoogleSecops {
         let instance = Instance::of(cx.tenant).map_err(tenant_failure)?;
         let authorizer = self.authorizer(cx.tenant).map_err(tenant_failure)?;
         let client = Client::new(cx, &authorizer, &instance.endpoint, &instance.resource);
-        let slot = self.marked_slot(&cx.tenant.label);
         if request.marker_required() {
             let unread = |reason: String| {
                 failed(
@@ -690,7 +682,7 @@ impl GoogleSecops {
                 Err(Failure::Api(error)) if deploy::rule_not_found(&error) => {
                     return match listed(&client, id).await? {
                         Ok(false) => {
-                            deploy::forget(&slot, id).await;
+                            self.marked.forget(tenant, id);
                             Ok(Retired::Gone)
                         }
                         Ok(true) => Err(unread(format!(
@@ -717,7 +709,7 @@ impl GoogleSecops {
             }
         }
         let retired = delete_staged(&client, id, tenant, request.marker_required()).await?;
-        deploy::forget(&slot, id).await;
+        self.marked.forget(tenant, id);
         Ok(retired)
     }
 }
@@ -884,7 +876,7 @@ impl GoogleSecops {
     }
 }
 
-/// *sent*, kept in step with the run's listing of the tenant (*slot*).
+/// *sent*, kept in step with the run's listing of *tenant* (in *marked*).
 /// When it created the rule (*addressed* is `None`), the new id is noted
 /// under the rule's marker, so the rest of the run finds it; a create that
 /// failed after the rule was made (its run state could not be set) is noted
@@ -895,7 +887,7 @@ async fn noted(
     sent: impl Future<Output = Result<Sent, DeployError>>,
     request: &DeployRequest,
     addressed: Option<String>,
-    slot: &deploy::MarkedSlot,
+    (marked, tenant): (&Listings<Vec<Marked>>, &str),
     lookup: Option<&deploy::Lookup<'_>>,
 ) -> Result<Sent, DeployError> {
     let sent = sent.await;
@@ -906,7 +898,7 @@ async fn noted(
             Err(_) => false,
         };
         if removed {
-            deploy::forget(slot, id).await;
+            marked.forget(tenant, id);
         }
         return sent;
     }
@@ -919,7 +911,7 @@ async fn noted(
         Ok(Sent::Gone(_)) => None,
     };
     if let (Some(id), Some(lookup)) = (made, lookup) {
-        lookup.created(id).await;
+        lookup.created(id);
     }
     sent
 }
