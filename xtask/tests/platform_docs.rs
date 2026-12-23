@@ -896,19 +896,43 @@ fn refusing_pull_request_creates(rows: &[Platform]) -> Vec<&'static str> {
         .collect()
 }
 
-/// What is wrong with each name-keyed state in `states` (a description and
-/// whether it adopts by name): one that does not adopt refuses a pull-request
-/// create (`deployment_state_unpersisted`).
-fn name_keyed_refusals(states: &[(&str, bool)]) -> Vec<String> {
-    states
+/// The name-keyed states that do not adopt by name yet, by the constant that
+/// switches each in `crates/opentide-schema/src/platforms.rs`, with the issue
+/// that turns it on. Delete an entry when that issue's change merges, and this
+/// constant once it is empty: [`every_platform_deploys_to_staging_from_a_pull_request`]
+/// fails on an entry whose state adopts already, or that names no such state.
+const NAME_KEYED_ADOPTION_PENDING: &[(&str, &str)] = &[
+    ("SYSDIG_FALCO_ADOPTS_BY_NAME", "#4383"),
+    ("SPLUNK_MACROS_ADOPTS_BY_NAME", "#4383"),
+];
+
+/// What is wrong with each name-keyed state in `states` (its switch and
+/// whether it adopts by name) against `pending`, the exceptions: one that does
+/// not adopt refuses a pull-request create (`deployment_state_unpersisted`)
+/// unless it is an exception, and an exception that adopts already, or names
+/// no state, is stale.
+fn name_keyed_refusals(states: &[(&str, bool)], pending: &[(&str, &str)]) -> Vec<String> {
+    let excepted = |name: &str| pending.iter().any(|(pending, _)| *pending == name);
+    let missing = states
         .iter()
-        .filter(|(_, adopts)| !adopts)
-        .map(|(what, _)| {
+        .filter(|(name, adopts)| !adopts && !excepted(name))
+        .map(|(name, _)| {
             format!(
-                "{what}: not adopted by name, so a pull request's staging deploy refuses its creates (#4229)"
+                "`{name}` is false: not adopted by name, so a pull request's staging deploy refuses its creates (#4229)"
             )
-        })
-        .collect()
+        });
+    let stale = pending.iter().filter_map(|(name, issue)| {
+        match states.iter().find(|(state, _)| state == name) {
+            Some((_, true)) => Some(format!(
+                "`{name}` adopts by name now: delete its entry ({issue}) from NAME_KEYED_ADOPTION_PENDING"
+            )),
+            Some((_, false)) => None,
+            None => Some(format!(
+                "`{name}` is in NAME_KEYED_ADOPTION_PENDING ({issue}) but names no name-keyed state: delete its entry"
+            )),
+        }
+    });
+    missing.chain(stale).collect()
 }
 
 #[test]
@@ -922,16 +946,21 @@ fn every_platform_deploys_to_staging_from_a_pull_request() {
                 "`{id}` keeps vendor ids but does not adopt by marker (`adopts_by_marker: false`), so a pull request's staging deploy refuses its creates: every platform stages from pull requests (AGENTS.md, Definition of done item 7; #4229; specifications' deployment-state, Pull-request staging)"
             )
         })
-        .chain(name_keyed_refusals(&[
-            (
-                "Sysdig's Falco macros and lists (`SYSDIG_FALCO_ADOPTS_BY_NAME`)",
-                opentide_schema::platforms::SYSDIG_FALCO_ADOPTS_BY_NAME,
-            ),
-            (
-                "Splunk's search macros (`SPLUNK_MACROS_ADOPTS_BY_NAME`)",
-                opentide_schema::platforms::SPLUNK_MACROS_ADOPTS_BY_NAME,
-            ),
-        ]))
+        .chain(name_keyed_refusals(
+            &[
+                // Sysdig's Falco macros and lists.
+                (
+                    "SYSDIG_FALCO_ADOPTS_BY_NAME",
+                    opentide_schema::platforms::SYSDIG_FALCO_ADOPTS_BY_NAME,
+                ),
+                // Splunk's search macros.
+                (
+                    "SPLUNK_MACROS_ADOPTS_BY_NAME",
+                    opentide_schema::platforms::SPLUNK_MACROS_ADOPTS_BY_NAME,
+                ),
+            ],
+            NAME_KEYED_ADOPTION_PENDING,
+        ))
         .collect();
     assert!(
         wrong.is_empty(),
@@ -966,31 +995,35 @@ fn a_platform_refuses_pull_request_creates_only_when_it_keeps_ids_and_does_not_a
 
 #[test]
 fn a_name_keyed_state_refuses_pull_request_creates_only_when_it_does_not_adopt() {
-    assert!(name_keyed_refusals(&[("A", true), ("B", true)]).is_empty());
+    assert!(name_keyed_refusals(&[("A", true), ("B", true)], &[]).is_empty());
+    assert!(name_keyed_refusals(&[("A", true), ("B", false)], &[("B", "#1")]).is_empty());
+    assert!(name_keyed_refusals(&[], &[]).is_empty());
     assert_eq!(
-        name_keyed_refusals(&[("A", true), ("B", false)]),
+        name_keyed_refusals(&[("A", true), ("B", false)], &[]),
         vec![
-            "B: not adopted by name, so a pull request's staging deploy refuses its creates (#4229)"
+            "`B` is false: not adopted by name, so a pull request's staging deploy refuses its creates (#4229)"
                 .to_owned()
         ]
     );
-    assert!(name_keyed_refusals(&[]).is_empty());
+    let stale = name_keyed_refusals(&[("A", true)], &[("A", "#1")]);
+    assert_eq!(stale.len(), 1);
+    assert!(stale[0].starts_with("`A` adopts by name now"), "{stale:?}");
+    let unknown = name_keyed_refusals(&[("A", true)], &[("Z", "#2")]);
+    assert_eq!(unknown.len(), 1);
+    assert!(
+        unknown[0].starts_with("`Z` is in NAME_KEYED_ADOPTION_PENDING"),
+        "{unknown:?}"
+    );
 }
 
 /// The built-in platforms that adopt by marker but whose connector cannot yet
 /// retire a closed pull request's staging copy ([`retires_staged`]), each with
-/// the change that adds it. Delete an entry when that change merges, and this
+/// the issue that adds it. Delete an entry when that change merges, and this
 /// constant once it is empty: [`every_adopting_platform_retires_its_staging_copies`]
 /// fails on an entry whose platform already retires, or that adopts no longer.
 ///
 /// [`retires_staged`]: opentide_connectors::connector::Deployer::retires_staged
-const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[
-    ("sysdig", "#4419"),
-    (
-        "harfanglab",
-        "no issue yet: its YARA files adopt by marker (#4387), and its connector has no retire_staged",
-    ),
-];
+const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[("sysdig", "#4419"), ("harfanglab", "#4423")];
 
 /// What is wrong with `adopting` (each built-in platform that adopts by
 /// marker, and whether its connector retires staging copies) against
