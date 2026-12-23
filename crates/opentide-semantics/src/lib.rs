@@ -39,6 +39,7 @@ pub mod nodes;
 pub mod number;
 pub mod ordered;
 pub mod part;
+pub mod records;
 pub mod sequence;
 pub mod still;
 pub mod test;
