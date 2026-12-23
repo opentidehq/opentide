@@ -471,6 +471,11 @@ pub struct DeployOutcome {
     /// progress included. `None` for the other platforms, and when the
     /// binding stays as it was.
     pub(crate) sysdig: Option<opentide_workspace::state::sysdig::SysdigBinding>,
+    /// Whether a pull or merge request run took back the rule the shard
+    /// binds from a rule of its own the inflight id record binds, whose
+    /// binding the record then releases (sysdig-1.1 1.27, `remote_id` the
+    /// shard's id). `false` for the other platforms.
+    pub(crate) released: bool,
 }
 
 /// Equal when what the SDK sees is equal: `id_change`, the crate's own
@@ -485,6 +490,7 @@ impl PartialEq for DeployOutcome {
             events,
             id_change: _,
             sysdig: _,
+            released: _,
         } = self;
         *remote_id == other.remote_id
             && *operation == other.operation
@@ -504,6 +510,7 @@ impl DeployOutcome {
             events: Vec::new(),
             id_change: None,
             sysdig: None,
+            released: false,
         }
     }
 

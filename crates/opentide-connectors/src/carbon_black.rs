@@ -1552,6 +1552,7 @@ impl Deployer for CarbonBlack {
                 .then(|| request.rule_id.clone()),
                 operation: request.operation,
                 warnings: own.into_iter().chain(others).collect(),
+                released: false,
             };
             if left.is_empty() {
                 return Ok(outcome);

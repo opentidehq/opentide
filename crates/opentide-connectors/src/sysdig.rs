@@ -1521,6 +1521,9 @@ pub struct RuleOutcome {
     /// rule's marker: the one it took instead of creating a rule
     /// ([`RULE_ADOPTED`]), or the several it failed on ([`RULE_DUPLICATED`]).
     pub marked: Vec<String>,
+    /// The rule the shard binds, taken back from a rule of this change whose
+    /// record binding is released (sysdig-1.1 1.27, [`take_back`]).
+    pub released: Option<String>,
 }
 
 /// What a deploy does with a recorded rule the tenant lost (its read answers
@@ -1588,6 +1591,7 @@ impl Client<'_> {
             gone: false,
             lost: false,
             marked: Vec::new(),
+            released: None,
         };
         self.take_landed();
         let ran = run(self, rule, stance, &mut outcome).await;
@@ -1796,14 +1800,26 @@ async fn run(
         .and_then(Json::as_str)
         .unwrap_or(&rule.name)
         .to_owned();
+    // The shard's rule taken back (sysdig-1.1 1.27): the replacement pending
+    // is undone, not finished, so this change's rule joins nothing more.
+    let back = taking_back(client, rule, outcome.replaces.as_ref(), rule_id);
     // A pending replacement is finished before anything else.
-    finish(client, rule, &held, outcome).await?;
+    if back.is_none() {
+        finish(client, rule, &held, outcome).await?;
+    }
     // Whether the rule held is a tuning: read from the binding, never from
     // the tenant (sysdig-1.1, Delete and prune).
     let held_tuning = rule
         .recorded
         .as_ref()
         .is_some_and(|recorded| recorded.tuning);
+    // A disabled tuning back under the shard's tuning's name: the shard's is
+    // kept (its removal is a `DELETION` of a binding the shard holds), and
+    // this change's own is retired.
+    if let Some(back) = back.as_deref().filter(|_| rule.disable && rule.tuning) {
+        let own = Replaced::new(rule_id.as_str(), held).with_tuning(held_tuning);
+        return take_back(client, rule, back, &own, outcome).await;
+    }
     if rule.disable && rule.tuning {
         // A tuning cannot be disabled: it is removed, with its binding. A
         // block that became a tuning in the same change still holds a rule of
@@ -2377,11 +2393,8 @@ async fn replace(
         .map(|kept| kept.id.clone());
     // sysdig-1.1 1.27: the shard's rule taken back from this change's own,
     // which the record binds with `replaces` the shard's id.
-    if let Some(back) = back
-        .as_deref()
-        .filter(|back| client.shard_bound.as_deref() == Some(*back) && *back != old.id.as_str())
-    {
-        return take_back(client, rule, back, &old, outcome).await;
+    if let Some(back) = taking_back(client, rule, outcome.replaces.as_ref(), &old.id) {
+        return take_back(client, rule, &back, &old, outcome).await;
     }
     let copy = match back {
         Some(id) => Some(id),
@@ -2444,13 +2457,31 @@ async fn replace(
         .map_err(|failure| steps.unfinished(failure, true))
 }
 
+/// The rule the shard binds, when a run that keeps it takes it back
+/// (sysdig-1.1 1.27): the block is back under the name (and the kind) of
+/// *replaces*, the replacement pending on the record binding of *own*, and
+/// that rule is the one the shard binds. `None` otherwise, and whenever the
+/// shard's id is not known.
+fn taking_back(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    replaces: Option<&Replaced>,
+    own: &str,
+) -> Option<String> {
+    replaces
+        .filter(|_| client.kept.is_some())
+        .filter(|kept| kept.name == rule.name && kept.tuning == rule.tuning)
+        .filter(|kept| client.shard_bound.as_deref() == Some(kept.id.as_str()) && kept.id != own)
+        .map(|kept| kept.id.clone())
+}
+
 /// A block back under the name of the rule the shard binds, *back*, in a run
 /// that keeps it, whose record binding, *own*, is a rule of this change with
 /// `replaces` *back* (sysdig-1.1 1.27, #4534): *back* is taken again, updated
 /// (or disabled) and joined to the desired policies (or out of them), then
 /// *own* is retired as a replacement's old rule is (out of every policy that
 /// holds its name, then deleted; a tuning only deleted), and the record's
-/// binding released ([`IdChange::Release`]): the shard binds the rule. A rule
+/// binding released ([`RuleOutcome::released`]): the shard binds the rule. A rule
 /// another open change also holds is theirs too: it is left, with
 /// [`RULE_SHARED`], and only this change leaves the binding. A step that
 /// fails leaves the binding as it was, so the rerun comes back here.
@@ -2475,9 +2506,18 @@ async fn take_back(
         todo.extend(retire_steps(own));
     }
     let mut steps = Steps::new(todo);
+    // A disabled tuning of the shard's is not written: its removal is a
+    // `DELETION` of a binding the shard holds, the production run's.
+    let kept_tuning = rule.disable && rule.tuning;
     let taken = async {
-        update_copy(client, rule, back).await?;
-        if rule.disable {
+        if kept_tuning {
+            if let Some(event) = client.kept {
+                outcome.warnings.push(shard_kept(event, back, &rule.name));
+            }
+        } else {
+            update_copy(client, rule, back).await?;
+        }
+        if rule.disable && !rule.tuning {
             let recorded = rule
                 .recorded
                 .as_ref()
@@ -2518,7 +2558,7 @@ async fn take_back(
             ),
         });
     }
-    outcome.state = IdChange::Release(back.to_owned());
+    outcome.released = Some(back.to_owned());
     Ok(())
 }
 
@@ -3919,14 +3959,12 @@ impl Sender<'_, '_> {
         let (cx, tenant) = (self.cx, self.tenant);
         let recorded = match &outcome.state {
             IdChange::Record(id) => Some(id.clone()),
-            IdChange::Keep | IdChange::Forget | IdChange::Release(_) => None,
+            IdChange::Keep | IdChange::Forget => None,
         };
-        // A binding released to the shard is written nowhere: the shard's
-        // stays as it is (sysdig-1.1 1.27).
         let bound = match &outcome.state {
             IdChange::Record(id) => Some(id.clone()),
             IdChange::Keep => Some(rule_id.to_owned()),
-            IdChange::Forget | IdChange::Release(_) => None,
+            IdChange::Forget => None,
         };
         let mut done = DeployOutcome::with_id_change(outcome.state.clone(), rule_id, operation)
             .with_warnings({
@@ -3944,6 +3982,12 @@ impl Sender<'_, '_> {
         done.sysdig = bound
             .zip(outcome.binding)
             .map(|(id, recorded)| SysdigBinding::new(id, recorded));
+        // A binding released to the shard is written nowhere: the shard's
+        // stays as it is, and its rule is the one deployed (sysdig-1.1 1.27).
+        if let Some(back) = outcome.released {
+            done.remote_id = Some(back);
+            done.released = true;
+        }
         let Some(failure) = outcome.failure else {
             return Ok(done);
         };
@@ -4781,6 +4825,7 @@ mod tests {
             gone: false,
             marked: Vec::new(),
             lost: false,
+            released: None,
         };
         let update = request(Operation::Update, Some(recorded.clone()));
         assert!(held_as_requested(&update, &held));
