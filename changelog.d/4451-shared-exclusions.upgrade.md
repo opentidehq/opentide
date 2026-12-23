@@ -1,0 +1,1 @@
+1. If a Sentinel or Defender rule has `exclusions`, add a `name` and an `owner` to each entry, and an `expires` date within a year to each entry with a `tenant`. `query` and `tenant` are still read, as `raw` and `tenants`. Then run `opentide validate`.

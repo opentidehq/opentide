@@ -302,6 +302,26 @@ warning[platform_not_enabled]: this block will not deploy while splunk is disabl
 
 In `--json` mode a line naming it is in `warnings`, and the structured finding (with `context.platform`) is in `report.warnings`. The warning does not fail `--strict`, which the generated commit hook and CI run, so an imported rule can be committed before its platform is enabled. [Deploy](./deploy.md) and live `validate query` skip a disabled platform until `opentide setup platforms` enables it, whatever the block's own `enabled` says.
 
+### Exclusions
+
+The `schema` check holds each block's [`exclusions`](../usage/concepts/platforms.md#exclusions):
+
+| Code | Severity | When |
+|------|----------|------|
+| `exclusion_invalid` | error | An entry's shape is wrong: a missing or unknown key, a condition without exactly one operator, both or neither of `match` and `raw` |
+| `exclusion_duplicate` | error | Two entries of a block have one `name` |
+| `exclusion_unknown_tenant` | error | `tenants` names a tenant the enabled platform does not configure |
+| `exclusion_missing_expiry` | error | An entry with `tenants` has no `expires` |
+| `exclusion_lifetime` | error | `expires` is more than 365 days after the HEAD commit's date (today without a commit) |
+| `exclusion_unsupported` | error | An enabled, unexpired entry is on a platform that compiles none |
+| `exclusion_let` | error | A `let` has no usable name or value, two values for one tenant, or a name the query declares |
+| `exclusion_not_a_filter` | error | `raw` does more than remove rows |
+| `exclusion_query` | error | The query with its exclusions fails the KQL check, and the query alone does not |
+| `exclusion_expiring` | warning | `expires` is within 14 days |
+| `exclusion_expired` | warning | `expires` is past |
+
+`exclusion_not_a_filter`, `exclusion_query` and the clash with a `let` of the query need the compiled query: they are reported for rules a deploy would compile, once the run has no other error, and not by the editor. A date never fails a run: the two warnings pass `--strict` too.
+
 ### What a platform compiler needs
 
 A rule that validates must deploy. Some of a platform's requirements are not in its schema: Sentinel builds no alert rule without `grouping.alert`, without `scheduling.frequency` and `scheduling.lookback` unless `scheduling.nrt` is true, or with `alert.suppression: true`. The `schema` check therefore compiles each rule for every enabled platform that opentide compiles offline (Sentinel, Elastic and Sysdig), exactly as `deploy --dry-run` does, and fails a rule the compiler rejects with the dry run's code, message and help (`compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, ...):

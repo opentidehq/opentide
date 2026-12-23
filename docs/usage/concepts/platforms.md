@@ -209,6 +209,53 @@ Normative capability flags and the shared block: [Platforms spec](/docs/specific
 
 Deploy keeps Graylog's event definition id in [deployment state](deployment-state.md). A rule with no id recorded for the tenant is first looked up by its opentide marker in the tenant's definitions, in every run, local, production or a pull request's staging run. The marker is the tag `opentide.<uuid>`, which deploy sends first in `tags` on Graylog 7.2 and later, and on every version the last line of the description, `opentide: <uuid>`, which deploy appends as a last paragraph on Graylog 6.3, 7.0 and 7.1 (they keep no tags) and, on 7.2 and later, still reads from a definition written before an upgrade. The listing is `GET /api/events/definitions/paginated`, unfiltered, 100 a page from page 1, until the definitions read reach the answer's `total`; it is made once a tenant a run, when the first rule needs it. A marker matches only exactly (the lowercase uuid, a whole tag or the whole last line): none found, the definition is created; one, it is adopted, its scope read, updated, disabled or deleted as a recorded one is, and its id recorded (`graylog_rule_adopted`, logged, not a warning); several, the rule fails and nothing is written (`graylog_rule_duplicated`; a tag on one definition and the line on another are two); a listing that fails, comes back short of its total or needs more than 50 pages creates nothing (`graylog_rule_lookup_failed`). A recorded definition Graylog no longer holds is looked up the same way before it is created again (`graylog_definition_recreated`). A pull or merge request's staging run therefore creates rules too, and finds them again on its next run. A definition written before this behaviour on Graylog 6.3 to 7.1 has no marker line and is found only by its recorded id; its next update adds the line to its description.
 
+## Exclusions
+
+A Microsoft Sentinel or Defender block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
+
+```yaml
+configurations:
+  sentinel:
+    query: |
+      SigninLogs
+      | where ResultType != 0
+    exclusions:
+      - name: vulnerability-scanner
+        reason: The scanner signs in with a stale password on purpose.
+        owner: soc-platform
+        ticket: SEC-1234
+        expires: 2027-03-31
+        tenants: [prod]
+        match:
+          - field: IPAddress
+            cidr: 10.20.0.0/24
+          - field: UserPrincipalName
+            starts_with: svc-scan
+      - name: break-glass
+        reason: Break-glass accounts are watched by another rule.
+        owner: soc-platform
+        raw: "| where UserPrincipalName !in (breakGlass)"
+        let:
+          breakGlass: bg-admin@example.com
+```
+
+| Key | Meaning |
+|-----|---------|
+| `name` | Required, unique in the block: `^[a-z0-9][a-z0-9_-]{0,62}$` |
+| `reason`, `owner` | Required. Why the matches are expected, and who answers for it. Never sent to the platform |
+| `expires` | The last day it applies (`YYYY-MM-DD`, UTC). Required with `tenants`, and at most a year ahead |
+| `ticket` | A reference to the decision |
+| `enabled` | `false` keeps the entry without applying it |
+| `tenants` | The tenants it applies to; every tenant when left out |
+| `match` | Conditions that must all hold: a `field` and one of `is` (a value or a list), `contains`, `starts_with`, `ends_with`, `cidr` (IPv4, one or a list) |
+| `raw`, `let` | Instead of `match`: KQL filter stages (`where`, `filter`, `search`, `join kind=leftanti`), and the names they bind |
+
+Deploy, the dry run and `opentide query --rule` compile the entries that apply to each tenant on the day of the run: the `let` statements, the query, each `raw` text in the block's order, then one `| where not((...) or (...))` of the `match` entries in name order. Text compares without case. An entry stops applying the day after `expires`; the next deploy of the rule sends the query without it. See [`validate`'s exclusion codes](../../cli/validate.md#exclusions).
+
+The other platforms read the key but compile nothing from it, so `validate` refuses a live entry there (`exclusion_unsupported`).
+
+An entry written with `query` and `tenant`, as before, is still read (as `raw` and `tenants`), but it now needs `name` and `owner`, and `expires` when it names a tenant.
+
 ## Platform block schemas
 
 Every key on `configurations.<platform>`, required and optional, is specified under [Platforms](/docs/specifications/specs/platforms/). That directory is the contract. This page does not restate the fields. A block that passes `opentide validate` can still fail at deploy; each spec's Deploy section is that list.
