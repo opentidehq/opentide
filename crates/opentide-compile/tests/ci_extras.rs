@@ -922,3 +922,90 @@ fn the_gitlab_and_azure_staging_cleanups_run_on_a_schedule() {
         assert!(!render(&options).unwrap().contains("staging_cleanup"));
     }
 }
+
+/// The cleanup deletes what the default branch's tip no longer defines, so it
+/// runs on that tip, with its history, on every provider: never on a pull
+/// request's merge ref, and on GitLab never in a merge-request or push
+/// pipeline.
+#[test]
+fn every_staging_cleanup_runs_on_the_default_branch_tip() {
+    let tip = "git checkout -q --detach \"refs/remotes/origin/main\"";
+    let script = |job: &Json| {
+        steps(job)
+            .iter()
+            .filter_map(|step| step.get("run").or_else(|| step.get("script")))
+            .filter_map(Json::as_str)
+            .collect::<String>()
+    };
+
+    let (_, text) = render_cleanup(&self::options(Provider::GitHub))
+        .unwrap()
+        .unwrap();
+    let github = data(&text);
+    let job = github
+        .get("jobs")
+        .and_then(|jobs| jobs.get("staging_cleanup"))
+        .unwrap();
+    let checkout = steps(job)
+        .iter()
+        .find(|step| {
+            step.get("uses")
+                .and_then(Json::as_str)
+                .is_some_and(|uses| uses.starts_with("actions/checkout@"))
+        })
+        .and_then(|step| step.get("with"))
+        .unwrap();
+    assert_eq!(checkout.get("ref").and_then(Json::as_str), Some("main"));
+    assert_eq!(checkout.get("fetch-depth").and_then(Json::as_i64), Some(0));
+    assert!(!text.contains("refs/pull/"), "{text}");
+    assert!(script(job).contains(tip), "{text}");
+
+    let (_, text) = render_cleanup(&self::options(Provider::Azure))
+        .unwrap()
+        .unwrap();
+    let azure = data(&text);
+    let job = &azure.get("jobs").and_then(Json::as_array).unwrap()[0];
+    let checkout = steps(job)
+        .iter()
+        .find(|step| step.get("checkout").is_some())
+        .unwrap();
+    assert_eq!(checkout.get("fetchDepth").and_then(Json::as_i64), Some(0));
+    assert!(script(job).contains(tip), "{text}");
+
+    let gitlab = data(&render(&self::options(Provider::GitLab)).unwrap());
+    let cleanup = gitlab.get("staging_cleanup").unwrap();
+    assert_eq!(
+        cleanup
+            .get("variables")
+            .and_then(|variables| variables.get("GIT_DEPTH"))
+            .and_then(Json::as_str),
+        Some("0")
+    );
+    let script = cleanup
+        .get("script")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect::<String>();
+    assert!(
+        script.contains("git checkout -q --detach \"refs/remotes/origin/$CI_DEFAULT_BRANCH\""),
+        "{script}"
+    );
+    // Its one rule admits a schedule or a run from the UI alone: a
+    // merge-request or push pipeline matches no rule, so the job is not in it.
+    let rules = cleanup.get("rules").and_then(Json::as_array).unwrap();
+    assert_eq!(rules.len(), 1);
+    let rule = rules[0].get("if").and_then(Json::as_str).unwrap();
+    assert!(
+        rule.starts_with(
+            "($CI_PIPELINE_SOURCE == \"schedule\" || $CI_PIPELINE_SOURCE == \"web\") && "
+        ),
+        "{rule}"
+    );
+    assert!(
+        !rule.contains("merge_request") && !rule.contains("push"),
+        "{rule}"
+    );
+    assert_eq!(rules[0].get("when"), None);
+}
