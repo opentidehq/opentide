@@ -3037,13 +3037,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "755 diagnostic codes",
+  "message": "756 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 755
+    "codes": 756
   }
 }
 
