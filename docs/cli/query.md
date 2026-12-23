@@ -79,7 +79,7 @@ HarfangLab ignores a filter it does not know, a misspelled one included, and ans
 
 A HarfangLab rule is a Sigma or YARA rule the agents evaluate, so `--rule` refuses it: pass a telemetry query instead.
 
-**CrowdStrike.** The API client needs the `NGSIEM: Read` scope (deploy's correlation-rule scope is not enough). The repository is `search-all` unless `--index` names another, such as `investigate_view`.
+**CrowdStrike.** The API client needs the `NGSIEM: Read` and `NGSIEM: Write` scopes (deploy's correlation-rule scope is not enough): [CrowdStrike's API reference](https://developer.crowdstrike.com/api-reference/collections/ngsiem/) lists Write for starting and stopping a search job and Read for reading its results. The query itself changes nothing on the tenant. The repository is `search-all` unless `--index` names another, such as `investigate_view`.
 
 **Defender.** The app registration needs `ThreatHunting.Read.All`.
 

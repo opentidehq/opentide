@@ -25,6 +25,7 @@
 
 pub mod compare;
 pub mod leftover_yara;
+mod retire;
 pub mod yara;
 
 use compare::Compared;
@@ -36,8 +37,8 @@ use serde::Deserialize;
 use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Row, SetupFinding, TenantContext, TimeWindow, columns_of, flatten,
-    probe_verdict,
+    QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete, TenantContext, TimeWindow,
+    columns_of, flatten, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -1262,6 +1263,21 @@ impl Prober for HarfangLab {
 }
 
 impl Deployer for HarfangLab {
+    /// The staging copy of a closed pull request, read by its recorded id and deleted only
+    /// once it is the file or rule asked for, of the tenant's own source of its kind and, for a
+    /// YARA file that is not `displaced`, carrying its rule's marker.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, crate::connector::DeployError>> {
+        Box::pin(retire::retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+
     /// The console's `url` and `api_token`: nothing is sent.
     fn open<'a>(
         &'a self,

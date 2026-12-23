@@ -1390,6 +1390,15 @@ fn s1ql_sub_query(text: &str) -> (Vec<Diagnostic>, Vec<HighlightToken>) {
     (r.diagnostics, r.tokens)
 }
 
+/// An ES|QL hunt's findings: `METADATA _id` de-duplicates a rule's alerts, and a hunt raises none.
+fn esql_hunt_findings(
+    mut r: opentide_highlight::AnalyzeResult,
+) -> (Vec<Diagnostic>, Vec<HighlightToken>) {
+    r.diagnostics
+        .retain(|d| d.code != opentide_core::codes::ESQL_METADATA_ID);
+    (r.diagnostics, r.tokens)
+}
+
 /// The findings and highlight tokens of one injected query from its engine,
 /// in the query's own coordinates; findings that come with its block go to
 /// `extra`.
@@ -1445,6 +1454,7 @@ fn engine_findings(
             }
             (r.diagnostics, r.tokens)
         }
+        LanguageId::Esql if !rule => esql_hunt_findings(checked()),
         LanguageId::Kuery => {
             let mut r = checked();
             if let Some(indices) = elastic::ecs_indices(configurations, &inj.field_path) {

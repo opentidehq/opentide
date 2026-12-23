@@ -28,6 +28,8 @@ use opentide_compile::plan::{self, Change, Tenant};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::sysdig::Content;
 use opentide_schema::platforms::PlatformKey;
+use opentide_workspace::state::fold_named::production_owns;
+use opentide_workspace::state::inflight::FalcoRecord;
 use opentide_workspace::sysdig_falco::{
     self, Body, Entry, Issue, Key, Kind, StateEntry, identifiers,
 };
@@ -50,6 +52,10 @@ pub(crate) struct Item {
     pub want: Option<Entry>,
     /// What the tenant's state file records for the key.
     pub recorded: Option<StateEntry>,
+    /// *recorded* is the inflight record's, not the state file's: the run
+    /// writes it into the state file even when the entry is unchanged
+    /// ([`owned_by_record`]).
+    pub from_record: bool,
     /// A base of this name is written earlier on this tenant.
     pub base_in_run: bool,
 }
@@ -317,6 +323,70 @@ pub(crate) struct Search<'a> {
     /// The rules the run sends to Sysdig, by tenant: what a narrowed run's
     /// entries are named by.
     pub rules: &'a IndexMap<String, Vec<String>>,
+    /// What the forge says of a change, when the run can persist state: it
+    /// then reads each `RELEASE` tenant's Falco record for ownership
+    /// ([`owned_by_record`]). `None` in a run that cannot.
+    pub owning: Option<&'a crate::commands::deploy_send::Owning<'a>>,
+}
+
+/// *read*'s value, or `None` with its error added to *issues*: the run is
+/// refused on it.
+fn refused_on<T>(
+    issues: &mut Vec<Issue>,
+    read: Result<T, opentide_workspace::state::shard::StateError>,
+) -> Option<T> {
+    read.map_err(|error| {
+        issues.push(Issue {
+            code: error.code,
+            message: error.message,
+            span: 0..0,
+        });
+    })
+    .ok()
+}
+
+/// What *tenant*'s Falco record makes the workspace's in a production run
+/// (deployment-state 1.33, "Production reads the records for ownership";
+/// sysdig-falco 1.3): each entry the record lists for a change not known to
+/// be closed, bound by the record's id. Only on a tenant that accepts
+/// `RELEASE`, in a run that can persist state; nothing otherwise. The deploy
+/// then updates the entry by that id, with the checks of a recorded one, and
+/// writes it into the state file; the record is never written.
+///
+/// # Errors
+///
+/// The record does not read: the tenant's ownership is unknown, so the run
+/// is refused as for a state file out of shape.
+fn owned_by_record(
+    search: &Search<'_>,
+    tenant: &Tenant,
+) -> Result<BTreeMap<Key, StateEntry>, opentide_workspace::state::shard::StateError> {
+    let Some(ask) = search.owning else {
+        return Ok(BTreeMap::new());
+    };
+    let config = &search.owned.config;
+    let tables = plan::tenants(config, &PlatformKey::new(PLATFORM));
+    if !crate::commands::deploy_send::accepts_release(tables, &tenant.name) {
+        return Ok(BTreeMap::new());
+    }
+    let workspace = search.workspace;
+    let root = workspace.root();
+    let record =
+        FalcoRecord::load(workspace.fs().as_ref(), root, &tenant.name).map_err(|error| {
+            let dir = opentide_workspace::state::inflight::falco_record_dir(root);
+            crate::commands::deploy_send::slashed_record(error, root, &dir, &tenant.name)
+        })?;
+    Ok(record
+        .entries
+        .iter()
+        .filter(|entry| production_owns(&entry.changes, ask))
+        .map(|entry| {
+            (
+                entry.key.clone(),
+                StateEntry::new(&entry.key, &entry.id, entry.version),
+            )
+        })
+        .collect())
 }
 
 /// Whether the run opens *tenant*: a full run, when it carries one of the
@@ -395,25 +465,21 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
         if !tenant_opened(search, tenant, full) {
             continue;
         }
+        // A state file out of shape is refused, not skipped: a run that
+        // planned nothing for the tenant would send rules that name entries
+        // it never wrote.
         let state = sysdig_falco::load_state(workspace.fs().as_ref(), root, &tenant.name);
-        let state = match state {
-            Ok(state) => state,
-            Err(error) => {
-                // A state file out of shape is refused, not skipped: a run
-                // that planned nothing for the tenant would send rules that
-                // name entries it never wrote.
-                run.issues.push(Issue {
-                    code: error.code,
-                    message: error.message.clone(),
-                    span: 0..0,
-                });
-                continue;
-            }
+        let Some(state) = refused_on(&mut run.issues, state) else {
+            continue;
         };
         let file: Vec<&Entry> = read.on(&tenant.name).collect();
         if file.is_empty() && state.entries.is_empty() {
             continue;
         }
+        // So is a record out of shape: the tenant's ownership is unknown.
+        let Some(owned) = refused_on(&mut run.issues, owned_by_record(search, tenant)) else {
+            continue;
+        };
         let wanted: Option<BTreeSet<String>> = (!full).then(|| {
             named_by_rules(
                 workspace,
@@ -437,9 +503,14 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
                 continue;
             }
             let key = entry.key();
+            // The state file wins over the record for the same key.
+            let held = state.get(&key);
+            let from_record = held.is_none() && owned.contains_key(&key);
+            let recorded = held.or_else(|| owned.get(&key)).cloned();
             items.push(Item {
                 tenant: tenant.name.clone(),
-                recorded: state.get(&key).cloned(),
+                recorded,
+                from_record,
                 key,
                 want: Some((*entry).clone()),
                 base_in_run: false,
@@ -456,6 +527,7 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
                     key,
                     want: None,
                     recorded: Some(recorded.clone()),
+                    from_record: false,
                     base_in_run: false,
                 });
             }
@@ -945,6 +1017,7 @@ mod tests {
             key,
             want,
             recorded,
+            from_record: false,
             base_in_run: false,
         }
     }
@@ -1027,6 +1100,7 @@ mod tests {
             selecting: true,
             keys: &keys,
             rules: &rules,
+            owning: None,
         });
         assert!(run.issues.is_empty(), "{:?}", run.issues);
         let planned: Vec<(&str, &str)> = run
