@@ -1,11 +1,6 @@
 //! The canonical form: the proof says that the text is that of the formal
 //! definition; these hold the definition itself to the spec's own words.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "a module that does not read fails the test"
-)]
-
 use std::fs;
 use std::path::Path;
 
