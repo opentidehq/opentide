@@ -21,6 +21,8 @@ The same code is reported when:
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the tenant refuses (the sign-in, or a `401` for a new token too) stop the tenant instead (`authentication_failed`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
 
+The same code is reported when CrowdStrike answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ## Example
 
 ```text
@@ -30,3 +32,5 @@ crowdstrike_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-00000
 ## How to fix
 
 Run the deploy again. If it keeps failing, check that the API client may read correlation rules.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.

@@ -21,7 +21,11 @@
 //!   reported): the rule fails `<platform>_rule_lookup_failed`, and nothing
 //!   is written: a failed lookup never falls through to a create;
 //! - a request sent to its recorded id that the tenant answers not found
-//!   (row 3b) is looked up the same way, the stale id excluded: none found, an
+//!   (row 3b) is looked up the same way, the lookup told that id. A listing
+//!   that still holds it, marked or not, contradicts the answer (a scope, a
+//!   permission, a delay on the vendor's side): the rule fails
+//!   `<platform>_rule_lookup_failed`, nothing is written and the id is kept
+//!   (#4507). Otherwise the rule is gone: none found, an
 //!   update creates the rule again, a disable fails [`MISSING`] (the stale id
 //!   forgotten) and a delete reports the connector's own answer for a rule
 //!   gone; one found is adopted. When state cannot record a new id
@@ -79,6 +83,10 @@ pub enum Listing {
     /// the rules that carry the marker, in the order the tenant listed them
     /// (empty when none does).
     Complete(Vec<String>),
+    /// The whole listing was read and still holds the recorded id the lookup
+    /// was told the tenant answered not found, whatever marker it carries:
+    /// the rule is not known to be gone.
+    StillListed,
     /// The listing reached the platform's page cap with more to read, after
     /// `read` rules: it says nothing of the rules it did not read.
     Capped {
@@ -154,7 +162,8 @@ fn uuid(request: &DeployRequest) -> &str {
 }
 
 /// The one rule *found* that carries the marker, `None` when none does; the
-/// ids bound to other rules, and *stale*, are not candidates.
+/// ids bound to other rules are not candidates. *stale* is the recorded id
+/// the tenant answered not found: a listing that holds it fails the lookup.
 fn candidate(
     codes: &Codes,
     request: &DeployRequest,
@@ -176,6 +185,7 @@ fn candidate(
     let listed =
         match found {
             Ok(Listing::Complete(listed)) => listed,
+            Ok(Listing::StillListed) => return Err(still_listed(codes, uuid, stale)),
             Ok(Listing::Capped { read }) => {
                 return Err(DeployError::rule(lookup_failed(
                 codes,
@@ -219,10 +229,13 @@ fn candidate(
                 return Err(error);
             }
         };
+    if stale.is_some_and(|stale| listed.iter().any(|id| id.trim() == stale)) {
+        return Err(still_listed(codes, uuid, stale));
+    }
     let mut ids: Vec<String> = Vec::new();
     for id in &listed {
         let id = id.trim();
-        let excluded = stale == Some(id) || request.bound_elsewhere.iter().any(|bound| bound == id);
+        let excluded = request.bound_elsewhere.iter().any(|bound| bound == id);
         if !id.is_empty() && !excluded && !ids.iter().any(|seen| seen == id) {
             ids.push(id.to_owned());
         }
@@ -245,6 +258,38 @@ fn candidate(
             .with_field("ids", several.join(",")),
         )),
     }
+}
+
+/// The failure of the rule *uuid* whose recorded rule *stale* the tenant
+/// answered not found and lists all the same: were it read as gone, the rule
+/// would be created or adopted a second time beside it.
+fn still_listed(codes: &Codes, uuid: &str, stale: Option<&str>) -> DeployError {
+    let id = stale.unwrap_or_default();
+    let product = codes.product;
+    DeployError::rule(
+        lookup_failed(
+            codes,
+            format!(
+                "the tenant answered not found for {product} rule {id}, the one recorded for rule \
+                 {uuid}, but still lists it, so it is not known to be gone. Nothing more was \
+                 written and the recorded id is kept: check that the tenant's credentials and \
+                 scope can change that rule, then deploy again."
+            ),
+        )
+        .with_field("rule_id", id),
+    )
+}
+
+/// Whether [`deploy`] looks *request* up once the rule *id* answered
+/// [`Sent::Gone`]: *id* is its recorded one, and it names its marker. The
+/// lookup then says whether the rule is gone, so a connector does not take
+/// *id* out of the run's listing before it.
+#[must_use]
+pub fn looks_up_gone(request: &DeployRequest, id: &str) -> bool {
+    !request.adopt
+        && request.uuid.is_some()
+        && request.recreate_refusal.is_none()
+        && request.rule_id == id
 }
 
 /// The failure `codes.lookup_failed`, saying *message*.
@@ -320,7 +365,9 @@ fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
 
 /// *request* applied as an adoption says (see the module): `find` is the
 /// platform's lookup by marker, called at most once, and only when the
-/// request has no recorded id or its recorded rule is gone; `apply` sends the
+/// request has no recorded id or its recorded rule answered not found, whose
+/// id it is then given: it answers [`Listing::StillListed`] when a listing
+/// begun after that answer holds the id; `apply` sends the
 /// request to a [`Target`], at most twice (the recorded id, then the rule the
 /// lookup decided).
 ///
@@ -337,13 +384,13 @@ pub async fn deploy<Find, Found, Apply, Applied>(
     mut apply: Apply,
 ) -> Result<DeployOutcome, DeployError>
 where
-    Find: FnOnce() -> Found,
+    Find: FnOnce(Option<String>) -> Found,
     Found: Future<Output = Result<Listing, DeployError>>,
     Apply: FnMut(Target) -> Applied,
     Applied: Future<Output = Result<Sent, DeployError>>,
 {
     if request.adopt {
-        return match resolve(codes, request, find().await)? {
+        return match resolve(codes, request, find(None).await)? {
             Target::Create => created(apply(Target::Create).await?),
             Target::Existing(id) => adopt(codes, request, id, &mut apply).await,
         };
@@ -369,7 +416,11 @@ where
     // rule is never an answer on its own: an update creates the rule again,
     // a disable is [`MISSING`], and only a delete is done.
     let found = match request.uuid {
-        Some(_) => candidate(codes, request, Some(&request.rule_id), find().await)?,
+        Some(_) => {
+            let stale = request.rule_id.clone();
+            let found = find(Some(stale)).await;
+            candidate(codes, request, Some(&request.rule_id), found)?
+        }
         None => None,
     };
     match found {
