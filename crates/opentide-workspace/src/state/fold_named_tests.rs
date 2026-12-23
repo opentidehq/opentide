@@ -117,7 +117,7 @@ fn an_open_change_keeps_the_entry_in_the_record() {
 }
 
 #[test]
-fn the_same_id_is_confirmed_with_the_later_version() {
+fn the_same_id_is_confirmed_and_the_state_file_left_as_it_is() {
     let mut record = falco(&[
         ("a", "100", Some(2), &[change(MERGED, false)]),
         ("b", "200", Some(5), &[change(MERGED, false)]),
@@ -140,7 +140,7 @@ fn the_same_id_is_confirmed_with_the_later_version() {
         held,
         state(&[
             ("a", "100", Some(3)),
-            ("b", "200", Some(5)),
+            ("b", "200", None),
             ("c", "300", Some(4))
         ])
     );
@@ -158,6 +158,102 @@ fn another_id_is_displaced_when_the_forge_says_merged() {
     assert_eq!(held, state(&[("m", "100", Some(2))]));
     assert!(record.entries.is_empty());
     assert_eq!(record.displaced, [FalcoId::new(key("m"), "90")]);
+}
+
+#[test]
+fn a_displaced_id_is_inserted_in_order_once() {
+    // Between two ids already listed.
+    let mut record = falco(&[("m", "100", Some(2), &[change(MERGED, false)])]);
+    record.displaced = vec![FalcoId::new(key("a"), "5"), FalcoId::new(key("z"), "1")];
+    let mut held = state(&[("m", "90", None)]);
+    fold(&mut record, &mut held, true);
+    assert_eq!(
+        record.displaced,
+        [
+            FalcoId::new(key("a"), "5"),
+            FalcoId::new(key("m"), "90"),
+            FalcoId::new(key("z"), "1"),
+        ]
+    );
+    // Listed already: once.
+    let mut record = falco(&[("m", "100", Some(2), &[change(MERGED, false)])]);
+    record.displaced = vec![FalcoId::new(key("m"), "90")];
+    let mut held = state(&[("m", "90", None)]);
+    fold(&mut record, &mut held, true);
+    assert_eq!(record.displaced, [FalcoId::new(key("m"), "90")]);
+}
+
+#[test]
+fn the_record_saved_first_lists_each_displaced_id_and_keeps_its_entries() {
+    let original = falco(&[
+        ("a", "100", Some(2), &[change(MERGED, false)]),
+        ("m", "200", Some(2), &[change(MERGED, false)]),
+        ("n", "300", None, &[change(OPEN, false)]),
+    ]);
+    let mut record = original.clone();
+    let mut held = state(&[("a", "10", None), ("m", "20", None)]);
+    let folded = fold_falco(&mut record, &mut held, &forge, true).unwrap();
+    let staged = with_displaced(&original, &folded).unwrap().unwrap();
+    assert_eq!(staged.entries, original.entries);
+    assert_eq!(
+        staged.displaced,
+        [FalcoId::new(key("a"), "10"), FalcoId::new(key("m"), "20")]
+    );
+    // Nothing displaced: nothing to save first.
+    let mut record = original.clone();
+    let mut held = state(&[]);
+    let folded = fold_falco(&mut record, &mut held, &forge, true).unwrap();
+    assert_eq!(with_displaced(&original, &folded).unwrap(), None);
+}
+
+#[test]
+fn an_entry_with_a_merged_and_an_open_change_folds() {
+    let mut record = falco(&[(
+        "m",
+        "100",
+        Some(2),
+        &[change(OPEN, false), change(MERGED, false)],
+    )]);
+    let mut held = state(&[]);
+    assert_eq!(fold(&mut record, &mut held, true), [NamedOutcome::Moved]);
+    assert!(record.is_empty());
+    let mut record = macros(vec![macro_entry(
+        "m",
+        None,
+        &[change(OPEN, false), change(MERGED, false)],
+    )]);
+    let folded = fold_macro_record(&mut record, &[], true);
+    assert_eq!(outcomes(&folded), [NamedOutcome::Moved]);
+}
+
+/// *number*'s change recorded at *at*, merged.
+fn merged_at(number: u64, at: &str) -> Change {
+    Change {
+        recorded_at: at.to_owned(),
+        ..change(number, true)
+    }
+}
+
+#[test]
+fn a_preview_only_entry_keeps_its_newest_merged_change_and_the_open_ones() {
+    let list = [
+        merged_at(40, LATE),
+        change(OPEN, false),
+        merged_at(UNASKED, EARLY),
+    ];
+    let mut record = falco(&[("m", "100", None, &list)]);
+    let mut held = state(&[]);
+    assert_eq!(fold(&mut record, &mut held, false), [NamedOutcome::Kept]);
+    assert_eq!(
+        record.entries[0].changes,
+        [merged_at(40, LATE), change(OPEN, false)]
+    );
+    let mut record = macros(vec![macro_entry("m", None, &list)]);
+    fold_macro_record(&mut record, &[], false);
+    assert_eq!(
+        record.entries[0].changes,
+        [merged_at(40, LATE), change(OPEN, false)]
+    );
 }
 
 #[test]
@@ -224,6 +320,16 @@ fn the_id_the_state_file_now_binds_leaves_displaced_and_duplicates() {
 }
 
 #[test]
+fn every_id_the_state_file_binds_leaves_displaced_whichever_entry_bound_it() {
+    // `k`'s id 7 is listed as displaced, though the state file binds it.
+    let mut record = falco(&[("m", "100", Some(2), &[change(OPEN, false)])]);
+    record.displaced = vec![FalcoId::new(key("k"), "7"), FalcoId::new(key("k"), "8")];
+    let mut held = state(&[("k", "7", None)]);
+    fold(&mut record, &mut held, true);
+    assert_eq!(record.displaced, [FalcoId::new(key("k"), "8")]);
+}
+
+#[test]
 fn another_tenants_state_file_is_refused_and_nothing_changes() {
     let original = falco(&[("m", "100", Some(2), &[change(MERGED, false)])]);
     let mut record = original.clone();
@@ -286,17 +392,9 @@ fn macros(entries: Vec<MacroEntry>) -> MacrosRecord {
 const EARLY: &str = "2026-12-20T10:00:00+00:00";
 const LATE: &str = "2026-12-22T10:00:00+00:00";
 
-/// The state file holds `held`: names and their `updated`.
-fn fold_macro_record(
-    record: &mut MacrosRecord,
-    held: &[(&str, Option<&str>)],
-    release: bool,
-) -> FoldedMacros {
-    let held = |key: &MacroKey| {
-        held.iter()
-            .find(|(name, _)| *name == key.name)
-            .map(|(_, updated)| updated.map(str::to_owned))
-    };
+/// The state file holds the macros named *held*.
+fn fold_macro_record(record: &mut MacrosRecord, held: &[&str], release: bool) -> FoldedMacros {
+    let held = |key: &MacroKey| held.contains(&key.name.as_str());
     fold_macros(record, &held, &forge, release).unwrap()
 }
 
@@ -322,31 +420,17 @@ fn a_merged_macro_moves_into_the_state_file() {
 }
 
 #[test]
-fn a_macro_the_state_file_holds_is_confirmed_and_written_only_when_later() {
+fn a_macro_the_state_file_holds_is_confirmed_and_never_written() {
     let mut record = macros(vec![
-        macro_entry("earlier", Some(EARLY), &[change(MERGED, false)]),
-        macro_entry("later", Some(LATE), &[change(MERGED, false)]),
-        macro_entry("none", None, &[change(MERGED, false)]),
-        macro_entry("over-none", Some(EARLY), &[change(MERGED, false)]),
+        macro_entry("held", Some(LATE), &[change(MERGED, false)]),
+        macro_entry("new", Some(EARLY), &[change(MERGED, false)]),
     ]);
-    let folded = fold_macro_record(
-        &mut record,
-        &[
-            ("later", Some(EARLY)),
-            ("earlier", Some(LATE)),
-            ("none", Some(EARLY)),
-            ("over-none", None),
-        ],
-        true,
-    );
-    assert_eq!(outcomes(&folded), vec![NamedOutcome::Confirmed; 4]);
+    let folded = fold_macro_record(&mut record, &["held"], true);
     assert_eq!(
-        folded.write,
-        [
-            macro_entry("later", Some(LATE), &[]),
-            macro_entry("over-none", Some(EARLY), &[]),
-        ]
+        outcomes(&folded),
+        [NamedOutcome::Confirmed, NamedOutcome::Moved]
     );
+    assert_eq!(folded.write, [macro_entry("new", Some(EARLY), &[])]);
     assert!(record.is_empty());
 }
 

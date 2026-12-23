@@ -130,7 +130,7 @@ pub(super) fn mark(
 
 /// Of the merged changes, only the newest (the higher `version`, then the
 /// later `recorded_at`) is kept, with every open one.
-fn keep_newest_merged(list: &mut Vec<Change>) {
+pub(super) fn keep_newest_merged(list: &mut Vec<Change>) {
     let newest = list
         .iter()
         .filter(|change| change.merged)

@@ -20,8 +20,8 @@
 //!    moves into the state file and leaves the record:
 //!    - the state file has no entry of its key: written there (moved);
 //!    - it has one with the same id (Sysdig) or of the same key (Splunk,
-//!      which has no id): kept, with the later of the two `version`s or
-//!      `updated`s (confirmed);
+//!      which has no id): the record's entry is dropped and the state file
+//!      left as it is, since production's own deploy writes it (confirmed);
 //!    - Sysdig, another id, and the forge reports a change of the list
 //!      merged now: the record's entry replaces it and the former id goes to
 //!      the record's `displaced`, for `staging_cleanup` (displaced). A
@@ -29,15 +29,24 @@
 //!      [`super::fold::fold`].
 //!    - Sysdig, another id, otherwise: it stays in the record (kept).
 //! 3. An entry of a `PREVIEW`-only tenant is never folded: it stays in the
-//!    record as that tenant's state, its changes marked.
+//!    record as that tenant's state, its changes marked, keeping its newest
+//!    merged change (by `recorded_at`) and every open one.
 //!
-//! The id the state file binds after the fold leaves the Sysdig record's
+//! Every id the state file binds after the fold leaves the Sysdig record's
 //! `displaced` and `duplicates`: the staging cleanup must not delete it.
+//!
+//! # Saving a fold
+//!
+//! The caller saves in an order that never leaves an id in neither file
+//! (deployment-state "Saving a fold"):
+//!
+//! - Sysdig: when an entry was displaced, first the record as loaded with
+//!   each former id added to its `displaced` ([`with_displaced`]), then the
+//!   state file, then the record as folded;
+//! - Splunk: the state file with [`FoldedMacros::write`] put in, then the
+//!   record.
 
-use std::cmp::Ordering;
-
-use super::fold::{Merged, mark};
-use super::inflight::compare_instants;
+use super::fold::{Merged, keep_newest_merged, mark};
 use super::inflight::{Change, FalcoId, FalcoRecord, Forge, MacroEntry, MacroKey, MacrosRecord};
 use super::shard::StateError;
 use crate::sysdig_falco::{Key, State, StateEntry};
@@ -79,35 +88,61 @@ pub struct FoldedEntry<K> {
 struct Step {
     list: Vec<Change>,
     closed: Vec<(Forge, u64)>,
-    confirmed: bool,
+    /// The forge reported a change of the list merged in this run (not only
+    /// an earlier fold's mark): what a Sysdig displacement needs.
+    merged_now: bool,
     abandoned: bool,
     folds: bool,
 }
 
 /// Step 1 for one entry's *list*; `folds` when the tenant accepts
-/// `RELEASE` and a merged change holds it.
+/// `RELEASE` and a merged change holds it. A `PREVIEW`-only tenant's list
+/// keeps only its newest merged change and the open ones.
 fn step(list: &[Change], ask: &dyn Fn(&Change) -> Merged, release: bool) -> Step {
-    let marked = mark(list, ask, None);
+    let mut marked = mark(list, ask, None);
     let folds = release && !marked.abandoned && marked.list.iter().any(|change| change.merged);
+    if !release && !marked.abandoned {
+        keep_newest_merged(&mut marked.list);
+    }
     Step {
         list: marked.list,
         closed: marked.closed,
-        confirmed: marked.confirmed,
+        merged_now: marked.confirmed,
         abandoned: marked.abandoned,
         folds,
     }
 }
 
-/// The later of two optional Sysdig versions.
-fn later_version(a: Option<u64>, b: Option<u64>) -> Option<u64> {
-    a.max(b)
+/// *record* as loaded, with the former id of each displaced entry of
+/// *folded* added to its `displaced` (sorted, one per key and id); `None`
+/// when nothing was displaced. The caller saves it before the state file
+/// (the module's "Saving a fold").
+///
+/// # Errors
+///
+/// The list it would set is one [`FalcoRecord::set_displaced`] refuses.
+pub fn with_displaced(
+    record: &FalcoRecord,
+    folded: &[FoldedEntry<Key>],
+) -> Result<Option<FalcoRecord>, StateError> {
+    let mut staged: Option<FalcoRecord> = None;
+    for entry in folded {
+        let NamedOutcome::Displaced(former) = &entry.outcome else {
+            continue;
+        };
+        let next = staged.get_or_insert_with(|| record.clone());
+        let mut list = next.displaced.clone();
+        insert_sorted(&mut list, FalcoId::new(entry.key.clone(), former.clone()));
+        next.set_displaced(list)?;
+    }
+    Ok(staged)
 }
 
-/// *list* with *id* left out, `None` when it did not hold it.
-fn without(list: &[FalcoId], id: &str) -> Option<Vec<FalcoId>> {
-    list.iter()
-        .any(|held| held.id == id)
-        .then(|| list.iter().filter(|held| held.id != id).cloned().collect())
+/// *id* into the sorted *list*, unless it is there.
+fn insert_sorted(list: &mut Vec<FalcoId>, id: FalcoId) {
+    if let Err(at) = list.binary_search(&id) {
+        list.insert(at, id);
+    }
 }
 
 /// Folds one tenant's Sysdig Falco *record* into its *state* file.
@@ -154,17 +189,13 @@ pub fn fold_falco(
                     next_state.put(StateEntry::new(&entry.key, &entry.id, entry.version));
                     NamedOutcome::Moved
                 }
-                Some(held) if held.id == entry.id => {
-                    let version = later_version(held.version, entry.version);
-                    next_state.put(StateEntry::new(&entry.key, &entry.id, version));
-                    NamedOutcome::Confirmed
-                }
-                Some(held) if step.confirmed => {
+                Some(held) if held.id == entry.id => NamedOutcome::Confirmed,
+                Some(held) if step.merged_now => {
                     next_state.put(StateEntry::new(&entry.key, &entry.id, entry.version));
-                    let former = FalcoId::new(entry.key.clone(), held.id.clone());
-                    if let Err(at) = displaced.binary_search(&former) {
-                        displaced.insert(at, former);
-                    }
+                    insert_sorted(
+                        &mut displaced,
+                        FalcoId::new(entry.key.clone(), held.id.clone()),
+                    );
                     NamedOutcome::Displaced(held.id)
                 }
                 Some(_) => NamedOutcome::Kept,
@@ -175,12 +206,6 @@ pub fn fold_falco(
             NamedOutcome::Moved | NamedOutcome::Confirmed | NamedOutcome::Displaced(_)
         ) {
             next.unbind(&entry.key);
-            if let Some(list) = without(&displaced, &entry.id) {
-                displaced = list;
-            }
-            if let Some(list) = without(&duplicates, &entry.id) {
-                duplicates = list;
-            }
         } else if let Some(held) = next.entries.iter_mut().find(|held| held.key == entry.key) {
             held.changes = step.list;
         }
@@ -190,6 +215,10 @@ pub fn fold_falco(
             closed: step.closed,
         });
     }
+    // Every id the state file binds now, whichever entry put it there.
+    let bound = |held: &FalcoId| next_state.entries.iter().any(|entry| entry.id == held.id);
+    displaced.retain(|held| !bound(held));
+    duplicates.retain(|held| !bound(held));
     next.set_displaced(displaced)?;
     next.set_duplicates(duplicates)?;
     *record = next;
@@ -203,28 +232,18 @@ pub fn fold_falco(
 pub struct FoldedMacros {
     /// Each entry, in the record's order.
     pub entries: Vec<FoldedEntry<MacroKey>>,
-    /// The entries to write into the state file: every moved one, and a
-    /// confirmed one whose `updated` is later than the state file's.
+    /// The entries to put into the state file: every moved one. Each is the
+    /// record's entry with its `changes` emptied; the caller converts it to
+    /// the connectors crate's state entry (key, `sharing`, `updated`).
     pub write: Vec<MacroEntry>,
 }
 
-/// Whether the record's *updated* is later than the state file's *held*
-/// one: an absent `updated` is the earliest.
-fn later_updated(updated: Option<&str>, held: Option<&str>) -> bool {
-    match (updated, held) {
-        (Some(updated), Some(held)) => compare_instants(updated, held) == Ordering::Greater,
-        (Some(_), None) => true,
-        (None, _) => false,
-    }
-}
-
 /// Folds one tenant's Splunk macros *record*. The state file is the
-/// connectors crate's; *held* says whether it holds a key and, if so, its
-/// `updated` (`Some(None)`: held, with none).
+/// connectors crate's; *held* says whether it holds a key.
 ///
 /// A macro has no id, so nothing is displaced: an entry a merged change
-/// holds moves into the state file (or is confirmed there) and leaves the
-/// record. Afterwards the caller writes [`FoldedMacros::write`] into the
+/// holds moves into the state file, or, when the state file holds its key
+/// already, is dropped (confirmed); either way it leaves the record. Afterwards the caller writes [`FoldedMacros::write`] into the
 /// state file, saves it and the record ([`MacrosRecord::save`]) where each
 /// changed, and commits both together.
 ///
@@ -234,7 +253,7 @@ fn later_updated(updated: Option<&str>, held: Option<&str>) -> bool {
 /// then.
 pub fn fold_macros(
     record: &mut MacrosRecord,
-    held: &dyn Fn(&MacroKey) -> Option<Option<String>>,
+    held: &dyn Fn(&MacroKey) -> bool,
     ask: &dyn Fn(&Change) -> Merged,
     release: bool,
 ) -> Result<FoldedMacros, StateError> {
@@ -247,10 +266,7 @@ pub fn fold_macros(
             NamedOutcome::Abandoned
         } else if !step.folds {
             NamedOutcome::Kept
-        } else if let Some(updated) = held(&entry.key) {
-            if later_updated(entry.updated.as_deref(), updated.as_deref()) {
-                folded.write.push(written(entry));
-            }
+        } else if held(&entry.key) {
             NamedOutcome::Confirmed
         } else {
             folded.write.push(written(entry));
