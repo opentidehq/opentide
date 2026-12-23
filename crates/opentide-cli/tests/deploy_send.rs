@@ -16127,6 +16127,124 @@ fn a_push_that_cannot_route_its_rules_drops_the_derived_address_and_says_why() {
     );
 }
 
+/// A Defender DELETION answered a `404` that does not name the rule (a route
+/// Graph does not know, an empty body) is not "already gone": the row fails
+/// with `microsoft_defender_route_not_found` (microsoft-defender 1.10, #4435).
+#[test]
+fn a_defender_deletion_a_route_answers_404_fails() {
+    let scenario = "golden/deploy-defender-continues";
+    let ws = fixture("deploy-tenants");
+    let path = repo().join(format!("tests/cassettes/{scenario}.json"));
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let gone = "00000000-0000-4000-8047-0000000000d5";
+    let mut edited = 0;
+    for interaction in &mut cassette.interactions {
+        if interaction.request.method == "DELETE" && interaction.request.url.ends_with(gone) {
+            interaction.response.body = opentide_cassette::cassette::Body::Text(String::new());
+            edited += 1;
+        }
+    }
+    assert_eq!(edited, 1);
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([("DEFENDER_CLIENT_SECRET".to_owned(), SECRET.to_owned())]),
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "microsoft_defender",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let row = results
+        .iter()
+        .find(|row| row.get("id").and_then(Json::as_str) == Some(gone))
+        .unwrap_or_else(|| panic!("no row {gone}"));
+    assert_eq!(
+        row.get("status").and_then(Json::as_str),
+        Some("failed"),
+        "{row:?}"
+    );
+    let error = row.get("error").and_then(Json::as_str).unwrap_or_default();
+    assert!(
+        error.starts_with("microsoft_defender_route_not_found: "),
+        "{error}"
+    );
+}
+
+/// A Defender DISABLEMENT whose read a route answers `404` (here an HTML
+/// page that echoes the path) is not skipped as absent: the rule may still
+/// run, so it fails with `microsoft_defender_route_not_found`
+/// (microsoft-defender 1.11).
+#[test]
+fn a_defender_disablement_a_route_answers_404_fails() {
+    let scenario = "golden/deploy-defender-continues";
+    let ws = fixture("deploy-tenants");
+    let path = repo().join(format!("tests/cassettes/{scenario}.json"));
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let gone = "00000000-0000-4000-8047-0000000000d4";
+    let mut edited = 0;
+    for interaction in &mut cassette.interactions {
+        if interaction.request.method == "GET" && interaction.request.url.ends_with(gone) {
+            interaction.response.body = opentide_cassette::cassette::Body::Text(format!(
+                "<html><body>The requested URL /beta/security/rules/detectionRules/opentide-{gone} \
+                 was not found on this server.</body></html>"
+            ));
+            edited += 1;
+        }
+    }
+    assert_eq!(edited, 1);
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let env = Env::from_pairs(
+        proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .chain([("DEFENDER_CLIENT_SECRET".to_owned(), SECRET.to_owned())]),
+    );
+    let (sent, _) = deploy(
+        ws.path(),
+        "microsoft_defender",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let row = results
+        .iter()
+        .find(|row| row.get("id").and_then(Json::as_str) == Some(gone))
+        .unwrap_or_else(|| panic!("no row {gone}"));
+    assert_eq!(
+        row.get("status").and_then(Json::as_str),
+        Some("failed"),
+        "{row:?}"
+    );
+    let error = row.get("error").and_then(Json::as_str).unwrap_or_default();
+    assert!(
+        error.starts_with("microsoft_defender_route_not_found: "),
+        "{error}"
+    );
+}
+
 /// A Splunk macros record of `lab` holding `corp` (no arguments, in
 /// `search`) for pull request 41.
 fn macros_record(ws: &Path) -> std::path::PathBuf {
