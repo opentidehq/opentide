@@ -6,10 +6,12 @@ name: CodeQL
 on:
   push:
     branches: [main, development]
-  # A pull request is analysed when it changes what CodeQL reads: Python
-  # sources, the Rust workspace and the workflows. Pushes and the nightly analyse everything. Not a
-  # required check (a path-filtered workflow does not report when it does not
-  # run): its alerts gate through code scanning (.github/AGENTS.md).
+  # A pull request runs this when it changes Python or the workflows, or the
+  # root Cargo.toml, which every release pull request changes: only that one
+  # analyses Rust (`scope`), so another crate's change starts nothing. Pushes
+  # and the nightly analyse everything. Not a required check (a path-filtered
+  # workflow does not report when it does not run): its alerts gate through
+  # code scanning (.github/AGENTS.md).
   pull_request:
     paths:
       - "**/*.py"
@@ -17,14 +19,7 @@ on:
       - "uv.lock"
       - ".github/workflows/**"
       - ".github/actions/**"
-      - "crates/**"
-      - "bindings/**"
-      - "xtask/**"
       - "Cargo.toml"
-      - "Cargo.lock"
-      - "vendor/**"
-      - "rust-toolchain.toml"
-      - ".cargo/**"
   schedule:
     - cron: "30 5 * * *"
 
@@ -59,16 +54,12 @@ jobs:
           persist-credentials: false
 
       # On a pull request, Python and the workflows are analysed when their files
-      # change (*.py, pyproject.toml, uv.lock; the workflows and actions). Rust,
-      # 19-23 minutes of the run where the others take about one, is not analysed
-      # on an ordinary pull request: every push to a base branch (each merge) and
-      # the nightly analyse it, and so does a release pull request (into
-      # development from release/*, or labelled `release`, as ci.yml
-      # defines it) and a change to this workflow.
-      # The job still starts, so its check reports either way. Every
-      # push and the nightly analyse every language;
-      # so does a checkout that is not a pull request's merge commit (it fails
-      # open). Bash patterns, one a line; `*` matches `/` too.
+      # change. Rust takes 19-23 minutes where the others take about one: a
+      # release pull request (into development from release/*, or labelled
+      # `release`, as ci.yml defines it) and a change to this workflow analyse
+      # it, no other pull request. Every push and the nightly analyse every
+      # language, and so does a checkout that is not a pull request's merge
+      # commit (it fails open). Bash patterns, one a line; `*` matches `/` too.
       - name: Whether this language's files changed
         id: scope
         env:
@@ -129,7 +120,7 @@ jobs:
               release=true
             fi
             if [[ "${release}" != true ]] \
-              && ! git diff --no-renames --name-only HEAD^1 HEAD | grep -qx '.github/workflows/codeql.yml'; then
+              && git diff --quiet HEAD^1 HEAD -- .github/workflows/codeql.yml; then
               echo "Rust changed, but this is not a release pull request: Rust is analysed on merge, nightly and on release pull requests."
               value=false
             fi
