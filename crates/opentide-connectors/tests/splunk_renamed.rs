@@ -20,7 +20,9 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::runtime::block_on;
-use opentide_connectors::splunk::{self, RENAMED_CLEANUP_FAILED, RENAMED_DELETED, Splunk};
+use opentide_connectors::splunk::{
+    self, RENAMED_CLEANUP_FAILED, RENAMED_DELETED, SAVED_SEARCH_KEPT, Splunk,
+};
 use opentide_connectors::transport::{
     self, HeaderMap, Method, Request, Response, StatusCode, Transport, TransportFactory,
     TransportFailure, TransportSpec,
@@ -506,6 +508,18 @@ fn said(outcome: &Outcome, names: &[&str]) -> Vec<(String, bool, bool)> {
         .collect()
 }
 
+/// The saved searches *outcome*'s events say the cleanup kept on purpose.
+fn kept(outcome: &Outcome) -> Vec<String> {
+    let done = outcome.as_ref().unwrap();
+    done.events
+        .iter()
+        .filter(|event| event.name == SAVED_SEARCH_KEPT)
+        .flat_map(|event| event.fields.iter())
+        .filter(|(key, _)| key == "name")
+        .map(|(_, name)| name.clone())
+        .collect()
+}
+
 /// #4587, a run that cannot persist state on a tenant that accepts
 /// `RELEASE` (deployment 1.21): the cleanup deletes no earlier name. The one
 /// this change alone recorded is said (the record moves it to its
@@ -526,6 +540,8 @@ fn a_run_that_leaves_production_deletes_no_earlier_name() {
         ]
     );
     assert_eq!(done[0].as_ref().unwrap().warnings.len(), 2);
+    // Each, named for the read-back of a delete (#4594).
+    assert_eq!(kept(&done[0]), ["Interim", "Old name"]);
     assert_eq!(
         names(&fake),
         ["Interim", "New name", "Old name", "Other rule"]
@@ -555,6 +571,8 @@ fn a_preview_tenants_cleanup_deletes_only_the_name_it_is_given() {
         ]
     );
     assert_eq!(done[0].as_ref().unwrap().warnings[0].message, "Old name");
+    // The deleted name is not kept (#4594).
+    assert_eq!(kept(&done[0]), ["Stray"]);
     assert_eq!(names(&fake), ["New name", "Stray"]);
     let none = RenameCleanup::Only { name: None };
     let done = send_outcomes(&fake, &[cleaning("Newer name", A, none)]);
@@ -1041,6 +1059,21 @@ fn the_read_back_is_the_deploys_check_and_sends_only_reads() {
     // Lingering, then missing.
     let gone = request(Json::Null, Expect::Absent);
     assert_eq!(audit(&fake, &gone).state, AuditState::Lingering);
+    // A copy the run kept on purpose is not the deleted rule (#4594); a
+    // kept name that is another saved search leaves this one lingering.
+    let keeping = |names: &[&str]| {
+        let mut body = Object::new();
+        body.insert(
+            "kept".to_owned(),
+            Json::Array(names.iter().map(|name| Json::str(*name)).collect()),
+        );
+        request(Json::Object(body), Expect::Absent)
+    };
+    assert_eq!(audit(&fake, &keeping(&["Rule"])).state, AuditState::InSync);
+    assert_eq!(
+        audit(&fake, &keeping(&["Another"])).state,
+        AuditState::Lingering
+    );
     fake.0.lock().unwrap().saved.clear();
     assert_eq!(audit(&fake, &gone).state, AuditState::InSync);
     assert_eq!(audit(&fake, &present).state, AuditState::Missing);
