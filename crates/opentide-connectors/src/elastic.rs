@@ -2340,12 +2340,11 @@ impl Elastic {
                 .with_field("tenant", tenant),
             )
         };
-        let client = client(cx).map_err(|error| tenant_failure(error.into()))?;
+        // A connector error keeps its own scope, as a deploy's does: an
+        // answer that does not read fails the rule, a connection the tenant.
+        let client = client(cx).map_err(DeployError::from)?;
         let url = client.rule_query(id);
-        let get = client
-            .get_rule(cx, id)
-            .await
-            .map_err(|error| tenant_failure(error.into()))?;
+        let get = client.get_rule(cx, id).await.map_err(DeployError::from)?;
         tenant_refused_lookup(cx, &get).map_err(tenant_failure)?;
         let remote = match get.status {
             404 if is_rule_not_found(&get) => return Ok(Retired::Gone),
@@ -2386,14 +2385,15 @@ impl Elastic {
         let deleted = client
             .delete_rule(cx, id)
             .await
-            .map_err(|error| tenant_failure(error.into()))?;
+            .map_err(DeployError::from)?;
         match deleted.status {
             200..=299 => Ok(Retired::Deleted),
             404 if is_rule_not_found(&deleted) => Ok(Retired::Gone),
-            status => {
-                tenant_refused_lookup(cx, &deleted).map_err(tenant_failure)?;
-                Err(failed(status, http_error_text(&deleted, &url)))
-            }
+            status @ (401 | 403) => Err(tenant_failure(ElasticError::Tenant(format!(
+                "Tenant {tenant} auth error: HTTP {status} for {url}"
+            )))),
+            status @ 502..=504 => Err(tenant_failure(gateway(cx, &deleted, status, "the delete"))),
+            status => Err(failed(status, http_error_text(&deleted, &url))),
         }
     }
 }
