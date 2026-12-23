@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DocumentationConfiguration",
+  "description": "Merged `documentation.toml`.",
+  "type": "object",
+  "properties": {
+    "cve": {
+      "description": "CVE lookups.",
+      "$ref": "#/$defs/CveSettings",
+      "default": {
+        "base_url": "https://vulnerability.circl.lu",
+        "default_db_link": "",
+        "retrieve_details": true,
+        "timeout": 15.0
+      }
+    },
+    "diagrams": {
+      "description": "Relation diagrams.",
+      "$ref": "#/$defs/DiagramSettings",
+      "default": {
+        "relations_direction": "both"
+      }
+    },
+    "flavor": {
+      "description": "Markdown flavor.",
+      "$ref": "#/$defs/FlavorChoice",
+      "default": {
+        "default": "generic"
+      }
+    },
+    "folder_index_pages": {
+      "description": "Write an index page in every documentation folder.",
+      "type": "boolean",
+      "default": true
+    },
+    "gitlab": {
+      "description": "Settings for the gitlab flavor.",
+      "$ref": "#/$defs/GitlabSettings",
+      "default": {
+        "uuid_permalinks": false
+      }
+    },
+    "icons": {
+      "description": "Icon shown for each object family.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
+    },
+    "index": {
+      "description": "Index pages.",
+      "$ref": "#/$defs/IndexSettings",
+      "default": {
+        "icons": false,
+        "relation_counts": true
+      }
+    },
+    "object_names": {
+      "description": "Display names of each object family.",
+      "$ref": "#/$defs/ObjectNames",
+      "default": {
+        "objective": null,
+        "rule": null,
+        "signal": null,
+        "threat": null
+      }
+    },
+    "output": {
+      "description": "Output folder, relative to the repository.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "scope": {
+      "description": "Object families that get documentation pages.",
+      "type": "array",
+      "default": [
+        "threat",
+        "objective",
+        "rule"
+      ],
+      "items": {
+        "$ref": "#/$defs/ObjectFamily"
+      }
+    },
+    "skip_model_keys": {
+      "description": "Object keys left out of the rendered pages.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "CveSettings": {
+      "description": "`[cve]`: how generated pages look up the CVEs a threat names, in\nVulnerability-Lookup.",
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "description": "Base URL of the Vulnerability-Lookup API.",
+          "type": "string",
+          "default": "https://vulnerability.circl.lu"
+        },
+        "default_db_link": {
+          "description": "Prefix of the page a CVE reference links to.",
+          "type": "string",
+          "default": ""
+        },
+        "retrieve_details": {
+          "description": "Fetch CVE details while generating documentation.",
+          "type": "boolean",
+          "default": true
+        },
+        "timeout": {
+          "description": "Lookup timeout in seconds.",
+          "type": "number",
+          "default": 15.0,
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "DiagramSettings": {
+      "description": "`[diagrams]`: the relation diagram on each object page.",
+      "type": "object",
+      "properties": {
+        "relations_direction": {
+          "description": "Which relations an object page diagram draws.",
+          "$ref": "#/$defs/RelationsDirection",
+          "default": "both"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Flavor": {
+      "description": "A markdown flavor (`DocumentFlavor`), read by value; `azure-devops` is read\nas `azure_devops`.",
+      "oneOf": [
+        {
+          "description": "`github`.",
+          "type": "string",
+          "const": "github"
+        },
+        {
+          "description": "`gitlab`.",
+          "type": "string",
+          "const": "gitlab"
+        },
+        {
+          "description": "`azure_devops`.",
+          "type": "string",
+          "const": "azure_devops"
+        },
+        {
+          "description": "`generic`.",
+          "type": "string",
+          "const": "generic"
+        }
+      ]
+    },
+    "FlavorChoice": {
+      "description": "`flavor`: a `[flavor]` table, or the flavor name itself.",
+      "anyOf": [
+        {
+          "description": "The name.",
+          "$ref": "#/$defs/Flavor"
+        },
+        {
+          "description": "The table.",
+          "$ref": "#/$defs/FlavorSettings"
+        }
+      ]
+    },
+    "FlavorSettings": {
+      "description": "`[flavor]`: the Markdown flavor of the generated documentation.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "Flavor used when `opentide generate docs` gets no `--flavor`.",
+          "$ref": "#/$defs/Flavor",
+          "default": "generic"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GitlabSettings": {
+      "description": "`[gitlab]`: settings for the pages of the `gitlab` flavor.",
+      "type": "object",
+      "properties": {
+        "uuid_permalinks": {
+          "description": "Link object pages by UUID instead of by name.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "IndexSettings": {
+      "description": "`[index]`: what the generated index pages show.",
+      "type": "object",
+      "properties": {
+        "icons": {
+          "description": "Prefix index entries with the family icon.",
+          "type": "boolean",
+          "default": false
+        },
+        "relation_counts": {
+          "description": "Show how many objects each object relates to.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "ObjectFamily": {
+      "description": "The object families a configuration can scope (`ObjectFamily`).",
+      "oneOf": [
+        {
+          "description": "`threat`.",
+          "type": "string",
+          "const": "threat"
+        },
+        {
+          "description": "`objective`.",
+          "type": "string",
+          "const": "objective"
+        },
+        {
+          "description": "`rule`.",
+          "type": "string",
+          "const": "rule"
+        }
+      ]
+    },
+    "ObjectNames": {
+      "description": "`[object_names]`: the display name of each object family in the objects\nexport, the editor's snippets and the object vocabularies.",
+      "type": "object",
+      "properties": {
+        "objective": {
+          "description": "Display name of detection objectives.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "rule": {
+          "description": "Display name of detection rules.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "signal": {
+          "description": "Display name of detection objective signals.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "threat": {
+          "description": "Display name of threat vectors.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "RelationsDirection": {
+      "description": "Which relations an object page diagram draws.",
+      "oneOf": [
+        {
+          "description": "`upstream`.",
+          "type": "string",
+          "const": "upstream"
+        },
+        {
+          "description": "`downstream`.",
+          "type": "string",
+          "const": "downstream"
+        },
+        {
+          "description": "`both`.",
+          "type": "string",
+          "const": "both"
+        }
+      ]
+    }
+  }
+}

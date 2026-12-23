@@ -1,0 +1,347 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ThreatVector_v1_1",
+  "description": "Threat vector schema `threat::1.1`: the same object as `threat::1.0`, whose\n`threat.chaining` relations are `chaining_relations::2.0` (`sequence::precedes`; the\nmisspelling `preceeds` is removed).",
+  "type": "object",
+  "properties": {
+    "criticality": {
+      "description": "Criticality vocabulary value.",
+      "type": "string",
+      "tide.vocab": true
+    },
+    "metadata": {
+      "description": "Object metadata: identifier, schema, version, dates and TLP.",
+      "$ref": "#/$defs/ObjectMetadata",
+      "tide.template.spacer": true
+    },
+    "name": {
+      "description": "Threat vector display name.",
+      "type": "string"
+    },
+    "references": {
+      "description": "External and internal references.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ObjectReferences"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "threat": {
+      "description": "Threat assessment body.",
+      "$ref": "#/$defs/ThreatBody"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "criticality",
+    "metadata",
+    "threat"
+  ],
+  "$defs": {
+    "Killchain": {
+      "description": "`killchain: str | list[str]`: one kill chain stage or several.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "ObjectMetadata": {
+      "type": "object",
+      "properties": {
+        "author": {
+          "description": "Primary author.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "contributors": {
+          "description": "Additional contributors.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "created": {
+          "description": "Creation date.",
+          "type": "string",
+          "format": "date"
+        },
+        "modified": {
+          "description": "Last modification date.",
+          "type": "string",
+          "format": "date"
+        },
+        "organisation": {
+          "description": "Owning organisation.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Organisation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema": {
+          "description": "Schema identifier, for example `rule::1.0`. Selects the revision schema that validates this\nobject.",
+          "type": "string"
+        },
+        "tlp": {
+          "description": "Traffic Light Protocol classification.",
+          "type": "string",
+          "tide.vocab": true
+        },
+        "uuid": {
+          "description": "Globally unique object identifier.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Business version of this instance.",
+          "$ref": "#/$defs/Version"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "uuid",
+        "schema",
+        "version",
+        "created",
+        "modified",
+        "tlp"
+      ]
+    },
+    "ObjectReferences": {
+      "type": "object",
+      "properties": {
+        "internal": {
+          "description": "Internal reference keys to URLs.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "public": {
+          "description": "Public reference IDs to URLs (YAML int keys coerced on load).",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "reports": {
+          "description": "Report links.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Organisation": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Organisation display name.",
+          "type": "string"
+        },
+        "uuid": {
+          "description": "Organisation UUID. Sharing uses it as the default publishing organisation.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "uuid",
+        "name"
+      ]
+    },
+    "ThreatActor": {
+      "description": "One attributed actor on a threat vector (the ``actors`` vocabulary).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Scoped `actors::1.0` value: `att&ck::<id>` or `misp::<id>`.",
+          "type": "string",
+          "tide.vocab": "actors",
+          "tide.vocab.scoped": true
+        },
+        "references": {
+          "description": "Optional actor reference URLs.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "sighting": {
+          "description": "Optional sighting note or date.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "tide.template.multiline": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "ThreatBody": {
+      "type": "object",
+      "properties": {
+        "actors": {
+          "description": "Threat actors attributed to this vector.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ThreatActor"
+          },
+          "tide.field.role": "actors"
+        },
+        "chaining": {
+          "description": "Vector chaining relationships.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "cve": {
+          "title": "CVE",
+          "description": "CVE identifiers the threat exploits (`CVE-2024-3400`).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "description": "Narrative description.",
+          "type": "string",
+          "tide.template.multiline": true
+        },
+        "impact": {
+          "description": "Impact vocabulary names (`impact::1.0`); non-empty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "tide.vocab": true
+        },
+        "killchain": {
+          "description": "Kill chain stage(s).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Killchain"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "tide.vocab": true
+        },
+        "leverage": {
+          "description": "Leverage vocabulary names (`leverage::1.0`); non-empty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "tide.vocab": true
+        },
+        "mitre_attack": {
+          "description": "MITRE ATT&CK technique ids (`att&ck::1.2`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "tide.field.role": "techniques",
+          "tide.vocab": true
+        },
+        "severity": {
+          "description": "Threat severity vocabulary (`severity::1.0`).",
+          "type": "string",
+          "tide.vocab": true
+        },
+        "surface": {
+          "description": "Threat surface vocabulary values (`surface::1.0`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "tide.vocab": true,
+          "tide.vocab.scoped": true
+        },
+        "terrain": {
+          "description": "Explanatory narrative about where/how the threat operates.",
+          "type": "string"
+        },
+        "viability": {
+          "description": "Viability vocabulary (`viability::1.0`).",
+          "type": "string",
+          "tide.vocab": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "severity",
+        "impact",
+        "leverage",
+        "viability",
+        "terrain",
+        "surface",
+        "mitre_attack"
+      ]
+    },
+    "Version": {
+      "description": "`version: str | int`: the business version, as the file writes it.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        }
+      ]
+    }
+  }
+}

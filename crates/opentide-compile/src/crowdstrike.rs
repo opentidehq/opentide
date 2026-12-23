@@ -346,6 +346,9 @@ mod tests {
             marked_description("Finds X.  \n\n", U),
             format!("Finds X.\nopentide: {U}")
         );
+        // #4262: a lone `\r` ends a line, so this one is marked already.
+        let marked = format!("Finds X.\ropentide: {U}");
+        assert_eq!(marked_description(&marked, U), marked);
         // A mention among words, a longer uuid or another rule's marker is
         // not this rule's marker.
         for other in [

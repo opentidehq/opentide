@@ -6,6 +6,7 @@
 //!   four spaces, every character as UTF-8;
 //! - [`annotate`]: the editor annotations of every generated schema;
 //! - [`router`]: the router, `opentide.schema.json`;
+//! - [`model_schemas`]: the schemas schemars derives from the models, compiled in as text;
 //! - [`models`]: each model's field order, which the schemas schemars
 //!   derives do not keep;
 //! - [`template`]: YAML skeletons;
@@ -26,6 +27,7 @@ pub mod annotate;
 pub mod catalog;
 pub mod configuration;
 pub mod json;
+pub mod model_schemas;
 pub mod models;
 pub mod router;
 pub mod schema;
