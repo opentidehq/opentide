@@ -481,7 +481,7 @@ fn a_key_the_tip_defines_on_a_release_tenant_is_left_to_production() {
         field(retired, "reason"),
         "handed to production: the default branch deploys it"
     );
-    // Handed to production (deployment-state 1.38): the record keeps the
+    // Handed to production (deployment-state 1.40): the record keeps the
     // entry, its list the closed change, for production to bind.
     assert_eq!(
         std::fs::read_to_string(ws.path().join(FALCO_RECORD)).unwrap(),

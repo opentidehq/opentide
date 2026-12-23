@@ -544,7 +544,7 @@ impl<'a> Ownership<'a> {
     /// the tenant.
     ///
     /// A production run also binds an entry whose changes all closed when
-    /// it deploys the key (deployment-state 1.38, sysdig-falco 1.4,
+    /// it deploys the key (deployment-state 1.40, sysdig-falco 1.4,
     /// splunk-macros 1.3): retire hands it such an entry, one whose key
     /// reached the default branch without its change merging, and it writes
     /// it into the state file.

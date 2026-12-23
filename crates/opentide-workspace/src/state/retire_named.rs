@@ -29,7 +29,7 @@
 //!    retired it) or the id, for the next run; a check that fails leaves the
 //!    entry on the tenant and removes it from the record.
 //! 6. An entry the `RELEASE`-tenant guard leaves is handed to production
-//!    (deployment-state 1.38; sysdig-falco 1.4, splunk-macros 1.3): its key
+//!    (deployment-state 1.40; sysdig-falco 1.4, splunk-macros 1.3): its key
 //!    reached the default branch without its change merging, and the state
 //!    file never named it, so the record keeps it, its list the closed
 //!    changes, for production to bind and write into the state file. The

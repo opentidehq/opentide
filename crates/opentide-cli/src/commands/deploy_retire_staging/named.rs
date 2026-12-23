@@ -247,7 +247,7 @@ fn held_name(held: NamedHeld) -> &'static str {
 
 /// Why a name-keyed entry is left: as a rule's, but an entry the
 /// `RELEASE`-tenant guard leaves is handed to production, which binds it and
-/// writes it into the state file (deployment-state 1.38).
+/// writes it into the state file (deployment-state 1.40).
 fn named_left_reason(left: Left) -> &'static str {
     match left {
         Left::Production => "handed to production: the default branch deploys it",

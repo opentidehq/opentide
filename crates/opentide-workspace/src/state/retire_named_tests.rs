@@ -222,7 +222,7 @@ fn the_release_guard_leaves_a_key_the_tip_holds_and_only_there() {
         actions(&plan),
         [(id("7"), NamedHeld::Entry, Action::Leave(Left::Production))]
     );
-    // Handed to production (deployment-state 1.38): left on the tenant, the
+    // Handed to production (deployment-state 1.40): left on the tenant, the
     // record keeps the entry with its closed change.
     assert_eq!(settle_falco(plan, &[Outcome::Left]), record);
     for given in [
