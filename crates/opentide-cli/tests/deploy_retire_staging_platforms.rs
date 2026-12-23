@@ -922,15 +922,15 @@ fn defender_not_found() -> String {
 
 /// Runs the command on a Defender record of *binding* against a replay of
 /// the Entra ID sign-in of `defender/query`, then one `DELETE` of
-/// [`DEFENDER_COPY`] for each of *deletes*, answered with its status and
+/// [`DEFENDER_COPY`] for each of *answers*, answered with its status and
 /// body.
-fn retire_defender(binding: &str, deletes: &[(u16, String)]) -> Replayed {
+fn retire_defender(binding: &str, answers: &[(u16, String)]) -> Replayed {
     let cassette =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/defender/query.json");
     let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
     let token = cassette.interactions[0].clone();
     let mut interactions = vec![token.clone()];
-    for (status, body) in deletes {
+    for (status, body) in answers {
         let mut deleted = token.clone();
         deleted.request.method = "DELETE".into();
         deleted.request.url = format!("{DEFENDER_RULES}/{DEFENDER_COPY}");
