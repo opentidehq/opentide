@@ -1,0 +1,1 @@
+- **`opentide sync sysdig` and `opentide sync splunk` name a broken configuration file** ([#4634](https://github.com/opentidehq/opentide/issues/4634)). A TOML file that does not parse is `config_parse` with its line and column, and exit 1, as every other command reports it. Both said that the platform has no tenants configured, and exited 2.

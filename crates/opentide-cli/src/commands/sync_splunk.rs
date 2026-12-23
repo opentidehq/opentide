@@ -325,9 +325,9 @@ pub fn run(args: &Args, cx: &Context<'_>) -> super::Report {
     if let Some(refused) = super::no_workspace(COMMAND, cx.repo, cx.env, cx.cwd) {
         return refused;
     }
-    let (available, config_path) = match configured_in(cx.repo, cx.env, cx.cwd, PLATFORM) {
+    let (available, config_path) = match configured_in(COMMAND, cx.repo, cx.env, cx.cwd, PLATFORM) {
         Ok(found) => found,
-        Err(error) => return super::config_invalid(COMMAND, &error),
+        Err(refused) => return *refused,
     };
     let wanted = if args.tenants.is_empty() {
         vec!["all".to_owned()]

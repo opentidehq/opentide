@@ -2222,6 +2222,11 @@ fn a_configuration_file_that_does_not_parse_is_config_parse_on_every_command() {
         "generate extract sentinel",
         "generate inflight prune",
         "setup vscode",
+        // #4634: each said that the platform has no tenants configured.
+        "sync sysdig",
+        "sync sysdig --check",
+        "sync splunk",
+        "sync splunk --check",
     ] {
         let line = format!("--repo {repo} --json {command}");
         let ran = dispatched(&line, &[], false);
