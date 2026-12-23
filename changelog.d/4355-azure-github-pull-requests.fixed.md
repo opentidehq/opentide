@@ -1,0 +1,1 @@
+- **`generate inflight` names GitHub's pull request on Azure Pipelines** ([#4355](https://github.com/opentidehq/opentide/issues/4355)). In a pipeline that builds a GitHub repository, the shard's `change` has `platform` `github`, the pull request's number and its `github.com` URL, instead of `azure`.

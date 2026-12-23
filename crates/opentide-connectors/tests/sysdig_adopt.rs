@@ -1233,7 +1233,9 @@ fn a_lost_rule_to_disable_with_two_copies_or_a_failed_lookup_writes_nothing() {
 fn a_lost_rule_to_disable_with_no_copy_or_no_marker_retires_the_old_rule_only() {
     let unmarked =
         request(Operation::Disable, "43", NAME, false).with_recorded(disabling_pending().recorded);
-    for (request, lookups) in [(disabling_pending(), 1), (unmarked, 0)] {
+    // Each run looks up the old rule's name before it leaves the policies
+    // (sysdig-1.25, Retire one rule); a marked request also looks up its own.
+    for (request, lookups) in [(disabling_pending(), 2), (unmarked, 1)] {
         let stand = Stand::new();
         old_rule(&stand);
         // A rule of the name that carries no marker is no copy.
@@ -1243,6 +1245,12 @@ fn a_lost_rule_to_disable_with_no_copy_or_no_marker_retires_the_old_rule_only() 
         assert!(ran.events().is_empty(), "{:?}", ran.events());
         assert_eq!(ran.done().remote_id, None);
         assert_eq!(ran.lookups(), lookups, "{:?}", ran.calls);
+        assert_eq!(
+            ran.count("GET /api/secure/rules/groups?name=Rule+before"),
+            1,
+            "{:?}",
+            ran.calls
+        );
         assert_eq!(ran.count("PUT /api/secure/rules/9"), 0);
         assert_eq!(ran.count("DELETE /api/secure/rules/42"), 1);
         assert_eq!(ran.count("POST"), 0);

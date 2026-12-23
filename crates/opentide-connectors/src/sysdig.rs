@@ -1714,18 +1714,20 @@ async fn run(
             // delete or a prune of an unfinished replacement leaves no rule
             // running (sysdig-1.1, Delete and prune).
             if let Some(old) = outcome.replaces.clone() {
-                retire(client, &old.id, &old.name, old.tuning).await?;
+                retire(client, &old.id, &old.name, old.tuning, Read::None).await?;
                 outcome.replaces = None;
             }
             // A rule Sysdig no longer has leaves no policy and is sent no
             // `DELETE`: its policies may hold its name for another rule.
-            // Gone with nothing written, it is gone already (#3849).
-            if confirmed_gone(client, rule_id, &rule.name).await? {
+            // Its read says so (#3849); a rule the read found that the lookup
+            // of its name does not list fails with nothing written
+            // (sysdig-1.25).
+            if confirmed_gone(client, rule_id, &rule.name).await?
+                || retire(client, rule_id, &rule.name, rule.tuning, Read::Found).await?
+                    == Held::Gone
+            {
                 outcome.gone = !client.has_landed();
-                outcome.state = IdChange::Forget;
-                return Ok(());
             }
-            retire(client, rule_id, &rule.name, rule.tuning).await?;
             outcome.state = IdChange::Forget;
             return Ok(());
         }
@@ -1796,7 +1798,7 @@ async fn run(
             outcome.warnings.push(shard_kept(event, rule_id, &held));
             return Ok(());
         }
-        retire(client, rule_id, &held, held_tuning).await?;
+        retire(client, rule_id, &held, held_tuning, Read::Found).await?;
         outcome.state = IdChange::Forget;
         return Ok(());
     }
@@ -2467,9 +2469,11 @@ impl Switch<'_> {
 }
 
 /// A replacement's retire of *old* ([`retire`]'s steps, each marked in
-/// *steps*): out of every listed policy that holds its name (not when the
-/// old rule is a tuning, as the binding's `replaces_tuning` says), then
-/// deleted. A policy neither recorded for the block nor
+/// *steps*). A rule the name's lookup no longer lists is gone already: it is
+/// retired with nothing written. Else, once no other rule but tunings holds
+/// its name ([`name_held_alone`]), out of every listed policy that holds it (neither
+/// when the old rule is a tuning, as the binding's `replaces_tuning` says),
+/// then deleted. A policy neither recorded for the block nor
 /// desired held the old rule by hand: its membership is not carried to the
 /// rule named *new*, and is reported with [`POLICY_UNRECORDED`].
 async fn retire_replaced(
@@ -2482,6 +2486,9 @@ async fn retire_replaced(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     if !old.tuning {
+        if name_held_alone(client, &old.id, &old.name, Read::None).await? == Held::Gone {
+            return Ok(());
+        }
         let wanted = policy_refs(policies(rule))?;
         let recorded = rule
             .recorded
@@ -2663,19 +2670,27 @@ async fn unrecorded(
     Ok(())
 }
 
-/// Retires the rule *rule_id* named *name* (sysdig-1.1, Delete and prune):
-/// it leaves every listed policy whose rule names hold *name*, whether or
-/// not deployment state records it (Sysdig refuses to delete a rule a policy
+/// Retires the rule *rule_id* named *name* (sysdig-1.25, Retire one rule):
+/// once no other rule but tunings holds *name* ([`name_held_alone`]), it
+/// leaves every listed policy whose rule names hold *name*, whether or not
+/// deployment state records it (Sysdig refuses to delete a rule a policy
 /// holds), then is deleted; a policy or a rule already gone counts as done.
-/// A tuning leaves no policy: the policies that hold its name hold the rule
-/// it tunes. A rule with no name known is in no policy.
+/// A rule the lookup of *name* no longer lists is retired already
+/// ([`Held::Gone`]) when no read found it (*read*); after a read that did, it
+/// fails. Either way nothing is written. A tuning is neither looked up nor
+/// leaves a policy: the policies that hold its name hold the rule it tunes. A
+/// rule with no name known is in no policy.
 async fn retire(
     client: &Client<'_>,
     rule_id: &str,
     name: &str,
     tuning: bool,
-) -> Result<(), Failure> {
+    read: Read,
+) -> Result<Held, Failure> {
     if !tuning && !name.is_empty() {
+        if name_held_alone(client, rule_id, name, read).await? == Held::Gone {
+            return Ok(Held::Gone);
+        }
         let listed = client.listed_policies().await?;
         for (id, policy) in holding(&listed, name) {
             client
@@ -2683,7 +2698,8 @@ async fn retire(
                 .await?;
         }
     }
-    client.delete_rule(rule_id).await
+    client.delete_rule(rule_id).await?;
+    Ok(Held::Alone)
 }
 
 /// Whether the rule *rule_id* named *name*, to delete, is gone from Sysdig
@@ -3386,57 +3402,121 @@ async fn retire_checked(
     if let Some(reason) = not_the_copy(rule, name, request) {
         return Ok(Retired::Left(reason));
     }
-    if !request.is_tuning() {
-        name_held_alone(client, id, name).await?;
-    }
-    retire(client, id, name, request.is_tuning()).await?;
-    Ok(Retired::Deleted)
+    Ok(
+        match retire(client, id, name, request.is_tuning(), Read::Found).await? {
+            Held::Alone => Retired::Deleted,
+            Held::Gone => Retired::Gone,
+        },
+    )
 }
 
-/// Before rule *rule_id* leaves the policies that hold its *name*: `Ok` when
-/// the rule-name lookup lists no other rule of that name but tunings. A
-/// policy holds a rule by name, so leaving it would also detach another
-/// rule of the name (a Sysdig library rule, or one a concurrent create
-/// made), which sysdig-1.1 does not rule out ("Not verified": one custom
-/// rule per name).
+/// Whether a read of the rule to retire answered it just before its retire
+/// (sysdig-1.25, Retire one rule step 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// No read: a pending replacement's old rule.
+    None,
+    /// A read answered the rule: a lookup that does not list it disagrees,
+    /// and proves nothing.
+    Found,
+}
+
+/// What step 1 of Retire one rule finds of the rule to retire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// The rule is listed under its name, and no other rule but tunings is:
+    /// it may leave its policies.
+    Alone,
+    /// The lookup of its name does not list it, and no read found it: it is
+    /// retired already, so no policy is left and no `DELETE` is sent.
+    Gone,
+}
+
+/// Step 1 of Retire one rule (sysdig-1.25, Delete and prune), before rule
+/// *rule_id* leaves the policies that hold its *name*: [`Held::Gone`] when
+/// the rule-name lookup lists no rule of the id and no read found it (*read*
+/// [`Read::None`]), else [`Held::Alone`] when
+/// it lists no other rule of that name but tunings (`details.append`
+/// `true`). Policies hold rules by name, and that Sysdig refuses a second
+/// rule of one name is not verified, so leaving them would take that rule's
+/// detection out of them. A rule listed without a `name` counts as holding
+/// it, since the lookup was by that name. The lookup is sent for every
+/// retire, never read from or kept in the [`PolicyIndex`]: the index
+/// outlives a run (the SDK keeps one across deploys), and a rule of the name
+/// made in Sysdig since a kept answer would be missed.
 ///
 /// # Errors
 ///
-/// The lookup's failure, an answer that is not a list of rules each with an
-/// `id`, and another rule of the name: the rule's failure, nothing written.
-async fn name_held_alone(client: &Client<'_>, rule_id: &str, name: &str) -> Result<(), Failure> {
-    let looked_up = client.rules_named(name).await?;
-    let unreadable = || {
-        Failure::from(ApiError::request(
-            None,
-            format!(
-                "look up rule name '{name}' before rule {rule_id} leaves its policies: the \
-                 response is not a list of rules with their ids"
+/// [`RULE_LOOKUP_FAILED`] for a lookup that fails, or is not a list of rules
+/// each with an `id` and, where it has one, a `name` string, or does not list
+/// a rule its read found;
+/// [`RULE_NAME_TAKEN`] naming the ids of another rule of the name, Sysdig's
+/// own included: the rule's failure, the rule neither taken out of its
+/// policies nor deleted. A refused token or an unreachable tenant is the
+/// tenant's.
+async fn name_held_alone(
+    client: &Client<'_>,
+    rule_id: &str,
+    name: &str,
+    read: Read,
+) -> Result<Held, Failure> {
+    let lookup_failed = |status: Option<u16>, why: &str| -> Failure {
+        ApiError {
+            code: RULE_LOOKUP_FAILED,
+            status,
+            message: format!(
+                "look up rule name '{name}' before rule {rule_id} leaves its policies: {why}; \
+                 rule {rule_id} was not taken out of its policies or deleted"
             ),
-        ))
-    };
-    let rules = preflight::rules_of(&looked_up).ok_or_else(unreadable)?;
-    let mut others = Vec::new();
-    for listed in rules {
-        let id = listed.get("id").map(Json::to_text).ok_or_else(unreadable)?;
-        if id != rule_id
-            && listed.get("name").and_then(Json::as_str) == Some(name)
-            && !preflight::appends(listed)
-        {
-            others.push(id);
         }
+        .into()
+    };
+    let looked_up = match client.rules_named(name).await {
+        Ok(answer) => answer,
+        Err(Failure::Rule(error)) => return Err(lookup_failed(error.status, &error.message)),
+        Err(tenant) => return Err(tenant),
+    };
+    let unreadable = || {
+        lookup_failed(
+            None,
+            "the response is not a list of rules, each with its id (and a name that is text)",
+        )
+    };
+    let rules = preflight::named_rules(&looked_up).ok_or_else(unreadable)?;
+    if !rules.iter().any(|(id, ..)| id == rule_id) {
+        return match read {
+            Read::None => Ok(Held::Gone),
+            Read::Found => Err(lookup_failed(
+                None,
+                &format!("its read found rule {rule_id}, but the lookup does not list it"),
+            )),
+        };
     }
+    let others: Vec<String> = rules
+        .into_iter()
+        .filter(|(id, listed_name, listed)| {
+            id != rule_id
+                && listed_name.is_none_or(|listed| listed == name)
+                && !preflight::appends(listed)
+        })
+        .map(|(id, ..)| id)
+        .collect();
     if others.is_empty() {
-        return Ok(());
+        return Ok(Held::Alone);
     }
-    Err(Failure::from(ApiError::request(
-        None,
-        format!(
+    Err(ApiError {
+        code: RULE_NAME_TAKEN,
+        status: None,
+        message: format!(
             "rule {rule_id} shares the name '{name}' with rule(s) {}, which the policies that \
-             hold the name hold too: nothing was written, so as not to detach them",
+             hold the name hold too: rule {rule_id} was not taken out of its policies or \
+             deleted, so as not to take them out. Delete or rename the other custom rule in \
+             Sysdig; when it is Sysdig's own, take the name out of those policies, delete rule \
+             {rule_id} in Sysdig, then add the name back to them for Sysdig's rule",
             others.join(", ")
         ),
-    )))
+    }
+    .into())
 }
 
 /// The rule's UUID, its marker: the request's own for a lookup, else the one

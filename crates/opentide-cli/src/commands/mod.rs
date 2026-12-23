@@ -13,6 +13,7 @@ pub(crate) mod completion;
 pub(crate) mod cve;
 pub(crate) mod deploy;
 pub(crate) mod deploy_bindings;
+pub mod deploy_change_states;
 pub(crate) mod deploy_definitions;
 pub(crate) mod deploy_macros;
 pub mod deploy_promote;
