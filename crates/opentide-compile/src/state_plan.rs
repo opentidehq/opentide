@@ -1082,6 +1082,24 @@ mod tests {
         dir
     }
 
+    /// The record's binding is read whatever the shard binds; none where the
+    /// record holds none, or does not read.
+    #[test]
+    fn the_id_a_record_binds_is_read_beside_the_shards() {
+        let dir = with_id();
+        let recorded = with_record();
+        let records = ".opentide/inflight/deployment";
+        std::fs::create_dir_all(dir.path().join(records)).unwrap();
+        let file = format!("{records}/{UUID}.json");
+        std::fs::copy(recorded.path().join(&file), dir.path().join(&file)).unwrap();
+        let cx = settings(dir.path(), &[], &none);
+        let bound = |tenant| cx.record_bound(&OsFs, UUID, "sentinel_one", tenant);
+        assert_eq!(bound("lab").as_deref(), Some("41"));
+        assert_eq!(bound("other"), None);
+        std::fs::write(dir.path().join(&file), "{").unwrap();
+        assert_eq!(bound("lab"), None);
+    }
+
     /// deployment 1.20, on a tenant that accepts RELEASE: a pull request's
     /// `DELETION` deletes the copy the inflight id record binds for it alone;
     /// one the record binds for another change is kept, and so is a
