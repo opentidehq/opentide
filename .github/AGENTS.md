@@ -195,16 +195,14 @@ directory's override, so rustup installs nothing mid-build either. Every job tha
 
 **Compiler caches** (#841, #1047): sccache (`RUSTC_WRAPPER`,
 0.19.0) in `.sccache/`, kept by actions/cache under
-`sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>`, restored with the family and
-toolchain as `restore-keys` (by `rust-setup`, whose step has the id `sccache`). A save's key ends
-in the run (`-<ISO week>-<run id>-<attempt>`), so the restore never matches exactly: it takes this
-week's newest copy, else the family's newest. Exactly one job saves each family, and a push saves
-only when it restored no copy of this week, or when its Rust compiles hit the cache less than 60%
-of the time over at least 100 misses (`sccache-save`'s `STALE_PERCENT` and `STALE_MISSES`). A
-Cargo.lock change recompiles every crate above the one it bumped: after the lockfile refresh of
-#3397 the `build` family's copy served 36% of a full build's Rust compiles (59% the day before),
-and the tests' compile took 10 minutes instead of 5.5 for the rest of the week, until the next
-weekly save. A save for every push would crowd the 10 GB GitHub keeps. The save is
+`sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>-<time>-<run>`, restored with the family and
+toolchain as `restore-keys` (by `rust-setup`, whose step has the id `sccache`): this week's newest
+copy, else the family's newest. Exactly one job saves each family, and a push saves only when it
+restored no copy of this week or a stale one: its Rust compiles hit the cache less than 60% of the
+time over at least 100 misses (a Cargo.lock change), or the misses took 300 s or more of compiling
+and the copy is four hours old or more (a change low in the workspace, which every pull request
+would compile again). A save for every push would crowd out the other families: GitHub keeps
+10 GB. `SCCACHE_CACHE_SIZE` bounds what a copy grows to. The save is
 [`actions/sccache-save`](actions/sccache-save/action.yml) (the statistics, then the save), called
 with `if: ${{ !cancelled() }}` and the job's policy in `save`, `job.status == 'success'` first (a
 composite cannot see whether the job's steps passed); `rust-tests` saves right after its build instead (a
