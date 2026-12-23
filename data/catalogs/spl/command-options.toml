@@ -732,7 +732,7 @@ citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/
 [[options]]
 command = "top"
 name = "limit"
-docs = "Number of results to return, the same as top N. 0 returns all. Default 10."
+docs = "Number of results to return, the same as top N. 0 returns all, up to maxresultrows. Default 10."
 citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
 
 [[options]]

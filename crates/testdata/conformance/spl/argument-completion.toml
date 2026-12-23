@@ -233,3 +233,108 @@ source = "index=main | head (x > 1) "
 citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
 expect = ["keeplast"]
 absent = ["cidrmatch"]
+
+[[cases]]
+command = "makemv"
+source = "| makemv delim=\"|\" "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makemv"
+expect = ["tokenizer", "allowempty"]
+absent = ["coalesce"]
+
+[[cases]]
+command = "makemv"
+source = "| makemv delim=\"|\" allowempty="
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makemv"
+expect = ["true", "false"]
+absent = ["coalesce"]
+
+[[cases]]
+command = "map"
+source = "| map search=\"search x | head 5\" "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Map"
+expect = ["maxsearches"]
+absent = ["keeplast", "coalesce"]
+
+[[cases]]
+command = "transaction"
+source = "| transaction host startswith=\"a\\\"|b[\" "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+expect = ["maxspan"]
+absent = ["coalesce"]
+
+[[cases]]
+command = "transaction"
+source = "| transaction host startswith=("
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+expect = ["maxspan"]
+absent = ["cidrmatch"]
+
+[[cases]]
+command = "transaction"
+source = "| transaction startswith=eval(like("
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+expect = ["if", "like"]
+absent = ["maxspan"]
+
+[[cases]]
+command = "streamstats"
+source = "| streamstats ("
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+expect = ["window"]
+absent = ["cidrmatch"]
+
+[[cases]]
+command = "streamstats"
+source = "| streamstats reset_before=foo("
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+expect = ["window"]
+absent = ["cidrmatch"]
+
+[[cases]]
+command = "streamstats"
+source = "| streamstats reset_before=(match("
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+expect = ["if", "like"]
+absent = ["window"]
+
+[[cases]]
+command = "head"
+source = "| head (match(é, \"a|😀\") AND "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+expect = ["if", "like"]
+absent = ["keeplast"]
+
+[[cases]]
+command = "head"
+source = "| head (x > [search y ] AND "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+expect = ["if", "like"]
+absent = ["keeplast"]
+
+[[cases]]
+command = "head"
+source = "| head (x > 1 | dedup "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+expect = ["keepevents"]
+absent = ["cidrmatch"]
+
+[[cases]]
+command = "append"
+source = "| append [search index=main "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Append"
+expect = ["coalesce"]
+absent = ["maxout"]
+
+[[cases]]
+command = "append"
+source = "| append [search index=main | head 5] "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Append"
+expect = ["maxout"]
+absent = ["keeplast"]
+
+[[cases]]
+command = "dedup"
+source = "| dedup host ```it\"s | (a``` "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Dedup"
+expect = ["keepevents"]
+absent = ["cidrmatch"]

@@ -720,6 +720,29 @@ fn a_signature_writes_options_with_their_equals_sign_and_clauses_bare() {
     }
 }
 
+/// In an expression a name is the expression's, though the command has an option so named.
+#[test]
+fn hover_reads_an_option_outside_an_expression_only() {
+    let hovered = |source: &str, word: &str| hover(source, source.find(word).unwrap() + 1);
+    let option = hovered("| head null=true (x>1)", "null").expect("option");
+    assert!(option.contains("`head` argument"), "{option}");
+    let function = hovered("| head (x=null())", "null").expect("function");
+    assert!(!function.contains("argument)"), "{function}");
+    assert_eq!(function, hovered("| where x=null()", "null").unwrap());
+}
+
+/// An option named in an earlier stage is not the one being written.
+#[test]
+fn the_active_option_is_of_the_stage_the_cursor_is_in() {
+    let source = "| stats count by host | top ";
+    let help = signature_help(source, source.len()).expect("top");
+    assert_eq!(help.active_parameter, 0);
+    let source = "| stats count by host | top showperc=";
+    let help = signature_help(source, source.len()).expect("top");
+    let active = &help.signatures[0].parameters[help.active_parameter as usize];
+    assert_eq!(active.label, "showperc");
+}
+
 /// A command's option is named once, and every row's command is a known one.
 #[test]
 fn command_option_rows_are_unique_and_name_known_commands() {
