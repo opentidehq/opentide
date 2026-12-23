@@ -1361,7 +1361,7 @@ py_model! {
     rule = ;
     fields {
         context: Vec<String> = "Scan contexts. The value `file` is rewritten from `os`, each OS in the order written:\n`Windows` → `file.pe`, `MacOS` → `file.macho`, `Linux` → `file.elf`, so `os: [Windows,\nLinux]` writes `file.pe,file.elf`. Other context values are kept in place.",
-        os: schema::objects::platform::harfanglab::HarfangLabYaraOs = "`Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to\nmeta `os`, a list joined with commas (`os = \"Windows,Linux\"`).",
+        os: schema::objects::platform::harfanglab::HarfangLabYaraOs = "`Windows`, `MacOS`, or `Linux`, or a non-empty list of them; a value may join several with\ncommas and no blanks (`'Windows,Linux'`), as HarfangLab reads it. No system twice. Written to\nmeta `os`, the systems joined with commas (`os = \"Windows,Linux\"`).",
         arch: Option<Vec<String>> = "Architectures, joined with commas.",
         score: Option<schema::objects::platform::harfanglab::HarfangLabYaraScore> = "`Informational`, `Low`, `Medium`, `High`, or `Critical`, or a number from 0 to 100. A\nnumber is written as the meta `score`; a known word overrides the score taken from\n`response.alert_severity`. An unknown word falls back to that severity, then to 50.",
         classification: Option<String> = "Free-form classification written to meta.",

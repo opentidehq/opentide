@@ -1558,7 +1558,7 @@ exit: 0
     },
     {
       "code": "harfanglab_yara_os",
-      "meaning": "A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice."
+      "meaning": "A decomposed HarfangLab YARA meta.os system is not Windows, MacOS or Linux (spelled so; a value may join several with commas and no blanks), or the list is empty or names a system twice."
     },
     {
       "code": "harfanglab_yara_rule_name",
