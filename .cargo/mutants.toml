@@ -108,6 +108,10 @@ exclude_globs = [
 #   set and the list answer the same membership; output-only, a performance guard.
 # - `der_element` (opentide-connectors, tls.rs:277), `(length << 8) | byte` -> `^`: the shifted
 #   length's low byte is zero, so or and exclusive or add the byte alike.
+#
+# `UniqueVisitor::visit_unit` (opentide-workspace, state/fold.rs) replaced by
+# `Ok(Default::default())` is the same value: `serde_json::Value`'s default is `Null`, which is
+# what it returns. The method cannot go: without it a `null` in the file is a type error (#4433).
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
@@ -122,5 +126,6 @@ exclude_re = [
     "opentide-spl/src/cim\\.rs:314:\\d+: replace < with <= in stage$",
     "opentide-s1ql/src/check\\.rs:1145:\\d+: replace > with >= in within$",
     "opentide-cql/src/cps\\.rs:462:\\d+: replace > with >= in Schema<'s>::report$",
+    "opentide-workspace/src/state/fold\\.rs:\\d+:\\d+: replace <impl serde::de::Visitor<'de> for UniqueVisitor>::visit_unit -> Result<Value, E> with Ok\\(Default::default\\(\\)\\)$",
     "opentide-connectors/src/tls\\.rs:277:\\d+: replace \\| with \\^ in der_element$",
 ]

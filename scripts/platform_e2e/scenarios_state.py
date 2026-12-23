@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 from _util import count_by, short
-from harness import DRIFT, KEEPS_IDS, Command, git
+from harness import ADOPTS_BY_MARKER, DRIFT, KEEPS_IDS, Command, git
 
 
 def _barrier_run(calls: list[Callable[[], Command]]) -> list[Command]:
@@ -114,7 +114,25 @@ class StateScenarios:
                 lost.exit_code == 0, "deploy without state exits 0", message=lost.get("message")
             )
             count = session.count(scratch.prefix)
-            if keeps:
+            if session.has(ADOPTS_BY_MARKER):
+                # docs/cli/deploy.md, "Rules found by their marker": each rule is found on the
+                # tenant by its marker and adopted under the id it has.
+                self.expect(
+                    count == 3,
+                    "without the state a deploy adopts each rule and creates none",
+                    count=count,
+                )
+                rows = self.results_by_uuid(lost)
+                self.expect(
+                    all(rows.get(r.uuid, {}).get("adopted") is True for r in rules),
+                    "every row says adopted",
+                    rows=short(rows),
+                )
+                self.expect(
+                    {r.uuid: workspace.bound_id(r.uuid, session.tenant) for r in rules} == ids,
+                    "and records the ids the rules had",
+                )
+            elif keeps:
                 # docs/usage/concepts/deployment-state.md, "Commit the shards": with no shard the
                 # next deploy "creates a second live rule beside the first".
                 self.expect(

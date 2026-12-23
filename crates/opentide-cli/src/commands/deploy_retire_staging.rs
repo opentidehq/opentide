@@ -352,7 +352,8 @@ impl Ran {
 }
 
 /// The forge `--closed-unmerged` numbers belong to: `--forge`, else the
-/// CI's. In GitHub Actions, a number whose `closed` event says it merged is
+/// CI's (GitHub's on an Azure pipeline that builds a GitHub repository). In
+/// GitHub Actions, a number whose `closed` event says it merged is
 /// refused: the fold may not have reached the tip yet, and its copies are
 /// then production's.
 fn forge_of(args: &Args, env: &Env) -> Result<Option<Forge>, (&'static str, String)> {
@@ -364,12 +365,7 @@ fn forge_of(args: &Args, env: &Env) -> Result<Option<Forge>, (&'static str, Stri
                 format!("--forge {name}: not github, gitlab or azure"),
             )
         })?),
-        None => match opentide_compile::git::ci(&lookup) {
-            opentide_compile::git::Ci::GitHub => Some(Forge::GitHub),
-            opentide_compile::git::Ci::GitLab => Some(Forge::GitLab),
-            opentide_compile::git::Ci::Azure => Some(Forge::Azure),
-            opentide_compile::git::Ci::Local => None,
-        },
+        None => opentide_compile::generate::inflight::forge(&lookup),
     };
     if forge.is_none() && !args.closed_unmerged.is_empty() {
         return Err((

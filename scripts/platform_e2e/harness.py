@@ -60,6 +60,10 @@ UNCHANGED = "unchanged"
 PRUNE_BY_DIFF = "prune_by_diff"
 #: The platform assigns the rule's id, kept in ``.opentide/states/deployment/<uuid>.json``.
 KEEPS_IDS = "keeps_ids"
+#: A rule with no recorded id is looked up on the tenant by its opentide marker before a create,
+#: and the one found is adopted (docs/cli/deploy.md, "Rules found by their marker"): a deploy
+#: whose state was lost makes no second rule. Needs :data:`KEEPS_IDS`.
+ADOPTS_BY_MARKER = "adopts_by_marker"
 #: ``Session.tamper(rule, "delete")`` removes the rule on the tenant: drift reports ``missing``.
 TAMPER_DELETE = "tamper_delete"
 #: A deploy creates again a rule the tenant lost (its recorded id answers ``404``): Sysdig's
@@ -120,6 +124,7 @@ ALL_CAPABILITIES = (
             PRUNE_BY_DIFF,
             UNCHANGED,
             KEEPS_IDS,
+            ADOPTS_BY_MARKER,
             TAMPER_DELETE,
             RECREATES_LOST,
             REJECTS_BAD_RULE,
