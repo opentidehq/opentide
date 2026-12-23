@@ -36,6 +36,7 @@ pub mod meaning;
 pub mod module;
 pub mod nodes;
 pub mod number;
+pub mod ordered;
 pub mod part;
 pub mod sequence;
 pub mod test;

@@ -2,8 +2,6 @@
 
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
-use crate::function::sorted;
 use crate::json::Json;
 #[cfg(verus_keep_ghost)]
 use crate::json::json_text;
@@ -202,9 +200,26 @@ pub open spec fn by_units(a: Seq<int>, b: Seq<int>) -> Order
     }
 }
 
-/// Members in the order of their names.
-pub open spec fn by_name(of: Seq<(Text, Json)>) -> Seq<(Text, Json)> {
-    sorted(of, |a: (Text, Json), b: (Text, Json)| by_units(utf16(a.0), utf16(b.0)))
+/// Members in the order of their names, those with one name as they stood.
+pub open spec fn by_name(of: Seq<(Text, Json)>) -> Seq<(Text, Json)>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        of
+    } else {
+        placed(by_name(of.drop_last()), of.last())
+    }
+}
+
+/// Members in that order, with one more in its place.
+pub open spec fn placed(of: Seq<(Text, Json)>, one: (Text, Json)) -> Seq<(Text, Json)>
+    decreases of.len(),
+{
+    if of.len() > 0 && by_units(utf16(of.last().0), utf16(one.0)) is After {
+        placed(of.drop_last(), one).push(of.last())
+    } else {
+        of.push(one)
+    }
 }
 
 /// The members of every object in the order of their names, and no other
