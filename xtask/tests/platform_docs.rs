@@ -1016,37 +1016,45 @@ fn a_name_keyed_state_refuses_pull_request_creates_only_when_it_does_not_adopt()
     );
 }
 
-/// The built-in platforms that adopt by marker but whose connector cannot yet
-/// retire a closed pull request's staging copy ([`retires_staged`]), each with
-/// the issue that adds it. Delete an entry when that change merges, and this
-/// constant once it is empty: [`every_adopting_platform_retires_its_staging_copies`]
-/// fails on an entry whose platform already retires, or that adopts no longer.
+/// The built-in platforms that deploy but whose connector cannot yet retire a
+/// closed pull request's staging copy ([`retires_staged`]), each with the
+/// issue that adds it. Delete an entry when that issue's change merges, and
+/// this constant once it is empty: [`every_platform_retires_its_staging_copies`]
+/// fails on an entry whose platform already retires, or that names no built-in
+/// platform that deploys.
 ///
 /// [`retires_staged`]: opentide_connectors::connector::Deployer::retires_staged
-const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[("sysdig", "#4419"), ("harfanglab", "#4423")];
+const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[
+    ("sentinel", "#4434"),
+    ("microsoft_defender", "#4434"),
+    ("splunk", "#4434"),
+    ("harfanglab", "#4423"),
+    ("carbon_black_cloud", "#4434"),
+    ("elastic", "#4434"),
+];
 
-/// What is wrong with `adopting` (each built-in platform that adopts by
-/// marker, and whether its connector retires staging copies) against
-/// `pending`, the exceptions: a platform that does not retire and is not an
-/// exception, and an exception that retires already or does not adopt.
-fn staging_retire_gaps(adopting: &[(&str, bool)], pending: &[(&str, &str)]) -> Vec<String> {
+/// What is wrong with `deploying` (each built-in platform that deploys, and
+/// whether its connector retires staging copies) against `pending`, the
+/// exceptions: a platform that does not retire and is not an exception, and an
+/// exception that retires already or names no such platform.
+fn staging_retire_gaps(deploying: &[(&str, bool)], pending: &[(&str, &str)]) -> Vec<String> {
     let excepted = |id: &str| pending.iter().any(|(pending, _)| *pending == id);
-    let missing = adopting
+    let missing = deploying
         .iter()
         .filter(|(id, retires)| !retires && !excepted(id))
         .map(|(id, _)| {
             format!(
-                "`{id}` adopts by marker, but its connector does not retire a closed pull request's staging copy (`Deployer::retires_staged` is false): `opentide deploy retire-staging` keeps its copies (#4229; specifications' deployment-state, Pull-request staging)"
+                "`{id}` deploys, but its connector does not retire a closed pull request's staging copy (`Deployer::retires_staged` is false): `opentide deploy retire-staging` keeps its copies (#4229; specifications' deployment-state, Pull-request staging)"
             )
         });
     let stale = pending.iter().filter_map(|(id, why)| {
-        match adopting.iter().find(|(adopting, _)| adopting == id) {
+        match deploying.iter().find(|(platform, _)| platform == id) {
             Some((_, true)) => Some(format!(
                 "`{id}` retires its staging copies now: delete its entry ({why}) from RETIRES_STAGED_PENDING"
             )),
             Some((_, false)) => None,
             None => Some(format!(
-                "`{id}` is in RETIRES_STAGED_PENDING ({why}) but is not a built-in platform that adopts by marker: delete its entry"
+                "`{id}` is in RETIRES_STAGED_PENDING ({why}) but is not a built-in platform that deploys: delete its entry"
             )),
         }
     });
@@ -1054,16 +1062,16 @@ fn staging_retire_gaps(adopting: &[(&str, bool)], pending: &[(&str, &str)]) -> V
 }
 
 #[test]
-fn every_adopting_platform_retires_its_staging_copies() {
-    // #4229: a platform that stages from a pull request by adopting by marker
-    // also deletes the copy when the change closes without merging. The
+fn every_platform_retires_its_staging_copies() {
+    // #4229: every platform that stages from a pull request also deletes the
+    // copy when the change closes without merging. The
     // connectors are read with an empty environment, as no tenant is opened.
     let registry = opentide_connectors::builtin_with(
         &opentide_connectors::Environment::from_pairs(Vec::<(String, String)>::new()),
     );
-    let adopting: Vec<(&str, bool)> = PLATFORMS
+    let deploying: Vec<(&str, bool)> = PLATFORMS
         .iter()
-        .filter(|p| p.adopts_by_marker)
+        .filter(|p| p.deploys)
         .map(|p| {
             let retires = registry
                 .get(p.id)
@@ -1072,7 +1080,7 @@ fn every_adopting_platform_retires_its_staging_copies() {
             (p.id, retires)
         })
         .collect();
-    let wrong = staging_retire_gaps(&adopting, RETIRES_STAGED_PENDING);
+    let wrong = staging_retire_gaps(&deploying, RETIRES_STAGED_PENDING);
     assert!(
         wrong.is_empty(),
         "a platform of the registry (crates/opentide-schema/src/platforms.rs) cannot retire its pull-request staging copies:\n  {}",
@@ -1081,15 +1089,12 @@ fn every_adopting_platform_retires_its_staging_copies() {
 }
 
 #[test]
-fn a_staging_retire_gap_is_an_adopting_platform_that_does_not_retire_and_is_not_excepted() {
+fn a_staging_retire_gap_is_a_deploying_platform_that_does_not_retire_and_is_not_excepted() {
     assert!(staging_retire_gaps(&[("a", true), ("b", false)], &[("b", "#1")]).is_empty());
     assert!(staging_retire_gaps(&[], &[]).is_empty());
     let missing = staging_retire_gaps(&[("a", true), ("b", false)], &[]);
     assert_eq!(missing.len(), 1);
-    assert!(
-        missing[0].starts_with("`b` adopts by marker"),
-        "{missing:?}"
-    );
+    assert!(missing[0].starts_with("`b` deploys, but"), "{missing:?}");
     let stale = staging_retire_gaps(&[("a", true)], &[("a", "#1")]);
     assert_eq!(stale.len(), 1);
     assert!(
