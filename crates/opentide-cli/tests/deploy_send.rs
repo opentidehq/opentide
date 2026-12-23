@@ -15853,3 +15853,127 @@ fn a_push_that_cannot_route_its_rules_drops_the_derived_address_and_says_why() {
         "{text}"
     );
 }
+
+/// A Splunk macros record of `lab` holding `corp` (no arguments, in
+/// `search`) for pull request 41.
+fn macros_record(ws: &Path) -> std::path::PathBuf {
+    use opentide_workspace::OsFs;
+    use opentide_workspace::state::inflight::{Change, Forge, MacroKey, MacrosRecord};
+    let mut record = MacrosRecord::load(&OsFs, ws, "lab").unwrap();
+    let key = MacroKey {
+        app: "search".to_owned(),
+        name: "corp".to_owned(),
+        arity: 0,
+    };
+    let change = Change {
+        forge: Forge::GitHub,
+        number: 41,
+        url: "https://github.com/o/r/pull/41".to_owned(),
+        version: None,
+        recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+        merged: false,
+    };
+    record
+        .bind(
+            &key,
+            opentide_core::splunk_macros::Sharing::Global,
+            None,
+            change,
+        )
+        .unwrap();
+    std::fs::create_dir_all(record.path.parent().unwrap()).unwrap();
+    record.save(&OsFs).unwrap();
+    record.path
+}
+
+/// The `RELEASE` push that merged pull request 41, by `--change-states`.
+fn merged_push(ws: &Path, forge: &Path) -> (Args, Env) {
+    let states = forge.join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+    let _ = ws;
+    (
+        Args {
+            strategies: vec!["RELEASE".into()],
+            all: true,
+            platform: Some("splunk".into()),
+            change_states: Some(states.to_str().unwrap().to_owned()),
+            ..Args::default()
+        },
+        Env::from_pairs([
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ]),
+    )
+}
+
+/// A `RELEASE` push folds the name-keyed records too: the macro a merged
+/// pull request recorded moves into the state file, and the record, left
+/// holding nothing, is deleted.
+#[test]
+fn a_release_push_folds_a_merged_macro_into_its_state_file() {
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[],
+    );
+    let record = macros_record(ws.path());
+    let forge = tempfile::tempdir().unwrap();
+    let (args, push) = merged_push(ws.path(), forge.path());
+    let (registry, _) = scripted("splunk", Vec::new());
+    let (sent, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+    assert_eq!(sent.result.exit, ExitCode::Success, "{text}");
+    assert!(!record.exists(), "{text}");
+    let state: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(ws.path().join(".opentide/states/splunk-macros/lab.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(state["entries"][0]["name"], "corp", "{state}");
+    assert_eq!(state["entries"][0]["sharing"], "global", "{state}");
+}
+
+/// A name-keyed record the fold cannot read fails the run, even one that
+/// deploys nothing, and is listed by its path under
+/// `inflight_fold_failed`; the other records fold.
+#[test]
+fn a_name_keyed_record_that_cannot_be_folded_fails_the_run() {
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &[],
+    );
+    let record = macros_record(ws.path());
+    let broken = ws.path().join(".opentide/inflight/sysdig-falco/eu3.json");
+    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    std::fs::write(&broken, "{}").unwrap();
+    let forge = tempfile::tempdir().unwrap();
+    let (args, push) = merged_push(ws.path(), forge.path());
+    let (registry, _) = scripted("splunk", Vec::new());
+    let (sent, text) = deploy_with(ws.path(), &args, &push, &registry, 0);
+    assert_eq!(sent.result.exit, ExitCode::Failure, "{text}");
+    assert_eq!(
+        sent.result.failure.code.as_deref(),
+        Some("inflight_fold_failed"),
+        "{text}"
+    );
+    let failed = value(&sent, "inflight_fold_failed");
+    let Json::Array(failed) = failed else {
+        panic!("{failed:?}")
+    };
+    assert_eq!(failed.len(), 1, "{text}");
+    let Json::Object(entry) = &failed[0] else {
+        panic!("{failed:?}")
+    };
+    assert_eq!(
+        entry.get("record"),
+        Some(&Json::from(".opentide/inflight/sysdig-falco/eu3.json"))
+    );
+    assert_eq!(
+        entry.get("code"),
+        Some(&Json::from("deployment_state_shape"))
+    );
+    assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{}");
+    assert!(!record.exists(), "{text}");
+}

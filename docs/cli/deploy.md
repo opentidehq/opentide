@@ -622,7 +622,19 @@ On the six platforms that keep no id, a merged change's address is dropped from 
 
 A change the file does not name is not known: the version fallback decides, and it never displaces. A file that cannot be read, is not JSON, names another forge, or holds another key or state fails the run before anything is folded or sent (`change_states_invalid`). [`deploy retire-staging`](#deploy-retire-staging) reads the same file.
 
-**A record that cannot be folded** (it does not read, or its shard does not) is left as it was and logged as `inflight_fold_failed` at error. Its rule fails on every platform that keeps state, with `inflight_fold_failed`, since planning it from the shard alone could create a second copy of the rule the record binds; the other rules deploy, and the run exits `1`, even when it deploys nothing (a push that changed no rule file, a run that stops before it sends). `--json` lists each such record under `data.inflight_fold_failed` (`object_uuid`, `code`, `message`); a run that failed for no other reason carries the code `inflight_fold_failed`.
+**The name-keyed records.** The same pass folds each tenant's Sysdig Falco record (`.opentide/inflight/sysdig-falco/<tenant>.json`) into `.opentide/states/sysdig-falco/<tenant>.json` and each Splunk macros record (`.opentide/inflight/splunk-macros/<tenant>.json`) into `.opentide/states/splunk-macros/<tenant>.json`, entry by entry (`inflight_folded` with the entry's `kind`, `name` and `append`, or `app`, `name` and `arity`):
+
+| An entry, on a tenant that accepts `RELEASE` | The fold |
+|---|---|
+| merged, and the state file has no entry of its key | moves it into the state file |
+| merged, and the state file has the same id (Sysdig) or the same key (Splunk) | drops it from the record; the state file keeps the later `version`, or the later `updated` and the record's `sharing` with it |
+| merged according to `--change-states`, a Sysdig entry, and the state file has another id | the record's id goes into the state file, and the former id under the record's root `displaced` (`inflight_displaced`, a warning): the staging cleanup deletes it |
+| merged only by an earlier fold's mark, a Sysdig entry, and the state file has another id | stays in the record |
+| open, closed, or not known | stays in the record |
+
+A change of these records carries no `version`, so there is no version fallback: without `--change-states`, a change is merged only if an earlier fold marked it so. An entry of a tenant that does not accept `RELEASE` stays in the record, its changes marked. A Sysdig displacement is written in the same order as a shard's: the record listing the former id, then the state file, then the record as folded; a Splunk macro reaches the state file before the record lets go of it.
+
+**A record that cannot be folded** (it does not read, or its shard does not) is left as it was and logged as `inflight_fold_failed` at error. Its rule fails on every platform that keeps state, with `inflight_fold_failed`, since planning it from the shard alone could create a second copy of the rule the record binds; the other rules deploy, and the run exits `1`, even when it deploys nothing (a push that changed no rule file, a run that stops before it sends). A name-keyed record that cannot be folded (it, or its tenant's state file, does not read) is left as it was too and fails the run the same way, but no rule. `--json` lists each such record under `data.inflight_fold_failed`: `object_uuid` for an inflight id record or `record` (its path) for a name-keyed one, with `code` and `message`; a run that failed for no other reason carries the code `inflight_fold_failed`.
 
 **The order of the writes.** When a binding displaces the shard's, the record is first saved with the shard's id listed under `displaced` (the record's own binding still there), then the shard, then the record as folded. Whichever write fails, the displaced id is bound by the shard or listed in the record, so the staging cleanup never loses track of it.
 

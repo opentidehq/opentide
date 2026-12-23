@@ -59,6 +59,7 @@ mod elastic;
 mod ending;
 mod exabeam;
 mod fold;
+mod fold_named;
 mod google_secops;
 mod graylog;
 mod log;

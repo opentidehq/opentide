@@ -3,7 +3,8 @@
 //! The fold of the inflight id records into the deployment shards, before a
 //! `RELEASE` run on a push deploys (deployment-state 1.23, "On merge
 //! (fold)"): every record of the workspace, not only the rules the push
-//! changed. [`opentide_workspace::state::fold::fold`] decides; this file
+//! changed. The name-keyed records fold in the same pass
+//! ([`super::fold_named`]). [`opentide_workspace::state::fold::fold`] decides; this file
 //! finds the records, answers what the forge and the configuration say, and
 //! writes both files back.
 
@@ -51,6 +52,15 @@ pub(super) fn fold_records(
 ) -> Folds {
     let root = workspace.root();
     let mut failed = BTreeMap::new();
+    let release_tenant = |platform: &str, tenant: &str| {
+        accepts_release(
+            opentide_compile::plan::tenants(
+                config,
+                &opentide_schema::platforms::PlatformKey::new(platform),
+            ),
+            tenant,
+        )
+    };
     for uuid in record_uuids(root) {
         let tip_version = workspace
             .index()
@@ -59,15 +69,6 @@ pub(super) fn fold_records(
             .map(object_version)
             .and_then(|version| u64::try_from(version).ok())
             .filter(|version| *version >= 1);
-        let release_tenant = |platform: &str, tenant: &str| {
-            accepts_release(
-                opentide_compile::plan::tenants(
-                    config,
-                    &opentide_schema::platforms::PlatformKey::new(platform),
-                ),
-                tenant,
-            )
-        };
         match fold_one(
             &OsFs,
             root,
@@ -88,16 +89,22 @@ pub(super) fn fold_records(
             }
         }
     }
-    Folds { failed }
+    let named = super::fold_named::fold_named_records(&OsFs, root, ask, &release_tenant);
+    Folds { failed, named }
 }
 
 /// The code of a record the fold could not fold, and of the rule it fails.
-const FOLD_FAILED: &str = "inflight_fold_failed";
+pub(super) const FOLD_FAILED: &str = "inflight_fold_failed";
 
-/// The records the fold could not fold, by their rule's UUID, with why.
+/// The records the fold could not fold: the inflight id records by their
+/// rule's UUID, and the name-keyed records by their path, with why.
 #[derive(Debug, Default)]
 pub(super) struct Folds {
     failed: BTreeMap<String, StateError>,
+    /// The name-keyed records (`.opentide/inflight/sysdig-falco/`,
+    /// `.opentide/inflight/splunk-macros/`) left as they were. They fail the
+    /// run but no rule: production does not plan from them.
+    named: Vec<(String, StateError)>,
 }
 
 impl Folds {
@@ -118,28 +125,35 @@ impl Folds {
     /// *result* failed when a record was not folded, however the run
     /// ended: a push that deploys nothing, or fails before it sends, exits 1
     /// too. The records are in the result's `inflight_fold_failed`, each with
-    /// its rule's UUID, the code and the message; a result that already
+    /// the code and the message, and its rule's UUID (an inflight id record)
+    /// or its path (`record`, a name-keyed record); a result that already
     /// failed keeps its own message and exit code.
     pub(super) fn fail_run(&self, mut result: CommandResult) -> CommandResult {
-        if self.failed.is_empty() {
+        if self.failed.is_empty() && self.named.is_empty() {
             return result;
         }
+        let entry = |key: &str, value: &str, error: &StateError| {
+            let mut entry = Object::new();
+            entry.insert(key.to_owned(), Json::from(value));
+            entry.insert("code".to_owned(), Json::from(error.code));
+            entry.insert("message".to_owned(), Json::from(error.message.as_str()));
+            Json::Object(entry)
+        };
         let records = self
             .failed
             .iter()
-            .map(|(uuid, error)| {
-                let mut entry = Object::new();
-                entry.insert("object_uuid".to_owned(), Json::from(uuid.as_str()));
-                entry.insert("code".to_owned(), Json::from(error.code));
-                entry.insert("message".to_owned(), Json::from(error.message.as_str()));
-                Json::Object(entry)
-            })
+            .map(|(uuid, error)| entry("object_uuid", uuid, error))
+            .chain(
+                self.named
+                    .iter()
+                    .map(|(path, error)| entry("record", path, error)),
+            )
             .collect();
         result
             .data
             .insert(FOLD_FAILED.to_owned(), Json::Array(records));
         if result.exit == ExitCode::Success {
-            let count = self.failed.len();
+            let count = self.failed.len() + self.named.len();
             result.status = Status::Failed;
             result.exit = ExitCode::Failure;
             result.failure.code = Some(FOLD_FAILED.to_owned());
@@ -150,6 +164,7 @@ impl Folds {
                 self.failed
                     .keys()
                     .map(|uuid| format!(".opentide/inflight/deployment/{uuid}.json"))
+                    .chain(self.named.iter().map(|(path, _)| path.clone()))
                     .collect::<Vec<_>>()
                     .join(", ")
             ));
