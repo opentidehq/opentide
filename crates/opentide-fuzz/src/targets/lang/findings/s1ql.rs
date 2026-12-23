@@ -188,6 +188,7 @@ mod tests {
             // A suggestion beside another word, a list with an error, and a root of SentinelOne's.
             ("severity_id = 'High'and a = 1", 1),
             ("severity_id in'High'", 1),
+            ("(severity_id = 'High') * 2 > 1", 1),
             ("(severity_id not in ('High', 7))", 3),
             ("modul.file.name = 'x' or ur.path = 'y'", 2),
         ] {
