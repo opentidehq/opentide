@@ -1014,6 +1014,29 @@ impl Prober for Sentinel {
 }
 
 impl Deployer for Sentinel {
+    /// A closed change's staging copy (sentinel 1.7, retiring a closed pull
+    /// request): the analytics rule read by its id, then deleted only when
+    /// the id is the rule's uuid and the read answers that rule, of `kind`
+    /// `Scheduled` or `NRT`, the only kinds deploy writes. ARM's own
+    /// not-found, to the read or the delete, is gone.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or is not that rule, or a `DELETE` ARM refuses (the
+    /// rule's failure: the caller keeps the binding); a refused credential or
+    /// a connection that fails (the tenant's).
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::StagedDelete,
+    ) -> BoxFuture<'a, Result<crate::connector::Retired, crate::connector::DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+
     /// The workspace's address and the ARM token, signed in once: the
     /// first rule's request reuses it.
     fn open<'a>(
@@ -1294,6 +1317,98 @@ impl Platform for Sentinel {
     fn backtester(&self) -> Option<&dyn crate::backtest::Backtester> {
         Some(&self.backtest)
     }
+}
+
+/// The kinds of analytics rule deploy writes: the only ones retire deletes.
+const WRITTEN_KINDS: [&str; 2] = ["Scheduled", "NRT"];
+
+impl Sentinel {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &crate::connector::StagedDelete,
+    ) -> Result<crate::connector::Retired, crate::connector::DeployError> {
+        use crate::connector::Retired;
+        let id = request.id();
+        let tenant = cx.tenant.label.tenant.as_str();
+        // The id is the bare uuid deploy writes; any other id names a rule
+        // opentide did not write under this rule (sentinel 1.7, ownership).
+        if id != request.uuid() {
+            return Ok(Retired::Left(format!(
+                "Sentinel rule {id:?} of tenant {tenant:?} is not proven opentide's: retire \
+                 deletes only {:?}, the id deploy writes for the rule",
+                request.uuid()
+            )));
+        }
+        let held = match self.read_raw(cx, id).await? {
+            Ok(held) => held,
+            Err(error) if error.status == 404 && rule_not_found(&error, id) => {
+                return Ok(Retired::Gone);
+            }
+            Err(error) => return Err(retire_refused(cx, error)),
+        };
+        // A `2xx` that is not this rule (a proxy's `{}`, another rule's
+        // name, no `kind`) proves nothing: nothing is deleted on it.
+        let kind = match &held {
+            Json::Object(rule)
+                if rule
+                    .get("name")
+                    .is_none_or(|name| name.as_str() == Some(id)) =>
+            {
+                rule.get("kind").and_then(Json::as_str)
+            }
+            _ => None,
+        };
+        let Some(kind) = kind else {
+            return Err(ConnectorError::refused(
+                PLATFORM,
+                tenant,
+                None,
+                format!(
+                    "ARM's answer for the analytics rule {id} is not that rule; it is left for \
+                     the next run"
+                ),
+                None,
+            )
+            .into());
+        };
+        if !WRITTEN_KINDS.contains(&kind) {
+            return Ok(Retired::Left(format!(
+                "Sentinel rule {id:?} of tenant {tenant:?} is of kind {kind:?}, which deploy \
+                 never writes (only Scheduled or NRT): not proven opentide's"
+            )));
+        }
+        match self.delete(cx, id).await? {
+            Ok(()) => Ok(Retired::Deleted),
+            Err(error) if error.status == 404 && rule_not_found(&error, id) => Ok(Retired::Gone),
+            Err(error) => Err(retire_refused(cx, error)),
+        }
+    }
+}
+
+/// The error a refused retire read or `DELETE` is: a `401` or `403` refuses
+/// the credential, the tenant's ([`ConnectorError::Authentication`]), so
+/// its other copies are not asked for; any other status fails the rule.
+fn retire_refused(cx: TenantContext<'_>, error: ArmError) -> crate::connector::DeployError {
+    let tenant = &cx.tenant.label.tenant;
+    if matches!(error.status, 401 | 403) {
+        return ConnectorError::authentication(
+            PLATFORM,
+            tenant,
+            Some(error.status),
+            error.to_string(),
+        )
+        .into();
+    }
+    ConnectorError::refused(
+        PLATFORM,
+        tenant,
+        Some(error.status),
+        error.to_string(),
+        None,
+    )
+    .into()
 }
 
 #[cfg(test)]

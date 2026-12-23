@@ -1,11 +1,12 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog, Datadog, Exabeam and Sysdig (#4228, #4232, #4233):
+//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Sentinel (#4228,
+//! #4232, #4233, #4434):
 //! a git workspace at its default-branch tip, an inflight id record, and a
 //! stand-in tenant of the platform that makes the ownership check.
 //! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam and Sysdig are
 //! wiremock servers;
-//! CrowdStrike talks only to its region's URL, so it is replayed through the
-//! cassette proxy. Every answer is synthetic.
+//! CrowdStrike talks only to its region's URL, and Sentinel only to ARM, so
+//! they are replayed through the cassette proxy. Every answer is synthetic.
 
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
@@ -163,6 +164,30 @@ fn assert_deleted(report: &Report, id: &str, record: &Path) {
             ".opentide/inflight/deployment/{UUID}.json"
         ))]
     );
+}
+
+/// The run failed, kept the record, and its one failed entry's message
+/// says *why*.
+fn assert_kept(report: &Report, record: &Path, why: &str) {
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(record.exists());
+    let failed = entries(report, "staging_retire_failed");
+    assert_eq!(failed.len(), 1, "{report:?}");
+    let message = field(&failed[0], "message");
+    assert!(message.contains(why), "{message}");
+}
+
+/// The run succeeded, reports `id` left because *why*, and removed the
+/// record.
+fn assert_left_because(report: &Report, id: &str, record: &Path, why: &str) {
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let retired = entries(report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "outcome"), "left");
+    assert_eq!(field(&retired[0], "id"), id);
+    let reason = field(&retired[0], "reason");
+    assert!(reason.contains(why), "{reason}");
+    assert!(!record.exists());
 }
 
 /// The run succeeded, reports `id` left for its marker and removed the record.
@@ -899,4 +924,222 @@ fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
         ]);
         assert_eq!(tenant.calls(), [old, new].concat(), "{old_tuning}");
     }
+}
+
+/// The Sentinel rule's ARM URL, as the replay matches it.
+fn sentinel_rule(id: &str) -> String {
+    format!(
+        "https://management.azure.com/subscriptions/sub-0001/resourceGroups/soc-rg/providers/\
+         Microsoft.OperationalInsights/workspaces/soc%20workspace/providers/\
+         Microsoft.SecurityInsights/alertRules/{id}?api-version=2025-10-01-preview"
+    )
+}
+
+/// The Sentinel client secret of the replay, redacted in its requests.
+const SENTINEL_SECRET: &str = "replayed-sentinel-secret";
+
+/// ARM's own not-found for the rule [`UUID`].
+fn arm_not_found() -> (u16, Value) {
+    (
+        404,
+        json!({"error": {"code": "NotFound",
+            "message": format!("Alert rule with id '{UUID}' was not found.")}}),
+    )
+}
+
+/// Runs the command on a Sentinel record binding *binding* (and, when
+/// *second*, a second record, [`OTHER`]'s, whose read the replay does not
+/// hold), against a replay of the sign-in of `sentinel/deploy`, then the
+/// read of the rule answered *read* and, when some, its `DELETE` answered
+/// *delete*.
+fn retire_sentinel(
+    binding: &str,
+    read: Option<(u16, Value)>,
+    delete: Option<(u16, Value)>,
+    second: bool,
+) -> Replayed {
+    let cassette =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/sentinel/deploy.json");
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let template = cassette.interactions[6].clone();
+    let answer = |method: &str, (status, body): (u16, Value)| {
+        let mut interaction = template.clone();
+        interaction.request.method = method.into();
+        interaction.request.url = sentinel_rule(binding);
+        interaction.response.status = status;
+        interaction.response.headers =
+            vec![("content-type".to_owned(), "application/json".to_owned())];
+        interaction.response.body = Body::Text(match body {
+            Value::String(text) => text,
+            other => other.to_string(),
+        });
+        interaction
+    };
+    let mut interactions = vec![
+        cassette.interactions[0].clone(),
+        cassette.interactions[1].clone(),
+    ];
+    interactions.extend(read.map(|read| answer("GET", read)));
+    interactions.extend(delete.map(|delete| answer("DELETE", delete)));
+    cassette.interactions = interactions;
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([SENTINEL_SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let mut env = proxy.client_env(ca.path().to_str().unwrap());
+    env.push(("AZURE_CLIENT_SECRET".to_owned(), SENTINEL_SECRET.to_owned()));
+    let ws = workspace(
+        "sentinel",
+        "resource_group = \"soc-rg\"\nworkspace_name = \"soc workspace\"\nworkspace_id = \
+         \"11111111-2222-4333-8444-555555555555\"\nazure_tenant_id = \"contoso-tenant-id\"\n\
+         azure_subscription_id = \"sub-0001\"\nazure_client_id = \"opentide-app-id\"\n\
+         azure_client_secret = \"$AZURE_CLIENT_SECRET\"\n",
+    );
+    let record = write_record(ws.path(), "sentinel", binding);
+    if second {
+        let other = std::fs::read_to_string(&record)
+            .unwrap()
+            .replace(UUID, OTHER);
+        std::fs::write(record.with_file_name(format!("{OTHER}.json")), other).unwrap();
+    }
+    let report = retire(ws.path(), &env);
+    Replayed {
+        report,
+        record,
+        calls: proxy
+            .requests()
+            .iter()
+            .filter(|request| request.url.starts_with("https://management.azure.com/"))
+            .map(|request| request.method.clone())
+            .collect(),
+        mismatches: proxy.verify().len(),
+        _ws: ws,
+    }
+}
+
+/// A rule of a kind deploy writes, read as that rule, is deleted; ARM
+/// answers the `DELETE` `200` or `204`, and a read that answers no `name`
+/// is that rule too.
+#[test]
+fn sentinel_deletes_a_closed_changes_copy() {
+    for (read, deleted) in [
+        (json!({"name": UUID, "kind": "Scheduled"}), 200),
+        (json!({"name": UUID, "kind": "NRT", "properties": {}}), 204),
+        (json!({"kind": "Scheduled"}), 200),
+    ] {
+        let run = retire_sentinel(UUID, Some((200, read)), Some((deleted, json!(""))), false);
+        assert_deleted(&run.report, UUID, &run.record);
+        assert_eq!(run.calls, ["GET", "DELETE"]);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// A rule of a kind deploy never writes is only read: left, and the record
+/// forgets it.
+#[test]
+fn sentinel_leaves_a_rule_of_another_kind() {
+    for kind in [
+        "Fusion",
+        "MicrosoftSecurityIncidentCreation",
+        "scheduled",
+        "nrt",
+    ] {
+        let read = json!({"name": UUID, "kind": kind});
+        let run = retire_sentinel(UUID, Some((200, read)), None, false);
+        assert_left_because(&run.report, UUID, &run.record, "not proven opentide's");
+        assert_eq!(run.calls, ["GET"]);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// ARM's own not-found to the read is gone, with no `DELETE`; to the
+/// `DELETE`, gone too.
+#[test]
+fn sentinel_counts_arms_not_found_as_gone() {
+    let run = retire_sentinel(UUID, Some(arm_not_found()), None, false);
+    assert_deleted(&run.report, UUID, &run.record);
+    assert_eq!(run.calls, ["GET"]);
+    let read = json!({"name": UUID, "kind": "Scheduled"});
+    let run = retire_sentinel(UUID, Some((200, read)), Some(arm_not_found()), false);
+    assert_deleted(&run.report, UUID, &run.record);
+    assert_eq!(run.calls, ["GET", "DELETE"]);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// Any other `404` is the route's (a workspace that is not there), and a
+/// refused `DELETE` fails too: the copy is kept for the next run.
+#[test]
+fn sentinel_keeps_a_copy_behind_a_route_404_or_a_refused_delete() {
+    let route = json!({"error": {"code": "WorkspaceNotFound",
+        "message": "The workspace 'soc workspace' was not found."}});
+    let run = retire_sentinel(UUID, Some((404, route)), None, false);
+    assert_kept(&run.report, &run.record, "404");
+    assert_eq!(run.calls, ["GET"]);
+    assert_eq!(run.mismatches, 0);
+    let read = json!({"name": UUID, "kind": "Scheduled"});
+    let refused = json!({"error": {"code": "BadRequest", "message": "Rule is in use."}});
+    let run = retire_sentinel(UUID, Some((200, read)), Some((400, refused)), false);
+    assert_kept(&run.report, &run.record, "400");
+    assert_eq!(run.calls, ["GET", "DELETE"]);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A `2xx` that is not that rule (another rule's name, no `kind`, a `kind`
+/// that is not a string, not an object, not JSON) proves nothing: kept, and
+/// nothing is deleted.
+#[test]
+fn sentinel_keeps_a_copy_whose_read_is_not_that_rule() {
+    for read in [
+        json!({"name": OTHER, "kind": "Scheduled"}),
+        json!({"name": UUID}),
+        json!({}),
+        json!({"name": UUID, "kind": 3}),
+        json!([{"name": UUID, "kind": "Scheduled"}]),
+        json!("<html>gateway</html>"),
+    ] {
+        let run = retire_sentinel(UUID, Some((200, read)), None, false);
+        assert_kept(&run.report, &run.record, "analytics rule");
+        assert_eq!(run.calls, ["GET"]);
+        assert_eq!(run.mismatches, 0);
+    }
+}
+
+/// A binding that is not the rule's uuid is left with nothing sent.
+#[test]
+fn sentinel_leaves_another_binding_with_nothing_sent() {
+    let run = retire_sentinel("detect-lab-rule", None, None, false);
+    assert_left_because(
+        &run.report,
+        "detect-lab-rule",
+        &run.record,
+        "not proven opentide's",
+    );
+    assert!(run.calls.is_empty(), "{:?}", run.calls);
+}
+
+/// A refused credential fails the tenant: the next record's rule on it is
+/// not asked for.
+#[test]
+fn sentinel_fails_the_tenant_on_a_refused_credential() {
+    let refused = json!({"error": {"code": "AuthorizationFailed",
+        "message": "The client does not have authorization to perform action."}});
+    let run = retire_sentinel(UUID, Some((403, refused)), None, true);
+    assert_eq!(
+        run.report.outcome.exit_code,
+        ExitCode::Failure,
+        "{:?}",
+        run.report
+    );
+    assert!(run.record.exists());
+    assert_eq!(
+        entries(&run.report, "staging_retire_failed").len(),
+        2,
+        "{:?}",
+        run.report
+    );
+    assert_eq!(run.calls, ["GET"]);
+    assert_eq!(run.mismatches, 0);
 }
