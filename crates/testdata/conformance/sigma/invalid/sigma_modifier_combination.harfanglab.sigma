@@ -1,0 +1,8 @@
+title: HarfangLab's version without a comparison, which the tenant refuses
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        AgentVersion|version: '3.2.1'
+    condition: selection

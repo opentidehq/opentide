@@ -2334,11 +2334,11 @@ exit: 0
     },
     {
       "code": "sigma_modifier_combination",
-      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`)."
+      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` alone (an error the tenant refuses), beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`)."
     },
     {
       "code": "sigma_modifier_unsupported",
-      "meaning": "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule."
+      "meaning": "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers, less those a 6.3.25 tenant refuses although its documentation lists them): an error, since the tenant refuses the rule."
     },
     {
       "code": "sigma_parse_error",

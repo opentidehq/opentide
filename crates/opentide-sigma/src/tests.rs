@@ -399,6 +399,14 @@ fn harfanglab_refuses_a_modifier_outside_its_list() {
         ("week", "5"),
         ("month", "5"),
         ("year", "5"),
+        // Listed by HarfangLab's documentation, refused by a 6.3.25 tenant as unknown (#4196).
+        ("exists", "true"),
+        ("cased", "x"),
+        ("windash|contains", "' -e'"),
+        ("contains|windash", "' -e'"),
+        ("wide|base64", "x"),
+        ("utf16|base64", "x"),
+        ("expand", "'%x%'"),
     ];
     for (chain, value) in refused {
         let source = rule(chain, value);
@@ -406,7 +414,10 @@ fn harfanglab_refuses_a_modifier_outside_its_list() {
         let unsupported: Vec<_> = found.iter().filter(|f| f.code == code).collect();
         assert_eq!(unsupported.len(), 1, "{chain}: {found:?}");
         assert_eq!(unsupported[0].severity, Severity::Error, "{chain}");
-        let last = chain.rsplit('|').next().unwrap_or(chain);
+        let last = chain
+            .split('|')
+            .find(|m| !matches!(*m, "re" | "contains" | "base64"))
+            .unwrap_or(chain);
         assert!(
             unsupported[0].message.contains(&format!("`{last}`")),
             "{chain}: {}",
@@ -433,9 +444,12 @@ fn harfanglab_refuses_a_modifier_outside_its_list() {
         ("re", "x"),
         ("cidr", "'10.0.0.0/8'"),
         ("gte", "5"),
-        ("windash|contains", "' -e'"),
         ("base64offset|contains", "x"),
-        ("exists", "true"),
+        ("utf16le|base64", "x"),
+        ("utf16be|base64offset|contains", "x"),
+        ("all|endswith", "['a', 'b']"),
+        ("fieldref", "Image"),
+        ("gte|version", "'3.2'"),
     ] {
         assert_eq!(
             severity_of(&rule(chain, value), Dialect::HarfangLab, code),

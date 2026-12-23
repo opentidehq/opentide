@@ -5112,7 +5112,7 @@ pub mod codes {
         SIGMA_UNKNOWN_MODIFIER = "sigma_unknown_modifier" suggests Replacement
             => "A Sigma field uses a value modifier the specification does not define.";
         SIGMA_MODIFIER_COMBINATION = "sigma_modifier_combination"
-            => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).";
+            => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` alone (an error the tenant refuses), beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).";
         SIGMA_INVALID_REGEX = "sigma_invalid_regex"
             => "A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).";
         SIGMA_INVALID_CIDR = "sigma_invalid_cidr"
@@ -5122,7 +5122,7 @@ pub mod codes {
         SIGMA_AGGREGATION = "sigma_aggregation"
             => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented.";
         SIGMA_MODIFIER_UNSUPPORTED = "sigma_modifier_unsupported"
-            => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule.";
+            => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers, less those a 6.3.25 tenant refuses although its documentation lists them): an error, since the tenant refuses the rule.";
         SIGMA_UNKNOWN_LOGSOURCE = "sigma_unknown_logsource" suggests Replacement
             => "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy).";
         SIGMA_UNKNOWN_FIELD = "sigma_unknown_field" suggests Replacement

@@ -1,0 +1,1 @@
+1. If you deploy Sigma rules to HarfangLab, run `opentide validate`. Rewrite without them each rule it now fails for `exists`, `cased`, `windash`, `wide`, `utf16` or `expand`, and give each bare `version` a comparison (`AgentVersion|gte|version: '3.2.1'`). HarfangLab's tenant refuses those rules, so they were never deployed.
