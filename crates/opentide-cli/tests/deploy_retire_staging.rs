@@ -15,6 +15,10 @@ use opentide_cli::commands::deploy_retire_staging::{Args, Context, report};
 use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
+use opentide_connectors::connector::{
+    BoxFuture, DeployError, DeployOutcome, DeployRequest, Deployer, TenantContext,
+};
+use opentide_connectors::{Platform, Registry};
 
 const UUID: &str = "00000000-0000-4000-8099-000000000201";
 const OTHER: &str = "00000000-0000-4000-8099-000000000202";
@@ -157,6 +161,11 @@ impl Tenant {
 
 /// Runs the command in *ws* with *args* and *env* (the key set).
 fn retire(ws: &Path, args: &Args, env: &[(&str, &str)]) -> Report {
+    retire_with(ws, args, env, &opentide_connectors::builtin())
+}
+
+/// [`retire`] against *registry*.
+fn retire_with(ws: &Path, args: &Args, env: &[(&str, &str)], registry: &Registry) -> Report {
     let mut pairs = vec![
         ("GRAVITYZONE_API_KEY".to_owned(), "key".to_owned()),
         ("OPENTIDE_DEFAULT_BRANCH".to_owned(), "main".to_owned()),
@@ -166,7 +175,6 @@ fn retire(ws: &Path, args: &Args, env: &[(&str, &str)]) -> Report {
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
     );
     let env = Env::from_pairs(pairs);
-    let registry = opentide_connectors::builtin();
     report(
         args,
         &Context {
@@ -175,7 +183,7 @@ fn retire(ws: &Path, args: &Args, env: &[(&str, &str)]) -> Report {
             cwd: ws,
             proxy: None,
             interrupted: &|| false,
-            registry: &registry,
+            registry,
             now: "2026-12-22T12:00:00Z".parse().unwrap(),
         },
     )
@@ -423,7 +431,13 @@ fn a_platform_without_the_check_keeps_its_entry_and_opens_no_tenant() {
          \"inflight.deployment::1.0\"}}\n"
     );
     std::fs::write(&record, &text).unwrap();
-    let report = retire(ws.path(), &closed_41(), &[]);
+    // A connector that keeps the trait's default: no ownership check.
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Unchecked(Arc::clone(&opened))))
+        .unwrap();
+    let report = retire_with(ws.path(), &closed_41(), &[], &registry);
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     let retired = entries(&report, "staging_retired");
     assert_eq!(field(&retired[0], "outcome"), "left");
@@ -435,6 +449,38 @@ fn a_platform_without_the_check_keeps_its_entry_and_opens_no_tenant() {
     let kept = std::fs::read_to_string(&record).unwrap();
     assert!(kept.contains("\"1234\""), "{kept}");
     assert!(kept.contains("\"number\": 41"), "{kept}");
+    assert_eq!(*opened.lock().unwrap(), Vec::<String>::new());
+}
+
+/// A SentinelOne stand-in that keeps [`Deployer::retires_staged`]'s
+/// default: it records any call the command makes on it, which must be none.
+struct Unchecked(Arc<Mutex<Vec<String>>>);
+
+impl Platform for Unchecked {
+    fn id(&self) -> &'static str {
+        "sentinel_one"
+    }
+
+    fn deployer(&self) -> Option<&dyn Deployer> {
+        Some(self)
+    }
+}
+
+impl Deployer for Unchecked {
+    fn open<'a>(&'a self, _cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
+        self.0.lock().unwrap().push("open".to_owned());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn deploy<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a DeployRequest,
+    ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
+        self.0.lock().unwrap().push("deploy".to_owned());
+        let operation = request.operation;
+        Box::pin(async move { Ok(DeployOutcome::new(None, operation)) })
+    }
 }
 
 /// A checkout that is not the fetched default-branch tip is refused before
@@ -844,6 +890,23 @@ fn a_change_the_forge_did_not_answer_closes_once_stale() {
     .unwrap();
     commit_tip(ws.path());
     kept(ws.path(), &Args::default(), "inflight_max_age 90");
+    // So does one too large to subtract ("never stale").
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    std::fs::write(
+        ws.path().join(".opentide/configurations/drift.toml"),
+        "inflight_max_age = 9223372036854775807\n",
+    )
+    .unwrap();
+    commit_tip(ws.path());
+    kept(ws.path(), &Args::default(), "inflight_max_age i64::MAX");
+    // The event run names another change: no other change goes stale in it.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let other = Args {
+        closed_unmerged: vec![99],
+        forge: Some("github".to_owned()),
+        ..Args::default()
+    };
+    kept(ws.path(), &other, "the event run names #99");
     // A recent run of the same change, on another rule, keeps it open.
     let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
     write_record(ws.path(), OTHER, "bbbbbbbbbbbbbbbbbbbbbbbb", false, "");
