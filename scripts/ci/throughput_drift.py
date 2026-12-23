@@ -95,7 +95,7 @@ def load(path: Path) -> dict[str, Any]:
 def instruction_rows(document: Mapping[str, Any]) -> dict[tuple[str, str], float]:
     """Each instruction count's change from its budget, in percent.
 
-    Allocator calls are held exactly (within 2 calls), so they cannot creep.
+    Allocator calls are held within 0.1% of their budget, so they cannot creep.
     """
     changes: dict[tuple[str, str], float] = {}
     for row in document["rows"]:

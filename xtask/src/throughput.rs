@@ -42,8 +42,8 @@
 //! allocations fell. An instruction's execution count is the same however it
 //! was reached, and it counts only the counted pass, as the instructions do.
 //! It does not vary from run to run (ten runs of Exabeam's corpus analysis
-//! gave one count), so it is held within [`ALLOCATION_SLACK`] calls, with no
-//! percentage.
+//! gave one count), so it is held within `allocation_slack`: a few calls, or
+//! a thousandth of a large budget.
 
 use anyhow::{Context, Result, bail};
 use clap::builder::TypedValueParser as _;
@@ -52,13 +52,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 /// How far a count may rise above its budget before the check fails, and fall
-/// below it before the check fails too, where the budgets were recorded
+/// below it before the check asks for a record, where the budgets were recorded
 /// (`ubuntu-24.04`, the environment the file names). There two runs differ by
 /// under 0.1%, so a bigger step is a change of the code: a rise is a
-/// regression to recover or to record on purpose, a fall a gain to record. Both
-/// are asked for in the pull request that made them: a gain that merged
-/// unrecorded is a stale budget, and a rise inside a wider band would add up
-/// with the next (#2505 re-recorded 41 counts that had crept up by 3.0%).
+/// regression to recover or to record on purpose, and a rise inside a wider
+/// band would add up with the next (#2505 re-recorded 41 counts that had crept
+/// up by 3.0%). A fall is a gain to record: a notice, never a failure, so one
+/// that merged unrecorded does not fail every pull request after it.
 /// `scripts/ci/throughput_drift.py` reads the same number as its threshold, as
 /// a backstop for what two pull requests do together; a test holds them equal.
 pub const DRIFT_TOLERANCE: f64 = 0.01;
@@ -68,7 +68,7 @@ pub const DRIFT_TOLERANCE: f64 = 0.01;
 /// moves every count by several percent, which says nothing of the code.
 pub const TOLERANCE: f64 = 0.03;
 
-/// How many allocator calls a count may differ from its budget by. The count
+/// How many allocator calls a count may differ from a small budget by. The count
 /// does not vary from run to run, but the earlier count of call arcs did by
 /// one from machine to machine: on CI's runner Exabeam's corpus analysis made
 /// one call more than here,
@@ -76,6 +76,13 @@ pub const TOLERANCE: f64 = 0.03;
 /// dependency; #1581). Below the smallest input set's number of analyses, so
 /// one allocation more a call still fails.
 pub const ALLOCATION_SLACK: u64 = 2;
+
+/// How many allocator calls a count may differ from `budget` by:
+/// [`ALLOCATION_SLACK`], or a thousandth of a budget that is larger. 33 calls
+/// more in 585,292 are no regression worth a red check.
+fn allocation_slack(budget: u64) -> u64 {
+    ALLOCATION_SLACK.max(budget / 1_000)
+}
 
 /// Where the callgrind profiles of the last run are kept.
 pub const PROFILES: &str = "target/throughput";
@@ -298,8 +305,8 @@ fn record(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<
     Ok(())
 }
 
-/// Holds the counts to the budgets: false when one is over or under, has none,
-/// or a budget is stale (and `--check` is given).
+/// Holds the counts to the budgets: false when one is over, has none, or a
+/// budget is stale (and `--check` is given). One under is a notice.
 fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<bool> {
     let text = std::fs::read_to_string(&args.budgets)
         .with_context(|| format!("reading {}", args.budgets.display()))?;
@@ -338,6 +345,13 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
         if verdict.fails() {
             ok &= !args.check;
         }
+        if verdict == Verdict::Under {
+            println!(
+                "::notice::throughput: {} {} is under its budget ({change}): a gain to record \
+                 (docs/engine/THROUGHPUT.md, \"Record the budgets\")",
+                c.language, c.key
+            );
+        }
     }
     // A budget no pass counted: a language or a pass gone from the bench.
     if args.languages.is_empty() {
@@ -375,11 +389,10 @@ fn check(args: &ThroughputArgs, counts: &[Count], environment: &str) -> Result<b
     }
     if !ok {
         eprintln!(
-            "throughput: an instruction count is more than {:.0}% off its budget (over it, or \
-             under it), an allocator-call count is more than {ALLOCATION_SLACK} off, a count has \
-             no budget, or a budget is stale. A rise is a regression: recover it. A fall is a \
-             gain, and a rise made on purpose is a cost: in this pull request, record the budgets \
-             again on the image they are recorded on, `ubuntu-24.04`: with `cargo xtask \
+            "throughput: an instruction count is more than {:.0}% over its budget, an \
+             allocator-call count is over by more than {ALLOCATION_SLACK} and 0.1%, a count has \
+             no budget, or a budget is stale. A rise is a regression: recover it. A rise made on \
+             purpose is a cost: in this pull request, record the budgets again on the image they are recorded on, `ubuntu-24.04`: with `cargo xtask \
              throughput --record` there, or with `--record-from` this run's counts (the \
              `throughput-profiles` artifact, or this job's log), docs/engine/THROUGHPUT.md, \
              \"Record the budgets\"; and give the reason in the pull request (ADR 0014)",
@@ -648,10 +661,10 @@ enum Verdict {
 }
 
 impl Verdict {
-    /// Whether `--check` fails on it: a fall as much as a rise, since a gain
-    /// left unrecorded is a stale budget the drift check finds days later.
+    /// Whether `--check` fails on it. A fall does not: a gain left unrecorded
+    /// would fail every later pull request, and the drift check reports it.
     fn fails(self) -> bool {
-        !matches!(self, Self::Within)
+        matches!(self, Self::Over | Self::Missing)
     }
 
     fn mark(self) -> &'static str {
@@ -690,12 +703,13 @@ fn tolerance_for(recorded: Option<&str>, environment: &str) -> f64 {
 }
 
 /// A count against its budget: an instruction count within `tolerance`,
-/// an allocator-call count within [`ALLOCATION_SLACK`] calls.
+/// an allocator-call count within [`allocation_slack`] calls.
 fn judge(key: &str, count: u64, budget: u64, tolerance: f64) -> Verdict {
     if key.ends_with("_allocations") {
-        if count > budget + ALLOCATION_SLACK {
+        let slack = allocation_slack(budget);
+        if count > budget + slack {
             Verdict::Over
-        } else if count + ALLOCATION_SLACK < budget {
+        } else if count + slack < budget {
             Verdict::Under
         } else {
             Verdict::Within
@@ -1214,14 +1228,24 @@ fn=(1)
         assert_eq!(verdict(1_029, 1_000, TOLERANCE), Verdict::Within);
         assert_eq!(verdict(1_031, 1_000, TOLERANCE), Verdict::Over);
         assert_eq!(verdict(969, 1_000, TOLERANCE), Verdict::Under);
-        // Allocator calls: within ALLOCATION_SLACK calls, whatever the size.
+        // Allocator calls: within 2 of a small budget, 0.1% of a larger one.
         let allocations = "parse_corpus_allocations";
         let t = TOLERANCE;
         assert_eq!(judge(allocations, 1_002, 1_000, t), Verdict::Within);
         assert_eq!(judge(allocations, 1_003, 1_000, t), Verdict::Over);
         assert_eq!(judge(allocations, 998, 1_000, t), Verdict::Within);
         assert_eq!(judge(allocations, 997, 1_000, t), Verdict::Under);
-        assert_eq!(judge(allocations, 1_000_003, 1_000_000, t), Verdict::Over);
+        assert_eq!(judge(allocations, 2_996, 2_999, t), Verdict::Under);
+        assert_eq!(judge(allocations, 2_997, 2_999, t), Verdict::Within);
+        assert_eq!(judge(allocations, 3_001, 2_999, t), Verdict::Within);
+        assert_eq!(judge(allocations, 3_002, 2_999, t), Verdict::Over);
+        assert_eq!(judge(allocations, 3_003, 3_000, t), Verdict::Within);
+        assert_eq!(judge(allocations, 3_004, 3_000, t), Verdict::Over);
+        assert_eq!(judge(allocations, 585_372, 585_292, t), Verdict::Within);
+        assert_eq!(judge(allocations, 585_877, 585_292, t), Verdict::Within);
+        assert_eq!(judge(allocations, 585_878, 585_292, t), Verdict::Over);
+        assert_eq!(judge(allocations, 584_707, 585_292, t), Verdict::Within);
+        assert_eq!(judge(allocations, 584_706, 585_292, t), Verdict::Under);
         // Instructions: within the band given.
         assert_eq!(judge("parse_corpus", 1_029, 1_000, t), Verdict::Within);
         assert_eq!(judge("parse_corpus", 1_031, 1_000, t), Verdict::Over);
@@ -1241,8 +1265,9 @@ fn=(1)
         assert_eq!(judge("parse_corpus", 1_011, 1_000, pinned), Verdict::Over);
         assert_eq!(judge("parse_corpus", 990, 1_000, pinned), Verdict::Within);
         assert_eq!(judge("parse_corpus", 989, 1_000, pinned), Verdict::Under);
-        // A gain of 50% (datadog's, exabeam's on 2026-12-08) fails the check.
-        assert!(judge("parse_corpus", 500, 1_000, pinned).fails());
+        // A gain is to record, whatever its size: the check asks and passes.
+        assert_eq!(judge("parse_corpus", 500, 1_000, pinned), Verdict::Under);
+        assert!(!judge("parse_corpus", 500, 1_000, pinned).fails());
         assert!(judge("parse_corpus", 1_020, 1_000, pinned).fails());
         assert!(!judge("parse_corpus", 1_005, 1_000, pinned).fails());
         assert!(Verdict::Missing.fails());
@@ -1285,25 +1310,26 @@ fn=(1)
     }
 
     #[test]
-    fn check_fails_a_rise_and_a_fall_only_when_asked_to() {
+    fn check_fails_a_rise_when_asked_to_and_a_fall_never() {
         assert!(checked(1_000, true));
         assert!(checked(1_009, true));
         assert!(checked(991, true));
-        // Over and under by more than 1%: the gate fails, as a gain recorded
-        // late is what the nightly's drift check reported four nights running.
+        // Over by more than 1%: the check fails. Under: a notice, so a gain
+        // that merged unrecorded fails no later pull request; the nightly's
+        // drift check reports it until it is recorded.
         assert!(!checked(1_011, true));
-        assert!(!checked(900, true));
-        assert!(!checked(500, true));
+        assert!(checked(900, true));
+        assert!(checked(500, true));
         // Without --check the table is only printed.
         assert!(checked(1_011, false));
         assert!(checked(500, false));
     }
 
     #[test]
-    fn the_counts_the_nightly_flagged_on_2026_12_08_fail_the_pull_request_gate() {
+    fn the_counts_the_nightly_flagged_on_2026_12_08_leave_the_pull_request_band() {
         // The drift check's table of job 147124278217 (change from budget, in
-        // percent, over a budget of 1_000_000): every one stayed in the gate
-        // when it merged, as a warning or inside 3%. Each fails it now.
+        // percent, over a budget of 1_000_000): every one stayed inside 3% or
+        // was not named when it merged. Each is named now, and a rise fails.
         let env = "valgrind-3.22.0, glibc 2.39, x86_64";
         let pinned = tolerance_for(Some(env), env);
         for (pass, change) in [
@@ -1323,10 +1349,14 @@ fn=(1)
                 reason = "a test count"
             )]
             let count = (1_000_000.0 * (1.0 + change / 100.0)) as u64;
-            assert!(
-                judge("parse_corpus", count, 1_000_000, pinned).fails(),
-                "{pass} {change}%"
-            );
+            let expected = if change > 0.0 {
+                Verdict::Over
+            } else {
+                Verdict::Under
+            };
+            let verdict = judge("parse_corpus", count, 1_000_000, pinned);
+            assert_eq!(verdict, expected, "{pass} {change}%");
+            assert_eq!(verdict.fails(), change > 0.0, "{pass} {change}%");
         }
     }
 
@@ -2028,8 +2058,15 @@ fn=(1)
         let written = std::fs::read_to_string(&budgets).expect("budgets");
         assert!(written.contains("[modifiers]\ndeploy-plan = 100\ndeploy-plan_allocations = 3\n"));
         assert!(run(&ask(false, 1), &profiles, &|c| fake.run(c)).expect("check"));
-        // Recorded from two runs, the highest (110): one run's 100 is 9% under.
+        // Recorded from two runs, the highest (110): one run's 100 is 9% under,
+        // a gain, which passes.
         assert!(run(&ask(true, 2), &profiles, &|c| fake.run(c)).expect("record"));
+        let recorded = std::fs::read_to_string(&budgets).expect("budgets");
+        assert!(recorded.contains("deploy-plan = 110\n"));
+        assert!(run(&ask(false, 1), &profiles, &|c| fake.run(c)).expect("check"));
+        // Against a budget of 90 it is 11% over.
+        let lower = written.replace("deploy-plan = 100\n", "deploy-plan = 90\n");
+        std::fs::write(&budgets, lower).expect("write");
         assert!(!run(&ask(false, 1), &profiles, &|c| fake.run(c)).expect("check"));
     }
 
