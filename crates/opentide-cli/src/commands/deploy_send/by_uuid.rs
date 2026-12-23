@@ -178,6 +178,11 @@ impl Sender<'_, '_> {
             // Nothing is kept in deployment state; a deletion Defender answers
             // `404` to is not "already gone": a rule opentide 1.0.0 deployed
             // under the bare uuid may still run there (#1886).
+            // A Splunk rename's cleanup in a run that cannot persist state
+            // (deployment 1.21, #4587): what it may delete, or nothing sent.
+            Ok(Some((request, PlatformId::Splunk, deletion))) => {
+                Ok(self.splunk_send(batch, rule, result, request, deletion, log))
+            }
             Ok(Some((request, id, deletion))) => Ok(Prep::Send(Box::new(Outgoing {
                 result,
                 // A HarfangLab Sigma write reads the run's YARA listing, which it never makes

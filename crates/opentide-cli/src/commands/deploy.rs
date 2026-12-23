@@ -669,6 +669,17 @@ fn with_kept(
                 &adopts,
                 workspace.index(),
             )
+            // A Splunk rename another open change's copy holds back
+            // (splunk-1.0 1.10, #4587).
+            .or_else(|| {
+                super::deploy_send::kept_rename(
+                    workspace,
+                    owned,
+                    &change,
+                    (&runs, args.persist_state_externally),
+                    cx.env,
+                )
+            })
             .map(|kept| kept.message);
             let disabled = kept_disable(
                 row,
