@@ -898,9 +898,15 @@ fn union_compares_recorded_at_as_instants() {
     let one = |a: &Change, b: &Change| union(std::slice::from_ref(a), std::slice::from_ref(b));
     let zulu = change(Forge::GitHub, 1, 1, "2026-01-01T00:00:00Z");
     let numeric = change(Forge::GitHub, 1, 1, "2026-01-01T00:00:00+00:00");
-    // The same instant is no newer: the held change stays, whichever side.
+    // The same instant is no newer: the tie goes to the later text, so the
+    // union is the same whichever side came first.
     assert_eq!(one(&zulu, &numeric), vec![zulu.clone()]);
-    assert_eq!(one(&numeric, &zulu), vec![numeric.clone()]);
+    assert_eq!(one(&numeric, &zulu), vec![zulu.clone()]);
+    // Then to the greater url.
+    let mut elsewhere = zulu.clone();
+    elsewhere.url.push_str("/again");
+    assert_eq!(one(&zulu, &elsewhere), vec![elsewhere.clone()]);
+    assert_eq!(one(&elsewhere, &zulu), vec![elsewhere.clone()]);
     // 01:00 at +02:00 is 23:00 the day before: earlier than midnight Z, which
     // is later as text.
     let offset = change(Forge::GitHub, 1, 1, "2026-01-01T01:00:00+02:00");
@@ -1501,6 +1507,49 @@ fn an_unreadable_record_is_an_error_only_for_a_run_that_records() {
         Some("7")
     );
     assert!(seen_sysdig(&fs, ws, UUID, "lab", false).unwrap().is_none());
+}
+
+/// A record's Sysdig binding says whether it names a tuning (sysdig-1.1,
+/// line 591); a `duplicates` entry is no binding, whatever it says, and no
+/// other platform's binding is one.
+#[test]
+fn record_bindings_flag_a_sysdig_tuning_binding_only() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+    record
+        .bind("sentinel_one", "lab", &ExternalId::Int(41), pr(9))
+        .unwrap();
+    let mut tuning = sysdig_bound("10", vec![]);
+    tuning.recorded.tuning = true;
+    record.bind_sysdig("lab", &tuning, pr(9)).unwrap();
+    record
+        .bind_sysdig("dev", &sysdig_bound("11", vec![]), pr(9))
+        .unwrap();
+    record
+        .duplicates
+        .entry("sysdig".to_owned())
+        .or_default()
+        .insert(
+            "lab".to_owned(),
+            vec![json!({"id": "12", "name": "Old", "policies": [], "tuning": true})],
+        );
+    record.save(&fs).unwrap();
+    let (ids, unusable) = record_bindings(&fs, ws);
+    let found: Vec<(&str, &str, bool)> = ids
+        .iter()
+        .map(|bound| (bound.platform.as_str(), bound.id.as_str(), bound.tuning))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("sentinel_one", "41", false),
+            ("sysdig", "11", false),
+            ("sysdig", "10", true),
+            ("sysdig", "12", false),
+        ]
+    );
+    assert!(unusable.is_empty());
 }
 
 /// Every id a record binds, with who binds it: a rule's bindings, Sysdig's

@@ -1,0 +1,739 @@
+//! The generated GitHub staging job's script, run against a bare `origin`:
+//! it publishes the inflight records a staging deploy wrote to the default
+//! branch, and nothing else (deployment-state CI requirement 9). The deploy
+//! is a stand-in; the replay of a conflicting record is the real
+//! `opentide deploy replay-state`. GitLab and Azure run the same script
+//! (`scripts.sh.j2`'s `publish_records`).
+
+#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a broken case is a failure"
+)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use indexmap::IndexMap;
+use opentide_compile::Json;
+use opentide_compile::ci::{DriftOptions, Options, Provider, render};
+use opentide_workspace::MemoryFs;
+use opentide_workspace::state::inflight::{Change, DeploymentRecord, Forge};
+use opentide_workspace::state::shard::ExternalId;
+
+const UUID: &str = "00000000-0000-4000-8003-000000000041";
+const RECORD: &str = ".opentide/inflight/deployment/00000000-0000-4000-8003-000000000041.json";
+
+/// The stand-in deploy's "exit" that kills the job's shell instead.
+const KILLED: i32 = -9;
+
+/// GitLab's `deploy_staging`, from the pipeline `setup ci` writes for the
+/// same workspace: the `before_script`'s marker reset and the `script`, as
+/// one shell script, then the `after_script`.
+fn gitlab_scripts() -> (String, String) {
+    let options = Options {
+        provider: Provider::GitLab,
+        ..options()
+    };
+    let text = render(&options).unwrap();
+    let document = opentide_schema::node::load(&text).unwrap();
+    let root = Json::from_node(document.root_node().unwrap());
+    let job = root.get("deploy_staging").unwrap();
+    let items = |key: &str| -> Vec<String> {
+        job.get(key)
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(Json::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    // The image's git and pip installs are the runner's, not the test's.
+    let mut script: Vec<String> = items("before_script")
+        .into_iter()
+        .filter(|line| line.starts_with("rm -f .git/"))
+        .collect();
+    assert_eq!(script.len(), 1, "{script:?}");
+    script.extend(items("script"));
+    (script.join("\n"), items("after_script").join("\n"))
+}
+
+/// The deploy_staging job's two steps of the GitHub workflow `setup ci`
+/// writes: the deploy's script, then the publish's, which runs whatever the
+/// deploy's outcome (`always()`).
+fn scripts() -> (String, String) {
+    let text = render(&options()).unwrap();
+    let document = opentide_schema::node::load(&text).unwrap();
+    let root = Json::from_node(document.root_node().unwrap());
+    let steps = root
+        .get("jobs")
+        .and_then(|jobs| jobs.get("deploy_staging"))
+        .and_then(|job| job.get("steps"))
+        .and_then(Json::as_array)
+        .unwrap();
+    let run = |name: &str| {
+        let step = steps
+            .iter()
+            .find(|step| step.get("name").and_then(Json::as_str) == Some(name))
+            .unwrap();
+        step.get("run").and_then(Json::as_str).unwrap().to_owned()
+    };
+    let publish = steps
+        .iter()
+        .find(|step| {
+            step.get("name").and_then(Json::as_str) == Some("Publish the inflight records")
+        })
+        .unwrap();
+    assert_eq!(
+        publish.get("if").and_then(Json::as_str),
+        Some("${{ always() && steps.deploy.outcome != 'skipped' }}")
+    );
+    (
+        run("Deploy staging to reviewed tenants"),
+        run("Publish the inflight records"),
+    )
+}
+
+/// The workspace's `setup ci` options: GitHub, a SentinelOne staging tenant.
+fn options() -> Options {
+    Options {
+        provider: Provider::GitHub,
+        platforms: vec!["sentinel_one".into()],
+        staging: true,
+        inflight: true,
+        sharing: false,
+        lint_changed: false,
+        explorer_pages: false,
+        python_version: "3.12".into(),
+        opentide_version: "1.0.0".into(),
+        default_branch: "main".into(),
+        docs_output: "docs".into(),
+        rules_folder: "objects/rules".into(),
+        credentials: IndexMap::new(),
+        sharing_credentials: Vec::new(),
+        variable_groups: Vec::new(),
+        app_token: false,
+        prune: true,
+        drift: false,
+        drift_options: DriftOptions::default(),
+        backtest: false,
+        backtest_platforms: Vec::new(),
+        backtest_credentials: IndexMap::new(),
+        shared_tenants: Vec::new(),
+        user_region: None,
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let done = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{args:?}: {done:?}");
+    String::from_utf8(done.stdout).unwrap().trim().to_owned()
+}
+
+fn put(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A record binding `sentinel_one/lab` to *id*, held by *numbers*.
+fn record(id: &str, numbers: &[u64]) -> String {
+    let mut record = DeploymentRecord::load(&MemoryFs::new(), Path::new("/ws"), UUID).unwrap();
+    for number in numbers {
+        let change = Change {
+            forge: Forge::GitHub,
+            number: *number,
+            url: format!("https://example.test/{number}"),
+            version: Some(1),
+            recorded_at: "2026-12-21T10:00:00+00:00".to_owned(),
+            merged: false,
+        };
+        record
+            .bind(
+                "sentinel_one",
+                "lab",
+                &ExternalId::Text(id.to_owned()),
+                change,
+            )
+            .unwrap();
+    }
+    record.render().unwrap()
+}
+
+struct Scene {
+    dir: tempfile::TempDir,
+    origin: PathBuf,
+    work: PathBuf,
+}
+
+impl Scene {
+    /// `origin` with *main* (path and text) on its default branch, and a
+    /// checkout of a pull request one commit ahead of it.
+    fn new(main: &[(&str, &str)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (origin, seed, work) = (
+            dir.path().join("origin.git"),
+            dir.path().join("seed"),
+            dir.path().join("work"),
+        );
+        std::fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        std::fs::create_dir_all(&seed).unwrap();
+        git(&seed, &["init", "-q", "-b", "main"]);
+        for (path, text) in main {
+            put(&seed, path, text);
+        }
+        git(&seed, &["add", "-A"]);
+        git(&seed, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        git(&seed, &["push", "-q", origin.to_str().unwrap(), "main"]);
+        git(
+            dir.path(),
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                work.to_str().unwrap(),
+            ],
+        );
+        git(&work, &["checkout", "-q", "-b", "pr"]);
+        put(
+            &work,
+            "objects/rules/rule.yaml",
+            "name: the pull request's rule\n",
+        );
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", "the pull request"]);
+        Self { dir, origin, work }
+    }
+
+    /// Runs the step with a stand-in `opentide`: its deploy copies
+    /// *written* into the checkout, then runs *race* (another run's push to
+    /// `origin`), and exits *exit*.
+    fn run(&self, written: &[(&str, &str)], race: Option<&[(&str, &str)]>, exit: i32) -> Output {
+        self.run_on(written, race, exit, None)
+    }
+
+    /// [`Self::run`] with *first* ahead of the stand-in on `PATH`.
+    fn run_on(
+        &self,
+        written: &[(&str, &str)],
+        race: Option<&[(&str, &str)]>,
+        exit: i32,
+        first: Option<&Path>,
+    ) -> Output {
+        let bin = self.stand_in(written, race, exit);
+        let step = |script: &str| {
+            Command::new("bash")
+                .args(["-e", "-c", script])
+                .current_dir(&self.work)
+                .env(
+                    "PATH",
+                    format!(
+                        "{}{}:{}",
+                        first.map_or(String::new(), |first| format!("{}:", first.display())),
+                        bin.display(),
+                        std::env::var("PATH").unwrap()
+                    ),
+                )
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("OPENTIDE_REPO_ROOT", &self.work)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()
+                .unwrap()
+        };
+        // The job: the deploy step, then the publish step whatever the
+        // deploy's outcome; the job fails with the first step that failed.
+        let (deploy, publish) = scripts();
+        let deployed = step(&deploy);
+        let published = step(&publish);
+        let mut output = if deployed.status.success() {
+            published.clone()
+        } else {
+            deployed.clone()
+        };
+        output.stdout = [deployed.stdout, published.stdout].concat();
+        output.stderr = [deployed.stderr, published.stderr].concat();
+        output
+    }
+
+    /// GitLab's `deploy_staging` on this checkout: its `before_script`'s
+    /// marker reset and its `script` in one shell, then its `after_script`
+    /// in another, as the runner runs them. A *killed* deploy is the job
+    /// cancelled mid-deploy: its shell dies, and only `after_script` runs on.
+    fn gitlab(&self, written: &[(&str, &str)], killed: bool) -> (Output, Output) {
+        let bin = self.stand_in(written, None, if killed { KILLED } else { 0 });
+        let (script, after) = gitlab_scripts();
+        let shell = |script: &str| {
+            Command::new("bash")
+                .args(["-e", "-c", script])
+                .current_dir(&self.work)
+                .env(
+                    "PATH",
+                    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+                )
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("OPENTIDE_REPO_ROOT", &self.work)
+                .env("CI_DEFAULT_BRANCH", "main")
+                .env("OPENTIDE_PUSH_URL", &self.origin)
+                .env_remove("OPENTIDE_PUSH_SSH_KEY")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()
+                .unwrap()
+        };
+        (shell(&script), shell(&after))
+    }
+
+    /// The stand-in `opentide` on the returned directory: its deploy writes
+    /// *written*, runs *race*, and exits *exit* ([`KILLED`]: kills the
+    /// shell that ran it, as a cancelled job's runner does).
+    fn stand_in(
+        &self,
+        written: &[(&str, &str)],
+        race: Option<&[(&str, &str)]>,
+        exit: i32,
+    ) -> std::path::PathBuf {
+        let bin = self.dir.path().join("bin");
+        let deployed = self.dir.path().join("deployed");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&deployed).unwrap();
+        for (path, text) in written {
+            put(&deployed, path, text);
+        }
+        let race_script = self.dir.path().join("race.sh");
+        let mut lines = vec!["set -e".to_owned()];
+        if let Some(files) = race {
+            let other = self.dir.path().join("other");
+            lines.push(format!(
+                "git clone -q {} {}",
+                self.origin.display(),
+                other.display()
+            ));
+            for (path, text) in files {
+                let target = other.join(path);
+                lines.push(format!("mkdir -p '{}'", target.parent().unwrap().display()));
+                lines.push(format!("printf '%s' '{text}' > '{}'", target.display()));
+            }
+            lines.push(format!(
+                "cd {} && git add -A && git -c user.name=o -c user.email=o@o commit -q -m 'another run' && git push -q origin main",
+                other.display()
+            ));
+        }
+        std::fs::write(&race_script, lines.join("\n")).unwrap();
+        let stub = bin.join("opentide");
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/bash\n\
+                 case \"$1 $2\" in\n\
+                 \"deploy --dry-run\") exit 0 ;;\n\
+                 \"deploy --strategy\") cat '{record}' > '{seen}' 2>/dev/null ; cp -R '{deployed}/.' . ; bash '{race}' ; {finish} ;;\n\
+                 \"deploy replay-state\") exec '{real}' \"$@\" ;;\n\
+                 esac\n\
+                 echo \"unexpected: opentide $*\" >&2\n\
+                 exit 99\n",
+                deployed = deployed.display(),
+                record = RECORD,
+                seen = self.dir.path().join("seen").display(),
+                race = race_script.display(),
+                real = env!("CARGO_BIN_EXE_opentide-cli"),
+                finish = if exit == KILLED {
+                    "kill -9 $PPID".to_owned()
+                } else {
+                    format!("exit {exit}")
+                },
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    /// Another run's commit of *files* to `origin`'s default branch.
+    fn advance(&self, files: &[(&str, &str)]) {
+        let other = self.dir.path().join("advance");
+        git(
+            self.dir.path(),
+            &[
+                "clone",
+                "-q",
+                self.origin.to_str().unwrap(),
+                other.to_str().unwrap(),
+            ],
+        );
+        for (path, text) in files {
+            put(&other, path, text);
+        }
+        git(&other, &["add", "-A"]);
+        git(&other, &["commit", "-q", "-m", "another run"]);
+        git(&other, &["push", "-q", "origin", "main"]);
+    }
+
+    /// The record the stand-in deploy found in the checkout, if any.
+    fn seen(&self) -> Option<String> {
+        std::fs::read_to_string(self.dir.path().join("seen"))
+            .ok()
+            .filter(|text| !text.is_empty())
+    }
+
+    /// *path* on `origin`'s default branch, `None` when it holds none.
+    fn main(&self, path: &str) -> Option<String> {
+        let done = Command::new("git")
+            .args(["show", &format!("main:{path}")])
+            .current_dir(&self.origin)
+            .output()
+            .unwrap();
+        done.status
+            .success()
+            .then(|| String::from_utf8(done.stdout).unwrap())
+    }
+
+    /// The files the default branch's last commit changed, and its message.
+    fn last_commit(&self) -> (Vec<String>, String) {
+        let files = git(&self.origin, &["show", "--name-only", "--format=", "main"]);
+        let message = git(&self.origin, &["log", "-1", "--format=%s", "main"]);
+        (files.lines().map(str::to_owned).collect(), message)
+    }
+}
+
+const CONFIGURATION: (&str, &str) = (".opentide/configurations/sentinel_one.toml", "# reviewed\n");
+
+fn code(output: &Output) -> i32 {
+    output.status.code().unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn the_records_reach_the_default_branch_and_nothing_else_does() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    let text = record("100", &[41]);
+    let written = [
+        (RECORD, text.as_str()),
+        (".opentide/states/deployment/x.json", "{}"),
+        ("objects/rules/other.yaml", "name: written by the deploy\n"),
+    ];
+    let output = scene.run(&written, None, 0);
+    assert_eq!(code(&output), 0, "{output:?}");
+    let (files, message) = scene.last_commit();
+    assert_eq!(files, [RECORD]);
+    assert_eq!(message, "ci: record staging deployment [skip ci]");
+    assert_eq!(scene.main(RECORD).unwrap(), text);
+    assert!(scene.main("objects/rules/rule.yaml").is_none());
+    // A rerun that changed nothing pushes nothing.
+    let before = git(&scene.origin, &["rev-parse", "main"]);
+    let output = scene.run(&written, None, 0);
+    assert_eq!(code(&output), 0, "{output:?}");
+    assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
+}
+
+#[test]
+fn a_failed_deploy_still_publishes_and_keeps_its_exit_status() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    let text = record("100", &[41]);
+    let output = scene.run(&[(RECORD, &text)], None, 3);
+    assert_eq!(code(&output), 3, "{output:?}");
+    assert_eq!(scene.main(RECORD).unwrap(), text);
+}
+
+#[test]
+fn a_branch_that_moved_elsewhere_is_rebased_onto() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    let text = record("100", &[41]);
+    let output = scene.run(
+        &[(RECORD, &text)],
+        Some(&[("README.md", "another run\n")]),
+        0,
+    );
+    assert_eq!(code(&output), 0, "{output:?}");
+    assert_eq!(scene.main(RECORD).unwrap(), text);
+    assert_eq!(scene.main("README.md").unwrap(), "another run\n");
+}
+
+#[test]
+fn a_record_another_run_changed_is_replayed_and_a_second_id_fails_the_job() {
+    let base = record("100", &[41]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &base)]);
+    // This run bound 300 for change 41 and 43; another run bound 200 for 42.
+    let ours = record("300", &[41, 43]);
+    let theirs = record("200", &[41, 42]);
+    let output = scene.run(&[(RECORD, &ours)], Some(&[(RECORD, &theirs)]), 0);
+    assert_eq!(code(&output), 1, "{output:?}");
+    assert!(
+        stderr(&output).contains("deployment_state_conflict"),
+        "{}",
+        stderr(&output)
+    );
+    let published = scene.main(RECORD).unwrap();
+    let fs = MemoryFs::new();
+    let path = Path::new("/ws").join(RECORD);
+    fs.write(&path, published.clone());
+    let merged = DeploymentRecord::from_file(&fs, &path, None).unwrap();
+    assert_eq!(
+        merged.get("sentinel_one", "lab"),
+        Some("300"),
+        "{published}"
+    );
+    let numbers: Vec<u64> = merged
+        .changes_of("sentinel_one", "lab")
+        .iter()
+        .map(|change| change.number)
+        .collect();
+    assert_eq!(numbers, [41, 42, 43], "{published}");
+    assert!(published.contains("\"200\""), "{published}");
+}
+
+#[test]
+fn a_push_refused_while_the_branch_did_not_move_is_unpublished() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    let hook = scene.origin.join("hooks/pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\necho protected >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let before = git(&scene.origin, &["rev-parse", "main"]);
+    let output = scene.run(&[(RECORD, &record("100", &[41]))], None, 0);
+    assert_eq!(code(&output), 1, "{output:?}");
+    // Refused at once, not after five retries: the branch had not moved.
+    let said = stderr(&output);
+    assert!(said.contains("staging_record_unpublished"), "{said}");
+    assert!(said.contains("the branch had not moved"), "{said}");
+    assert_eq!(
+        said.matches("HEAD -> main (pre-receive hook declined)")
+            .count(),
+        1,
+        "{said}"
+    );
+    assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
+}
+
+#[test]
+fn an_ignored_record_folder_fails_and_publishes_nothing() {
+    let scene = Scene::new(&[CONFIGURATION, (".gitignore", ".opentide/inflight/\n")]);
+    let before = git(&scene.origin, &["rev-parse", "main"]);
+    let output = scene.run(&[(RECORD, &record("100", &[41]))], None, 0);
+    assert_eq!(code(&output), 1, "{output:?}");
+    assert!(
+        stderr(&output).contains("inflight_record_ignored"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
+}
+
+#[test]
+fn no_reviewed_configuration_deploys_and_publishes_nothing() {
+    let scene = Scene::new(&[]);
+    let before = git(&scene.origin, &["rev-parse", "main"]);
+    let output = scene.run(&[(RECORD, &record("100", &[41]))], None, 0);
+    assert_eq!(code(&output), 0, "{output:?}");
+    assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
+}
+
+#[test]
+fn the_deploy_reads_the_records_of_the_default_branch_not_the_pull_requests() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    // Another run published a record after this pull request was cut.
+    let theirs = record("200", &[42]);
+    scene.advance(&[(RECORD, &theirs)]);
+    let before = git(&scene.origin, &["rev-parse", "main"]);
+    let output = scene.run(&[], None, 0);
+    assert_eq!(code(&output), 0, "{output:?}");
+    assert_eq!(scene.seen().as_deref(), Some(theirs.as_str()));
+    // Nothing of its own to publish, so nothing is pushed.
+    assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
+}
+
+/// The side ref the trap pushed, if any: `refs/opentide/deployment-state/*`
+/// on `origin`, with the files its commit changed.
+fn side_refs(scene: &Scene) -> Vec<(String, Vec<String>)> {
+    let refs = git(
+        &scene.origin,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/opentide/deployment-state/",
+        ],
+    );
+    refs.lines()
+        .map(|name| {
+            let files = git(&scene.origin, &["show", "--name-only", "--format=", name]);
+            (name.to_owned(), files.lines().map(str::to_owned).collect())
+        })
+        .collect()
+}
+
+#[test]
+fn an_unpublished_record_is_printed_and_pushed_to_its_side_ref() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    let hook = scene.origin.join("hooks/pre-receive");
+    // The default branch is protected; the side refs are not.
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nwhile read -r old new name; do\n  case \"$name\" in refs/heads/main) echo protected >&2; exit 1 ;; esac\ndone\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let text = record("100", &[41]);
+    let output = scene.run(&[(RECORD, &text)], None, 0);
+    assert_eq!(code(&output), 1, "{output:?}");
+    let said = stderr(&output);
+    assert!(said.contains("did not reach the default branch"), "{said}");
+    // The record's diff, with its id, is in the log.
+    assert!(said.contains(&format!("+++ b/{RECORD}")), "{said}");
+    assert!(said.contains("\"100\""), "{said}");
+    let refs = side_refs(&scene);
+    assert_eq!(refs.len(), 1, "{refs:?}");
+    assert_eq!(refs[0].1, [RECORD]);
+    assert!(said.contains(&refs[0].0), "{said}");
+    // The worktree the publish used is gone.
+    let worktrees = git(&scene.work, &["worktree", "list"]);
+    assert_eq!(worktrees.lines().count(), 1, "{worktrees}");
+}
+
+#[test]
+fn a_push_rejected_five_times_while_the_branch_moves_gives_up_and_keeps_the_record() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    // Another run lands on main just before each of this job's pushes to it.
+    let bin = scene.dir.path().join("racer");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap()
+        .stdout;
+    let real = String::from_utf8(real).unwrap().trim().to_owned();
+    std::fs::write(
+        bin.join("git"),
+        format!(
+            "#!/bin/sh\n\
+             case \"$*\" in *'push origin HEAD:main'*)\n  \
+             tree=$({real} --git-dir='{origin}' rev-parse 'main^{{tree}}')\n  \
+             next=$({real} --git-dir='{origin}' -c user.name=o -c user.email=o@o commit-tree \"$tree\" -p main -m race)\n  \
+             {real} --git-dir='{origin}' update-ref refs/heads/main \"$next\"\n  \
+             echo raced >&2 ;;\n\
+             esac\n\
+             exec {real} \"$@\"\n",
+            origin = scene.origin.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = scene.run_on(&[(RECORD, &record("100", &[41]))], None, 0, Some(&bin));
+    assert_eq!(code(&output), 1, "{output:?}");
+    let said = stderr(&output);
+    assert!(said.contains("rejected 5 times"), "{said}");
+    assert_eq!(said.matches("raced").count(), 5, "{said}");
+    assert!(scene.main(RECORD).is_none());
+    assert_eq!(side_refs(&scene).len(), 1, "{said}");
+}
+
+#[test]
+fn a_record_that_does_not_replay_is_unpublished_and_kept() {
+    let base = record("100", &[41]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &base)]);
+    // Another run left a record that does not read: the replay fails.
+    let output = scene.run(
+        &[(RECORD, &record("300", &[41, 43]))],
+        Some(&[(RECORD, "{not json")]),
+        0,
+    );
+    assert_eq!(code(&output), 1, "{output:?}");
+    let said = stderr(&output);
+    assert!(said.contains("could not be replayed"), "{said}");
+    assert!(said.contains("did not reach the default branch"), "{said}");
+    assert_eq!(scene.main(RECORD).as_deref(), Some("{not json"));
+    assert_eq!(side_refs(&scene).len(), 1, "{said}");
+}
+
+/// A `git` on *bin* that fails `checkout FETCH_HEAD -- <dir>` (the overlay's
+/// restore of the default branch's records) and runs every other command.
+fn failing_overlay(scene: &Scene, dir: &str) -> std::path::PathBuf {
+    let bin = scene.dir.path().join("broken-overlay");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap()
+        .stdout;
+    let real = String::from_utf8(real).unwrap().trim().to_owned();
+    std::fs::write(
+        bin.join("git"),
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$*\" = 'checkout FETCH_HEAD -- {dir}' ]; then echo 'checkout failed' >&2; exit 1; fi\n\
+             exec {real} \"$@\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// A deploy step that dies in the overlay, after it removed the records'
+/// folders and before it restored them, never started its deploy: the
+/// publish, which runs whatever the step's outcome, sends nothing, and the
+/// default branch keeps every record. The markers an earlier job left in
+/// the same checkout (a self-hosted runner) do not count: each job removes
+/// them first.
+#[test]
+fn a_deploy_step_that_dies_in_the_overlay_publishes_nothing() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    // An earlier job in this checkout published, and left its markers.
+    let output = scene.run(&[(RECORD, &record("100", &[41]))], None, 0);
+    assert_eq!(code(&output), 0, "{output:?}");
+    let published = scene.main(RECORD).unwrap();
+    let before = git(&scene.origin, &["rev-parse", "main"]);
+    let bin = failing_overlay(&scene, ".opentide/inflight/deployment");
+    let output = scene.run_on(&[], None, 0, Some(&bin));
+    assert_ne!(code(&output), 0, "{output:?}");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("The staging deploy did not start"), "{said}");
+    assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
+    assert_eq!(scene.main(RECORD).unwrap(), published);
+    assert!(side_refs(&scene).is_empty());
+}
+
+/// GitLab's `deploy_staging`, twice in one checkout, as a runner that keeps
+/// `.git/` runs it. The first job deploys and publishes in its `script`; its
+/// `after_script` publishes nothing more. The second is cancelled during
+/// its deploy: its `script` dies there, and its `after_script` publishes the
+/// records the deploy wrote, whatever markers the first job left.
+#[test]
+fn gitlab_publishes_from_after_script_only_when_the_deploy_was_cancelled() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    let first = record("100", &[41]);
+    let (script, after) = scene.gitlab(&[(RECORD, &first)], false);
+    assert_eq!(code(&script), 0, "{script:?}");
+    assert_eq!(scene.main(RECORD).as_deref(), Some(first.as_str()));
+    let published = git(&scene.origin, &["rev-parse", "main"]);
+    assert_eq!(code(&after), 0, "{after:?}");
+    assert!(!stderr(&after).contains("The job stopped"), "{after:?}");
+    assert_eq!(git(&scene.origin, &["rev-parse", "main"]), published);
+
+    let second = record("100", &[41, 43]);
+    let (script, after) = scene.gitlab(&[(RECORD, &second)], true);
+    assert!(!script.status.success(), "{script:?}");
+    assert_eq!(code(&after), 0, "{after:?}");
+    assert!(
+        stderr(&after).contains("The job stopped after the staging deploy started"),
+        "{after:?}"
+    );
+    assert_eq!(scene.main(RECORD).as_deref(), Some(second.as_str()));
+}

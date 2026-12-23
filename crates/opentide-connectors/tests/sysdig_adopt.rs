@@ -777,10 +777,12 @@ fn a_tuning_is_never_adopted_and_is_created_when_no_custom_tuning_holds_the_name
 
 #[test]
 fn a_tuning_with_a_custom_tuning_of_its_name_fails_name_taken_unless_a_binding_names_it() {
+    // Bound by other rules' bindings, as tunings (sysdig-1.1, line 591).
     let tuning = |elsewhere: Vec<String>| {
         request(Operation::Create, UUID, NAME, true)
             .adopting()
-            .marked(UUID, elsewhere)
+            .marked(UUID, elsewhere.clone())
+            .with_tunings_bound(elsewhere)
     };
     // A tuning with the marker is still no candidate: it is taken.
     let stand = Stand::new();
@@ -993,12 +995,13 @@ fn a_rename_never_takes_an_excluded_marked_rule() {
 }
 
 /// The request of a tuning's rename: tuning 42 is bound, under [`OLD`], and
-/// the block's base rule is now [`NAME`]; *elsewhere* and *retiring* as the
-/// command line sends them.
-fn renaming_tuning(elsewhere: &[&str], retiring: &[&str]) -> DeployRequest {
+/// the block's base rule is now [`NAME`]; *elsewhere*, *tunings* and
+/// *retiring* as the command line sends them.
+fn renaming_tuning(elsewhere: &[&str], tunings: &[&str], retiring: &[&str]) -> DeployRequest {
     let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
     request(Operation::Update, "42", NAME, true)
         .marked(UUID, ids(elsewhere))
+        .with_tunings_bound(ids(tunings))
         .with_retiring(ids(retiring))
         .with_recorded(Some(recorded(OLD).with_tuning(true)))
 }
@@ -1008,8 +1011,14 @@ fn a_renamed_tuning_fails_name_taken_for_a_custom_tuning_no_binding_names() {
     let stand = Stand::new();
     stand.hold_tuning(42, OLD, &[]);
     stand.hold_tuning(43, NAME, &[]);
-    // Named by nothing, then listed by a record to be deleted.
-    for request in [renaming_tuning(&[], &[]), renaming_tuning(&["43"], &["43"])] {
+    // Named by nothing; bound by another rule, but not as a tuning
+    // (sysdig-1.1, line 591: only a tuning's binding names its tuning); bound
+    // as a tuning, but also listed by a record to be deleted.
+    for request in [
+        renaming_tuning(&[], &[], &[]),
+        renaming_tuning(&["43"], &[], &[]),
+        renaming_tuning(&["43"], &["43"], &["43"]),
+    ] {
         let ran = run(&stand, request);
         assert_eq!(ran.failure().code, sysdig::RULE_NAME_TAKEN);
         assert!(
@@ -1028,7 +1037,25 @@ fn a_renamed_tuning_is_replaced_beside_another_rules_tuning_of_the_new_name() {
     stand.hold_tuning(42, OLD, &[]);
     stand.hold_tuning(43, NAME, &[]);
     // Another id retiring leaves 43 the other rule's.
-    let ran = run(&stand, renaming_tuning(&["43", "41"], &["41"]));
+    let ran = run(&stand, renaming_tuning(&["43", "41"], &["43"], &["41"]));
+    assert_eq!(ran.done().remote_id.as_deref(), Some("500"));
+    assert_eq!(ran.count("POST"), 1, "{:?}", ran.calls);
+    assert_eq!(ran.count("DELETE /api/secure/rules/42"), 1);
+    assert!(stand.rule(43).is_some());
+}
+
+/// sysdig-1.1, line 591: a binding in any record names its tuning, this
+/// rule's own included. A pull request's record binds tuning 43 under the
+/// new name; production renames the same tuning another way: 43 is no
+/// holder, so production's replacement of 42 is created beside it (the
+/// pull request's copy is the staging cleanup's).
+#[test]
+fn a_renamed_tuning_is_replaced_beside_its_own_records_tuning_of_the_new_name() {
+    let stand = Stand::new();
+    stand.hold_tuning(42, OLD, &[]);
+    stand.hold_tuning(43, NAME, &[]);
+    // This rule's own ids are never in `elsewhere`; 43 is a tuning binding.
+    let ran = run(&stand, renaming_tuning(&[], &["43"], &[]));
     assert_eq!(ran.done().remote_id.as_deref(), Some("500"));
     assert_eq!(ran.count("POST"), 1, "{:?}", ran.calls);
     assert_eq!(ran.count("DELETE /api/secure/rules/42"), 1);

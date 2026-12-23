@@ -105,6 +105,14 @@ pub fn query_validation_platforms() -> Vec<&'static str> {
 /// The commands of the catalogue gate, which write findings reports.
 pub const GATE_COMMANDS: [&str; 2] = ["validate", "lint"];
 
+/// The staging job's dry run: what the pull request would change on its
+/// staging tenants.
+const STAGING_DRY_RUN: &str = "opentide deploy --dry-run --strategy PREVIEW";
+
+/// The staging job's deploy; its inflight records are then published to the
+/// default branch (deployment-state CI requirement 9).
+const STAGING_DEPLOY: &str = "opentide deploy --strategy PREVIEW --skip-unconfigured";
+
 /// The production job's preview of its deploy: a RELEASE plan that shows
 /// the rules whose file the push deleted retired (`--prune`, #1713).
 pub const RELEASE_DRY_RUN: &str = "opentide deploy --dry-run --strategy RELEASE --prune";
@@ -2007,14 +2015,6 @@ fn values(options: &Options) -> Value {
         "opentide generate docs --output {}",
         shell_word(&options.docs_output)
     )];
-    let staging_commands = if options.staging {
-        vec![
-            "opentide deploy --dry-run --strategy PREVIEW".to_owned(),
-            "opentide deploy --strategy PREVIEW --skip-unconfigured".to_owned(),
-        ]
-    } else {
-        Vec::new()
-    };
     context! {
         header => header,
         credentials => deploy_names,
@@ -2080,7 +2080,8 @@ fn values(options: &Options) -> Value {
         ),
         on_default_branch => format!("eq(variables['Build.SourceBranch'], 'refs/heads/{branch}')"),
         staging => options.staging,
-        staging_commands => staging_commands,
+        staging_dry_run => STAGING_DRY_RUN,
+        staging_deploy => STAGING_DEPLOY,
         inflight => options.inflight,
         sharing => options.sharing,
         explorer_pages => options.explorer_pages,
@@ -2589,10 +2590,11 @@ mod tests {
             3
         );
         // A variable the pipeline does not define is left unset, not `$(NAME)`:
-        // the query check, the two deploys, and the three steps that push
-        // (`OPENTIDE_PUSH_URL`, #2300).
+        // the query check, the two deploys, and the four steps that push
+        // (`OPENTIDE_PUSH_URL`, #2300; the staging job publishes its records
+        // in a step of its own).
         let unset = "for name; do if [ \"$(printenv \"$name\")\" = \"\\$($name)\" ]; then unset \"$name\"; fi; done";
-        assert_eq!(written.matches(unset).count(), 7, "{written}");
+        assert_eq!(written.matches(unset).count(), 8, "{written}");
         assert!(written.contains("set -- AZURE_CLIENT_ID "), "{written}");
     }
 

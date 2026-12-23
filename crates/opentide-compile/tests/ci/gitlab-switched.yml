@@ -173,6 +173,8 @@ deploy_production:
     paths:
       - opentide-reports/summary.md
   before_script:
+    # The markers an earlier job in this checkout left (GitLab keeps .git/).
+    - rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
     - pip install "opentide==$OPENTIDE_VERSION"
   script:

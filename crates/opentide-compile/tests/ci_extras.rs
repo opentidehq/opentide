@@ -539,8 +539,10 @@ fn azure_write_backs_push_to_the_push_url_variable() {
                     Some("$(OPENTIDE_PUSH_URL)"),
                     "{name}"
                 );
+                // The staging deploy maps the tenants' credentials too.
                 assert!(
-                    script.contains("set -- OPENTIDE_PUSH_URL; for name; do"),
+                    script.lines().any(|line| line.starts_with("set -- ")
+                        && line.contains(" OPENTIDE_PUSH_URL; for name; do")),
                     "{name}: an undefined variable must not stay as the literal $(OPENTIDE_PUSH_URL)"
                 );
                 pushing.push(name.clone());
@@ -549,10 +551,15 @@ fn azure_write_backs_push_to_the_push_url_variable() {
     }
     assert_eq!(
         pushing,
-        ["inflight_shards", "inflight_prune", "deploy_production"]
+        [
+            "deploy_staging",
+            "inflight_shards",
+            "inflight_prune",
+            "deploy_production"
+        ]
     );
     // Only the fallback pushes to origin, and only inside the function.
-    assert_eq!(written.matches("git push origin").count(), 3, "{written}");
+    assert_eq!(written.matches("git push origin").count(), 4, "{written}");
     // The other providers do not have it.
     for provider in [Provider::GitHub, Provider::GitLab] {
         let other = render(&self::options(provider)).unwrap();
@@ -787,4 +794,118 @@ fn the_deploy_jobs_record_deployments_in_environments() {
     // GitLab already had its environments, and the others have none.
     let gitlab = render(&self::options(Provider::GitLab)).unwrap();
     assert!(gitlab.contains("environment:"));
+}
+
+/// The markers' reset, first in a staging or production job.
+const RESET: &str = "rm -f \"$(git rev-parse --git-path opentide-record-base)\" \"$(git rev-parse --git-path opentide-deploy-started)\" \"$(git rev-parse --git-path opentide-publish-done)\" \"$(git rev-parse --git-path opentide-writeback-done)\"";
+
+/// The deploy's marker, immediately before it.
+const STARTED: &str = "touch \"$(git rev-parse --git-path opentide-deploy-started)\"";
+
+/// The staging job publishes its inflight records whenever its deploy
+/// started, a failed, cancelled or timed-out deploy included (CI
+/// requirement 9): GitHub's publish step runs `always()` once the deploy
+/// step ran, Azure's once the deploy set `OPENTIDE_DEPLOY_STARTED`, GitLab's
+/// `after_script` once the deploy started and its publish never finished.
+/// A fork's pull request does not deploy at all.
+#[test]
+fn the_staging_job_publishes_whenever_its_deploy_started() {
+    let github = data(&render(&self::options(Provider::GitHub)).unwrap());
+    let job = github
+        .get("jobs")
+        .and_then(|jobs| jobs.get("deploy_staging"))
+        .unwrap();
+    let guard = job.get("if").and_then(Json::as_str).unwrap();
+    assert!(
+        guard.contains("github.event.pull_request.head.repo.full_name == github.repository"),
+        "{guard}"
+    );
+    let named = |name: &str| {
+        steps(job)
+            .iter()
+            .find(|step| step.get("name").and_then(Json::as_str) == Some(name))
+            .unwrap()
+    };
+    let deploy = named("Deploy staging to reviewed tenants");
+    assert_eq!(deploy.get("id").and_then(Json::as_str), Some("deploy"));
+    // The markers an earlier job left go first; the overlay's commit is kept
+    // once the overlay completed; the deploy's marker goes immediately before
+    // it.
+    let lines: Vec<&str> = deploy
+        .get("run")
+        .and_then(Json::as_str)
+        .unwrap()
+        .lines()
+        .collect();
+    assert_eq!(lines[0], RESET, "{lines:?}");
+    let base = lines
+        .iter()
+        .position(|line| line.contains("> \"$(git rev-parse --git-path opentide-record-base)\""))
+        .unwrap();
+    assert_eq!(lines[base - 1], "done", "{lines:?}");
+    let deployed = lines
+        .iter()
+        .position(|line| line.starts_with("opentide deploy --strategy PREVIEW"))
+        .unwrap();
+    assert_eq!(lines[deployed - 1], STARTED, "{lines:?}");
+    let publish = named("Publish the inflight records");
+    assert_eq!(
+        publish.get("if").and_then(Json::as_str),
+        Some("${{ always() && steps.deploy.outcome != 'skipped' }}")
+    );
+    let run = publish.get("run").and_then(Json::as_str).unwrap();
+    assert!(run.contains("trap opentide_records_exit EXIT"), "{run}");
+    assert!(
+        run.contains("if [ ! -f \"$(git rev-parse --git-path opentide-deploy-started)\" ]; then"),
+        "{run}"
+    );
+    assert!(
+        run.contains(
+            "git push origin \"$record_commit:refs/opentide/deployment-state/$record_commit\""
+        ),
+        "{run}"
+    );
+
+    let azure = render(&self::options(Provider::Azure)).unwrap();
+    let at = azure
+        .find("displayName: Publish the inflight records\n                  condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))")
+        .unwrap();
+    let started = azure
+        .find(&format!("##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true\"\n                    {STARTED}\n                    opentide deploy --strategy PREVIEW"))
+        .unwrap();
+    // Before the `[skip deploy]` guard, which can end the step.
+    assert!(azure.contains(&format!(
+        "{RESET}\n                    commit=\"${{SYSTEM_PULLREQUEST_SOURCECOMMITID"
+    )));
+    assert!(started < at);
+
+    let gitlab = data(&render(&self::options(Provider::GitLab)).unwrap());
+    let staging = gitlab.get("deploy_staging").unwrap();
+    for job in [staging, gitlab.get("deploy_production").unwrap()] {
+        let first = job
+            .get("before_script")
+            .and_then(Json::as_array)
+            .and_then(|lines| lines.first())
+            .and_then(Json::as_str);
+        assert_eq!(
+            first,
+            Some(
+                "rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done"
+            )
+        );
+    }
+    let after = staging
+        .get("after_script")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect::<String>();
+    assert!(
+        after.starts_with(
+            "if [ -f \"$(git rev-parse --git-path opentide-deploy-started)\" ] && [ ! -f \"$(git rev-parse --git-path opentide-publish-done)\" ]; then"
+        ),
+        "{after}"
+    );
+    assert!(after.contains("trap opentide_records_exit EXIT"), "{after}");
 }

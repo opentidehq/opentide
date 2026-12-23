@@ -222,7 +222,7 @@ fn without_replaces(mut binding: Value) -> Value {
 /// The rule a Sysdig binding *binding* replaces, as a binding of its own
 /// (its `id`, no policies, since the record never knew them, and its `name`
 /// and `tuning` when the binding gives them).
-fn replaced(binding: &Value) -> Option<(String, Value)> {
+pub(super) fn replaced(binding: &Value) -> Option<(String, Value)> {
     let id = binding.get("replaces").and_then(Value::as_str)?.to_owned();
     let mut object = serde_json::Map::new();
     object.insert("id".to_owned(), Value::String(id.clone()));
