@@ -82,8 +82,7 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     # The fuzzing engine (#2761): a binary no other crate reads.
     "opentide-fuzz-engine": ("crates/opentide-fuzz-engine", []),
     "opentide-fuzz": ("crates/opentide-fuzz", []),
-    # The anchors (changes.ANCHORS), built with every pull request's crates,
-    # both verified (xtask/verus.toml), as in the real workspace: the
+    # Both verified (xtask/verus.toml), as in the real workspace: the
     # connectors read the workspace, which reads opentide-schema.
     "opentide-connectors": (
         "crates/opentide-connectors",
@@ -93,6 +92,8 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
         "crates/opentide-workspace",
         [("opentide-schema", None), ("opentide-spec", None)],
     ),
+    # Built with every shard (changes.ANCHOR): no code, no test.
+    "opentide-ci-anchor": ("crates/opentide-ci-anchor", []),
 }
 MEMBERS = sorted(CRATES)
 ABOVE_PARSE = {
@@ -112,7 +113,7 @@ ABOVE_PARSE = {
     "opentide-workspace",
     "xtask",
 }
-# Above opentide-kuery: nothing below opentide-connectors, the anchor.
+# Above opentide-kuery.
 ABOVE_KUERY = {
     "opentide-kuery",
     "opentide-analysis",
@@ -256,18 +257,34 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
         "wiring",
     }
     assert filters(outputs).count("package(=") == len(ABOVE_PARSE)
-    # The anchors are built, so the third-party features resolve as on the
+    # The anchor is built, so the third-party features resolve as on the
     # push that saved the compiler cache; only the affected crates' tests run.
     outputs = plan("crates/opentide-kuery/src/lib.rs")
     assert set(outputs["crates"].split()) == ABOVE_KUERY
     for shard in shards(outputs):
         built = set(shard["packages"].replace("-p ", "").split())
-        assert built == set(shard["crates"].split()) | set(changes.ANCHORS)
+        assert built == set(shard["crates"].split()) | {changes.ANCHOR}
     assert "opentide-connectors" not in filters(outputs)
     assert "opentide-workspace" not in filters(outputs)
     assert filters(outputs).count("package(=") == len(ABOVE_KUERY)
     # A test-only dependency counts.
     assert "xtask" in plan("crates/opentide-schema/src/lib.rs")["crates"].split()
+
+
+def test_a_shard_builds_the_query_engines_as_the_workspace_does() -> None:
+    """opentide-cli asks opentide-analysis for `queries`; a shard without it must too, or it
+    compiles opentide-analysis, and all above it, apart from the push's."""
+    for shard in shards(plan("crates/opentide-parse/src/lib.rs")):
+        crates = set(shard["crates"].split())
+        assert ("opentide-ci-anchor/queries" in shard["features"]) == bool(
+            crates & set(changes.SHARD_FEATURES)
+        )
+        assert ("opentide/cli" in shard["features"]) == ("opentide" in crates)
+        # One argument, whatever it turns on.
+        assert shard["features"].count("--features") <= 1
+        assert shard["features"].count("opentide-ci-anchor/queries") <= 1
+    # The whole workspace has it from opentide-cli: a full run's argument is the facade's alone.
+    assert "opentide-ci-anchor" not in changes.features(MEMBERS)
 
 
 @pytest.mark.parametrize(

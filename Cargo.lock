@@ -3578,6 +3578,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-ci-anchor"
+version = "1.4.1"
+dependencies = [
+ "ahash",
+ "aho-corasick",
+ "bitflags 2.13.2",
+ "bstr",
+ "clap",
+ "ctor",
+ "either",
+ "form_urlencoded",
+ "futures-channel",
+ "futures-util",
+ "getrandom 0.4.4",
+ "hashbrown 0.17.2",
+ "hyper",
+ "hyper-util",
+ "jiff",
+ "libc",
+ "mio",
+ "num-bigint",
+ "num-integer",
+ "opentide-analysis",
+ "opentide-core",
+ "opentide-schema",
+ "parking_lot 0.12.5",
+ "percent-encoding",
+ "regex-automata",
+ "rustix",
+ "serde_core",
+ "serde_json",
+ "similar 3.3.0",
+ "smallvec",
+ "strum",
+ "syn 3.0.10",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "opentide-cli"
 version = "1.4.1"
 dependencies = [

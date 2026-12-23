@@ -341,6 +341,12 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --workspace --locked
 
+      # A shard of `rust-tests` compiles nothing the push's cache holds under
+      # other features. It asks cargo for the builds' plans and compiles nothing.
+      - name: The shards' anchor holds the workspace's features
+        if: needs.changes.outputs.rust == 'true'
+        run: python3 scripts/ci/anchor_drift.py
+
       # No oracle reference ships (scripts/engine/license-scan.sh). The release
       # pipeline's crate-packages job scans the packages too, but only at a
       # release: a forbidden name a pull request adds merges green and fails
@@ -351,10 +357,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/engine/release.py vendor
-          cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
+          cargo package --locked --workspace --exclude opentide-native --exclude xtask --exclude xtask-verus --exclude opentide-cassette --exclude opentide-ci-anchor --exclude opentide-fuzz --exclude opentide-fuzz-engine --exclude opentide-wasm --exclude opentide-node --allow-dirty --no-verify --quiet
           find target/package -maxdepth 1 -name '*.crate' ! -name 'opentide-cli-*' -print0 | xargs -0 bash scripts/engine/license-scan.sh
           bash scripts/engine/license-scan.sh --product target/package/opentide-cli-*.crate
-          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python
+          bash scripts/engine/license-scan.sh crates/opentide-cassette crates/opentide-ci-anchor crates/opentide-fuzz crates/opentide-fuzz-engine crates/opentide-wasm bindings/node bindings/python
 
       - name: Save the compiler cache
         if: ${{ !cancelled() }}
@@ -799,7 +805,7 @@ jobs:
   # on a pull request (`shards`: scripts/ci/changes.py packs the affected
   # crates by weight, scripts/ci/shard-weights.json) and one on a push (the
   # whole workspace, every test: profile `ci`, which saves the compiler cache
-  # the shards restore). Each job builds its crates' tests with the anchors and
+  # the shards restore). Each job builds its crates' tests with the anchor and
   # runs them under the `pr` profile (.config/nextest.toml: the slow tests are
   # the push's and the nightly's), then the checks of the binaries it built
   # (xtask, the language server) and its crates' doctests. Sharding the build,
@@ -841,8 +847,8 @@ jobs:
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
       SCCACHE_CACHE_SIZE: 3G
       SCCACHE_IDLE_TIMEOUT: "0"
-      # This job's crates, which it tests; it also compiles the anchors
-      # (scripts/ci/changes.py, ANCHORS), whose tests run only when affected.
+      # This job's crates, which it tests; it also compiles the anchor, a crate
+      # with no code (scripts/ci/changes.py, ANCHOR).
       CRATES: ${{ matrix.shard.crates }}
       PACKAGES: ${{ matrix.shard.packages }}
       FEATURES: ${{ matrix.shard.features }}

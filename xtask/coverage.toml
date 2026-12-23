@@ -12,8 +12,8 @@
 # none of whose lines the run measured fails.
 #
 # One declaration is not an exclusion: a `[[ghost]]` entry (`crate`, `reason`)
-# names a crate that holds only Verus ghost code, which a normal build erases,
-# so no run can measure a line of it. It passes only while the run measures no
+# names a crate with no code to run (only Verus ghost code, which a normal build
+# erases, or none), so no run can measure a line of it. It passes only while the run measures no
 # line of code for it, and fails the moment one is measured: a crate that grew
 # executable code loses its entry and takes a gate. A ghost entry that also has
 # a `[[gate]]`, is repeated, or names a non-member is an error.
@@ -60,6 +60,10 @@ lines = 88
 [[ghost]]
 crate = "opentide-spec"
 reason = "only Verus ghost code, which a normal build erases: no line to measure"
+
+[[ghost]]
+crate = "opentide-ci-anchor"
+reason = "no code: its manifest turns on the features CI's test shards build with"
 
 # Fuzz reach (#2763, epic #2759): `cargo xtask coverage gate --fuzz reach.json
 # [--previous old.json]` holds the lines the replay of opentide-fuzz's saved
