@@ -546,6 +546,8 @@ impl Sender<'_, '_> {
     pub(super) fn log_done(&mut self, at: &At<'_>, result: &mut RuleResult, done: &DeployOutcome) {
         let rendering = rendering_of(at.platform);
         let (uuid, tenant) = (at.rule.uuid.as_str(), at.tenant);
+        // Not the deleted rule: its read-back leaves them (#4594).
+        result.kept_copies = super::retire::kept_copies(done);
         for warning in &done.warnings {
             let DeployWarning { code, message, .. } = warning;
             if let Some((_, reason)) = rendering.skips.iter().find(|(skip, _)| skip == code) {
