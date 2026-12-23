@@ -182,17 +182,9 @@ impl Request {
 
     /// Whether it changes nothing on the tenant, whatever its method: a
     /// `GET`, `HEAD` or `OPTIONS`, or a request marked so
-    /// ([`set_read_only`](Self::set_read_only)).
+    /// ([`RequestBuilder::read_only`]).
     pub fn is_read_only(&self) -> bool {
         self.read_only || matches!(self.method, Method::GET | Method::HEAD | Method::OPTIONS)
-    }
-
-    /// Marks a request that changes nothing on the tenant although its
-    /// method could (a sign-in's `POST`, a query check's): what
-    /// [`HttpClient::writes_taken`](crate::HttpClient::writes_taken) does
-    /// not count.
-    pub fn set_read_only(&mut self, read_only: bool) {
-        self.read_only = read_only;
     }
 
     #[cfg(not(target_os = "wasi"))]
@@ -336,8 +328,10 @@ impl RequestBuilder {
         })
     }
 
-    /// Marks the request as one that changes nothing on the tenant
-    /// ([`Request::set_read_only`]).
+    /// Marks the request as one that changes nothing on the tenant although
+    /// its method could (a sign-in's `POST`, a query check's): what
+    /// [`HttpClient::writes_taken`](crate::HttpClient::writes_taken) does
+    /// not count.
     #[must_use]
     pub fn read_only(self) -> Self {
         self.with(|request| {

@@ -634,7 +634,6 @@ baseline = [
   "crates/opentide-connectors/src/misp.rs",
   "crates/opentide-connectors/src/plugin.rs",
   "crates/opentide-connectors/src/plugin/host.rs",
-  "crates/opentide-connectors/src/progress.rs",
   "crates/opentide-connectors/src/proxy.rs",
   "crates/opentide-connectors/src/reply.rs",
   "crates/opentide-connectors/src/runtime.rs",
