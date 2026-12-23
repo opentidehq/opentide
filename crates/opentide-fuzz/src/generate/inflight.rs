@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value, json};
 
 use super::Draw;
-use crate::choose;
+use crate::{choose, dispatch};
 
 /// The rule the records are of.
 pub const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
@@ -63,8 +63,8 @@ pub const FALCO_KEYS: [(&str, &str, bool); 4] = [
 ];
 
 /// The ids of a Falco record, in its order. An id is of one definition: a key
-/// has ids of its own ([`falco_id`]), and only a damaged record names one of
-/// these under two.
+/// has ids of its own ([`falco_id`]), and the few drawn as one of these may
+/// meet under two, which the replay refuses.
 const FALCO_IDS: [&str; 4] = ["100", "41", "42", "7"];
 
 /// The id of the definition at `at`: its own, or one any key may have.
@@ -713,6 +713,19 @@ fn moved(value: &mut Value, at: &str, name: Option<&str>) {
     }
 }
 
+/// Puts an [`odd`] value at `at` of `value`.
+fn replaced(draw: &mut Draw<'_, '_>, value: &mut Value, at: &str) {
+    if let Some(place) = value.pointer_mut(at) {
+        *place = odd(draw, place);
+    }
+}
+
+/// Gives the key at `at` of `value` another name.
+fn renamed(draw: &mut Draw<'_, '_>, value: &mut Value, at: &str) {
+    let name = draw.pick(&["note", "splunk", "sysdig", "nowhere", " lab", "displaced"]);
+    moved(value, at, Some(name));
+}
+
 /// The text of `value` with one of its values replaced, removed, renamed or
 /// turned around.
 pub fn altered(draw: &mut Draw<'_, '_>, value: &Value) -> String {
@@ -725,21 +738,12 @@ pub fn altered(draw: &mut Draw<'_, '_>, value: &Value) -> String {
         2 => "rename",
         else 1 => "turn",
     );
-    match what {
-        "replace" => {
-            let old = value.pointer(at).cloned().unwrap_or_default();
-            let new = odd(draw, &old);
-            if let Some(place) = out.pointer_mut(at) {
-                *place = new;
-            }
-        }
+    dispatch!(what;
+        "replace" => replaced(draw, &mut out, at),
         "remove" => moved(&mut out, at, None),
-        "rename" => {
-            let name = draw.pick(&["note", "splunk", "sysdig", "nowhere", " lab", "displaced"]);
-            moved(&mut out, at, Some(name));
-        }
-        _ => turned(&mut out, at),
-    }
+        "rename" => renamed(draw, &mut out, at),
+        else => turned(&mut out, at),
+    );
     state_text(&out)
 }
 

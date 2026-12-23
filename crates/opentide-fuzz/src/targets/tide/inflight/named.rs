@@ -24,8 +24,8 @@ use opentide_workspace::sysdig_falco::{Key, State, load_state, save_state, state
 
 use super::deployment::replayed_once;
 use super::{
-    ROOT, TENANT, Verdict, ensure, hold, keeps, leaves, load, no_id_lost, open_kept, outcomes,
-    read_falco, read_macros,
+    Marked, ROOT, TENANT, Taken, Verdict, ensure, hold, keeps, leaves, load, merged_closed,
+    merges_changes, no_id_lost, outcomes, read_falco, read_macros, reported, taken,
 };
 use crate::generate::Draw;
 use crate::generate::inflight::{self, FALCO_KEYS, Facts, MACRO_KEYS, Side, state_text, worn};
@@ -40,6 +40,14 @@ impl Answers {
     fn of(facts: Facts) -> Self {
         let states = ChangeStates::parse(&facts.text).unwrap_or_default();
         Self { facts, states }
+    }
+
+    /// What the retire does with a list: a `PREVIEW`-only tenant prunes an
+    /// entry the tip holds no more.
+    fn takes(&self, key: &impl Debug, list: &[Change]) -> Taken {
+        taken(list, &|change| self.closed(change), || {
+            self.release() == Some(false) && self.holds(key) == Some(false)
+        })
     }
 
     fn ask(&self, change: &Change) -> Merged {
@@ -96,40 +104,54 @@ fn sides(draw: &mut Draw<'_, '_>, places: usize) -> [Side; 3] {
 /// An entry's changes before a fold, and after it when it is still held.
 type Lists = (Vec<Change>, Option<Vec<Change>>);
 
-/// Each entry's outcome is one its answers allow: a `PREVIEW`-only tenant
-/// folds nothing, a displacement has the forge's word, abandoned is what every
-/// change closed, and an entry stays in the record exactly when its outcome
-/// says so, with its open changes.
+/// What the state file has under an entry's key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InState {
+    Nothing,
+    /// The entry itself: its id, or for a macro its key.
+    Same,
+    /// Another id.
+    Other,
+}
+
+/// Each entry's outcome is the one its answers call for ("Name-keyed state in
+/// pull requests"): the fold takes what a merged change holds on a tenant that
+/// takes `RELEASE`, and puts another id aside only with the forge's word. An
+/// entry stays in the record exactly when its outcome says so, with the
+/// changes it should list.
 fn by_the_rules<K: Debug>(
     folded: &[FoldedEntry<K>],
     answers: &Answers,
+    in_state: &dyn Fn(&K) -> InState,
     lists: &dyn Fn(&K) -> Lists,
 ) -> Verdict {
+    let release = answers.release() == Some(true);
     for entry in folded {
         let (before, after) = lists(&entry.key);
         let wrong = |what: &str| format!("{what}: {entry:?}\n was {before:?}\n now {after:?}");
+        // These changes have no version: an unasked one keeps its mark.
+        let marked = Marked::of(&before, &|change| answers.ask(change), None);
+        let expected = match in_state(&entry.key) {
+            _ if marked.abandoned() => "Abandoned",
+            _ if !marked.folds(release) => "Kept",
+            InState::Nothing => "Moved",
+            InState::Same => "Confirmed",
+            InState::Other if marked.confirmed => "Displaced",
+            InState::Other => "Kept",
+        };
+        let outcome = format!("{:?}", entry.outcome);
+        ensure(outcome.split('(').next() == Some(expected), || {
+            wrong(&format!("not {expected}"))
+        })?;
         let stays = matches!(entry.outcome, NamedOutcome::Kept | NamedOutcome::Abandoned);
-        ensure(stays || answers.release() == Some(true), || {
-            wrong("a PREVIEW-only tenant is folded")
-        })?;
-        let closed = before.iter().all(|change| answers.closed(change));
-        ensure(closed == (entry.outcome == NamedOutcome::Abandoned), || {
-            wrong("abandoned is what every change closed")
-        })?;
-        let merged = before
-            .iter()
-            .any(|change| answers.ask(change) == Merged::MergedIntoDefault);
-        ensure(
-            merged || !matches!(entry.outcome, NamedOutcome::Displaced(_)),
-            || wrong("displaced without the forge's word"),
-        )?;
         ensure(stays == after.is_some(), || {
             wrong("the record keeps a folded entry, or loses a kept one")
         })?;
-        let open = after
-            .as_ref()
-            .is_none_or(|after| open_kept(&before, after, &|change| answers.ask(change)));
-        ensure(open, || wrong("an open change is gone"))?;
+        if let Some(after) = &after {
+            marked
+                .relisted(release, after, &entry.closed)
+                .map_err(|what| wrong(&what))?;
+        }
     }
     Ok(())
 }
@@ -164,6 +186,47 @@ fn spares<K: Debug>(
         )?;
     }
     Ok(())
+}
+
+/// A plan retires each entry no open and no merged change holds (or that a
+/// `PREVIEW`-only tenant prunes) and each listed id, and nothing else; every
+/// other entry keeps its other changes. `entries` are the record's, each with
+/// its changes in the plan's; `ids` counts the listed ids.
+fn complete<'c, K: Debug + PartialEq + Clone + 'c>(
+    entries: impl Iterator<Item = (&'c K, &'c [Change], &'c [Change])>,
+    ids: usize,
+    (retirements, merged): (&[NamedRetirement<K>], &[(K, Change)]),
+    answers: &Answers,
+) -> Verdict {
+    let mut expected = 0;
+    let mut reported = Vec::new();
+    for (key, list, left) in entries {
+        let found = retirements
+            .iter()
+            .find(|found| found.held == NamedHeld::Entry && found.key == *key);
+        let taken = answers.takes(key, list);
+        let right = match &taken {
+            Taken::Stays(kept) => found.is_none() && left == kept,
+            Taken::Retires(gone) => {
+                expected += 1;
+                found.is_some_and(|found| found.closed == *gone) && left == gone
+            }
+        };
+        ensure(right, || {
+            format!("{key:?} is not {taken:?}: {found:?}, its changes {left:?}")
+        })?;
+        reported.extend(
+            merged_closed(list, &|change| answers.closed(change))
+                .into_iter()
+                .map(|change| (key.clone(), change)),
+        );
+    }
+    ensure(retirements.len() == expected + ids, || {
+        format!("not {expected} entries and {ids} ids: {retirements:?}")
+    })?;
+    ensure(merged == reported, || {
+        format!("reports {merged:?} merged and closed, not {reported:?}")
+    })
 }
 
 /// A failed retirement is kept, any other forgotten: `holds` says whether the
@@ -253,10 +316,15 @@ fn falco_fold(record: &FalcoRecord, state: &State, answers: &Answers) {
         }
     };
     let (before, after) = ((record, state), (&next, &next_state));
+    let in_state = |key: &Key| match (state.get(key), record.get(key)) {
+        (Some(held), Some(entry)) if held.id == entry.id => InState::Same,
+        (Some(_), _) => InState::Other,
+        (None, _) => InState::Nothing,
+    };
     hold("inflight_falco_ids", falco_keeps(before, after));
     hold(
         "inflight_falco_rules",
-        by_the_rules(&folded, answers, &|key| {
+        by_the_rules(&folded, answers, &in_state, &|key| {
             let list = |record: &FalcoRecord| record.get(key).map(|entry| entry.changes.clone());
             (list(record).unwrap_or_default(), list(&next))
         }),
@@ -393,11 +461,12 @@ fn falco_replay(base: &FalcoRecord, ours: &FalcoRecord, tip: &FalcoRecord) {
         let mut after = tip.clone();
         replay_falco(base, ours, &mut after, "falco/lab.json").map(|conflicts| (after, conflicts))
     };
-    let after = match run(base, tip) {
-        Ok((after, _)) => after,
+    let (after, conflicts) = match run(base, tip) {
+        Ok(replayed) => replayed,
         Err(error) => {
             // Two entries of one id cannot be told apart: it is refused, and
-            // the caller writes nothing.
+            // the caller writes nothing. The generator draws one now and then,
+            // so that the refusal runs.
             let refused =
                 shares_an_id(&[base, ours, tip]) && error.code == "deployment_state_shape";
             return hold(
@@ -407,11 +476,22 @@ fn falco_replay(base: &FalcoRecord, ours: &FalcoRecord, tip: &FalcoRecord) {
         }
     };
     hold("inflight_replay_form", leaves(read_falco, &after));
-    if shares_an_id(&[base, ours, tip]) {
+    let records = [base, ours, tip];
+    if shares_an_id(&records) {
         return;
+    }
+    // An id in both lists, which opentide does not mean to write either, has
+    // had its result read back: what follows is of records that list it once.
+    let once = records.map(listed_once);
+    if records != once.each_ref() {
+        return falco_replay(&once[0], &once[1], &once[2]);
     }
     let ids = [base, ours, tip, &after].map(falco_ids);
     hold("inflight_replay_ids", no_id_lost(ids.each_ref()));
+    hold(
+        "inflight_replay_rules",
+        falco_by_the_replay([base, ours, tip, &after], &conflicts),
+    );
     hold(
         "inflight_replay_twice",
         replayed_once(&after, run(base, &after)),
@@ -429,6 +509,70 @@ fn falco_replay(base: &FalcoRecord, ours: &FalcoRecord, tip: &FalcoRecord) {
     );
 }
 
+/// [`super::deployment`]'s check of a replay, for a Falco record: whose id
+/// each key has after it, the changes of a key both sides bind alike, the
+/// conflicts, and no id a run took out of a list back in it.
+fn falco_by_the_replay(
+    [base, ours, tip, after]: [&FalcoRecord; 4],
+    conflicts: &[String],
+) -> Verdict {
+    let wrong =
+        |what: &str| format!("{what}:\n{base:?}\n{ours:?}\n{tip:?}\n{after:?}\n{conflicts:?}");
+    let lists = |list: &[FalcoId], key: &Key, id: &str| {
+        list.iter().any(|held| held.key == *key && held.id == id)
+    };
+    let retired = |key: &Key, id: &str| {
+        let holds = |record: &FalcoRecord| {
+            lists(&record.displaced, key, id)
+                || lists(&record.duplicates, key, id)
+                || record.get(key).is_some_and(|entry| entry.id == id)
+        };
+        holds(base) && !holds(ours)
+    };
+    let keys: BTreeSet<&Key> = [base, ours, tip, after]
+        .iter()
+        .flat_map(|record| record.entries.iter().map(|entry| &entry.key))
+        .collect();
+    let mut expected = Vec::new();
+    for key in keys {
+        let sides = [base, ours, tip, after].map(|record| record.get(key));
+        let [was, run, held, now] = sides.map(|entry| entry.map(|entry| entry.id.as_str()));
+        let rebound = run.is_some() && run != was;
+        let right = if rebound || held.is_none() {
+            now == run || (!rebound && now.is_none())
+        } else {
+            now == held || now.is_none()
+        };
+        ensure(right, || wrong(&format!("{key:?} has another id")))?;
+        if let (true, Some(run), Some(held)) = (rebound, run, held)
+            && held != run
+            && Some(held) != was
+            && !retired(key, held)
+        {
+            expected.push(vec![
+                key.name.clone(),
+                format!("kept \"{run}\""),
+                format!("had \"{held}\""),
+            ]);
+        }
+        if run.is_some() && run == held && (was.is_none() || was == run) {
+            let changes = sides.map(|entry| entry.map_or(&[][..], |entry| &entry.changes));
+            merges_changes(changes).map_err(|what| wrong(&what))?;
+        }
+    }
+    for (was, now) in [
+        (&base.displaced, &after.displaced),
+        (&base.duplicates, &after.duplicates),
+    ] {
+        for held in was.iter().filter(|held| retired(&held.key, &held.id)) {
+            ensure(!now.contains(held), || {
+                wrong(&format!("{held:?} is listed again"))
+            })?;
+        }
+    }
+    reported(conflicts, &expected)
+}
+
 /// Whether two keys of `records` have one id, which Sysdig gives to one
 /// definition.
 fn shares_an_id(records: &[&FalcoRecord]) -> bool {
@@ -442,6 +586,15 @@ fn shares_an_id(records: &[&FalcoRecord]) -> bool {
             .chain(lists.map(|held| (held.id.as_str(), &held.key)))
             .any(|(id, key)| *keys.entry(id).or_insert(key) != key)
     })
+}
+
+/// `record` with an id both lists name under `displaced` alone, where the
+/// spec keeps it.
+fn listed_once(record: &FalcoRecord) -> FalcoRecord {
+    let mut out = record.clone();
+    out.duplicates
+        .retain(|held| !record.displaced.contains(held));
+    out
 }
 
 /// `record` without the listed ids one of its entries binds, which a replay
@@ -477,6 +630,19 @@ fn falco_retire(draw: &mut Draw<'_, '_>, record: &FalcoRecord, state: &State, an
         spares(&planned.retirements, answers, &named, &|id| {
             bound.contains(id) || own.contains(id)
         }),
+    );
+    hold(
+        "inflight_falco_retires",
+        complete(
+            record.entries.iter().map(|entry| {
+                let left = planned.record.get(&entry.key);
+                let left = left.map_or(&[][..], |entry| &entry.changes);
+                (&entry.key, entry.changes.as_slice(), left)
+            }),
+            record.displaced.len() + record.duplicates.len(),
+            (&planned.retirements, &planned.merged),
+            answers,
+        ),
     );
     hold("inflight_falco_order", appends_first(&planned.retirements));
     let drawn = outcomes(draw, planned.retirements.len());
@@ -561,9 +727,16 @@ fn macros_fold(record: &MacrosRecord, held: &dyn Fn(&MacroKey) -> bool, answers:
             );
         }
     };
+    let in_state = |key: &MacroKey| {
+        if held(key) {
+            InState::Same
+        } else {
+            InState::Nothing
+        }
+    };
     hold(
         "inflight_macros_rules",
-        by_the_rules(&folded.entries, answers, &|key| {
+        by_the_rules(&folded.entries, answers, &in_state, &|key| {
             let list = |record: &MacrosRecord| record.get(key).map(|entry| entry.changes.clone());
             (list(record).unwrap_or_default(), list(&next))
         }),
@@ -619,8 +792,8 @@ fn macros_replay(base: &MacrosRecord, ours: &MacrosRecord, tip: &MacrosRecord) {
         let mut after = tip.clone();
         replay_macros(base, ours, &mut after, "macros/lab.json").map(|conflicts| (after, conflicts))
     };
-    let after = match run(base, tip) {
-        Ok((after, _)) => after,
+    let (after, conflicts) = match run(base, tip) {
+        Ok(replayed) => replayed,
         Err(error) => {
             return hold(
                 "inflight_replay",
@@ -629,6 +802,10 @@ fn macros_replay(base: &MacrosRecord, ours: &MacrosRecord, tip: &MacrosRecord) {
         }
     };
     hold("inflight_replay_form", leaves(read_macros, &after));
+    hold(
+        "inflight_replay_rules",
+        macros_by_the_replay([base, ours, tip, &after], &conflicts),
+    );
     hold(
         "inflight_replay_twice",
         replayed_once(&after, run(base, &after)),
@@ -644,6 +821,29 @@ fn macros_replay(base: &MacrosRecord, ours: &MacrosRecord, tip: &MacrosRecord) {
         "inflight_replay_unchanged",
         replayed_once(&unchanged, run(ours, tip)),
     );
+}
+
+/// A macro has no id, so each key's changes merge whoever wrote them, and the
+/// entry goes exactly when none is left: a conflict when both sides still
+/// held it, since it can be set aside nowhere.
+fn macros_by_the_replay(
+    [base, ours, tip, after]: [&MacrosRecord; 4],
+    conflicts: &[String],
+) -> Verdict {
+    let keys: BTreeSet<&MacroKey> = [base, ours, tip, after]
+        .iter()
+        .flat_map(|record| record.entries.iter().map(|entry| &entry.key))
+        .collect();
+    let mut expected = Vec::new();
+    for key in keys {
+        let sides = [base, ours, tip, after].map(|record| record.get(key));
+        let changes = sides.map(|entry| entry.map_or(&[][..], |entry| &entry.changes));
+        merges_changes(changes).map_err(|what| format!("{key:?}: {what}"))?;
+        if sides[1].is_some() && sides[2].is_some() && sides[3].is_none() {
+            expected.push(vec![format!("{}/{}({})", key.app, key.name, key.arity)]);
+        }
+    }
+    reported(conflicts, &expected)
 }
 
 fn macros_retire(
@@ -664,6 +864,19 @@ fn macros_retire(
     hold(
         "inflight_macros_owned",
         spares(&planned.retirements, answers, &named, &|_| false),
+    );
+    hold(
+        "inflight_macros_retires",
+        complete(
+            record.entries.iter().map(|entry| {
+                let left = planned.record.get(&entry.key);
+                let left = left.map_or(&[][..], |entry| &entry.changes);
+                (&entry.key, entry.changes.as_slice(), left)
+            }),
+            0,
+            (&planned.retirements, &planned.merged),
+            answers,
+        ),
     );
     let drawn = outcomes(draw, planned.retirements.len());
     let settled = settle_macros(planned.clone(), &drawn);
@@ -814,6 +1027,10 @@ mod tests {
         assert_eq!(unlisted(&both), record("41", 1, &["7"]));
         both.displaced = vec![FalcoId::new(key("n", false), "41")];
         assert_eq!(unlisted(&both), record("41", 1, &[]));
+
+        let mut twice = record("41", 1, &["7"]);
+        twice.duplicates = twice.displaced.clone();
+        assert_eq!(listed_once(&twice), record("41", 1, &["7"]));
     }
 
     #[test]
@@ -838,21 +1055,156 @@ mod tests {
                 closed: Vec::new(),
             }]
         };
-        let judged = |outcome, release, before: u64, after: Option<u64>| {
-            by_the_rules(&entry(outcome), &answers(release), &|_| {
-                (list(before), after.map(list))
+        let judged = |outcome, release, state: InState, before: u64, after: Option<u64>| {
+            by_the_rules(&entry(outcome), &answers(release), &|_| state, &|_| {
+                let merged = |number| {
+                    let mut list = list(number);
+                    list[0].merged = number == 1;
+                    list
+                };
+                (list(before), after.map(merged))
             })
         };
-        assert_eq!(judged(NamedOutcome::Moved, true, 1, None), Ok(()));
-        assert!(judged(NamedOutcome::Moved, false, 1, None).is_err());
-        assert!(judged(NamedOutcome::Moved, true, 1, Some(1)).is_err());
-        assert!(judged(NamedOutcome::Moved, true, 3, None).is_err());
-        assert!(judged(NamedOutcome::Displaced("7".into()), true, 2, None).is_err());
-        assert_eq!(judged(NamedOutcome::Kept, false, 2, Some(2)), Ok(()));
-        assert!(judged(NamedOutcome::Kept, false, 2, None).is_err());
-        assert!(judged(NamedOutcome::Kept, false, 2, Some(1)).is_err());
-        assert_eq!(judged(NamedOutcome::Abandoned, false, 3, Some(3)), Ok(()));
-        assert!(judged(NamedOutcome::Abandoned, false, 2, Some(2)).is_err());
+        let displaced = || NamedOutcome::Displaced("7".into());
+        use InState::{Nothing, Other, Same};
+        assert_eq!(judged(NamedOutcome::Moved, true, Nothing, 1, None), Ok(()));
+        assert_eq!(judged(NamedOutcome::Confirmed, true, Same, 1, None), Ok(()));
+        assert_eq!(judged(displaced(), true, Other, 1, None), Ok(()));
+        assert!(judged(NamedOutcome::Confirmed, true, Nothing, 1, None).is_err());
+        assert!(judged(NamedOutcome::Moved, true, Same, 1, None).is_err());
+        assert!(judged(NamedOutcome::Moved, true, Other, 1, None).is_err());
+        assert!(judged(NamedOutcome::Kept, true, Nothing, 1, Some(1)).is_err());
+        assert!(judged(NamedOutcome::Moved, false, Nothing, 1, None).is_err());
+        assert!(judged(NamedOutcome::Moved, true, Nothing, 1, Some(1)).is_err());
+        assert!(judged(NamedOutcome::Moved, true, Nothing, 3, None).is_err());
+        // An open pull request's entry is not folded.
+        assert!(judged(NamedOutcome::Moved, true, Nothing, 2, None).is_err());
+        assert!(judged(NamedOutcome::Confirmed, true, Same, 2, None).is_err());
+        assert!(judged(displaced(), true, Other, 2, None).is_err());
+        assert_eq!(judged(NamedOutcome::Kept, false, Same, 2, Some(2)), Ok(()));
+        assert!(judged(NamedOutcome::Kept, false, Same, 2, None).is_err());
+        assert!(judged(NamedOutcome::Kept, false, Same, 2, Some(1)).is_err());
+        let abandoned = || NamedOutcome::Abandoned;
+        assert_eq!(judged(abandoned(), false, Same, 3, Some(3)), Ok(()));
+        assert!(judged(abandoned(), false, Same, 2, Some(2)).is_err());
+        // Merged by an earlier fold, the forge not asked: another id stays.
+        let stored = |outcome, after: Option<Vec<Change>>| {
+            let mut before = list(9);
+            before[0].merged = true;
+            by_the_rules(&entry(outcome), &answers(true), &|_| Other, &|_| {
+                (before.clone(), after.clone())
+            })
+        };
+        let mut kept = list(9);
+        kept[0].merged = true;
+        assert_eq!(stored(NamedOutcome::Kept, Some(kept)), Ok(()));
+        assert!(stored(displaced(), None).is_err());
+    }
+
+    /// What [`complete`] says of a Falco plan of `record`.
+    fn judged_complete(record: &FalcoRecord, plan: &NamedPlan<FalcoRecord, Key>) -> Verdict {
+        complete(
+            record.entries.iter().map(|entry| {
+                let left = plan.record.get(&entry.key);
+                let left = left.map_or(&[][..], |entry| &entry.changes);
+                (&entry.key, entry.changes.as_slice(), left)
+            }),
+            record.displaced.len() + record.duplicates.len(),
+            (&plan.retirements, &plan.merged),
+            &answers(false),
+        )
+    }
+
+    #[test]
+    fn a_named_plan_that_retires_too_much_or_too_little_is_seen() {
+        let closed = record("41", 3, &["7"]);
+        let plan = planned(false, &closed);
+        assert_eq!(judged_complete(&closed, &plan), Ok(()));
+        let mut none = plan.clone();
+        none.retirements.clear();
+        assert!(judged_complete(&closed, &none).is_err());
+        let mut fewer = plan.clone();
+        fewer.retirements.pop();
+        assert!(judged_complete(&closed, &fewer).is_err());
+        let mut lost = plan.clone();
+        lost.record.entries[0].changes.clear();
+        assert!(judged_complete(&closed, &lost).is_err());
+        // An open change holds it.
+        let open = record("41", 2, &["7"]);
+        let kept = planned(false, &open);
+        assert_eq!(judged_complete(&open, &kept), Ok(()));
+        let mut deletes = kept.clone();
+        deletes.retirements.push(plan.retirements[0].clone());
+        assert!(judged_complete(&open, &deletes).is_err());
+        // Marked merged, and reported closed: kept, and said.
+        let mut merged = record("41", 3, &[]);
+        merged.entries[0].changes[0].merged = true;
+        let plan = planned(false, &merged);
+        assert_eq!(judged_complete(&merged, &plan), Ok(()));
+        let mut silent = plan;
+        silent.merged.clear();
+        assert!(judged_complete(&merged, &silent).is_err());
+    }
+
+    #[test]
+    fn a_named_replay_that_breaks_a_rule_is_seen() {
+        let none = FalcoRecord {
+            entries: Vec::new(),
+            ..record("41", 1, &[])
+        };
+        let (ours, tip) = (record("41", 1, &[]), record("42", 2, &[]));
+        let mut after = tip.clone();
+        let conflicts = replay_falco(&none, &ours, &mut after, "p").expect("replays");
+        let judged = |base: &FalcoRecord, after: &FalcoRecord, conflicts: &[String]| {
+            falco_by_the_replay([base, &ours, &tip, after], conflicts)
+        };
+        assert_eq!(judged(&none, &after, &conflicts), Ok(()));
+        assert!(judged(&none, &after, &[]).is_err());
+        assert!(judged(&none, &tip, &conflicts).is_err());
+        // An id the run retired is listed again.
+        let listed = record("41", 1, &["7"]);
+        let back = |after: &FalcoRecord| falco_by_the_replay([&listed, &ours, &listed, after], &[]);
+        assert_eq!(back(&ours), Ok(()));
+        assert!(back(&listed).is_err());
+
+        let macros = |changed: &[u64]| {
+            let entries: Vec<Value> = changed
+                .iter()
+                .map(|number| {
+                    json!({"app": "search", "name": "m", "arity": 0, "owner": "nobody",
+                           "sharing": "app", "changes": changes(*number)})
+                })
+                .collect();
+            let value = json!({"schema": "splunk.macros.inflight::1.0", "tenant": TENANT,
+                "entries": entries});
+            MacrosRecord {
+                entries: value["entries"]
+                    .as_array()
+                    .filter(|entries| !entries.is_empty())
+                    .map(|_| read_macros(&value.to_string()).expect("reads").entries)
+                    .unwrap_or_default(),
+                ..read_macros(
+                    &json!({"schema": "splunk.macros.inflight::1.0", "tenant": TENANT,
+                    "entries": [{"app": "a", "name": "m", "arity": 0, "owner": "nobody",
+                                 "sharing": "app", "changes": changes(1)}]})
+                    .to_string(),
+                )
+                .expect("reads")
+            }
+        };
+        let (none, tip) = (macros(&[]), macros(&[2]));
+        let judged = |after: &MacrosRecord, conflicts: &[String]| {
+            macros_by_the_replay([&none, &none, &tip, after], conflicts)
+        };
+        assert_eq!(judged(&tip, &[]), Ok(()));
+        assert!(judged(&none, &[]).is_err());
+        // Both sides emptied it: the conflict is said.
+        let (base, ours) = (macros(&[1]), macros(&[2]));
+        let line = "deployment_state_conflict p search/m(0): no change".to_owned();
+        let emptied =
+            |conflicts: &[String]| macros_by_the_replay([&base, &ours, &base, &ours], conflicts);
+        assert_eq!(emptied(&[]), Ok(()));
+        assert!(emptied(&[line]).is_err());
     }
 
     fn planned(all: bool, record: &FalcoRecord) -> NamedPlan<FalcoRecord, Key> {

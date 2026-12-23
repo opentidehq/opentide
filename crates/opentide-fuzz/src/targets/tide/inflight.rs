@@ -28,6 +28,7 @@ mod named;
 mod states;
 mod writes;
 
+use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 
@@ -35,8 +36,8 @@ use arbitrary::Unstructured;
 use opentide_workspace::MemoryFs;
 use opentide_workspace::state::fold::Merged;
 use opentide_workspace::state::inflight::{
-    Change, DeploymentRecord, FalcoRecord, MacrosRecord, falco_record_dir, macros_record_dir,
-    record_dir,
+    Change, DeploymentRecord, FalcoRecord, Forge, MacrosRecord, falco_record_dir,
+    macros_record_dir, record_dir,
 };
 use opentide_workspace::state::retire::Outcome;
 use opentide_workspace::state::shard::StateError;
@@ -273,25 +274,200 @@ fn keeps(outcome: Option<&Outcome>) -> bool {
     !matches!(outcome, Some(Outcome::Deleted | Outcome::Left))
 }
 
-/// Whether every change of `before` the forge says is open is in `after`: no
-/// step forgets who holds a binding it keeps.
-fn open_kept(before: &[Change], after: &[Change], ask: &dyn Fn(&Change) -> Merged) -> bool {
-    before
+/// A change's identity in a list.
+fn key(change: &Change) -> (Forge, u64) {
+    (change.forge, change.number)
+}
+
+/// A binding's list after the forge's answers (deployment-state, "On merge
+/// (fold)", step 1), as the spec says it.
+struct Marked {
+    /// The changes that did not close, each merged or not.
+    list: Vec<Change>,
+    /// The ones that did.
+    closed: Vec<Change>,
+    /// Whether the forge itself says one merged.
+    confirmed: bool,
+}
+
+impl Marked {
+    /// `tip_version` is the rule's on the default branch: what decides for a
+    /// change the forge was not asked about.
+    fn of(list: &[Change], ask: &dyn Fn(&Change) -> Merged, tip_version: Option<u64>) -> Self {
+        let (closed, held): (Vec<_>, Vec<_>) = list
+            .iter()
+            .cloned()
+            .partition(|change| ask(change) == Merged::Closed);
+        let confirmed = held
+            .iter()
+            .any(|change| ask(change) == Merged::MergedIntoDefault);
+        let list = held
+            .into_iter()
+            .map(|change| Change {
+                merged: match ask(&change) {
+                    Merged::MergedIntoDefault => true,
+                    Merged::Unknown => {
+                        let reached = tip_version.zip(change.version);
+                        change.merged || reached.is_some_and(|(tip, version)| tip >= version)
+                    }
+                    Merged::Open | Merged::Closed => false,
+                },
+                ..change
+            })
+            .collect();
+        Self {
+            list,
+            closed,
+            confirmed,
+        }
+    }
+
+    /// Every change that held the binding closed.
+    fn abandoned(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// Whether the fold takes the binding: a merged change holds it, on a
+    /// tenant that takes `RELEASE`.
+    fn folds(&self, release: bool) -> bool {
+        release && self.list.iter().any(|change| change.merged)
+    }
+
+    /// What a binding the fold keeps lists after it: every change that did not
+    /// close, but on a `PREVIEW`-only tenant of the merged ones the newest
+    /// alone, which says the binding is live. An abandoned one keeps them all,
+    /// unmerged.
+    fn relisted(&self, release: bool, after: &[Change], closed: &[(Forge, u64)]) -> Verdict {
+        let wrong = |what: &str| format!("{what}: {after:?}, closed {closed:?}");
+        if self.abandoned() {
+            let all = self.closed.iter().map(|change| Change {
+                merged: false,
+                ..change.clone()
+            });
+            return ensure(after.iter().cloned().eq(all) && closed.is_empty(), || {
+                wrong("an abandoned binding's changes")
+            });
+        }
+        ensure(
+            self.closed.iter().map(key).eq(closed.iter().copied()),
+            || wrong("other changes closed"),
+        )?;
+        if release {
+            return ensure(after == self.list, || wrong("not the changes left"));
+        }
+        let split = |list: &[Change]| -> (Vec<Change>, Vec<Change>) {
+            list.iter().cloned().partition(|change| change.merged)
+        };
+        let ((merged, open), (kept, left)) = (split(&self.list), split(after));
+        ensure(left == open, || wrong("an open change is gone, or not"))?;
+        ensure(kept.len() == merged.len().min(1), || {
+            wrong("not one merged change")
+        })?;
+        // Two times in the one form that compares as text.
+        let earlier = |a: &str, b: &str| {
+            let plain = |at: &str| at.len() == 20 && at.ends_with('Z');
+            plain(a) && plain(b) && a < b
+        };
+        let newest = kept.iter().all(|kept| {
+            merged.contains(kept)
+                && merged.iter().all(|other| {
+                    kept.version > other.version
+                        || (kept.version == other.version
+                            && !earlier(&kept.recorded_at, &other.recorded_at))
+                })
+        });
+        ensure(newest, || wrong("not the newest merged change"))
+    }
+}
+
+/// What the retire does with a list ("Closed without merging").
+#[derive(Debug, PartialEq)]
+enum Taken {
+    /// Another change holds the binding: these, the closed ones taken out.
+    Stays(Vec<Change>),
+    /// None does, or only merged ones a `PREVIEW`-only tenant `prunes`.
+    Retires(Vec<Change>),
+}
+
+/// `closed` is what the forge says of a change; one the record marks merged
+/// is never taken as closed.
+fn taken(
+    list: &[Change],
+    closed: &dyn Fn(&Change) -> bool,
+    prunes: impl FnOnce() -> bool,
+) -> Taken {
+    let (gone, kept): (Vec<_>, Vec<_>) = list
         .iter()
-        .filter(|change| ask(change) == Merged::Open)
-        .all(|change| {
-            after
-                .iter()
-                .any(|held| (held.forge, held.number) == (change.forge, change.number))
-        })
+        .cloned()
+        .partition(|change| !change.merged && closed(change));
+    if kept.is_empty() {
+        Taken::Retires(gone)
+    } else if kept.iter().all(|change| change.merged) && prunes() {
+        Taken::Retires(list.to_vec())
+    } else {
+        Taken::Stays(kept)
+    }
+}
+
+/// The changes of `list` that closed and the record marks merged: a plan
+/// keeps and reports them.
+fn merged_closed(list: &[Change], closed: &dyn Fn(&Change) -> bool) -> Vec<Change> {
+    list.iter()
+        .filter(|change| change.merged && closed(change))
+        .cloned()
+        .collect()
+}
+
+/// `now` is what a replay leaves of one binding's lists ("Concurrency"): what
+/// either run added since `base` is there, what either removed is not (a
+/// retire or a fold took it), and a change both hold is the newer, merged if
+/// either has it merged.
+fn merges_changes([base, ours, tip, now]: [&[Change]; 4]) -> Verdict {
+    let find = |list: &[Change], at| list.iter().find(|change| key(change) == at).cloned();
+    let all: BTreeSet<_> = [base, ours, tip, now]
+        .iter()
+        .flat_map(|list| list.iter().map(key))
+        .collect();
+    for at in all {
+        let [was, run, held, left] = [base, ours, tip, now].map(|list| find(list, at));
+        let right = match (&run, &held) {
+            (Some(run), Some(held)) if was.as_ref() == Some(run) => left.as_ref() == Some(held),
+            (Some(run), Some(held)) => left.as_ref().is_some_and(|left| {
+                left.version == run.version.max(held.version)
+                    && left.merged == (run.merged || held.merged)
+                    && [run, held]
+                        .iter()
+                        .any(|side| side.recorded_at == left.recorded_at)
+            }),
+            _ if was.is_some() => left.is_none(),
+            _ => left == run.or(held),
+        };
+        ensure(right, || {
+            format!("{at:?} is {left:?}:\nbase {base:?}\nours {ours:?}\n tip {tip:?}")
+        })?;
+    }
+    Ok(())
+}
+
+/// A replay reports each conflict once: `expected` is, for each, what its line
+/// names.
+fn reported(conflicts: &[String], expected: &[Vec<String>]) -> Verdict {
+    let named = expected.iter().all(|parts| {
+        conflicts
+            .iter()
+            .any(|line| parts.iter().all(|part| line.contains(part.as_str())))
+    });
+    let form = |line: &String| line.starts_with("deployment_state_conflict ");
+    ensure(
+        named && conflicts.len() == expected.len() && conflicts.iter().all(form),
+        || format!("reports {conflicts:?}, not {expected:?}"),
+    )
 }
 
 /// A replay's ids: what `ours` or `tip` holds is held after it, but for an id
 /// `base` held that one of them dropped (a retire deleted it, or the fold
 /// moved it into the state).
-fn no_id_lost<T: Ord + Debug>(
-    [base, ours, tip, after]: [&std::collections::BTreeSet<T>; 4],
-) -> Verdict {
+fn no_id_lost<T: Ord + Debug>([base, ours, tip, after]: [&BTreeSet<T>; 4]) -> Verdict {
     for id in ours.union(tip) {
         let dropped = base.contains(id) && !(ours.contains(id) && tip.contains(id));
         ensure(dropped || after.contains(id), || {
@@ -305,7 +481,7 @@ fn no_id_lost<T: Ord + Debug>(
 mod tests {
     use super::*;
     use crate::generate::workspace::spread;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     /// Every mode runs, each on many inputs.
     #[test]
@@ -401,19 +577,120 @@ mod tests {
         assert_eq!(no_id_lost([&none, &none, &one, &one]), Ok(()));
     }
 
-    #[test]
-    fn an_open_change_that_goes_is_seen() {
-        let one = Change {
-            forge: opentide_workspace::state::inflight::Forge::GitHub,
-            number: 1,
+    fn change(number: u64, version: u64, merged: bool) -> Change {
+        Change {
+            forge: Forge::GitHub,
+            number,
             url: "u".into(),
-            version: Some(1),
-            recorded_at: "t".into(),
-            merged: false,
+            version: Some(version),
+            recorded_at: "2026-12-20T10:00:00Z".into(),
+            merged,
+        }
+    }
+
+    /// 1 is merged, 2 open, 3 closed, and the forge was not asked of others.
+    fn ask(change: &Change) -> Merged {
+        match change.number {
+            1 => Merged::MergedIntoDefault,
+            2 => Merged::Open,
+            3 => Merged::Closed,
+            _ => Merged::Unknown,
+        }
+    }
+
+    #[test]
+    fn a_kept_list_that_is_wrong_is_seen() {
+        let of = |numbers: &[u64]| -> Vec<Change> {
+            numbers.iter().map(|n| change(*n, *n, false)).collect()
         };
-        let list = [one];
-        assert!(!open_kept(&list, &[], &|_| Merged::Open));
-        assert!(open_kept(&list, &[], &|_| Merged::Closed));
-        assert!(open_kept(&list, &list, &|_| Merged::Open));
+        let marked = Marked::of(&of(&[1, 2, 3, 4, 5]), &ask, Some(4));
+        assert!(marked.confirmed && marked.folds(true) && !marked.folds(false));
+        let merged: Vec<bool> = marked.list.iter().map(|change| change.merged).collect();
+        assert_eq!(merged, [true, false, true, false]);
+        let gone = [(Forge::GitHub, 3)];
+        let all = marked.list.clone();
+        assert_eq!(marked.relisted(true, &all, &gone), Ok(()));
+        assert!(marked.relisted(true, &all, &[]).is_err());
+        assert!(marked.relisted(true, &all[1..], &gone).is_err());
+        // A PREVIEW-only tenant keeps the newest merged change, 4.
+        assert_eq!(marked.relisted(false, &all[1..], &gone), Ok(()));
+        assert!(marked.relisted(false, &all, &gone).is_err());
+        assert!(marked.relisted(false, &all[2..], &gone).is_err());
+        let older = [all[0].clone(), all[1].clone(), all[3].clone()];
+        assert!(marked.relisted(false, &older, &gone).is_err());
+        let none = [all[1].clone(), all[3].clone()];
+        assert!(marked.relisted(false, &none, &gone).is_err());
+        // Of one version, the later.
+        let mut later = change(1, 1, true);
+        later.recorded_at = "2026-12-22T09:30:00Z".into();
+        let tie = Marked::of(&[later.clone(), change(9, 1, true)], &ask, None);
+        assert_eq!(tie.relisted(false, &[later], &[]), Ok(()));
+        assert!(tie.relisted(false, &[change(9, 1, true)], &[]).is_err());
+
+        let closed = Marked::of(&[change(3, 1, true)], &ask, None);
+        assert!(closed.abandoned() && !closed.confirmed);
+        assert!(closed.relisted(true, &[], &[]).is_err());
+        assert_eq!(closed.relisted(true, &[change(3, 1, false)], &[]), Ok(()));
+        assert!(closed.relisted(true, &[change(3, 1, true)], &[]).is_err());
+        assert!(
+            closed
+                .relisted(true, &[change(3, 1, false)], &gone)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_list_is_taken_when_no_change_holds_it() {
+        let closed = |change: &Change| ask(change) == Merged::Closed;
+        let (open, merged, shut) = (change(2, 1, false), change(3, 1, true), change(3, 1, false));
+        let of = |list: &[&Change], prunes| {
+            let list: Vec<Change> = list.iter().map(|change| (*change).clone()).collect();
+            taken(&list, &closed, || prunes)
+        };
+        assert_eq!(of(&[&shut], false), Taken::Retires(vec![shut.clone()]));
+        assert_eq!(of(&[&open, &shut], true), Taken::Stays(vec![open]));
+        assert_eq!(of(&[&merged], false), Taken::Stays(vec![merged.clone()]));
+        assert_eq!(of(&[&merged], true), Taken::Retires(vec![merged.clone()]));
+        assert_eq!(merged_closed(&[shut, merged.clone()], &closed), [merged]);
+    }
+
+    #[test]
+    fn a_change_that_comes_back_or_goes_is_seen() {
+        let of = |numbers: &[u64]| -> Vec<Change> {
+            numbers.iter().map(|n| change(*n, 1, false)).collect()
+        };
+        let judged = |ours: &[u64], tip: &[u64], now: &[u64]| {
+            merges_changes([&of(&[1, 2]), &of(ours), &of(tip), &of(now)])
+        };
+        assert_eq!(judged(&[1, 2, 3], &[2, 4], &[2, 3, 4]), Ok(()));
+        // The change the tip removed, or the run removed, is back.
+        assert!(judged(&[1, 2], &[2], &[1, 2]).is_err());
+        assert!(judged(&[2], &[1, 2], &[1, 2]).is_err());
+        // An added one is gone.
+        assert!(judged(&[1, 2, 3], &[1, 2], &[1, 2]).is_err());
+        assert!(judged(&[1, 2], &[1, 2, 4], &[1, 2]).is_err());
+        // On both sides: the newer, merged if either is.
+        let both = |now: Change| {
+            let (run, held) = ([change(1, 3, false)], [change(1, 2, true)]);
+            merges_changes([&[], &run, &held, &[now]])
+        };
+        assert_eq!(both(change(1, 3, true)), Ok(()));
+        assert!(both(change(1, 2, true)).is_err());
+        assert!(both(change(1, 3, false)).is_err());
+        // The run did not touch it: the tip's.
+        let (old, new) = ([change(1, 1, false)], [change(1, 2, false)]);
+        assert_eq!(merges_changes([&old, &old, &new, &new]), Ok(()));
+        assert!(merges_changes([&old, &old, &new, &old]).is_err());
+    }
+
+    #[test]
+    fn a_conflict_not_reported_is_seen() {
+        let line = "deployment_state_conflict p s/lab: kept \"41\", had \"42\"".to_owned();
+        let expected = [vec!["s/lab".to_owned(), "kept \"41\"".to_owned()]];
+        assert_eq!(reported(std::slice::from_ref(&line), &expected), Ok(()));
+        assert!(reported(&[], &expected).is_err());
+        assert!(reported(std::slice::from_ref(&line), &[]).is_err());
+        assert!(reported(&["s/lab: kept \"41\"".to_owned()], &expected).is_err());
+        assert!(reported(&[line], &[vec!["kept \"42\"".to_owned()]]).is_err());
     }
 }

@@ -21,7 +21,7 @@ use opentide_workspace::state::{
     record_created, record_deleted, record_sysdig,
 };
 
-use super::{ROOT, Verdict, ensure, hold, id_of, record_path};
+use super::{ROOT, Verdict, ensure, hold, id_of, key, record_path};
 use crate::generate::Draw;
 use crate::generate::inflight::{
     self, Act, DERIVED, FORGES, Op, PLACES, PLATFORMS, TENANTS, UUID, state_text, worn,
@@ -135,6 +135,23 @@ impl Files {
             record: DeploymentRecord::load(&fs, Path::new(ROOT), UUID).ok()?,
             shard: Shard::load(&fs, Path::new(ROOT), UUID).ok()?,
         })
+    }
+
+    /// The file a write of `production` reads and writes, alone: whether it
+    /// reads.
+    fn reads(&self, production: bool) -> bool {
+        let own = if production {
+            Self {
+                record: None,
+                shard: self.shard.clone(),
+            }
+        } else {
+            Self {
+                record: self.record.clone(),
+                shard: None,
+            }
+        };
+        own.state().is_some()
     }
 }
 
@@ -285,7 +302,7 @@ fn written(
             // an address, which no shard holds.
             let address = call.production() && call.op.platform == DERIVED;
             return ensure(
-                call.op.refused || address || before.state().is_none(),
+                call.op.refused || address || !before.reads(call.production()),
                 || format!("fails for no reason ({error}): {}", show()),
             );
         }
@@ -324,12 +341,24 @@ fn bound(call: &Call<'_>, was: &State, now: &State, answer: Option<&str>) -> Ver
         };
         *held == same
     });
+    // Two pull requests share one id: each adds itself, and leaves the other
+    // changes that hold it.
+    let others = |state: &State| -> Vec<Change> {
+        let list = state.record.changes_of(platform, tenant).iter();
+        list.filter(|held| key(held) != key(&call.change))
+            .cloned()
+            .collect()
+    };
+    let shared = others(was) == others(now);
+    // The record's rename of the shard's own rule, which a run reads over the
+    // shard's (row 3c, "Who reads it").
+    let of_shards = was.record.replaces_shards(&was.shard, platform, tenant);
     let expected = match call.act {
         Act::Create => {
             let object = call
                 .sysdig()
                 .is_none_or(|binding| now.record.sysdig_binding(tenant) == Some(binding));
-            answer == Some(call.id) && has == answer && listed && object
+            answer == Some(call.id) && has == answer && listed && shared && object
         }
         Act::Derive => {
             let lists = |record: &DeploymentRecord, id: &str| {
@@ -346,12 +375,20 @@ fn bound(call: &Call<'_>, was: &State, now: &State, answer: Option<&str>) -> Ver
                 && !lists(&now.record, call.id)
                 // The old copy is left for the cleanup, and the changes that
                 // held it do not follow (deployment-state 1.25).
-                && renamed.is_none_or(|had| lists(&now.record, had) && changes.len() == 1)
+                && match renamed {
+                    Some(had) => lists(&now.record, had) && changes.len() == 1,
+                    None => shared,
+                }
         }
+        // Whether the run is added to a rename's changes is not held: the
+        // writers leave the record alone here too, which the spec does not say
+        // (#4527).
+        Act::Use if of_shards => has == had && shared,
+        Act::Delete if of_shards => true,
         // The shard's binding wins: the record is left alone.
-        Act::Use if shards || had.is_none() => answer.is_none() && has == had,
-        Act::Use => answer == had && has == had && listed,
-        Act::Delete if shards => has == had,
+        Act::Use if shards || had.is_none() => answer.is_none() && was.record == now.record,
+        Act::Use => answer == had && has == had && listed && shared,
+        Act::Delete if shards => was.record == now.record,
         Act::Delete => has.is_none(),
         Act::Release => answer == Some(call.id) && now.shard.get(platform, tenant) == answer,
         Act::Retract => now.shard.get(platform, tenant).is_none(),
@@ -377,6 +414,23 @@ fn elsewhere(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     }
     ensure(was.record.displaced == now.record.displaced, || {
         "changes what the fold displaced".to_owned()
+    })?;
+    // A rename leaves its old address in its own place's list, which [`bound`]
+    // holds.
+    let duplicates = |state: &State| {
+        let own = (call.act == Act::Derive).then_some((call.platform, call.tenant));
+        let mut out = Vec::new();
+        for (platform, tenants) in &state.record.duplicates {
+            for (tenant, list) in tenants {
+                if Some((platform.as_str(), tenant.as_str())) != own {
+                    out.push((platform.clone(), tenant.clone(), list.clone()));
+                }
+            }
+        }
+        out
+    };
+    ensure(duplicates(was) == duplicates(now), || {
+        "changes the duplicates".to_owned()
     })?;
     ensure(
         was.record.extra == now.record.extra || now.record.is_empty(),
@@ -574,6 +628,34 @@ mod tests {
         assert_eq!(judged(released, &retract, &after(&[]).1, None), Ok(()));
         assert!(judged(released, &retract, &shard, None).is_err());
         assert_eq!(judged(released, &used, &shard, None), Ok(()));
+    }
+
+    #[test]
+    fn a_write_that_drops_another_change_is_seen() {
+        let create = op(Act::Create, 3, 1);
+        let mut second = create.clone();
+        second.change.number = 9;
+        let created = std::slice::from_ref(&create);
+        let alone = after(std::slice::from_ref(&second)).1;
+        for act in [Act::Create, Act::Use] {
+            second.act = act;
+            let both = after(&[create.clone(), second.clone()]).1;
+            assert_eq!(judged(created, &second, &both, Some("41")), Ok(()));
+            assert!(judged(created, &second, &alone, Some("41")).is_err());
+        }
+        // The duplicates of another place go.
+        let (old, new) = (op(Act::Derive, 4, 0), op(Act::Derive, 4, 1));
+        let renamed = [old, new.clone()];
+        let now = after(&[renamed[0].clone(), new.clone(), create.clone()]).1;
+        assert_eq!(judged(&renamed, &create, &now, Some("41")), Ok(()));
+        let fewer = after(&[new, create.clone()]).1;
+        assert!(judged(&renamed, &create, &fewer, Some("41")).is_err());
+        // The other file does not read: no reason for a production write to fail.
+        let broken = Files {
+            record: Some(b"{".to_vec()),
+            shard: None,
+        };
+        assert!(broken.reads(true) && !broken.reads(false));
     }
 
     #[test]

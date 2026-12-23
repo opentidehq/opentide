@@ -18,14 +18,18 @@ use opentide_workspace::state::{stores_ids, sysdig};
 use serde_json::Value;
 
 use super::{
-    ROOT, Verdict, ensure, hold, id_of, keeps, leaves, load, no_id_lost, open_kept, outcomes,
-    read_deployment, record_path, replaces_of,
+    Marked, ROOT, Taken, Verdict, ensure, hold, id_of, keeps, leaves, load, merged_closed,
+    merges_changes, no_id_lost, outcomes, read_deployment, record_path, replaces_of, reported,
+    taken,
 };
 use crate::generate::Draw;
 use crate::generate::inflight::{self, Facts, PLACES, UUID, state_text, worn};
 
 /// A platform, a tenant and an id (or an address) there.
 type Id = (String, String, String);
+
+/// The keys of a Sysdig binding that name the rule it replaces.
+const REPLACES: [&str; 3] = ["replaces", "replaces_name", "replaces_tuning"];
 
 /// A record's lists of ids.
 #[derive(Clone, Copy)]
@@ -258,7 +262,9 @@ pub(super) fn fold(draw: &mut Draw<'_, '_>) {
 
 /// No id is forgotten: what the record or the shard held is, after the fold,
 /// in one of them, but for an address production derives itself (the copy is
-/// its own: `Dropped`).
+/// its own: `Dropped`, which [`fate`] allows for nothing else). The rule a
+/// folded Sysdig binding was replacing is not followed: a duplicate or a
+/// confirmed one leaves without its `replaces` (deployment-state 1.25).
 fn keeps_ids(
     before: (&DeploymentRecord, &Shard),
     after: (&DeploymentRecord, &Shard),
@@ -291,8 +297,47 @@ fn keeps_ids(
     })
 }
 
-/// Each binding's outcome is one its answers allow, and the shard changes
-/// where it says and nowhere else.
+/// What the fold makes of the binding of `platform` on `tenant` ("On merge
+/// (fold)", step 2).
+fn fate(
+    before: (&DeploymentRecord, &Shard),
+    (platform, tenant): (&str, &str),
+    marked: &Marked,
+    answers: &Answers,
+) -> &'static str {
+    let id = before.0.get(platform, tenant).unwrap_or_default();
+    let shards = before.1.get(platform, tenant);
+    if marked.abandoned() {
+        "Abandoned"
+    } else if !marked.folds(answers.release(platform, tenant) == Some(true)) {
+        "Kept"
+    } else if derived(platform, id) {
+        if answers.derives(platform, tenant, id) == Some(true) {
+            "Dropped"
+        } else {
+            "Duplicate"
+        }
+    } else if shards.is_none() {
+        "Moved"
+    } else if shards == Some(id) {
+        "Confirmed"
+    } else if !marked.confirmed {
+        "Duplicate"
+    } else if before.0.replaces_shards(before.1, platform, tenant) {
+        "Moved"
+    } else {
+        "Displaced"
+    }
+}
+
+/// The name of an outcome or an action, without what it carries.
+fn named(value: &impl std::fmt::Debug) -> String {
+    let text = format!("{value:?}");
+    text.split('(').next().unwrap_or_default().to_owned()
+}
+
+/// Each binding's outcome is the one its answers call for ([`fate`]), a kept
+/// one lists the changes it should, and the shard changes
 fn by_the_rules(
     before: (&DeploymentRecord, &Shard),
     after: (&DeploymentRecord, &Shard),
@@ -307,27 +352,31 @@ fn by_the_rules(
         let stays = matches!(binding.outcome, Fate::Kept | Fate::Abandoned);
         let wrong = |what: &str| format!("{what}: {binding:?}\nof {list:?}");
         let release = answers.release(platform, tenant) == Some(true);
-        ensure(release || stays, || {
-            wrong("a PREVIEW-only tenant is folded")
+        let marked = Marked::of(
+            list,
+            &|change| answers.ask(change),
+            answers.facts.tip_version,
+        );
+        let expected = fate(before, (platform, tenant), &marked, answers);
+        ensure(named(&binding.outcome) == expected, || {
+            wrong(&format!("not {expected}"))
         })?;
         ensure(stays == (after.0.get(platform, tenant) == own), || {
             wrong("the record keeps a folded binding, or loses a kept one")
         })?;
-        let closed = list.iter().all(|change| answers.closed(change));
-        ensure(closed == (binding.outcome == Fate::Abandoned), || {
-            wrong("abandoned is what every change closed")
-        })?;
         if stays {
             let kept = after.0.changes_of(platform, tenant);
-            ensure(open_kept(list, kept, &|change| answers.ask(change)), || {
-                wrong("an open change is gone")
-            })?;
+            marked
+                .relisted(release, kept, &binding.closed)
+                .map_err(|what| wrong(&what))?;
         }
-        if matches!(binding.outcome, Fate::Displaced(_)) {
-            let merged = list
-                .iter()
-                .any(|change| answers.ask(change) == Merged::MergedIntoDefault);
-            ensure(merged, || wrong("displaced without the forge's word"))?;
+        if let Fate::Duplicate(own_binding) = &binding.outcome {
+            let id = own.unwrap_or_default();
+            let clean = REPLACES.iter().all(|key| own_binding.get(key).is_none());
+            ensure(
+                clean && lists(after.0, List::Duplicates, (platform, tenant, id)),
+                || wrong("a duplicate is not listed, or still replaces a rule"),
+            )?;
         }
         if matches!(binding.outcome, Fate::Moved | Fate::Displaced(_)) {
             written.insert((platform, tenant));
@@ -465,8 +514,9 @@ pub(super) fn replay(draw: &mut Draw<'_, '_>) {
         let mut after = tip.clone();
         replay_deployment(base, ours, &mut after, &path).map(|conflicts| (after, conflicts))
     };
-    // A list that names the id its place binds, which opentide never writes
-    // and the reader takes: the replay's result is still one it reads.
+    // A list that names the id its place binds, or an id in both lists, which
+    // the reader takes and opentide does not mean to write (a displaced id
+    // stays under `displaced`): the replay's result is still one it reads.
     match run(&base, &ours, &tip) {
         Ok((after, _)) => hold("inflight_replay_form", leaves(read_deployment, &after)),
         Err(error) => hold(
@@ -474,9 +524,9 @@ pub(super) fn replay(draw: &mut Draw<'_, '_>) {
             Err(format!("records that read: {error}")),
         ),
     }
-    let [base, ours, tip] = [base, ours, tip].map(unlisted);
-    let after = match run(&base, &ours, &tip) {
-        Ok((after, _)) => after,
+    let [base, ours, tip] = [base, ours, tip].map(|record| listed_once(unlisted(record)));
+    let (after, conflicts) = match run(&base, &ours, &tip) {
+        Ok(replayed) => replayed,
         Err(error) => {
             return hold(
                 "inflight_replay",
@@ -487,6 +537,7 @@ pub(super) fn replay(draw: &mut Draw<'_, '_>) {
     let ids = [&base, &ours, &tip].map(|record| {
         let mut ids = held(record);
         ids.extend(replacements(&base, record));
+        ids.retain(|id| !delisted(&base, record, id));
         ids
     });
     let mut left = held(&after);
@@ -496,8 +547,8 @@ pub(super) fn replay(draw: &mut Draw<'_, '_>) {
         no_id_lost([&ids[0], &ids[1], &ids[2], &left]),
     );
     hold(
-        "inflight_replay_changes",
-        merges_changes([&base, &ours, &tip, &after]),
+        "inflight_replay_rules",
+        by_the_replay([&base, &ours, &tip, &after], &conflicts),
     );
     hold(
         "inflight_replay_unlisted",
@@ -515,43 +566,80 @@ pub(super) fn replay(draw: &mut Draw<'_, '_>) {
     );
 }
 
-/// Where every side binds one id, the replay's changes are the tip's with the
-/// run's delta: what either side added is there, what either removed is not
-/// (a retire or a fold took it, and a replay never brings it back).
-fn merges_changes([base, ours, tip, after]: [&DeploymentRecord; 4]) -> Verdict {
-    for (platform, tenants) in &base.platforms {
-        for (tenant, id) in tenants {
-            let same = |record: &DeploymentRecord| record.get(platform, tenant) == Some(id);
-            if !(same(ours) && same(tip)) {
-                continue;
+/// Each slot after a replay ("Concurrency"): a run that bound another rule
+/// takes it, and the third one it met there is the one true conflict; a run
+/// that did not leaves the tip's; where both sides bind one rule its changes
+/// merge; and an id either side took out of a list does not come back to it.
+fn by_the_replay(
+    [base, ours, tip, after]: [&DeploymentRecord; 4],
+    conflicts: &[String],
+) -> Verdict {
+    let mut expected = Vec::new();
+    for (platform, _) in inflight::PLATFORMS {
+        for tenant in inflight::TENANTS {
+            let [was, run, held, now] =
+                [base, ours, tip, after].map(|record| record.get(platform, tenant));
+            let wrong = |what: &str| {
+                format!("{what}: {platform} on {tenant}\n{base:?}\n{ours:?}\n{tip:?}\n{after:?}")
+            };
+            let rebound = run.is_some() && run != was;
+            let right = if rebound || held.is_none() {
+                now == run || (!rebound && now.is_none())
+            } else {
+                now == held || now.is_none()
+            };
+            ensure(right, || wrong("binds another rule"))?;
+            if let (true, Some(run), Some(held)) = (rebound, run, held)
+                && held != run
+                && Some(held) != was
+                && !delisted(base, ours, &triple(platform, tenant, held))
+            {
+                expected.push(vec![
+                    format!("{platform}/{tenant}:"),
+                    format!("kept \"{run}\""),
+                    format!("had \"{held}\""),
+                ]);
             }
-            let [was, run, held, now] = [base, ours, tip, after].map(|record| {
-                let list = record.changes_of(platform, tenant).iter();
-                list.map(|change| (change.forge, change.number))
-                    .collect::<BTreeSet<_>>()
-            });
-            let either: BTreeSet<_> = run.union(&held).copied().collect();
-            let expected: BTreeSet<_> = either
-                .into_iter()
-                .filter(|change| {
-                    !was.contains(change) || (run.contains(change) && held.contains(change))
-                })
-                .collect();
-            ensure(now == expected, || {
-                format!("{platform} on {tenant} lists {now:?}, not {expected:?}")
+            if run.is_some() && run == held && (was.is_none() || was == run) {
+                merges_changes(
+                    [base, ours, tip, after].map(|record| record.changes_of(platform, tenant)),
+                )
+                .map_err(|what| wrong(&what))?;
+            }
+        }
+    }
+    for id in held(base) {
+        let place = (id.0.as_str(), id.1.as_str(), id.2.as_str());
+        let lists = |record, list| lists(record, list, place);
+        for list in [List::Displaced, List::Duplicates] {
+            let removed = lists(base, list) && !lists(ours, list);
+            // One the run lists elsewhere now, or binds, may be set aside.
+            let gone = removed && (matches!(list, List::Displaced) || delisted(base, ours, &id));
+            ensure(!(gone && lists(after, list)), || {
+                format!("{id:?} is listed again: {base:?}\n{ours:?}\n{tip:?}\n{after:?}")
             })?;
         }
     }
-    Ok(())
+    reported(conflicts, &expected)
+}
+
+/// Whether `record` retired `id`: `base` lists it, and `record` holds it
+/// nowhere, though a binding may still say it replaces it.
+fn delisted(base: &DeploymentRecord, record: &DeploymentRecord, id: &Id) -> bool {
+    let place = (id.0.as_str(), id.1.as_str(), id.2.as_str());
+    let listed = [List::Displaced, List::Duplicates]
+        .into_iter()
+        .any(|list| lists(base, list, place));
+    listed && !held(record).contains(id)
 }
 
 /// The rules the Sysdig bindings of `record` replace. A replacement makes a
 /// new rule, so a binding of the rule `base` binds says no more than `base`.
 fn replacements(base: &DeploymentRecord, record: &DeploymentRecord) -> BTreeSet<Id> {
     let made = record.sysdig.iter().filter(|(tenant, object)| {
-        base.sysdig
-            .get(*tenant)
-            .is_none_or(|was| id_of(was) != id_of(object) || was == *object)
+        base.sysdig.get(*tenant).is_none_or(|was| {
+            id_of(was) != id_of(object) || replaces_of(was) == replaces_of(object)
+        })
     });
     replaced(made)
 }
@@ -590,6 +678,24 @@ fn unlisted(mut record: DeploymentRecord) -> DeploymentRecord {
     record
 }
 
+/// `record` with an id both lists name under `displaced` alone.
+fn listed_once(mut record: DeploymentRecord) -> DeploymentRecord {
+    let displaced = record.displaced.clone();
+    for (platform, tenants) in &mut record.duplicates {
+        for (tenant, list) in tenants.iter_mut() {
+            let first = displaced
+                .get(platform)
+                .and_then(|tenants| tenants.get(tenant));
+            list.retain(|binding| {
+                first.is_none_or(|first| first.iter().all(|held| id_of(held) != id_of(binding)))
+            });
+        }
+        tenants.retain(|_, list| !list.is_empty());
+    }
+    record.duplicates.retain(|_, tenants| !tenants.is_empty());
+    record
+}
+
 /// A replay that has nothing to bring (the run's delta is in the tip already,
 /// or empty) reports no conflict and leaves the tip.
 pub(super) fn replayed_once<R: PartialEq + std::fmt::Debug>(
@@ -621,6 +727,10 @@ pub(super) fn retire(draw: &mut Draw<'_, '_>) {
     hold(
         "inflight_retire_owned",
         spares(&record, &shard, &answers, &plan),
+    );
+    hold(
+        "inflight_retire_rules",
+        complete(&record, &shard, &answers, &plan),
     );
     hold("inflight_retire_order", in_order(&record, &plan));
     let drawn = outcomes(draw, plan.retirements.len());
@@ -683,64 +793,183 @@ fn entry<'r>(record: &'r DeploymentRecord, retirement: &Retirement) -> Option<&'
         .map(|(_, _, binding)| binding)
 }
 
-/// A plan never deletes what another record or a shard binds, what the record
-/// itself still binds, or what production deploys on a `RELEASE` tenant; and
-/// it asks for the marker wherever the record is not its own proof.
+/// The rule's shard or another record holds `id`, or a list of `record` names
+/// the one `record` itself binds (`held` elsewhere than in the binding).
+fn owned(
+    (record, shard, answers): (&DeploymentRecord, &Shard, &Answers),
+    (platform, tenant, id): (&str, &str, &str),
+    held: Held,
+) -> bool {
+    let replaced = shard
+        .sysdig
+        .get(tenant)
+        .filter(|_| platform == sysdig::PLATFORM)
+        .and_then(replaces_of);
+    shard.get(platform, tenant) == Some(id)
+        || replaced == Some(id)
+        || answers.elsewhere(platform, tenant, id) == Some(true)
+        || (held != Held::Binding && record.get(platform, tenant) == Some(id))
+}
+
+/// Where the record holds the entry that replaces the [`Held::Replaced`] rule
+/// `id`: the binding the plan retires, else a list.
+fn source(record: &DeploymentRecord, plan: &Plan, place: (&str, &str, &str)) -> Option<Held> {
+    let (platform, tenant, id) = place;
+    let binding = plan.retirements.iter().any(|retirement| {
+        retirement.held == Held::Binding
+            && (retirement.platform.as_str(), retirement.tenant.as_str()) == (platform, tenant)
+            && retirement.replaces.as_deref() == Some(id)
+    });
+    if binding {
+        return Some(Held::Binding);
+    }
+    [
+        (Held::Displaced, List::Displaced),
+        (Held::Duplicate, List::Duplicates),
+    ]
+    .into_iter()
+    .find(|(_, list)| {
+        listed(record, *list).iter().any(|(p, t, binding)| {
+            (*p, *t) == (platform, tenant) && replaces_of(binding) == Some(id)
+        })
+    })
+    .map(|(held, _)| held)
+}
+
+/// A plan deletes an id exactly when no shard, no other record and not the
+/// record's own binding holds it, and production does not deploy it on a
+/// `RELEASE` tenant ("The ownership check", "The `RELEASE`-tenant guard"); and
+/// it asks for the marker wherever the shard has not proved the rule.
 fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Plan) -> Verdict {
     for retirement in &plan.retirements {
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
         let id = retirement.id.as_str();
         let wrong = |what: &str| format!("{what}: {retirement:?}\nof {record:?}\nshard {shard:?}");
-        // A displaced id, and the rule it replaces: the shard proved them.
+        let place = (platform, tenant, id);
+        let from = if retirement.held == Held::Replaced {
+            source(record, plan, place)
+        } else {
+            Some(retirement.held)
+        };
+        let from = from.ok_or_else(|| wrong("no entry replaces it"))?;
         ensure(
-            retirement.marker_required
-                || matches!(retirement.held, Held::Displaced | Held::Replaced),
-            || wrong("no marker asked for"),
+            retirement.marker_required == (from != Held::Displaced),
+            || wrong("the marker is asked for, or not"),
         )?;
+        let production = answers.release(platform, tenant) == Some(true)
+            && if derived(platform, id) {
+                answers.derives(platform, tenant, id) == Some(true)
+            } else {
+                // A listed entry, and the rule it replaces, is its own proof; a
+                // replacement of the shard's own rule is not what production
+                // deploys, which is the shard's id.
+                from == Held::Binding
+                    && !(retirement.held == Held::Binding
+                        && record.replaces_shards(shard, platform, tenant))
+                    && answers.deploys(platform, tenant) == Some(true)
+            };
+        let expected = if owned((record, shard, answers), place, retirement.held) {
+            Action::Leave(Left::OwnedElsewhere)
+        } else if production {
+            Action::Leave(Left::Production)
+        } else {
+            Action::Delete
+        };
+        ensure(retirement.action == expected, || {
+            wrong(&format!("not {expected:?}"))
+        })?;
+    }
+    Ok(())
+}
+
+/// A plan retires what it should and nothing else: a binding once no open and
+/// no merged change holds it (or, on a `PREVIEW`-only tenant, only merged ones
+/// do and the tip no longer sends the rule there), every listed id, and the
+/// rule each of them replaces. Every other binding keeps its other changes.
+fn complete(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Plan) -> Verdict {
+    let closed = |change: &Change| answers.closed(change);
+    let retired = |(platform, tenant, id): (&str, &str, &str)| {
+        plan.retirements.iter().find(|retirement| {
+            (
+                retirement.platform.as_str(),
+                retirement.tenant.as_str(),
+                retirement.id.as_str(),
+            ) == (platform, tenant, id)
+        })
+    };
+    let mut bindings = 0;
+    let mut merged = Vec::new();
+    let mut entries: Vec<(&str, &str, &Value)> = Vec::new();
+    for (platform, tenants) in &record.changes {
+        for (tenant, list) in tenants {
+            let id = record.get(platform, tenant).unwrap_or_default();
+            let taken = taken(list, &closed, || {
+                answers.release(platform, tenant) == Some(false)
+                    && answers.targets(platform, tenant) == Some(false)
+            });
+            merged.extend(
+                merged_closed(list, &closed)
+                    .into_iter()
+                    .map(|change| (platform.clone(), tenant.clone(), change)),
+            );
+            let wrong = |what: &str| format!("{what}: {platform} on {tenant}, {taken:?}\n{plan:?}");
+            let binding =
+                retired((platform, tenant, id)).filter(|found| found.held == Held::Binding);
+            let left = plan.record.changes_of(platform, tenant);
+            match &taken {
+                Taken::Stays(kept) => {
+                    ensure(binding.is_none(), || wrong("retires what a change holds"))?;
+                    ensure(left == kept, || wrong("keeps other changes"))?;
+                }
+                Taken::Retires(gone) => {
+                    bindings += 1;
+                    ensure(binding.is_some_and(|found| found.closed == *gone), || {
+                        wrong("does not retire what no change holds")
+                    })?;
+                    ensure(left == list, || wrong("loses the changes to settle"))?;
+                    entries.extend(
+                        record
+                            .sysdig
+                            .get(tenant)
+                            .filter(|_| platform == sysdig::PLATFORM)
+                            .map(|object| (platform.as_str(), tenant.as_str(), object)),
+                    );
+                }
+            }
+        }
+    }
+    let others = plan
+        .retirements
+        .iter()
+        .all(|retirement| retirement.held == Held::Binding || retirement.closed.is_empty());
+    let all = plan.retirements.iter().filter(|r| r.held == Held::Binding);
+    ensure(others && all.count() == bindings, || {
+        format!("not {bindings} bindings, or closed changes of a listed id: {plan:?}")
+    })?;
+    ensure(plan.merged == merged, || {
+        format!(
+            "reports {:?} merged and closed, not {merged:?}",
+            plan.merged
+        )
+    })?;
+    for list in [List::Displaced, List::Duplicates] {
+        for (platform, tenant, binding) in listed(record, list) {
+            ensure(
+                retired((platform, tenant, id_of(binding))).is_some(),
+                || format!("a listed id is not retired: {binding:?} of {tenant}\n{plan:?}"),
+            )?;
+            entries.push((platform, tenant, binding));
+        }
+    }
+    for (platform, tenant, binding) in entries {
+        let Some(replaces) = replaces_of(binding) else {
+            continue;
+        };
+        let place = (platform, tenant, replaces);
         ensure(
-            retirement.closed.iter().all(|change| {
-                retirement.held == Held::Binding
-                    && record.changes_of(platform, tenant).contains(change)
-            }),
-            || wrong("closed changes the binding does not list"),
+            retired(place).is_some() || owned((record, shard, answers), place, Held::Replaced),
+            || format!("the rule {binding:?} of {tenant} replaces is not retired: {plan:?}"),
         )?;
-        let shards = shard.get(platform, tenant) == Some(id)
-            || (platform == sysdig::PLATFORM
-                && shard.sysdig.get(tenant).and_then(replaces_of) == Some(id));
-        let elsewhere = shards || answers.elsewhere(platform, tenant, id) == Some(true);
-        let own = retirement.held != Held::Binding && record.get(platform, tenant) == Some(id);
-        let release = answers.release(platform, tenant) == Some(true);
-        if retirement.action != Action::Delete {
-            let held = elsewhere || own;
-            ensure(
-                (retirement.action != Action::Leave(Left::OwnedElsewhere) || held)
-                    && (retirement.action != Action::Leave(Left::Production) || release),
-                || wrong("left for no reason"),
-            )?;
-            continue;
-        }
-        ensure(!elsewhere, || {
-            wrong("deletes what a shard or another record binds")
-        })?;
-        ensure(!own, || {
-            wrong("deletes the record's own binding through a list")
-        })?;
-        if !release {
-            continue;
-        }
-        if derived(platform, id) {
-            ensure(answers.derives(platform, tenant, id) == Some(false), || {
-                wrong("deletes an address the tip deploys")
-            })?;
-        } else if retirement.held == Held::Binding {
-            // A replacement of the shard's own rule: production deploys the
-            // shard's id, not this one.
-            let of_shards = record.replaces_shards(shard, platform, tenant);
-            ensure(
-                of_shards || answers.deploys(platform, tenant) == Some(false),
-                || wrong("deletes a rule the tip deploys"),
-            )?;
-        }
     }
     Ok(())
 }
@@ -766,7 +995,7 @@ fn in_order(record: &DeploymentRecord, plan: &Plan) -> Verdict {
             format!("replaces {expected:?}: {retirement:?}")
         })?;
         ensure(
-            ["replaces", "replaces_name", "replaces_tuning"]
+            REPLACES
                 .iter()
                 .all(|key| retirement.binding.get(key).is_none()),
             || format!("the binding to delete names another rule: {retirement:?}"),
@@ -797,12 +1026,6 @@ fn settles(
     outcomes: &[Outcome],
     settled: &DeploymentRecord,
 ) -> Verdict {
-    for (platform, tenant, change) in &plan.merged {
-        ensure(
-            plan.record.changes_of(platform, tenant).contains(change),
-            || format!("a merged change reported closed is gone: {change:?}"),
-        )?;
-    }
     let mut kept: BTreeSet<Id> = BTreeSet::new();
     let mut retired: BTreeSet<Id> = BTreeSet::new();
     for (index, retirement) in plan.retirements.iter().enumerate() {
@@ -908,12 +1131,6 @@ mod tests {
         let (mut next, mut next_shard) = (record.clone(), shard.clone());
         let folded = answers.fold(&mut next, &mut next_shard).expect("folds");
         (next, next_shard, folded)
-    }
-
-    /// The name of an outcome or an action, without what it carries.
-    fn named(value: &impl std::fmt::Debug) -> String {
-        let text = format!("{value:?}");
-        text.split('(').next().unwrap_or_default().to_owned()
     }
 
     /// What is drawn reaches every outcome of the fold, and every kind of
@@ -1073,6 +1290,20 @@ mod tests {
         let both = of(&json!({"lab": ["41", "7"], "prod": ["41"]}));
         assert_eq!(unlisted(both), of(&json!({"lab": ["7"], "prod": ["41"]})));
         assert!(unlisted(of(&json!({"lab": ["41"]}))).displaced.is_empty());
+        let mut twice = of(&json!({"lab": ["7"]}));
+        for (tenant, list) in [("lab", vec!["7", "8"]), ("prod", vec!["7"])] {
+            let list = list.into_iter().map(Value::from).collect();
+            twice.set_duplicates(S1, tenant, list).expect("sets");
+        }
+        let once = listed_once(twice.clone());
+        assert_eq!(once.displaced, twice.displaced);
+        assert_eq!(once.duplicates[S1]["lab"], ["8"]);
+        assert_eq!(once.duplicates[S1]["prod"], ["7"]);
+        twice
+            .set_duplicates(S1, "lab", vec![json!("7")])
+            .expect("sets");
+        twice.set_duplicates(S1, "prod", Vec::new()).expect("sets");
+        assert!(listed_once(twice).duplicates.is_empty());
     }
 
     #[test]
@@ -1081,32 +1312,6 @@ mod tests {
         assert!(replayed_once(&1, Ok((2, Vec::new()))).is_err());
         assert!(replayed_once(&1, Ok((1, vec!["conflict".into()]))).is_err());
         assert!(replayed_once(&1, Err(StateError::new("x", "y"))).is_err());
-    }
-
-    #[test]
-    fn a_change_that_comes_back_or_goes_is_seen() {
-        let of = |numbers: &[u64]| {
-            let mut out = record(&json!({S1: {"lab": "41"}}), 1, &json!({}));
-            let change = out.changes_of(S1, "lab")[0].clone();
-            out.changes[S1]["lab"] = numbers
-                .iter()
-                .map(|number| Change {
-                    number: *number,
-                    ..change.clone()
-                })
-                .collect();
-            out
-        };
-        let judged = |ours: &[u64], tip: &[u64], after: &[u64]| {
-            merges_changes([&of(&[1, 2]), &of(ours), &of(tip), &of(after)])
-        };
-        assert_eq!(judged(&[1, 2, 3], &[2, 4], &[2, 3, 4]), Ok(()));
-        // The change the tip removed, or the run removed, is back.
-        assert!(judged(&[1, 2], &[2], &[1, 2]).is_err());
-        assert!(judged(&[2], &[1, 2], &[1, 2]).is_err());
-        // An added one is gone.
-        assert!(judged(&[1, 2, 3], &[1, 2], &[1, 2]).is_err());
-        assert!(judged(&[1, 2], &[1, 2, 4], &[1, 2]).is_err());
     }
 
     #[test]
@@ -1202,6 +1407,183 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_that_retires_too_much_or_too_little_is_seen() {
+        let (closed, empty, none, plan) = planned();
+        let judged = |record: &DeploymentRecord, plan: &Plan| complete(record, &empty, &none, plan);
+        assert_eq!(judged(&closed, &plan), Ok(()));
+        for at in 0..2 {
+            let mut fewer = plan.clone();
+            fewer.retirements.remove(at);
+            assert!(judged(&closed, &fewer).is_err());
+        }
+        let mut lost = plan.clone();
+        lost.record.changes[S1]["lab"].clear();
+        assert!(judged(&closed, &lost).is_err());
+        // An open change holds it: the plan of the closed one deletes it.
+        let lists = json!({"displaced": {S1: {"lab": ["42"]}}});
+        let open = record(&json!({S1: {"lab": "41"}}), 2, &lists);
+        let kept = none.plan(&open, &empty).0.expect("plans");
+        assert_eq!(judged(&open, &kept), Ok(()));
+        let mut deletes = kept.clone();
+        deletes.retirements.insert(0, plan.retirements[0].clone());
+        assert!(judged(&open, &deletes).is_err());
+        // Held by a merged change on a PREVIEW-only tenant the tip still sends
+        // the rule to (every other answer no).
+        let mut merged = record(&json!({S1: {"lab": "41"}}), 3, &lists);
+        merged.changes[S1]["lab"][0].merged = true;
+        let pruned = none.plan(&merged, &empty).0.expect("plans");
+        assert_eq!(judged(&merged, &pruned), Ok(()));
+        assert!(judged(&merged, &kept).is_err());
+        let mut silent = pruned.clone();
+        silent.merged.clear();
+        assert!(judged(&merged, &silent).is_err());
+        let targeted = (0..256_u32)
+            .map(|bits| {
+                Answers::of(Facts {
+                    answers: (0..8).map(|at| Some(bits >> at & 1 == 1)).collect(),
+                    ..none.facts.clone()
+                })
+            })
+            .find(|answers| {
+                answers.release(S1, "lab") == Some(false)
+                    && answers.targets(S1, "lab") == Some(true)
+            })
+            .expect("the questions have answers of their own");
+        assert!(complete(&merged, &empty, &targeted, &pruned).is_err());
+        // The rule a retired binding replaces.
+        let object = json!({"id": "42", "name": "n", "policies": [], "replaces": "41",
+            "replaces_name": "m"});
+        let renamed = record(&json!({"sysdig": {"lab": object}}), 3, &json!({}));
+        let plan = none.plan(&renamed, &empty).0.expect("plans");
+        assert_eq!(judged(&renamed, &plan), Ok(()));
+        let mut alone = plan;
+        alone.retirements.remove(0);
+        assert!(judged(&renamed, &alone).is_err());
+    }
+
+    #[test]
+    fn a_replaced_rule_is_judged_by_what_replaces_it() {
+        let object = json!({"id": "42", "name": "n", "policies": [], "replaces": "41",
+            "replaces_name": "m"});
+        let (empty, none, all) = (shard(&json!({})), answers(false), answers(true));
+        // Production deploys what the binding replaces.
+        let bound = record(&json!({"sysdig": {"lab": object}}), 3, &json!({}));
+        let plan = none.plan(&bound, &empty).0.expect("plans");
+        assert_eq!(plan.retirements[0].held, Held::Replaced);
+        assert_eq!(spares(&bound, &empty, &none, &plan), Ok(()));
+        assert!(spares(&bound, &empty, &all, &plan).is_err());
+        let unmarked = |record: &DeploymentRecord, plan: &Plan| {
+            let mut plan = plan.clone();
+            plan.retirements[0].marker_required ^= true;
+            spares(record, &empty, &none, &plan)
+        };
+        assert!(unmarked(&bound, &plan).is_err());
+        // A displaced entry proved it, a duplicate did not.
+        for (list, marker) in [("displaced", false), ("duplicates", true)] {
+            let lists = json!({list: {"sysdig": {"lab": [object]}}});
+            let listed = record(&json!({}), 3, &lists);
+            let plan = none.plan(&listed, &empty).0.expect("plans");
+            assert_eq!(plan.retirements[0].marker_required, marker);
+            assert_eq!(spares(&listed, &empty, &none, &plan), Ok(()));
+            assert!(unmarked(&listed, &plan).is_err());
+        }
+    }
+
+    #[test]
+    fn an_open_or_wrongly_named_fold_is_seen() {
+        let answers = answers(true);
+        let judged = |record: &DeploymentRecord, shard: &Shard, wrong: Fate| {
+            let (next, next_shard, mut folds) = folded(record, shard, &answers);
+            let (before, after) = ((record, shard), (&next, &next_shard));
+            assert_eq!(by_the_rules(before, after, &folds, &answers), Ok(()));
+            folds.bindings[0].outcome = wrong;
+            by_the_rules(before, after, &folds, &answers)
+        };
+        let of = |number| record(&json!({S1: {"lab": "41"}}), number, &json!({}));
+        let empty = shard(&json!({}));
+        assert!(judged(&of(1), &empty, Fate::Confirmed).is_err());
+        assert!(judged(&of(1), &shard(&json!({S1: {"lab": "41"}})), Fate::Moved).is_err());
+        assert!(judged(&of(2), &empty, Fate::Moved).is_err());
+        assert!(judged(&of(3), &empty, Fate::Kept).is_err());
+        // Folded into an empty place with the change still open.
+        let (open, mut moved) = (of(2), empty.clone());
+        moved
+            .set(
+                S1,
+                "lab",
+                &opentide_workspace::state::shard::ExternalId::Int(41),
+            )
+            .expect("sets");
+        let mut gone = open.clone();
+        gone.unbind(S1, "lab");
+        let (_, _, mut folds) = folded(&open, &empty, &answers);
+        folds.bindings[0].outcome = Fate::Moved;
+        assert!(by_the_rules((&open, &empty), (&gone, &moved), &folds, &answers).is_err());
+        // An address production does not derive is a duplicate, not dropped.
+        let address = record(&json!({"splunk": {"lab": "Rule A"}}), 1, &json!({}));
+        let marked = Marked::of(
+            address.changes_of("splunk", "lab"),
+            &|c| answers.ask(c),
+            None,
+        );
+        let of = |derives: bool| {
+            let told = (0..4096_u32)
+                .map(|bits| {
+                    Answers::of(Facts {
+                        answers: (0..12).map(|at| Some(bits >> at & 1 == 1)).collect(),
+                        ..answers.facts.clone()
+                    })
+                })
+                .find(|told| {
+                    told.release("splunk", "lab") == Some(true)
+                        && told.derives("splunk", "lab", "Rule A") == Some(derives)
+                })
+                .expect("the questions have answers of their own");
+            fate((&address, &empty), ("splunk", "lab"), &marked, &told)
+        };
+        assert_eq!((of(true), of(false)), ("Dropped", "Duplicate"));
+    }
+
+    #[test]
+    fn a_replay_that_breaks_a_rule_is_seen() {
+        let of = |id: &str, number, lists: &Value| record(&json!({S1: {"lab": id}}), number, lists);
+        let (none, no) = (
+            record(&json!({}), 1, &json!({"duplicates": {S1: {"lab": ["9"]}}})),
+            json!({}),
+        );
+        let (ours, tip) = (of("41", 1, &no), of("42", 2, &no));
+        let run = |base: &DeploymentRecord, ours: &DeploymentRecord, tip: &DeploymentRecord| {
+            let mut after = tip.clone();
+            let conflicts = replay_deployment(base, ours, &mut after, "p").expect("replays");
+            (after, conflicts)
+        };
+        let (after, conflicts) = run(&none, &ours, &tip);
+        assert_eq!(conflicts.len(), 1);
+        let judged = |after: &DeploymentRecord, conflicts: &[String]| {
+            by_the_replay([&none, &ours, &tip, after], conflicts)
+        };
+        assert_eq!(judged(&after, &conflicts), Ok(()));
+        assert!(judged(&after, &[]).is_err());
+        assert!(judged(&tip, &conflicts).is_err());
+        // The id the run retired is back in its list.
+        for list in ["displaced", "duplicates"] {
+            let listed = of("41", 1, &json!({list: {S1: {"lab": ["7"]}}}));
+            let back =
+                |after: &DeploymentRecord| by_the_replay([&listed, &ours, &listed, after], &[]);
+            assert_eq!(back(&run(&listed, &ours, &listed).0), Ok(()));
+            assert!(back(&listed).is_err());
+            assert!(delisted(&listed, &ours, &triple(S1, "lab", "7")));
+            assert!(!delisted(&listed, &listed, &triple(S1, "lab", "7")));
+        }
+        // A change of the binding both hold is gone.
+        let (one, two) = (of("41", 1, &no), of("41", 2, &no));
+        let (after, _) = run(&none, &one, &two);
+        let shared = |after: &DeploymentRecord| by_the_replay([&none, &one, &two, after], &[]);
+        assert_eq!(shared(&after), Ok(()));
+        assert!(shared(&two).is_err());
+    }
+
+    #[test]
     fn a_plan_out_of_order_is_seen() {
         let object = |id: &str, replaces: &str| {
             json!({"id": id, "name": "n", "policies": [], "replaces": replaces,
@@ -1256,11 +1638,6 @@ mod tests {
         more.set_duplicates(S1, "lab", vec![json!("9")])
             .expect("sets");
         assert!(settles(&record, &plan, &deleted, &more).is_err());
-        let mut merged = plan.clone();
-        let mut change = record.changes_of(S1, "lab")[0].clone();
-        change.merged = true;
-        merged.merged.push((S1.into(), "lab".into(), change));
-        assert!(settles(&record, &merged, &failed, &kept).is_err());
 
         assert_eq!(nothing_left(Ok(none.plan(&gone, &empty).0)), Ok(()));
         assert!(nothing_left(Ok(Ok(plan.clone()))).is_err());
