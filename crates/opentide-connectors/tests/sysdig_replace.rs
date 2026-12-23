@@ -19,7 +19,7 @@ use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
     self, Action, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule,
 };
-use opentide_workspace::state::sysdig::{Recorded, Replaced};
+use opentide_workspace::state::sysdig::{OffTenant, Recorded, Replaced};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -312,6 +312,14 @@ fn old() -> Replaced {
     Replaced::new("42", OLD)
 }
 
+/// What a run that retired rule *id* reports it ended.
+fn retired(id: &str) -> OffTenant {
+    OffTenant {
+        retired: vec![id.to_owned()],
+        gone: Vec::new(),
+    }
+}
+
 /// What deploying *rule* on *stand* came to, and the requests sent, as
 /// `METHOD path?query`.
 fn deploy(stand: &Stand, rule: &RuleDeploy) -> (RuleOutcome, Vec<String>) {
@@ -434,6 +442,7 @@ fn sysdig_a_rename_creates_the_new_rule_joins_its_policies_then_retires_the_old_
             marked: Vec::new(),
             kept: false,
             lost: false,
+            ended: retired("42"),
             released: None,
         }
     );
@@ -737,6 +746,8 @@ fn sysdig_a_failed_delete_keeps_the_replacement_pending() {
     );
     assert_eq!(stand.names(7), json!([NEW]));
     assert_eq!(stand.rules(), [42, 43]);
+    // Rule 42 is still there: a run that failed to delete it did not end it.
+    assert_eq!(outcome.ended, OffTenant::default());
 }
 
 #[test]
@@ -811,6 +822,7 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
             marked: Vec::new(),
             kept: false,
             lost: false,
+            ended: retired("42"),
             released: None,
         }
     );
@@ -886,6 +898,7 @@ fn sysdig_a_pending_replacement_whose_old_rule_is_gone_is_finished() {
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.replaces, None);
     assert!(outcome.warnings.is_empty());
+    assert_eq!(outcome.ended, retired("42"));
 }
 
 /// Retire one rule, step 1 (sysdig-1.25): a pending replacement whose old
@@ -1001,6 +1014,13 @@ fn sysdig_a_replacement_whose_new_rule_is_gone_creates_it_again_then_retires_the
     assert_eq!(outcome.warnings[0].event, "sysdig_rule_recreated");
     assert_eq!(stand.names(7), json!([NEW]));
     assert_eq!(stand.rules(), [43]);
+    assert_eq!(
+        outcome.ended,
+        OffTenant {
+            retired: vec!["42".to_owned()],
+            gone: vec!["43".to_owned()],
+        }
+    );
     // To disable: the old rule is retired, the binding forgotten.
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, false);
@@ -1718,6 +1738,133 @@ fn sysdig_a_kept_rename_renamed_again_or_taken_back_still_names_the_bound_rule()
     }
 }
 
+/// The same, back under the bound rule's name once that rule is gone from the
+/// tenant: a rule of the name is created, for a tuning too, rather than fail
+/// on the one that is not there.
+#[test]
+fn sysdig_a_kept_rename_taken_back_after_its_rule_is_gone_creates_it() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for tuning in [false, true] {
+        let stand = Stand::new(&[NEW], &[]);
+        stand.hold(43, NEW, tuning);
+        stand.0.lock().unwrap().next_id = 44;
+        let replaced = old().with_tuning(tuning);
+        let recorded = Recorded::new(NEW, Vec::new()).with_tuning(tuning);
+        let request = DeployRequest::new(
+            "43",
+            Operation::Update,
+            serde_json::to_vec(&body(OLD, tuning)).unwrap(),
+        )
+        .with_policies((!tuning).then(|| vec!["7".to_owned()]))
+        .with_recorded(Some(recorded.replacing(Some(replaced.clone()))))
+        .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+            "deployment_state_shard_kept",
+            "this run cannot persist state: the bound rule is kept",
+        ));
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        let binding = done.sysdig().unwrap();
+        assert_eq!(binding.id, "44", "{sent:?}");
+        assert_eq!(binding.recorded.replaces, Some(replaced));
+        assert_eq!(done.sysdig_ended().unwrap().gone, ["42"]);
+        assert_eq!(stand.rules(), [43, 44]);
+    }
+}
+
+/// The same, but the tenant still lists the rule it answers not found: it is
+/// not known to be gone, so nothing is written.
+#[test]
+fn sysdig_a_kept_rename_taken_back_keeps_a_rule_still_listed() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::new(&[NEW], &[]);
+    stand.hold(42, OLD, false).hold(43, NEW, false);
+    stand.fail("GET", "/api/secure/rules/42", 404, "{}", 1);
+    let request = DeployRequest::new(
+        "43",
+        Operation::Update,
+        serde_json::to_vec(&body(OLD, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["7".to_owned()]))
+    .with_recorded(Some(pending(&[7])))
+    .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+        "deployment_state_shard_kept",
+        "this run cannot persist state: the bound rule is kept",
+    ));
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    assert_eq!(done.unwrap_err().failure.code, "sysdig_rule_lookup_failed");
+    assert!(sent.iter().all(|line| line.starts_with("GET")), "{sent:?}");
+}
+
+/// A tuning its rule's own record lists is taken back by a rename and by a
+/// deploy with no id: when the tenant holds that id as a custom tuning of the
+/// listed name that no other rule holds, and only for that name. Any other
+/// tuning of the name stays a clash (deployment-state 1.39).
+#[test]
+fn sysdig_a_listed_tuning_is_taken_back_by_its_id_name_and_kind() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let listed = |id: &str, name: &str| vec![(id.to_owned(), name.to_owned())];
+    // The binding: held, none, or of a tuning the tenant lost.
+    for (bound, held) in [(true, true), (false, false), (true, false)] {
+        for (list, elsewhere, tuning, taken) in [
+            (listed("50", NEW), None, true, Ok("50")),
+            (vec![], None, true, Err("sysdig_rule_name_taken")),
+            (listed("51", NEW), None, true, Err("sysdig_rule_name_taken")),
+            (listed("50", OLD), None, true, Err("sysdig_rule_name_taken")),
+            (
+                listed("50", NEW),
+                Some("50"),
+                true,
+                Err("sysdig_rule_name_taken"),
+            ),
+            // The id is a rule now, whose name a tuning shares.
+            (listed("50", NEW), None, false, Ok("60")),
+        ] {
+            let stand = Stand::new(&[], &[]);
+            stand.hold(50, NEW, tuning);
+            if held {
+                stand.hold(42, OLD, true);
+            }
+            stand.0.lock().unwrap().next_id = 60;
+            let case = format!("{bound} {held} {list:?} {elsewhere:?} {tuning}");
+            let sent = serde_json::to_vec(&body(NEW, true)).unwrap();
+            let request = if bound {
+                DeployRequest::new("42", Operation::Update, sent)
+                    .with_recorded(Some(Recorded::new(OLD, Vec::new()).with_tuning(true)))
+            } else {
+                DeployRequest::new("", Operation::Create, sent).adopting()
+            }
+            .marked(
+                "00000000-0000-4000-8099-000000000042",
+                elsewhere.map(str::to_owned).into_iter().collect(),
+            )
+            .with_tunings_listed(list);
+            let (done, sent) = deploy_with(&stand, |cx| {
+                block_on(deployer.deploy(cx, &request)).unwrap()
+            });
+            match taken {
+                Ok(id) => {
+                    let done = done.unwrap();
+                    assert_eq!(done.sysdig().unwrap().id, id, "{case}: {sent:?}");
+                    assert!(done.sysdig().unwrap().recorded.tuning, "{case}");
+                    let created = sent.iter().any(|line| line.starts_with("POST"));
+                    assert_eq!(created, id == "60", "{case}: {sent:?}");
+                }
+                Err(code) => {
+                    assert_eq!(done.unwrap_err().failure.code, code, "{case}");
+                    assert!(sent.iter().all(|line| line.starts_with("GET")), "{case}");
+                }
+            }
+        }
+    }
+}
+
 /// #4534 (sysdig-1.1 1.28): a kept rename taken back while the rule is
 /// disabled takes 42 again and disables it, and retires 43, this change's own
 /// rule, as the enabled one does. 42 is never deleted.
@@ -2038,6 +2185,173 @@ fn sysdig_a_kept_rename_taken_back_leaves_a_rule_another_change_holds() {
         .collect();
     assert_eq!(shared.len(), 1, "{:?}", done.warnings);
     assert!(shared[0].contains("#52"), "{}", shared[0]);
+}
+
+/// sysdig-1.1 1.29: a rename of the shard's rule while the record binds
+/// another open change's older copy would push that copy to the cleanup's
+/// list: nothing is written. With no other change it is made, and so is one
+/// of a rule the shard does not bind.
+#[test]
+fn sysdig_a_rename_leaves_the_record_to_the_change_that_holds_it() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (others, bound, made) in [
+        (vec!["#52".to_owned()], "42", false),
+        (vec![], "42", true),
+        (vec!["#52".to_owned()], "41", true),
+    ] {
+        let stand = Stand::new(&[OLD], &[]);
+        stand.hold(42, OLD, false);
+        let request = DeployRequest::new(
+            "42",
+            Operation::Update,
+            serde_json::to_vec(&body(NEW, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["7".to_owned()]))
+        .with_recorded(Some(Recorded::new(OLD, [7])))
+        .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+            "deployment_state_shard_kept",
+            "this run cannot persist state: the bound rule is kept",
+        ))
+        .with_shard_bound(bound.to_owned())
+        .with_shared_with(others.clone());
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        let case = format!("{others:?} {bound}: {sent:?}");
+        assert_eq!(
+            sent.iter().all(|line| line.starts_with("GET")),
+            !made,
+            "{case}"
+        );
+        // Not made, the binding is still the shard's, which the run went by.
+        let id = &done.sysdig().unwrap().id;
+        assert_eq!(id == "42", !made, "{case}");
+        assert_eq!(done.waits().is_some(), !made, "{case}");
+        let shared: Vec<&str> = done
+            .warnings
+            .iter()
+            .filter(|warning| warning.code == sysdig::RULE_SHARED)
+            .map(|warning| warning.message.as_str())
+            .collect();
+        assert_eq!(shared.len(), usize::from(!made), "{case}");
+        for told in shared {
+            assert!(
+                told.contains("wait until #52 is merged or closed"),
+                "{told}"
+            );
+            assert!(told.contains("rule 42"), "{told}");
+        }
+    }
+}
+
+/// sysdig-1.1 1.29: a kept rename taken back whose rule 42 is gone from the
+/// tenant would make another in its place and list 43, which another open
+/// change uses: nothing is written, and the run says so.
+#[test]
+fn sysdig_a_kept_rename_taken_back_after_its_rule_is_gone_leaves_a_shared_rule() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::new(&[NEW], &[]);
+    stand.hold(43, NEW, false);
+    let request = taken_back(Some("42")).with_shared_with(vec!["#52".to_owned()]);
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let done = done.unwrap();
+    assert!(sent.iter().all(|line| line.starts_with("GET")), "{sent:?}");
+    assert_eq!(stand.rules(), [43]);
+    assert!(done.sysdig().is_none());
+    let shared = |warning: &opentide_connectors::connector::DeployWarning| {
+        warning.code == sysdig::RULE_SHARED
+    };
+    assert_eq!(done.warnings.iter().filter(|w| shared(w)).count(), 1);
+}
+
+/// sysdig-1.1 1.29: a kept rename renamed again, whose rule 43 another open
+/// change also lists, is that change's staging copy: enabled or disabled, a
+/// tuning or not, nothing is written, no rule is taken by its marker, and the
+/// run reports `sysdig_rule_shared`. Without the other change, with a shard
+/// that does not bind the rule replaced, or one the run does not know, the
+/// rename is made.
+#[test]
+fn sysdig_a_kept_rename_renamed_again_leaves_a_rule_another_change_holds() {
+    const NEWER: &str = "opentide-scratch rule renamed twice";
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (operation, tuning) in [
+        (Operation::Update, false),
+        (Operation::Update, true),
+        (Operation::Disable, false),
+    ] {
+        for (shared, shard, left) in [
+            (true, Some("42"), true),
+            (false, Some("42"), false),
+            (true, Some("9"), false),
+            (true, None, false),
+        ] {
+            let case = format!("{operation:?} {tuning} {shared} {shard:?}");
+            let stand = Stand::new(&[OLD], &[OLD]);
+            stand.hold(42, OLD, tuning).hold(43, NEW, tuning);
+            stand.0.lock().unwrap().next_id = 44;
+            let recorded = Recorded::new(NEW, [7])
+                .with_tuning(tuning)
+                .replacing(Some(old().with_tuning(tuning)));
+            let mut request = DeployRequest::new(
+                "43",
+                operation,
+                serde_json::to_vec(&body(NEWER, tuning)).unwrap(),
+            )
+            .with_policies((!tuning).then(|| vec!["7".to_owned()]))
+            .with_recorded(Some(recorded))
+            .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+                "deployment_state_shard_kept",
+                "this run cannot persist state: the bound rule is kept",
+            ))
+            .with_shared_with(if shared {
+                vec!["#52".to_owned()]
+            } else {
+                vec![]
+            });
+            if let Some(id) = shard {
+                request = request.with_shard_bound(id);
+            }
+            let (done, sent) = deploy_with(&stand, |cx| {
+                block_on(deployer.deploy(cx, &request)).unwrap()
+            });
+            let done = done.unwrap();
+            let warned: Vec<&str> = done
+                .warnings
+                .iter()
+                .filter(|warning| warning.code == sysdig::RULE_SHARED)
+                .map(|warning| warning.message.as_str())
+                .collect();
+            if !left {
+                assert!(warned.is_empty(), "{case}: {warned:?}");
+                if operation == Operation::Update {
+                    assert_eq!(stand.rules(), [42, 43, 44], "{case}: {sent:?}");
+                }
+                continue;
+            }
+            assert_eq!(warned.len(), 1, "{case}: {:?}", done.warnings);
+            for named in [
+                "#52",
+                "rule 43",
+                NEWER,
+                "nothing was written",
+                "wait until #52 is merged or closed, or close it",
+            ] {
+                assert!(warned[0].contains(named), "{case}: {}", warned[0]);
+            }
+            assert!(
+                sent.iter().all(|line| line.starts_with("GET")),
+                "{case}: {sent:?}"
+            );
+            assert_eq!(stand.rules(), [42, 43], "{case}");
+            assert!(done.sysdig().is_none(), "{case}");
+        }
+    }
 }
 
 /// sysdig-1.26 (deployment-state 1.35, row 3c): the rule this change made, renamed again while disabled,

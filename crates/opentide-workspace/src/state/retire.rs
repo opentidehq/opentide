@@ -59,7 +59,7 @@ use serde_json::Value;
 use super::inflight::{Change, DeploymentRecord};
 use super::shard::{Shard, StateError};
 use super::stores_ids;
-use super::sysdig;
+use super::sysdig::{self, Recorded};
 
 /// Where in the record an id to retire is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,7 +171,7 @@ pub struct Plan {
 /// Which copy of a rule the tip would have to deploy to a tenant for the
 /// `RELEASE`-tenant guard to protect it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TipCopy {
+pub enum TipCopy<'n> {
     /// The rule's block, whatever it holds: every platform but HarfangLab.
     Any,
     /// A HarfangLab `yara` block: the copy is a YARA file, so a tip whose
@@ -179,6 +179,15 @@ pub enum TipCopy {
     /// HarfangLab Sigma rule's address is asked through
     /// [`Facts::tip_derives`], which only a `sigma` block answers.
     YaraFile,
+    /// A Sysdig rule of this name, or a tuning of the rule so named: the tip
+    /// deploys it only when its block, not one to delete, is of that name and
+    /// kind, since a rename makes another rule (deployment-state 1.39).
+    SysdigRule {
+        /// The name the copy has on the tenant.
+        name: &'n str,
+        /// Whether it is a tuning.
+        tuning: bool,
+    },
 }
 
 /// An answer [`plan`] asks for, or why it cannot be given.
@@ -206,7 +215,7 @@ pub struct Facts<'f> {
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
     /// holds the rule with a block whose status a `RELEASE` run deploys
     /// there, and the block is of the copy's kind.
-    pub tip_deploys: &'f dyn Fn(&str, &str, TipCopy) -> Answer,
+    pub tip_deploys: &'f dyn Fn(&str, &str, TipCopy<'_>) -> Answer,
     /// Whether the tip holds this record's rule with a block whose status a
     /// `PREVIEW` run routes to `(platform, tenant)`: asked only of a
     /// `PREVIEW`-only tenant, whose binding no open change lists (its own
@@ -236,7 +245,7 @@ type Section = indexmap::IndexMap<String, indexmap::IndexMap<String, Vec<Value>>
 const REPLACES: [&str; 3] = ["replaces", "replaces_name", "replaces_tuning"];
 
 /// *binding* without the keys that name the rule it replaces.
-fn without_replaces(mut binding: Value) -> Value {
+pub(super) fn without_replaces(mut binding: Value) -> Value {
     if let Some(object) = binding.as_object_mut() {
         for key in REPLACES {
             object.remove(key);
@@ -264,7 +273,7 @@ pub(super) fn replaced(binding: &Value) -> Option<(String, Value)> {
 /// Whether the rule's shard holds *id* on *platform*'s *tenant*: its
 /// binding, or the rule its Sysdig binding replaces (a rename production
 /// has not retired yet).
-fn shard_holds(shard: &Shard, (platform, tenant, id): (&str, &str, &str)) -> bool {
+pub(super) fn shard_holds(shard: &Shard, (platform, tenant, id): (&str, &str, &str)) -> bool {
     shard.get(platform, tenant) == Some(id)
         || (platform == sysdig::PLATFORM
             && shard
@@ -286,6 +295,95 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
     !stores_ids(platform)
 }
 
+/// Whether the record goes on listing *retirement*, a Sysdig rule under
+/// `duplicates`, which is then not retired, nor as the rule another entry
+/// replaces (deployment-state 1.39):
+///
+/// - a production run is about to take it back ([`to_take_back`]): the
+///   tenant accepts `RELEASE`, and the tip deploys its name. Deleted now, the
+///   run that has just taken it would lose it; forgotten, a tuning, which
+///   carries no marker, could never be taken;
+/// - the shard binds it while the record binds another rule, which
+///   *planned*, every retirement, does not hold: the list is how the fold
+///   knows that binding is older than the shard's.
+///
+/// # Errors
+///
+/// `staging_retire_failed`: a fact cannot be told.
+fn stays_listed(
+    facts: &Facts<'_>,
+    shard: &Shard,
+    record: &DeploymentRecord,
+    retirement: &Retirement,
+    planned: &[Retirement],
+) -> Result<bool, StateError> {
+    let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
+    let id = retirement.id.as_str();
+    let listed = platform == sysdig::PLATFORM
+        && matches!(retirement.held, Held::Duplicate | Held::Replaced)
+        && record
+            .duplicates
+            .get(platform)
+            .and_then(|tenants| tenants.get(tenant))
+            .is_some_and(|list| list.iter().any(|entry| id_of(entry) == id));
+    if !listed {
+        return Ok(false);
+    }
+    if shard.get(platform, tenant) == Some(id) {
+        let bound = record.get(platform, tenant).filter(|bound| *bound != id);
+        return Ok(bound.is_some_and(|bound| {
+            !planned
+                .iter()
+                .any(|other| other.held == Held::Binding && at(other) == (platform, tenant, bound))
+        }));
+    }
+    if retirement.action != Action::Delete {
+        return Ok(false);
+    }
+    let Some((name, tuning)) = to_take_back(shard, record, tenant, id) else {
+        return Ok(false);
+    };
+    let copy = TipCopy::SysdigRule {
+        name: &name,
+        tuning,
+    };
+    (facts.release_tenant)(platform, tenant)
+        .and_then(|release| Ok(release && (facts.tip_deploys)(platform, tenant, copy)?))
+        .map_err(|why| unread(record, (platform, tenant, id), why))
+}
+
+/// Where *retirement*'s id is: its platform, tenant and the id.
+fn at(retirement: &Retirement) -> (&str, &str, &str) {
+    (&retirement.platform, &retirement.tenant, &retirement.id)
+}
+
+/// The name of the Sysdig rule *id* the record lists under `duplicates`, and
+/// whether it is a tuning, when a production run that deploys that name takes
+/// it back: the record's binding does not have the name, the shard's rule not
+/// the name and the kind (production would only update that one), and no other
+/// entry both, of which the run could not tell it.
+fn to_take_back(
+    shard: &Shard,
+    record: &DeploymentRecord,
+    tenant: &str,
+    id: &str,
+) -> Option<(String, bool)> {
+    let entries: Vec<_> = record
+        .duplicates
+        .get(sysdig::PLATFORM)?
+        .get(tenant)?
+        .iter()
+        .filter_map(|entry| sysdig::read(entry).ok())
+        .collect();
+    let (_, listed) = entries.iter().find(|(held, _)| held == id)?;
+    let (bound, shards) = (record.sysdig_binding(tenant), shard.sysdig_binding(tenant));
+    let same = |other: &Recorded| other.name == listed.name && other.tuning == listed.tuning;
+    let taken = bound.is_some_and(|bound| bound.recorded.name == listed.name)
+        || shards.is_some_and(|shards| same(&shards.recorded))
+        || (entries.iter()).any(|(held, other)| held != id && same(other));
+    (!taken).then(|| (listed.name.clone(), listed.tuning))
+}
+
 /// Whether the `RELEASE`-tenant guard protects *id* on *platform*'s
 /// *tenant*: for a derived address, when the tip deploys that address there
 /// (for a binding and a duplicate alike); for an id the platform keeps, a
@@ -294,7 +392,9 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
 /// not prove the rule a staging copy: production's write-back may be lost
 /// or racing, and its copy carries the same marker), but for a Sysdig
 /// binding that replaces the shard's own rule, since production deploys the
-/// shard's id. A `displaced` or `duplicates` entry, and the rule it
+/// shard's id. For any other Sysdig rule beside the one the shard binds, the
+/// tip must have that rule's name and kind, and the record goes on listing it
+/// ([`list_guarded`]). A `displaced` or `duplicates` entry, and the rule it
 /// replaces, is not guarded: the entry is the ownership proof, and
 /// production deploys the shard's id, not this one (deployment-state 1.28).
 ///
@@ -344,7 +444,31 @@ fn guarded(
             return Ok(false);
         }
     }
+    // Production deploys the rule the shard binds, so this one is its own only
+    // when the tip has its name: a run that has just adopted it and not
+    // written the shard back (deployment-state 1.39).
+    if platform == sysdig::PLATFORM
+        && shard.get(platform, tenant).is_some_and(|bound| bound != id)
+        && let Some((name, tuning)) = held_name(record, tenant, id)
+    {
+        let copy = TipCopy::SysdigRule {
+            name: &name,
+            tuning,
+        };
+        return (facts.tip_deploys)(platform, tenant, copy);
+    }
     (facts.tip_deploys)(platform, tenant, copy)
+}
+
+/// The name the record's Sysdig binding on *tenant* gives the rule *id*, its
+/// own or the one it replaces, and whether that is a tuning.
+fn held_name(record: &DeploymentRecord, tenant: &str, id: &str) -> Option<(String, bool)> {
+    let binding = record.sysdig_binding(tenant)?;
+    if binding.id == id {
+        return Some((binding.recorded.name, binding.recorded.tuning));
+    }
+    let replaced = binding.recorded.replaces.filter(|old| old.id == id)?;
+    Some((replaced.name, replaced.tuning))
 }
 
 /// Whether a binding of *platform*'s *tenant* that only merged changes hold
@@ -466,14 +590,85 @@ pub fn plan(
             );
         }
     }
-    for retirement in listed(facts, shard, record)? {
-        add(retirement, &mut retirements);
-    }
+    let lists = listed(facts, shard, record)?.into_iter();
+    lists.for_each(|retirement| add(retirement, &mut retirements));
+    let mut retirements = without_staying(facts, shard, record, retirements)?;
+    list_guarded(shard, &mut next, &mut retirements)?;
     Ok(Plan {
         record: next,
         retirements: replaced_first(retirements),
         merged,
     })
+}
+
+/// *retirements* without the listed ids a production run is about to take
+/// back ([`stays_listed`]).
+fn without_staying(
+    facts: &Facts<'_>,
+    shard: &Shard,
+    record: &DeploymentRecord,
+    mut retirements: Vec<Retirement>,
+) -> Result<Vec<Retirement>, StateError> {
+    let mut stays = Vec::with_capacity(retirements.len());
+    for retirement in &retirements {
+        stays.push(stays_listed(
+            facts,
+            shard,
+            record,
+            retirement,
+            &retirements,
+        )?);
+    }
+    let mut stays = stays.into_iter();
+    retirements.retain(|_| !stays.next().unwrap_or_default());
+    Ok(retirements)
+}
+
+/// Moves from *retirements* to the `duplicates` of *next* each Sysdig rule
+/// the guard leaves to production and the shard does not bind (the binding's,
+/// or the rule it replaces): forgotten, a rule production has not taken, or
+/// deploys under another name, would be named nowhere, and a tuning, which
+/// carries no marker, could never be taken. Listed, production takes it back, or a later cleanup deletes it
+/// (deployment-state 1.39). The rule a moved binding replaces, retired in
+/// this run, is listed until it is.
+fn list_guarded(
+    shard: &Shard,
+    next: &mut DeploymentRecord,
+    retirements: &mut Vec<Retirement>,
+) -> Result<(), StateError> {
+    let guarded = |retirement: &Retirement| {
+        let (platform, tenant, id) = at(retirement);
+        platform == sysdig::PLATFORM
+            && matches!(retirement.held, Held::Binding | Held::Replaced)
+            && retirement.action == Action::Leave(Left::Production)
+            && shard.get(platform, tenant) != Some(id)
+    };
+    let (moved, rest): (Vec<_>, Vec<_>) = retirements.drain(..).partition(guarded);
+    for retirement in &moved {
+        let (platform, tenant, _) = at(retirement);
+        let mut list = next
+            .duplicates
+            .get(platform)
+            .and_then(|tenants| tenants.get(tenant))
+            .cloned()
+            .unwrap_or_default();
+        let pending = rest.iter().filter(|other| {
+            other.held == Held::Replaced
+                && (other.platform.as_str(), other.tenant.as_str()) == (platform, tenant)
+                && retirement.replaces.as_deref() == Some(other.id.as_str())
+        });
+        for entry in std::iter::once(retirement).chain(pending) {
+            if let Err(at) = list.binary_search_by(|item| id_of(item).cmp(&entry.id)) {
+                list.insert(at, entry.binding.clone());
+            }
+        }
+        if retirement.held == Held::Binding {
+            next.unbind(platform, tenant);
+        }
+        next.set_duplicates(platform, tenant, list)?;
+    }
+    *retirements = rest;
+    Ok(())
 }
 
 /// *retirements* in their order, but each after the retirement of the rule

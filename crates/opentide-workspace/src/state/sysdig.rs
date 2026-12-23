@@ -75,6 +75,29 @@ pub struct SysdigBinding {
     pub recorded: Recorded,
 }
 
+/// The rules a Sysdig deploy took off the tenant, or found missing there: what
+/// the writer of the inflight id record need not list for a cleanup
+/// (deployment-state 1.39).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OffTenant {
+    /// The ids a finished replacement retired: deleted, or gone before it.
+    pub retired: Vec<String>,
+    /// The ids the tenant answered not found for, whose rule was created
+    /// again or adopted under another id.
+    pub gone: Vec<String>,
+}
+
+impl OffTenant {
+    /// Whether rule *id* is one of them.
+    #[must_use]
+    pub fn holds(&self, id: &str) -> bool {
+        self.retired
+            .iter()
+            .chain(&self.gone)
+            .any(|ended| ended == id)
+    }
+}
+
 impl Replaced {
     /// The rule *id*, named *name*, that a replacement retires.
     pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {

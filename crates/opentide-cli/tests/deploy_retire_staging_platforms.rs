@@ -861,6 +861,94 @@ fn sysdig_deletes_a_closed_changes_tuning() {
     );
 }
 
+/// On a tenant that accepts `RELEASE`, a rule under `duplicates` that the
+/// next production run takes back is neither deleted nor forgotten: the tip
+/// deploys its name, by the rule's own name or the block's. Under another
+/// name, as a tuning, or to delete, the tip does not deploy it, and it is
+/// deleted (deployment-state 1.39).
+#[test]
+fn sysdig_keeps_a_duplicate_production_is_about_to_take_back() {
+    for (name, status, block, kept) in [
+        ("Staged rule", "PRODUCTION", "", true),
+        ("Staged rule", "DISABLED", "", true),
+        ("Staged rule", "REMOVED", "", false),
+        ("Other rule", "PRODUCTION", "    name: Staged rule\n", true),
+        ("Staged rule", "PRODUCTION", "    name: Other rule\n", false),
+        (
+            "Staged rule",
+            "PRODUCTION",
+            "    append_to_rule: Staged rule\n",
+            false,
+        ),
+        ("Other rule", "PRODUCTION", "", false),
+    ] {
+        let tenant = sysdig(UUID);
+        let ws = workspace(
+            "sysdig",
+            &format!(
+                "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+                tenant.server.uri()
+            ),
+        );
+        let config = ws
+            .path()
+            .join(".opentide/configurations/platforms/sysdig.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(
+            &config,
+            text.replace("[\"PREVIEW\"]", "[\"PREVIEW\", \"RELEASE\"]"),
+        )
+        .unwrap();
+        let rules = ws.path().join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::write(
+            rules.join(format!("{UUID}.yaml")),
+            format!(
+                "name: {name}\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+                 created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A \
+                 rule.\nresponse:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    \
+                 status: {status}\n    condition: spawned_process\n{block}"
+            ),
+        )
+        .unwrap();
+        git(ws.path(), &["add", "-A"]);
+        git(ws.path(), &["commit", "-q", "-m", "release"]);
+        git(
+            ws.path(),
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        let bound = json!({"id": "4300", "name": "Third rule", "policies": []});
+        let record = write_binding(ws.path(), "sysdig", &bound);
+        let text = std::fs::read_to_string(&record).unwrap();
+        let mut value: Value = serde_json::from_str(&text).unwrap();
+        value["duplicates"] = json!({"sysdig": {"lab": [sysdig_binding()]}});
+        // The binding's change is still open.
+        for change in value["changes"]["sysdig"]["lab"].as_array_mut().unwrap() {
+            change["number"] = 99.into();
+        }
+        std::fs::write(&record, value.to_string()).unwrap();
+        let report = retire(
+            ws.path(),
+            &[("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())],
+        );
+        let retired = entries(&report, "staging_retired");
+        assert_eq!(
+            retired.len(),
+            usize::from(!kept),
+            "{name} {status} {block}: {report:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&record)
+                .unwrap()
+                .contains(SYSDIG_COPY),
+            kept,
+            "{name} {status} {block}"
+        );
+        let deleted = tenant.calls().contains(&format!("DELETE {SYSDIG_RULE}"));
+        assert_eq!(deleted, !kept, "{name} {status} {block}");
+    }
+}
+
 const SYSDIG_OLD: &str = "/api/secure/rules/4100";
 
 /// A Sysdig tenant after a rename: the staging copy [`SYSDIG_COPY`] and the

@@ -1553,7 +1553,10 @@ fn record_bindings_flag_a_sysdig_tuning_binding_only() {
         .or_default()
         .insert(
             "lab".to_owned(),
-            vec![json!({"id": "12", "name": "Old", "policies": [], "tuning": true})],
+            vec![
+                json!({"id": "12", "name": "Old", "policies": [], "tuning": true}),
+                json!({"id": "13", "name": "Another", "policies": []}),
+            ],
         );
     record.save(&fs).unwrap();
     let (ids, unusable) = record_bindings(&fs, ws);
@@ -1568,8 +1571,18 @@ fn record_bindings_flag_a_sysdig_tuning_binding_only() {
             ("sysdig", "11", false),
             ("sysdig", "10", true),
             ("sysdig", "12", false),
+            ("sysdig", "13", false),
         ]
     );
+    // Only the Sysdig duplicates may be taken back, by their own rule, and
+    // only the tuning by its name.
+    let back: Vec<Option<&str>> = ids
+        .iter()
+        .map(|bound| bound.duplicate_of.as_deref())
+        .collect();
+    assert_eq!(back, [None, None, None, Some(UUID), Some(UUID)]);
+    let named: Vec<_> = ids.iter().map(|b| b.listed_tuning.as_deref()).collect();
+    assert_eq!(named, [None, None, None, Some("Old"), None]);
     assert!(unusable.is_empty());
 }
 
@@ -1618,5 +1631,7 @@ fn record_bindings_lists_each_bound_and_retiring_id() {
         ]
     );
     assert!(ids.iter().all(|bound| bound.tenant == "lab"));
+    // A `displaced` id, or another platform's duplicate, is never taken back.
+    assert!(ids.iter().all(|bound| bound.duplicate_of.is_none()));
     assert_eq!(unusable, [format!("{OTHER}.json")]);
 }

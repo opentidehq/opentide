@@ -651,6 +651,23 @@ pub fn block_policies(rule: &Rule) -> Result<Option<Vec<i64>>, CompileError> {
     Ok(config_of(rule)?.policies)
 }
 
+/// The name `rule` has on Sysdig, and whether its block tunes the rule of
+/// that name.
+///
+/// # Errors
+///
+/// The block's own fault (its model).
+pub fn deployed_name(rule: &Rule) -> Result<(String, bool), CompileError> {
+    let config = config_of(rule)?;
+    Ok(match set(config.append_to_rule.as_ref()) {
+        Some(tuned) => (tuned.to_owned(), true),
+        None => (
+            set(Some(&config.name)).unwrap_or(&rule.name).to_owned(),
+            false,
+        ),
+    })
+}
+
 /// The body `rule` deploys on `tenant` (none for a dry run), under its
 /// block's status (`api_body(SysdigDeploy().compile_deployment(rule, tenant))`).
 pub fn compile_body(
