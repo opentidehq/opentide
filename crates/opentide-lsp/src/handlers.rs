@@ -61,7 +61,9 @@ pub mod custom {
         const METHOD: &'static str = "opentide/highlight";
     }
 
-    /// The KQL Sentinel runs for a query: `{ query, tenant? }` → `{ compiled }`.
+    /// The KQL Sentinel runs for a query: `{ query, tenant?, uri? }` →
+    /// `{ compiled }`. With the `uri` of a rule, the query takes the
+    /// exclusions of its Sentinel block for `tenant`.
     pub enum CompiledKql {}
     impl lsp_types::request::Request for CompiledKql {
         type Params = QueryParams;
@@ -226,6 +228,25 @@ pub mod custom {
     pub struct QueryParams {
         pub query: String,
         pub tenant: String,
+        pub uri: String,
+    }
+
+    /// The queries a rule's block is deployed as, its exclusions compiled
+    /// in: `{ uri, platform, tenant? }` → `{ variants: [{ tenants,
+    /// exclusions: [{ name, source, status, expires }], compiled }] }`.
+    pub enum CompiledExclusions {}
+    impl lsp_types::request::Request for CompiledExclusions {
+        type Params = CompiledExclusionsParams;
+        type Result = Value;
+        const METHOD: &'static str = "opentide/compiledExclusions";
+    }
+
+    #[derive(Debug, Default, Deserialize, Serialize)]
+    #[serde(default)]
+    pub struct CompiledExclusionsParams {
+        pub uri: String,
+        pub platform: String,
+        pub tenant: Option<String>,
     }
 
     #[derive(Debug, Default, Deserialize, Serialize)]
@@ -443,9 +464,12 @@ pub(crate) fn request(session: &mut Session, request: Request) -> Response {
         .on_checked::<custom::Analyze>(handle_custom_analyze)
         .on_checked::<custom::Highlight>(|_, p| handle_custom_highlight(p))
         .on::<custom::Catalog>(handle_catalog)
-        .on::<custom::CompiledKql>(|_, p| custom::Compiled {
-            compiled: compiled_kql(&p.query, &p.tenant),
+        .on::<custom::CompiledKql>(|s, p| custom::Compiled {
+            compiled: s
+                .compiled_with_exclusions(&p.uri, &p.query, &p.tenant)
+                .unwrap_or_else(|| compiled_kql(&p.query, &p.tenant)),
         })
+        .on::<custom::CompiledExclusions>(|s, p| s.compiled_exclusions(&p))
         .on::<custom::CompiledSpl>(|_, p| custom::Compiled {
             compiled: compiled_spl(&p.query),
         })
@@ -621,6 +645,9 @@ fn read_caps(caps: &lsp::ClientCapabilities, raw: &Value) -> crate::session::Cli
         deprecated_tag: publish
             .and_then(|p| p.tag_support.as_ref())
             .is_some_and(|t| t.value_set.contains(&lsp::DiagnosticTag::DEPRECATED)),
+        unnecessary_tag: publish
+            .and_then(|p| p.tag_support.as_ref())
+            .is_some_and(|t| t.value_set.contains(&lsp::DiagnosticTag::UNNECESSARY)),
         related_information: publish.and_then(|p| p.related_information).unwrap_or(false),
         diagnostic_version: publish.and_then(|p| p.version_support).unwrap_or(false),
         semantic_tokens_refresh: workspace
@@ -1306,7 +1333,7 @@ fn lsp_position(position: Position) -> lsp::Position {
     lsp::Position::new(position.line, position.character)
 }
 
-fn lsp_range(range: Range) -> lsp::Range {
+pub(crate) fn lsp_range(range: Range) -> lsp::Range {
     lsp::Range::new(lsp_position(range.start), lsp_position(range.end))
 }
 
@@ -1314,7 +1341,7 @@ fn span_range(text: &str, span: ByteSpan) -> lsp::Range {
     lsp_range(span_to_range(text, span))
 }
 
-fn file_uri(path: &str) -> Option<lsp::Uri> {
+pub(crate) fn file_uri(path: &str) -> Option<lsp::Uri> {
     path_to_uri(path).parse().ok()
 }
 
@@ -1371,14 +1398,23 @@ fn lsp_diagnostic(
 ) -> lsp::Diagnostic {
     let caps = &session.caps;
     let tags = (caps.deprecated_tag && is_deprecation(&d.code))
-        .then(|| vec![lsp::DiagnosticTag::DEPRECATED]);
+        .then(|| vec![lsp::DiagnosticTag::DEPRECATED])
+        .or_else(|| {
+            (caps.unnecessary_tag && d.code == codes::EXCLUSION_EXPIRED)
+                .then(|| vec![lsp::DiagnosticTag::UNNECESSARY])
+        });
     let code_description = caps
         .code_description
         .then(|| format!("{DIAGNOSTICS_DOCS}#{}", d.code).parse().ok())
         .flatten()
         .map(|href| lsp::CodeDescription { href });
-    let related_information = (caps.related_information && d.code == codes::DUPLICATE_ID)
-        .then(|| duplicates(session, root, path, d))
+    let related_information = caps
+        .related_information
+        .then(|| match d.code.as_str() {
+            codes::DUPLICATE_ID => duplicates(session, root, path, d),
+            codes::EXCLUSION_QUERY => session.exclusion_related(root, path, d),
+            _ => Vec::new(),
+        })
         .filter(|related| !related.is_empty());
     lsp::Diagnostic {
         range: lsp_range(d.range),
@@ -2580,17 +2616,19 @@ fn handle_code_lens(
     let uri = params.text_document.uri;
     let doc = session.docs.get(uri.as_str())?;
     if doc.language != LanguageId::TideYaml {
-        return Some(Vec::new());
+        return Some(session.exclusion_file_lenses(uri.as_str()));
     }
+    let mut lenses = session.rule_exclusion_lenses(uri.as_str());
+    let doc = session.docs.get(uri.as_str())?;
     let host = session.host(doc.root);
     let workspace = workspace_index(&host);
     let Some(lens) = opentide_analysis::tide::reference_lens(&doc.text, &workspace) else {
-        return Some(Vec::new());
+        return Some(lenses);
     };
     let schema = opentide_analysis::tide::document_schema_id(&doc.text);
     let own_type = schema.split("::").next().unwrap_or("object");
     if lens.referenced_by.is_empty() && !matches!(own_type, "objective" | "threat") {
-        return Some(Vec::new());
+        return Some(lenses);
     }
     let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for object in &lens.referenced_by {
@@ -2616,15 +2654,19 @@ fn handle_code_lens(
         .iter()
         .filter_map(|o| object_location(&host, &o.path, &lens.uuid))
         .collect();
-    Some(vec![lsp::CodeLens {
-        range,
-        command: Some(lsp::Command {
-            title,
-            command: SHOW_REFERENCES.into(),
-            arguments: Some(vec![json!(uri), json!(range.start), json!(locations)]),
-        }),
-        data: None,
-    }])
+    lenses.insert(
+        0,
+        lsp::CodeLens {
+            range,
+            command: Some(lsp::Command {
+                title,
+                command: SHOW_REFERENCES.into(),
+                arguments: Some(vec![json!(uri), json!(range.start), json!(locations)]),
+            }),
+            data: None,
+        },
+    );
+    Some(lenses)
 }
 
 // ---------------------------------------------------------------------------

@@ -429,17 +429,6 @@ pub struct CompileFailure {
     pub field_path: Vec<String>,
 }
 
-/// What the compile check finds wrong with an exclusion's compiled query.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExclusionFailure {
-    /// `exclusion_not_a_filter`, `exclusion_query` or `exclusion_let`.
-    pub code: &'static str,
-    /// The reason, naming the entry.
-    pub message: String,
-    /// The key at fault, from the rule's root.
-    pub field_path: Vec<String>,
-}
-
 /// The compile check (#660), which the host supplies: the platform compilers
 /// sit above this crate (`opentide-compile`'s `validate::Compilers`, UC-2.2,
 /// #817). What a deploy would compile must compile.
@@ -460,19 +449,6 @@ pub trait CompileCheck: Sync {
     fn reference_date(&self, ws: &Workspace) -> Option<jiff::civil::Date> {
         let _ = ws;
         None
-    }
-
-    /// For each of `rules`, in order, what only the compiled query shows of
-    /// its exclusions (`exclusion_not_a_filter`, `exclusion_query`, a `let`
-    /// the query declares), on `today`.
-    fn exclusions(
-        &self,
-        ws: &Workspace,
-        rules: &[CompileRule<'_>],
-        today: jiff::civil::Date,
-    ) -> Vec<Vec<ExclusionFailure>> {
-        let _ = (ws, today);
-        rules.iter().map(|_| Vec::new()).collect()
     }
 
     /// The findings of `backtest.toml` that need the catalogue
@@ -1541,53 +1517,16 @@ fn plugin_blocks(
     }
 }
 
-/// [`CompileCheck::exclusions`] of the rules in `work` that write any.
-fn exclusion_findings(
-    ws: &Workspace,
-    compile: &dyn CompileCheck,
-    work: &[Subject<'_>],
-    today: jiff::civil::Date,
-) -> Vec<Diagnostic> {
-    let rules: Vec<(&Subject<'_>, CompileRule<'_>)> = work
-        .iter()
-        .filter(|subject| subject.family == "rule")
-        .filter_map(|subject| {
-            let root = subject.document.root_node()?;
-            let written = root
-                .get("configurations")
-                .and_then(Node::entries)
-                .is_some_and(|blocks| {
-                    blocks
-                        .iter()
-                        .any(|block| block.value.get("exclusions").is_some())
-                })
-                || exclusions::targeted(
-                    &ws.configuration().resolved.exclusions,
-                    subject.uuid,
-                    root,
-                );
-            written.then_some((
-                subject,
-                CompileRule {
-                    path: subject.path,
-                    root,
-                },
-            ))
-        })
-        .collect();
-    if rules.is_empty() {
-        return Vec::new();
-    }
-    let inputs: Vec<CompileRule<'_>> = rules.iter().map(|(_, rule)| *rule).collect();
-    let found = compile.exclusions(ws, &inputs, today);
+/// What only the compiled queries of the rules in `work` show of their
+/// exclusions ([`exclusions::compiled_issues`]).
+fn exclusion_findings(work: &[Subject<'_>], context: &exclusions::Context) -> Vec<Diagnostic> {
     let mut findings = Vec::new();
-    for ((subject, _), failures) in rules.iter().zip(found) {
-        for failure in failures {
-            let mut diagnostic = Diagnostic::error(failure.code, failure.message)
-                .object(subject.uuid, "rule")
-                .file(subject.path)
-                .at(failure.field_path);
-            diagnostic.yaml_line = nearest_key_line(root_of(subject), &diagnostic.field_path);
+    for subject in work.iter().filter(|subject| subject.family == "rule") {
+        let Some(root) = subject.document.root_node() else {
+            continue;
+        };
+        for mut diagnostic in exclusions::compiled_issues(subject, root, context) {
+            diagnostic.yaml_line = nearest_key_line(Some(root), &diagnostic.field_path);
             findings.push(diagnostic);
         }
     }
@@ -2874,15 +2813,8 @@ impl<'a> Run<'a> {
         }
         // What only the compiled query shows of an exclusion, whatever else
         // failed: deploy would refuse the rule's tenants for it.
-        if checks.schema
-            && let Some(compile) = options.compile_check
-        {
-            issues.extend(exclusion_findings(
-                self.ws,
-                compile,
-                work,
-                graph.exclusions.today,
-            ));
+        if checks.schema {
+            issues.extend(exclusion_findings(work, &graph.exclusions));
         }
         // What a deploy would compile must compile (#660), checked only once
         // nothing else failed: a malformed rule, or one naming an object
@@ -3466,6 +3398,87 @@ fn state_issues(fs: &dyn FileSystem, root: &Path) -> Vec<Diagnostic> {
 }
 
 impl Workspace {
+    /// What the checks of exclusions read on `today`: the configured tenants
+    /// of each enabled platform and `exclusions.toml`.
+    #[must_use]
+    pub fn exclusion_context(&self, today: jiff::civil::Date) -> exclusions::Context {
+        let resolved = &self.configuration().resolved;
+        let (enabled, _) = enabled_platforms(resolved.get("platforms"));
+        exclusions::Context {
+            today,
+            reference: today,
+            tenants: exclusions::configured_tenants(resolved.get("platforms"), &enabled),
+            file: std::sync::Arc::clone(&resolved.exclusions),
+        }
+    }
+
+    /// The `platform` block of the rule in `path`, compiled for each distinct
+    /// set of exclusions that apply today: what the language server shows as
+    /// the deployed query. `None` for a file the workspace holds no rule of,
+    /// and for a block with no query to compile.
+    #[must_use]
+    pub fn compiled_exclusions(
+        &self,
+        path: &Path,
+        platform: opentide_schema::platforms::PlatformId,
+        instead: exclusions::Instead<'_>,
+    ) -> Option<exclusions::CompiledBlock> {
+        let source = self
+            .index()
+            .sources
+            .iter()
+            .find(|source| source.path == path)?;
+        let root = source.document.root_node()?;
+        // As `compiled_issues` names the rule to `exclusions.toml`.
+        let uuid = self
+            .index()
+            .rules()
+            .find(|rule| rule.path == path)
+            .map(|rule| rule.uuid.clone())?;
+        let today = opentide_schema::configuration::backtest::today_utc();
+        exclusions::compiled_block(
+            &self.exclusion_context(today),
+            &uuid,
+            root,
+            platform,
+            instead,
+        )
+    }
+
+    /// The findings of `exclusions.toml` as an editor shows them on the file:
+    /// those a full `validate` reports on it, and the queries its entries
+    /// break, each on the entry; then what each entry reaches.
+    #[must_use]
+    pub fn exclusion_file_report(&self) -> (Vec<Diagnostic>, Vec<exclusions::Reach>) {
+        let today = opentide_schema::configuration::backtest::today_utc();
+        let context = self.exclusion_context(today);
+        if context.file.entries.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let rules: Vec<(&str, &str, Node<'_>)> = self
+            .index()
+            .rules()
+            .filter_map(|object| {
+                let root = object.root()?;
+                let name = root.get("name").and_then(Node::as_str).unwrap_or_default();
+                Some((object.uuid.as_str(), name, root))
+            })
+            .collect();
+        let pairs = || rules.iter().map(|(uuid, _, root)| (*uuid, *root));
+        let (mut findings, warnings) = exclusions::file_issues(
+            &context,
+            pairs(),
+            self.configuration().resolved.get("platforms"),
+            &|path| exclusions::shown_file(path),
+        );
+        findings.extend(warnings);
+        findings.extend(exclusions::entry_query_issues(
+            &context,
+            rules.iter().copied(),
+        ));
+        (findings, exclusions::reach(&context, pairs()))
+    }
+
     /// Runs `validate` ([`validate`]).
     pub fn validate(&self, options: &Options<'_>) -> Validation {
         validate(self, options)

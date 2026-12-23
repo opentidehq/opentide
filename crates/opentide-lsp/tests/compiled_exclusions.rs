@@ -1,0 +1,354 @@
+//! A rule's exclusions in the editor (exclusions 1.0, "The language server"),
+//! over stdio: each query the rule is deployed as is checked, a fault lands
+//! on the exclusion that causes it, `exclusions.toml` is checked against the
+//! rules it reaches, and `opentide/compiledExclusions` shows each query.
+
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test] functions: a panic fails the test"
+)]
+
+mod common;
+
+use common::{Lsp, Scratch, file_uri, published_for};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+const UUID: &str = "00000000-0000-4000-8003-000000000010";
+
+const TENANTS: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"alpha\"\n\n\
+                       [[tenants]]\nname = \"beta\"\n\n[[tenants]]\nname = \"gamma\"\n";
+
+/// A Sentinel rule whose block is `query` and `exclusions`.
+fn rule(query: &str, exclusions: &str) -> String {
+    format!(
+        "name: A\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\nconfigurations:\n  \
+         sentinel:\n    status: PRODUCTION\n    query: {query}\n{exclusions}"
+    )
+}
+
+/// An entry of a rule, scoped to `tenant`, whose filter is the `raw` or
+/// `match` line.
+fn entry(name: &str, tenant: &str, filter: &str) -> String {
+    format!(
+        "      - name: {name}\n        reason: r\n        owner: o\n        \
+         tenants: [{tenant}]\n        expires: 2999-01-01\n        {filter}\n"
+    )
+}
+
+/// An `exclusions.toml` with one entry, `name`, targeting `uuid`.
+fn file(name: &str, uuid: &str) -> String {
+    format!(
+        "[[exclusions]]\nname = \"{name}\"\nreason = \"r\"\nowner = \"o\"\n\
+         expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{uuid}\"]\n\
+         [[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"a\"\n"
+    )
+}
+
+struct Fixture {
+    _scratch: Scratch,
+    root: PathBuf,
+}
+
+impl Fixture {
+    fn new(name: &str, rule: &str) -> Self {
+        let scratch = Scratch::new(&format!("compiled-exclusions-{name}"));
+        let root = scratch.0.clone();
+        let platforms = root.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(platforms.join("sentinel.toml"), TENANTS).unwrap();
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::write(root.join("objects/rules/a.yaml"), rule).unwrap();
+        Self {
+            _scratch: scratch,
+            root,
+        }
+    }
+
+    fn rule(&self) -> PathBuf {
+        self.root.join("objects/rules/a.yaml")
+    }
+
+    fn exclusions(&self) -> PathBuf {
+        self.root.join(".opentide/configurations/exclusions.toml")
+    }
+
+    fn start(&self) -> Lsp {
+        let mut lsp = Lsp::spawn();
+        lsp.request(
+            "initialize",
+            json!({
+                "capabilities": {
+                    "textDocument": { "publishDiagnostics": {
+                        "relatedInformation": true,
+                        "tagSupport": { "valueSet": [1, 2] },
+                    } },
+                    "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } },
+                },
+                "rootUri": file_uri(&self.root),
+            }),
+        );
+        lsp.notify("initialized", json!({}));
+        lsp
+    }
+}
+
+fn open(lsp: &mut Lsp, path: &Path, language: &str, text: &str) -> Vec<Value> {
+    let uri = file_uri(path);
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": language, "version": 1, "text": text } }),
+    );
+    published_for(lsp, &uri)
+}
+
+fn exclusion(published: &[Value]) -> Vec<&Value> {
+    published
+        .iter()
+        .filter(|d| {
+            d["code"]
+                .as_str()
+                .is_some_and(|code| code.starts_with("exclusion_"))
+                && d["code"] != "exclusion_lifetime"
+        })
+        .collect()
+}
+
+fn line_of(text: &str, needle: &str) -> u64 {
+    text.lines().position(|line| line.contains(needle)).unwrap() as u64
+}
+
+#[test]
+fn a_fault_an_exclusion_introduces_is_on_that_exclusion() {
+    let entries = format!(
+        "    exclusions:\n{}{}",
+        entry("fine", "alpha", "raw: '| where A'"),
+        entry("broken", "beta, gamma", "raw: '| where ('"),
+    );
+    let text = rule("SecurityEvent", &entries);
+    let fixture = Fixture::new("fault", &text);
+    let mut lsp = fixture.start();
+    let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    let found = exclusion(&published);
+    assert_eq!(found.len(), 1, "{published:?}");
+    assert_eq!(found[0]["code"], "exclusion_query");
+    assert_eq!(
+        found[0]["range"]["start"]["line"],
+        line_of(&text, "where (")
+    );
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(message.contains("exclusion `broken`"), "{message}");
+    assert!(message.ends_with("(tenant beta, gamma)"), "{message}");
+}
+
+#[test]
+fn an_expired_exclusion_is_greyed_and_not_compiled() {
+    let entries = format!(
+        "    exclusions:\n{}",
+        entry("old", "alpha", "raw: '| where ('").replace("2999-01-01", "2000-01-01"),
+    );
+    let text = rule("SecurityEvent", &entries);
+    let fixture = Fixture::new("expired", &text);
+    let mut lsp = fixture.start();
+    let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    let found = exclusion(&published);
+    assert_eq!(found.len(), 1, "{published:?}");
+    assert_eq!(found[0]["code"], "exclusion_expired");
+    // `DiagnosticTag.Unnecessary`.
+    assert_eq!(found[0]["tags"], json!([1]), "{published:?}");
+}
+
+#[test]
+fn a_watched_change_of_exclusions_toml_checks_the_open_rule_again() {
+    // The query's `;` ends the statement, so any filter after it is at fault.
+    let text = rule("'SecurityEvent;'", "");
+    let fixture = Fixture::new("watched", &text);
+    let mut lsp = fixture.start();
+    let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    assert!(exclusion(&published).is_empty(), "{published:?}");
+    std::fs::write(fixture.exclusions(), file("scanner", UUID)).unwrap();
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": file_uri(&fixture.exclusions()), "type": 1 }] }),
+    );
+    let published = published_for(&mut lsp, &file_uri(&fixture.rule()));
+    let found = exclusion(&published);
+    assert_eq!(found.len(), 1, "{published:?}");
+    assert_eq!(found[0]["code"], "exclusion_query");
+    // A workspace exclusion's fault is on the block's query, linked to the
+    // entry.
+    assert_eq!(found[0]["range"]["start"]["line"], line_of(&text, "query:"));
+    let related = &found[0]["relatedInformation"][0];
+    assert_eq!(
+        related["location"]["uri"],
+        file_uri(&fixture.exclusions().canonicalize().unwrap()),
+        "{published:?}"
+    );
+    assert_eq!(
+        related["location"]["range"]["start"]["line"],
+        line_of(&file("scanner", UUID), "match.sentinel")
+    );
+}
+
+#[test]
+fn an_open_exclusions_toml_is_checked_against_the_rules_it_reaches() {
+    let text = rule("'SecurityEvent;'", "");
+    let fixture = Fixture::new("file", &text);
+    let toml = format!(
+        "{}\n{}",
+        file("scanner", UUID),
+        file("nobody", "00000000-0000-4000-8003-0000000000ff")
+    );
+    std::fs::write(fixture.exclusions(), &toml).unwrap();
+    let mut lsp = fixture.start();
+    let published = open(&mut lsp, &fixture.exclusions(), "toml", &toml);
+    let found = exclusion(&published);
+    let codes: Vec<&str> = found.iter().filter_map(|d| d["code"].as_str()).collect();
+    assert_eq!(
+        codes,
+        ["exclusion_unused", "exclusion_query"],
+        "{published:?}"
+    );
+    assert_eq!(
+        found[1]["range"]["start"]["line"],
+        line_of(&toml, "match.sentinel")
+    );
+    assert!(
+        found[1]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("in rule A ({UUID}) (tenant alpha, beta, gamma)"))
+            || found[1]["message"]
+                .as_str()
+                .unwrap()
+                .contains("(tenant alpha, beta, gamma), in rule A"),
+        "{published:?}"
+    );
+    let related = &found[1]["relatedInformation"][0]["location"];
+    assert_eq!(
+        related["uri"],
+        file_uri(&fixture.rule().canonicalize().unwrap())
+    );
+    assert_eq!(related["range"]["start"]["line"], line_of(&text, "query:"));
+
+    let lenses = lsp.request(
+        "textDocument/codeLens",
+        json!({ "textDocument": { "uri": file_uri(&fixture.exclusions()) } }),
+    );
+    let titles: Vec<&str> = lenses["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|lens| lens["command"]["title"].as_str())
+        .collect();
+    assert_eq!(titles, ["reaches 1 rule, 3 tenants", "reaches no rule"]);
+
+    // A rule edited to leave the file's reach is checked against it again.
+    // Opened with the fix, not saved: the buffer is what is read. The file's
+    // findings are published ahead of the rule's.
+    let fixed = rule("SecurityEvent", "");
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": file_uri(&fixture.rule()),
+            "languageId": "opentide-yaml",
+            "version": 1,
+            "text": fixed,
+        } }),
+    );
+    let published = published_for(&mut lsp, &file_uri(&fixture.exclusions()));
+    let codes: Vec<&str> = exclusion(&published)
+        .iter()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert_eq!(codes, ["exclusion_unused"], "{published:?}");
+}
+
+#[test]
+fn each_distinct_set_of_exclusions_is_one_variant() {
+    let entries = format!(
+        "    exclusions:\n{}",
+        entry(
+            "scanner",
+            "beta, gamma",
+            "match: [{field: Computer, is: a}]"
+        ),
+    );
+    let text = rule("SecurityEvent", &entries);
+    let fixture = Fixture::new("variants", &text);
+    let mut lsp = fixture.start();
+    open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    let uri = file_uri(&fixture.rule());
+    let answer = lsp.request(
+        "opentide/compiledExclusions",
+        json!({ "uri": uri, "platform": "sentinel" }),
+    );
+    let compiled = "SecurityEvent\n| where not((Computer =~ \"a\"))";
+    let scanner = json!({
+        "name": "scanner",
+        "source": "rule",
+        "status": "applied",
+        "expires": "2999-01-01",
+    });
+    assert_eq!(
+        answer["result"],
+        json!({ "variants": [
+            { "tenants": ["alpha"], "exclusions": [], "compiled": "SecurityEvent" },
+            { "tenants": ["beta", "gamma"], "exclusions": [scanner], "compiled": compiled },
+        ] })
+    );
+    let one = lsp.request(
+        "opentide/compiledExclusions",
+        json!({ "uri": uri, "platform": "sentinel", "tenant": "gamma" }),
+    );
+    assert_eq!(one["result"]["variants"].as_array().unwrap().len(), 1);
+    assert_eq!(one["result"]["variants"][0]["compiled"], compiled);
+    let kql = lsp.request(
+        "opentide/compiledKql",
+        json!({ "uri": uri, "query": "Heartbeat", "tenant": "beta" }),
+    );
+    assert_eq!(
+        kql["result"]["compiled"],
+        "Heartbeat\n| where not((Computer =~ \"a\"))"
+    );
+    let splunk = lsp.request(
+        "opentide/compiledExclusions",
+        json!({ "uri": uri, "platform": "splunk" }),
+    );
+    assert_eq!(splunk["result"], json!({ "variants": [] }));
+
+    let lenses = lsp.request(
+        "textDocument/codeLens",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    let lens = lenses["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|lens| lens["command"]["command"] == "opentide.showCompiledExclusions")
+        .expect("a lens over the query");
+    assert_eq!(lens["command"]["title"], "1 exclusion · 2 variants");
+    assert_eq!(lens["command"]["arguments"], json!([uri, "sentinel"]));
+    assert_eq!(lens["range"]["start"]["line"], line_of(&text, "query:"));
+}
+
+/// `validate`'s own check of a `raw` that is no filter is the editor's too.
+#[test]
+fn a_raw_that_is_no_filter_is_reported_as_validate_does() {
+    let entries = format!(
+        "    exclusions:\n{}",
+        entry("counting", "alpha", "raw: '| summarize count()'"),
+    );
+    let text = rule("SecurityEvent", &entries);
+    let fixture = Fixture::new("not-a-filter", &text);
+    let mut lsp = fixture.start();
+    let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    let found = exclusion(&published);
+    assert_eq!(found.len(), 1, "{published:?}");
+    assert_eq!(found[0]["code"], "exclusion_not_a_filter");
+    assert_eq!(
+        found[0]["range"]["start"]["line"],
+        line_of(&text, "summarize")
+    );
+}

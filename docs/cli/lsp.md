@@ -67,6 +67,10 @@ A tenant without a snapshot is not checked.
 
 A sync that changes a snapshot reaches open rules at once when the editor watches files (the server asks to watch `.opentide/catalogs/sysdig/`); otherwise with the next request.
 
+### Exclusions
+
+The server checks each Sentinel and Defender query as it is deployed: once per distinct set of exclusions that apply to the block's tenants today, compiled as [`opentide deploy`](./deploy.md#exclusions) compiles them. A fault an exclusion causes is on that exclusion (on the block's query, linked to the entry, for one of `exclusions.toml`), an open `exclusions.toml` is checked against the rules it reaches, and the findings are the ones [`opentide validate`](./validate.md#exclusions) reports. An expired entry is greyed out. A code lens over the query counts the exclusions and variants, and `opentide/compiledExclusions` returns each variant.
+
 ### Splunk search macros
 
 In a Splunk rule's `configurations.splunk.query`, the server reads the `[[macros]]` of `.opentide/configurations/platforms/splunk.toml` and the tenants' snapshots under `.opentide/catalogs/splunk/<tenant>/`, as [`opentide validate`](./validate.md) does ([Splunk's search macros](../usage/concepts/platforms.md#splunks-search-macros)). Without an entry or a snapshot, nothing below is offered or reported.
@@ -164,7 +168,8 @@ The server answers a few requests of its own, for editor extensions and tools th
 |--------|--------|--------|
 | `opentide/analyze` | `{ text, language?, uri? }` | `{ diagnostics }`: the engine's findings for a text that need not be open, each `{ code, message, severity, range, suggestion? }` with `severity` as a word (`error`, `warning`, …). `uri` places it in a workspace folder, for its `visibility.toml` |
 | `opentide/highlight` | `{ text, language? }` | `{ language_id, legend, tokens }`: the highlight tokens, each with its `capture`, `range`, `span` (bytes) and `token_type` (an index into `legend`) |
-| `opentide/compiledKql` | `{ query, tenant? }` | `{ compiled }`: the KQL Sentinel runs for the query |
+| `opentide/compiledKql` | `{ query, tenant?, uri? }` | `{ compiled }`: the KQL Sentinel runs for the query; with a rule's `uri`, with the exclusions of its Sentinel block for `tenant` |
+| `opentide/compiledExclusions` | `{ uri, platform, tenant? }` | `{ variants: [{ tenants, exclusions: [{ name, source, status, expires }], compiled }] }`: each query the rule's `platform` block is deployed as, its [exclusions](#exclusions) compiled in |
 | `opentide/compiledSpl` | `{ query }` | `{ compiled }`: the search Splunk runs, which is the search as written |
 | `opentide/fs/read` | `{ path }` | `{ text }`: a workspace file as the server sees it, the open buffer first; empty when there is none. `path` is absolute, or relative to a workspace folder (each folder is tried in order; `./` parts are dropped) |
 | `opentide/catalog` | `{ root? }`, or none | `{ roots: [{ root, objects }] }`: each workspace folder's indexed objects (`uuid`, `object_type`, `schema`, `name`, `uri`, `range`, and the `refs` each makes), open documents read as edited. `root`, a folder's URI, narrows it to that folder |

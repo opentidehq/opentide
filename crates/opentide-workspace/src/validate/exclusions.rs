@@ -3,7 +3,9 @@
 //! into account (RFC 0025). What an entry's shape alone gets wrong is the
 //! block model's (`exclusion_invalid`) or the file's reader's
 //! ([`opentide_schema::configuration::exclusions`]); what only the compiled
-//! query shows is the compile check's ([`super::CompileCheck`]).
+//! query shows is found by compiling each query the block is deployed as
+//! ([`compiled_issues`]), with [`crate::exclusions`], deploy's compiler. The
+//! language server publishes these findings as they are.
 //!
 //! The dates: `exclusion_lifetime` compares `expires` with the reference date
 //! (the HEAD commit's, so a commit validates the same on any day), and the
@@ -16,18 +18,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use indexmap::IndexMap;
 use opentide_core::codes;
+use opentide_core::json::Json;
 use opentide_kql::{filters, kql_string};
 use opentide_schema::configuration::exclusions::{
     Settings, WorkspaceExclusion, WorkspaceExclusions,
 };
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion::{self, Entry};
+use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::quote;
 
 use super::objects::Subject;
 use crate::diagnostic::Diagnostic;
+use crate::exclusions::{self as compiler, Culprit, Variant};
 
 /// What the checks read besides the rule.
 #[derive(Debug, Clone)]
@@ -322,21 +328,6 @@ fn targeting<'f>(
         .filter(move |entry| entry.targets(&uuid, &platform, &status, &flags))
 }
 
-/// Whether an entry of `file` targets a block of the rule `uuid`, whose
-/// document's root is `root`.
-pub(super) fn targeted(file: &WorkspaceExclusions, uuid: &str, root: Node<'_>) -> bool {
-    let Some(Value::Map(blocks)) = root.get("configurations").map(Node::value) else {
-        return false;
-    };
-    blocks.iter().any(|block| {
-        block.key.as_str().is_some_and(|platform| {
-            targeting(file, uuid, platform, block.value)
-                .next()
-                .is_some()
-        })
-    })
-}
-
 /// The findings of the entries of `exclusions.toml` against `rules`, each a
 /// rule's uuid and document root: errors, then warnings. `platforms` is the
 /// merged platform configuration, `shown` gives a layer's file as findings
@@ -522,4 +513,394 @@ pub(super) fn issues(
 /// The days from `from` to `to`, negative when `to` is earlier.
 fn days_between(from: jiff::civil::Date, to: jiff::civil::Date) -> i32 {
     from.until(to).map_or(0, |span| span.get_days())
+}
+
+/// The platforms whose queries hold exclusions.
+const COMPILING: [PlatformId; 2] = [PlatformId::Sentinel, PlatformId::MicrosoftDefender];
+
+/// One `configurations` block of a rule, compiled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledBlock {
+    /// The query as the block writes it.
+    pub base: String,
+    /// The block's own entries, by their index, as they read.
+    pub entries: Vec<Entry>,
+    /// The queries it is deployed as.
+    pub variants: Vec<Variant>,
+    /// The line of the block's `query` key, from 0.
+    pub query_line: Option<usize>,
+}
+
+/// What [`compiled_block`] compiles in place of the block's own.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Instead<'a> {
+    /// The query, for one an editor holds.
+    pub query: Option<&'a str>,
+    /// The one tenant to compile for, whether or not the block takes it.
+    pub tenant: Option<&'a str>,
+}
+
+/// The tenants a block is deployed to: the configured ones, of those its
+/// `tenants` names when it names some. With the platform not enabled, the
+/// tenants the entries name, and one none names.
+fn block_tenants<'e>(
+    block: &Json,
+    configured: Option<&[String]>,
+    entries: impl Iterator<Item = &'e Exclusion>,
+) -> Vec<String> {
+    let Some(configured) = configured else {
+        let named: BTreeSet<&str> = entries
+            .flat_map(|entry| entry.tenants.iter().flatten())
+            .map(String::as_str)
+            .collect();
+        return std::iter::once("")
+            .chain(named)
+            .map(str::to_owned)
+            .collect();
+    };
+    let listed: Vec<&str> = match block.get("tenants") {
+        Some(Json::Array(items)) => items.iter().filter_map(Json::as_str).collect(),
+        _ => Vec::new(),
+    };
+    configured
+        .iter()
+        .filter(|name| listed.is_empty() || listed.contains(&name.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// The `platform` block of the rule `uuid`, whose document's root is `root`,
+/// compiled for each distinct set of entries that apply on the context's
+/// date. `None` for a platform that compiles none, a block with no query, and
+/// a list that does not read (the model's finding) .
+pub fn compiled_block(
+    context: &Context,
+    uuid: &str,
+    root: Node<'_>,
+    platform: PlatformId,
+    instead: Instead<'_>,
+) -> Option<CompiledBlock> {
+    if !compiler::compiles(platform) {
+        return None;
+    }
+    let name = platform.as_str();
+    let block = Json::from_node(root.get("configurations")?.get(name)?);
+    let base = instead
+        .query
+        .or_else(|| block.get("query").and_then(Json::as_str))?
+        .to_owned();
+    let written = block.get("exclusions").filter(|written| !written.is_null());
+    let node = written.map(crate::json_node::json_node).transpose().ok()?;
+    let entries = match &node {
+        Some(node) => {
+            let read = exclusion::read(node.node(), name);
+            if !read.faults.is_empty() {
+                return None;
+            }
+            read.entries
+        }
+        None => Vec::new(),
+    };
+    let own: Vec<Exclusion> = entries.iter().map(|e| e.exclusion.clone()).collect();
+    // A faulty file is the `configuration` check's finding.
+    let shared: Vec<Exclusion> = compiler::targeting(&context.file, uuid, Some(&block), name)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| entry.exclusion)
+        .collect();
+    let tenants = instead.tenant.map_or_else(
+        || {
+            block_tenants(
+                &block,
+                context.tenants.get(name).map(Vec::as_slice),
+                own.iter().chain(&shared),
+            )
+        },
+        |tenant| vec![tenant.to_owned()],
+    );
+    let variants = compiler::variants(&base, &own, &shared, platform, &tenants, context.today);
+    Some(CompiledBlock {
+        base,
+        entries,
+        variants,
+        query_line: super::nearest_key_line(
+            Some(root),
+            &["configurations", name, "query"].map(str::to_owned),
+        ),
+    })
+}
+
+/// What only a compiled query shows of an entry.
+struct QueryFault {
+    message: String,
+    culprit: Culprit,
+    field_path: Vec<String>,
+    tenants: Vec<String>,
+}
+
+impl QueryFault {
+    fn message(&self) -> String {
+        if self.tenants.is_empty() {
+            self.message.clone()
+        } else {
+            format!("{} (tenant {})", self.message, self.tenants.join(", "))
+        }
+    }
+}
+
+/// The `exclusion_query` faults of a compiled block, one for each entry and
+/// reason, with the tenants that meet it.
+fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -> Vec<QueryFault> {
+    let mut faults: IndexMap<(Vec<String>, String), QueryFault> = IndexMap::new();
+    for variant in &block.variants {
+        for fault in &variant.faults {
+            if fault.finding.code != codes::EXCLUSION_QUERY {
+                continue;
+            }
+            let mut field_path = vec!["configurations".to_owned(), platform.to_owned()];
+            let own = |variant: &Variant| {
+                variant
+                    .entries
+                    .iter()
+                    .any(|(source, _)| *source == compiler::RULE_SOURCE)
+            };
+            match &fault.culprit {
+                Culprit::Rule(index) => {
+                    let raw = block
+                        .entries
+                        .iter()
+                        .any(|e| e.index == *index && e.exclusion.raw.is_some());
+                    field_path.push("exclusions".to_owned());
+                    field_path.push(index.to_string());
+                    field_path.push(entry_key(written, *index, raw).to_owned());
+                }
+                Culprit::Together if own(variant) => field_path.push("exclusions".to_owned()),
+                Culprit::Workspace(_) | Culprit::Together => field_path.push("query".to_owned()),
+            }
+            faults
+                .entry((field_path.clone(), fault.finding.message.clone()))
+                .or_insert_with(|| QueryFault {
+                    message: fault.finding.message.clone(),
+                    culprit: fault.culprit.clone(),
+                    field_path,
+                    tenants: Vec::new(),
+                })
+                .tenants
+                .extend(variant.tenants.iter().cloned());
+        }
+    }
+    faults.into_values().collect()
+}
+
+/// The key of entry `index` a finding about its filter is on: `match`, or
+/// `raw` as the file writes it (`query` in the form before 1.0).
+fn entry_key(written: Option<&Json>, index: usize, raw: bool) -> &'static str {
+    if !raw {
+        return "match";
+    }
+    match written {
+        Some(Json::Array(items))
+            if items
+                .get(index)
+                .is_some_and(|item| item.get("query").is_some()) =>
+        {
+            "query"
+        }
+        _ => "raw",
+    }
+}
+
+/// What only the compiled query shows of the exclusions of rule `subject`: a
+/// `raw` that is no filter, a `let` the query declares, or a query a tenant
+/// is deployed that the language check refuses where it passes the query
+/// alone.
+pub(super) fn compiled_issues(
+    subject: &Subject<'_>,
+    root: Node<'_>,
+    context: &Context,
+) -> Vec<Diagnostic> {
+    let mut found = Vec::new();
+    for platform in COMPILING {
+        let name = platform.as_str();
+        let Some(block) = root.get("configurations").and_then(|all| all.get(name)) else {
+            continue;
+        };
+        let written = block.get("exclusions").map(Json::from_node);
+        let shared = targeting(&context.file, subject.uuid, name, block)
+            .next()
+            .is_some();
+        if written.as_ref().is_none_or(Json::is_null) && !shared {
+            continue;
+        }
+        let Some(compiled) =
+            compiled_block(context, subject.uuid, root, platform, Instead::default())
+        else {
+            continue;
+        };
+        let diagnostic = |code: &'static str, message: String, path: Vec<String>| {
+            Diagnostic::error(code, message)
+                .object(subject.uuid, "rule")
+                .file(subject.path)
+                .at(path)
+        };
+        let declared = filters::declared_lets(&compiled.base);
+        let mut always = Vec::new();
+        for Entry { index, exclusion } in &compiled.entries {
+            let at = |key: &str| {
+                vec![
+                    "configurations".to_owned(),
+                    name.to_owned(),
+                    "exclusions".to_owned(),
+                    index.to_string(),
+                    key.to_owned(),
+                ]
+            };
+            if let Some(fault) = exclusion.raw.as_deref().and_then(filters::filter_fault) {
+                always.push(diagnostic(
+                    codes::EXCLUSION_NOT_A_FILTER,
+                    format!("exclusion `{}`: `raw` {fault}", exclusion.name),
+                    at(entry_key(written.as_ref(), *index, true)),
+                ));
+            }
+            for (let_name, _) in exclusion.r#let.iter().flatten() {
+                if declared.contains(let_name) {
+                    always.push(diagnostic(
+                        codes::EXCLUSION_LET,
+                        format!(
+                            "exclusion `{}`: the query already declares `let` {let_name}",
+                            exclusion.name
+                        ),
+                        at("let"),
+                    ));
+                }
+            }
+        }
+        if !always.is_empty() {
+            found.extend(always);
+            continue;
+        }
+        for fault in query_faults(&compiled, name, written.as_ref()) {
+            found.push(diagnostic(
+                codes::EXCLUSION_QUERY,
+                fault.message(),
+                fault.field_path.clone(),
+            ));
+        }
+    }
+    found
+}
+
+/// What an entry of `exclusions.toml` reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// The entry's name.
+    pub name: String,
+    /// The layer's file it is written in.
+    pub file: std::path::PathBuf,
+    /// Its index in that file's `exclusions`.
+    pub index: usize,
+    /// How many rules have a block it targets.
+    pub rules: usize,
+    /// How many tenants of a platform those blocks reach.
+    pub tenants: usize,
+}
+
+/// What the file's entries reach among `rules`.
+pub(super) fn reach<'r>(
+    context: &Context,
+    rules: impl Iterator<Item = (&'r str, Node<'r>)> + Clone,
+) -> Vec<Reach> {
+    let file = &context.file;
+    file.entries
+        .iter()
+        .filter_map(|entry| {
+            let (layer, index) = entry.place;
+            let mut reached = BTreeSet::new();
+            let mut tenants = BTreeSet::new();
+            for platform in entry.platforms.keys() {
+                for (uuid, root) in rules.clone() {
+                    let Some(block) = root.get("configurations").and_then(|b| b.get(platform))
+                    else {
+                        continue;
+                    };
+                    if !targeting(file, uuid, platform, block).any(|e| e.name == entry.name) {
+                        continue;
+                    }
+                    reached.insert(uuid);
+                    let block = Json::from_node(block);
+                    let configured = context.tenants.get(platform).map(Vec::as_slice);
+                    for tenant in block_tenants(&block, configured.or(Some(&[])), [].into_iter()) {
+                        if entry
+                            .tenants
+                            .as_ref()
+                            .is_none_or(|names| names.contains(&tenant))
+                        {
+                            tenants.insert((platform.clone(), tenant));
+                        }
+                    }
+                }
+            }
+            Some(Reach {
+                name: entry.name.clone(),
+                file: shown_file(file.files.get(layer)?),
+                index,
+                rules: reached.len(),
+                tenants: tenants.len(),
+            })
+        })
+        .collect()
+}
+
+/// The failures of the queries the file's entries are compiled into, each on
+/// the entry's `match`, naming the rule (also the finding's object) and the
+/// tenants.
+pub(super) fn entry_query_issues<'r>(
+    context: &Context,
+    rules: impl Iterator<Item = (&'r str, &'r str, Node<'r>)>,
+) -> Vec<Diagnostic> {
+    let file = &context.file;
+    let mut found = Vec::new();
+    for (uuid, rule, root) in rules {
+        for platform in COMPILING {
+            let name = platform.as_str();
+            let Some(block) = root.get("configurations").and_then(|all| all.get(name)) else {
+                continue;
+            };
+            if targeting(file, uuid, name, block).next().is_none() {
+                continue;
+            }
+            let Some(compiled) = compiled_block(context, uuid, root, platform, Instead::default())
+            else {
+                continue;
+            };
+            let written = block.get("exclusions").map(Json::from_node);
+            for fault in query_faults(&compiled, name, written.as_ref()) {
+                let Culprit::Workspace(entry) = &fault.culprit else {
+                    continue;
+                };
+                let Some(entry) = file.entries.iter().find(|e| &e.name == entry) else {
+                    continue;
+                };
+                let (layer, index) = entry.place;
+                let Some(path) = file.files.get(layer) else {
+                    continue;
+                };
+                found.push(
+                    Diagnostic::error(
+                        codes::EXCLUSION_QUERY,
+                        format!("{}, in rule {rule} ({uuid})", fault.message()),
+                    )
+                    .object(uuid, "rule")
+                    .file(shown_file(path).as_path())
+                    .at(vec![
+                        "exclusions".to_owned(),
+                        index.to_string(),
+                        "match".to_owned(),
+                        name.to_owned(),
+                    ]),
+                );
+            }
+        }
+    }
+    found
 }

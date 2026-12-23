@@ -44,4 +44,4 @@ Trigger characters are part of the capability. A space never opens a list in Tid
 
 `opentide/fs/read` returns a file as the server sees it: an open buffer, an object file the index read, or a root's Elastic configuration. It never reads another path.
 
-`opentide/compiledKql` and `opentide/compiledSpl` return the compiled query the engine already produces. They are not a second compiler.
+`opentide/compiledKql`, `opentide/compiledSpl` and `opentide/compiledExclusions` return the compiled query deploy's compiler produces (`opentide_workspace::exclusions`). They are not a second compiler.

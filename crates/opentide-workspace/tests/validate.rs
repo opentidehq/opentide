@@ -4724,4 +4724,101 @@ configurations:
             );
         }
     }
+
+    /// The `exclusion_query` findings of a Sentinel block whose query is
+    /// `query`, by field path and message.
+    fn query_faults(
+        query: &str,
+        entries: &str,
+        file: Option<&str>,
+        enabled: bool,
+    ) -> Vec<(String, String)> {
+        let fs = workspace();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sentinel.toml",
+            format!(
+                "[platform]\nenabled = {enabled}\n\n[[tenants]]\nname = \"prod\"\n\n\
+                 [[tenants]]\nname = \"dr\"\n"
+            ),
+        );
+        if let Some(file) = file {
+            fs.write("/ws/.opentide/configurations/exclusions.toml", file);
+        }
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  sentinel:\n    status: X\n    query: '{query}'\n{entries}",
+                rule(U1, "A")
+            ),
+        );
+        all(&on_pinned_day(&fs))
+            .into_iter()
+            .filter(|d| d.code == "exclusion_query")
+            .map(|d| (d.field_path.join("."), d.message.clone()))
+            .collect()
+    }
+
+    /// Exclusions 1.0, "Findings land on the exclusion": on the entry's
+    /// `match` or `raw`, the block's query for an entry of the file, naming
+    /// the tenants of the variant.
+    #[test]
+    fn a_fault_of_a_variant_is_on_the_exclusion_that_causes_it() {
+        const AT: &str = "configurations.sentinel";
+        let listed = |entry: String| format!("    exclusions:\n{entry}");
+        let scoped = entry("a", "        tenants: [dr]\n        expires: 2026-12-01\n");
+        // The `;` ends the statement, so any filter after it is at fault.
+        let found = query_faults("T;", &listed(scoped), None, true);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, format!("{AT}.exclusions.0.match"));
+        assert!(found[0].1.ends_with("(tenant dr)"), "{found:?}");
+        // Not enabled: the tenants the entries name, and one none names.
+        let off = query_faults("T;", &listed(entry("a", "")), None, false);
+        assert_eq!(off.len(), 1, "{off:?}");
+        assert!(!off[0].1.contains("(tenant"), "{off:?}");
+
+        let file = format!(
+            "[[exclusions]]\nname = \"shared\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = 2027-01-01\n[exclusions.conditions]\nrules = [\"{U1}\"]\n\
+             [[exclusions.match.sentinel]]\nfield = \"A\"\nis = \"b\"\n"
+        );
+        let found = query_faults("T;", "", Some(&file), true);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, format!("{AT}.query"));
+        assert!(found[0].1.contains("exclusion `shared`"), "{found:?}");
+        assert!(found[0].1.ends_with("(tenant prod, dr)"), "{found:?}");
+    }
+
+    /// The findings an editor shows on `exclusions.toml`, and what each entry
+    /// reaches.
+    #[test]
+    fn the_exclusion_file_is_checked_against_what_it_reaches() {
+        let fs = excluding("sentinel", &entry("own", ""));
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  sentinel:\n    status: X\n    query: 'T;'\n",
+                rule(U1, "A")
+            ),
+        );
+        fs.write(
+            "/ws/.opentide/configurations/exclusions.toml",
+            format!(
+                "[[exclusions]]\nname = \"shared\"\nreason = \"r\"\nowner = \"o\"\n\
+                 expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{U1}\"]\n\
+                 [[exclusions.match.sentinel]]\nfield = \"A\"\nis = \"b\"\n"
+            ),
+        );
+        let (findings, reach) = open(&fs).exclusion_file_report();
+        let found: Vec<(&str, String)> = findings
+            .iter()
+            .filter(|d| d.code != "exclusion_lifetime")
+            .map(|d| (d.code.as_str(), d.field_path.join(".")))
+            .collect();
+        assert_eq!(
+            found,
+            [("exclusion_query", "exclusions.0.match.sentinel".to_owned())]
+        );
+        assert_eq!(findings.last().unwrap().object_uuid, U1);
+        assert_eq!((reach.len(), reach[0].rules, reach[0].tenants), (1, 1, 1));
+    }
 }

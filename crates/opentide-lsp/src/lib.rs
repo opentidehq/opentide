@@ -18,6 +18,7 @@ mod blocks;
 mod checks;
 mod drift_config;
 mod edit;
+mod exclusions;
 mod falco_config;
 mod fixes;
 mod frame;

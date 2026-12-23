@@ -87,6 +87,7 @@ pub(crate) struct ClientCaps {
     pub disabled_code_actions: bool,
     pub code_description: bool,
     pub deprecated_tag: bool,
+    pub unnecessary_tag: bool,
     pub related_information: bool,
     pub diagnostic_version: bool,
     pub semantic_tokens_refresh: bool,
@@ -2795,7 +2796,7 @@ impl Session {
     /// The files the editor and the host hold for a root's workspace: the
     /// open documents of the root, and every file a host with no filesystem
     /// supplied.
-    fn buffers(&self, root: Option<usize>) -> Buffers {
+    pub(crate) fn buffers(&self, root: Option<usize>) -> Buffers {
         let mut files: BTreeMap<PathBuf, String> = self
             .supplied
             .files
@@ -2883,6 +2884,10 @@ impl Session {
             ));
         }
         let mut placed = place_configuration_issues(&doc.text, issues);
+        // What `validate` reports on `exclusions.toml` against the rules.
+        if crate::exclusions::is_exclusions_file(&path) {
+            placed.extend(self.exclusion_file_findings(doc.root, &path, &doc.text));
+        }
         // An organisation's Falco macros and lists, the `[[macros]]` and
         // `[[lists]]` of `sysdig.toml`, read by the workspace's parser,
         // against the tenants the same file configures (#3493, #3560).
@@ -3558,11 +3563,15 @@ impl Session {
             if everything {
                 uris.extend(self.docs.keys().cloned());
             } else if tide_documents {
-                // Only a Tide object reads the others.
+                // Only a Tide object reads the others, and `exclusions.toml`
+                // what the rules are.
                 uris.extend(
                     self.docs
                         .iter()
-                        .filter(|(_, doc)| doc.language == LanguageId::TideYaml)
+                        .filter(|(uri, doc)| {
+                            doc.language == LanguageId::TideYaml
+                                || crate::exclusions::is_exclusions_file(&uri_to_path(uri))
+                        })
                         .map(|(uri, _)| uri.clone()),
                 );
             }

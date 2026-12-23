@@ -12,18 +12,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use indexmap::IndexMap;
-use opentide_core::codes;
-use opentide_kql::filters;
-use opentide_schema::configuration::exclusions::WorkspaceExclusions;
-use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
 use opentide_workspace::validate::backtest::BacktestFinding;
-use opentide_workspace::validate::{CompileCheck, CompileFailure, CompileRule, ExclusionFailure};
+use opentide_workspace::validate::{CompileCheck, CompileFailure, CompileRule};
 
-use crate::exclusions;
 use crate::harfanglab;
 use crate::json::Json;
 use crate::rule::{CompileError, Rule};
@@ -98,25 +92,6 @@ impl CompileCheck for Compilers {
         crate::git::head_date(ws.root(), &|name| std::env::var(name).ok())
     }
 
-    fn exclusions(
-        &self,
-        ws: &Workspace,
-        rules: &[CompileRule<'_>],
-        today: jiff::civil::Date,
-    ) -> Vec<Vec<ExclusionFailure>> {
-        let file = &ws.configuration().resolved.exclusions;
-        rules
-            .iter()
-            .map(|rule| {
-                let rule = Rule::new(rule.root, Some(rule.path.to_string_lossy().into_owned()));
-                [PlatformId::Sentinel, PlatformId::MicrosoftDefender]
-                    .into_iter()
-                    .flat_map(|platform| exclusion_failures(&rule, platform, today, file))
-                    .collect()
-            })
-            .collect()
-    }
-
     fn backtest(
         &self,
         ws: &Workspace,
@@ -145,118 +120,6 @@ impl Compilers {
         })
         .findings
     }
-}
-
-/// What only the compiled query shows of the exclusions of `rule`'s
-/// `platform` block on `today`: a `raw` that is no filter, a `let` the query
-/// declares, or a compiled query the language check refuses. A block whose
-/// exclusions do not read is the model's finding.
-fn exclusion_failures(
-    rule: &Rule,
-    platform: PlatformId,
-    today: jiff::civil::Date,
-    file: &WorkspaceExclusions,
-) -> Vec<ExclusionFailure> {
-    let Some(block) = rule.block(platform.as_str()) else {
-        return Vec::new();
-    };
-    let written = block.get("exclusions").filter(|written| !written.is_null());
-    // A faulty file is the `configuration` check's finding.
-    let shared: Vec<Exclusion> =
-        exclusions::targeting(file, &rule.uuid, Some(block), platform.as_str())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|entry| entry.exclusion)
-            .collect();
-    if written.is_none() && shared.is_empty() {
-        return Vec::new();
-    }
-    let (Ok(entries), Some(base)) = (
-        exclusions::read(written, platform),
-        block.get("query").and_then(Json::as_str),
-    ) else {
-        return Vec::new();
-    };
-    let at = |index: Option<usize>, key: &str| {
-        let mut path = vec![
-            "configurations".to_owned(),
-            platform.as_str().to_owned(),
-            "exclusions".to_owned(),
-        ];
-        if let Some(index) = index {
-            path.push(index.to_string());
-            // The key the file writes, so the finding is on its line.
-            let legacy = key == "raw"
-                && matches!(written, Some(Json::Array(items))
-                    if items.get(index).is_some_and(|item| item.get("query").is_some()));
-            path.push(if legacy { "query" } else { key }.to_owned());
-        }
-        path
-    };
-    let declared = filters::declared_lets(base);
-    let mut found = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        if let Some(fault) = entry.raw.as_deref().and_then(filters::filter_fault) {
-            found.push(ExclusionFailure {
-                code: codes::EXCLUSION_NOT_A_FILTER,
-                message: format!("exclusion `{}`: `raw` {fault}", entry.name),
-                field_path: at(Some(index), "raw"),
-            });
-        }
-        for (name, _) in entry.r#let.iter().flatten() {
-            if declared.contains(name) {
-                found.push(ExclusionFailure {
-                    code: codes::EXCLUSION_LET,
-                    message: format!(
-                        "exclusion `{}`: the query already declares `let` {name}",
-                        entry.name
-                    ),
-                    field_path: at(Some(index), "let"),
-                });
-            }
-        }
-    }
-    if !found.is_empty() {
-        return found;
-    }
-    // Every tenant an entry names, and one none names.
-    let mut tenants: BTreeSet<&str> = entries
-        .iter()
-        .chain(&shared)
-        .flat_map(|entry| entry.tenants.iter().flatten())
-        .map(String::as_str)
-        .collect();
-    tenants.insert(preview::PREVIEW_TENANT);
-    // One finding per fault, with the tenants that meet it.
-    let mut faults: IndexMap<(Option<usize>, String), Vec<&str>> = IndexMap::new();
-    for tenant in tenants {
-        let Err(refused) =
-            exclusions::compile_with(base, &entries, &shared, platform, tenant, today)
-        else {
-            continue;
-        };
-        for finding in refused {
-            if finding.code == codes::EXCLUSION_QUERY {
-                let met = faults.entry((finding.index, finding.message)).or_default();
-                if tenant != preview::PREVIEW_TENANT {
-                    met.push(tenant);
-                }
-            }
-        }
-    }
-    found.extend(faults.into_iter().map(|((index, message), tenants)| {
-        let scope = if tenants.is_empty() {
-            String::new()
-        } else {
-            format!(" (tenant {})", tenants.join(", "))
-        };
-        ExclusionFailure {
-            code: codes::EXCLUSION_QUERY,
-            message: format!("{message}{scope}"),
-            field_path: at(index, "raw"),
-        }
-    }));
-    found
 }
 
 /// `error` of `platform`, as a finding.
