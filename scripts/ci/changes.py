@@ -372,35 +372,41 @@ SHARD_FEATURES: Mapping[str, str] = dict.fromkeys(
     f"{ANCHOR}/queries",
 )
 
-#: The Rust tests of a pull request run in up to SHARDS jobs (ci.yml's `rust-tests`), each building
-#: and testing its share of the affected crates: sccache caches no test binary, and the test
-#: targets' compiles were 60% of a warm build (2026-12). A shard costs about four minutes before
-#: its crates (the runner, the restored cache, the dependencies); one more pays off past
-#: SHARD_MINUTES of crate work. A push runs one job with every test (profile `ci`), which saves
-#: the compiler cache the shards restore.
-SHARDS = 6
+#: The Rust tests run in up to SHARDS jobs (ci.yml's `rust-tests`), each building and testing its
+#: share of the affected crates: sccache caches no test binary, and the test targets' compiles are
+#: most of a warm build. A shard costs about four minutes before its crates (the runner, the
+#: restored cache, the dependencies); one more pays off past SHARD_MINUTES of crate work, and more
+#: than SHARDS cannot make the longest, opentide-cli's, shorter.
+SHARDS = 5
 SHARD_MINUTES = 1.0
-#: Each crate's weight in minutes (scripts/ci/shard_weights.py says how it is measured); a crate
-#: the file does not name weighs DEFAULT_WEIGHT.
-WEIGHTS: Mapping[str, float] = json.loads(
+_MEASURED: Mapping[str, Mapping[str, float]] = json.loads(
     (ROOT / "scripts" / "ci" / "shard-weights.json").read_text(encoding="utf-8")
-)["minutes"]
+)
+#: Each crate's weight in minutes on a pull request, and on a push, which runs the slow tests too
+#: (scripts/ci/shard_weights.py says how they are measured). A crate the file does not name weighs
+#: DEFAULT_WEIGHT.
+WEIGHTS = _MEASURED["minutes"]
+PUSH_WEIGHTS = _MEASURED["push"]
 DEFAULT_WEIGHT = 0.5
 #: Crates kept in one shard: xtask writes the CLI snapshots' generated workspaces (ci.yml).
 TOGETHER: tuple[tuple[str, ...], ...] = (("opentide-cli", "xtask"),)
 
 
-def shard_crates(crates: Iterable[str]) -> list[list[str]]:
+def shard_crates(
+    crates: Iterable[str], weights: Mapping[str, float] | None = None
+) -> list[list[str]]:
     """The affected crates in shards of about equal weight (heaviest first, each into the
-    lightest shard), TOGETHER's crates in one."""
-    pending = set(crates)
+    lightest shard), TOGETHER's crates in one. Not the anchor: it has no test, and every shard
+    builds it."""
+    weights = WEIGHTS if weights is None else weights
+    pending = set(crates) - {ANCHOR}
     groups: list[list[str]] = []
     for together in TOGETHER:
         if pending & set(together):
             groups.append(sorted(pending & set(together)))
             pending -= set(together)
     groups += [[c] for c in sorted(pending)]
-    weight = {tuple(g): sum(WEIGHTS.get(c, DEFAULT_WEIGHT) for c in g) for g in groups}
+    weight = {tuple(g): sum(weights.get(c, DEFAULT_WEIGHT) for c in g) for g in groups}
     total = sum(weight.values())
     count = max(1, min(SHARDS, len(groups), math.ceil(total / SHARD_MINUTES)))
     shards: list[list[str]] = [[] for _ in range(count)]
@@ -454,23 +460,24 @@ class Plan:
 
     def shards(self, members: list[str]) -> list[dict[str, str]]:
         """`rust-tests`' matrix: what each job builds (its crates and the anchor) and the
-        nextest filter of the tests it runs (its crates'; WIRING_TESTS in one of their own when
-        only they are needed of xtask). A full run is one job: the whole workspace, which saves
-        the compiler cache."""
-        if self.mode == "full":
-            return [
+        nextest filter of the tests it runs: its crates', or WIRING_TESTS in a job of their own
+        when only they are needed of xtask. A full run's first job builds the whole workspace,
+        to save the compiler cache every other run restores, and tests nothing."""
+        full = self.mode == "full"
+        out = []
+        if full:
+            out.append(
                 {
-                    "name": "all",
-                    "crates": " ".join(members),
+                    "name": "build",
+                    "crates": "",
                     "packages": "--workspace",
                     "features": features(members),
-                    "filter": "all()",
+                    "filter": "",
                 }
-            ]
-        out = []
+            )
         tested = [
             (group, " | ".join(f"package(={c})" for c in group))
-            for group in (shard_crates(self.crates) if self.crates else [])
+            for group in shard_crates(self.crates, PUSH_WEIGHTS if full else WEIGHTS)
         ]
         if "wiring" in self.checks and "xtask" not in self.crates:
             tested.append((["xtask"], f"binary_id(/^xtask::({'|'.join(WIRING_TESTS)})$/)"))

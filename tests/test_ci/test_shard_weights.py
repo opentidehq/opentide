@@ -97,7 +97,7 @@ def test_the_slow_tests_are_the_pushs(binary: str, name: str) -> None:
 
 
 def test_slow_tests_are_left_out_except_the_kept_snapshots() -> None:
-    seconds = weights.test_seconds(JUNIT)
+    seconds = weights.test_seconds([JUNIT], weights.pull_request_filter())
     # 16 s over 8 threads, but no shorter than the longest test.
     assert seconds["opentide-kql"] == 8
     # The generated snapshot cases stay in the pull request's run.
@@ -109,7 +109,12 @@ def test_only_test_targets_count_on_four_cores() -> None:
 
 
 def test_a_weight_is_compile_and_tests_in_minutes() -> None:
-    assert weights.weights(JUNIT, TIMING) == {"opentide-cli": 2.0, "opentide-kql": 1.13}
+    kept = weights.pull_request_filter()
+    assert weights.weights([JUNIT], TIMING, kept) == {"opentide-cli": 2.0, "opentide-kql": 1.13}
+    # A push runs the slow tests too, and its reports are one a shard.
+    halves = [JUNIT.replace("opentide-cli", "gone"), JUNIT.replace("opentide-kql", "gone")]
+    push = weights.weights(halves, TIMING, weights.every_test)
+    assert push["opentide-kql"] == 6.0 and push["opentide-cli"] == 2.0
 
 
 def test_a_report_without_unit_data_is_refused() -> None:
@@ -122,7 +127,9 @@ def test_main_prints_the_weights(tmp_path: Path, capsys: pytest.CaptureFixture[s
     (tmp_path / "timing.html").write_text(TIMING, encoding="utf-8")
     assert weights.main([str(tmp_path / "junit.xml"), str(tmp_path / "timing.html")]) == 0
     printed = capsys.readouterr()
-    assert json.loads(printed.out)["minutes"]["opentide-cli"] == 2.0
+    printed_tables = json.loads(printed.out)
+    assert printed_tables["minutes"]["opentide-kql"] == 1.13
+    assert printed_tables["push"]["opentide-kql"] == 6.0
     # A slow test the pull request runs is named, one it leaves to the push is not.
     assert printed.err.splitlines() == [
         "slow, and a pull request runs it: 60 s opentide-cli::cli_snapshots generated"
@@ -134,6 +141,8 @@ def test_the_committed_weights_cover_the_heaviest_crates() -> None:
         (Path(__file__).resolve().parents[2] / "scripts" / "ci" / "shard-weights.json").read_text(
             encoding="utf-8"
         )
-    )["minutes"]
-    assert {"opentide-cli", "opentide-fuzz"} <= set(committed)
-    assert all(minutes >= 0 for minutes in committed.values())
+    )
+    assert {"opentide-cli", "opentide-fuzz"} <= set(committed["minutes"])
+    # A push runs what a pull request runs, and more.
+    assert committed["minutes"].keys() == committed["push"].keys()
+    assert all(0 <= least <= committed["push"][c] for c, least in committed["minutes"].items())
