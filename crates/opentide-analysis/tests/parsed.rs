@@ -1,4 +1,4 @@
-//! The parse-taking entry points (#1233): [`analyze_parsed`] and
+//! The parse-taking entry points (#1233): [`diagnostics_parsed`] and
 //! [`block_diagnostics_parsed`] read the host's parse of the object and
 //! report exactly what [`analyze`] and [`block_diagnostics`], which parse it
 //! themselves, report: on every YAML file of the test data, with and
@@ -10,7 +10,7 @@
 )]
 
 use opentide_analysis::tide::{
-    AnalyzeInput, analyze, analyze_parsed, block_diagnostics, block_diagnostics_parsed,
+    AnalyzeInput, analyze, block_diagnostics, block_diagnostics_parsed, diagnostics_parsed,
 };
 use std::path::{Path, PathBuf};
 
@@ -28,22 +28,17 @@ fn yaml_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every finding, token and symbol, as text.
+/// Every finding, as text.
 fn both(source: &str, document: &opentide_core::node::Document) -> [(String, String); 2] {
-    let input = AnalyzeInput {
+    let own = analyze(AnalyzeInput {
         path: "objects/rules/a.yaml",
         source,
         elastic_tenants: &[],
-    };
-    let own = analyze(AnalyzeInput { ..input });
-    let parsed = analyze_parsed(input, document);
+    });
     [
         (
-            format!("{:?}{:?}{:?}", own.diagnostics, own.tokens, own.symbols),
-            format!(
-                "{:?}{:?}{:?}",
-                parsed.diagnostics, parsed.tokens, parsed.symbols
-            ),
+            format!("{:?}", own.diagnostics),
+            format!("{:?}", diagnostics_parsed(source, document, &[])),
         ),
         (
             format!("{:?}", block_diagnostics(source, &[])),
@@ -157,20 +152,24 @@ fn rule(platform: &str) -> String {
 }
 
 /// Most objects of a workspace carry no query: for `validate`'s queries check
-/// such an object is neither parsed nor given a line table (a work count,
-/// ADR 0014 §1).
+/// and for `lint`'s, such an object is neither parsed nor given a line table
+/// (a work count, ADR 0014 §1).
 #[test]
 fn an_object_without_a_query_costs_no_line_table() {
     let host = opentide_analysis::MemoryWorkspace::default();
     let tables = |text: &str| {
+        let document = opentide_core::node::load(text).unwrap();
         let before = opentide_core::line_tables_built();
         let queries = opentide_analysis::analyze_queries(&host, text);
-        (queries.len(), opentide_core::line_tables_built() - before)
+        let validate = opentide_core::line_tables_built();
+        opentide_analysis::tide_diagnostics_parsed(&host, text, &document);
+        let lint = opentide_core::line_tables_built();
+        (queries.len(), validate - before, lint - validate)
     };
-    assert_eq!(tables(OBJECTIVE), (0, 0));
-    let (queries, validate) = tables(&rule("graylog"));
+    assert_eq!(tables(OBJECTIVE), (0, 0, 0));
+    let (queries, validate, lint) = tables(&rule("graylog"));
     assert_eq!(queries, 1);
-    assert!(validate > 0, "{validate}");
+    assert!(validate > 0 && lint > 0, "{validate}, {lint}");
 }
 
 /// A host that counts what an analysis asks it for.
@@ -204,7 +203,7 @@ fn only_an_elastic_object_asks_for_the_elastic_tenants_and_the_index() {
         let host = Asked::default();
         let document = opentide_core::node::load(text).unwrap();
         opentide_analysis::analyze_queries(&host, text);
-        opentide_analysis::analyze_tide_parsed(&host, "a.yaml", text, &document);
+        opentide_analysis::tide_diagnostics_parsed(&host, text, &document);
         opentide_analysis::analyze_blocks_parsed(&host, text, &document);
         opentide_analysis::analyze_blocks(&host, text);
         (host.configuration.get(), host.documents.get())
