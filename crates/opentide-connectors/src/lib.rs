@@ -364,6 +364,7 @@ mod tests {
                     | "google_secops"
                     | "graylog"
                     | "datadog"
+                    | "exabeam"
                     | "sysdig"
             );
             let deployer = registry
