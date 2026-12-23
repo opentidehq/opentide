@@ -315,35 +315,27 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     })
 }
 
+/// The innermost call still open at the end of `before`, and the commas of its
+/// own list, read from its tokens: a parenthesis or a comma in a string or a
+/// comment is text (#4635).
 fn innermost_call(before: &str) -> Option<(String, u32)> {
-    let bytes = before.as_bytes();
     let mut stack: Vec<(usize, u32)> = Vec::new();
-    let mut in_string = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_string {
-            if b == b'\\' {
-                i += 1;
-            } else if b == b'"' {
-                in_string = false;
+    for lexeme in crate::lexer::lex(before) {
+        let start = usize::from(lexeme.range.start());
+        match <crate::syntax::Lang as rowan::Language>::kind_from_raw(lexeme.kind) {
+            K::L_PAREN => stack.push((start, 0)),
+            K::R_PAREN => {
+                stack.pop();
             }
-        } else {
-            match b {
-                b'"' => in_string = true,
-                b'(' => stack.push((i, 0)),
-                b')' => {
-                    stack.pop();
+            K::COMMA => {
+                if let Some(top) = stack.last_mut() {
+                    top.1 += 1;
                 }
-                b',' => {
-                    if let Some(top) = stack.last_mut() {
-                        top.1 += 1;
-                    }
-                }
-                _ => {}
             }
+            // An open string holds the rest of the text.
+            K::ERROR_TOKEN if matches!(before.as_bytes()[start], b'"' | b'\'' | b'`') => break,
+            _ => {}
         }
-        i += 1;
     }
     let (open, commas) = *stack.last()?;
     // `open` is a `(` byte, and the word before it starts on a char.

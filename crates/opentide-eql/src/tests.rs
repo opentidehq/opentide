@@ -416,6 +416,38 @@ fn hover_and_signature_help() {
 }
 
 #[test]
+fn signature_help_reads_no_string_and_no_comment() {
+    // #4635: comments, and the strings that are not between `"`, were code.
+    let active = |src: &str| {
+        let help = signature_help(src, src.len())?;
+        Some((
+            help.signatures[0].label.split('(').next()?.to_owned(),
+            help.active_parameter,
+        ))
+    };
+    for text in [
+        r#""a, (b)""#,
+        r#""""a, "(b""""#,
+        r"'a, (b'",
+        r#"?"a\, b)""#,
+        "`a, (b)`",
+        "a /* b, (c */",
+        "a // b, (c)\n",
+    ] {
+        assert_eq!(
+            active(&format!("process where between({text}, ")),
+            Some(("between".to_owned(), 1)),
+            "{text}"
+        );
+    }
+    // A string still open holds the cursor: its text is no argument.
+    assert_eq!(
+        active("process where between(a, \"b, c("),
+        Some(("between".to_owned(), 1))
+    );
+}
+
+#[test]
 fn completion_contexts() {
     assert!(completions("", 0).iter().any(|i| i.label == "sequence"));
     assert!(

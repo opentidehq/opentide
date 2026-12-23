@@ -188,10 +188,15 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
 /// The values of an option the cursor is completing (`kind=` and the
 /// like), or `None` when it completes none.
 fn option_value_completions(catalog: &Catalog, before: &str) -> Option<Vec<CompletionItem>> {
-    if let Some((call, index)) = innermost_call(before) {
+    if let Some(OpenCall {
+        name: call,
+        commas: index,
+        ..
+    }) = innermost_call(before)
+    {
         let named = before.trim_end().to_ascii_lowercase();
         if let Some(opt) = catalog.options.iter().find(|opt| {
-            opt.operator.eq_ignore_ascii_case(&call)
+            opt.operator.eq_ignore_ascii_case(call)
                 && !opt.values.is_empty()
                 && named.ends_with(&format!("{}=", opt.name.to_ascii_lowercase()))
         }) {
@@ -213,7 +218,7 @@ fn option_value_completions(catalog: &Catalog, before: &str) -> Option<Vec<Compl
             .options
             .iter()
             .filter(|o| {
-                o.operator.eq_ignore_ascii_case(&call)
+                o.operator.eq_ignore_ascii_case(call)
                     && o.parameter_index == Some(index)
                     && !o.values.is_empty()
             })
@@ -600,16 +605,11 @@ pub fn signature_help(source: &str, offset: usize, profile: Dialect) -> Option<S
     let before = source.get(..offset.min(source.len()))?;
     let workspace = Catalog::for_workspace(profile, source);
     let catalog = &*workspace;
-    if let Some((name, active)) = innermost_call(before)
-        && let Some(mut help) = signature_for_name(catalog, &name, active)
+    if let Some(call) = innermost_call(before)
+        && let Some(mut help) = signature_for_name(catalog, call.name, call.commas)
     {
         // `f(a=1, b=` is on parameter `b`, wherever it is in the list.
-        let current = before
-            .rsplit([',', '('])
-            .next()
-            .unwrap_or_default()
-            .trim_start();
-        if let Some((arg, _)) = current.split_once('=') {
+        if let Some((arg, _)) = call.argument.split_once('=') {
             let arg = arg.trim();
             if let Some(index) = help.signatures.first().and_then(|s| {
                 s.parameters
@@ -621,12 +621,13 @@ pub fn signature_help(source: &str, offset: usize, profile: Dialect) -> Option<S
         }
         return Some(help);
     }
-    if let Some(op_name) = last_operator(before)
+    let step = Step::at_end_of(before);
+    if let Some(op_name) = first_word(step.text)
         && let Some(op) = catalog.operator(&op_name)
         && let Some(sig) = op.signature.clone()
     {
         let params = parameter_list(&op.parameters, &sig);
-        let active = active_operator_parameter(before, &params);
+        let active = active_operator_parameter(step.text, &params);
         return Some(SignatureHelp {
             signatures: vec![SignatureInformation {
                 label: sig,
@@ -835,57 +836,48 @@ fn active_operator_parameter(before: &str, params: &[ParameterInformation]) -> u
     0
 }
 
-pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
-    let bytes = before.as_bytes();
-    let mut depth = 0i32;
-    let mut last_open = None;
-    for (i, b) in bytes.iter().enumerate().rev() {
-        match b {
-            b')' => depth += 1,
-            b'(' => {
-                if depth == 0 {
-                    last_open = Some(i);
-                    break;
+/// The call the cursor is in, at the end of the text before it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct OpenCall<'a> {
+    pub(crate) name: &'a str,
+    /// The commas of its own list before the cursor.
+    pub(crate) commas: u32,
+    /// The argument the cursor is in, up to the cursor.
+    argument: &'a str,
+}
+
+/// The innermost call still open at the end of `before`, read from its
+/// lexemes: a parenthesis or a comma in a string or a comment is text (#4635).
+pub(crate) fn innermost_call(before: &str) -> Option<OpenCall<'_>> {
+    // Each open parenthesis: where it is, its commas, where its last argument starts.
+    let mut open: Vec<(usize, u32, usize)> = Vec::new();
+    for lexeme in lex_kql(before) {
+        let end = usize::from(lexeme.range.end());
+        match K::from_raw(lexeme.kind) {
+            K::L_PAREN => open.push((usize::from(lexeme.range.start()), 0, end)),
+            K::R_PAREN => {
+                open.pop();
+            }
+            K::COMMA => {
+                if let Some((_, commas, argument)) = open.last_mut() {
+                    *commas += 1;
+                    *argument = end;
                 }
-                depth -= 1;
             }
             _ => {}
         }
     }
-    let open = last_open?;
-    let name_end = open;
-    let mut i = name_end;
-    while i > 0 {
-        let c = bytes[i - 1];
-        if c.is_ascii_alphanumeric() || c == b'_' || c == b'-' {
-            i -= 1;
-        } else {
-            break;
-        }
-    }
-    if i >= name_end {
-        return None;
-    }
-    #[expect(
-        clippy::string_slice,
-        reason = "`i` and `open` index ASCII bytes (name bytes or the `(`): char boundaries"
-    )]
-    let (name, inside) = (&before[i..name_end], &before[open + 1..]);
-    let name = name.to_string();
-    if name.is_empty() {
-        return None;
-    }
-    let mut commas = 0u32;
-    let mut nested = 0i32;
-    for b in inside.bytes() {
-        match b {
-            b'(' => nested += 1,
-            b')' => nested -= 1,
-            b',' if nested == 0 => commas += 1,
-            _ => {}
-        }
-    }
-    Some((name, commas))
+    let (paren, commas, argument) = open.pop()?;
+    let head = before.get(..paren)?;
+    let start = opentide_core::word_start(head, |c| {
+        c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
+    });
+    let name = head.get(start..).filter(|name| !name.is_empty())?;
+    Some(OpenCall {
+        name,
+        commas,
+        argument: before.get(argument..)?,
+    })
 }
 
 pub(crate) fn parameters_from_signature(sig: &str) -> Vec<ParameterInformation> {
