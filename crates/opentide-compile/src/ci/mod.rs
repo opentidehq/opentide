@@ -1303,7 +1303,7 @@ fn mappable(mut names: Vec<String>) -> Vec<String> {
 /// never maps it from the secret store, and `setup ci` warns a tenant that
 /// names one.
 pub fn runner_owned(name: &str) -> bool {
-    const NAMES: [&str; 22] = [
+    const NAMES: [&str; 25] = [
         "PATH",
         "HOME",
         "SHELL",
@@ -1326,6 +1326,11 @@ pub fn runner_owned(name: &str) -> bool {
         "PYTHONHOME",
         "GIT_DIR",
         "SSL_CERT_FILE",
+        // Set in the `env:` of a generated step that also maps the tenants'
+        // names: a second key of the same name is not valid YAML.
+        "GH_TOKEN",
+        "RUN_URL",
+        "CLOSED_UNMERGED",
     ];
     const PREFIXES: [&str; 14] = [
         "GITHUB_",
@@ -2660,9 +2665,9 @@ mod tests {
         );
     }
 
-    /// A tenant that names its own variable gets it in CI (#1655): every job
-    /// that reaches a tenant maps it, on GitHub from `secrets`, on Azure from
-    /// the pipeline's variables in the step's `env:`.
+    /// A tenant that names its own variable gets it in CI (#1655): every step
+    /// that reaches a tenant maps it in its `env:`, on GitHub from `secrets`,
+    /// on Azure from the pipeline's variables.
     #[test]
     fn the_tenants_own_variables_reach_the_jobs() {
         let mut github = options(Provider::GitHub);
@@ -2672,9 +2677,10 @@ mod tests {
         let written = render(&github).unwrap();
         assert!(written.contains("#   FALCON_SECRET\n"), "{written}");
         let mapped = "      FALCON_SECRET: ${{ secrets.FALCON_SECRET }}\n";
-        // deploy_staging and deploy_production: CrowdStrike has no live
-        // query check, so no validate step maps it (#1689).
-        assert_eq!(written.matches(mapped).count(), 2, "{written}");
+        // The staging deploy, the production dry run and the production
+        // deploy: CrowdStrike has no live query check, so no validate step
+        // maps it (#1689).
+        assert_eq!(written.matches(mapped).count(), 3, "{written}");
 
         let mut azure = options(Provider::Azure);
         azure.credentials = github.credentials.clone();
@@ -2820,12 +2826,12 @@ mod tests {
                 assert!(!step.contains(name), "{name} in {step}");
             }
         }
-        let deploy = part(&written, "\n  deploy_production:\n", "    steps:");
+        let deploy = part(&written, "\n      - name: Deploy\n", "        run:");
         for name in sentinel.iter().chain(&splunk) {
             assert!(deploy.contains(name), "{name}: {deploy}");
         }
         assert!(!deploy.contains("MISP_API_KEY"), "{deploy}");
-        let share = part(&written, "\n  share:\n", "    steps:");
+        let share = part(&written, "\n  share:\n", "\n  document:");
         assert!(share.contains("MISP_API_KEY"), "{share}");
         assert!(
             !share.contains("AZURE_") && !share.contains("SPLUNK_"),
