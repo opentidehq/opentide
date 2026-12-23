@@ -7,6 +7,7 @@ pub mod state_rewriters;
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
 
+pub mod inflight;
 pub mod objects;
 pub mod splunk_macros;
 pub mod sysdig_falco;
@@ -50,6 +51,11 @@ pub const TARGETS: &[Target] = &[
         name: "splunk_macros",
         format: 1,
         run: splunk_macros::run,
+    },
+    Target {
+        name: "inflight",
+        format: 1,
+        run: inflight::run,
     },
 ];
 
