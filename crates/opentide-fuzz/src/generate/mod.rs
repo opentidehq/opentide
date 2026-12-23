@@ -19,6 +19,8 @@
 //! - [`workspace`]: a Tide workspace in memory: objects with the references
 //!   between them drawn over the whole set, a configuration folder, a
 //!   `lint.toml`, and files that are not objects (#2775).
+//! - [`inflight`]: the inflight id records of pull-request staging, and the
+//!   states, facts and writes that act on them (#4502).
 //! - [`alias`]: a chain of anchored lists that repeat one another through aliases, the
 //!   document a loader has to hold to a budget (#1927).
 //! - [`render`]: JSON tree to YAML (every scalar style) and to TOML.
@@ -32,6 +34,7 @@ pub mod choose;
 pub mod config;
 pub mod draw;
 pub mod fault;
+pub mod inflight;
 pub mod objects;
 pub mod pools;
 pub mod query;

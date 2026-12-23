@@ -109,6 +109,7 @@ sysdig_falco = { class = "structured", crates = ["opentide-analysis", "opentide-
 revisions = { class = "structured", crates = ["opentide-core", "opentide-schema"] }
 config_resolve = { class = "structured", crates = ["opentide-core", "opentide-schema"] }
 vocabularies = { class = "structured", crates = ["opentide-core", "opentide-schema"] }
+inflight = { class = "structured", crates = ["opentide-schema", "opentide-workspace"] }
 state = { class = "structured", crates = ["opentide-schema", "opentide-workspace"] }
 promotion = { class = "structured", crates = ["opentide-compile", "opentide-schema"] }
 rewriters = { class = "structured", crates = ["opentide-analysis", "opentide-connectors", "opentide-kql"] }
