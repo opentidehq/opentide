@@ -477,23 +477,21 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
+  # Clippy over every target for the systems the Linux jobs never build, from Linux, one job a
+  # target: code behind a `cfg` that only Linux satisfies fails here, not in the nightly's tests.
+  # No compiler cache: sccache cannot wrap the C stand-ins (scripts/ci/cross-check.sh).
   engine-lint-cross:
-    name: Engine lint (Windows and macOS targets)
+    name: Engine lint (other systems)
     needs: changes
-    # The cfg class: code that compiles and passes on Linux only (a gated item
-    # whose caller another cfg leaves out is dead code, a harness-less test with
-    # no `main` off Linux, E0601) merged green and failed the nightly's Engine
-    # tests on Windows and macOS four nights running. Clippy `-D warnings`
-    # over every target for both OSes, from Linux (scripts/ci/cross-check.sh:
-    # nothing is linked or run, the C build scripts get stand-in tools). Beside
-    # `build`, which it does not wait for: about 2 to 4 minutes against the
-    # build's 26. No compiler cache: sccache cannot wrap the C stand-ins
-    # (scripts/ci/cross-check.sh).
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-pc-windows-msvc, aarch64-apple-darwin]
     env:
       RUSTFLAGS: "-Dwarnings"
       CARGO_INCREMENTAL: "0"
@@ -506,10 +504,12 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
-          targets: x86_64-pc-windows-msvc aarch64-apple-darwin
+          targets: ${{ matrix.target }}
 
-      - name: clippy for x86_64-pc-windows-msvc and aarch64-apple-darwin
-        run: bash scripts/ci/cross-check.sh
+      - name: clippy for the target
+        env:
+          TARGET: ${{ matrix.target }}
+        run: scripts/ci/cross-check.sh "${TARGET}"
 
   # opentide's wheel, built by maturin as a release's is (#1157), for the
   # Python jobs, which install it without compiling: a job of its own, so they

@@ -1060,7 +1060,11 @@ def test_the_pr_cross_checks_the_windows_and_macos_targets_beside_the_build() ->
     assert sorted(matrix) == ["macos-latest", "windows-latest"]
     # One target per OS the nightly tests on, linted over every target of the workspace.
     assert "x86_64-pc-windows-msvc aarch64-apple-darwin" in script
-    assert "clippy --workspace --all-targets --locked" in script
+    assert job["strategy"]["matrix"] == {
+        "target": ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
+    }
+    assert job["strategy"]["fail-fast"] is False
+    assert "--workspace --all-targets --locked" in script
     assert "-- -D warnings" in script
     # The features the nightly builds with (changes.py), whatever crates the change touches.
     assert f'features="{FACADE_FEATURES}"' in script

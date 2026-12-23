@@ -63,8 +63,8 @@ then no incremental cache to grow in the target directory.
   the [`mutants`](../mutants/SKILL.md) skill's section 3 says.
 - **Other OSes, from Linux.** The pull request's jobs run on Linux, the nightly's Engine tests on
   macOS and Windows, so code gated on `cfg(unix)`, `target_os` or `target_arch` is compiled for
-  the other OSes a day late. `scripts/ci/cross-check.sh` (CI's `engine-lint-cross`, about 2 to
-  4 minutes, beside `build`) runs `clippy --workspace --all-targets -D warnings` for
+  the other OSes a day late. `scripts/ci/cross-check.sh` (CI's `engine-lint-cross`, a job
+  a target) runs `clippy --workspace --all-targets -D warnings` for
   `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`; run it before pushing a change that adds or
   moves a `cfg`. It links and runs nothing (the C build scripts get stand-in tools), so it finds
   compile errors and lints, not behaviour that differs by OS (line endings, paths, case).
