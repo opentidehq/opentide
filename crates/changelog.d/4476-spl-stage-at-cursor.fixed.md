@@ -1,0 +1,2 @@
+#### `opentide-spl`
+- **Completion and signature help find the command the cursor is in** ([#4476](https://github.com/opentidehq/opentide/issues/4476)). A `|` in a quoted string or a comment starts no stage (`makemv delim="|" `), and a subsearch's commands are its own: after `join host [search index=main | fields user] `, completion offers the options of `join`. Signature help no longer marks an option that an earlier stage names.

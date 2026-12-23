@@ -5067,13 +5067,13 @@ pub mod codes {
         // what it seems; a hint is taxonomy or convention advice. The dialect-dependent
         // severities (aggregation, unknown log source, unknown field) are the checks'.
         SIGMA_PARSE_ERROR = "sigma_parse_error"
-            => "The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line) or a condition with a syntax error; only the first is reported.";
+            => "The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line, an escape YAML does not have in a double-quoted string) or a condition with a syntax error; only the first is reported.";
         SIGMA_DUPLICATE_KEY = "sigma_duplicate_key"
             => "A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test.";
         SIGMA_MISSING_ATTRIBUTE = "sigma_missing_attribute"
             => "A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.";
         SIGMA_ATTRIBUTE_TYPE = "sigma_attribute_type"
-            => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, or a `timespan` that is not `<n>[smhdMy]`.";
+            => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `condition` that is null or not a string, or a `timespan` that is not `<n>[smhdMy]`.";
         SIGMA_UNKNOWN_IDENTIFIER = "sigma_unknown_identifier" suggests Replacement
             => "A Sigma condition names a search identifier the detection does not define.";
         SIGMA_PATTERN_MATCHES_NONE = "sigma_pattern_matches_none"

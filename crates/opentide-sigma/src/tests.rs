@@ -1987,3 +1987,238 @@ fn an_escaped_field_name_is_the_field_it_spells() {
         1
     );
 }
+
+/// Every spelling of null is no condition, as PyYAML reads it (opentide#4354): one finding on the
+/// null, and no search identifier is looked up by its word. Quoted, tagged a string or beside other
+/// words, it is one.
+#[test]
+fn a_null_condition_is_no_identifier() {
+    let found = |condition: &str| -> Vec<(String, String)> {
+        let source = format!(
+            "title: t\nlogsource:\n  product: linux\ndetection:\n  sel:\n    a: 1\n  condition: {condition}\n"
+        );
+        crate::findings(&source, Dialect::Standard)
+            .into_iter()
+            .map(|f| {
+                let at = source.get(f.span.start..f.span.end).unwrap_or("<no text>");
+                (format!("{}: {}", f.code, f.message), at.to_owned())
+            })
+            .collect()
+    };
+    let not_null = "sigma_attribute_type: `condition` is a string, or a list of strings, not null";
+    let item = "sigma_attribute_type: a condition is a string";
+    for null in ["~", "null", "Null", "NULL"] {
+        let on = |message: &str| vec![(message.to_owned(), null.to_owned())];
+        assert_eq!(found(null), on(not_null), "{null}");
+        assert_eq!(found(&format!("&a {null}")), on(not_null), "{null}");
+        assert_eq!(found(&format!("[{null}]")), on(item), "{null}");
+        assert_eq!(found(&format!("[sel, {null}]")), on(item), "{null}");
+        assert_eq!(
+            found(&format!("\n    - sel\n    - {null}")),
+            on(item),
+            "{null}"
+        );
+    }
+    // An item of nothing is a null too, each reported on its dash.
+    assert_eq!(
+        found("\n    - sel\n    -"),
+        [(item.to_owned(), "-".to_owned())]
+    );
+    assert_eq!(
+        found("\n    -\n    -"),
+        vec![(item.to_owned(), "-".to_owned()); 2]
+    );
+    // `!!null` makes a null of any scalar, and `!` leaves one a null.
+    for (null, at) in [
+        ("!!null null", "null"),
+        ("!!null ~", "~"),
+        ("! null", "null"),
+        ("! ~", "~"),
+    ] {
+        let on = |message: &str| vec![(message.to_owned(), at.to_owned())];
+        assert_eq!(found(null), on(not_null), "{null}");
+        assert_eq!(found(&format!("[sel, {null}]")), on(item), "{null}");
+    }
+    assert_eq!(found("!!null sel").len(), 1, "{:?}", found("!!null sel"));
+    assert_eq!(found("! sel"), []);
+    let unknown = |word: &str| {
+        vec![
+            (
+                format!(
+                    "sigma_unknown_identifier: the condition names `{word}`, which `detection` does not define"
+                ),
+                word.to_owned(),
+            ),
+            (
+                "sigma_unused_identifier: no condition uses the search identifier `sel`".to_owned(),
+                "sel".to_owned(),
+            ),
+        ]
+    };
+    for (condition, word) in [
+        ("\"null\"", "null"),
+        ("'NULL'", "NULL"),
+        ("!!str null", "null"),
+        ("nULL", "nULL"),
+        ("[\"null\"]", "null"),
+        ("|\n    null", "null"),
+    ] {
+        assert_eq!(found(condition), unknown(word), "{condition}");
+    }
+    assert_eq!(
+        found("null or sel"),
+        unknown("null").get(..1).unwrap_or_default()
+    );
+    // A search identifier of that name is found by the quoted word.
+    let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  \"null\":\n    a: 1\n  condition: \"null\"\n";
+    assert_eq!(crate::findings(source, Dialect::Standard), []);
+}
+
+/// The null of a condition is coloured as any other null.
+#[test]
+fn a_null_condition_is_coloured_as_a_null() {
+    for null in ["~", "null"] {
+        let source = format!("detection:\n  condition: {null}\n");
+        let last = crate::highlight_captures(&source).pop();
+        assert_eq!(
+            last.map(|(span, capture)| (span.start..span.end, capture)),
+            Some((24..24 + null.len(), "constant")),
+            "{null}"
+        );
+    }
+}
+
+/// The pieces of a field key or a condition cut from a double-quoted scalar tile it, whatever its
+/// escapes, and together read as the scalar does (opentide#4354): an escaped line break, which
+/// stands for no character, is in the piece before it, or in the first.
+#[test]
+fn the_pieces_of_an_escaped_scalar_tile_it_and_read_as_it() {
+    let read = |body: &str| {
+        crate::model::unquote(crate::SyntaxKind::DQUOTED, &format!("\"{body}\"")).into_owned()
+    };
+    for body in [
+        "a\\\n  b",
+        "\\\n  a",
+        "a\\\r\n  ",
+        "a\\\n|re",
+        "a|\\\n  re",
+        "a\\\n\n  |re",
+        "\\\n\n  a",
+        "\\\n",
+        "\\\n \t",
+        "\\\n\\\n",
+        "\\\u{2028} a\\Lb",
+        "a\\_\\N\\U0001F600|\\x72e",
+        "\\\n\\x7c",
+    ] {
+        for source in [
+            format!("detection: {{s: {{\"{body}\": 1}}}}\n"),
+            format!("detection:\n  condition: \"{body}\"\n"),
+        ] {
+            for lexing in crate::debug_lexings(&source) {
+                let mut end = 0;
+                for (kind, range) in lexing {
+                    assert_eq!(range.start, end, "{source:?}: {kind:?}");
+                    end = range.end;
+                }
+                assert_eq!(end, source.len(), "{source:?}");
+            }
+        }
+        let source = format!("detection: {{s: {{\"{body}\": 1}}}}\n");
+        let (root, _) = crate::debug_syntax(&source);
+        let pieces: String = root
+            .descendants_with_tokens()
+            .filter_map(rowan::NodeOrToken::into_token)
+            .filter(|t| {
+                t.parent()
+                    .is_some_and(|p| p.kind() == crate::SyntaxKind::FIELD_KEY)
+                    && t.kind() != crate::SyntaxKind::QUOTE
+            })
+            .map(|t| read(t.text()))
+            .collect();
+        assert_eq!(pieces, read(body), "{body:?}");
+    }
+}
+
+/// A condition folded with escaped line breaks is the condition it spells, and each name is
+/// reported where it stands.
+#[test]
+fn a_condition_folded_with_escaped_line_breaks_is_read() {
+    let source = "title: t\nlogsource:\n  product: linux\ndetection:\n  sel:\n    a: 1\n  condition: \"\\\n    s\\\n    el a\\\n    nd \\x6eope\"\n";
+    let (diagnostics, tokens) = {
+        let r = crate::analyze(source, Dialect::Standard);
+        (r.diagnostics, r.tokens)
+    };
+    let found: Vec<(&str, &str)> = diagnostics
+        .iter()
+        .map(|d| (d.code.as_ref(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            "sigma_unknown_identifier",
+            "the condition names `nope`, which `detection` does not define"
+        )]
+    );
+    assert_eq!(
+        (
+            diagnostics[0].range.start.line,
+            diagnostics[0].range.start.character
+        ),
+        (9, 7)
+    );
+    assert_eq!(
+        (
+            diagnostics[0].range.end.line,
+            diagnostics[0].range.end.character
+        ),
+        (9, 14)
+    );
+    assert!(tokens.iter().all(|t| t.span.end <= source.len()));
+}
+
+/// A key and a value are read with every escape: the condition's key by its eight digits, two keys
+/// one spells with an escape are one, and `\r` is one character.
+#[test]
+fn keys_and_values_read_every_escape() {
+    let codes = |source: &str| -> Vec<String> {
+        crate::analyze(source, Dialect::Standard)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect()
+    };
+    let rule = |body: &str| format!("title: t\nlogsource:\n  product: linux\ndetection:\n{body}");
+    assert_eq!(
+        codes(&rule("  sel:\n    a: 1\n  \"\\U00000063ondition\": sel\n")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        codes(&rule(
+            "  sel:\n    \"a\\/b\": 1\n    a/b: 2\n  condition: sel\n"
+        )),
+        ["sigma_duplicate_key"]
+    );
+    // A refused escape is the document's one diagnostic; the next document is still checked.
+    let bad = rule("  sel:\n    a: \"C:\\Windows\"\n  condition: nope\n");
+    assert_eq!(codes(&bad), ["sigma_parse_error"]);
+    let after = rule("  sel:\n    a: 1\n  condition: nope and sel\n");
+    assert_eq!(
+        codes(&format!("{bad}---\n{after}")),
+        ["sigma_parse_error", "sigma_unknown_identifier"]
+    );
+}
+
+/// A field key with an escape YAML refuses stays whole, in the colour of a field.
+#[test]
+fn a_field_key_with_a_refused_escape_is_one_token() {
+    let source = "detection:\n  s:\n    \"Image|\\qre\": a\n";
+    let captures: Vec<(&str, &str)> = crate::highlight_captures(source)
+        .into_iter()
+        .map(|(span, capture)| (source.get(span.start..span.end).unwrap_or("?"), capture))
+        .collect();
+    assert!(
+        captures.contains(&("\"Image|\\qre\"", "variable")),
+        "{captures:?}"
+    );
+}
