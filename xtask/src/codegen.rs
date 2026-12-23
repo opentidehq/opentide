@@ -16,6 +16,10 @@
 //!   `data/catalogs/tide/schemas/`, generated from the bundled configuration
 //!   with no workspace objects, vocabulary essays shortened.
 //!
+//! - **Model schemas** (committed): what schemars derives from each model,
+//!   `data/catalogs/tide/models/`, which every program reads instead of
+//!   deriving it (`opentide_schema::generate::model_schemas`, #4263).
+//!
 //! - **Language-server catalog** (UC-3.5d, #933): the `fields.json` the
 //!   `schemas` phase writes (the editor reads no `deprecations.json`: the
 //!   engine does not compile one in, #926), from
@@ -30,6 +34,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::Args;
 use opentide_schema::configuration::resolve::{Instance, resolve};
+use opentide_schema::generate::model_schemas;
 use opentide_schema::generate::schema::{Sources, revision_schema};
 use opentide_schema::generate::workspace::{
     CORE_OBJECT_TYPES, identifiers_for_families, platform_template, platform_template_name,
@@ -150,6 +155,18 @@ pub fn committed_artifacts() -> Result<Vec<(String, String)>> {
                 opentide_schema::generate::router::schema_artifact_name(&id)
             ),
             editor_reference_text(&annotated(&schema)),
+        ));
+    }
+    for name in model_schemas::NAMES {
+        let schema =
+            model_schemas::derived(name).with_context(|| format!("no model derives {name}"))?;
+        out.push((
+            format!(
+                "{}/{}",
+                model_schemas::FOLDER,
+                model_schemas::file_name(name)
+            ),
+            model_schemas::file_text(&schema),
         ));
     }
     out.push((
@@ -282,6 +299,12 @@ fn committed(root: &Path, check: bool) -> Result<Vec<String>> {
         names.push(entry?.file_name().to_string_lossy().into_owned());
     }
     problems.extend(stale_editor_schemas(&names, &artifacts));
+    let dir = root.join(model_schemas::FOLDER);
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(&dir).with_context(|| format!("read {}", dir.display()))? {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    problems.extend(stale_model_schemas(&names));
     let dir = root.join(EDITOR_TEMPLATES);
     let mut names = Vec::new();
     for entry in std::fs::read_dir(&dir).with_context(|| format!("read {}", dir.display()))? {
@@ -452,6 +475,26 @@ fn stale_templates(names: &[String], artifacts: &[(String, String)]) -> Vec<Stri
     stale
 }
 
+/// Of the file names in the model schemas' folder, each no model derives.
+fn stale_model_schemas(names: &[String]) -> Vec<String> {
+    let mut stale: Vec<String> = names
+        .iter()
+        .filter(|name| {
+            !model_schemas::NAMES
+                .iter()
+                .any(|known| model_schemas::file_name(known) == **name)
+        })
+        .map(|name| {
+            format!(
+                "{}/{name}: no model derives it; remove it",
+                model_schemas::FOLDER
+            )
+        })
+        .collect();
+    stale.sort();
+    stale
+}
+
 /// Of the file names in the editor's templates folder, each the language
 /// server does not compile in (#814).
 fn stale_editor_templates(names: &[String]) -> Vec<String> {
@@ -595,6 +638,20 @@ mod tests {
     }
 
     #[test]
+    fn a_model_schema_no_model_derives_is_stale() {
+        let mut names = model_schemas::NAMES.map(model_schemas::file_name).to_vec();
+        assert!(stale_model_schemas(&names).is_empty());
+        names.push("rule.0.9.json".to_owned());
+        assert_eq!(
+            stale_model_schemas(&names),
+            [format!(
+                "{}/rule.0.9.json: no model derives it; remove it",
+                model_schemas::FOLDER
+            )]
+        );
+    }
+
+    #[test]
     fn enum_essays_are_shortened_in_the_committed_schemas() {
         let many: Vec<Value> = (0..=ENUM_DOC_MAX)
             .map(|n| Value::from(n.to_string()))
@@ -721,6 +778,7 @@ mod tests {
         for dir in [
             PLATFORM_TEMPLATES,
             EDITOR_TEMPLATES,
+            model_schemas::FOLDER,
             EDITOR_SCHEMAS,
             COMMITTED_CATALOGS,
             "docs/cli",
@@ -803,6 +861,7 @@ mod tests {
             "",
         )
         .unwrap();
+        std::fs::write(root.join(model_schemas::FOLDER).join("retired.json"), "{}").unwrap();
         assert_eq!(
             committed(root, true).unwrap(),
             [
@@ -811,6 +870,10 @@ mod tests {
                 format!("{DIAGNOSTICS_REFERENCE}: differs from what the model generates"),
                 format!(
                     "{PLATFORM_TEMPLATES}/retired.template.yaml: no platform model generates it"
+                ),
+                format!(
+                    "{}/retired.json: no model derives it; remove it",
+                    model_schemas::FOLDER
                 ),
             ]
         );

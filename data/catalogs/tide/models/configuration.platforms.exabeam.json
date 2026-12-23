@@ -1,0 +1,400 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExabeamConfiguration",
+  "description": "Merged `platforms/exabeam.toml`.",
+  "type": "object",
+  "properties": {
+    "modifiers": {
+      "description": "Deploy-time rule modifiers.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Modifier"
+      }
+    },
+    "platform": {
+      "description": "Platform identity.",
+      "$ref": "#/$defs/PlatformIdentity",
+      "default": {
+        "description": "",
+        "enabled": false,
+        "name": null
+      }
+    },
+    "tenants": {
+      "description": "The platform's `[[tenants]]`: one per tenant a rule can be deployed to.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExabeamTenant"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ExabeamBacktest": {
+      "description": "`[tenants.backtest]` for Exabeam New-Scale SIEM.",
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "description": "Replaces `setup`'s `client_id` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        },
+        "client_secret": {
+          "description": "Replaces `setup`'s `client_secret` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExabeamRegion": {
+      "description": "Exabeam's API regions (`ExabeamSetup.region`); each is served at\n`https://api.<region>.exabeam.cloud`.",
+      "oneOf": [
+        {
+          "description": "`us-west`.",
+          "type": "string",
+          "const": "us-west"
+        },
+        {
+          "description": "`us-east`.",
+          "type": "string",
+          "const": "us-east"
+        },
+        {
+          "description": "`ca`.",
+          "type": "string",
+          "const": "ca"
+        },
+        {
+          "description": "`eu`.",
+          "type": "string",
+          "const": "eu"
+        },
+        {
+          "description": "`sa`.",
+          "type": "string",
+          "const": "sa"
+        },
+        {
+          "description": "`sg`.",
+          "type": "string",
+          "const": "sg"
+        },
+        {
+          "description": "`ch`.",
+          "type": "string",
+          "const": "ch"
+        },
+        {
+          "description": "`jp`.",
+          "type": "string",
+          "const": "jp"
+        },
+        {
+          "description": "`au`.",
+          "type": "string",
+          "const": "au"
+        },
+        {
+          "description": "`uk`.",
+          "type": "string",
+          "const": "uk"
+        }
+      ]
+    },
+    "ExabeamSetup": {
+      "description": "`[tenants.setup]` for Exabeam New-Scale SIEM.",
+      "type": "object",
+      "properties": {
+        "api_url": {
+          "description": "An HTTPS base URL that replaces the region's.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "pattern": "^https://"
+        },
+        "client_id": {
+          "description": "API key with Correlation Rules at Read Write Delete. Must be a $NAME placeholder.",
+          "type": "string",
+          "pattern": "^\\$"
+        },
+        "client_secret": {
+          "description": "API key secret. Must be a $NAME placeholder.",
+          "type": "string",
+          "pattern": "^\\$",
+          "writeOnly": true
+        },
+        "region": {
+          "description": "Exabeam API region. Calls go to https://api.<region>.exabeam.cloud; it is not derived from the console URL (use1 is us-east, euw6 is ch).",
+          "$ref": "#/$defs/ExabeamRegion"
+        },
+        "ssl": {
+          "description": "Verify the tenant's TLS certificate.",
+          "$ref": "#/$defs/SslValue",
+          "default": true
+        },
+        "test_mode": {
+          "description": "Default test_mode for blocks that do not set it.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "region",
+        "client_id",
+        "client_secret"
+      ]
+    },
+    "ExabeamTenant": {
+      "description": "`[[tenants]]` for Exabeam New-Scale SIEM.",
+      "type": "object",
+      "properties": {
+        "backtest": {
+          "description": "`[tenants.backtest]`: the credentials a backtest reads in place of\n`setup`'s, and, for Datadog, `native_jobs`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExabeamBacktest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "description": "What the tenant is.",
+          "type": "string",
+          "default": ""
+        },
+        "manual": {
+          "description": "Only rules whose platform block lists this tenant reach it.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Tenant name a rule's platform block may list.",
+          "type": "string",
+          "minLength": 1
+        },
+        "setup": {
+          "description": "Connection settings.",
+          "$ref": "#/$defs/ExabeamSetup"
+        },
+        "strategies": {
+          "description": "Status strategies the tenant accepts; `None` for both.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Strategies"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "setup"
+      ]
+    },
+    "Modifier": {
+      "description": "`[[modifiers]]`: edits of a rule's platform block, made as the rule is\nsent to a tenant, when the conditions hold. Each operation is a table of\nthe block's fields, nested as the block nests them\n([`super::modifiers`]).",
+      "type": "object",
+      "properties": {
+        "conditions": {
+          "description": "When the modifier applies.",
+          "$ref": "#/$defs/ModifierConditions"
+        },
+        "description": {
+          "description": "What the modifier is for.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "Fields to set to these values where the rule leaves them unset.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "name": {
+          "description": "Modifier name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "Text fields to write this text before.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "set": {
+          "description": "Fields to set to these values.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "suffix": {
+          "description": "Text fields to write this text after.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "unset": {
+          "description": "Fields to remove: `<field> = true`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conditions"
+      ]
+    },
+    "ModifierConditions": {
+      "description": "`[modifiers.conditions]`: every condition set must hold. The checks the\nmodel cannot state (an empty list, `default` beside another condition, a\nstatus or tenant that does not exist) are\n[`super::modifiers::read`]'s.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "`true` alone: apply to every rule.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "flags": {
+          "description": "Flags it applies to: the rule's platform block has one of them in its `flags`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "description": "Statuses it applies to: the `status` of the rule's platform block is one of them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "tenants": {
+          "description": "Names of the tenants it applies to.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlatformIdentity": {
+      "description": "`[platform]`: whether the platform is loaded and deployed to, and what it is\ncalled.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What the platform is.",
+          "type": "string",
+          "default": ""
+        },
+        "enabled": {
+          "description": "Load and deploy to this platform.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Display name of the platform.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "SslValue": {
+      "description": "A tenant `ssl`: a boolean, a `$NAME` placeholder, or a boolean word.",
+      "anyOf": [
+        {
+          "description": "A boolean.",
+          "type": "boolean"
+        },
+        {
+          "description": "A placeholder.",
+          "type": "string",
+          "pattern": "^\\$"
+        },
+        {
+          "description": "A word.",
+          "type": "string",
+          "pattern": "^\\s*([tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]|1|[fF][aA][lL][sS][eE]|[nN][oO]|[oO][fF][fF]|0)\\s*$"
+        }
+      ]
+    },
+    "Strategies": {
+      "description": "A tenant's `strategies`: a list of at least one, or one strategy.",
+      "anyOf": [
+        {
+          "description": "A list.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        {
+          "description": "One strategy.",
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

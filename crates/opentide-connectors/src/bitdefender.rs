@@ -45,6 +45,7 @@ use opentide_compile::json::Object;
 use opentide_compile::marker::{self, Marked};
 
 use crate::deploy::adopt::{Sent, Target};
+use crate::deploy::listing::{ListedRule, Listings, Moment};
 use opentide_schema::objects::platform::bitdefender::Kind as RuleKind;
 use serde::Deserialize;
 
@@ -796,20 +797,19 @@ struct Listed {
     kind: Option<RuleKind>,
 }
 
-/// What a listing of the tenant's marked rules came to for this run: the
-/// rules, or why they could not be listed (the [`RULE_LOOKUP_FAILED`]
-/// message). A failure that stops the tenant is never kept: it ends the
-/// tenant's run.
-type MarkedListing = Result<std::sync::Arc<Vec<Listed>>, String>;
-
-/// A tenant's [`MarkedListing`] for the run, behind a lock a lookup holds
-/// while it lists the tenant: `None` until listed.
-type MarkedSlot = std::sync::Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
+impl ListedRule for Listed {
+    /// Whatever the case of *id*: the listing's are lower-cased, an id given
+    /// may not be.
+    fn is(&self, id: &str) -> bool {
+        self.id.eq_ignore_ascii_case(id)
+    }
+}
 
 /// The lookup by opentide marker (a tag `opentide:<uuid>`) of one rule on
 /// one tenant, over the run's listing of that tenant.
 struct Lookup<'s> {
-    slot: MarkedSlot,
+    marked: &'s Listings<Vec<Listed>>,
+    tenant: &'s str,
     uuid: &'s str,
     /// The kind of the rule's block.
     kind: RuleKind,
@@ -826,23 +826,16 @@ struct Lookup<'s> {
 
 impl Lookup<'_> {
     /// The ids of the rules that carry the marker, in listing order, each
-    /// once, but the ids bound to other rules; `Ok(Err)` is a listing that failed for the rule, `Err` the
-    /// tenant's failure. The run's listing is read once and kept, unless
-    /// *fresh* asks for the tenant to be listed again (the listing it
-    /// replaces may predate a rule this run created). A listing that fails
-    /// is never kept: the next lookup lists again, and a failed listing
-    /// again leaves the one before it in place.
+    /// once, but the ids bound to other rules; `Ok(Err)` is a listing that
+    /// failed for the rule, `Err` the tenant's failure. The run's listing is
+    /// read once and kept, unless *since* asks for one begun after it (the
+    /// listing it replaces may predate a rule this run created).
     async fn ids(
         &self,
         client: &Client<'_>,
-        fresh: bool,
+        since: Option<Moment>,
     ) -> Result<Result<Vec<String>, String>, CallError> {
-        let listing = if fresh {
-            list_into(&mut *self.slot.lock().await, client).await?
-        } else {
-            marked_listing(&self.slot, client).await?
-        };
-        Ok(match listing {
+        Ok(match marked_listing(self.marked, client, since).await? {
             Ok(listing) => {
                 let mut ids: Vec<String> = Vec::new();
                 for rule in listing.iter() {
@@ -870,28 +863,35 @@ impl Lookup<'_> {
     /// neither the listing nor the rule: the update is sent, and GravityZone's
     /// own refusal ([`ApiError::type_mismatch`]) still says
     /// [`KIND_CHANGED`].
-    async fn other_kind(&self, rule_id: &str) -> Option<RuleKind> {
+    fn other_kind(&self, rule_id: &str) -> Option<RuleKind> {
         if rule_id == self.named {
             return None;
         }
-        let held = self.slot.lock().await;
-        let listing = held.as_ref()?.as_ref().ok()?;
-        let listed = listing.iter().find(|rule| rule.id == rule_id)?;
+        let listing = self.marked.kept(self.tenant)?;
+        let listed = listing.iter().find(|rule| rule.is(rule_id))?;
         listed.kind.filter(|kind| *kind != self.kind)
     }
 }
 
-/// The run's listing of the tenant's marked rules from *slot*, listed now
-/// when it holds none: `Ok(Err)` is a listing that failed for the rule, which
-/// is never kept, `Err` the tenant's failure.
+/// The run's listing of the tenant's marked rules, listed now when there is
+/// none, or none begun after *since*: `Ok(Err)` is a listing that failed for
+/// the rule, `Err` the tenant's failure. Neither is kept, and the listing
+/// kept before it stays.
 async fn marked_listing(
-    slot: &MarkedSlot,
+    marked: &Listings<Vec<Listed>>,
     client: &Client<'_>,
-) -> Result<MarkedListing, CallError> {
-    let mut held = slot.lock().await;
-    match held.as_ref() {
-        Some(listing) => Ok(listing.clone()),
-        None => list_into(&mut held, client).await,
+    since: Option<Moment>,
+) -> Result<Result<std::sync::Arc<Vec<Listed>>, String>, CallError> {
+    let load = || list_marked_calls(client);
+    let listing = match since {
+        Some(since) => marked.after(client.tenant(), since, load).await,
+        None => marked.get(client.tenant(), load).await,
+    };
+    match listing {
+        Ok(listing) => Ok(Ok(listing)),
+        Err(ListError::Call(CallError::Api(error))) => Ok(Err(error.to_string())),
+        Err(ListError::Call(error)) => Err(error),
+        Err(ListError::Read(error)) => Ok(Err(error.reason())),
     }
 }
 
@@ -901,24 +901,6 @@ fn is_rule_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// The tenant listed afresh into *held*, which keeps the listing only when
-/// it was read whole (a failure leaves the one before it in place).
-async fn list_into(
-    held: &mut Option<MarkedListing>,
-    client: &Client<'_>,
-) -> Result<MarkedListing, CallError> {
-    let listing = match list_marked_calls(client).await {
-        Ok(listing) => Ok(std::sync::Arc::new(listing)),
-        Err(ListError::Call(CallError::Api(error))) => Err(error.to_string()),
-        Err(ListError::Call(error)) => return Err(error),
-        Err(ListError::Read(error)) => Err(error.reason()),
-    };
-    if listing.is_ok() {
-        *held = Some(listing.clone());
-    }
-    Ok(listing)
 }
 
 async fn run(
@@ -976,7 +958,7 @@ async fn update(
     lookup: Option<&Lookup<'_>>,
 ) -> Result<bool, CallError> {
     if let Some(lookup) = lookup
-        && let Some(kind) = lookup.other_kind(rule_id).await
+        && let Some(kind) = lookup.other_kind(rule_id)
     {
         outcome.fail_kind_changed(
             rule_id,
@@ -1010,7 +992,7 @@ async fn update(
 /// adopted: its id is recorded as a create's ([`RULE_ADOPTED`]). As the seam
 /// does ([`crate::deploy::adopt`]), whatever fails after the lookup leaves it
 /// adopted, so the next run updates it by id (#4323); only a rule that is
-/// gone is not.
+/// gone is not, and it leaves the run's listing.
 async fn adopt_found(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -1021,6 +1003,7 @@ async fn adopt_found(
     outcome.state = IdChange::Record(rule_id.to_owned());
     outcome.adopted = Some(rule_id.to_owned());
     if !update(client, rule, rule_id, outcome, Some(lookup)).await? {
+        lookup.marked.forget(lookup.tenant, rule_id);
         outcome.state = IdChange::Keep;
         outcome.adopted = None;
         outcome.fail(
@@ -1036,8 +1019,8 @@ async fn adopt_found(
 }
 
 /// A create refused for its name, or a create that may have landed: the
-/// tenant is listed again and the one rule that carries the marker is
-/// adopted. With no lookup, or none carrying it, *otherwise* says why the
+/// tenant is listed again, after that answer, and the one rule that carries
+/// the marker is adopted. With no lookup, or none carrying it, *otherwise* says why the
 /// rule failed; several carrying it is [`RULE_DUPLICATED`]. A listing that
 /// fails keeps *otherwise*'s failure, after a [`RULE_LOOKUP_FAILED`]
 /// warning.
@@ -1052,7 +1035,7 @@ async fn adopt_named(
         otherwise(outcome);
         return Ok(());
     };
-    match lookup.ids(client, true).await? {
+    match lookup.ids(client, Some(lookup.marked.now())).await? {
         Err(message) => {
             outcome.warn(RULE_LOOKUP_FAILED, message);
             otherwise(outcome);
@@ -1227,57 +1210,43 @@ fn unmarked(request: &DeployRequest) -> Result<crate::deploy::adopt::Listing, De
 }
 
 impl Lookup<'_> {
-    /// Adds the rule this run just created, *id*, to the kept listing under
+    /// Adds the rule this run just created, *id*, to the run's listing under
     /// the lookup's marker, so a later lookup of the same rule in the run
     /// finds it rather than creating it again (a rule renamed meanwhile
-    /// would not meet GravityZone's name check). Nothing is kept when the
-    /// tenant has not been listed yet: its listing will hold the rule.
-    async fn created(&self, id: &str) {
-        let mut held = self.slot.lock().await;
-        if let Some(Ok(listing)) = held.as_mut() {
-            std::sync::Arc::make_mut(listing).push(Listed {
-                id: id.to_owned(),
-                uuids: vec![self.uuid.to_owned()],
-                kind: Some(self.kind),
-            });
-        }
+    /// would not meet GravityZone's name check).
+    fn created(&self, id: &str) {
+        let listed = Listed {
+            id: id.to_owned(),
+            uuids: vec![self.uuid.to_owned()],
+            kind: Some(self.kind),
+        };
+        self.marked.record(self.tenant, id, listed);
     }
 }
 
-/// Keeps the run's listing of the tenant (*slot*) in step with *sent*: a
+/// Keeps the run's listing of *tenant* (in *marked*) in step with *sent*: a
 /// rule created (*addressed* is `None`) is noted under its marker, so the
 /// rest of the run finds it; the rule *addressed*, when it was deleted or
 /// found gone, is dropped, so the rest of the run never addresses it (a
 /// delete then a create of the same rule on one SDK connection, #4323).
-async fn noted(
+fn noted(
     sent: &Result<Sent, DeployError>,
     request: &DeployRequest,
     addressed: Option<&str>,
-    slot: &MarkedSlot,
+    (marked, tenant): (&Listings<Vec<Listed>>, &str),
     lookup: Option<&Lookup<'_>>,
 ) {
     match (addressed, sent) {
         (None, Ok(Sent::Done(done))) => {
             if let (Some(IdChange::Record(id)), Some(lookup)) = (&done.id_change, lookup) {
-                lookup.created(id).await;
+                lookup.created(id);
             }
         }
-        (Some(id), Ok(Sent::Gone(_))) => forget(slot, id).await,
+        (Some(id), Ok(Sent::Gone(_))) => marked.forget(tenant, id),
         (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
-            forget(slot, id).await;
+            marked.forget(tenant, id);
         }
         _ => {}
-    }
-}
-
-/// Drops the rule *id* from the tenant's kept listing in *slot*. Nothing
-/// happens when the tenant has not been listed.
-async fn forget(slot: &MarkedSlot, id: &str) {
-    let mut held = slot.lock().await;
-    if let Some(Ok(listing)) = held.as_mut()
-        && listing.iter().any(|marked| marked.id == id)
-    {
-        std::sync::Arc::make_mut(listing).retain(|marked| marked.id != id);
     }
 }
 
@@ -1326,39 +1295,31 @@ fn after_lost(
 /// query runner.
 ///
 /// A run of `opentide drift` lists each tenant's detection rules once, however
-/// many rules it compares (`Listings`); `Auditor::begin_run` forgets the
-/// listings, so the next run reads the tenant afresh. A deploy keeps nothing.
+/// many rules it compares (`DriftListings`); `Auditor::begin_run` forgets the
+/// listings, so the next run reads the tenant afresh. A run of deploys keeps
+/// its own (`marked`).
 #[derive(Debug, Default)]
 pub struct Bitdefender {
-    listings: std::sync::Mutex<Listings>,
+    listings: std::sync::Mutex<DriftListings>,
     /// Each tenant's marked rules, listed once a run for adoption by marker
     /// (#4228). A registry, so a run, has its own platform.
-    marked: std::sync::Mutex<std::collections::BTreeMap<String, MarkedSlot>>,
+    marked: Listings<Vec<Listed>>,
 }
 
 /// The listing of each tenant (by name) a run has made, behind a lock a read
 /// holds while it asks the tenant, so that two audits of one tenant never
 /// list it twice. `None` until read; a failure is kept as the listing.
-type Listings =
+type DriftListings =
     std::collections::BTreeMap<String, std::sync::Arc<tokio::sync::Mutex<Option<Listing>>>>;
 
 /// A tenant's listing, or why it is not complete.
 type Listing = Result<std::sync::Arc<Vec<Json>>, AuditError>;
 
 impl Bitdefender {
-    /// The slot of *tenant*'s listing for this run.
+    /// The slot of *tenant*'s listing for this run of `opentide drift`.
     fn slot(&self, tenant: &str) -> std::sync::Arc<tokio::sync::Mutex<Option<Listing>>> {
         let mut kept = self
             .listings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        std::sync::Arc::clone(kept.entry(tenant.to_owned()).or_default())
-    }
-
-    /// The slot of *tenant*'s marked rules for this run.
-    fn marked_slot(&self, tenant: &str) -> MarkedSlot {
-        let mut kept = self
-            .marked
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         std::sync::Arc::clone(kept.entry(tenant.to_owned()).or_default())
@@ -1385,10 +1346,7 @@ impl Deployer for Bitdefender {
         &'a self,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
-        self.marked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&cx.tenant.label.tenant);
+        self.marked.invalidate(&cx.tenant.label.tenant);
         Box::pin(async move {
             self.open(cx)
                 .await
@@ -1483,9 +1441,8 @@ impl Bitdefender {
                 )));
             }
             let client = Client::new(cx, pacer);
-            let slot = self.marked_slot(tenant);
             if request.marker_required() {
-                let listing = match marked_listing(&slot, &client).await {
+                let listing = match marked_listing(&self.marked, &client, None).await {
                     Ok(Ok(listing)) => listing,
                     Ok(Err(reason)) => {
                         return Err(failed(
@@ -1516,7 +1473,7 @@ impl Bitdefender {
                 }
                 Err(error) => return Err(tenant_failure(tenant_error(error, tenant))),
             };
-            forget(&slot, id).await;
+            self.marked.forget(tenant, id);
             Ok(retired)
         })
     }
@@ -1593,9 +1550,9 @@ impl Bitdefender {
                     .unwrap_or_default()
                     .to_owned()
             };
-            let slot = self.marked_slot(tenant);
             let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                slot: std::sync::Arc::clone(&slot),
+                marked: &self.marked,
+                tenant,
                 uuid: &uuid,
                 kind: compiled.kind,
                 named: &request.rule_id,
@@ -1607,7 +1564,7 @@ impl Bitdefender {
                     return unmarked(request)
                         .map_err(|failure| DeployError::rule(located(failure)));
                 };
-                match lookup.ids(&client, false).await {
+                match lookup.ids(&client, None).await {
                     Ok(Ok(ids)) => Ok(crate::deploy::adopt::Listing::Complete(ids)),
                     Ok(Err(message)) => Err(DeployError::rule(located(DeployFailure::new(
                         RULE_LOOKUP_FAILED,
@@ -1633,10 +1590,16 @@ impl Bitdefender {
                     lookup.as_ref(),
                     located,
                 );
-                let (lost, lookup, slot) = (&lost, lookup.as_ref(), &slot);
+                let (lost, lookup) = (&lost, lookup.as_ref());
                 async move {
                     let sent = sent.await;
-                    noted(&sent, request, addressed.as_deref(), slot, lookup).await;
+                    noted(
+                        &sent,
+                        request,
+                        addressed.as_deref(),
+                        (&self.marked, tenant),
+                        lookup,
+                    );
                     after_lost(sent, addressed.is_none(), lost)
                 }
             };
@@ -1679,8 +1642,10 @@ impl Bitdefender {
         // Row 3b is the seam's only where the request names the rule's UUID
         // (`opentide deploy` does): a recorded rule that is gone is then left
         // to it, whatever the tag; without one, it is created again here.
+        let unlisted = Listings::default();
         let seam = Lookup {
-            slot: MarkedSlot::default(),
+            marked: &unlisted,
+            tenant: client.tenant(),
             uuid: "",
             kind: rule.compiled.kind,
             named: &request.rule_id,
@@ -2371,7 +2336,7 @@ impl crate::connector::Auditor for Bitdefender {
     }
 
     /// The company's detection rules, listed once per tenant for the run
-    /// (`getCustomRulesList`, `type: 1`, paged; kept in `Listings`)
+    /// (`getCustomRulesList`, `type: 1`, paged; kept in `DriftListings`)
     /// and scanned for the rule's id; the verdict of [`unchanged`]. A listing
     /// that did not complete is its error for every rule, never `missing`.
     fn audit<'a>(
@@ -2583,6 +2548,17 @@ mod tests {
 
     fn marked_from(text: &str) -> Result<Vec<Marked>, AuditError> {
         marked_of(parsed(text).as_array().unwrap())
+    }
+
+    /// The run forgets a rule by the id it was sent to, which a caller may
+    /// have written in upper case.
+    #[test]
+    fn a_listed_rule_is_told_by_its_id_in_any_case() {
+        let rule = &listed_of(&[parsed(r#"{"id": "AB12", "tags": []}"#)]).unwrap()[0];
+        assert!(rule.is("ab12"));
+        assert!(rule.is("AB12"));
+        assert!(!rule.is("ab1"));
+        assert!(!rule.is("ab13"));
     }
 
     #[test]
