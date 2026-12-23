@@ -1028,7 +1028,7 @@ impl Retiring<'_> {
     /// *tenant* first (platform-carbon-black-cloud 1.10, "Tenants of one
     /// organization"). A tenant whose `url` or `org_key` this run cannot
     /// resolve (a variable only the production job sets) may be one
-    /// organization with it, and counts as one: the `RELEASE` guard then
+    /// organization with it, and counts as one (1.12): the `RELEASE` guard then
     /// leaves the copy, which can be removed by hand, rather than delete
     /// production's report.
     fn same_org(&self, platform: &str, tenant: &str) -> Vec<String> {
