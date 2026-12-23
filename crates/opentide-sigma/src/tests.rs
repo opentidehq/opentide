@@ -2384,7 +2384,7 @@ fn a_log_source_that_names_nothing_is_a_missing_attribute() {
     }
 }
 
-/// A `related` entry has both keys, in a rule as in a correlation.
+/// A `related` entry has both keys.
 #[test]
 fn a_related_entry_without_its_id_or_type_is_an_error() {
     let id = "929a690e-bef0-4204-a928-ef5e620d6fcc";
@@ -2452,4 +2452,40 @@ fn a_filter_condition_is_one_string() {
     let rule =
         "title: t\nlogsource:\n  product: linux\ndetection:\n  s:\n    a: 1\n  condition: [s, s]\n";
     assert_eq!(found_at(rule, Dialect::Standard), []);
+}
+
+/// pySigma reads a `timespan` as text, quoted or not, and refuses an infinite comparison.
+#[test]
+fn a_correlation_reads_its_timespan_as_text_and_compares_finite_numbers() {
+    let rule = |timespan: &str, value: &str| {
+        format!(
+            "title: t\ncorrelation:\n  type: event_count\n  rules: a\n  group-by: [b]\n  timespan: {timespan}\n  condition: {{gte: {value}}}\n"
+        )
+    };
+    let code = codes::SIGMA_ATTRIBUTE_TYPE;
+    for timespan in ["5m", "'5m'", "\"5m\"", "!!str 5m"] {
+        let source = rule(timespan, "1");
+        assert_eq!(found_at(&source, Dialect::Standard), [], "{source}");
+    }
+    for (timespan, at) in [
+        ("'0m'", "'0m'"),
+        ("!!str 0m", "0m"),
+        ("'5 m'", "'5 m'"),
+        ("5", "5"),
+    ] {
+        let source = rule(timespan, "1");
+        assert_eq!(
+            found_at(&source, Dialect::Standard),
+            [(code, at)],
+            "{source}"
+        );
+    }
+    for value in [".inf", ".nan", "1.0e+999"] {
+        let source = rule("5m", value);
+        assert_eq!(
+            found_at(&source, Dialect::Standard),
+            [(code, value)],
+            "{source}"
+        );
+    }
 }

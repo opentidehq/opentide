@@ -5,5 +5,5 @@
   - a `related` entry with no `id` or no `type`
   - a filter whose `condition` is a list, and a rule whose `condition` is an empty list
 - **An unclosed `[` or `{` in one Sigma document is no longer blamed on the next** ([#4489](https://github.com/opentidehq/opentide/issues/4489)). In a file with several documents, the error was reported at the `---` after the broken document, and the document after it was not checked.
-- **A Sigma value tagged `!!str` is read as a string** ([#4489](https://github.com/opentidehq/opentide/issues/4489)). `CommandLine|contains: !!str 5` was refused as a number.
+- **A Sigma value tagged `!!str` is read as a string** ([#4489](https://github.com/opentidehq/opentide/issues/4489)). `CommandLine|contains: !!str 5` was refused as a number. A correlation's quoted `timespan`, such as `'5m'`, is accepted.
 - **The error for YARA-X-only syntax names the engine that refuses it** ([#4489](https://github.com/opentidehq/opentide/issues/4489)). HarfangLab's agents run YARA 4.5, 4.3 or 4.2, and Bitdefender's engine is libyara. The message said the engine was not known.

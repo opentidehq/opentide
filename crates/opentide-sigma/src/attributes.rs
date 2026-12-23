@@ -13,6 +13,7 @@ use crate::ast;
 use crate::catalog::{Catalog, CatalogKind, Document, Spec};
 use crate::check::Sink;
 use crate::model::{self, Scalar, Shape, Type, key_of};
+use crate::resolve;
 use opentide_core::{ByteSpan, Severity, codes};
 
 /// What a document's checks share.
@@ -690,7 +691,11 @@ fn correlation(ctx: &Ctx, top: &Top, sink: &mut Sink) {
 fn timespan(top: &Top, sink: &mut Sink) {
     let shape = top.shape();
     match &shape {
-        Shape::Scalar(s) if s.ty == Type::Duration => {
+        // The parser types a plain one; a quoted or `!!str` one is the same text to pySigma.
+        Shape::Scalar(s)
+            if s.ty == Type::Duration
+                || (s.ty == Type::Str && resolve::is_duration(&s.text)) =>
+        {
             let digits = s.text.trim_end_matches(|c: char| !c.is_ascii_digit());
             if digits.parse::<u64>().is_ok_and(|n| n > 0) {
                 return;
@@ -772,6 +777,11 @@ fn condition(top: &Top, needs_field: bool, sink: &mut Sink) {
             n if COMPARISONS.contains(&n) => {
                 comparisons += 1;
                 match &value {
+                    Shape::Scalar(s) if s.is_not_finite() => sink.error(
+                        codes::SIGMA_ATTRIBUTE_TYPE,
+                        s.span,
+                        format!("`{n}` compares with a finite number, not `{}`", s.text),
+                    ),
                     Shape::Scalar(s) if s.ty.is_number() => {}
                     Shape::Alias(_) => {}
                     other => sink.error(
