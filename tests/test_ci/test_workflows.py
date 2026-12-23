@@ -561,10 +561,11 @@ def test_the_release_check_runs_on_release_pull_requests_only() -> None:
     assert jobs["release"]["with"]["av-gate"] == (
         "${{ github.event_name == 'pull_request' || inputs.av-gate }}"
     )
-    # The Python matrix runs on the pipeline's wheel: nothing else builds one.
+    # The Python matrix runs on the pipeline's wheel: nothing else builds one. A smoke cell
+    # that failed on another OS does not skip it (22 December 2026).
     matrix = jobs["python-matrix"]
     assert matrix["needs"] == "release"
-    assert matrix["if"] == "${{ !cancelled() && needs.release.result == 'success' }}"
+    assert matrix["if"] == "${{ !cancelled() && needs.release.result != 'skipped' }}"
     downloads = [s for s in matrix["steps"] if "download-artifact" in str(s.get("uses", ""))]
     assert [s["with"]["name"] for s in downloads] == ["wheels-linux-x64"]
 
