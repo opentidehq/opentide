@@ -70,7 +70,7 @@ exit: 0
 ━━━ ws/.opentide/lsp/catalogs/generated/fields.json · created 0644
 (1161221 bytes; long strings and the largest parts elided)
 {
-  "fields": "<elided 585497 bytes, sha256 7d55c8495ba811f4ebeffded3cd168d537e9a417eef7d7a58590c040810f49a9>",
+  "fields": "<elided 577051 bytes, sha256 1cb8252567a3b8faafc5b8d476ea4190adde25ea2d9a99c0a913d97f28072fe7>",
   "generator": "opentide.generation.lsp_catalog",
   "opentide": "0.28.1",
   "ref_leaves": {
@@ -177,156 +177,7 @@ exit: 0
         },
         "entities": {
           "description": "Signal entity vocabulary values, stage-scoped (signal.entities::1.0; e.g. Host::Process, Cloud::Account).",
-          "items": {
-            "enum": [
-              "Host::Account",
-              "Cloud::Account",
-              "Host::User",
-              "Cloud::User",
-              "Host::Hostname",
-              "Network::IP Address",
-              "Host::Process",
-              "Host::Command Line",
-              "Host::File",
-              "Host::File Hash",
-              "Host::Registry Key/Value",
-              "Host::Domain",
-              "Network::URL",
-              "Cloud::Resource",
-              "Network::Email",
-              "Host::Email",
-              "Host::Geolocation",
-              "Network::Protocol",
-              "Network::Network Connection",
-              "Network::Port",
-              "Host::Device Type",
-              "Network::Session",
-              "Network::Certificate",
-              "Host::Token",
-              "Cloud::Token",
-              "Host::Software",
-              "Network::DNS Query",
-              "Host::Authentication",
-              "Cloud::Authentication",
-              "Host::Service",
-              "Host::Scheduled Task",
-              "Network::API Call",
-              "Cloud::API Call",
-              "Cloud::Permissions",
-              "Host::Permissions"
-            ],
-            "enumDescriptions": [
-              "Represents a user account entity, including local, domain, or cloud-based accounts.",
-              "Represents a user account entity, including local, domain, or cloud-based accounts.",
-              "Represents an individual user, including their identity and associated attributes.",
-              "Represents an individual user, including their identity and associated attributes.",
-              "Represents the name of a host or device in the network.",
-              "Represents an IPv4 or IPv6 address associated with a host or network connection.",
-              "Represents a running process on a host, including its attributes like process ID and command line.",
-              "Represents the command line arguments used to execute a process.",
-              "Represents a file on a system, including its name, path, and attributes.",
-              "Represents the hash of a file, used to uniquely identify its contents.",
-              "Represents a Windows registry key, including its path and associated values.",
-              "Represents a domain name, including those used in network communications or as part of URLs.",
-              "Represents a Uniform Resource Locator (URL), often used in web-based attacks or phishing campaigns.",
-              "Represents a cloud-based resource, such as virtual machines, storage buckets, or serverless functions.",
-              "Represents an email entity, including sender, recipient, subject, and message content.",
-              "Represents an email entity, including sender, recipient, subject, and message content.",
-              "Represents the geographic location of an IP address or device.",
-              "Represents a network protocol, such as HTTP, HTTPS, FTP, or SMB.",
-              "Represents a network connection, including source and destination IPs, ports, and protocols.",
-              "Represents a network port, including source and destination ports.",
-              "Represents the type of device, such as a workstation, server, mobile device, or IoT device.",
-              "Represents a user or system session, including session IDs and associated activities.",
-              "Represents a digital certificate, including its issuer, validity, and usage.",
-              "Represents an authentication or access token, such as OAuth tokens or API keys.",
-              "Represents an authentication or access token, such as OAuth tokens or API keys.",
-              "Represents a software package, including its name, version, and installation source.",
-              "Represents a DNS query, including the requested domain and response.",
-              "Represents an authentication attempt, including the user, source IP, and success or failure status.",
-              "Represents an authentication attempt, including the user, source IP, and success or failure status.",
-              "Represents a system service, including its name, status, and associated processes.",
-              "Represents a scheduled task or cron job, including its configuration and execution details.",
-              "Represents an API call, including its endpoint, parameters, and response.",
-              "Represents an API call, including its endpoint, parameters, and response.",
-              "Leverages a set of allowed actions",
-              "Leverages a set of allowed actions"
-            ],
-            "markdownEnumDescriptions": [
-              "<237 chars, 237 bytes, sha256 14cb31b1fe4f8d84c9af5afb619fe3defbc1dee364165de271f128b83ccad3d8>",
-              "<239 chars, 239 bytes, sha256 873c7c381c50d99b23eb5c5c59808930f5133c776004f2dd7f5ccf543f766059>",
-              "<233 chars, 233 bytes, sha256 46758f2c33085dce27ebe7a9c615f8d36221e3f29fd2cbdc54fa68796a899de2>",
-              "<235 chars, 235 bytes, sha256 a2aaacabbcadf499b58a0f4bb0cf90026f903f71ade01ea683124ae823dea855>",
-              "<210 chars, 210 bytes, sha256 ff6412922460cc1e973a0bd9041f82b66ccb6b88428ed73510d837d6aa5486e9>",
-              "<243 chars, 243 bytes, sha256 c41be4b54bb5187a05092397adf66d23bd6d05bf93b16505d622e890e11776cd>",
-              "<252 chars, 252 bytes, sha256 45d23866f745d3983ce38d4daf6645c87a73ac51d4d2a9b22958851465b59436>",
-              "<223 chars, 223 bytes, sha256 a0b42b426a6deef3816ce8d8296a651e6a6849f58e11575dca72b6cce653854f>",
-              "<223 chars, 223 bytes, sha256 ac90caaa10cceb7634c4bedb2a5ff58ff660c77ee230be304c5cae4fcaba3587>",
-              "<226 chars, 226 bytes, sha256 1da04896fe9308a402b68c746ef3ec42663f5577c7366e85a2fb64e45a96c7f3>",
-              "<241 chars, 241 bytes, sha256 a1b163996d15dda1b589065c811fd7bc9c22d9452b61bb37fcef069c07863b4f>",
-              "<245 chars, 245 bytes, sha256 a2d4a2a3370c395184d1addc2a231121593389158793484a1ec2c364fcf780b3>",
-              "<255 chars, 255 bytes, sha256 98720d8c8c7332c35916db54fbba69b3011fd9f4ddeab980bb0d318d5f6e03b1>",
-              "<359 chars, 359 bytes, sha256 fbd366ce3360494a41559ed6faea2a4759cb3ef339648c6abf30e33b18588193>",
-              "<338 chars, 338 bytes, sha256 d6af5417646d31716ceba5670b859b8d990257e6b112721ac3e9aa6ace1531df>",
-              "<332 chars, 332 bytes, sha256 afc3a157485a4f5361cfb418181d530f78260bce1583bc8e3aa5145e64732d08>",
-              "<313 chars, 313 bytes, sha256 2c2082d885db0fcfb7d51ac3bcaa9ec68ad2ab71c0c273ebea64efa1fb79d882>",
-              "<298 chars, 298 bytes, sha256 517f5d0d2c35279defe62cb8b7b51ce7079a750ec000261fa9a9a4ea6f21dce2>",
-              "<361 chars, 361 bytes, sha256 8f2c7e54fbab13b5810fd99fb00aede6b4d161088752ec201c700744ebd10298>",
-              "<306 chars, 306 bytes, sha256 b0d43be77dfffb99eed79cb0720f9da6978c770451c541db66cdf204c473cd70>",
-              "<308 chars, 308 bytes, sha256 231488802f006c1c5c17f40522300256a1376bfb137916cdfb75ebb2a0270c76>",
-              "<326 chars, 326 bytes, sha256 b4d7af5fc8486abb2e8e23f0a591bc869bb6c09378f62b6afceb35129b16c0b0>",
-              "<316 chars, 316 bytes, sha256 1d99afab4c2a0e5dec153672ae68415e413e4477cda75fa9f8b051611f9c1470>",
-              "<299 chars, 299 bytes, sha256 d49effde8c7724dc9e4abe6614e7ac923bbe39f7dc7377de3e817bb66f622d86>",
-              "<301 chars, 301 bytes, sha256 25a1e0767ac9c628cc337b815e8915b3c33acd5a04c5ca46bdf25215a52c2e95>",
-              "<325 chars, 325 bytes, sha256 9d12b49ca5d4592a1e2e8b9b9dca732af69b108913bb56174a85a01b1db8c8f5>",
-              "<329 chars, 329 bytes, sha256 8b69ff96526d1e87da6f43c3860a221006bef20dbea47c5b750eace68755324f>",
-              "<355 chars, 355 bytes, sha256 8cb57c5d5d5ade5f823cc41e10f37346a2c025c3c66f6747658c49e662a0336c>",
-              "<357 chars, 357 bytes, sha256 821aae4eddb2236f6bb5a9327c8978b4da69536a3d18bd98ce00f7322328fb46>",
-              "<330 chars, 330 bytes, sha256 07c52bfb808bbfdb9b26eb63753979ceb109dadf757c80bb1de30288078fcfd3>",
-              "<314 chars, 314 bytes, sha256 401f17c74804d85dd1bc2dcc58071dbbb14a82a4513c9219ffc582cedef403f8>",
-              "<316 chars, 316 bytes, sha256 0eb7df9d576273cd8a20be71b3f934e2bf0bed79cf457622e33420c3971df740>",
-              "<312 chars, 312 bytes, sha256 4045d622ae48d106829e80fc43c9d2dcc5ce05b9ad431f9495df3439ede8a630>",
-              "### Permissions\n\n**Identifier**: `aeba3e93-c156-41a2-9b5a-85224e17fdda`\n\n_Vocabulary_ : `Signal Entities`\n\n**Cloud Entities**: _Cloud Related Entities_\n\n---\n\nLeverages a set of allowed actions\n",
-              "### Permissions\n\n**Identifier**: `aeba3e93-c156-41a2-9b5a-85224e17fdda`\n\n_Vocabulary_ : `Signal Entities`\n\n**Host Entities**: _Host Related Entities_\n\n---\n\nLeverages a set of allowed actions\n"
-            ],
-            "x-enumDescriptions": [
-              "Represents a user account entity, including local, domain, or cloud-based accounts.",
-              "Represents a user account entity, including local, domain, or cloud-based accounts.",
-              "Represents an individual user, including their identity and associated attributes.",
-              "Represents an individual user, including their identity and associated attributes.",
-              "Represents the name of a host or device in the network.",
-              "Represents an IPv4 or IPv6 address associated with a host or network connection.",
-              "Represents a running process on a host, including its attributes like process ID and command line.",
-              "Represents the command line arguments used to execute a process.",
-              "Represents a file on a system, including its name, path, and attributes.",
-              "Represents the hash of a file, used to uniquely identify its contents.",
-              "Represents a Windows registry key, including its path and associated values.",
-              "Represents a domain name, including those used in network communications or as part of URLs.",
-              "Represents a Uniform Resource Locator (URL), often used in web-based attacks or phishing campaigns.",
-              "Represents a cloud-based resource, such as virtual machines, storage buckets, or serverless functions.",
-              "Represents an email entity, including sender, recipient, subject, and message content.",
-              "Represents an email entity, including sender, recipient, subject, and message content.",
-              "Represents the geographic location of an IP address or device.",
-              "Represents a network protocol, such as HTTP, HTTPS, FTP, or SMB.",
-              "Represents a network connection, including source and destination IPs, ports, and protocols.",
-              "Represents a network port, including source and destination ports.",
-              "Represents the type of device, such as a workstation, server, mobile device, or IoT device.",
-              "Represents a user or system session, including session IDs and associated activities.",
-              "Represents a digital certificate, including its issuer, validity, and usage.",
-              "Represents an authentication or access token, such as OAuth tokens or API keys.",
-              "Represents an authentication or access token, such as OAuth tokens or API keys.",
-              "Represents a software package, including its name, version, and installation source.",
-              "Represents a DNS query, including the requested domain and response.",
-              "Represents an authentication attempt, including the user, source IP, and success or failure status.",
-              "Represents an authentication attempt, including the user, source IP, and success or failure status.",
-              "Represents a system service, including its name, status, and associated processes.",
-              "Represents a scheduled task or cron job, including its configuration and execution details.",
-              "Represents an API call, including its endpoint, parameters, and response.",
-              "Represents an API call, including its endpoint, parameters, and response.",
-              "Leverages a set of allowed actions",
-              "Leverages a set of allowed actions"
-            ]
-          },
+          "items": "<elided 10074 bytes, sha256 b28c5bf3fe37f552562ad3dbff136e4582a8ed9e9be514d8441f2b5a1026573d>",
           "markdownDescription": "Signal entity vocabulary values, stage-scoped (`signal.entities::1.0`; e.g. `Host::Process`,\n`Cloud::Account`).",
           "type": "array",
           "uniqueItems": true
@@ -341,58 +192,7 @@ exit: 0
             "null"
           ]
         },
-        "methodology": {
-          "description": "Detection methodology vocabulary.",
-          "enum": [
-            "Artifacts",
-            "Pattern Matching",
-            "Event Search",
-            "Statistical",
-            "Behavioural",
-            "Anomaly",
-            "Machine Learning",
-            "Heuristic",
-            "Threat Intelligence",
-            "Frequency Analysis"
-          ],
-          "enumDescriptions": [
-            "Simple string matching between a set of artifacts (such as known executables) against a log source.",
-            "Signature style of detections, where string processing is done to identify known simple patterns, for example a set of command line flags",
-            "Filtering logs for specific security-relevant events, such as IDS alerts coming from network appliances, without significant work.",
-            "Uses mathematical and statistical methods to analyze data to identify patterns that may indicate malicious or suspicious activity.",
-            "Focuses on understanding and detecting malicious activities by analyzing sequences of actions or behaviors that deviate from normal operational patterns.",
-            "Identifies deviations from established baselines or expected patterns in data, which may indicate malicious or suspicious activity.",
-            "Leverages machine learning algorithms to analyze data patterns and identify potential malicious or anomalous behavior that traditional methods might overlook.\\",
-            "Uses a set of predefined rules or criteria to identify potentially malicious activity based on known indicators or characteristics of threats, without requiring exact matches.",
-            "Leverages external threat intelligence feeds and indicators to identify known malicious activity, including IOCs, TTPs, and threat actor behaviors.",
-            "Monitors the frequency of specific events or patterns over time to identify unusual spikes or changes that may indicate malicious activity, such as brute force attempts or data exfiltration."
-          ],
-          "markdownEnumDescriptions": [
-            "<219 chars, 219 bytes, sha256 a1560effce32d7eb4d40eb102710a3d441e32448196cfed0f0e243e41b5d1746>",
-            "<262 chars, 262 bytes, sha256 01b4018b51a1bdc8ee8cec587c117992042ac2c12b1f5a993eb7e33bd9aef32f>",
-            "<252 chars, 252 bytes, sha256 63282c418dc9ee8417e29f87b39d832acd05805c994bd177cbb6f71dab63ea0a>",
-            "<347 chars, 347 bytes, sha256 4d937cd989d91a426fcfc47a8c95c609543a500b627afcae1701050fba2faafc>",
-            "<401 chars, 401 bytes, sha256 df8504d9bd5f21cfcd3bd740b426979b6a17142539ff006e041dd1c04feb6d55>",
-            "<248 chars, 248 bytes, sha256 70930d519d2ce56abf99fc482a06c3f656d36b2b343fb1da4c9a858b14a45e36>",
-            "<284 chars, 284 bytes, sha256 7297e80330ae256206cc4058e8b587f306e4fc98781e9f02fb87cb50df8ff4f4>",
-            "<295 chars, 295 bytes, sha256 082f7643b6c339fc3a6675c63c702f8cbd2c30c71ab3bdf1e9bfb4782549668f>",
-            "<276 chars, 276 bytes, sha256 0af99481c700baf12d4da9d92fff5fd1b0bb3e8e4741b05b54db57e17d62a168>",
-            "<319 chars, 319 bytes, sha256 0ae7a101dc8b4596902c8bdc039e2d13115d23fabb8610ed6ba61ede1a07f7f0>"
-          ],
-          "type": "string",
-          "x-enumDescriptions": [
-            "Simple string matching between a set of artifacts (such as known executables) against a log source.",
-            "Signature style of detections, where string processing is done to identify known simple patterns, for example a set of command line flags",
-            "Filtering logs for specific security-relevant events, such as IDS alerts coming from network appliances, without significant work.",
-            "Uses mathematical and statistical methods to analyze data to identify patterns that may indicate malicious or suspicious activity.",
-            "Focuses on understanding and detecting malicious activities by analyzing sequences of actions or behaviors that deviate from normal operational patterns.",
-            "Identifies deviations from established baselines or expected patterns in data, which may indicate malicious or suspicious activity.",
-            "Leverages machine learning algorithms to analyze data patterns and identify potential malicious or anomalous behavior that traditional methods might overlook.\\",
-            "Uses a set of predefined rules or criteria to identify potentially malicious activity based on known indicators or characteristics of threats, without requiring exact matches.",
-            "Leverages external threat intelligence feeds and indicators to identify known malicious activity, including IOCs, TTPs, and threat actor behaviors.",
-            "Monitors the frequency of specific events or patterns over time to identify unusual spikes or changes that may indicate malicious activity, such as brute force attempts or data exfiltration."
-          ]
-        },
+        "methodology": "<elided 4251 bytes, sha256 992605d43384040def069f78ff5772f74572a4a4a796e5423524f015bd8a7174>",
         "name": {
           "description": "Signal name.",
           "type": "string"
@@ -930,156 +730,7 @@ exit: 0
         },
         "entities": {
           "description": "Signal entity vocabulary values, stage-scoped (signal.entities::1.0; e.g. Host::Process, Cloud::Account).",
-          "items": {
-            "enum": [
-              "Host::Account",
-              "Cloud::Account",
-              "Host::User",
-              "Cloud::User",
-              "Host::Hostname",
-              "Network::IP Address",
-              "Host::Process",
-              "Host::Command Line",
-              "Host::File",
-              "Host::File Hash",
-              "Host::Registry Key/Value",
-              "Host::Domain",
-              "Network::URL",
-              "Cloud::Resource",
-              "Network::Email",
-              "Host::Email",
-              "Host::Geolocation",
-              "Network::Protocol",
-              "Network::Network Connection",
-              "Network::Port",
-              "Host::Device Type",
-              "Network::Session",
-              "Network::Certificate",
-              "Host::Token",
-              "Cloud::Token",
-              "Host::Software",
-              "Network::DNS Query",
-              "Host::Authentication",
-              "Cloud::Authentication",
-              "Host::Service",
-              "Host::Scheduled Task",
-              "Network::API Call",
-              "Cloud::API Call",
-              "Cloud::Permissions",
-              "Host::Permissions"
-            ],
-            "enumDescriptions": [
-              "Represents a user account entity, including local, domain, or cloud-based accounts.",
-              "Represents a user account entity, including local, domain, or cloud-based accounts.",
-              "Represents an individual user, including their identity and associated attributes.",
-              "Represents an individual user, including their identity and associated attributes.",
-              "Represents the name of a host or device in the network.",
-              "Represents an IPv4 or IPv6 address associated with a host or network connection.",
-              "Represents a running process on a host, including its attributes like process ID and command line.",
-              "Represents the command line arguments used to execute a process.",
-              "Represents a file on a system, including its name, path, and attributes.",
-              "Represents the hash of a file, used to uniquely identify its contents.",
-              "Represents a Windows registry key, including its path and associated values.",
-              "Represents a domain name, including those used in network communications or as part of URLs.",
-              "Represents a Uniform Resource Locator (URL), often used in web-based attacks or phishing campaigns.",
-              "Represents a cloud-based resource, such as virtual machines, storage buckets, or serverless functions.",
-              "Represents an email entity, including sender, recipient, subject, and message content.",
-              "Represents an email entity, including sender, recipient, subject, and message content.",
-              "Represents the geographic location of an IP address or device.",
-              "Represents a network protocol, such as HTTP, HTTPS, FTP, or SMB.",
-              "Represents a network connection, including source and destination IPs, ports, and protocols.",
-              "Represents a network port, including source and destination ports.",
-              "Represents the type of device, such as a workstation, server, mobile device, or IoT device.",
-              "Represents a user or system session, including session IDs and associated activities.",
-              "Represents a digital certificate, including its issuer, validity, and usage.",
-              "Represents an authentication or access token, such as OAuth tokens or API keys.",
-              "Represents an authentication or access token, such as OAuth tokens or API keys.",
-              "Represents a software package, including its name, version, and installation source.",
-              "Represents a DNS query, including the requested domain and response.",
-              "Represents an authentication attempt, including the user, source IP, and success or failure status.",
-              "Represents an authentication attempt, including the user, source IP, and success or failure status.",
-              "Represents a system service, including its name, status, and associated processes.",
-              "Represents a scheduled task or cron job, including its configuration and execution details.",
-              "Represents an API call, including its endpoint, parameters, and response.",
-              "Represents an API call, including its endpoint, parameters, and response.",
-              "Leverages a set of allowed actions",
-              "Leverages a set of allowed actions"
-            ],
-            "markdownEnumDescriptions": [
-              "<237 chars, 237 bytes, sha256 14cb31b1fe4f8d84c9af5afb619fe3defbc1dee364165de271f128b83ccad3d8>",
-              "<239 chars, 239 bytes, sha256 873c7c381c50d99b23eb5c5c59808930f5133c776004f2dd7f5ccf543f766059>",
-              "<233 chars, 233 bytes, sha256 46758f2c33085dce27ebe7a9c615f8d36221e3f29fd2cbdc54fa68796a899de2>",
-              "<235 chars, 235 bytes, sha256 a2aaacabbcadf499b58a0f4bb0cf90026f903f71ade01ea683124ae823dea855>",
-              "<210 chars, 210 bytes, sha256 ff6412922460cc1e973a0bd9041f82b66ccb6b88428ed73510d837d6aa5486e9>",
-              "<243 chars, 243 bytes, sha256 c41be4b54bb5187a05092397adf66d23bd6d05bf93b16505d622e890e11776cd>",
-              "<252 chars, 252 bytes, sha256 45d23866f745d3983ce38d4daf6645c87a73ac51d4d2a9b22958851465b59436>",
-              "<223 chars, 223 bytes, sha256 a0b42b426a6deef3816ce8d8296a651e6a6849f58e11575dca72b6cce653854f>",
-              "<223 chars, 223 bytes, sha256 ac90caaa10cceb7634c4bedb2a5ff58ff660c77ee230be304c5cae4fcaba3587>",
-              "<226 chars, 226 bytes, sha256 1da04896fe9308a402b68c746ef3ec42663f5577c7366e85a2fb64e45a96c7f3>",
-              "<241 chars, 241 bytes, sha256 a1b163996d15dda1b589065c811fd7bc9c22d9452b61bb37fcef069c07863b4f>",
-              "<245 chars, 245 bytes, sha256 a2d4a2a3370c395184d1addc2a231121593389158793484a1ec2c364fcf780b3>",
-              "<255 chars, 255 bytes, sha256 98720d8c8c7332c35916db54fbba69b3011fd9f4ddeab980bb0d318d5f6e03b1>",
-              "<359 chars, 359 bytes, sha256 fbd366ce3360494a41559ed6faea2a4759cb3ef339648c6abf30e33b18588193>",
-              "<338 chars, 338 bytes, sha256 d6af5417646d31716ceba5670b859b8d990257e6b112721ac3e9aa6ace1531df>",
-              "<332 chars, 332 bytes, sha256 afc3a157485a4f5361cfb418181d530f78260bce1583bc8e3aa5145e64732d08>",
-              "<313 chars, 313 bytes, sha256 2c2082d885db0fcfb7d51ac3bcaa9ec68ad2ab71c0c273ebea64efa1fb79d882>",
-              "<298 chars, 298 bytes, sha256 517f5d0d2c35279defe62cb8b7b51ce7079a750ec000261fa9a9a4ea6f21dce2>",
-              "<361 chars, 361 bytes, sha256 8f2c7e54fbab13b5810fd99fb00aede6b4d161088752ec201c700744ebd10298>",
-              "<306 chars, 306 bytes, sha256 b0d43be77dfffb99eed79cb0720f9da6978c770451c541db66cdf204c473cd70>",
-              "<308 chars, 308 bytes, sha256 231488802f006c1c5c17f40522300256a1376bfb137916cdfb75ebb2a0270c76>",
-              "<326 chars, 326 bytes, sha256 b4d7af5fc8486abb2e8e23f0a591bc869bb6c09378f62b6afceb35129b16c0b0>",
-              "<316 chars, 316 bytes, sha256 1d99afab4c2a0e5dec153672ae68415e413e4477cda75fa9f8b051611f9c1470>",
-              "<299 chars, 299 bytes, sha256 d49effde8c7724dc9e4abe6614e7ac923bbe39f7dc7377de3e817bb66f622d86>",
-              "<301 chars, 301 bytes, sha256 25a1e0767ac9c628cc337b815e8915b3c33acd5a04c5ca46bdf25215a52c2e95>",
-              "<325 chars, 325 bytes, sha256 9d12b49ca5d4592a1e2e8b9b9dca732af69b108913bb56174a85a01b1db8c8f5>",
-              "<329 chars, 329 bytes, sha256 8b69ff96526d1e87da6f43c3860a221006bef20dbea47c5b750eace68755324f>",
-              "<355 chars, 355 bytes, sha256 8cb57c5d5d5ade5f823cc41e10f37346a2c025c3c66f6747658c49e662a0336c>",
-              "<357 chars, 357 bytes, sha256 821aae4eddb2236f6bb5a9327c8978b4da69536a3d18bd98ce00f7322328fb46>",
-              "<330 chars, 330 bytes, sha256 07c52bfb808bbfdb9b26eb63753979ceb109dadf757c80bb1de30288078fcfd3>",
-              "<314 chars, 314 bytes, sha256 401f17c74804d85dd1bc2dcc58071dbbb14a82a4513c9219ffc582cedef403f8>",
-              "<316 chars, 316 bytes, sha256 0eb7df9d576273cd8a20be71b3f934e2bf0bed79cf457622e33420c3971df740>",
-              "<312 chars, 312 bytes, sha256 4045d622ae48d106829e80fc43c9d2dcc5ce05b9ad431f9495df3439ede8a630>",
-              "### Permissions\n\n**Identifier**: `aeba3e93-c156-41a2-9b5a-85224e17fdda`\n\n_Vocabulary_ : `Signal Entities`\n\n**Cloud Entities**: _Cloud Related Entities_\n\n---\n\nLeverages a set of allowed actions\n",
-              "### Permissions\n\n**Identifier**: `aeba3e93-c156-41a2-9b5a-85224e17fdda`\n\n_Vocabulary_ : `Signal Entities`\n\n**Host Entities**: _Host Related Entities_\n\n---\n\nLeverages a set of allowed actions\n"
-            ],
-            "x-enumDescriptions": [
-              "Represents a user account entity, including local, domain, or cloud-based accounts.",
-              "Represents a user account entity, including local, domain, or cloud-based accounts.",
-              "Represents an individual user, including their identity and associated attributes.",
-              "Represents an individual user, including their identity and associated attributes.",
-              "Represents the name of a host or device in the network.",
-              "Represents an IPv4 or IPv6 address associated with a host or network connection.",
-              "Represents a running process on a host, including its attributes like process ID and command line.",
-              "Represents the command line arguments used to execute a process.",
-              "Represents a file on a system, including its name, path, and attributes.",
-              "Represents the hash of a file, used to uniquely identify its contents.",
-              "Represents a Windows registry key, including its path and associated values.",
-              "Represents a domain name, including those used in network communications or as part of URLs.",
-              "Represents a Uniform Resource Locator (URL), often used in web-based attacks or phishing campaigns.",
-              "Represents a cloud-based resource, such as virtual machines, storage buckets, or serverless functions.",
-              "Represents an email entity, including sender, recipient, subject, and message content.",
-              "Represents an email entity, including sender, recipient, subject, and message content.",
-              "Represents the geographic location of an IP address or device.",
-              "Represents a network protocol, such as HTTP, HTTPS, FTP, or SMB.",
-              "Represents a network connection, including source and destination IPs, ports, and protocols.",
-              "Represents a network port, including source and destination ports.",
-              "Represents the type of device, such as a workstation, server, mobile device, or IoT device.",
-              "Represents a user or system session, including session IDs and associated activities.",
-              "Represents a digital certificate, including its issuer, validity, and usage.",
-              "Represents an authentication or access token, such as OAuth tokens or API keys.",
-              "Represents an authentication or access token, such as OAuth tokens or API keys.",
-              "Represents a software package, including its name, version, and installation source.",
-              "Represents a DNS query, including the requested domain and response.",
-              "Represents an authentication attempt, including the user, source IP, and success or failure status.",
-              "Represents an authentication attempt, including the user, source IP, and success or failure status.",
-              "Represents a system service, including its name, status, and associated processes.",
-              "Represents a scheduled task or cron job, including its configuration and execution details.",
-              "Represents an API call, including its endpoint, parameters, and response.",
-              "Represents an API call, including its endpoint, parameters, and response.",
-              "Leverages a set of allowed actions",
-              "Leverages a set of allowed actions"
-            ]
-          },
+          "items": "<elided 10074 bytes, sha256 b28c5bf3fe37f552562ad3dbff136e4582a8ed9e9be514d8441f2b5a1026573d>",
           "markdownDescription": "Signal entity vocabulary values, stage-scoped (`signal.entities::1.0`; e.g. `Host::Process`,\n`Cloud::Account`).",
           "type": "array",
           "uniqueItems": true
@@ -1094,58 +745,7 @@ exit: 0
             "null"
           ]
         },
-        "methodology": {
-          "description": "Detection methodology vocabulary.",
-          "enum": [
-            "Artifacts",
-            "Pattern Matching",
-            "Event Search",
-            "Statistical",
-            "Behavioural",
-            "Anomaly",
-            "Machine Learning",
-            "Heuristic",
-            "Threat Intelligence",
-            "Frequency Analysis"
-          ],
-          "enumDescriptions": [
-            "Simple string matching between a set of artifacts (such as known executables) against a log source.",
-            "Signature style of detections, where string processing is done to identify known simple patterns, for example a set of command line flags",
-            "Filtering logs for specific security-relevant events, such as IDS alerts coming from network appliances, without significant work.",
-            "Uses mathematical and statistical methods to analyze data to identify patterns that may indicate malicious or suspicious activity.",
-            "Focuses on understanding and detecting malicious activities by analyzing sequences of actions or behaviors that deviate from normal operational patterns.",
-            "Identifies deviations from established baselines or expected patterns in data, which may indicate malicious or suspicious activity.",
-            "Leverages machine learning algorithms to analyze data patterns and identify potential malicious or anomalous behavior that traditional methods might overlook.\\",
-            "Uses a set of predefined rules or criteria to identify potentially malicious activity based on known indicators or characteristics of threats, without requiring exact matches.",
-            "Leverages external threat intelligence feeds and indicators to identify known malicious activity, including IOCs, TTPs, and threat actor behaviors.",
-            "Monitors the frequency of specific events or patterns over time to identify unusual spikes or changes that may indicate malicious activity, such as brute force attempts or data exfiltration."
-          ],
-          "markdownEnumDescriptions": [
-            "<219 chars, 219 bytes, sha256 a1560effce32d7eb4d40eb102710a3d441e32448196cfed0f0e243e41b5d1746>",
-            "<262 chars, 262 bytes, sha256 01b4018b51a1bdc8ee8cec587c117992042ac2c12b1f5a993eb7e33bd9aef32f>",
-            "<252 chars, 252 bytes, sha256 63282c418dc9ee8417e29f87b39d832acd05805c994bd177cbb6f71dab63ea0a>",
-            "<347 chars, 347 bytes, sha256 4d937cd989d91a426fcfc47a8c95c609543a500b627afcae1701050fba2faafc>",
-            "<401 chars, 401 bytes, sha256 df8504d9bd5f21cfcd3bd740b426979b6a17142539ff006e041dd1c04feb6d55>",
-            "<248 chars, 248 bytes, sha256 70930d519d2ce56abf99fc482a06c3f656d36b2b343fb1da4c9a858b14a45e36>",
-            "<284 chars, 284 bytes, sha256 7297e80330ae256206cc4058e8b587f306e4fc98781e9f02fb87cb50df8ff4f4>",
-            "<295 chars, 295 bytes, sha256 082f7643b6c339fc3a6675c63c702f8cbd2c30c71ab3bdf1e9bfb4782549668f>",
-            "<276 chars, 276 bytes, sha256 0af99481c700baf12d4da9d92fff5fd1b0bb3e8e4741b05b54db57e17d62a168>",
-            "<319 chars, 319 bytes, sha256 0ae7a101dc8b4596902c8bdc039e2d13115d23fabb8610ed6ba61ede1a07f7f0>"
-          ],
-          "type": "string",
-          "x-enumDescriptions": [
-            "Simple string matching between a set of artifacts (such as known executables) against a log source.",
-            "Signature style of detections, where string processing is done to identify known simple patterns, for example a set of command line flags",
-            "Filtering logs for specific security-relevant events, such as IDS alerts coming from network appliances, without significant work.",
-            "Uses mathematical and statistical methods to analyze data to identify patterns that may indicate malicious or suspicious activity.",
-            "Focuses on understanding and detecting malicious activities by analyzing sequences of actions or behaviors that deviate from normal operational patterns.",
-            "Identifies deviations from established baselines or expected patterns in data, which may indicate malicious or suspicious activity.",
-            "Leverages machine learning algorithms to analyze data patterns and identify potential malicious or anomalous behavior that traditional methods might overlook.\\",
-            "Uses a set of predefined rules or criteria to identify potentially malicious activity based on known indicators or characteristics of threats, without requiring exact matches.",
-            "Leverages external threat intelligence feeds and indicators to identify known malicious activity, including IOCs, TTPs, and threat actor behaviors.",
-            "Monitors the frequency of specific events or patterns over time to identify unusual spikes or changes that may indicate malicious activity, such as brute force attempts or data exfiltration."
-          ]
-        },
+        "methodology": "<elided 4251 bytes, sha256 992605d43384040def069f78ff5772f74572a4a4a796e5423524f015bd8a7174>",
         "name": {
           "description": "Signal name.",
           "type": "string"
@@ -1848,7 +1448,7 @@ exit: 0
 (4407450 bytes; long strings and the largest parts elided)
 {
   "$comment": "Generated by opentide, spec-driven development for agentic detection engineering. Regenerate with `opentide generate schemas`; do not edit by hand.",
-  "$defs": "<elided 152549 bytes, sha256 10c3a6568df47fe876d40e6d5202361d0a42e84766c98a5bf01bc97f0249be42>",
+  "$defs": "<elided 139009 bytes, sha256 ce49ff4942f657401603b21be6cbd203c7b5e1625318bc04089db00156920b80>",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "A detection rule defines how a detection opportunity is implemented.",
@@ -1863,7 +1463,242 @@ exit: 0
         }
       ],
       "description": "Typed per-platform configuration blocks.",
-      "properties": "<elided 48217 bytes, sha256 4cb352f26f018ad3ab6262793505258f766286a62937313eef298a0731133f53>",
+      "properties": {
+        "carbon_black_cloud": {
+          "additionalProperties": false,
+          "description": "<205 chars, 205 bytes, sha256 aa5e26e3646e4948f934de4fe11f5f90d07ca14115c6595eb9ed26b674161a6f>",
+          "properties": "<elided 5170 bytes, sha256 c5b71c1eafe8824f805ba6b399bda9cd38968629eaca3e60c0cf484da3ebca4d>",
+          "required": [
+            "status",
+            "query"
+          ],
+          "title": "Carbon Black Cloud Enterprise EDR",
+          "type": "object"
+        },
+        "crowdstrike": {
+          "additionalProperties": false,
+          "description": "The CrowdStrike Falcon® platform delivers real-time threat detection, simplified management, and proactive threat hunting for unmatched protection.",
+          "properties": "<elided 5001 bytes, sha256 045746a2c75925314db8ea271ef9f29b026a03339cc779c6003813741796dfa0>",
+          "required": [
+            "status",
+            "query",
+            "details",
+            "schedule"
+          ],
+          "title": "Crowdstrike Falcon Correlation Rules",
+          "type": "object"
+        },
+        "elastic": {
+          "additionalProperties": false,
+          "description": "Elastic Security detection rules via the Kibana detection engine API.",
+          "properties": "<elided 9293 bytes, sha256 4babc254a8fd31ce6e3e923a42adce8ee28af53d36be136b74f2fd8c8d8cdfb4>",
+          "required": [
+            "status",
+            "type"
+          ],
+          "title": "Elastic Security",
+          "type": "object"
+        },
+        "harfanglab": {
+          "additionalProperties": false,
+          "description": "<301 chars, 301 bytes, sha256 72c65c534e2b758a12b1dc814cb7e8057493f45891632fc75c8dfd04c4526be3>",
+          "properties": "<elided 5767 bytes, sha256 ddc553fd967fc5a20fcb277d4d15e49e8963fbe57dab9fc78c6007ecca1ef410>",
+          "required": [
+            "status"
+          ],
+          "title": "HarfangLab",
+          "type": "object"
+        },
+        "microsoft_defender": {
+          "additionalProperties": false,
+          "description": "<228 chars, 228 bytes, sha256 f7bda3fb39306d54ac07fff40e44d592c5ece9f775ff1bdc4a972f57939aee95>",
+          "properties": "<elided 5874 bytes, sha256 abc73127d0203d5d6602719becdab1602d82b5c84d984dc33307fad8f5d00cfe>",
+          "required": [
+            "status",
+            "query",
+            "alert",
+            "impacted_entities",
+            "scheduling",
+            "schedule"
+          ],
+          "title": "Microsoft Defender",
+          "type": "object"
+        },
+        "sentinel": {
+          "additionalProperties": false,
+          "description": "<237 chars, 237 bytes, sha256 349edf4b11404f553233d02c70f6b246052d267a42762c65d2dac4336a95ae3f>",
+          "properties": "<elided 5809 bytes, sha256 8503e1e6664990ce7cf02eb5adf0c9a07462c2ec3cdba1c5832c2f392374731d>",
+          "required": [
+            "status",
+            "query",
+            "scheduling",
+            "alert"
+          ],
+          "title": "Microsoft Sentinel",
+          "type": "object"
+        },
+        "sentinel_one": {
+          "additionalProperties": false,
+          "description": "<252 chars, 252 bytes, sha256 94124cdc4c4b322a07237e061db44aca2289e438ee372fd7d13d3cb5a8f01f1a>",
+          "properties": {
+            "condition": {
+              "$ref": "#/$defs/SentinelOneCondition",
+              "description": "Single-event or correlation query."
+            },
+            "contributors": {
+              "description": "Platform contributors.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Development Contributors",
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "details": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SentinelOneDetails"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Overrides for name, description, severity, and expiration."
+            },
+            "enabled": {
+              "default": false,
+              "description": "Whether this platform block is active.",
+              "type": "boolean"
+            },
+            "flags": {
+              "description": "Platform flags.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "name": {
+              "default": "",
+              "description": "Platform-specific rule name.",
+              "type": "string"
+            },
+            "response": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SentinelOneResponse"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Threat verdict and network quarantine. Omitted means neither action is sent."
+            },
+            "schema": {
+              "default": "platform::sentinel_one::1.0",
+              "description": "Platform schema identifier, for example platform::sentinel::1.0.",
+              "enum": [
+                "platform::sentinel_one::1.0",
+                null
+              ],
+              "markdownDescription": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+              "title": "Schema identifier and version",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "description": "Deployment status of this platform block, from the statuses in deployment.toml. Required: the deploy planner selects on it.",
+              "enum": [
+                "DESIGN",
+                "DEVELOPMENT",
+                "IMPROVING",
+                "STAGING",
+                "ACCEPTANCE",
+                "PRODUCTION",
+                "DISABLED",
+                "REMOVED"
+              ],
+              "enumDescriptions": [
+                "Strategy: INERT - Does not interact with deployment. Under active functional design, without technical translation yet",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Under active technical implementation, going in exploratory rounds",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Rule is qualified functionally, but is undergoing refinement rounds",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Deployed in staging environment for operational testing",
+                "<228 chars, 228 bytes, sha256 32b6e7f518a8cf10ef424b349b5c8b6786f8cca2e2af524924a6c0eb9d3bebab>",
+                "Strategy: RELEASE - Deployment from the default branch (also called trunk, or main branch). Deployed in active production environment, potentially raising alerts",
+                "<254 chars, 254 bytes, sha256 c4ec74d4ca0e4840e98d201f2e77364aaaf3ff3d9ab01ad60f62a27654dadb83>",
+                "Strategy: DELETION - Deployment from the default branch, but removes the rule from the target system. Rule is fully deprecated, and only flagged under this status for archival purposes"
+              ],
+              "markdownDescription": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+              "markdownEnumDescriptions": [
+                "**Strategy**: `INERT` - _Does not interact with deployment_\n\nUnder active functional design, without technical translation yet",
+                "**Strategy**: `PREVIEW` - _Deployment from Pull/Merge Requests_\n\nUnder active technical implementation, going in exploratory rounds",
+                "**Strategy**: `PREVIEW` - _Deployment from Pull/Merge Requests_\n\nRule is qualified functionally, but is undergoing refinement rounds",
+                "**Strategy**: `PREVIEW` - _Deployment from Pull/Merge Requests_\n\nDeployed in staging environment for operational testing",
+                "<236 chars, 236 bytes, sha256 6a32ef15cc142afddaf688d34c142d28ee29ba6292e991c94f2fa4bdf7178444>",
+                "**Strategy**: `RELEASE` - _Deployment from the default branch (also called trunk, or main branch)_\n\nDeployed in active production environment, potentially raising alerts",
+                "<263 chars, 263 bytes, sha256 2d20a703ec0c4f96b8a5881d4fbff749dfe2f998345a77e645b28275624dd706>",
+                "**Strategy**: `DELETION` - _Deployment from the default branch, but removes the rule from the target system._\n\nRule is fully deprecated, and only flagged under this status for archival purposes"
+              ],
+              "title": "Status of the use-case",
+              "type": "string",
+              "x-enumDescriptions": [
+                "Strategy: INERT - Does not interact with deployment. Under active functional design, without technical translation yet",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Under active technical implementation, going in exploratory rounds",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Rule is qualified functionally, but is undergoing refinement rounds",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Deployed in staging environment for operational testing",
+                "<228 chars, 228 bytes, sha256 32b6e7f518a8cf10ef424b349b5c8b6786f8cca2e2af524924a6c0eb9d3bebab>",
+                "Strategy: RELEASE - Deployment from the default branch (also called trunk, or main branch). Deployed in active production environment, potentially raising alerts",
+                "<254 chars, 254 bytes, sha256 c4ec74d4ca0e4840e98d201f2e77364aaaf3ff3d9ab01ad60f62a27654dadb83>",
+                "Strategy: DELETION - Deployment from the default branch, but removes the rule from the target system. Rule is fully deprecated, and only flagged under this status for archival purposes"
+              ]
+            },
+            "tenants": {
+              "description": "Target tenant identifiers.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Target Tenants",
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "condition"
+          ],
+          "title": "Sentinel One",
+          "type": "object"
+        },
+        "splunk": {
+          "additionalProperties": false,
+          "description": "Splunk Enterprise enables you to search, analyze and visualize your data to quickly act on insights from across your technology landscape.",
+          "properties": "<elided 5660 bytes, sha256 3f2816ee273ede48089356d6fb74720acb768cd58a2d37e0957ec4cb01c94aee>",
+          "required": [
+            "status",
+            "query"
+          ],
+          "title": "Splunk Enterprise",
+          "type": "object"
+        },
+        "sysdig": {
+          "additionalProperties": false,
+          "description": "Custom Falco rules for Sysdig Secure runtime detection.",
+          "properties": "<elided 7510 bytes, sha256 a31c1aafb74ddacd10a6bb9b939e24cc25119a99b64ed424a16d1e6362f0426d>",
+          "required": [
+            "status"
+          ],
+          "title": "Sysdig Secure",
+          "type": "object"
+        }
+      },
       "recomposition": "systems",
       "title": "Detection System Technical Setup"
     },
@@ -2030,7 +1865,7 @@ exit: 0
 (4408658 bytes; long strings and the largest parts elided)
 {
   "$comment": "Generated by opentide, spec-driven development for agentic detection engineering. Regenerate with `opentide generate schemas`; do not edit by hand.",
-  "$defs": "<elided 153043 bytes, sha256 763e35012529b7720d72446fc34a4013e959cd6bc36983b658d72c8e13bd0e64>",
+  "$defs": "<elided 139503 bytes, sha256 a94c9ede8cc3be470a72cad9ba546745ac1e525d8ff106cc6ab466a6bba0485b>",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "A detection rule defines how a detection opportunity is implemented.",
@@ -2045,7 +1880,242 @@ exit: 0
         }
       ],
       "description": "Typed per-platform configuration blocks.",
-      "properties": "<elided 48217 bytes, sha256 4cb352f26f018ad3ab6262793505258f766286a62937313eef298a0731133f53>",
+      "properties": {
+        "carbon_black_cloud": {
+          "additionalProperties": false,
+          "description": "<205 chars, 205 bytes, sha256 aa5e26e3646e4948f934de4fe11f5f90d07ca14115c6595eb9ed26b674161a6f>",
+          "properties": "<elided 5170 bytes, sha256 c5b71c1eafe8824f805ba6b399bda9cd38968629eaca3e60c0cf484da3ebca4d>",
+          "required": [
+            "status",
+            "query"
+          ],
+          "title": "Carbon Black Cloud Enterprise EDR",
+          "type": "object"
+        },
+        "crowdstrike": {
+          "additionalProperties": false,
+          "description": "The CrowdStrike Falcon® platform delivers real-time threat detection, simplified management, and proactive threat hunting for unmatched protection.",
+          "properties": "<elided 5001 bytes, sha256 045746a2c75925314db8ea271ef9f29b026a03339cc779c6003813741796dfa0>",
+          "required": [
+            "status",
+            "query",
+            "details",
+            "schedule"
+          ],
+          "title": "Crowdstrike Falcon Correlation Rules",
+          "type": "object"
+        },
+        "elastic": {
+          "additionalProperties": false,
+          "description": "Elastic Security detection rules via the Kibana detection engine API.",
+          "properties": "<elided 9293 bytes, sha256 4babc254a8fd31ce6e3e923a42adce8ee28af53d36be136b74f2fd8c8d8cdfb4>",
+          "required": [
+            "status",
+            "type"
+          ],
+          "title": "Elastic Security",
+          "type": "object"
+        },
+        "harfanglab": {
+          "additionalProperties": false,
+          "description": "<301 chars, 301 bytes, sha256 72c65c534e2b758a12b1dc814cb7e8057493f45891632fc75c8dfd04c4526be3>",
+          "properties": "<elided 5767 bytes, sha256 ddc553fd967fc5a20fcb277d4d15e49e8963fbe57dab9fc78c6007ecca1ef410>",
+          "required": [
+            "status"
+          ],
+          "title": "HarfangLab",
+          "type": "object"
+        },
+        "microsoft_defender": {
+          "additionalProperties": false,
+          "description": "<228 chars, 228 bytes, sha256 f7bda3fb39306d54ac07fff40e44d592c5ece9f775ff1bdc4a972f57939aee95>",
+          "properties": "<elided 5874 bytes, sha256 abc73127d0203d5d6602719becdab1602d82b5c84d984dc33307fad8f5d00cfe>",
+          "required": [
+            "status",
+            "query",
+            "alert",
+            "impacted_entities",
+            "scheduling",
+            "schedule"
+          ],
+          "title": "Microsoft Defender",
+          "type": "object"
+        },
+        "sentinel": {
+          "additionalProperties": false,
+          "description": "<237 chars, 237 bytes, sha256 349edf4b11404f553233d02c70f6b246052d267a42762c65d2dac4336a95ae3f>",
+          "properties": "<elided 5809 bytes, sha256 8503e1e6664990ce7cf02eb5adf0c9a07462c2ec3cdba1c5832c2f392374731d>",
+          "required": [
+            "status",
+            "query",
+            "scheduling",
+            "alert"
+          ],
+          "title": "Microsoft Sentinel",
+          "type": "object"
+        },
+        "sentinel_one": {
+          "additionalProperties": false,
+          "description": "<252 chars, 252 bytes, sha256 94124cdc4c4b322a07237e061db44aca2289e438ee372fd7d13d3cb5a8f01f1a>",
+          "properties": {
+            "condition": {
+              "$ref": "#/$defs/SentinelOneCondition",
+              "description": "Single-event or correlation query."
+            },
+            "contributors": {
+              "description": "Platform contributors.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Development Contributors",
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "details": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SentinelOneDetails"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Overrides for name, description, severity, and expiration."
+            },
+            "enabled": {
+              "default": false,
+              "description": "Whether this platform block is active.",
+              "type": "boolean"
+            },
+            "flags": {
+              "description": "Platform flags.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "name": {
+              "default": "",
+              "description": "Platform-specific rule name.",
+              "type": "string"
+            },
+            "response": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SentinelOneResponse"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Threat verdict and network quarantine. Omitted means neither action is sent."
+            },
+            "schema": {
+              "default": "platform::sentinel_one::1.0",
+              "description": "Platform schema identifier, for example platform::sentinel::1.0.",
+              "enum": [
+                "platform::sentinel_one::1.0",
+                null
+              ],
+              "markdownDescription": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+              "title": "Schema identifier and version",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "description": "Deployment status of this platform block, from the statuses in deployment.toml. Required: the deploy planner selects on it.",
+              "enum": [
+                "DESIGN",
+                "DEVELOPMENT",
+                "IMPROVING",
+                "STAGING",
+                "ACCEPTANCE",
+                "PRODUCTION",
+                "DISABLED",
+                "REMOVED"
+              ],
+              "enumDescriptions": [
+                "Strategy: INERT - Does not interact with deployment. Under active functional design, without technical translation yet",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Under active technical implementation, going in exploratory rounds",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Rule is qualified functionally, but is undergoing refinement rounds",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Deployed in staging environment for operational testing",
+                "<228 chars, 228 bytes, sha256 32b6e7f518a8cf10ef424b349b5c8b6786f8cca2e2af524924a6c0eb9d3bebab>",
+                "Strategy: RELEASE - Deployment from the default branch (also called trunk, or main branch). Deployed in active production environment, potentially raising alerts",
+                "<254 chars, 254 bytes, sha256 c4ec74d4ca0e4840e98d201f2e77364aaaf3ff3d9ab01ad60f62a27654dadb83>",
+                "Strategy: DELETION - Deployment from the default branch, but removes the rule from the target system. Rule is fully deprecated, and only flagged under this status for archival purposes"
+              ],
+              "markdownDescription": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+              "markdownEnumDescriptions": [
+                "**Strategy**: `INERT` - _Does not interact with deployment_\n\nUnder active functional design, without technical translation yet",
+                "**Strategy**: `PREVIEW` - _Deployment from Pull/Merge Requests_\n\nUnder active technical implementation, going in exploratory rounds",
+                "**Strategy**: `PREVIEW` - _Deployment from Pull/Merge Requests_\n\nRule is qualified functionally, but is undergoing refinement rounds",
+                "**Strategy**: `PREVIEW` - _Deployment from Pull/Merge Requests_\n\nDeployed in staging environment for operational testing",
+                "<236 chars, 236 bytes, sha256 6a32ef15cc142afddaf688d34c142d28ee29ba6292e991c94f2fa4bdf7178444>",
+                "**Strategy**: `RELEASE` - _Deployment from the default branch (also called trunk, or main branch)_\n\nDeployed in active production environment, potentially raising alerts",
+                "<263 chars, 263 bytes, sha256 2d20a703ec0c4f96b8a5881d4fbff749dfe2f998345a77e645b28275624dd706>",
+                "**Strategy**: `DELETION` - _Deployment from the default branch, but removes the rule from the target system._\n\nRule is fully deprecated, and only flagged under this status for archival purposes"
+              ],
+              "title": "Status of the use-case",
+              "type": "string",
+              "x-enumDescriptions": [
+                "Strategy: INERT - Does not interact with deployment. Under active functional design, without technical translation yet",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Under active technical implementation, going in exploratory rounds",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Rule is qualified functionally, but is undergoing refinement rounds",
+                "Strategy: PREVIEW - Deployment from Pull/Merge Requests. Deployed in staging environment for operational testing",
+                "<228 chars, 228 bytes, sha256 32b6e7f518a8cf10ef424b349b5c8b6786f8cca2e2af524924a6c0eb9d3bebab>",
+                "Strategy: RELEASE - Deployment from the default branch (also called trunk, or main branch). Deployed in active production environment, potentially raising alerts",
+                "<254 chars, 254 bytes, sha256 c4ec74d4ca0e4840e98d201f2e77364aaaf3ff3d9ab01ad60f62a27654dadb83>",
+                "Strategy: DELETION - Deployment from the default branch, but removes the rule from the target system. Rule is fully deprecated, and only flagged under this status for archival purposes"
+              ]
+            },
+            "tenants": {
+              "description": "Target tenant identifiers.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Target Tenants",
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "condition"
+          ],
+          "title": "Sentinel One",
+          "type": "object"
+        },
+        "splunk": {
+          "additionalProperties": false,
+          "description": "Splunk Enterprise enables you to search, analyze and visualize your data to quickly act on insights from across your technology landscape.",
+          "properties": "<elided 5660 bytes, sha256 3f2816ee273ede48089356d6fb74720acb768cd58a2d37e0957ec4cb01c94aee>",
+          "required": [
+            "status",
+            "query"
+          ],
+          "title": "Splunk Enterprise",
+          "type": "object"
+        },
+        "sysdig": {
+          "additionalProperties": false,
+          "description": "Custom Falco rules for Sysdig Secure runtime detection.",
+          "properties": "<elided 7510 bytes, sha256 a31c1aafb74ddacd10a6bb9b939e24cc25119a99b64ed424a16d1e6362f0426d>",
+          "required": [
+            "status"
+          ],
+          "title": "Sysdig Secure",
+          "type": "object"
+        }
+      },
       "recomposition": "systems",
       "title": "Detection System Technical Setup"
     },
@@ -2421,351 +2491,7 @@ exit: 0
     },
     "ThreatBody": {
       "additionalProperties": false,
-      "properties": {
-        "actors": {
-          "description": "Threat actors attributed to this vector.",
-          "items": {
-            "$ref": "#/$defs/ThreatActor"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "chaining": {
-          "description": "Vector chaining relationships.",
-          "items": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "cve": {
-          "description": "CVE identifiers the threat exploits (CVE-2024-3400).",
-          "items": {
-            "type": "string"
-          },
-          "markdownDescription": "CVE identifiers the threat exploits (`CVE-2024-3400`).",
-          "title": "CVE",
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "description": {
-          "description": "Narrative description.",
-          "type": "string"
-        },
-        "impact": {
-          "description": "Impact vocabulary names (impact::1.0); non-empty.",
-          "items": {
-            "enum": [
-              "Nuisance",
-              "Impairement",
-              "Data Breach",
-              "IP Loss",
-              "Reputational Damages",
-              "Identity Theft",
-              "Monetary Loss",
-              "Lose Capabilities",
-              "Catastrophic Loss",
-              "National Security",
-              "Asset and fraud",
-              "Business disruption",
-              "Operating costs",
-              "Legal and regulatory",
-              "Competitive disadvantage",
-              "Loss of Safety",
-              "Loss of Control",
-              "Loss of View",
-              "Physical Damage"
-            ],
-            "enumDescriptions": [
-              "Small and mostly inconsequential to day to day operations, but noticed.",
-              "Incapacitation of a particular key system that will cause disruptions in day-to-day operations, and eventually service delivery.",
-              "Non-public information has been accessed from the outside, and successfully extracted.",
-              "<237 chars, 237 bytes, sha256 17cf2ec78e39f042ce2a84b79bc5f4f59c7d1b5542ad2ffbb46e7a0d861e1ad3>",
-              "Damages to the organization public view may be achieved by using directly the access gained, or indirectly with data gathered.",
-              "Acquisition of sufficient information and privileges to profess as a given individual, for the purpose of abusing and deceiving human trust relationships.",
-              "The vector will directly conduct to loss of value directly impacting the bottom line.",
-              "Vector execution will remove key functions to the organization, which will not be easily circumvented.",
-              "The organization will lose a major part of its capacity to fulfill its strategic objective, and may not be able to recover fully or at all.",
-              "The vector execution will expose or destroy such sufficient critical information infrastructure that the country will have to intervene due to loss to key national or international functions.",
-              "Asset and fraud-related losses",
-              "Business disruption",
-              "Increased operating costs",
-              "Legal and regulatory costs",
-              "Loss of competitive advantage",
-              "Compromise of safety systems or controls leading to potential physical harm to personnel, equipment damage, or environmental release.",
-              "Inability to monitor or command physical processes, leading to uncontrolled operations.",
-              "Loss of visibility into process state, preventing operators from understanding current conditions.",
-              "Damage to physical equipment, machinery, or infrastructure as a result of cyber attack."
-            ],
-            "markdownEnumDescriptions": [
-              "### Nuisance\n\n**Identifier**: `Nuisance`\n\n_Vocabulary_ : `Impact`\n\n---\n\nSmall and mostly inconsequential to day to day operations, but noticed.\n",
-              "<207 chars, 207 bytes, sha256 5ba831d98815c80f2a9199e655f8eab64a0dc1c0502fe231a6ef6f6c4e749612>",
-              "### Data Breach\n\n**Identifier**: `Data Breach`\n\n_Vocabulary_ : `Impact`\n\n---\n\nNon-public information has been accessed from the outside, and successfully extracted.\n",
-              "<308 chars, 308 bytes, sha256 3aa0d4d3fd54642961481871b9a667f70911a57b9ee745d2c1abd34d60673791>",
-              "<223 chars, 223 bytes, sha256 07e643bf14e93e18a9d47edf78062b600084e0ec77dff5deff424688e0524151>",
-              "<239 chars, 239 bytes, sha256 e6f9da9a34131b8eb04ac6318922a50c62e268d48d499179876497f5178cee9b>",
-              "### Monetary Loss\n\n**Identifier**: `Monetary Loss`\n\n_Vocabulary_ : `Impact`\n\n---\n\nThe vector will directly conduct to loss of value directly impacting the bottom line.\n",
-              "<270 chars, 270 bytes, sha256 7e6fd8e46c285743b3dc885b343285e42aa6e372aae0444791c2539304ef841c>",
-              "<230 chars, 230 bytes, sha256 052d1c7ddbf708745bf6c2d2a65d282b0e26d0688226d7627d51fe3447eaaca6>",
-              "<283 chars, 283 bytes, sha256 e2969e87d70da0c3f828036251d75b4173bb2921bd47e91ba63a3a807dec5862>",
-              "### Asset and fraud\n\n**Identifier**: `Asset and fraud`\n\n_Vocabulary_ : `Impact`\n\n---\n\nAsset and fraud-related losses\n",
-              "### Business disruption\n\n**Identifier**: `Business disruption`\n\n_Vocabulary_ : `Impact`\n\n---\n\nBusiness disruption\n",
-              "### Operating costs\n\n**Identifier**: `Operating costs`\n\n_Vocabulary_ : `Impact`\n\n---\n\nIncreased operating costs\n",
-              "### Legal and regulatory\n\n**Identifier**: `Legal and regulatory`\n\n_Vocabulary_ : `Impact`\n\n---\n\nLegal and regulatory costs\n",
-              "### Competitive disadvantage\n\n**Identifier**: `Competitive disadvantage`\n\n_Vocabulary_ : `Impact`\n\n---\n\nLoss of competitive advantage\n",
-              "<218 chars, 218 bytes, sha256 a96de9a9853e77b21775a1974839cfd5cc7861f12ed298fbe6684b44dcf09c38>",
-              "### Loss of Control\n\n**Identifier**: `Loss of Control`\n\n_Vocabulary_ : `Impact`\n\n---\n\nInability to monitor or command physical processes, leading to uncontrolled operations.\n",
-              "### Loss of View\n\n**Identifier**: `Loss of View`\n\n_Vocabulary_ : `Impact`\n\n---\n\nLoss of visibility into process state, preventing operators from understanding current conditions.\n",
-              "### Physical Damage\n\n**Identifier**: `Physical Damage`\n\n_Vocabulary_ : `Impact`\n\n---\n\nDamage to physical equipment, machinery, or infrastructure as a result of cyber attack.\n"
-            ],
-            "x-enumDescriptions": [
-              "Small and mostly inconsequential to day to day operations, but noticed.",
-              "Incapacitation of a particular key system that will cause disruptions in day-to-day operations, and eventually service delivery.",
-              "Non-public information has been accessed from the outside, and successfully extracted.",
-              "<237 chars, 237 bytes, sha256 17cf2ec78e39f042ce2a84b79bc5f4f59c7d1b5542ad2ffbb46e7a0d861e1ad3>",
-              "Damages to the organization public view may be achieved by using directly the access gained, or indirectly with data gathered.",
-              "Acquisition of sufficient information and privileges to profess as a given individual, for the purpose of abusing and deceiving human trust relationships.",
-              "The vector will directly conduct to loss of value directly impacting the bottom line.",
-              "Vector execution will remove key functions to the organization, which will not be easily circumvented.",
-              "The organization will lose a major part of its capacity to fulfill its strategic objective, and may not be able to recover fully or at all.",
-              "The vector execution will expose or destroy such sufficient critical information infrastructure that the country will have to intervene due to loss to key national or international functions.",
-              "Asset and fraud-related losses",
-              "Business disruption",
-              "Increased operating costs",
-              "Legal and regulatory costs",
-              "Loss of competitive advantage",
-              "Compromise of safety systems or controls leading to potential physical harm to personnel, equipment damage, or environmental release.",
-              "Inability to monitor or command physical processes, leading to uncontrolled operations.",
-              "Loss of visibility into process state, preventing operators from understanding current conditions.",
-              "Damage to physical equipment, machinery, or infrastructure as a result of cyber attack."
-            ]
-          },
-          "markdownDescription": "Impact vocabulary names (`impact::1.0`); non-empty.",
-          "minItems": 1,
-          "type": "array",
-          "uniqueItems": true
-        },
-        "killchain": {
-          "anyOf": "<elided 11299 bytes, sha256 bf25083dfafe983d62dc207cd327e9514af0f16a8138768a6dccb71bc2ddc93e>",
-          "description": "Kill chain stage(s)."
-        },
-        "leverage": {
-          "description": "Leverage vocabulary names (leverage::1.0); non-empty.",
-          "items": {
-            "enum": [
-              "Spoofing",
-              "Tampering",
-              "Repudiation",
-              "Infrastructure Compromise",
-              "Information Disclosure",
-              "Dwelling",
-              "Denial of Service",
-              "Elevation of privilege",
-              "New Accounts",
-              "Hardware tampering",
-              "Alter behavior",
-              "Fraudulent transaction",
-              "Log tampering",
-              "Modify configuration",
-              "Modify privileges",
-              "Modify data",
-              "Software installation",
-              "Information Gathering",
-              "Process Manipulation",
-              "Safety Bypass"
-            ],
-            "enumDescriptions": [
-              "Threat action aimed at accessing and use of another user’s credentials, such as username and password.",
-              "<207 chars, 207 bytes, sha256 9654302bbd541713fb29ebed7d18a1c27f191565683799ca15a164d270622d7e>",
-              "Threat action aimed at performing prohibited operations in a system that lacks the ability to trace the operations.",
-              "The compromised target is likely to be used to further expand the sphere of influence of the attacker and allow more potent vectors to be executed.",
-              "Threat action intending to read a file that one was not granted access to, or to read data in transit.",
-              "Active or passive extended presence in the target, which performs adversarial operations continuously.",
-              "Threat action attempting to deny access to valid users, such as by making a web server temporarily unavailable or unusable.",
-              "Capacity to augment leverage over the target system by upgrading the compromised access rights",
-              "Ability to create new arbitrary user accounts.",
-              "Hardware tampering or physical alteration",
-              "Influence or alter human behavior",
-              "Initiate fraudulent transaction",
-              "Log tampering or modification",
-              "Modify configuration or services",
-              "Modify privileges or permissions",
-              "Modify stored data or content",
-              "Software installation or code modification",
-              "Gathering information about the target system, network, or environment to inform subsequent attack phases.",
-              "Ability to interfere with or alter physical process operations in industrial control environments.",
-              "Circumvention or disabling of safety instrumented systems or protective controls."
-            ],
-            "markdownEnumDescriptions": [
-              "### Spoofing\n\n**Identifier**: `Spoofing`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nThreat action aimed at accessing and use of another user’s credentials, such as username and password.\n",
-              "<284 chars, 284 bytes, sha256 72c71713a24da59d30cf044ecb25fd7825db4cb6357fabc54ff85e9b420a2384>",
-              "### Repudiation\n\n**Identifier**: `Repudiation`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nThreat action aimed at performing prohibited operations in a system that lacks the ability to trace the operations.\n",
-              "<256 chars, 256 bytes, sha256 54db261f895f548aee8863563e59524ff431913012e5e005e94137e86875f740>",
-              "<205 chars, 205 bytes, sha256 e67d72c3c443baa92d714ebd587e92fa3c925a93fa54de45dd3f118a0cce3e38>",
-              "### Dwelling\n\n**Identifier**: `Dwelling`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nActive or passive extended presence in the target, which performs adversarial operations continuously.\n",
-              "<216 chars, 216 bytes, sha256 d270bc0e25cba162b49faa8669089271526b3c28bced431d1084620a7e500a91>",
-              "### Elevation of privilege\n\n**Identifier**: `Elevation of privilege`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nCapacity to augment leverage over the target system by upgrading the compromised access rights\n",
-              "### New Accounts\n\n**Identifier**: `New Accounts`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nAbility to create new arbitrary user accounts.\n",
-              "### Hardware tampering\n\n**Identifier**: `Hardware tampering`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nHardware tampering or physical alteration\n",
-              "### Alter behavior\n\n**Identifier**: `Alter behavior`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nInfluence or alter human behavior\n",
-              "### Fraudulent transaction\n\n**Identifier**: `Fraudulent transaction`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nInitiate fraudulent transaction\n",
-              "### Log tampering\n\n**Identifier**: `Log tampering`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nLog tampering or modification\n",
-              "### Modify configuration\n\n**Identifier**: `Modify configuration`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nModify configuration or services\n",
-              "### Modify privileges\n\n**Identifier**: `Modify privileges`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nModify privileges or permissions\n",
-              "### Modify data\n\n**Identifier**: `Modify data`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nModify stored data or content\n",
-              "### Software installation\n\n**Identifier**: `Software installation`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nSoftware installation or code modification\n",
-              "<207 chars, 207 bytes, sha256 459f0b46860b3f36913da2a154c4b468761873b5a9b6a28836c39e5b9c168061>",
-              "### Process Manipulation\n\n**Identifier**: `Process Manipulation`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nAbility to interfere with or alter physical process operations in industrial control environments.\n",
-              "### Safety Bypass\n\n**Identifier**: `Safety Bypass`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nCircumvention or disabling of safety instrumented systems or protective controls.\n"
-            ],
-            "x-enumDescriptions": [
-              "Threat action aimed at accessing and use of another user’s credentials, such as username and password.",
-              "<207 chars, 207 bytes, sha256 9654302bbd541713fb29ebed7d18a1c27f191565683799ca15a164d270622d7e>",
-              "Threat action aimed at performing prohibited operations in a system that lacks the ability to trace the operations.",
-              "The compromised target is likely to be used to further expand the sphere of influence of the attacker and allow more potent vectors to be executed.",
-              "Threat action intending to read a file that one was not granted access to, or to read data in transit.",
-              "Active or passive extended presence in the target, which performs adversarial operations continuously.",
-              "Threat action attempting to deny access to valid users, such as by making a web server temporarily unavailable or unusable.",
-              "Capacity to augment leverage over the target system by upgrading the compromised access rights",
-              "Ability to create new arbitrary user accounts.",
-              "Hardware tampering or physical alteration",
-              "Influence or alter human behavior",
-              "Initiate fraudulent transaction",
-              "Log tampering or modification",
-              "Modify configuration or services",
-              "Modify privileges or permissions",
-              "Modify stored data or content",
-              "Software installation or code modification",
-              "Gathering information about the target system, network, or environment to inform subsequent attack phases.",
-              "Ability to interfere with or alter physical process operations in industrial control environments.",
-              "Circumvention or disabling of safety instrumented systems or protective controls."
-            ]
-          },
-          "markdownDescription": "Leverage vocabulary names (`leverage::1.0`); non-empty.",
-          "minItems": 1,
-          "type": "array",
-          "uniqueItems": true
-        },
-        "mitre_attack": {
-          "description": "MITRE ATT&CK technique ids (att&ck::1.2).",
-          "items": {
-            "enum": "<elided 56446 bytes, sha256 a10054ef04c97cd8fb35882fad60ae8ce1b45b27ccd5ddb4efa2e56b27f452e8>",
-            "enumDescriptions": "<elided 272173 bytes, sha256 4a191c74baf71b21d5d00666359b4e9bd7326fb14f439b43fde654465c6d8bc5>",
-            "markdownEnumDescriptions": "<elided 191393 bytes, sha256 6ba4c7abf96a4a0a0408212d842a3a7fe5b33a7d45c030afad2731656fd7bbd8>",
-            "x-enumDescriptions": "<elided 272173 bytes, sha256 4a191c74baf71b21d5d00666359b4e9bd7326fb14f439b43fde654465c6d8bc5>"
-          },
-          "markdownDescription": "MITRE ATT&CK technique ids (`att&ck::1.2`).",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "severity": {
-          "description": "Threat severity vocabulary (severity::1.0).",
-          "enum": [
-            "Localised incident",
-            "Moderate incident",
-            "Substantial incident",
-            "Significant incident",
-            "Highly significant incident",
-            "National cyber emergency"
-          ],
-          "enumDescriptions": [
-            "A cyber attack on an individual, or preliminary indications of cyber activity against a small or medium-sized organisation.",
-            "A cyber attack on a small organisation, or which poses a considerable risk to a medium-sized organisation, or preliminary indications of cyber activity against a large organisation or the government.",
-            "A cyber attack which has a serious impact on a medium-sized organisation, or which poses a considerable risk to a large organisation or wider / local government.",
-            "A cyber attack which has a serious impact on a large organisation or on wider / local government, or which poses a considerable risk to central government or (inter)national essential services.",
-            "A cyber attack which has a serious impact on central government, (inter)national essential services, a large proportion of the (inter)national population, or the (inter)national economy.",
-            "<202 chars, 202 bytes, sha256 7a63ba40fbcf192ac37584b57ba4de57d04701f38def82134dff60aeaa4e60d0>"
-          ],
-          "markdownDescription": "Threat severity vocabulary (`severity::1.0`).",
-          "markdownEnumDescriptions": [
-            "<225 chars, 225 bytes, sha256 2f76162cd22e6858e8b2b211cf475ef1ee1cd0815eefb9f8992c554581ef93e4>",
-            "<299 chars, 299 bytes, sha256 2cb325e26c34f57a3447adaaa9600e7e7ec0442a3d202616dd4fe8da3fd3f4c5>",
-            "<267 chars, 267 bytes, sha256 35f0f776ad9b7382593998807bab5b76fa470234c8906ef03862dc75e611dfb8>",
-            "<299 chars, 299 bytes, sha256 e8dcc298baaf2f1535aebf898a3048cb0ca01eea2e924be22ea9f296c062c059>",
-            "<306 chars, 306 bytes, sha256 afce8e5980de98321b0d585bade307b72660b0efc7159527ae06380c66acd8fb>",
-            "<316 chars, 316 bytes, sha256 e702a50f91d9880a01636013e875c50d8cdbe5965e5540cc0601052b8ee203af>"
-          ],
-          "type": "string",
-          "x-enumDescriptions": [
-            "A cyber attack on an individual, or preliminary indications of cyber activity against a small or medium-sized organisation.",
-            "A cyber attack on a small organisation, or which poses a considerable risk to a medium-sized organisation, or preliminary indications of cyber activity against a large organisation or the government.",
-            "A cyber attack which has a serious impact on a medium-sized organisation, or which poses a considerable risk to a large organisation or wider / local government.",
-            "A cyber attack which has a serious impact on a large organisation or on wider / local government, or which poses a considerable risk to central government or (inter)national essential services.",
-            "A cyber attack which has a serious impact on central government, (inter)national essential services, a large proportion of the (inter)national population, or the (inter)national economy.",
-            "<202 chars, 202 bytes, sha256 7a63ba40fbcf192ac37584b57ba4de57d04701f38def82134dff60aeaa4e60d0>"
-          ]
-        },
-        "surface": {
-          "description": "Threat surface vocabulary values (surface::1.0).",
-          "items": {
-            "enum": "<elided 31396 bytes, sha256 5d31ed4a4195d661cd1ac6271cf7376cbfa9028d391ab8b0b141f61dc5bf8e06>",
-            "enumDescriptions": "<elided 39750 bytes, sha256 fea7ae83ec375cff6ff9e77560384d76df7a09e28e2ed4e3abb6f9d731d66b76>",
-            "markdownEnumDescriptions": "<elided 89180 bytes, sha256 7a609538be8b7fbd808f934279785a07529874e8b5d289403c7eb745c10374e0>",
-            "x-enumDescriptions": "<elided 39750 bytes, sha256 fea7ae83ec375cff6ff9e77560384d76df7a09e28e2ed4e3abb6f9d731d66b76>"
-          },
-          "markdownDescription": "Threat surface vocabulary values (`surface::1.0`).",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "terrain": {
-          "description": "Explanatory narrative about where/how the threat operates.",
-          "type": "string"
-        },
-        "viability": {
-          "description": "Viability vocabulary (viability::1.0).",
-          "enum": [
-            "Environment dependent",
-            "Almost no chance",
-            "Very Unlikely",
-            "Unlikely",
-            "Roughly even chance",
-            "Likely",
-            "Very Likely",
-            "Almost certain"
-          ],
-          "enumDescriptions": [
-            "Depends",
-            "Remote - 01-05%",
-            "Highly improbable - 05-20%",
-            "Improbable (improbably) - 20-45%",
-            "Roughly even odds - 45-55%",
-            "Probable (probably) - 55-80%",
-            "Highly probable - 80-95%",
-            "Nearly certain - 95-99%"
-          ],
-          "markdownDescription": "Viability vocabulary (`viability::1.0`).",
-          "markdownEnumDescriptions": [
-            "### Environment dependent\n\n**Identifier**: `Environment dependent`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nDepends\n",
-            "### Almost no chance\n\n**Identifier**: `Almost no chance`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nRemote - 01-05%\n",
-            "### Very Unlikely\n\n**Identifier**: `Very Unlikely`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nHighly improbable - 05-20%\n",
-            "### Unlikely\n\n**Identifier**: `Unlikely`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nImprobable (improbably) - 20-45%\n",
-            "### Roughly even chance\n\n**Identifier**: `Roughly even chance`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nRoughly even odds - 45-55%\n",
-            "### Likely\n\n**Identifier**: `Likely`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nProbable (probably) - 55-80%\n",
-            "### Very Likely\n\n**Identifier**: `Very Likely`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nHighly probable - 80-95%\n",
-            "### Almost certain\n\n**Identifier**: `Almost certain`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nNearly certain - 95-99%\n"
-          ],
-          "type": "string",
-          "x-enumDescriptions": [
-            "Depends",
-            "Remote - 01-05%",
-            "Highly improbable - 05-20%",
-            "Improbable (improbably) - 20-45%",
-            "Roughly even odds - 45-55%",
-            "Probable (probably) - 55-80%",
-            "Highly probable - 80-95%",
-            "Nearly certain - 95-99%"
-          ]
-        }
-      },
+      "properties": "<elided 7632 bytes, sha256 deb2f905d465208dba8c4891cb8da653640173836dd951a63c4fa9bdf7eeb6aa>",
       "required": [
         "description",
         "severity",
@@ -3082,351 +2808,7 @@ exit: 0
     },
     "ThreatBody": {
       "additionalProperties": false,
-      "properties": {
-        "actors": {
-          "description": "Threat actors attributed to this vector.",
-          "items": {
-            "$ref": "#/$defs/ThreatActor"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "chaining": {
-          "description": "Vector chaining relationships.",
-          "items": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "cve": {
-          "description": "CVE identifiers the threat exploits (CVE-2024-3400).",
-          "items": {
-            "type": "string"
-          },
-          "markdownDescription": "CVE identifiers the threat exploits (`CVE-2024-3400`).",
-          "title": "CVE",
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "description": {
-          "description": "Narrative description.",
-          "type": "string"
-        },
-        "impact": {
-          "description": "Impact vocabulary names (impact::1.0); non-empty.",
-          "items": {
-            "enum": [
-              "Nuisance",
-              "Impairement",
-              "Data Breach",
-              "IP Loss",
-              "Reputational Damages",
-              "Identity Theft",
-              "Monetary Loss",
-              "Lose Capabilities",
-              "Catastrophic Loss",
-              "National Security",
-              "Asset and fraud",
-              "Business disruption",
-              "Operating costs",
-              "Legal and regulatory",
-              "Competitive disadvantage",
-              "Loss of Safety",
-              "Loss of Control",
-              "Loss of View",
-              "Physical Damage"
-            ],
-            "enumDescriptions": [
-              "Small and mostly inconsequential to day to day operations, but noticed.",
-              "Incapacitation of a particular key system that will cause disruptions in day-to-day operations, and eventually service delivery.",
-              "Non-public information has been accessed from the outside, and successfully extracted.",
-              "<237 chars, 237 bytes, sha256 17cf2ec78e39f042ce2a84b79bc5f4f59c7d1b5542ad2ffbb46e7a0d861e1ad3>",
-              "Damages to the organization public view may be achieved by using directly the access gained, or indirectly with data gathered.",
-              "Acquisition of sufficient information and privileges to profess as a given individual, for the purpose of abusing and deceiving human trust relationships.",
-              "The vector will directly conduct to loss of value directly impacting the bottom line.",
-              "Vector execution will remove key functions to the organization, which will not be easily circumvented.",
-              "The organization will lose a major part of its capacity to fulfill its strategic objective, and may not be able to recover fully or at all.",
-              "The vector execution will expose or destroy such sufficient critical information infrastructure that the country will have to intervene due to loss to key national or international functions.",
-              "Asset and fraud-related losses",
-              "Business disruption",
-              "Increased operating costs",
-              "Legal and regulatory costs",
-              "Loss of competitive advantage",
-              "Compromise of safety systems or controls leading to potential physical harm to personnel, equipment damage, or environmental release.",
-              "Inability to monitor or command physical processes, leading to uncontrolled operations.",
-              "Loss of visibility into process state, preventing operators from understanding current conditions.",
-              "Damage to physical equipment, machinery, or infrastructure as a result of cyber attack."
-            ],
-            "markdownEnumDescriptions": [
-              "### Nuisance\n\n**Identifier**: `Nuisance`\n\n_Vocabulary_ : `Impact`\n\n---\n\nSmall and mostly inconsequential to day to day operations, but noticed.\n",
-              "<207 chars, 207 bytes, sha256 5ba831d98815c80f2a9199e655f8eab64a0dc1c0502fe231a6ef6f6c4e749612>",
-              "### Data Breach\n\n**Identifier**: `Data Breach`\n\n_Vocabulary_ : `Impact`\n\n---\n\nNon-public information has been accessed from the outside, and successfully extracted.\n",
-              "<308 chars, 308 bytes, sha256 3aa0d4d3fd54642961481871b9a667f70911a57b9ee745d2c1abd34d60673791>",
-              "<223 chars, 223 bytes, sha256 07e643bf14e93e18a9d47edf78062b600084e0ec77dff5deff424688e0524151>",
-              "<239 chars, 239 bytes, sha256 e6f9da9a34131b8eb04ac6318922a50c62e268d48d499179876497f5178cee9b>",
-              "### Monetary Loss\n\n**Identifier**: `Monetary Loss`\n\n_Vocabulary_ : `Impact`\n\n---\n\nThe vector will directly conduct to loss of value directly impacting the bottom line.\n",
-              "<270 chars, 270 bytes, sha256 7e6fd8e46c285743b3dc885b343285e42aa6e372aae0444791c2539304ef841c>",
-              "<230 chars, 230 bytes, sha256 052d1c7ddbf708745bf6c2d2a65d282b0e26d0688226d7627d51fe3447eaaca6>",
-              "<283 chars, 283 bytes, sha256 e2969e87d70da0c3f828036251d75b4173bb2921bd47e91ba63a3a807dec5862>",
-              "### Asset and fraud\n\n**Identifier**: `Asset and fraud`\n\n_Vocabulary_ : `Impact`\n\n---\n\nAsset and fraud-related losses\n",
-              "### Business disruption\n\n**Identifier**: `Business disruption`\n\n_Vocabulary_ : `Impact`\n\n---\n\nBusiness disruption\n",
-              "### Operating costs\n\n**Identifier**: `Operating costs`\n\n_Vocabulary_ : `Impact`\n\n---\n\nIncreased operating costs\n",
-              "### Legal and regulatory\n\n**Identifier**: `Legal and regulatory`\n\n_Vocabulary_ : `Impact`\n\n---\n\nLegal and regulatory costs\n",
-              "### Competitive disadvantage\n\n**Identifier**: `Competitive disadvantage`\n\n_Vocabulary_ : `Impact`\n\n---\n\nLoss of competitive advantage\n",
-              "<218 chars, 218 bytes, sha256 a96de9a9853e77b21775a1974839cfd5cc7861f12ed298fbe6684b44dcf09c38>",
-              "### Loss of Control\n\n**Identifier**: `Loss of Control`\n\n_Vocabulary_ : `Impact`\n\n---\n\nInability to monitor or command physical processes, leading to uncontrolled operations.\n",
-              "### Loss of View\n\n**Identifier**: `Loss of View`\n\n_Vocabulary_ : `Impact`\n\n---\n\nLoss of visibility into process state, preventing operators from understanding current conditions.\n",
-              "### Physical Damage\n\n**Identifier**: `Physical Damage`\n\n_Vocabulary_ : `Impact`\n\n---\n\nDamage to physical equipment, machinery, or infrastructure as a result of cyber attack.\n"
-            ],
-            "x-enumDescriptions": [
-              "Small and mostly inconsequential to day to day operations, but noticed.",
-              "Incapacitation of a particular key system that will cause disruptions in day-to-day operations, and eventually service delivery.",
-              "Non-public information has been accessed from the outside, and successfully extracted.",
-              "<237 chars, 237 bytes, sha256 17cf2ec78e39f042ce2a84b79bc5f4f59c7d1b5542ad2ffbb46e7a0d861e1ad3>",
-              "Damages to the organization public view may be achieved by using directly the access gained, or indirectly with data gathered.",
-              "Acquisition of sufficient information and privileges to profess as a given individual, for the purpose of abusing and deceiving human trust relationships.",
-              "The vector will directly conduct to loss of value directly impacting the bottom line.",
-              "Vector execution will remove key functions to the organization, which will not be easily circumvented.",
-              "The organization will lose a major part of its capacity to fulfill its strategic objective, and may not be able to recover fully or at all.",
-              "The vector execution will expose or destroy such sufficient critical information infrastructure that the country will have to intervene due to loss to key national or international functions.",
-              "Asset and fraud-related losses",
-              "Business disruption",
-              "Increased operating costs",
-              "Legal and regulatory costs",
-              "Loss of competitive advantage",
-              "Compromise of safety systems or controls leading to potential physical harm to personnel, equipment damage, or environmental release.",
-              "Inability to monitor or command physical processes, leading to uncontrolled operations.",
-              "Loss of visibility into process state, preventing operators from understanding current conditions.",
-              "Damage to physical equipment, machinery, or infrastructure as a result of cyber attack."
-            ]
-          },
-          "markdownDescription": "Impact vocabulary names (`impact::1.0`); non-empty.",
-          "minItems": 1,
-          "type": "array",
-          "uniqueItems": true
-        },
-        "killchain": {
-          "anyOf": "<elided 11299 bytes, sha256 bf25083dfafe983d62dc207cd327e9514af0f16a8138768a6dccb71bc2ddc93e>",
-          "description": "Kill chain stage(s)."
-        },
-        "leverage": {
-          "description": "Leverage vocabulary names (leverage::1.0); non-empty.",
-          "items": {
-            "enum": [
-              "Spoofing",
-              "Tampering",
-              "Repudiation",
-              "Infrastructure Compromise",
-              "Information Disclosure",
-              "Dwelling",
-              "Denial of Service",
-              "Elevation of privilege",
-              "New Accounts",
-              "Hardware tampering",
-              "Alter behavior",
-              "Fraudulent transaction",
-              "Log tampering",
-              "Modify configuration",
-              "Modify privileges",
-              "Modify data",
-              "Software installation",
-              "Information Gathering",
-              "Process Manipulation",
-              "Safety Bypass"
-            ],
-            "enumDescriptions": [
-              "Threat action aimed at accessing and use of another user’s credentials, such as username and password.",
-              "<207 chars, 207 bytes, sha256 9654302bbd541713fb29ebed7d18a1c27f191565683799ca15a164d270622d7e>",
-              "Threat action aimed at performing prohibited operations in a system that lacks the ability to trace the operations.",
-              "The compromised target is likely to be used to further expand the sphere of influence of the attacker and allow more potent vectors to be executed.",
-              "Threat action intending to read a file that one was not granted access to, or to read data in transit.",
-              "Active or passive extended presence in the target, which performs adversarial operations continuously.",
-              "Threat action attempting to deny access to valid users, such as by making a web server temporarily unavailable or unusable.",
-              "Capacity to augment leverage over the target system by upgrading the compromised access rights",
-              "Ability to create new arbitrary user accounts.",
-              "Hardware tampering or physical alteration",
-              "Influence or alter human behavior",
-              "Initiate fraudulent transaction",
-              "Log tampering or modification",
-              "Modify configuration or services",
-              "Modify privileges or permissions",
-              "Modify stored data or content",
-              "Software installation or code modification",
-              "Gathering information about the target system, network, or environment to inform subsequent attack phases.",
-              "Ability to interfere with or alter physical process operations in industrial control environments.",
-              "Circumvention or disabling of safety instrumented systems or protective controls."
-            ],
-            "markdownEnumDescriptions": [
-              "### Spoofing\n\n**Identifier**: `Spoofing`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nThreat action aimed at accessing and use of another user’s credentials, such as username and password.\n",
-              "<284 chars, 284 bytes, sha256 72c71713a24da59d30cf044ecb25fd7825db4cb6357fabc54ff85e9b420a2384>",
-              "### Repudiation\n\n**Identifier**: `Repudiation`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nThreat action aimed at performing prohibited operations in a system that lacks the ability to trace the operations.\n",
-              "<256 chars, 256 bytes, sha256 54db261f895f548aee8863563e59524ff431913012e5e005e94137e86875f740>",
-              "<205 chars, 205 bytes, sha256 e67d72c3c443baa92d714ebd587e92fa3c925a93fa54de45dd3f118a0cce3e38>",
-              "### Dwelling\n\n**Identifier**: `Dwelling`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nActive or passive extended presence in the target, which performs adversarial operations continuously.\n",
-              "<216 chars, 216 bytes, sha256 d270bc0e25cba162b49faa8669089271526b3c28bced431d1084620a7e500a91>",
-              "### Elevation of privilege\n\n**Identifier**: `Elevation of privilege`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nCapacity to augment leverage over the target system by upgrading the compromised access rights\n",
-              "### New Accounts\n\n**Identifier**: `New Accounts`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nAbility to create new arbitrary user accounts.\n",
-              "### Hardware tampering\n\n**Identifier**: `Hardware tampering`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nHardware tampering or physical alteration\n",
-              "### Alter behavior\n\n**Identifier**: `Alter behavior`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nInfluence or alter human behavior\n",
-              "### Fraudulent transaction\n\n**Identifier**: `Fraudulent transaction`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nInitiate fraudulent transaction\n",
-              "### Log tampering\n\n**Identifier**: `Log tampering`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nLog tampering or modification\n",
-              "### Modify configuration\n\n**Identifier**: `Modify configuration`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nModify configuration or services\n",
-              "### Modify privileges\n\n**Identifier**: `Modify privileges`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nModify privileges or permissions\n",
-              "### Modify data\n\n**Identifier**: `Modify data`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nModify stored data or content\n",
-              "### Software installation\n\n**Identifier**: `Software installation`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nSoftware installation or code modification\n",
-              "<207 chars, 207 bytes, sha256 459f0b46860b3f36913da2a154c4b468761873b5a9b6a28836c39e5b9c168061>",
-              "### Process Manipulation\n\n**Identifier**: `Process Manipulation`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nAbility to interfere with or alter physical process operations in industrial control environments.\n",
-              "### Safety Bypass\n\n**Identifier**: `Safety Bypass`\n\n_Vocabulary_ : `Leverage`\n\n---\n\nCircumvention or disabling of safety instrumented systems or protective controls.\n"
-            ],
-            "x-enumDescriptions": [
-              "Threat action aimed at accessing and use of another user’s credentials, such as username and password.",
-              "<207 chars, 207 bytes, sha256 9654302bbd541713fb29ebed7d18a1c27f191565683799ca15a164d270622d7e>",
-              "Threat action aimed at performing prohibited operations in a system that lacks the ability to trace the operations.",
-              "The compromised target is likely to be used to further expand the sphere of influence of the attacker and allow more potent vectors to be executed.",
-              "Threat action intending to read a file that one was not granted access to, or to read data in transit.",
-              "Active or passive extended presence in the target, which performs adversarial operations continuously.",
-              "Threat action attempting to deny access to valid users, such as by making a web server temporarily unavailable or unusable.",
-              "Capacity to augment leverage over the target system by upgrading the compromised access rights",
-              "Ability to create new arbitrary user accounts.",
-              "Hardware tampering or physical alteration",
-              "Influence or alter human behavior",
-              "Initiate fraudulent transaction",
-              "Log tampering or modification",
-              "Modify configuration or services",
-              "Modify privileges or permissions",
-              "Modify stored data or content",
-              "Software installation or code modification",
-              "Gathering information about the target system, network, or environment to inform subsequent attack phases.",
-              "Ability to interfere with or alter physical process operations in industrial control environments.",
-              "Circumvention or disabling of safety instrumented systems or protective controls."
-            ]
-          },
-          "markdownDescription": "Leverage vocabulary names (`leverage::1.0`); non-empty.",
-          "minItems": 1,
-          "type": "array",
-          "uniqueItems": true
-        },
-        "mitre_attack": {
-          "description": "MITRE ATT&CK technique ids (att&ck::1.2).",
-          "items": {
-            "enum": "<elided 56446 bytes, sha256 a10054ef04c97cd8fb35882fad60ae8ce1b45b27ccd5ddb4efa2e56b27f452e8>",
-            "enumDescriptions": "<elided 272173 bytes, sha256 4a191c74baf71b21d5d00666359b4e9bd7326fb14f439b43fde654465c6d8bc5>",
-            "markdownEnumDescriptions": "<elided 191393 bytes, sha256 6ba4c7abf96a4a0a0408212d842a3a7fe5b33a7d45c030afad2731656fd7bbd8>",
-            "x-enumDescriptions": "<elided 272173 bytes, sha256 4a191c74baf71b21d5d00666359b4e9bd7326fb14f439b43fde654465c6d8bc5>"
-          },
-          "markdownDescription": "MITRE ATT&CK technique ids (`att&ck::1.2`).",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "severity": {
-          "description": "Threat severity vocabulary (severity::1.0).",
-          "enum": [
-            "Localised incident",
-            "Moderate incident",
-            "Substantial incident",
-            "Significant incident",
-            "Highly significant incident",
-            "National cyber emergency"
-          ],
-          "enumDescriptions": [
-            "A cyber attack on an individual, or preliminary indications of cyber activity against a small or medium-sized organisation.",
-            "A cyber attack on a small organisation, or which poses a considerable risk to a medium-sized organisation, or preliminary indications of cyber activity against a large organisation or the government.",
-            "A cyber attack which has a serious impact on a medium-sized organisation, or which poses a considerable risk to a large organisation or wider / local government.",
-            "A cyber attack which has a serious impact on a large organisation or on wider / local government, or which poses a considerable risk to central government or (inter)national essential services.",
-            "A cyber attack which has a serious impact on central government, (inter)national essential services, a large proportion of the (inter)national population, or the (inter)national economy.",
-            "<202 chars, 202 bytes, sha256 7a63ba40fbcf192ac37584b57ba4de57d04701f38def82134dff60aeaa4e60d0>"
-          ],
-          "markdownDescription": "Threat severity vocabulary (`severity::1.0`).",
-          "markdownEnumDescriptions": [
-            "<225 chars, 225 bytes, sha256 2f76162cd22e6858e8b2b211cf475ef1ee1cd0815eefb9f8992c554581ef93e4>",
-            "<299 chars, 299 bytes, sha256 2cb325e26c34f57a3447adaaa9600e7e7ec0442a3d202616dd4fe8da3fd3f4c5>",
-            "<267 chars, 267 bytes, sha256 35f0f776ad9b7382593998807bab5b76fa470234c8906ef03862dc75e611dfb8>",
-            "<299 chars, 299 bytes, sha256 e8dcc298baaf2f1535aebf898a3048cb0ca01eea2e924be22ea9f296c062c059>",
-            "<306 chars, 306 bytes, sha256 afce8e5980de98321b0d585bade307b72660b0efc7159527ae06380c66acd8fb>",
-            "<316 chars, 316 bytes, sha256 e702a50f91d9880a01636013e875c50d8cdbe5965e5540cc0601052b8ee203af>"
-          ],
-          "type": "string",
-          "x-enumDescriptions": [
-            "A cyber attack on an individual, or preliminary indications of cyber activity against a small or medium-sized organisation.",
-            "A cyber attack on a small organisation, or which poses a considerable risk to a medium-sized organisation, or preliminary indications of cyber activity against a large organisation or the government.",
-            "A cyber attack which has a serious impact on a medium-sized organisation, or which poses a considerable risk to a large organisation or wider / local government.",
-            "A cyber attack which has a serious impact on a large organisation or on wider / local government, or which poses a considerable risk to central government or (inter)national essential services.",
-            "A cyber attack which has a serious impact on central government, (inter)national essential services, a large proportion of the (inter)national population, or the (inter)national economy.",
-            "<202 chars, 202 bytes, sha256 7a63ba40fbcf192ac37584b57ba4de57d04701f38def82134dff60aeaa4e60d0>"
-          ]
-        },
-        "surface": {
-          "description": "Threat surface vocabulary values (surface::1.0).",
-          "items": {
-            "enum": "<elided 31396 bytes, sha256 5d31ed4a4195d661cd1ac6271cf7376cbfa9028d391ab8b0b141f61dc5bf8e06>",
-            "enumDescriptions": "<elided 39750 bytes, sha256 fea7ae83ec375cff6ff9e77560384d76df7a09e28e2ed4e3abb6f9d731d66b76>",
-            "markdownEnumDescriptions": "<elided 89180 bytes, sha256 7a609538be8b7fbd808f934279785a07529874e8b5d289403c7eb745c10374e0>",
-            "x-enumDescriptions": "<elided 39750 bytes, sha256 fea7ae83ec375cff6ff9e77560384d76df7a09e28e2ed4e3abb6f9d731d66b76>"
-          },
-          "markdownDescription": "Threat surface vocabulary values (`surface::1.0`).",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "terrain": {
-          "description": "Explanatory narrative about where/how the threat operates.",
-          "type": "string"
-        },
-        "viability": {
-          "description": "Viability vocabulary (viability::1.0).",
-          "enum": [
-            "Environment dependent",
-            "Almost no chance",
-            "Very Unlikely",
-            "Unlikely",
-            "Roughly even chance",
-            "Likely",
-            "Very Likely",
-            "Almost certain"
-          ],
-          "enumDescriptions": [
-            "Depends",
-            "Remote - 01-05%",
-            "Highly improbable - 05-20%",
-            "Improbable (improbably) - 20-45%",
-            "Roughly even odds - 45-55%",
-            "Probable (probably) - 55-80%",
-            "Highly probable - 80-95%",
-            "Nearly certain - 95-99%"
-          ],
-          "markdownDescription": "Viability vocabulary (`viability::1.0`).",
-          "markdownEnumDescriptions": [
-            "### Environment dependent\n\n**Identifier**: `Environment dependent`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nDepends\n",
-            "### Almost no chance\n\n**Identifier**: `Almost no chance`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nRemote - 01-05%\n",
-            "### Very Unlikely\n\n**Identifier**: `Very Unlikely`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nHighly improbable - 05-20%\n",
-            "### Unlikely\n\n**Identifier**: `Unlikely`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nImprobable (improbably) - 20-45%\n",
-            "### Roughly even chance\n\n**Identifier**: `Roughly even chance`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nRoughly even odds - 45-55%\n",
-            "### Likely\n\n**Identifier**: `Likely`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nProbable (probably) - 55-80%\n",
-            "### Very Likely\n\n**Identifier**: `Very Likely`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nHighly probable - 80-95%\n",
-            "### Almost certain\n\n**Identifier**: `Almost certain`\n\n_Vocabulary_ : `Vector Viability`\n\n---\n\nNearly certain - 95-99%\n"
-          ],
-          "type": "string",
-          "x-enumDescriptions": [
-            "Depends",
-            "Remote - 01-05%",
-            "Highly improbable - 05-20%",
-            "Improbable (improbably) - 20-45%",
-            "Roughly even odds - 45-55%",
-            "Probable (probably) - 55-80%",
-            "Highly probable - 80-95%",
-            "Nearly certain - 95-99%"
-          ]
-        }
-      },
+      "properties": "<elided 7632 bytes, sha256 deb2f905d465208dba8c4891cb8da653640173836dd951a63c4fa9bdf7eeb6aa>",
       "required": [
         "description",
         "severity",

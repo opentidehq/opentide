@@ -76,11 +76,13 @@ jobs:
               displayName: Install opentide
             - script: |
                 set -e
+                rm -f "$(git rev-parse --git-path opentide-record-base)" "$(git rev-parse --git-path opentide-deploy-started)" "$(git rev-parse --git-path opentide-publish-done)" "$(git rev-parse --git-path opentide-writeback-done)"
                 set -- AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID AZURE_WORKSPACE_ID CBC_ORG_KEY CBC_TOKEN CBC_URL CROWDSTRIKE_CLIENT_ID CROWDSTRIKE_CLIENT_SECRET ELASTIC_PROD_API_KEY ELASTIC_STAGING_API_KEY EXABEAM_CLIENT_ID EXABEAM_CLIENT_SECRET GOOGLE_SECOPS_CREDENTIALS GRAVITYZONE_API_KEY GRAYLOG_TOKEN HARFANGLAB_API_TOKEN MDE_CLIENT_ID MDE_CLIENT_SECRET MDE_TENANT_ID SENTINEL_ONE_API_TOKEN SPLUNK_APP SPLUNK_PORT SPLUNK_TOKEN SPLUNK_URL SYSDIG_SECURE_API_TOKEN; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
                 git fetch origin "+refs/heads/main:refs/remotes/origin/main"
                 git checkout -q --detach "refs/remotes/origin/main"
                 git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
                 echo "##vso[task.setvariable variable=OPENTIDE_RETIRE_STARTED]true"
+                touch "$(git rev-parse --git-path opentide-deploy-started)"
                 opentide deploy retire-staging
               displayName: Delete the staging copies
               env:
@@ -129,26 +131,28 @@ jobs:
                   done < <(git config --name-only --get-regexp '^http\..*\.extraheader$' || true)
                   git "${reset_headers[@]}" push "$OPENTIDE_PUSH_URL" "$@"
                 }
-                if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+                if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
                   echo "No deploy or retire started: no inflight record to publish."
                   exit 0
                 fi
                 records_repo="$PWD"
                 records_tree="$(mktemp -d)"
                 record_commit=
+                records_copied=0
                 records_published=0
                 # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
                 opentide_records_exit() {
                   exit_status=$?
                   cd "$records_repo" || exit "$exit_status"
                   if [ "$records_published" -ne 1 ]; then
-                    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+                    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them; a rerun of the job publishes them." >&2
                     if [ -n "$record_commit" ]; then
+                      echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
                       git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
-                      echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
                       opentide_push "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
-                    else
-                      git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+                    elif [ "$records_copied" -eq 1 ]; then
+                      echo "What they change on the default branch:" >&2
+                      git -C "$records_tree" add -f -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
                       git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
                     fi
                   fi
@@ -164,6 +168,7 @@ jobs:
                     cp -R "$record_dir" "$records_tree/$record_dir"
                   fi
                 done
+                records_copied=1
                 cd "$records_tree" || exit
                 for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
                   if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then

@@ -63,9 +63,11 @@ jobs:
               displayName: Install opentide
             - script: |
                 set -e
+                [[ sh.reset_markers() ]]
                 set -- [[ credentials | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
                 [[ sh.cleanup_tip(branch) | indent(16) ]]
                 echo "##vso[task.setvariable variable=OPENTIDE_RETIRE_STARTED]true"
+                [[ sh.deploy_started() ]]
                 [[ staging_retire ]]
               displayName: Delete the staging copies
 {% if credentials %}

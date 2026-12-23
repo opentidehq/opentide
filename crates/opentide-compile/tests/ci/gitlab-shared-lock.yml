@@ -184,6 +184,8 @@ deploy_staging:
     paths:
       - opentide-reports/summary.md
   before_script:
+    # The markers an earlier job in this checkout left (GitLab keeps .git/).
+    - rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
     - pip install "opentide==$OPENTIDE_VERSION"
   script:
@@ -192,13 +194,13 @@ deploy_staging:
     - if ! git cat-file -e FETCH_HEAD:.opentide/configurations 2>/dev/null; then echo "The default branch has no .opentide/configurations yet, so no tenant is reviewed. Skipped without using platform credentials."; exit 0; fi
     - git checkout FETCH_HEAD -- .opentide/configurations
     - |
-      git rev-parse FETCH_HEAD > "$(git rev-parse --git-path opentide-record-base)"
       for state_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
         rm -rf -- "$state_dir"
         if git cat-file -e "FETCH_HEAD:$state_dir" 2>/dev/null; then
           git checkout FETCH_HEAD -- "$state_dir"
         fi
       done
+      git rev-parse FETCH_HEAD > "$(git rev-parse --git-path opentide-record-base)"
     - |
       if [ -n "${OPENTIDE_PUSH_SSH_KEY:-}" ]; then
         if [ ! -f "$OPENTIDE_PUSH_SSH_KEY" ]; then
@@ -230,26 +232,28 @@ deploy_staging:
       set +e
       (
       set -e
-      if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+      if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
         echo "No deploy or retire started: no inflight record to publish."
         exit 0
       fi
       records_repo="$PWD"
       records_tree="$(mktemp -d)"
       record_commit=
+      records_copied=0
       records_published=0
       # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
       opentide_records_exit() {
         exit_status=$?
         cd "$records_repo" || exit "$exit_status"
         if [ "$records_published" -ne 1 ]; then
-          echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+          echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them; a rerun of the job publishes them." >&2
           if [ -n "$record_commit" ]; then
+            echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
             git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
-            echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
             git push "${OPENTIDE_PUSH_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git}" "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
-          else
-            git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+          elif [ "$records_copied" -eq 1 ]; then
+            echo "What they change on the default branch:" >&2
+            git -C "$records_tree" add -f -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
             git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
           fi
         fi
@@ -265,6 +269,7 @@ deploy_staging:
           cp -R "$record_dir" "$records_tree/$record_dir"
         fi
       done
+      records_copied=1
       cd "$records_tree" || exit
       for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
         if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
@@ -337,32 +342,37 @@ deploy_staging:
         exit "$deploy_status"
       fi
       exit "$publish_exit"
+  # A job cancelled after its deploy started publishes the records here (CI
+  # requirement 9). GitLab runs no after_script for a job that times out
+  # unless the runner's RUNNER_SCRIPT_TIMEOUT is below the job timeout.
   after_script:
     - |
       if [ -f "$(git rev-parse --git-path opentide-deploy-started)" ] && [ ! -f "$(git rev-parse --git-path opentide-publish-done)" ]; then
         echo "The job stopped after the staging deploy started and before its publish: publishing the inflight records it wrote." >&2
       (
       set -e
-      if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+      if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
         echo "No deploy or retire started: no inflight record to publish."
         exit 0
       fi
       records_repo="$PWD"
       records_tree="$(mktemp -d)"
       record_commit=
+      records_copied=0
       records_published=0
       # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
       opentide_records_exit() {
         exit_status=$?
         cd "$records_repo" || exit "$exit_status"
         if [ "$records_published" -ne 1 ]; then
-          echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+          echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them; a rerun of the job publishes them." >&2
           if [ -n "$record_commit" ]; then
+            echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
             git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
-            echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
             git push "${OPENTIDE_PUSH_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git}" "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
-          else
-            git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+          elif [ "$records_copied" -eq 1 ]; then
+            echo "What they change on the default branch:" >&2
+            git -C "$records_tree" add -f -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
             git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
           fi
         fi
@@ -378,6 +388,7 @@ deploy_staging:
           cp -R "$record_dir" "$records_tree/$record_dir"
         fi
       done
+      records_copied=1
       cd "$records_tree" || exit
       for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
         if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
@@ -467,6 +478,8 @@ staging_cleanup:
     name: staging/cleanup
     action: prepare
   before_script:
+    # The markers an earlier job in this checkout left (GitLab keeps .git/).
+    - rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
     - pip install "opentide==$OPENTIDE_VERSION"
   script:
@@ -504,26 +517,28 @@ staging_cleanup:
       set +e
       (
       set -e
-      if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+      if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
         echo "No deploy or retire started: no inflight record to publish."
         exit 0
       fi
       records_repo="$PWD"
       records_tree="$(mktemp -d)"
       record_commit=
+      records_copied=0
       records_published=0
       # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
       opentide_records_exit() {
         exit_status=$?
         cd "$records_repo" || exit "$exit_status"
         if [ "$records_published" -ne 1 ]; then
-          echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+          echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them; a rerun of the job publishes them." >&2
           if [ -n "$record_commit" ]; then
+            echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
             git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
-            echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
             git push "${OPENTIDE_PUSH_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git}" "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
-          else
-            git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+          elif [ "$records_copied" -eq 1 ]; then
+            echo "What they change on the default branch:" >&2
+            git -C "$records_tree" add -f -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
             git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
           fi
         fi
@@ -539,6 +554,7 @@ staging_cleanup:
           cp -R "$record_dir" "$records_tree/$record_dir"
         fi
       done
+      records_copied=1
       cd "$records_tree" || exit
       for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
         if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
@@ -617,26 +633,28 @@ staging_cleanup:
         echo "The job stopped after the staging cleanup started and before its publish: publishing the inflight records it wrote." >&2
       (
       set -e
-      if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+      if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
         echo "No deploy or retire started: no inflight record to publish."
         exit 0
       fi
       records_repo="$PWD"
       records_tree="$(mktemp -d)"
       record_commit=
+      records_copied=0
       records_published=0
       # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
       opentide_records_exit() {
         exit_status=$?
         cd "$records_repo" || exit "$exit_status"
         if [ "$records_published" -ne 1 ]; then
-          echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+          echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them; a rerun of the job publishes them." >&2
           if [ -n "$record_commit" ]; then
+            echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
             git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
-            echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
             git push "${OPENTIDE_PUSH_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git}" "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
-          else
-            git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+          elif [ "$records_copied" -eq 1 ]; then
+            echo "What they change on the default branch:" >&2
+            git -C "$records_tree" add -f -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
             git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
           fi
         fi
@@ -652,6 +670,7 @@ staging_cleanup:
           cp -R "$record_dir" "$records_tree/$record_dir"
         fi
       done
+      records_copied=1
       cd "$records_tree" || exit
       for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
         if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
@@ -744,6 +763,8 @@ deploy_production:
     paths:
       - opentide-reports/summary.md
   before_script:
+    # The markers an earlier job in this checkout left (GitLab keeps .git/).
+    - rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
     - pip install "opentide==$OPENTIDE_VERSION"
   script:

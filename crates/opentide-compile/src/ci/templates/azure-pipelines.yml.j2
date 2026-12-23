@@ -98,7 +98,7 @@
   condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))
 {% endset %}
 {% set staging_steps %}
-[[ steps([skip_guard] + restore + [sh.staging_overlay(), staging_dry_run, 'echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"', staging_deploy], persist=true, full_history=true, secrets=credentials) ]]
+[[ steps([sh.reset_markers(), skip_guard] + restore + [sh.staging_overlay(), staging_dry_run, 'echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"', sh.deploy_started(), staging_deploy], persist=true, full_history=true, secrets=credentials) ]]
 [[ script([sh.azure_push_setup()] + identity + [sh.publish_records(push, fetch, 'opentide_push "$record_commit:refs/opentide/deployment-state/$record_commit"')], push_secrets) ]]
   displayName: Publish the inflight records
   condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))

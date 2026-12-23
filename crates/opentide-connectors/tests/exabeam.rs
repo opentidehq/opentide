@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use opentide_compile::Json;
 use opentide_connectors::connector::{
-    DeployEvent, DeployRequest, DeployScope, Deployer as _, Operation, QueryRequest, TenantContext,
-    TimeWindow,
+    DeployError, DeployEvent, DeployRequest, DeployScope, Deployer as _, Operation, QueryRequest,
+    Retired, StagedDelete, TenantContext, TimeWindow,
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::exabeam::{
@@ -2934,4 +2934,647 @@ async fn a_rule_found_gone_is_not_adopted_by_a_later_lookup() {
     assert_eq!(third.remote_id.as_deref(), Some(NEXT_ID));
     assert_eq!(event_names(&third)[0], "exabeam_rule_adopted");
     assert_eq!(posts(&stand).await, 2);
+}
+
+// ---------------------------------------------------------------------------
+// A closed pull request's staging copy (exabeam-1.0, Retiring a closed pull
+// request).
+// ---------------------------------------------------------------------------
+
+const TOKEN_ROUTE: &str = "POST /auth/v1/token";
+
+fn read_route(id: &str) -> String {
+    format!("GET {RULES}/{id}")
+}
+
+fn delete_route(id: &str) -> String {
+    format!("DELETE {RULES}/{id}")
+}
+
+fn list_route() -> String {
+    format!("GET {RULES}")
+}
+
+/// The copy `ADOPTED_ID` of the rule `MARK_UUID`, whose marker it must carry.
+fn staged() -> StagedDelete {
+    StagedDelete::new(ADOPTED_ID, MARK_UUID)
+}
+
+/// The rule `ADOPTED_ID` as its read answers it, with *description*.
+fn read_as(description: &str) -> serde_json::Value {
+    serde_json::json!({"id": ADOPTED_ID, "name": "Staged rule", "description": description})
+}
+
+fn marked_read() -> serde_json::Value {
+    read_as(&format!("Finds X.\n\nopentide: {MARK_UUID}"))
+}
+
+fn answers(status: u16, body: &serde_json::Value) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_json(body)
+}
+
+impl Stand {
+    /// A tenant whose token is answered and whose read of `ADOPTED_ID`
+    /// answers *read*.
+    async fn reading(read: ResponseTemplate) -> Self {
+        let stand = Self::start().await;
+        stand.token().await;
+        stand
+            .on("GET", &format!("{RULES}/{ADOPTED_ID}"), read)
+            .await;
+        stand
+    }
+
+    async fn deleting(&self, answer: ResponseTemplate) {
+        self.on("DELETE", &format!("{RULES}/{ADOPTED_ID}"), answer)
+            .await;
+    }
+
+    async fn retire(&self, request: &StagedDelete) -> Result<Retired, DeployError> {
+        self.platform().retire_staged(self.cx(), request).await
+    }
+
+    /// [`retire`](Self::retire)'s failure, checked as the rule's.
+    async fn retire_fails(&self) -> DeployError {
+        let error = self.retire(&staged()).await.unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule, "{error:?}");
+        assert_eq!(error.failure.field("platform"), Some("exabeam"));
+        assert_eq!(error.failure.field("tenant"), Some("exabeam-eu"));
+        assert_eq!(error.failure.status, None);
+        assert!(
+            error.failure.message.contains(&format!(
+                "rule {ADOPTED_ID} of tenant \"exabeam-eu\" is left for the next run"
+            )),
+            "{}",
+            error.failure.message
+        );
+        error
+    }
+
+    /// [`retire`](Self::retire)'s failure, checked as the tenant's.
+    async fn retire_stops(&self, code: &str) -> DeployError {
+        let error = self.retire(&staged()).await.unwrap_err();
+        assert_eq!(error.scope, DeployScope::Tenant, "{error:?}");
+        assert_eq!(error.failure.code, code, "{error:?}");
+        assert_eq!(error.failure.field("platform"), Some("exabeam"));
+        assert_eq!(error.failure.field("tenant"), Some("exabeam-eu"));
+        error
+    }
+}
+
+#[tokio::test]
+async fn a_marked_copy_is_read_then_deleted() {
+    for (description, status) in [
+        (format!("opentide: {MARK_UUID}"), 204),
+        (
+            format!("Finds X.\r\n\r\n  opentide: {MARK_UUID}  \r\n\r\n"),
+            200,
+        ),
+        // Two markers: the last line is the rule's.
+        (
+            format!("opentide: 11111111-2222-3333-4444-555555555555\nopentide: {MARK_UUID}"),
+            204,
+        ),
+    ] {
+        let stand = Stand::reading(answers(200, &read_as(&description))).await;
+        stand.deleting(ResponseTemplate::new(status)).await;
+        assert_eq!(stand.retire(&staged()).await.unwrap(), Retired::Deleted);
+        assert_eq!(
+            stand.routes().await,
+            [
+                TOKEN_ROUTE.to_owned(),
+                read_route(ADOPTED_ID),
+                delete_route(ADOPTED_ID)
+            ],
+            "{description:?}"
+        );
+    }
+    assert!(Exabeam::new().retires_staged());
+}
+
+#[tokio::test]
+async fn a_copy_without_its_rules_marker_is_left() {
+    let upper = MARK_UUID.to_uppercase();
+    let mut reads: Vec<serde_json::Value> = [
+        String::new(),
+        "Finds X.".to_owned(),
+        "opentide: 11111111-2222-3333-4444-555555555555".to_owned(),
+        format!("opentide: {MARK_UUID}\nEdited in the console."),
+        // Two markers: the last line is another rule's.
+        format!("opentide: {MARK_UUID}\nopentide: 11111111-2222-3333-4444-555555555555"),
+        format!("Opentide: {MARK_UUID}"),
+        format!("opentide: {upper}"),
+        format!("opentide: {MARK_UUID} (copy)"),
+        format!("see opentide: {MARK_UUID}"),
+        format!("opentide: {MARK_UUID}0"),
+    ]
+    .iter()
+    .map(|description| read_as(description))
+    .collect();
+    reads.push(serde_json::json!({"id": ADOPTED_ID}));
+    reads.push(serde_json::json!({"id": ADOPTED_ID, "description": null}));
+    reads.push(
+        serde_json::json!({"id": ADOPTED_ID, "description": [format!("opentide: {MARK_UUID}")]}),
+    );
+    // The marker elsewhere than the description marks nothing.
+    reads.push(serde_json::json!({"id": ADOPTED_ID, "name": format!("opentide: {MARK_UUID}")}));
+    for read in reads {
+        let stand = Stand::reading(answers(200, &read)).await;
+        stand.deleting(ResponseTemplate::new(204)).await;
+        assert_eq!(
+            stand.retire(&staged()).await.unwrap(),
+            Retired::Left(format!(
+                "Exabeam rule {ADOPTED_ID} does not carry the marker of its rule, the last line \
+                 of its description: opentide: {MARK_UUID}"
+            )),
+            "{read}"
+        );
+        assert_eq!(
+            stand.routes().await,
+            [TOKEN_ROUTE.to_owned(), read_route(ADOPTED_ID)],
+            "{read}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_displaced_copy_is_deleted_without_the_marker() {
+    for read in [read_as("no marker"), serde_json::json!({"id": ADOPTED_ID})] {
+        let stand = Stand::reading(answers(200, &read)).await;
+        stand.deleting(ResponseTemplate::new(204)).await;
+        let request = StagedDelete::displaced(ADOPTED_ID, MARK_UUID);
+        assert_eq!(stand.retire(&request).await.unwrap(), Retired::Deleted);
+        assert_eq!(
+            stand.routes().await,
+            [
+                TOKEN_ROUTE.to_owned(),
+                read_route(ADOPTED_ID),
+                delete_route(ADOPTED_ID)
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_id_not_in_canonical_form_is_left_and_nothing_is_sent() {
+    // One stand for every case: nothing is ever sent to it.
+    let stand = Stand::start().await;
+    let upper = ADOPTED_ID.to_uppercase();
+    for id in [
+        String::new(),
+        format!(" {ADOPTED_ID}"),
+        format!("{ADOPTED_ID} "),
+        format!("{ADOPTED_ID}\n"),
+        upper,
+        format!("{ADOPTED_ID},{OTHER_ID}"),
+        format!("x/../{ADOPTED_ID}"),
+        format!("{ADOPTED_ID}/.."),
+        format!("{{{ADOPTED_ID}}}"),
+        ADOPTED_ID.replace('-', ""),
+        ADOPTED_ID.chars().take(35).collect(),
+        format!("{ADOPTED_ID}0"),
+        ".".to_owned(),
+        "..".to_owned(),
+    ] {
+        for request in [
+            StagedDelete::new(id.clone(), MARK_UUID),
+            StagedDelete::displaced(id.clone(), MARK_UUID),
+        ] {
+            let Retired::Left(reason) = stand.retire(&request).await.unwrap() else {
+                panic!("{id:?} was not left");
+            };
+            assert_eq!(
+                reason,
+                format!(
+                    "{id:?} is not an Exabeam rule id opentide retires (a lower-case UUID, \
+                     8-4-4-4-12)"
+                )
+            );
+            assert!(stand.requests().await.is_empty(), "{id:?}");
+        }
+    }
+}
+
+/// Every lower-case `8-4-4-4-12` UUID is an id, whatever its version
+/// (exabeam-1.0, Deploy: the shape of a recorded id).
+#[tokio::test]
+async fn any_lower_case_uuid_is_an_id() {
+    for id in [
+        "00000000-0000-0000-0000-000000000000",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        FIRST_ID,
+    ] {
+        let stand = Stand::start().await;
+        stand.token().await;
+        stand
+            .on(
+                "GET",
+                &format!("{RULES}/{id}"),
+                answers(200, &serde_json::json!({"id": id})),
+            )
+            .await;
+        stand
+            .on(
+                "DELETE",
+                &format!("{RULES}/{id}"),
+                ResponseTemplate::new(204),
+            )
+            .await;
+        let request = StagedDelete::displaced(id, MARK_UUID);
+        assert_eq!(stand.retire(&request).await.unwrap(), Retired::Deleted);
+        assert_eq!(
+            stand.routes().await,
+            [TOKEN_ROUTE.to_owned(), read_route(id), delete_route(id)]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_read_404_the_rule_list_confirms_is_gone_with_no_delete() {
+    for listing in [serde_json::json!([]), serde_json::json!([held(OTHER_ID)])] {
+        for request in [staged(), StagedDelete::displaced(ADOPTED_ID, MARK_UUID)] {
+            let stand = Stand::reading(ResponseTemplate::new(404)).await;
+            stand.on("GET", RULES, answers(200, &listing)).await;
+            assert_eq!(stand.retire(&request).await.unwrap(), Retired::Gone);
+            assert_eq!(
+                stand.routes().await,
+                [TOKEN_ROUTE.to_owned(), read_route(ADOPTED_ID), list_route()]
+            );
+            assert_eq!(stand.requests().await[2].url.query(), None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_delete_404_the_rule_list_confirms_is_gone() {
+    let stand = Stand::reading(answers(200, &marked_read())).await;
+    stand.deleting(ResponseTemplate::new(404)).await;
+    stand
+        .on("GET", RULES, answers(200, &serde_json::json!([])))
+        .await;
+    assert_eq!(stand.retire(&staged()).await.unwrap(), Retired::Gone);
+    assert_eq!(
+        stand.routes().await,
+        [
+            TOKEN_ROUTE.to_owned(),
+            read_route(ADOPTED_ID),
+            delete_route(ADOPTED_ID),
+            list_route()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_404_the_rule_list_does_not_confirm_fails_the_rule() {
+    let listings = [
+        (
+            answers(200, &serde_json::json!([held(ADOPTED_ID)])),
+            "the tenant's rule list still holds the rule",
+        ),
+        (
+            ResponseTemplate::new(500).set_body_string("boom"),
+            "failed (GET /correlation-rules/v2/rules: HTTP 500: ",
+        ),
+        (
+            answers(200, &serde_json::json!({"unexpected": []})),
+            "the answer is not a list of rules",
+        ),
+    ];
+    for (listing, shown) in &listings {
+        for on_delete in [false, true] {
+            let read = if on_delete {
+                answers(200, &marked_read())
+            } else {
+                ResponseTemplate::new(404)
+            };
+            let stand = Stand::reading(read).await;
+            stand.deleting(ResponseTemplate::new(404)).await;
+            stand.on("GET", RULES, listing.clone()).await;
+            let error = stand.retire_fails().await;
+            assert_eq!(error.failure.code, "exabeam_request_failed");
+            let verb = if on_delete { "DELETE" } else { "GET" };
+            let message = &error.failure.message;
+            assert!(
+                message.starts_with(&format!(
+                    "{verb} {RULES}/{ADOPTED_ID}: HTTP 404, which a route answers too"
+                )),
+                "{message}"
+            );
+            assert!(message.contains(shown), "{message}");
+            let mut sent = vec![TOKEN_ROUTE.to_owned(), read_route(ADOPTED_ID)];
+            if on_delete {
+                sent.push(delete_route(ADOPTED_ID));
+            }
+            sent.push(list_route());
+            assert_eq!(stand.routes().await, sent);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_listing_refused_while_confirming_a_404_stops_the_tenant() {
+    for on_delete in [false, true] {
+        let read = if on_delete {
+            answers(200, &marked_read())
+        } else {
+            ResponseTemplate::new(404)
+        };
+        let stand = Stand::reading(read).await;
+        stand.deleting(ResponseTemplate::new(404)).await;
+        stand.on("GET", RULES, ResponseTemplate::new(403)).await;
+        stand.retire_stops(exabeam::UNAUTHORIZED).await;
+        assert_eq!(stand.routes().await.last().unwrap(), &list_route());
+    }
+}
+
+/// The statuses a rule fails on, with the code a deploy gives each.
+const RULE_STATUSES: [(u16, &str); 4] = [
+    (300, "exabeam_request_failed"),
+    (400, "exabeam_request_rejected"),
+    (418, "exabeam_request_failed"),
+    (500, "exabeam_request_failed"),
+];
+
+/// A refusal whose body is the marked rule too: nothing but the status says
+/// that it is not the read's answer.
+fn refusal() -> serde_json::Value {
+    let mut body = marked_read();
+    body["errors"] = serde_json::json!([{"code": "bad", "message": "no such thing"}]);
+    body["traceId"] = serde_json::json!("abc");
+    body
+}
+
+#[tokio::test]
+async fn a_failed_read_fails_the_rule_and_deletes_nothing() {
+    for (status, code) in RULE_STATUSES {
+        let stand = Stand::reading(answers(status, &refusal())).await;
+        stand.deleting(ResponseTemplate::new(204)).await;
+        let error = stand.retire_fails().await;
+        assert_eq!(error.failure.code, code, "{status}");
+        assert!(
+            error.failure.message.starts_with(&format!(
+                "GET {RULES}/{ADOPTED_ID}: HTTP {status}: bad: no such thing"
+            )),
+            "{}",
+            error.failure.message
+        );
+        let rejected = status == 400;
+        assert_eq!(error.failure.field("trace_id"), rejected.then_some("abc"));
+        assert_eq!(error.failure.field("errors").is_some(), rejected);
+        assert_eq!(
+            stand.routes().await,
+            [TOKEN_ROUTE.to_owned(), read_route(ADOPTED_ID)],
+            "{status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_delete_fails_the_rule() {
+    for (status, code) in RULE_STATUSES {
+        let stand = Stand::reading(answers(200, &marked_read())).await;
+        stand.deleting(answers(status, &refusal())).await;
+        let error = stand.retire_fails().await;
+        assert_eq!(error.failure.code, code, "{status}");
+        assert!(
+            error
+                .failure
+                .message
+                .starts_with(&format!("DELETE {RULES}/{ADOPTED_ID}: HTTP {status}: ")),
+            "{}",
+            error.failure.message
+        );
+        assert_eq!(
+            stand.routes().await,
+            [
+                TOKEN_ROUTE.to_owned(),
+                read_route(ADOPTED_ID),
+                delete_route(ADOPTED_ID)
+            ]
+        );
+    }
+}
+
+/// A read still rate limited after its waits is the rule's failure.
+#[tokio::test]
+async fn an_endlessly_rate_limited_read_fails_the_rule() {
+    let stand = Stand::reading(ResponseTemplate::new(429).insert_header("Retry-After", "0")).await;
+    let error = stand.retire_fails().await;
+    assert_eq!(error.failure.code, "exabeam_request_failed");
+    assert!(
+        error.failure.message.contains("still rate limited"),
+        "{}",
+        error.failure.message
+    );
+    let mut sent = vec![read_route(ADOPTED_ID); exabeam::MAX_RATE_LIMITED as usize + 1];
+    sent.insert(0, TOKEN_ROUTE.to_owned());
+    assert_eq!(stand.routes().await, sent);
+}
+
+#[tokio::test]
+async fn a_2xx_that_is_not_the_rule_fails_it_and_deletes_nothing() {
+    let marker = format!("opentide: {MARK_UUID}");
+    let body =
+        |id: serde_json::Value| answers(200, &serde_json::json!({"id": id, "description": marker}));
+    let reads = [
+        ResponseTemplate::new(200),
+        ResponseTemplate::new(200).set_body_string("<html/>"),
+        answers(200, &serde_json::json!({})),
+        answers(200, &serde_json::json!([marked_read()])),
+        answers(200, &serde_json::json!({"rule": marked_read()})),
+        answers(299, &serde_json::json!({})),
+        body(serde_json::json!(OTHER_ID)),
+        body(serde_json::json!(format!(" {ADOPTED_ID}"))),
+        body(serde_json::json!(ADOPTED_ID.to_uppercase())),
+        body(serde_json::json!(7)),
+        body(serde_json::Value::Null),
+    ];
+    for read in reads {
+        for request in [staged(), StagedDelete::displaced(ADOPTED_ID, MARK_UUID)] {
+            let stand = Stand::reading(read.clone()).await;
+            stand.deleting(ResponseTemplate::new(204)).await;
+            let error = stand.retire(&request).await.unwrap_err();
+            assert_eq!(error.scope, DeployScope::Rule);
+            assert_eq!(error.failure.code, "exabeam_request_failed");
+            assert!(
+                error
+                    .failure
+                    .message
+                    .contains("the answer is not the rule asked for"),
+                "{}",
+                error.failure.message
+            );
+            assert_eq!(
+                stand.routes().await,
+                [TOKEN_ROUTE.to_owned(), read_route(ADOPTED_ID)]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_refused_key_stops_the_tenant_of_a_retire() {
+    for status in [400, 401, 403] {
+        let stand = Stand::start().await;
+        stand
+            .on("POST", exabeam::TOKEN_PATH, ResponseTemplate::new(status))
+            .await;
+        stand.retire_stops(exabeam::UNAUTHORIZED).await;
+        assert_eq!(stand.routes().await, [TOKEN_ROUTE]);
+    }
+    for (status, code) in [
+        (401, exabeam::UNAUTHORIZED),
+        (403, exabeam::UNAUTHORIZED),
+        (409, exabeam::FEATURE_UNAVAILABLE),
+    ] {
+        let stand = Stand::reading(ResponseTemplate::new(status)).await;
+        stand.retire_stops(code).await;
+        assert_eq!(
+            stand.routes().await,
+            [TOKEN_ROUTE.to_owned(), read_route(ADOPTED_ID)]
+        );
+        let stand = Stand::reading(answers(200, &marked_read())).await;
+        stand.deleting(ResponseTemplate::new(status)).await;
+        stand.retire_stops(code).await;
+        assert_eq!(
+            stand.routes().await,
+            [
+                TOKEN_ROUTE.to_owned(),
+                read_route(ADOPTED_ID),
+                delete_route(ADOPTED_ID)
+            ]
+        );
+    }
+}
+
+/// No answer: an interrupted run, whose request is never sent. The
+/// connector's error is kept.
+#[tokio::test]
+async fn a_retire_with_no_answer_stops_the_tenant() {
+    let stand = Stand::reading(answers(200, &marked_read())).await;
+    let platform = stand.platform();
+    platform.begin(stand.cx()).await.unwrap();
+    stand.cancel.cancel();
+    let error = platform
+        .retire_staged(stand.cx(), &staged())
+        .await
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant);
+    assert_eq!(error.failure.code, exabeam::UNREACHABLE);
+    assert!(matches!(
+        error.connector.as_deref(),
+        Some(ConnectorError::Cancelled)
+    ));
+    assert_eq!(stand.routes().await, [TOKEN_ROUTE]);
+}
+
+/// The run's token serves every retirement, whether [`Deployer::begin`] or
+/// the first of them asked for it.
+#[tokio::test]
+async fn one_token_serves_every_retirement_of_a_run() {
+    for begun in [false, true] {
+        let stand = Stand::reading(answers(200, &read_as("no marker"))).await;
+        let platform = stand.platform();
+        if begun {
+            platform.begin(stand.cx()).await.unwrap();
+        }
+        for _ in 0..2 {
+            platform.retire_staged(stand.cx(), &staged()).await.unwrap();
+        }
+        assert_eq!(
+            stand.routes().await,
+            [
+                TOKEN_ROUTE.to_owned(),
+                read_route(ADOPTED_ID),
+                read_route(ADOPTED_ID)
+            ],
+            "{begun}"
+        );
+    }
+}
+
+/// A deletion of the rule *uuid* with no recorded id: looked up by its
+/// marker in the run's listing.
+fn delete_by_marker(uuid: &str) -> DeployRequest {
+    DeployRequest::new(uuid, Operation::Delete, Vec::new()).adopting()
+}
+
+/// A copy deleted or gone leaves the run's listing: a later adoption in the
+/// run does not find it. One left, or that failed, stays.
+#[tokio::test]
+async fn a_retired_copy_is_not_adopted_later_in_the_run() {
+    #[derive(Clone, Copy, Debug)]
+    enum Case {
+        Deleted,
+        GoneOnRead,
+        GoneOnDelete,
+        Left,
+        Failed,
+    }
+    for case in [
+        Case::Deleted,
+        Case::GoneOnRead,
+        Case::GoneOnDelete,
+        Case::Left,
+        Case::Failed,
+    ] {
+        let read = match case {
+            Case::GoneOnRead => ResponseTemplate::new(404),
+            Case::Left => answers(200, &read_as("no marker")),
+            Case::Failed => ResponseTemplate::new(500),
+            _ => answers(200, &marked_read()),
+        };
+        let stand = Stand::reading(read).await;
+        let delete = match case {
+            Case::GoneOnDelete => 404,
+            _ => 204,
+        };
+        stand.deleting(ResponseTemplate::new(delete)).await;
+        // The run's listing holds the copy; the listing that confirms a
+        // `404` no longer does.
+        Mock::given(method("GET"))
+            .and(path(RULES))
+            .respond_with(answers(200, &serde_json::json!([marked(ADOPTED_ID)])))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&stand.server)
+            .await;
+        stand
+            .on("GET", RULES, answers(200, &serde_json::json!([])))
+            .await;
+        let platform = stand.platform();
+        platform.begin(stand.cx()).await.unwrap();
+        // Takes the run's listing, and finds no rule to delete.
+        let none = platform
+            .deploy(
+                stand.cx(),
+                &delete_by_marker("11111111-2222-3333-4444-555555555555"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(none.failure.code, "external_id_missing");
+        let retired = platform.retire_staged(stand.cx(), &staged()).await;
+        match case {
+            Case::Deleted => assert_eq!(retired.unwrap(), Retired::Deleted),
+            Case::GoneOnRead | Case::GoneOnDelete => assert_eq!(retired.unwrap(), Retired::Gone),
+            Case::Left => assert!(matches!(retired, Ok(Retired::Left(_)))),
+            Case::Failed => assert!(retired.is_err()),
+        }
+        let before = stand.routes().await.len();
+        let adopted = platform
+            .deploy(stand.cx(), &delete_by_marker(MARK_UUID))
+            .await;
+        let after = stand.routes().await[before..].to_vec();
+        if matches!(case, Case::Left | Case::Failed) {
+            assert!(adopted.is_ok(), "{case:?}: {adopted:?}");
+            assert_eq!(after, [delete_route(ADOPTED_ID)], "{case:?}");
+        } else {
+            assert_eq!(
+                adopted.unwrap_err().failure.code,
+                "external_id_missing",
+                "{case:?}"
+            );
+            assert!(after.is_empty(), "{case:?}: {after:?}");
+        }
+    }
 }

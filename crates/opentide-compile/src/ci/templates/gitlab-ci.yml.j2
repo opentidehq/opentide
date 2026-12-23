@@ -22,8 +22,12 @@
     - if: [[ never_when | join(" || ") ]]
       when: never
 {%- endmacro %}
-{% macro install(git=false) %}
+{% macro install(git=false, reset=false) %}
   before_script:
+{% if reset %}
+    # The markers an earlier job in this checkout left (GitLab keeps .git/).
+    - [[ sh.reset_markers_plain() ]]
+{% endif %}
 {% if git %}
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
 {% endif %}
@@ -206,9 +210,12 @@ deploy_staging:
     deployment_tier: staging
     auto_stop_in: 1 week
 [[ summary("opentide staging plan") ]]
-[[ install(git=true) ]]
+[[ install(git=true, reset=true) ]]
   script:
 [[ (restore + [sh.staging_overlay() ~ "\n"] + preamble + [staging_dry_run, sh.deploy_then_publish(staging_deploy, push, fetch, record_side_push) ~ "\n"]) | items(4) ]]
+  # A job cancelled after its deploy started publishes the records here (CI
+  # requirement 9). GitLab runs no after_script for a job that times out
+  # unless the runner's RUNNER_SCRIPT_TIMEOUT is below the job timeout.
   after_script:
 [[ ([sh.publish_after_cancel(push, fetch, record_side_push) ~ "\n"]) | items(4) ]]
   needs:
@@ -233,7 +240,7 @@ staging_cleanup:
   environment:
     name: staging/cleanup
     action: prepare
-[[ install(git=true) ]]
+[[ install(git=true, reset=true) ]]
   script:
 [[ (preamble + [sh.cleanup_tip("$CI_DEFAULT_BRANCH") ~ "\n", sh.deploy_then_publish(staging_retire, push, fetch, record_side_push, "The staging cleanup", "ci: staging cleanup [skip ci]") ~ "\n"]) | items(4) ]]
   after_script:
@@ -257,7 +264,7 @@ deploy_production:
     name: production
     deployment_tier: production
 [[ summary() ]]
-[[ install(git=true) ]]
+[[ install(git=true, reset=true) ]]
   script:
 [[ (preamble + [sh.overlay(fetch) ~ "\n", dry_run, sh.deploy_then_writeback(deploy, rules, push, fetch, side_push) ~ "\n"]) | items(4) ]]
   after_script:

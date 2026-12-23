@@ -39,7 +39,7 @@ env:
   [[ name | scalar(2) ]]: ${{ secrets.[[ name ]] }}
 {% endfor %}
 {%- endmacro %}
-{% macro reviewed(name, commands, cond=none, names=none, id=none) -%}
+{% macro reviewed(name, commands, cond=none, names=none, id=none, first=[]) -%}
 - name: [[ name ]]
 {% if id %}
   id: [[ id ]]
@@ -51,7 +51,7 @@ env:
   [[ secrets(names) | indent(2) ]]
 {% endif %}
   run: |
-{% for line in restore + commands %}
+{% for line in first + restore + commands %}
     [[ line ]]
 {% endfor %}
 {%- endmacro %}
@@ -151,7 +151,7 @@ jobs:
 {% endif %}
     steps:
       [[ setup(full_history=true) | indent(6) ]]
-      [[ reviewed("Deploy staging to reviewed tenants", (sh.staging_overlay() | lines) + [staging_dry_run, staging_deploy], id="deploy") | indent(6) ]]
+      [[ reviewed("Deploy staging to reviewed tenants", (sh.staging_overlay() | lines) + [staging_dry_run, sh.deploy_started(), staging_deploy], id="deploy", first=[sh.reset_markers()]) | indent(6) ]]
       # A deploy that failed, was cancelled or timed out still publishes the
       # records it wrote (CI requirement 9).
       - name: Publish the inflight records
