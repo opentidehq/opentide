@@ -25,7 +25,7 @@ use opentide_workspace::sysdig_falco::{Key, State, load_state, save_state, state
 use super::deployment::replayed_once;
 use super::{
     Marked, ROOT, TENANT, Taken, Verdict, ensure, hold, keeps, leaves, load, merged_closed,
-    merges_changes, no_id_lost, outcomes, read_falco, read_macros, reported, taken,
+    merges_changes, no_id_lost, outcomes, read_falco, read_macros, reported, slot_merges, taken,
 };
 use crate::generate::Draw;
 use crate::generate::inflight::{self, FALCO_KEYS, Facts, MACRO_KEYS, Side, state_text, worn};
@@ -118,14 +118,18 @@ enum InState {
 /// pull requests"): the fold takes what a merged change holds on a tenant that
 /// takes `RELEASE`, and puts another id aside only with the forge's word. An
 /// entry stays in the record exactly when its outcome says so, with the
-/// changes it should list.
-fn by_the_rules<K: Debug>(
-    folded: &[FoldedEntry<K>],
+/// changes it should list, and no entry of the record (`keys`) is left out.
+fn by_the_rules<K: Debug + PartialEq>(
+    (keys, folded): (&[&K], &[FoldedEntry<K>]),
     answers: &Answers,
     in_state: &dyn Fn(&K) -> InState,
     lists: &dyn Fn(&K) -> Lists,
 ) -> Verdict {
     let release = answers.release() == Some(true);
+    let told = |key: &&K| folded.iter().any(|entry| entry.key == **key);
+    ensure(keys.len() == folded.len() && keys.iter().all(told), || {
+        format!("the fold answers for {folded:?}, not {keys:?}")
+    })?;
     for entry in folded {
         let (before, after) = lists(&entry.key);
         let wrong = |what: &str| format!("{what}: {entry:?}\n was {before:?}\n now {after:?}");
@@ -316,6 +320,7 @@ fn falco_fold(record: &FalcoRecord, state: &State, answers: &Answers) {
         }
     };
     let (before, after) = ((record, state), (&next, &next_state));
+    let keys: Vec<&Key> = record.entries.iter().map(|entry| &entry.key).collect();
     let in_state = |key: &Key| match (state.get(key), record.get(key)) {
         (Some(held), Some(entry)) if held.id == entry.id => InState::Same,
         (Some(_), _) => InState::Other,
@@ -324,7 +329,7 @@ fn falco_fold(record: &FalcoRecord, state: &State, answers: &Answers) {
     hold("inflight_falco_ids", falco_keeps(before, after));
     hold(
         "inflight_falco_rules",
-        by_the_rules(&folded, answers, &in_state, &|key| {
+        by_the_rules((&keys, &folded), answers, &in_state, &|key| {
             let list = |record: &FalcoRecord| record.get(key).map(|entry| entry.changes.clone());
             (list(record).unwrap_or_default(), list(&next))
         }),
@@ -555,9 +560,16 @@ fn falco_by_the_replay(
                 format!("had \"{held}\""),
             ]);
         }
-        if run.is_some() && run == held && (was.is_none() || was == run) {
-            let changes = sides.map(|entry| entry.map_or(&[][..], |entry| &entry.changes));
-            merges_changes(changes).map_err(|what| wrong(&what))?;
+        let changes = sides.map(|entry| entry.map_or(&[][..], |entry| &entry.changes));
+        slot_merges([was, run, held], changes).map_err(|what| wrong(&what))?;
+        if let (Some(ours), Some(tip), Some(after)) = (sides[1], sides[2], sides[3])
+            && run == held
+            && (was.is_none() || was == run)
+        {
+            // The run's version, when it set one.
+            let set = sides[0].is_none_or(|base| base.version != ours.version);
+            let version = if set { ours } else { tip }.version;
+            ensure(after.version == version, || wrong("has another version"))?;
         }
     }
     for (was, now) in [
@@ -727,6 +739,7 @@ fn macros_fold(record: &MacrosRecord, held: &dyn Fn(&MacroKey) -> bool, answers:
             );
         }
     };
+    let keys: Vec<&MacroKey> = record.entries.iter().map(|entry| &entry.key).collect();
     let in_state = |key: &MacroKey| {
         if held(key) {
             InState::Same
@@ -736,7 +749,7 @@ fn macros_fold(record: &MacrosRecord, held: &dyn Fn(&MacroKey) -> bool, answers:
     };
     hold(
         "inflight_macros_rules",
-        by_the_rules(&folded.entries, answers, &in_state, &|key| {
+        by_the_rules((&keys, &folded.entries), answers, &in_state, &|key| {
             let list = |record: &MacrosRecord| record.get(key).map(|entry| entry.changes.clone());
             (list(record).unwrap_or_default(), list(&next))
         }),
@@ -1056,14 +1069,19 @@ mod tests {
             }]
         };
         let judged = |outcome, release, state: InState, before: u64, after: Option<u64>| {
-            by_the_rules(&entry(outcome), &answers(release), &|_| state, &|_| {
-                let merged = |number| {
-                    let mut list = list(number);
-                    list[0].merged = number == 1;
-                    list
-                };
-                (list(before), after.map(merged))
-            })
+            by_the_rules(
+                (&[&'k'], &entry(outcome)),
+                &answers(release),
+                &|_| state,
+                &|_| {
+                    let merged = |number| {
+                        let mut list = list(number);
+                        list[0].merged = number == 1;
+                        list
+                    };
+                    (list(before), after.map(merged))
+                },
+            )
         };
         let displaced = || NamedOutcome::Displaced("7".into());
         use InState::{Nothing, Other, Same};
@@ -1071,6 +1089,23 @@ mod tests {
         assert_eq!(judged(NamedOutcome::Confirmed, true, Same, 1, None), Ok(()));
         assert_eq!(judged(displaced(), true, Other, 1, None), Ok(()));
         assert!(judged(NamedOutcome::Confirmed, true, Nothing, 1, None).is_err());
+        // An entry the fold does not answer for, or answers for unasked.
+        let told = |keys: &[&char]| {
+            by_the_rules(
+                (keys, &entry(NamedOutcome::Moved)),
+                &answers(true),
+                &|_| Nothing,
+                &|_| {
+                    let mut list = list(1);
+                    list[0].merged = true;
+                    (list, None)
+                },
+            )
+        };
+        assert_eq!(told(&[&'k']), Ok(()));
+        assert!(told(&[&'k', &'j']).is_err());
+        assert!(told(&[&'j']).is_err());
+        assert!(told(&[]).is_err());
         assert!(judged(NamedOutcome::Moved, true, Same, 1, None).is_err());
         assert!(judged(NamedOutcome::Moved, true, Other, 1, None).is_err());
         assert!(judged(NamedOutcome::Kept, true, Nothing, 1, Some(1)).is_err());
@@ -1091,9 +1126,12 @@ mod tests {
         let stored = |outcome, after: Option<Vec<Change>>| {
             let mut before = list(9);
             before[0].merged = true;
-            by_the_rules(&entry(outcome), &answers(true), &|_| Other, &|_| {
-                (before.clone(), after.clone())
-            })
+            by_the_rules(
+                (&[&'k'], &entry(outcome)),
+                &answers(true),
+                &|_| Other,
+                &|_| (before.clone(), after.clone()),
+            )
         };
         let mut kept = list(9);
         kept[0].merged = true;

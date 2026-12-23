@@ -21,8 +21,7 @@ use serde_json::Value;
 
 use super::{
     Marked, ROOT, Taken, Verdict, ensure, hold, id_of, keeps, leaves, load, merged_closed,
-    merges_changes, no_id_lost, outcomes, read_deployment, record_path, replaces_of, reported,
-    taken,
+    no_id_lost, outcomes, read_deployment, record_path, replaces_of, reported, slot_merges, taken,
 };
 use crate::generate::Draw;
 use crate::generate::inflight::{self, Facts, PLACES, UUID, state_text, worn};
@@ -346,14 +345,37 @@ fn named(value: &impl std::fmt::Debug) -> String {
     text.split('(').next().unwrap_or_default().to_owned()
 }
 
+/// What a record lists for the shard's binding: a Sysdig one's object, or the
+/// id.
+fn shard_binding(shard: &Shard, platform: &str, tenant: &str) -> Option<Value> {
+    if platform == sysdig::PLATFORM {
+        return shard.sysdig.get(tenant).cloned();
+    }
+    shard.get(platform, tenant).map(Value::from)
+}
+
 /// Each binding's outcome is the one its answers call for ([`fate`]), a kept
-/// one lists the changes it should, and the shard changes
+/// one lists the changes it should, no binding is left out, and the shard
+/// changes only where one is folded.
 fn by_the_rules(
     before: (&DeploymentRecord, &Shard),
     after: (&DeploymentRecord, &Shard),
     folded: &Folded,
     answers: &Answers,
 ) -> Verdict {
+    let had: BTreeSet<(&str, &str)> = (before.0.platforms.iter())
+        .flat_map(|(platform, tenants)| {
+            tenants
+                .keys()
+                .map(|tenant| (platform.as_str(), tenant.as_str()))
+        })
+        .collect();
+    let told: BTreeSet<(&str, &str)> = (folded.bindings.iter())
+        .map(|binding| (binding.platform.as_str(), binding.tenant.as_str()))
+        .collect();
+    ensure(had == told && told.len() == folded.bindings.len(), || {
+        format!("the fold answers for {told:?}, not {had:?}")
+    })?;
     let mut written = BTreeSet::new();
     for binding in &folded.bindings {
         let (platform, tenant) = (binding.platform.as_str(), binding.tenant.as_str());
@@ -387,6 +409,17 @@ fn by_the_rules(
                 clean && lists(after.0, List::Duplicates, (platform, tenant, id)),
                 || wrong("a duplicate is not listed, or still replaces a rule"),
             )?;
+        }
+        if let Fate::Displaced(former) = &binding.outcome {
+            let whole = shard_binding(before.1, platform, tenant);
+            let id = id_of(former);
+            let known = lists(before.0, List::Displaced, (platform, tenant, id));
+            let listed = listed(after.0, List::Displaced)
+                .iter()
+                .any(|(p, t, held)| (*p, *t) == (platform, tenant) && *held == former);
+            ensure(whole.as_ref() == Some(former) && (listed || known), || {
+                wrong("the shard's binding is not displaced whole")
+            })?;
         }
         if matches!(binding.outcome, Fate::Moved | Fate::Displaced(_)) {
             written.insert((platform, tenant));
@@ -610,11 +643,14 @@ fn by_the_replay(
                     format!("had \"{held}\""),
                 ]);
             }
-            if run.is_some() && run == held && (was.is_none() || was == run) {
-                merges_changes(
-                    [base, ours, tip, after].map(|record| record.changes_of(platform, tenant)),
-                )
-                .map_err(|what| wrong(&what))?;
+            slot_merges(
+                [was, run, held],
+                [base, ours, tip, after].map(|record| record.changes_of(platform, tenant)),
+            )
+            .map_err(|what| wrong(&what))?;
+            if platform == sysdig::PLATFORM && run == held && (was.is_none() || was == run) {
+                let sides = [base, ours, tip, after].map(|record| record.sysdig.get(tenant));
+                beside_the_id(sides).map_err(|what| wrong(&what))?;
             }
         }
     }
@@ -631,6 +667,32 @@ fn by_the_replay(
         }
     }
     reported(conflicts, &expected)
+}
+
+/// What the Sysdig binding of one rule says beside its id after a replay: what
+/// the run set, or, when it set nothing, what the default branch has. A
+/// replacement the run finished does not come back.
+fn beside_the_id([base, ours, tip, after]: [Option<&Value>; 4]) -> Verdict {
+    let Some(after) = after else {
+        return Ok(());
+    };
+    let own = |binding: Option<&Value>| {
+        let mut binding = binding.cloned().unwrap_or_default();
+        if let Value::Object(object) = &mut binding {
+            object.retain(|key, _| !REPLACES.contains(&key.as_str()));
+        }
+        binding
+    };
+    let expected = if base == ours { tip } else { ours };
+    ensure(own(Some(after)) == own(expected), || {
+        format!("the binding is {after}, not {expected:?}")
+    })?;
+    let finished = base
+        .and_then(replaces_of)
+        .filter(|_| ours.is_some_and(|ours| replaces_of(ours).is_none()));
+    ensure(finished.is_none() || replaces_of(after) != finished, || {
+        format!("{after} replaces a rule the run finished replacing")
+    })
 }
 
 /// Whether `record` retired `id`: `base` lists it, and `record` holds it
@@ -1548,6 +1610,64 @@ mod tests {
             };
             assert!(spares(&listed, shard, &told, &plan).is_err());
         }
+    }
+
+    #[test]
+    fn a_fold_that_leaves_a_binding_or_part_of_one_out_is_seen() {
+        let answers = answers(true);
+        let own = json!({"id": "41", "name": "n", "policies": []});
+        let bound = record(&json!({"sysdig": {"lab": own}}), 1, &json!({}));
+        let replacing = json!({"id": "7", "name": "n", "policies": [], "replaces": "42",
+            "replaces_name": "m"});
+        let binds = shard(&json!({"sysdig": {"lab": replacing}}));
+        // Only the forge's word puts the shard's rule aside.
+        let answers = Answers {
+            states: ChangeStates::parse(r#"{"github": {"1": "merged"}}"#).expect("parses"),
+            ..answers
+        };
+        let (next, next_shard, folds) = folded(&bound, &binds, &answers);
+        let judged = |next: &DeploymentRecord, folds: &Folded| {
+            by_the_rules((&bound, &binds), (next, &next_shard), folds, &answers)
+        };
+        assert_eq!(named(&folds.bindings[0].outcome), "Displaced");
+        assert_eq!(judged(&next, &folds), Ok(()));
+        assert!(judged(&next, &Folded::default()).is_err());
+        // The entry forgets rule 42.
+        let bare = json!({"id": "7", "name": "n", "policies": []});
+        let mut stripped = next.clone();
+        stripped
+            .set_displaced("sysdig", "lab", vec![bare.clone()])
+            .expect("sets");
+        assert!(judged(&stripped, &folds).is_err());
+        let mut told = folds.clone();
+        told.bindings[0].outcome = Fate::Displaced(bare);
+        assert!(judged(&stripped, &told).is_err());
+    }
+
+    #[test]
+    fn a_replayed_binding_with_the_wrong_object_is_seen() {
+        let of = |policy: u64, replaces: Option<&str>| {
+            let mut object = json!({"id": "41", "name": "n", "policies": [policy]});
+            if let Some(id) = replaces {
+                object["replaces"] = json!(id);
+                object["replaces_name"] = json!("m");
+            }
+            object
+        };
+        let (one, two, three) = (of(1, None), of(2, None), of(3, None));
+        let judged = |base: Option<&Value>, ours, now| {
+            beside_the_id([base, Some(ours), Some(&three), Some(now)])
+        };
+        // The run's policies, or the default branch's when it set none.
+        assert_eq!(judged(Some(&one), &two, &two), Ok(()));
+        assert!(judged(Some(&one), &two, &three).is_err());
+        assert_eq!(judged(None, &two, &two), Ok(()));
+        assert_eq!(judged(Some(&one), &one, &three), Ok(()));
+        assert!(judged(Some(&one), &one, &one).is_err());
+        // A finished replacement comes back; one only the tip knows stays.
+        let (had, again) = (of(1, Some("7")), of(2, Some("7")));
+        assert!(judged(Some(&had), &two, &again).is_err());
+        assert_eq!(judged(Some(&one), &two, &again), Ok(()));
     }
 
     #[test]

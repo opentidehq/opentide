@@ -449,6 +449,48 @@ fn merges_changes([base, ours, tip, now]: [&[Change]; 4]) -> Verdict {
     Ok(())
 }
 
+/// The changes of one binding after a replay, whoever bound it. A run that bound
+/// another rule (`run`) takes the binding with the merged list, or with its own
+/// changes when none is left ("Two different ids"); one the default branch
+/// bound to another rule since (`held`), which the run did not, keeps the
+/// changes renewed there, though the run removed them. A binding stays exactly
+/// while its list holds a change, so a list this accepts is also whether the
+/// binding is there ("A fold racing a staging add").
+fn slot_merges(
+    [was, run, held]: [Option<&str>; 3],
+    [base, ours, tip, now]: [&[Change]; 4],
+) -> Verdict {
+    let rebound = run.is_some() && run != was;
+    let find = |list: &[Change], at| list.iter().find(|change| key(change) == at).cloned();
+    if !rebound && held.is_some() && held != was {
+        // The renewed ones, which `merges_changes` would have go.
+        let renewed = |change: &&Change| {
+            let was = find(base, key(change));
+            was.is_some_and(|was| was != **change) && find(ours, key(change)).is_none()
+        };
+        for change in tip.iter().filter(renewed) {
+            ensure(now.contains(change), || {
+                format!("{change:?}, renewed on the default branch's rule, is gone: {now:?}")
+            })?;
+        }
+        let rest = |list: &[Change]| -> Vec<Change> {
+            let gone = tip.iter().filter(renewed).map(key).collect::<Vec<_>>();
+            list.iter()
+                .filter(|change| !gone.contains(&key(change)))
+                .cloned()
+                .collect()
+        };
+        let lists = [base, ours, tip, now].map(rest);
+        return merges_changes(lists.each_ref().map(Vec::as_slice));
+    }
+    if rebound && merges_changes([base, ours, tip, &[]]).is_ok() {
+        return ensure(now == ours, || {
+            format!("the run's new rule has {now:?}, not {ours:?}")
+        });
+    }
+    merges_changes([base, ours, tip, now])
+}
+
 /// A replay reports each conflict once: `expected` is, for each, what its line
 /// names.
 fn reported(conflicts: &[String], expected: &[Vec<String>]) -> Verdict {
@@ -681,6 +723,39 @@ mod tests {
         let (old, new) = ([change(1, 1, false)], [change(1, 2, false)]);
         assert_eq!(merges_changes([&old, &old, &new, &new]), Ok(()));
         assert!(merges_changes([&old, &old, &new, &old]).is_err());
+    }
+
+    #[test]
+    fn a_binding_that_goes_or_loses_a_change_is_seen() {
+        let of = |numbers: &[u64]| -> Vec<Change> {
+            numbers.iter().map(|n| change(*n, 1, false)).collect()
+        };
+        let judged = |ids, [base, ours, tip, now]: [&[u64]; 4]| {
+            slot_merges(ids, [&of(base), &of(ours), &of(tip), &of(now)])
+        };
+        // The fold took the binding while the run added a change.
+        let fold = [Some("5a"), Some("5a"), None];
+        assert_eq!(judged(fold, [&[1], &[1, 2], &[], &[2]]), Ok(()));
+        assert!(judged(fold, [&[1], &[1, 2], &[], &[]]).is_err());
+        // The run retired its binding; the default branch has a live one.
+        let retired = [Some("42"), None, Some("7")];
+        assert_eq!(judged(retired, [&[1], &[], &[2], &[2]]), Ok(()));
+        assert!(judged(retired, [&[1], &[], &[2], &[]]).is_err());
+        // A true conflict keeps both runs' changes.
+        let conflict = [None, Some("41"), Some("42")];
+        assert_eq!(judged(conflict, [&[], &[1], &[2], &[1, 2]]), Ok(()));
+        assert!(judged(conflict, [&[], &[1], &[2], &[1]]).is_err());
+        // The list is emptied: the new rule keeps the run's.
+        let emptied = [Some("41"), Some("42"), None];
+        assert_eq!(judged(emptied, [&[1], &[1], &[], &[1]]), Ok(()));
+        assert!(judged(emptied, [&[1], &[1], &[], &[]]).is_err());
+        assert!(judged(emptied, [&[1], &[1], &[], &[2]]).is_err());
+        // Renewed on the default branch's new rule, removed by the run.
+        let (old, new) = ([change(1, 1, false)], [change(1, 2, false)]);
+        let renewed = |now: &[Change]| slot_merges(retired, [&old, &[], &new, now]);
+        assert_eq!(renewed(&new), Ok(()));
+        assert!(renewed(&[]).is_err());
+        assert!(renewed(&old).is_err());
     }
 
     #[test]
