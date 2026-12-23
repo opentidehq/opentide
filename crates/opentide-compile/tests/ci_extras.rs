@@ -817,6 +817,18 @@ fn the_github_staging_cleanup_runs_for_closed_unmerged_pull_requests() {
             .collect::<Vec<_>>(),
         ["closed"]
     );
+    // Only a pull request into the default branch: one closed into another
+    // branch (a stacked pull request) is left to the schedule's answers.
+    assert_eq!(
+        on.get("pull_request")
+            .and_then(|event| event.get("branches"))
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(Json::as_str)
+            .collect::<Vec<_>>(),
+        ["main"]
+    );
     assert!(on.get("schedule").is_some() && on.get("push").is_none());
     let permissions = root.get("permissions").unwrap();
     assert_eq!(
@@ -1304,5 +1316,47 @@ fn the_staging_cleanup_publishes_whenever_its_retire_started() {
         Some(
             "rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done"
         )
+    );
+}
+
+/// The GitHub staging cleanup maps the tenants' secrets into its retire step
+/// alone: the checkout, the install and the publish never see them, nor
+/// does the job's environment.
+#[test]
+fn the_github_staging_cleanup_gives_the_secrets_to_its_retire_alone() {
+    let mut options = options(Provider::GitHub);
+    options.credentials = IndexMap::from([(
+        "sentinel".to_owned(),
+        vec!["AZURE_CLIENT_SECRET".to_owned()],
+    )]);
+    let (_, text) = render_cleanup(&options).unwrap().unwrap();
+    assert!(text.contains("secrets.AZURE_CLIENT_SECRET"), "{text}");
+    let root = data(&text);
+    let job = root
+        .get("jobs")
+        .and_then(|jobs| jobs.get("staging_cleanup"))
+        .unwrap();
+    assert!(job.get("env").is_none(), "{text}");
+    let holds = |step: &Json| {
+        step.get("env")
+            .and_then(|env| env.get("AZURE_CLIENT_SECRET"))
+            .is_some()
+    };
+    let holding: Vec<_> = steps(job)
+        .iter()
+        .filter(|step| holds(step))
+        .map(|step| step.get("id").and_then(Json::as_str).unwrap_or_default())
+        .collect();
+    assert_eq!(holding, ["retire"], "{text}");
+    let retire = steps(job)
+        .iter()
+        .find(|step| step.get("id").and_then(Json::as_str) == Some("retire"))
+        .unwrap();
+    assert_eq!(
+        retire
+            .get("env")
+            .and_then(|env| env.get("GITHUB_TOKEN"))
+            .and_then(Json::as_str),
+        Some("${{ github.token }}")
     );
 }

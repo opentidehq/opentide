@@ -12864,7 +12864,7 @@ impl SysdigPolicies {
     /// Rule 42, named *name*, and *policies* (`(id, rule names)`).
     fn new(name: &str, policies: &[(i64, &[&str])]) -> Self {
         let rules = Json::parse(&format!(
-            r#"{{"42": {{"id": 42, "version": 1, "name": "{name}"}}}}"#
+            r#"{{"42": {{"id": 42, "version": 1, "name": "{name}", "tags": []}}}}"#
         ))
         .unwrap();
         let listed: Vec<String> = policies
@@ -12895,7 +12895,7 @@ impl SysdigPolicies {
     /// Adds tuning *id* of the rule named *name*, as another create left it.
     fn add_tuning(&self, id: &str, name: &str) {
         let tuning = Json::parse(&format!(
-            r#"{{"id": {id}, "version": 1, "name": "{name}", "details": {{"append": true}}}}"#
+            r#"{{"id": {id}, "version": 1, "name": "{name}", "tags": [], "details": {{"append": true}}}}"#
         ))
         .unwrap();
         let mut held = self.0.lock().unwrap();
@@ -14092,12 +14092,21 @@ fn sysdig_a_pruned_rule_leaves_every_policy_holding_it() {
 
 /// A prune leaves the policies holding the name the binding records, which
 /// comes first: the tenant's rule answers another name here, which no policy
-/// holds.
+/// holds, while the lookup of the recorded name lists it.
 #[test]
 fn sysdig_a_pruned_rule_leaves_the_policies_holding_its_recorded_name() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let stand = SysdigPolicies::new("Renamed on the tenant", &[(101, &["Recorded rule"])]);
     let server = stand.mount(&rt);
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::path("/api/secure/rules/groups"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 42, "name": "Recorded rule"}]"#),
+            )
+            .with_priority(1)
+            .mount(&server),
+    );
     let uuid = "00000000-0000-4000-8099-000000000306";
     let ws = sysdig_bound(
         &server,
@@ -14116,6 +14125,45 @@ fn sysdig_a_pruned_rule_leaves_the_policies_holding_its_recorded_name() {
     let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
     assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
     assert_eq!(stand.holding("Recorded rule"), Vec::<String>::new());
+}
+
+/// A prune whose rule its read found, but which the lookup of the recorded
+/// name does not list, fails with nothing written (sysdig-1.25, Retire one
+/// rule step 1): the read and the lookup disagree, so neither proves the
+/// rule gone, and the policies keep the name.
+#[test]
+fn sysdig_a_pruned_rule_its_lookup_does_not_list_fails_with_nothing_written() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Renamed on the tenant", &[(101, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000307";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        None,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        prune: true,
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 1);
+    let rows = rows(&sent);
+    assert_eq!(rows.len(), 1, "{err}");
+    assert_eq!(rows[0].0, "failed", "{err}");
+    assert!(
+        rows[0].1.as_deref().is_some_and(|error| error.contains(
+            "its read found rule 42, but the lookup does not list it; rule 42 was not taken out \
+             of its policies or deleted"
+        )),
+        "{rows:?}"
+    );
+    assert!(err.contains("sysdig_rule_lookup_failed"), "{err}");
+    assert_eq!(stand.holding("Recorded rule"), ["101".to_owned()]);
 }
 
 /// Mounts the runtime policy `p7` (id 7) on *server*, listed and read by id,
