@@ -135,7 +135,7 @@ stage      = ( "filter" | "where" ) expr
            | [ "sql" ] [ "inner" | "left" | "outer" ] "join" branch,+ [ "on" key,+ ]
            | "union" "(" query ")",+
            | "transpose" expr [ "on" items ] [ "with_totals" ] [ "limit" number ]
-           | "compare" [ name "=" ] call
+           | "compare" items                                // one is documented; a list is read, as nothing says it is refused
            | "top" number items [ "by" items ]
            | any other word, its body skipped to the next pipe
 items      = ( [ name "=" ] expr ),+                         // name = an identifier, or a string for a label

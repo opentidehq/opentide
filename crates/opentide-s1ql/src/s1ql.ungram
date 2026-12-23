@@ -137,7 +137,9 @@ UnionStage = '|' 'command' Branch (',' Branch)*
 
 TransposeStage = '|' 'command' Expr OnClause? 'with_totals'? ('limit' 'number')?
 
-CompareStage = '|' 'command' Assignment
+// SentinelOne documents one range. A list is read too: it publishes no grammar, and nothing it
+// says or that was measured on a tenant refuses one.
+CompareStage = '|' 'command' Assignment (',' Assignment)*
 
 TopStage = '|' 'command' 'number' Assignment (',' Assignment)* ByClause?
 

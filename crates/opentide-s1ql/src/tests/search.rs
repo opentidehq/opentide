@@ -68,6 +68,8 @@ fn every_documented_command_parses() {
         "| union (x = 1), (y = 1 | limit 3) | limit 5",
         "a = 1 | group n = count() by t, h | transpose h on t with_totals limit 5",
         "a = 1 | group n = count() by t | compare timeshift('-1d')",
+        // Not documented, and not known to be refused.
+        "a = 1 | group n = count() by t | compare timeshift('-1d'), w = timeshift('-7d')",
         "a = 1 | top 5 count() by b",
         "a = 1 | let x = array_filter(b, func(e) -> e > 1)",
         "a = 1 | let x = (a + b).len(), y = lower(c).substr(1).len()",
@@ -135,9 +137,6 @@ fn a_hunt_that_does_not_parse_has_one_finding() {
         "a = 1 | transpose",
         "a = 1 | transpose b limit x",
         "a = 1 | compare",
-        // One assignment, as its grammar says.
-        "a = 1 | compare timeshift('-1d'), timeshift('-2d')",
-        "| compare a,",
         "a = 1 | top count() by a",
         "a = 1 | let f = func(x) ->",
         "a = 1 )",

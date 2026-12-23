@@ -2851,7 +2851,7 @@ impl TransposeStage {
     }
 }
 
-/// `CompareStage = '|' 'command' Assignment`
+/// `CompareStage = '|' 'command' Assignment (',' Assignment)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CompareStage {
     syntax: SyntaxNode,
@@ -2874,11 +2874,12 @@ impl CompareStage {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
         probe.token("command_token", self.command_token(), &[T![command] as u16]);
-        probe.node(
-            "assignment",
-            self.assignment(),
+        probe.nodes(
+            "assignments",
+            self.assignments(),
             &[SyntaxKind::ASSIGNMENT as u16],
         );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn pipe_token(&self) -> Option<SyntaxToken> {
@@ -2888,9 +2889,13 @@ impl CompareStage {
     pub fn command_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![command])
     }
-    /// The `Assignment` child.
-    pub fn assignment(&self) -> Option<Assignment> {
-        support::child(&self.syntax)
+    /// The `Assignment` children.
+    pub fn assignments(&self) -> AstChildren<Assignment> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
@@ -5317,11 +5322,15 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::COMPARE_STAGE as u16,
         name: "CompareStage",
-        text: "'|' 'command' Assignment",
+        text: "'|' 'command' Assignment (',' Assignment)*",
         rule: Rule::Seq(&[
             Rule::Kind(T![|] as u16),
             Rule::Kind(T![command] as u16),
             Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            ])),
         ]),
     },
     NodeRule {

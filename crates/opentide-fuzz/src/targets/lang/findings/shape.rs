@@ -71,7 +71,7 @@ mod tests {
         assert_eq!(s1ql("a = 1 and b in ('x', -2)"), None);
         assert_eq!(s1ql("a = 1 | group n = count() by b | sort -n"), None);
         assert_eq!(s1ql("a = (1"), None);
-        // The parsers took these with no error, and the grammars do not have them.
+        // The parsers took these with no error when the grammars did not have them.
         assert_eq!(s1ql("| compare a, b"), None);
         assert_eq!(sigma("a: &x 1\nb: !!str *x\n"), None);
         assert_eq!(sigma("detection:\n  s:\n    a: b\n  condition: s\n"), None);
