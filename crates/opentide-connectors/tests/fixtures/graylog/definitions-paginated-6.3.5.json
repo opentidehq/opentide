@@ -1,0 +1,136 @@
+{
+  "query": "",
+  "pagination": {
+    "total": 2,
+    "count": 2,
+    "page": 1,
+    "per_page": 100
+  },
+  "total": 0,
+  "sort": "title",
+  "order": "asc",
+  "elements": [
+    {
+      "_scope": "DEFAULT",
+      "id": "6b2b4ad74dcc35a09e1e3191",
+      "title": "A definition",
+      "description": "A description.\n\nopentide: 00000000-0000-4000-8003-000000000060",
+      "updated_at": "2026-12-23T04:15:19.968Z",
+      "matched_at": null,
+      "priority": 2,
+      "alert": false,
+      "config": {
+        "type": "aggregation-v1",
+        "query": "EventID:1",
+        "query_parameters": [],
+        "filters": [],
+        "streams": [
+          "6b2b4aad4dcc35a09e1e2dd1"
+        ],
+        "stream_categories": [],
+        "group_by": [],
+        "series": [],
+        "conditions": null,
+        "search_within_ms": 300000,
+        "execute_every_ms": 300000,
+        "use_cron_scheduling": false,
+        "cron_expression": null,
+        "cron_timezone": null,
+        "event_limit": 10
+      },
+      "field_spec": {},
+      "key_spec": [],
+      "notification_settings": {
+        "grace_period_ms": 0,
+        "backlog_size": 0
+      },
+      "notifications": [],
+      "storage": [
+        {
+          "type": "persist-to-streams-v1",
+          "streams": [
+            "000000000000000000000002"
+          ]
+        }
+      ],
+      "scheduler": {
+        "status": null,
+        "next_time": null,
+        "triggered_at": null,
+        "queued_notifications": 0,
+        "data": null,
+        "is_scheduled": false
+      },
+      "state": "DISABLED"
+    },
+    {
+      "_scope": "GRAYLOG_NONDELETEABLE_SCOPE",
+      "id": "6b2b4aa24dcc35a09e1e2cf8",
+      "title": "System notification events",
+      "description": "Reserved event definition for system notification events",
+      "updated_at": "2026-12-23T04:14:26.226Z",
+      "matched_at": "2026-12-23T04:14:34.277Z",
+      "priority": 1,
+      "alert": false,
+      "config": {
+        "type": "system-notifications-v1"
+      },
+      "field_spec": {},
+      "key_spec": [],
+      "notification_settings": {
+        "grace_period_ms": 0,
+        "backlog_size": 0
+      },
+      "notifications": [],
+      "storage": [
+        {
+          "type": "persist-to-streams-v1",
+          "streams": [
+            "000000000000000000000003"
+          ]
+        }
+      ],
+      "scheduler": {
+        "status": null,
+        "next_time": null,
+        "triggered_at": null,
+        "queued_notifications": 0,
+        "data": null,
+        "is_scheduled": false
+      },
+      "state": "ENABLED"
+    }
+  ],
+  "attributes": [
+    {
+      "id": "title",
+      "title": "Title",
+      "type": "STRING",
+      "sortable": true
+    },
+    {
+      "id": "description",
+      "title": "Description",
+      "type": "STRING",
+      "sortable": true
+    },
+    {
+      "id": "priority",
+      "title": "Priority",
+      "type": "INT",
+      "sortable": true
+    },
+    {
+      "id": "status",
+      "title": "Status",
+      "type": "BOOLEAN",
+      "sortable": false
+    }
+  ],
+  "defaults": {
+    "sort": {
+      "id": "title",
+      "direction": "ASC"
+    }
+  }
+}
