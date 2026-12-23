@@ -144,19 +144,26 @@ def platform_toml(
 # ------------------------------------------------------------------------------------------
 
 
+def marker_line(uuid: str) -> str:
+    """What a description ends with below 7.2, where Graylog keeps no tags: the paragraph the rule
+    *uuid* is found by (graylog-1.0, "Pull-request staging")."""
+    return f"\n\nopentide: {uuid}"
+
+
 def adapt(entity: Mapping[str, Any], version: Version) -> dict[str, Any]:
     """The definition a server of *version* must hold for the dry run's *entity* (7.2's shape).
 
     * below 7.2: no ``tags`` or ``tactics_techniques``; the ATT&CK ids go into the description
       (``\\n\\nATT&CK: T1, T2``) and an ``attack_techniques`` event field (unless the block has
-      its own);
+      its own); the marker is the description's last paragraph, not the first tag
+      (:func:`marker_line`);
     * below 7.1: no ``event_summary_template``, and Informational (0) is Low's 1.
     """
     held = copy.deepcopy(dict(entity))
     held.pop("share_request", None)
     if not takes_tags(version):
         ids = list(held.pop("tactics_techniques", None) or [])
-        held.pop("tags", None)
+        tags = held.pop("tags", None) or []
         if ids:
             held["description"] = f"{held.get('description', '')}\n\nATT&CK: {', '.join(ids)}"
             spec = held.setdefault("field_spec", {})
@@ -169,6 +176,9 @@ def adapt(entity: Mapping[str, Any], version: Version) -> dict[str, Any]:
                     ],
                 },
             )
+        marker = next((t.removeprefix("opentide.") for t in tags if t.startswith("opentide.")), "")
+        if marker:
+            held["description"] = f"{held.get('description', '')}{marker_line(marker)}"
     if not takes_summary(version):
         held.pop("event_summary_template", None)
         if held.get("priority") == 0:

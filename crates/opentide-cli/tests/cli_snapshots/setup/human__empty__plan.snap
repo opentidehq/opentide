@@ -24,6 +24,7 @@ exit: 0
 ␛[1mplatforms␛[0m
   ␛[2mskip␛[0m  ␛[1m.opentide/configurations/platforms/sentinel.toml␛[0m
 ␛[1mci␛[0m
+  create  ␛[1m.github/workflows/opentide-staging-cleanup.yml␛[0m
   create  ␛[1m.github/workflows/opentide.yml␛[0m
 ␛[1menv␛[0m
   create  ␛[1m.env.example␛[0m
@@ -34,7 +35,7 @@ exit: 0
 ␛[1mmcp␛[0m
   create  ␛[1m.vscode/mcp.json␛[0m
 
-␛[1mPlan:␛[0m 20 files to write (19 new, 1 changed) · nothing written
+␛[1mPlan:␛[0m 21 files to write (20 new, 1 changed) · nothing written
 
 ━━━ stderr
 ␛[1m␛[33mwarning:␛[0m This folder is not a git repository yet, so the pipeline targets "main"; create it on that

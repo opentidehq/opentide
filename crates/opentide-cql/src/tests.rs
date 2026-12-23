@@ -1076,6 +1076,8 @@ fn cps_vendor_tag_metadata_and_custom_names_are_never_reported() {
     no_field_finding("#Vendor=okta @rawstring=x #event.kind=event");
     // CPS names an extension with a capital where it leaves the schema.
     no_field_finding("#Vendor=okta observer.Fictional_fld=x Parser.versoin=1");
+    // Even one that is an ECS field in another case.
+    no_field_finding("#Vendor=okta process.Name=x");
     // The catalog's own CPS names.
     no_field_finding("#Vendor=okta process.name=x ecs.version=1");
 }
