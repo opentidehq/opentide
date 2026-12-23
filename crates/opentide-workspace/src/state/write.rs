@@ -9,9 +9,10 @@
 
 use std::path::{Path, PathBuf};
 
+use super::fold::id_of;
 use super::inflight::{Change, DeploymentRecord};
 use super::shard::{ExternalId, Shard, StateError};
-use super::sysdig::SysdigBinding;
+use super::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
 use crate::fs::WriteFs;
 use serde_json::Value;
 
@@ -297,7 +298,12 @@ pub fn inflight_derived(
 
 /// [`record_sysdig`] for a pull or merge request run: the inflight id
 /// record binds the tenant's Sysdig rule as *binding* says and lists
-/// *change*.
+/// *change*. A rule the record named before and *binding* does not goes to
+/// its `duplicates`, for the staging cleanup, unless the run *ended* it or
+/// the shard names it (deployment-state 1.38). A *binding* that names the
+/// shard's rule neither as its own nor as the one it replaces is made to
+/// replace it once that rule is gone from the tenant ([`over_shard`]). One
+/// write: no id is ever in neither place.
 ///
 /// # Errors
 ///
@@ -308,10 +314,51 @@ pub fn inflight_sysdig(
     object_uuid: &str,
     tenant: &str,
     binding: &SysdigBinding,
+    ended: &OffTenant,
     change: &Change,
 ) -> Result<String, StateError> {
+    // A shard that cannot be read binds nothing here: the run's own read of
+    // it refused the rule first.
+    let shards = Shard::load(fs, workspace, object_uuid)
+        .ok()
+        .and_then(|shard| shard.sysdig_binding(tenant));
     inflight_write(fs, workspace, object_uuid, |record| {
-        record.bind_sysdig(tenant, binding, change.clone())
+        let former = record.sysdig_binding(tenant);
+        let (binding, pending) = over_shard(binding, former.as_ref(), shards.as_ref(), ended);
+        let named = |id: &str| {
+            [Some(&binding), shards.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|bound| names(bound, id))
+        };
+        // A displaced id stays under `displaced`.
+        let displaced = |id: &str| {
+            record
+                .displaced
+                .get(super::sysdig::PLATFORM)
+                .and_then(|tenants| tenants.get(tenant.trim()))
+                .is_some_and(|listed| listed.iter().any(|listed| id_of(listed) == id))
+        };
+        let mut list: Vec<Value> = record
+            .duplicates
+            .get(super::sysdig::PLATFORM)
+            .and_then(|tenants| tenants.get(tenant.trim()))
+            .into_iter()
+            .flatten()
+            .filter(|listed| !named(id_of(listed)))
+            .cloned()
+            .collect();
+        for left in former.iter().flat_map(each_named).chain(pending) {
+            if !named(&left.id)
+                && !ended.holds(&left.id)
+                && !displaced(&left.id)
+                && let Err(at) = list.binary_search_by(|listed| id_of(listed).cmp(&left.id))
+            {
+                list.insert(at, super::sysdig::object(&left.id, &left.recorded));
+            }
+        }
+        record.set_duplicates(super::sysdig::PLATFORM, tenant, list)?;
+        record.bind_sysdig(tenant, &binding, change.clone())
     })
     .map_err(|error| {
         StateError::new(
@@ -327,6 +374,57 @@ pub fn inflight_sysdig(
             ),
         )
     })
+}
+
+/// Whether *binding* names rule *id*: as its own, or as the one it replaces.
+fn names(binding: &SysdigBinding, id: &str) -> bool {
+    each_named(binding).iter().any(|named| named.id == id)
+}
+
+/// The rules *binding* names, each as a binding that replaces nothing: its
+/// own, then the one it replaces, whose policies it does not know.
+fn each_named(binding: &SysdigBinding) -> Vec<SysdigBinding> {
+    let own = binding.recorded.clone().replacing(None);
+    let replaced = binding.recorded.replaces.as_ref().map(|old| {
+        let recorded = Recorded::new(old.name.clone(), Vec::new()).with_tuning(old.tuning);
+        SysdigBinding::new(old.id.clone(), recorded)
+    });
+    std::iter::once(SysdigBinding::new(binding.id.clone(), own))
+        .chain(replaced)
+        .collect()
+}
+
+/// *binding* as the inflight id record keeps it over *shards*, the binding
+/// the run could not write, and the rule it was still to retire when the
+/// shard's takes that place. The record wins over the shard only while it
+/// says its rule replaces the shard's, so it goes on saying so once the
+/// shard's rule is gone from the tenant: when this run retired it, or when
+/// the *former* binding already replaced it.
+fn over_shard(
+    binding: &SysdigBinding,
+    former: Option<&SysdigBinding>,
+    shards: Option<&SysdigBinding>,
+    ended: &OffTenant,
+) -> (SysdigBinding, Option<SysdigBinding>) {
+    let mut kept = binding.clone();
+    let Some(shards) = shards.filter(|shards| shards.id != binding.id) else {
+        return (kept, None);
+    };
+    let held = former
+        .and_then(|former| former.recorded.replaces.clone())
+        .filter(|old| old.id == shards.id);
+    let retired = || {
+        ended.retired.contains(&shards.id).then(|| {
+            Replaced::new(shards.id.clone(), shards.recorded.name.clone())
+                .with_tuning(shards.recorded.tuning)
+        })
+    };
+    let Some(old) = held.or_else(retired) else {
+        return (kept, None);
+    };
+    let pending = each_named(binding).into_iter().nth(1);
+    kept.recorded.replaces = Some(old);
+    (kept, pending)
 }
 
 /// Whether the shard's binding of *tenant* of *platform* is the one a pull or
@@ -350,10 +448,7 @@ fn shard_wins(
 }
 
 /// [`inflight_used`] for Sysdig: *binding*, as the run left it, is recorded
-/// whole with *change*, unless the shard's binding is the one it used. A
-/// binding that replaces the shard's keeps its `replaces` when the run
-/// finished the replacement: such a run cannot write the shard, whose
-/// deleted rule would else win over the record's.
+/// whole with *change*, unless the shard's binding is the one it used.
 ///
 /// # Errors
 ///
@@ -363,24 +458,15 @@ pub fn inflight_sysdig_used(
     workspace: &Path,
     object_uuid: &str,
     tenant: &str,
-    binding: &super::sysdig::SysdigBinding,
+    binding: &SysdigBinding,
+    ended: &OffTenant,
     change: &Change,
 ) -> Result<(), StateError> {
     let platform = super::sysdig::PLATFORM;
     if shard_wins(fs, workspace, object_uuid, platform, tenant) {
         return Ok(());
     }
-    let mut binding = binding.clone();
-    if binding.recorded.replaces.is_none()
-        && let Ok(shard) = Shard::load(fs, workspace, object_uuid)
-        && let Ok(record) = DeploymentRecord::load(fs, workspace, object_uuid)
-        && record.replaces_shards(&shard, platform, tenant)
-    {
-        binding.recorded.replaces = record
-            .sysdig_binding(tenant)
-            .and_then(|held| held.recorded.replaces);
-    }
-    inflight_sysdig(fs, workspace, object_uuid, tenant, &binding, change).map(|_| ())
+    inflight_sysdig(fs, workspace, object_uuid, tenant, binding, ended, change).map(|_| ())
 }
 
 /// The id the rule's inflight id record binds on *tenant* of *platform*, for
@@ -928,7 +1014,8 @@ mod inflight_tests {
 
     use super::super::inflight::{Change, DeploymentRecord, Forge, record_dir};
     use super::super::shard::{ExternalId, Shard};
-    use super::{inflight_created, inflight_deleted, inflight_derived};
+    use super::super::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
+    use super::{inflight_created, inflight_deleted, inflight_derived, inflight_sysdig};
     use serde_json::{Value, json};
 
     const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
@@ -1147,12 +1234,21 @@ mod inflight_tests {
     /// the record's alone.
     #[test]
     fn a_sysdig_binding_is_recorded_whole_and_used_in_the_record() {
-        use super::{inflight_sysdig, inflight_used};
+        use super::inflight_used;
         let dir = tempfile::tempdir().unwrap();
         let ws = dir.path();
         let bound = sysdig("42", vec![101]);
         assert_eq!(
-            inflight_sysdig(&OsFs, ws, UUID, " lab ", &bound, &change(7)).unwrap(),
+            inflight_sysdig(
+                &OsFs,
+                ws,
+                UUID,
+                " lab ",
+                &bound,
+                &OffTenant::default(),
+                &change(7)
+            )
+            .unwrap(),
             "42"
         );
         let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
@@ -1205,7 +1301,16 @@ mod inflight_tests {
                 record.changes_of("sysdig", "lab").to_vec(),
             )
         };
-        inflight_sysdig(&OsFs, ws, UUID, "lab", &renamed(vec![101]), &change(7)).unwrap();
+        inflight_sysdig(
+            &OsFs,
+            ws,
+            UUID,
+            "lab",
+            &renamed(vec![101]),
+            &OffTenant::default(),
+            &change(7),
+        )
+        .unwrap();
         // Another pull request's run used it.
         let used = inflight_used(&OsFs, ws, UUID, "sysdig", "lab", &change(41)).unwrap();
         assert_eq!(used.as_deref(), Some("60"));
@@ -1214,16 +1319,229 @@ mod inflight_tests {
             (Some(renamed(vec![101])), vec![change(7), change(41)])
         );
         // One that moved it to another policy records that too.
-        inflight_sysdig_used(&OsFs, ws, UUID, "lab", &renamed(vec![102]), &change(42)).unwrap();
+        inflight_sysdig_used(
+            &OsFs,
+            ws,
+            UUID,
+            "lab",
+            &renamed(vec![102]),
+            &OffTenant::default(),
+            &change(42),
+        )
+        .unwrap();
         let listed = vec![change(7), change(41), change(42)];
         assert_eq!(held(), (Some(renamed(vec![102])), listed.clone()));
         // One that deleted rule 50 still says it is replaced: the shard binds it.
         let finished = sysdig("60", vec![103]);
-        inflight_sysdig_used(&OsFs, ws, UUID, "lab", &finished, &change(42)).unwrap();
+        inflight_sysdig_used(
+            &OsFs,
+            ws,
+            UUID,
+            "lab",
+            &finished,
+            &OffTenant::default(),
+            &change(42),
+        )
+        .unwrap();
         assert_eq!(held(), (Some(renamed(vec![103])), listed));
         inflight_deleted(&OsFs, ws, UUID, "sysdig", "lab").unwrap();
         assert_eq!(held(), (None, vec![]));
         assert_eq!(Shard::load(&OsFs, ws, UUID).unwrap(), shard_before);
+    }
+
+    /// A Sysdig binding of rule *id* named *name*, replacing *replaces*.
+    fn renamed(id: &str, name: &str, replaces: Option<(&str, &str)>) -> SysdigBinding {
+        let old = replaces.map(|(id, name)| Replaced::new(id, name));
+        SysdigBinding::new(id, Recorded::new(name, vec![101]).replacing(old))
+    }
+
+    /// The writes of deployment-state 1.38, one row each: the shard's
+    /// binding, the record's, what the run bound and ended, then the record's
+    /// binding and its `duplicates` (the ids, in order).
+    #[test]
+    fn a_sysdig_rule_the_record_stops_naming_is_listed_unless_it_is_gone_or_in_use() {
+        type Bound<'b> = (&'b str, &'b str, Option<(&'b str, &'b str)>);
+        struct Row<'b> {
+            case: &'b str,
+            shard: Option<Bound<'b>>,
+            record: Option<Bound<'b>>,
+            bound: Bound<'b>,
+            retired: &'b [&'b str],
+            gone: &'b [&'b str],
+            replaces: Option<(&'b str, &'b str)>,
+            duplicates: &'b [&'b str],
+        }
+        let old = Some(("42", "Old"));
+        let row = |case, bound| Row {
+            case,
+            shard: Some(("42", "Old", None)),
+            record: Some(("43", "New", old)),
+            bound,
+            retired: &[],
+            gone: &[],
+            replaces: old,
+            duplicates: &[],
+        };
+        let rows = [
+            Row {
+                duplicates: &["43"],
+                ..row("renamed again", ("44", "Third", old))
+            },
+            Row {
+                gone: &["43"],
+                ..row("renamed again, its rule gone", ("44", "Third", old))
+            },
+            Row {
+                retired: &["43"],
+                ..row("renamed again, its rule retired", ("44", "Third", None))
+            },
+            Row {
+                duplicates: &["43"],
+                ..row(
+                    "renamed again, its rule not retired yet",
+                    ("44", "Third", Some(("43", "New"))),
+                )
+            },
+            Row {
+                replaces: None,
+                duplicates: &["43"],
+                ..row("back to the shard's rule", ("42", "Old", None))
+            },
+            row("the same rule", ("43", "New", old)),
+            Row {
+                record: None,
+                retired: &["42"],
+                ..row("the shard's rule retired", ("43", "New", None))
+            },
+            Row {
+                record: None,
+                gone: &["42"],
+                replaces: None,
+                ..row("the shard's rule gone", ("43", "New", None))
+            },
+            Row {
+                record: Some(("60", "Stray", Some(("61", "Older")))),
+                duplicates: &["60", "61"],
+                ..row("a record that replaces another rule", ("44", "Third", old))
+            },
+            Row {
+                shard: Some(("42", "Old", Some(("41", "Oldest")))),
+                record: Some(("41", "Oldest", None)),
+                ..row("a rule the shard's replaces", ("44", "Third", old))
+            },
+            Row {
+                shard: None,
+                replaces: Some(("43", "New")),
+                duplicates: &["42"],
+                ..row(
+                    "no shard, two pending",
+                    ("44", "Third", Some(("43", "New"))),
+                )
+            },
+            Row {
+                shard: None,
+                retired: &["43", "42"],
+                replaces: None,
+                ..row("no shard, both retired", ("44", "Third", None))
+            },
+        ];
+        for row in rows {
+            let case = row.case;
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let binding = |(id, name, replaces): Bound<'_>| renamed(id, name, replaces);
+            if let Some(held) = row.shard {
+                let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+                shard.set_sysdig("lab", &binding(held)).unwrap();
+                shard.save(&OsFs).unwrap();
+            }
+            if let Some(held) = row.record {
+                let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+                record
+                    .bind_sysdig("lab", &binding(held), change(7))
+                    .unwrap();
+                record.save(&OsFs).unwrap();
+            }
+            let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+            let ended = OffTenant {
+                retired: ids(row.retired),
+                gone: ids(row.gone),
+            };
+            let bound = binding(row.bound);
+            let stored =
+                inflight_sysdig(&OsFs, ws, UUID, " lab ", &bound, &ended, &change(41)).unwrap();
+            assert_eq!(stored, row.bound.0, "{case}");
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            assert_eq!(
+                record.sysdig_binding("lab"),
+                Some(renamed(row.bound.0, row.bound.1, row.replaces)),
+                "{case}"
+            );
+            let listed: Vec<&str> = record
+                .duplicates
+                .get("sysdig")
+                .and_then(|tenants| tenants.get("lab"))
+                .into_iter()
+                .flatten()
+                .map(super::id_of)
+                .collect();
+            assert_eq!(listed, row.duplicates, "{case}");
+        }
+    }
+
+    /// What `duplicates` and `displaced` hold already: each id once, sorted;
+    /// one bound again leaves the list, one displaced stays where it is; and
+    /// a tuning is listed as one, without the rule it replaced.
+    #[test]
+    fn a_listed_sysdig_rule_is_whole_and_leaves_the_list_once_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        let mut tuning = renamed("43", "New", None);
+        tuning.recorded = Recorded::new("New", vec![]).with_tuning(true);
+        tuning.recorded.replaces = Some(Replaced::new("40", "Older").with_tuning(true));
+        record.bind_sysdig("lab", &tuning, change(7)).unwrap();
+        let entry = |id: &str| serde_json::json!({"id": id, "name": "Kept", "policies": []});
+        record
+            .set_duplicates("sysdig", "lab", vec![entry("41"), entry("44")])
+            .unwrap();
+        record.save(&OsFs).unwrap();
+        let write = |id: &str| {
+            let none = OffTenant::default();
+            inflight_sysdig(
+                &OsFs,
+                ws,
+                UUID,
+                "lab",
+                &renamed(id, "Next", None),
+                &none,
+                &change(7),
+            )
+            .unwrap();
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            record
+                .duplicates
+                .get("sysdig")
+                .map(|tenants| tenants["lab"].clone())
+        };
+        let older =
+            serde_json::json!({"id": "40", "name": "Older", "policies": [], "tuning": true});
+        let new = serde_json::json!({"id": "43", "name": "New", "policies": [], "tuning": true});
+        let next = |id: &str| serde_json::json!({"id": id, "name": "Next", "policies": [101]});
+        assert_eq!(
+            write("44"),
+            Some(vec![older.clone(), entry("41"), new.clone()])
+        );
+        assert_eq!(
+            write("41"),
+            Some(vec![older.clone(), new.clone(), next("44")])
+        );
+        let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        record
+            .set_displaced("sysdig", "lab", vec![entry("41")])
+            .unwrap();
+        record.save(&OsFs).unwrap();
+        assert_eq!(write("45"), Some(vec![older, new, next("44")]));
     }
 
     /// A record that replaces another rule than the shard's does not win: the
@@ -1239,11 +1557,29 @@ mod inflight_tests {
         shard.save(&OsFs).unwrap();
         let mut renamed = sysdig("60", vec![101]);
         renamed.recorded.replaces = Some(Replaced::new("51", "former"));
-        inflight_sysdig(&OsFs, ws, UUID, "lab", &renamed, &change(7)).unwrap();
+        inflight_sysdig(
+            &OsFs,
+            ws,
+            UUID,
+            "lab",
+            &renamed,
+            &OffTenant::default(),
+            &change(7),
+        )
+        .unwrap();
         let before = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
         let used = inflight_used(&OsFs, ws, UUID, "sysdig", "lab", &change(41)).unwrap();
         assert_eq!(used, None);
-        inflight_sysdig_used(&OsFs, ws, UUID, "lab", &sysdig("50", vec![]), &change(41)).unwrap();
+        inflight_sysdig_used(
+            &OsFs,
+            ws,
+            UUID,
+            "lab",
+            &sysdig("50", vec![]),
+            &OffTenant::default(),
+            &change(41),
+        )
+        .unwrap();
         inflight_deleted(&OsFs, ws, UUID, "sysdig", "lab").unwrap();
         assert_eq!(DeploymentRecord::load(&OsFs, ws, UUID).unwrap(), before);
     }

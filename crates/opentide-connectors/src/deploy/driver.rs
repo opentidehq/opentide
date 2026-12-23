@@ -16,7 +16,7 @@ use std::path::Path;
 use opentide_workspace::fs::WriteFs;
 use opentide_workspace::state::inflight::Change;
 use opentide_workspace::state::shard::{ExternalId, StateError};
-use opentide_workspace::state::sysdig::SysdigBinding;
+use opentide_workspace::state::sysdig::{OffTenant, SysdigBinding};
 use opentide_workspace::state::{
     inflight_created, inflight_deleted, inflight_sysdig, inflight_sysdig_used, inflight_used,
     record_created, record_deleted, record_sysdig,
@@ -184,13 +184,15 @@ fn apply_inflight(
 /// Applies *change* with the Sysdig *binding* the deploy left (#3448): a
 /// forget forgets; an id recorded, kept or left as it was is written as the
 /// binding, in the object form, so the policies a failed deploy joined or
-/// left are recorded too. The effect is [`StateEffect::Recorded`] only for a
+/// left are recorded too. *ended* are the rules it deleted or found gone, for
+/// a run that writes the inflight id record. The effect is [`StateEffect::Recorded`] only for a
 /// new id; a binding that only changed its policies says nothing.
 #[must_use]
 pub fn apply_binding(
     target: &StateTarget<'_>,
     change: &StateChange,
     binding: &SysdigBinding,
+    ended: &OffTenant,
 ) -> Option<StateEffect> {
     match change {
         StateChange::Forget | StateChange::NoId | StateChange::NotANumber(_) => {
@@ -203,11 +205,10 @@ pub fn apply_binding(
                 // A new rule goes to the record whatever the shard binds; a
                 // run that used the shard's binding leaves the record alone.
                 Some(pull) if created => {
-                    inflight_sysdig(fs, root, uuid, tenant, binding, pull).map(Some)
+                    inflight_sysdig(fs, root, uuid, tenant, binding, ended, pull).map(Some)
                 }
-                Some(pull) => {
-                    inflight_sysdig_used(fs, root, uuid, tenant, binding, pull).map(|()| None)
-                }
+                Some(pull) => inflight_sysdig_used(fs, root, uuid, tenant, binding, ended, pull)
+                    .map(|()| None),
                 None => record_sysdig(fs, root, uuid, tenant, binding).map(Some),
             };
             match written {
@@ -218,20 +219,20 @@ pub fn apply_binding(
     }
 }
 
-/// The Sysdig binding *outcome* carries: a deploy's, or a failed one's
-/// partial.
-fn binding_of(outcome: &RuleOutcome) -> Option<&SysdigBinding> {
-    match outcome {
-        RuleOutcome::Done { done, .. } => done.sysdig.as_ref(),
+/// The Sysdig binding *outcome* carries, with the rules the deploy ended: a
+/// deploy's, or a failed one's partial.
+fn binding_of(outcome: &RuleOutcome) -> Option<(&SysdigBinding, &OffTenant)> {
+    let done = match outcome {
+        RuleOutcome::Done { done, .. } => done,
         RuleOutcome::RuleFailed { error, .. }
         | RuleOutcome::Refused { error, .. }
         | RuleOutcome::TenantFailed { error, .. }
-        | RuleOutcome::Interrupted { error, .. } => error
-            .partial
-            .as_deref()
-            .and_then(|partial| partial.sysdig.as_ref()),
-        RuleOutcome::Absent(_) => None,
-    }
+        | RuleOutcome::Interrupted { error, .. } => error.partial.as_deref()?,
+        RuleOutcome::Absent(_) => return None,
+    };
+    done.sysdig
+        .as_ref()
+        .map(|(binding, ended)| (binding, ended))
 }
 
 /// Settles *deployed* under *plan* and writes the state change it makes.
@@ -243,7 +244,7 @@ pub fn drive(
 ) -> Driven {
     let outcome = settle(deployed, plan);
     let effect = match binding_of(&outcome) {
-        Some(binding) => apply_binding(target, outcome.state(), binding),
+        Some((binding, ended)) => apply_binding(target, outcome.state(), binding, ended),
         None => apply_state(target, outcome.state()),
     };
     Driven { outcome, effect }
@@ -1171,25 +1172,41 @@ mod tests {
                 .sysdig_binding("lab")
         };
         // No shard binding: a kept binding is written to the record.
-        assert!(apply_binding(&target, &StateChange::Keep, &binding("42")).is_none());
+        assert!(
+            apply_binding(
+                &target,
+                &StateChange::Keep,
+                &binding("42"),
+                &OffTenant::default()
+            )
+            .is_none()
+        );
         assert_eq!(recorded(dir.path()), Some(binding("42")));
         // The shard binds the tenant: a kept binding is the shard's.
         let mut shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
         shard.set_sysdig("lab", &binding("50")).unwrap();
         shard.save(&OsFs).unwrap();
         for kept in [StateChange::Keep, StateChange::None] {
-            assert!(apply_binding(&target, &kept, &binding("43")).is_none());
+            assert!(apply_binding(&target, &kept, &binding("43"), &OffTenant::default()).is_none());
             assert_eq!(recorded(dir.path()), Some(binding("42")));
         }
         // A new rule is recorded whatever the shard holds.
         assert!(matches!(
-            apply_binding(&target, &StateChange::Record(RemoteId::Text("44".into())), &binding("44")),
+            apply_binding(&target, &StateChange::Record(RemoteId::Text("44".into())), &binding("44"), &OffTenant::default()),
             Some(StateEffect::Recorded(id)) if id == "44"
         ));
         assert_eq!(recorded(dir.path()), Some(binding("44")));
         // A run without a change writes the shard, as before.
         target.change = None;
-        assert!(apply_binding(&target, &StateChange::Keep, &binding("51")).is_none());
+        assert!(
+            apply_binding(
+                &target,
+                &StateChange::Keep,
+                &binding("51"),
+                &OffTenant::default()
+            )
+            .is_none()
+        );
         assert_eq!(
             Shard::load(&OsFs, dir.path(), UUID)
                 .unwrap()

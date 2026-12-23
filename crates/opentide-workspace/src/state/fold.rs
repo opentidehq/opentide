@@ -144,7 +144,7 @@ pub(super) fn keep_newest_merged(list: &mut Vec<Change>) {
 }
 
 /// The id of a binding as `displaced` and `duplicates` hold it.
-fn id_of(binding: &Value) -> &str {
+pub(super) fn id_of(binding: &Value) -> &str {
     binding
         .as_str()
         .or_else(|| binding.get("id").and_then(Value::as_str))

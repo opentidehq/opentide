@@ -455,8 +455,13 @@ pub struct DeployOutcome {
     /// the rule id, its name and the policies that hold it as recorded,
     /// written to deployment state beside the id change, a failed deploy's
     /// progress included. `None` for the other platforms, and when the
-    /// binding stays as it was.
-    pub(crate) sysdig: Option<opentide_workspace::state::sysdig::SysdigBinding>,
+    /// binding stays as it was. With it, the rules the deploy deleted or
+    /// found gone, which the inflight id record then does not list for a
+    /// cleanup.
+    pub(crate) sysdig: Option<(
+        opentide_workspace::state::sysdig::SysdigBinding,
+        opentide_workspace::state::sysdig::OffTenant,
+    )>,
 }
 
 /// Equal when what the SDK sees is equal: `id_change`, the crate's own
@@ -513,7 +518,14 @@ impl DeployOutcome {
     /// when the binding stays as it was.
     #[must_use]
     pub fn sysdig(&self) -> Option<&opentide_workspace::state::sysdig::SysdigBinding> {
-        self.sysdig.as_ref()
+        self.sysdig.as_ref().map(|(binding, _)| binding)
+    }
+
+    /// The Sysdig rules this deploy deleted or found gone, beside its
+    /// binding ([`Self::sysdig`]).
+    #[must_use]
+    pub fn sysdig_ended(&self) -> Option<&opentide_workspace::state::sysdig::OffTenant> {
+        self.sysdig.as_ref().map(|(_, ended)| ended)
     }
 
     /// The same outcome leaving the Sysdig *binding*: a deployer of the
@@ -525,7 +537,10 @@ impl DeployOutcome {
         mut self,
         binding: opentide_workspace::state::sysdig::SysdigBinding,
     ) -> Self {
-        self.sysdig = Some(binding);
+        self.sysdig = Some((
+            binding,
+            opentide_workspace::state::sysdig::OffTenant::default(),
+        ));
         self
     }
 

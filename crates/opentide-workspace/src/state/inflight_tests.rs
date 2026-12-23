@@ -1570,6 +1570,12 @@ fn record_bindings_flag_a_sysdig_tuning_binding_only() {
             ("sysdig", "12", false),
         ]
     );
+    // Only the Sysdig duplicate may be taken back, by its own rule.
+    let back: Vec<Option<&str>> = ids
+        .iter()
+        .map(|bound| bound.duplicate_of.as_deref())
+        .collect();
+    assert_eq!(back, [None, None, None, Some(UUID)]);
     assert!(unusable.is_empty());
 }
 
@@ -1618,5 +1624,7 @@ fn record_bindings_lists_each_bound_and_retiring_id() {
         ]
     );
     assert!(ids.iter().all(|bound| bound.tenant == "lab"));
+    // A `displaced` id, or another platform's duplicate, is never taken back.
+    assert!(ids.iter().all(|bound| bound.duplicate_of.is_none()));
     assert_eq!(unusable, [format!("{OTHER}.json")]);
 }

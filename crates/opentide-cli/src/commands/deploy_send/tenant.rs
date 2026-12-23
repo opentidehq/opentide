@@ -195,11 +195,11 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .iter()
                 .filter(|(bound, _)| bound != uuid)
                 .map(|(_, id)| id.clone())
-                .chain(self.bound.retiring.iter().cloned())
+                .chain(self.bound.retired_elsewhere(uuid))
                 .collect();
             let request = request
                 .marked(uuid.clone(), elsewhere)
-                .with_retiring(self.bound.retiring.clone())
+                .with_retiring(self.bound.retiring_ids())
                 .with_tunings_bound(self.bound.tunings.clone());
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
@@ -460,7 +460,10 @@ pub(super) fn bound_on(
         }
         match bound.owner {
             RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
-            RecordOwner::Retiring => retiring.push(bound.id),
+            // Only a run that writes the records takes an id back.
+            RecordOwner::Retiring => {
+                retiring.push((bound.id, bound.duplicate_of.filter(|_| staging)));
+            }
         }
     }
     ids.sort();
@@ -496,15 +499,34 @@ pub(super) struct Bound {
     /// Each id with its rule's UUID, from the shards and the inflight id
     /// records.
     pub ids: Vec<(String, String)>,
-    /// The ids under a record's `displaced` or `duplicates`: no rule adopts
-    /// them.
-    pub retiring: Vec<String>,
+    /// The ids under a record's `displaced` or `duplicates`, which no rule
+    /// adopts, each with the one rule that may: a Sysdig rule takes back an
+    /// id under its own record's `duplicates` in a run that writes the
+    /// records (deployment-state 1.38).
+    pub retiring: Vec<(String, Option<String>)>,
     /// The ids a shard's or a record's binding names as a Sysdig tuning,
     /// every rule's (this one's included): a binding names its tuning
     /// (sysdig-1.1, line 591), so none takes a tuning's name.
     pub tunings: Vec<String>,
     /// Why they are not known to be whole: shards that cannot be read.
     pub unknown: Option<String>,
+}
+
+impl Bound {
+    /// The ids the records retire, once each.
+    pub(super) fn retiring_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.retiring.iter().map(|(id, _)| id.clone()).collect();
+        ids.dedup();
+        ids
+    }
+
+    /// The ids the records retire that the rule *uuid* does not take back.
+    fn retired_elsewhere<'b>(&'b self, uuid: &'b str) -> impl Iterator<Item = String> + 'b {
+        self.retiring
+            .iter()
+            .filter(move |(_, back)| back.as_deref() != Some(uuid))
+            .map(|(id, _)| id.clone())
+    }
 }
 
 /// The error of a window's sends, once more for each of its requests: an
@@ -543,7 +565,44 @@ fn echoed(adopts: bool, request: &DeployRequest, mut done: DeployOutcome) -> Dep
 mod tests {
     use opentide_connectors::connector::{DeployEvent, DeployOutcome, DeployRequest, Operation};
 
-    use super::echoed;
+    use super::{Bound, bound_on, echoed};
+
+    /// A Sysdig rule takes back an id only its own record lists under
+    /// `duplicates`, in a run that writes the records: one another record
+    /// lists too, and any `displaced` one, stays excluded.
+    #[test]
+    fn only_the_rule_whose_record_lists_a_duplicate_takes_it_back() {
+        const ONE: &str = "00000000-0000-4000-8099-000000000001";
+        const TWO: &str = "00000000-0000-4000-8099-000000000002";
+        let ws = tempfile::tempdir().unwrap();
+        let records = ws.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&records).unwrap();
+        let entry = |id: &str| format!(r#"{{"id": "{id}", "name": "N{id}", "policies": []}}"#);
+        let record = |uuid: &str, duplicates: &[&str], displaced: &str| {
+            let duplicates: Vec<String> = duplicates.iter().map(|id| entry(id)).collect();
+            let text = format!(
+                r#"{{"object_uuid": "{uuid}", "platforms": {{}}, "changes": {{}}, "duplicates": {{"sysdig": {{"lab": [{}]}}}}, "displaced": {{"sysdig": {{"lab": [{}]}}}}, "schema": "inflight.deployment::1.0"}}"#,
+                duplicates.join(", "),
+                entry(displaced)
+            );
+            std::fs::write(records.join(format!("{uuid}.json")), text).unwrap();
+        };
+        record(ONE, &["43", "44"], "45");
+        record(TWO, &["44", "46"], "47");
+        let others = |bound: &Bound, uuid: &str| -> Vec<String> {
+            let mut ids: Vec<String> = bound.retired_elsewhere(uuid).collect();
+            ids.dedup();
+            ids
+        };
+        let staging = bound_on(ws.path(), "sysdig", "lab", true);
+        assert_eq!(staging.unknown, None);
+        assert_eq!(staging.retiring_ids(), ["43", "44", "45", "46", "47"]);
+        assert_eq!(others(&staging, ONE), ["44", "45", "46", "47"]);
+        assert_eq!(others(&staging, TWO), ["43", "44", "45", "47"]);
+        let production = bound_on(ws.path(), "sysdig", "lab", false);
+        assert_eq!(production.retiring_ids(), staging.retiring_ids());
+        assert_eq!(others(&production, ONE), production.retiring_ids());
+    }
 
     fn asked(operation: Operation) -> DeployRequest {
         DeployRequest::new("r-1", operation, Vec::new())

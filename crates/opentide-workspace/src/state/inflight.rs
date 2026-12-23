@@ -1369,7 +1369,8 @@ pub enum RecordOwner {
     /// A record's binding: the rule of that UUID owns it.
     Rule(String),
     /// An id under a record's `displaced` or `duplicates`: `staging_cleanup`
-    /// deletes it, so no rule, its own included, may adopt it.
+    /// deletes it, so no rule may adopt it, but the one that
+    /// [`RecordBinding::duplicate_of`] names.
     Retiring,
 }
 
@@ -1388,6 +1389,10 @@ pub struct RecordBinding {
     /// `tuning`, sysdig-1.1, line 591). `false` for a `displaced` or
     /// `duplicates` entry, which is no binding, and on any other platform.
     pub tuning: bool,
+    /// The rule whose record lists a Sysdig id under `duplicates`: a pull or
+    /// merge request run of that rule may take the id back by its marker
+    /// (deployment-state 1.38). `None` for any other id.
+    pub duplicate_of: Option<String>,
 }
 
 /// Every id the inflight id records of *workspace* bind, in file then
@@ -1426,10 +1431,11 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                     id: id.clone(),
                     owner: RecordOwner::Rule(record.object_uuid.clone()),
                     tuning,
+                    duplicate_of: None,
                 });
             }
         }
-        for held in [&record.displaced, &record.duplicates] {
+        for (held, duplicates) in [(&record.displaced, false), (&record.duplicates, true)] {
             for (platform, tenants) in held {
                 for (tenant, list) in tenants {
                     for binding in list {
@@ -1444,6 +1450,8 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                                 id: id.to_owned(),
                                 owner: RecordOwner::Retiring,
                                 tuning: false,
+                                duplicate_of: (duplicates && platform == sysdig::PLATFORM)
+                                    .then(|| record.object_uuid.clone()),
                             });
                         }
                     }

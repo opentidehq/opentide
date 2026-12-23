@@ -14547,6 +14547,212 @@ fn sysdig_a_second_pull_request_is_listed_on_a_rename_of_the_shards_rule() {
     assert_eq!(shard_of(ws.path(), uuid), shard);
 }
 
+/// The binding of `lab` in *uuid*'s inflight id record: its id, the id it
+/// replaces, and the ids under `duplicates`.
+fn recorded_ids(ws: &Path, uuid: &str) -> (String, Option<String>, Vec<String>) {
+    let record: serde_json::Value = serde_json::from_str(&record_of(ws, uuid)).unwrap();
+    let text = |value: &serde_json::Value| value.as_str().map(str::to_owned);
+    let binding = &record["platforms"]["sysdig"]["lab"];
+    let duplicates = record["duplicates"]["sysdig"]["lab"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|listed| text(&listed["id"]))
+        .collect();
+    (
+        text(&binding["id"]).unwrap_or_default(),
+        text(&binding["replaces"]),
+        duplicates,
+    )
+}
+
+/// Row 3c, a rule renamed again in its pull request (#4575): the shard binds
+/// 42, the first rename made 43, and the second makes 44. The run leaves 43
+/// on the tenant, so the record lists it under `duplicates`, whole but for
+/// what it replaced: a cleanup deletes it. Renamed back to the first new
+/// name, the run takes 43 again rather than fail on its name, and lists 44.
+#[test]
+fn sysdig_a_pull_request_that_renames_a_rule_again_lists_the_one_it_leaves() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000318";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let shard = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let run = |name: &str| {
+        let rule_file = ws.path().join("objects/rules/a.yaml");
+        let text = std::fs::read_to_string(&rule_file).unwrap();
+        let held = text.lines().find(|line| line.starts_with("name: "));
+        let text = text.replace(held.unwrap(), &format!("name: {name}"));
+        std::fs::write(&rule_file, text).unwrap();
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(shard_of(ws.path(), uuid), shard);
+        recorded_ids(ws.path(), uuid)
+    };
+    let replaced = || Some("42".to_owned());
+    assert_eq!(run("Recorded rule"), ("43".into(), replaced(), vec![]));
+    let again = ("44".to_owned(), replaced(), vec!["43".to_owned()]);
+    assert_eq!(run("Third rule"), again);
+    assert_eq!(stand.rules(), ["42", "43", "44"]);
+    let record: serde_json::Value = serde_json::from_str(&record_of(ws.path(), uuid)).unwrap();
+    assert_eq!(
+        record["duplicates"]["sysdig"]["lab"],
+        serde_json::json!([{"id": "43", "name": "Recorded rule", "policies": [102]}])
+    );
+    // A rerun changes neither.
+    assert_eq!(run("Third rule"), again);
+    let back = ("43".to_owned(), replaced(), vec!["44".to_owned()]);
+    assert_eq!(run("Recorded rule"), back);
+    assert_eq!(stand.rules(), ["42", "43", "44"]);
+}
+
+/// Table 1 of #4575: a rename, taken back, then another. The rule the first
+/// rename made is on the tenant after the second run, so the record names it
+/// from then on.
+#[test]
+fn sysdig_a_pull_request_that_takes_a_rename_back_lists_the_rule_it_leaves() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000319";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let shard = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let rule_file = ws.path().join("objects/rules/a.yaml");
+    let mut held = "Recorded rule";
+    for (name, rules, recorded) in [
+        (
+            "Recorded rule",
+            &["42", "43"][..],
+            ("43", Some("42"), &[][..]),
+        ),
+        ("Old rule", &["42", "43"], ("42", None, &["43"])),
+        (
+            "Third rule",
+            &["42", "43", "44"],
+            ("44", Some("42"), &["43"]),
+        ),
+    ] {
+        let text = std::fs::read_to_string(&rule_file).unwrap();
+        let text = text.replace(&format!("name: {held}\n"), &format!("name: {name}\n"));
+        std::fs::write(&rule_file, text).unwrap();
+        held = name;
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(stand.rules(), rules, "{name}");
+        let (id, replaces, duplicates) = recorded_ids(ws.path(), uuid);
+        assert_eq!(
+            (id.as_str(), replaces.as_deref(), duplicates.as_slice()),
+            (
+                recorded.0,
+                recorded.1,
+                &recorded
+                    .2
+                    .iter()
+                    .map(|id| (*id).to_owned())
+                    .collect::<Vec<_>>()[..]
+            ),
+            "{name}"
+        );
+        assert_eq!(shard_of(ws.path(), uuid), shard);
+    }
+}
+
+/// Table 2 of #4575: a renamed tuning on a tenant that takes only `PREVIEW`,
+/// whose shard binds the old one. The run that creates 43 deletes 42, which
+/// the shard, that it cannot write, still binds: the record says 43 replaces
+/// it, so a rerun goes by 43. A second rename then ends 43 and says the same
+/// of 44; neither is listed, since the run deleted 43.
+#[test]
+fn sysdig_a_renamed_tuning_on_a_preview_only_tenant_is_created_once() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old base", &[]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000320";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old base", "policies": [], "tuning": true}"#,
+    );
+    let platform = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&platform).unwrap();
+    let text = text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]");
+    std::fs::write(&platform, text).unwrap();
+    let shard = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    for (base, held) in [
+        ("New base", "43"),
+        ("New base", "43"),
+        ("New base", "43"),
+        ("Third base", "44"),
+        ("Third base", "44"),
+    ] {
+        std::fs::write(
+            ws.path().join("objects/rules/a.yaml"),
+            rule(
+                "Recorded rule",
+                uuid,
+                "Recorded.",
+                &format!(
+                    "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    \
+                     append_to_rule: {base}\n    condition: and not proc.name in (sh)\n"
+                ),
+            ),
+        )
+        .unwrap();
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(stand.names(), [(held.to_owned(), base.to_owned())], "{err}");
+        assert_eq!(
+            recorded_ids(ws.path(), uuid),
+            (held.to_owned(), Some("42".to_owned()), vec![])
+        );
+        let record = record_of(ws.path(), uuid);
+        assert!(
+            record.contains("\"replaces_name\": \"Old base\""),
+            "{record}"
+        );
+        assert!(record.contains("\"replaces_tuning\": true"), "{record}");
+        assert_eq!(shard_of(ws.path(), uuid), shard);
+    }
+}
+
 /// A pull request rerun of a rule whose `from: signals` query names another
 /// rule: both bound in their inflight id records by an earlier run of the
 /// pull request, not the shard. The rule naming the other filters on the id

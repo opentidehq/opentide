@@ -44,7 +44,7 @@ use std::time::Duration;
 use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
-use opentide_workspace::state::sysdig::{Recorded, Replaced, SysdigBinding};
+use opentide_workspace::state::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -1515,6 +1515,9 @@ pub struct RuleOutcome {
     /// rule's marker: the one it took instead of creating a rule
     /// ([`RULE_ADOPTED`]), or the several it failed on ([`RULE_DUPLICATED`]).
     pub marked: Vec<String>,
+    /// The rules a finished replacement retired and those the tenant answered
+    /// not found for: the inflight id record lists none of them for a cleanup.
+    pub ended: OffTenant,
 }
 
 /// What a deploy does with a recorded rule the tenant lost (its read answers
@@ -1582,6 +1585,7 @@ impl Client<'_> {
             gone: false,
             lost: false,
             marked: Vec::new(),
+            ended: OffTenant::default(),
         };
         self.take_landed();
         let ran = run(self, rule, stance, &mut outcome).await;
@@ -1751,6 +1755,7 @@ async fn run(
                 Stance::Again(lost) => Some(lost.as_str()),
                 _ => None,
             };
+            outcome.ended.gone.extend(bound.map(str::to_owned));
             create(client, rule, &wanted, bound, recorded, outcome).await?;
             // A replacement whose new rule was lost goes on with this one.
             return finish(client, rule, &rule.name, outcome).await;
@@ -1769,6 +1774,7 @@ async fn run(
             if *stance == Stance::Probe {
                 refuse_still_listed(client, rule, rule_id).await?;
             }
+            outcome.ended.gone.push(rule_id.clone());
             if let Some(copy) = marked_copy(client, rule, rule_id, outcome).await? {
                 update_copy(client, rule, &copy).await?;
                 outcome.state = IdChange::Record(copy);
@@ -1782,6 +1788,7 @@ async fn run(
             finish(client, rule, &rule.name, outcome).await?;
             return recreate(client, rule, &wanted, rule_id, outcome).await;
         }
+        outcome.ended.gone.push(rule_id.clone());
         recreate(client, rule, &wanted, rule_id, outcome).await?;
         return finish(client, rule, &rule.name, outcome).await;
     };
@@ -2632,6 +2639,7 @@ impl Switch<'_> {
             outcome,
         )
         .await?;
+        outcome.ended.retired.push(self.old.id.clone());
         outcome.replaces = None;
         Ok(())
     }
@@ -3785,7 +3793,7 @@ impl Sender<'_, '_> {
             recorded,
             recreate_refusal: self.refusal.map(|refusal| refusal.message.clone()),
         };
-        let outcome = self
+        let mut outcome = self
             .client
             .deploy_as(&rule, &stance)
             .await
@@ -3806,6 +3814,11 @@ impl Sender<'_, '_> {
                 operation,
             );
             return Ok(adopt::Sent::Gone(gone));
+        }
+        // A copy sent to in place of the recorded rule: that rule is gone
+        // (row 3b).
+        if !sent_to_recorded && !request.adopt && request.operation != Operation::Create {
+            outcome.ended.gone.push(request.rule_id.clone());
         }
         // A delete that finds its rule gone is done (sysdig-1.1, Lifecycle: a
         // `DELETE` that answers `404` succeeds and removes the binding): its
@@ -3849,7 +3862,7 @@ impl Sender<'_, '_> {
             .with_events(events(request, rule_id, &outcome, recorded.as_deref()));
         done.sysdig = bound
             .zip(outcome.binding)
-            .map(|(id, recorded)| SysdigBinding::new(id, recorded));
+            .map(|(id, recorded)| (SysdigBinding::new(id, recorded), outcome.ended));
         let Some(failure) = outcome.failure else {
             return Ok(done);
         };
@@ -4682,6 +4695,7 @@ mod tests {
             gone: false,
             marked: Vec::new(),
             lost: false,
+            ended: OffTenant::default(),
         };
         let update = request(Operation::Update, Some(recorded.clone()));
         assert!(held_as_requested(&update, &held));

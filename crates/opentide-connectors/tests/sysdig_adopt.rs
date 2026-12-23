@@ -239,6 +239,15 @@ impl Ran {
             .unwrap_or_else(|e| panic!("{:?}", e.failure))
     }
 
+    /// The rules the run reports it retired, and those it found gone.
+    fn ended(&self) -> (Vec<&str>, Vec<&str>) {
+        let ended = self.done().sysdig_ended().unwrap();
+        (
+            ended.retired.iter().map(String::as_str).collect(),
+            ended.gone.iter().map(String::as_str).collect(),
+        )
+    }
+
     fn failure(&self) -> &DeployFailure {
         &self.result.as_ref().unwrap_err().failure
     }
@@ -408,6 +417,7 @@ fn one_candidate_is_adopted_updated_and_reconciled_with_no_create() {
     assert_eq!(binding.recorded.name, NAME);
     assert_eq!(binding.recorded.policies, [7]);
     assert!(!binding.recorded.tuning);
+    assert_eq!(ran.ended(), (vec![], vec![]));
 }
 
 #[test]
@@ -617,6 +627,7 @@ fn a_recorded_id_is_updated_with_no_lookup() {
             .all(|e| e != "sysdig_rule_adopted")
     );
     assert_eq!(ran.done().remote_id.as_deref(), Some("42"));
+    assert_eq!(ran.ended(), (vec![], vec![]));
 }
 
 #[test]
@@ -668,6 +679,7 @@ fn a_recorded_rule_the_tenant_lost_is_created_again_after_the_lookup() {
     assert_eq!(ran.warnings(), ["sysdig_rule_recreated"]);
     assert_eq!(done.remote_id.as_deref(), Some("500"));
     assert_eq!(ran.events(), ["sysdig_rule_created"]);
+    assert_eq!(ran.ended(), (vec![], vec!["42"]));
     assert_eq!((ran.lookups(), ran.count("POST")), (1, 1));
     // The read came first, the lookup before the create.
     let at = |prefix: &str| {
@@ -688,6 +700,7 @@ fn a_recorded_rule_the_tenant_lost_adopts_a_copy_and_replaces_the_id() {
     adopt_event(&ran, "9");
     assert_eq!(ran.done().remote_id.as_deref(), Some("9"));
     assert_eq!(ran.done().sysdig().unwrap().id, "9");
+    assert_eq!(ran.ended(), (vec![], vec!["42"]));
     assert!(!ran.warnings().contains(&"sysdig_rule_recreated".to_owned()));
     assert_eq!(ran.count("POST"), 0);
 }
@@ -976,6 +989,7 @@ fn a_rename_takes_the_marked_rule_of_the_new_name_then_retires_the_old_one() {
     assert_eq!(ran.events(), [sysdig::RULE_ADOPTED]);
     assert_eq!(ran.done().remote_id.as_deref(), Some("43"));
     assert_eq!(ran.done().sysdig().unwrap().recorded.replaces, None);
+    assert_eq!(ran.ended(), (vec!["42"], vec![]));
     assert_eq!(ran.count("POST"), 0, "{:?}", ran.calls);
     assert_eq!(ran.count("PUT /api/secure/rules/43"), 1);
     assert_eq!(ran.count("DELETE /api/secure/rules/42"), 1);
@@ -996,6 +1010,8 @@ fn a_kept_rename_takes_the_marked_rule_and_keeps_the_old_one() {
         ran.done().warnings[0].message
     );
     assert_eq!(ran.done().remote_id.as_deref(), Some("43"));
+    // Rule 42 stays on the tenant: neither retired nor gone.
+    assert_eq!(ran.ended(), (vec![], vec![]));
     assert_eq!((ran.count("POST"), ran.count("DELETE")), (0, 0));
     assert_eq!(stand.policy_names(), [OLD, NAME]);
 }
@@ -1252,6 +1268,7 @@ fn a_lost_rule_with_a_replacement_pending_is_looked_up_and_finished() {
     stand.hold(9, NAME, &[MARK], json!({}));
     let ran = run(&stand, request());
     adopt_event(&ran, "9");
+    assert_eq!(ran.ended(), (vec!["42"], vec!["43"]));
     assert_eq!(ran.count("POST"), 0, "{:?}", ran.calls);
     assert!(stand.rule(42).is_none());
     assert_eq!(ran.done().sysdig().unwrap().recorded.replaces, None);
@@ -1260,6 +1277,7 @@ fn a_lost_rule_with_a_replacement_pending_is_looked_up_and_finished() {
     old_rule(&stand);
     let ran = run(&stand, request());
     assert_eq!(ran.warnings(), ["sysdig_rule_recreated"]);
+    assert_eq!(ran.ended(), (vec!["42"], vec!["43"]));
     assert_eq!(ran.done().remote_id.as_deref(), Some("500"));
     assert!(stand.rule(42).is_none());
     assert_eq!(stand.policy_names(), [NAME]);
@@ -1292,6 +1310,7 @@ fn a_lost_rule_to_disable_with_a_replacement_pending_disables_the_marked_copy() 
     assert_eq!(ran.done().remote_id.as_deref(), Some("9"));
     let binding = ran.done().sysdig().unwrap();
     assert_eq!(binding.id, "9");
+    assert_eq!(ran.ended(), (vec!["42"], vec!["43"]));
     assert_eq!(binding.recorded.policies, Vec::<i64>::new());
     assert_eq!(binding.recorded.replaces, None);
     assert_eq!(ran.count("PUT /api/secure/rules/9"), 1);

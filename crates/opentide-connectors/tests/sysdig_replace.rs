@@ -19,7 +19,7 @@ use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
     self, Action, IdChange, RuleDeploy, RuleOutcome, Warning, deploy_rule,
 };
-use opentide_workspace::state::sysdig::{Recorded, Replaced};
+use opentide_workspace::state::sysdig::{OffTenant, Recorded, Replaced};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -314,6 +314,14 @@ fn old() -> Replaced {
 
 /// What deploying *rule* on *stand* came to, and the requests sent, as
 /// `METHOD path?query`.
+/// What a run that retired rule *id* reports it ended.
+fn retired(id: &str) -> OffTenant {
+    OffTenant {
+        retired: vec![id.to_owned()],
+        gone: Vec::new(),
+    }
+}
+
 fn deploy(stand: &Stand, rule: &RuleDeploy) -> (RuleOutcome, Vec<String>) {
     let (outcome, requests) = deploy_with(stand, |cx| {
         block_on(async { deploy_rule(cx, rule).await })
@@ -433,6 +441,7 @@ fn sysdig_a_rename_creates_the_new_rule_joins_its_policies_then_retires_the_old_
             gone: false,
             marked: Vec::new(),
             lost: false,
+            ended: retired("42"),
         }
     );
     assert_eq!(sent, whole_sequence());
@@ -735,6 +744,8 @@ fn sysdig_a_failed_delete_keeps_the_replacement_pending() {
     );
     assert_eq!(stand.names(7), json!([NEW]));
     assert_eq!(stand.rules(), [42, 43]);
+    // Rule 42 is still there: a run that failed to delete it did not end it.
+    assert_eq!(outcome.ended, OffTenant::default());
 }
 
 #[test]
@@ -882,6 +893,7 @@ fn sysdig_a_pending_replacement_whose_old_rule_is_gone_is_finished() {
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.replaces, None);
     assert!(outcome.warnings.is_empty());
+    assert_eq!(outcome.ended, retired("42"));
 }
 
 /// Retire one rule, step 1 (sysdig-1.25): a pending replacement whose old
@@ -997,6 +1009,13 @@ fn sysdig_a_replacement_whose_new_rule_is_gone_creates_it_again_then_retires_the
     assert_eq!(outcome.warnings[0].event, "sysdig_rule_recreated");
     assert_eq!(stand.names(7), json!([NEW]));
     assert_eq!(stand.rules(), [43]);
+    assert_eq!(
+        outcome.ended,
+        OffTenant {
+            retired: vec!["42".to_owned()],
+            gone: vec!["43".to_owned()],
+        }
+    );
     // To disable: the old rule is retired, the binding forgotten.
     let stand = Stand::new(&[OLD], &[]);
     stand.hold(42, OLD, false);
