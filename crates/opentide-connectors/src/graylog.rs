@@ -35,7 +35,8 @@ use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, CodedError, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn,
-    QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext, TenantState,
+    QueryOutcome, QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext,
+    TenantState,
 };
 use crate::deploy::adopt::{Listing, Sent, Target};
 use crate::error::ConnectorError;
@@ -96,6 +97,17 @@ fn definition_id_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     #[expect(clippy::expect_used, reason = "a literal pattern, tested below")]
     PATTERN.get_or_init(|| Regex::new(r"^[0-9a-fA-F]{24}$").expect("a valid pattern"))
+}
+
+/// Whether *id* is a definition id in the one form Graylog writes: exactly 24
+/// lower-case hex digits. A staging delete acts on no other
+/// ([`Deployer::retire_staged`]): its caller compares ids as exact strings,
+/// so a padded or upper-case variant of another rule's id must not reach it.
+fn is_canonical_definition_id(id: &str) -> bool {
+    id.len() == 24
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A request that failed for this rule only: its method,
@@ -2233,6 +2245,130 @@ impl Deployer for Graylog {
             // is the seam's `external_id_missing`, its id forgotten.
             crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await
         })
+    }
+
+    /// A pull request's staging copy, deleted once its ownership is checked
+    /// (deployment-state "The ownership check", graylog-1.0 "Pull-request
+    /// staging").
+    ///
+    /// The id is used exactly as given: one that is not 24 lower-case hex
+    /// digits, untrimmed, is [`Retired::Left`], with nothing sent. The
+    /// definition is read by its id
+    /// (`GET /api/events/definitions/{id}`), since Graylog answers the
+    /// `DELETE` of an id it does not have with `204`: Graylog's own `404`
+    /// ([`ApiError::definition_missing`]) is [`Retired::Gone`], with no
+    /// `DELETE`. One of another scope than `DEFAULT` (Graylog's own, which an
+    /// update of an adopted definition refuses too) is [`Retired::Left`]. So
+    /// is one that does not carry the marker of the rule, as adoption
+    /// reads it on the tenant's version (`GET /api/`: the tag
+    /// `opentide.<uuid>` from 7.2, or the description's last line
+    /// `opentide: <uuid>`). Then the `DELETE`, whose own
+    /// "doesn't exist" is [`Retired::Gone`] too. A `displaced` copy
+    /// ([`StagedDelete::displaced`]) is read the same, its scope checked and
+    /// its marker not.
+    /// A copy deleted or gone leaves the run's listing, so a later adoption in
+    /// the run never finds it.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or is not the definition, or a `DELETE` Graylog
+    /// refuses, is the rule's failure, with the code of its answer
+    /// ([`ApiError::code`]): nothing is deleted on a failed read. A refused
+    /// token, no answer, or a version read that fails stops the tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+}
+
+impl Graylog {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        let id = request.id();
+        if !is_canonical_definition_id(id) {
+            return Ok(Retired::Left(format!(
+                "{id:?} is not a Graylog definition id (24 lower-case hex digits)"
+            )));
+        }
+        let failed = |error: &ApiError| {
+            DeployError::rule(
+                DeployFailure::new(
+                    error.code(),
+                    format!(
+                        "{}; definition {id} of tenant {tenant:?} is left for the next run",
+                        error.reason()
+                    ),
+                )
+                .with_status(error.status)
+                .with_field("platform", PLATFORM)
+                .with_field("tenant", tenant),
+            )
+        };
+        let client = Client::new(cx);
+        let held = match client.get(id).await.map_err(tenant_failure)? {
+            Ok(held) => held,
+            Err(error) if error.definition_missing(id) => {
+                self.forget_definition(cx, id);
+                return Ok(Retired::Gone);
+            }
+            Err(error) => return Err(failed(&error)),
+        };
+        // A `2xx` that is not this definition (a proxy's `{}`) proves
+        // nothing: nothing is deleted on it.
+        let Some(listed) = Listed::of(&held).filter(|listed| listed.id == id) else {
+            return Err(failed(&ApiError {
+                method: crate::transport::Method::GET.as_str().to_owned(),
+                path: delete_path(id),
+                status: 200,
+                message: "not the event definition asked for".to_owned(),
+                errors: Vec::new(),
+            }));
+        };
+        if let Some(scope) = foreign_scope(&held) {
+            return Ok(Retired::Left(format!(
+                "Graylog definition {id} is of scope {scope}, not the DEFAULT scope opentide writes"
+            )));
+        }
+        if request.marker_required() {
+            let version = Self::read_version(cx).await?;
+            if !listed.marked(request.uuid(), version) {
+                return Ok(Retired::Left(format!(
+                    "Graylog definition {id} does not carry the marker of its rule, {}",
+                    marker_text(request.uuid(), version)
+                )));
+            }
+        }
+        let retired = match client.delete(id).await.map_err(tenant_failure)? {
+            Ok(()) => Retired::Deleted,
+            Err(error) if error.definition_missing(id) => Retired::Gone,
+            Err(error) => return Err(failed(&error)),
+        };
+        self.forget_definition(cx, id);
+        Ok(retired)
+    }
+
+    /// Takes the definition *id*, deleted or found gone, out of the run's
+    /// listing of the tenant.
+    fn forget_definition(&self, cx: TenantContext<'_>, id: &str) {
+        self.listings.replace(cx, |rules| {
+            rules
+                .iter()
+                .filter(|listed| listed.id != id)
+                .cloned()
+                .collect()
+        });
     }
 }
 
