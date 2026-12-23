@@ -233,7 +233,7 @@ jobs:
       group: opentide-deploy-production
       cancel-in-progress: false
       queue: max
-    # pull-requests: read lets the deploy ask which recorded pull requests
+    # pull-requests: read lets the job ask which recorded pull requests
     # merged (`opentide deploy change-states`, #4438).
     permissions:
       contents: write
@@ -248,15 +248,11 @@ jobs:
       # The tenants' secrets reach the dry run and the deploy alone: the
       # checkout, the install and the write-back never see them.
 {% endif %}
-      - run: [[ dry_run ]]
-{% if credentials %}
-        [[ secrets(credentials) | indent(8) ]]
-{% endif %}
       # The forge's answers (#4438): which recorded pull requests merged, for
-      # the RELEASE fold; when GitHub cannot be asked, the deploy runs without
-      # them and the fold guesses from the rule versions.
-      - name: Deploy
-        id: deploy
+      # the dry run's and the deploy's reading of the records; when GitHub
+      # cannot be asked, both run without them and the RELEASE fold guesses
+      # from the rule versions.
+      - name: Preview the deploy
         env:
           GITHUB_TOKEN: ${{ github.token }}
 {% for name in credentials %}
@@ -264,6 +260,14 @@ jobs:
 {% endfor %}
         run: |
           [[ sh.ask_forge(reader="release") | indent(10) ]]
+          [[ dry_run ]]
+      - name: Deploy
+        id: deploy
+{% if credentials %}
+        [[ secrets(credentials) | indent(8) ]]
+{% endif %}
+        run: |
+          [[ sh.forge_answered() | indent(10) ]]
           [[ deploy ]]
       - name: Commit deployment write-backs
         if: ${{ always() && steps.deploy.outcome != 'skipped' }}

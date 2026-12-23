@@ -409,7 +409,7 @@ stages:
                       change_states=""
                       echo "change_states_unanswered: the forge was not asked which recorded changes merged; the RELEASE deploy runs without --change-states, and its fold guesses from the rule versions (a closed change whose rule version the default branch reached is folded as merged)." >&2
                     fi
-                    opentide deploy --dry-run --strategy RELEASE --prune
+                    opentide deploy --dry-run --strategy RELEASE --prune${change_states:+ --change-states "$change_states"}
                     echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"
                     opentide deploy --strategy RELEASE --prune --skip-unconfigured${change_states:+ --change-states "$change_states"}
                   env:

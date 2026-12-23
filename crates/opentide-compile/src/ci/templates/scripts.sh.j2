@@ -368,6 +368,13 @@ if ! opentide deploy change-states --output "$change_states"; then
 {% endif %}
 fi
 {%- endmacro %}
+{#- The forge's answers an earlier step of the same job wrote
+    (`forge_answers`): the file when it is there, none when the forge could
+    not be asked (that step removed it and warned). -#}
+{% macro forge_answered() -%}
+change_states="$(git rev-parse --git-path opentide-change-states.json)"
+[ -f "$change_states" ] || change_states=""
+{%- endmacro %}
 {% macro ask_forge(when="", reader="cleanup") -%}
 {% if when -%}
 change_states=""

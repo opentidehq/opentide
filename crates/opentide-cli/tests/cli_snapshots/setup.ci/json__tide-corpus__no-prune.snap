@@ -1472,7 +1472,7 @@ deploy_production:
         change_states=""
         echo "change_states_unanswered: the forge was not asked which recorded changes merged; the RELEASE deploy runs without --change-states, and its fold guesses from the rule versions (a closed change whose rule version the default branch reached is folded as merged)." >&2
       fi
-    - opentide deploy --dry-run --strategy RELEASE
+    - opentide deploy --dry-run --strategy RELEASE${change_states:+ --change-states "$change_states"}
     - |
       deploy_status=0
       touch "$(git rev-parse --git-path opentide-deploy-started)"

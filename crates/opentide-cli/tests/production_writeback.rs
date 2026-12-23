@@ -56,8 +56,9 @@ fn options() -> Options {
     }
 }
 
-/// The production job's overlay step, deploy step and write-back step.
-fn steps() -> [String; 3] {
+/// The production job's overlay step, preview step (the forge's question
+/// and the dry run), deploy step and write-back step.
+fn steps() -> [String; 4] {
     let text = render(&options()).unwrap();
     let document = opentide_schema::node::load(&text).unwrap();
     let root = Json::from_node(document.root_node().unwrap());
@@ -78,6 +79,7 @@ fn steps() -> [String; 3] {
     };
     [
         run("Use the default branch's deployment state"),
+        run("Preview the deploy"),
         run("Deploy"),
         run("Commit deployment write-backs"),
     ]
@@ -213,7 +215,10 @@ impl Scene {
             format!(
                 "#!/bin/bash\n\
                  case \"$*\" in\n\
-                 *--dry-run*) exit 0 ;;\n\
+                 *--dry-run*)\n  \
+                 echo \"$*\" > '{dry}'\n  \
+                 if [ \"${{@: -2:1}}\" = --change-states ]; then cp \"${{@: -1}}\" '{dry_read}'; fi\n  \
+                 exit 0 ;;\n\
                  'validate --strict '*) exit 0 ;;\n\
                  'deploy replay-state '*) exec '{real}' \"$@\" ;;\n\
                  'deploy change-states --output '*) {answer} ;;\n\
@@ -229,6 +234,8 @@ impl Scene {
                 seen = self.dir.path().join("seen").display(),
                 real = env!("CARGO_BIN_EXE_opentide-cli"),
                 args = self.dir.path().join("args").display(),
+                dry = self.dir.path().join("dry").display(),
+                dry_read = self.dir.path().join("dry_read").display(),
                 read = self.dir.path().join("read").display(),
                 answer = answers.map_or_else(
                     || "printf partial > \"$4\"; exit 1".to_owned(),
@@ -254,8 +261,8 @@ impl Scene {
                 .output()
                 .unwrap()
         };
-        let [overlay, deploy, writeback] = steps();
-        let mut outputs = vec![step(&overlay), step(&deploy)];
+        let [overlay, preview, deploy, writeback] = steps();
+        let mut outputs = vec![step(&overlay), step(&preview), step(&deploy)];
         if !concurrent.is_empty() {
             for (path, text) in concurrent {
                 match text {
@@ -300,10 +307,19 @@ impl Scene {
     /// What the stand-in deploy was given: its arguments, and the
     /// `--change-states` file's text when it was given one.
     fn deployed_with(&self) -> (String, Option<String>) {
-        let args = std::fs::read_to_string(self.dir.path().join("args")).unwrap();
+        self.given("args", "read")
+    }
+
+    /// What the stand-in dry run was given, as [`Self::deployed_with`].
+    fn previewed_with(&self) -> (String, Option<String>) {
+        self.given("dry", "dry_read")
+    }
+
+    fn given(&self, args: &str, read: &str) -> (String, Option<String>) {
+        let args = std::fs::read_to_string(self.dir.path().join(args)).unwrap();
         (
             args.trim().to_owned(),
-            std::fs::read_to_string(self.dir.path().join("read")).ok(),
+            std::fs::read_to_string(self.dir.path().join(read)).ok(),
         )
     }
 }
@@ -450,8 +466,8 @@ fn a_rule_file_the_default_branch_changed_meanwhile_drops_the_rule_write_back() 
             (RULE, Some(theirs)),
         ],
     );
-    succeeded(&outputs[..2]);
-    let writeback = &outputs[2];
+    succeeded(&outputs[..3]);
+    let writeback = &outputs[3];
     assert!(!writeback.status.success(), "{writeback:?}");
     let stderr = String::from_utf8_lossy(&writeback.stderr);
     assert!(
@@ -478,8 +494,8 @@ fn an_ignored_record_folder_never_blocks_the_state_commit() {
         deploy_and_fold()
     );
     let outputs = scene.steps(FALCO, &fold, &[]);
-    succeeded(&outputs[..2]);
-    let writeback = &outputs[2];
+    succeeded(&outputs[..3]);
+    let writeback = &outputs[3];
     assert!(!writeback.status.success(), "{writeback:?}");
     let stderr = String::from_utf8_lossy(&writeback.stderr);
     assert!(stderr.contains("inflight_record_ignored"), "{stderr}");
@@ -507,6 +523,14 @@ fn the_release_deploy_reads_the_forges_answers() {
     );
     assert!(args.ends_with("opentide-change-states.json"), "{args}");
     assert_eq!(read.as_deref(), Some(answers));
+    // The dry run, a step before, reads the same answers: the preview and
+    // the deploy never disagree on who owns a name-keyed entry.
+    let (dry, dry_read) = scene.previewed_with();
+    assert!(
+        dry.starts_with("deploy --dry-run --strategy RELEASE --prune --change-states "),
+        "{dry}"
+    );
+    assert_eq!(dry_read.as_deref(), Some(answers));
     let stderr = String::from_utf8_lossy(&outputs[1].stderr);
     assert!(!stderr.contains("change_states_unanswered"), "{stderr}");
 }
@@ -526,6 +550,13 @@ fn a_forge_that_cannot_be_asked_leaves_the_fold_to_the_version_guess() {
         "deploy --strategy RELEASE --prune --skip-unconfigured"
     );
     assert_eq!(read, None);
+    assert_eq!(
+        scene.previewed_with(),
+        (
+            "deploy --dry-run --strategy RELEASE --prune".to_owned(),
+            None
+        )
+    );
     let stderr = String::from_utf8_lossy(&outputs[1].stderr);
     assert!(
         stderr.contains("change_states_unanswered: the forge was not asked which recorded changes merged; the RELEASE deploy runs without --change-states"),

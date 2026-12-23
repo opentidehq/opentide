@@ -147,7 +147,7 @@ const STAGING_RETIRE: &str =
 
 /// The production job's preview of its deploy: a RELEASE plan that shows
 /// the rules whose file the push deleted retired (`--prune`, #1713).
-pub const RELEASE_DRY_RUN: &str = "opentide deploy --dry-run --strategy RELEASE --prune";
+pub const RELEASE_DRY_RUN: &str = "opentide deploy --dry-run --strategy RELEASE --prune${change_states:+ --change-states \"$change_states\"}";
 
 /// The production job's deploy: RELEASE, retiring the rules whose file the
 /// push deleted (`--prune`, #1713); a workspace with no tenants skips. Its
@@ -158,7 +158,7 @@ pub const RELEASE_DEPLOY: &str = "opentide deploy --strategy RELEASE --prune --s
 
 /// [`RELEASE_DRY_RUN`] of a pipeline written with `--no-prune`: the deleted
 /// rule files are only warned about.
-pub const RELEASE_DRY_RUN_WARN: &str = "opentide deploy --dry-run --strategy RELEASE";
+pub const RELEASE_DRY_RUN_WARN: &str = "opentide deploy --dry-run --strategy RELEASE${change_states:+ --change-states \"$change_states\"}";
 
 /// [`RELEASE_DEPLOY`] of a pipeline written with `--no-prune`.
 pub const RELEASE_DEPLOY_WARN: &str = "opentide deploy --strategy RELEASE --skip-unconfigured${change_states:+ --change-states \"$change_states\"}";

@@ -761,7 +761,7 @@ jobs:
       group: opentide-deploy-production
       cancel-in-progress: false
       queue: max
-    # pull-requests: read lets the deploy ask which recorded pull requests
+    # pull-requests: read lets the job ask which recorded pull requests
     # merged (`opentide deploy change-states`, #4438).
     permissions:
       contents: write
@@ -794,21 +794,11 @@ jobs:
           echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
       # The tenants' secrets reach the dry run and the deploy alone: the
       # checkout, the install and the write-back never see them.
-      - run: opentide deploy --dry-run --strategy RELEASE --prune
-        env:
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
-          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
-          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
-          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
-          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
-          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
-          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
       # The forge's answers (#4438): which recorded pull requests merged, for
-      # the RELEASE fold; when GitHub cannot be asked, the deploy runs without
-      # them and the fold guesses from the rule versions.
-      - name: Deploy
-        id: deploy
+      # the dry run's and the deploy's reading of the records; when GitHub
+      # cannot be asked, both run without them and the RELEASE fold guesses
+      # from the rule versions.
+      - name: Preview the deploy
         env:
           GITHUB_TOKEN: ${{ github.token }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
@@ -826,6 +816,21 @@ jobs:
             change_states=""
             echo "change_states_unanswered: the forge was not asked which recorded changes merged; the RELEASE deploy runs without --change-states, and its fold guesses from the rule versions (a closed change whose rule version the default branch reached is folded as merged)." >&2
           fi
+          opentide deploy --dry-run --strategy RELEASE --prune${change_states:+ --change-states "$change_states"}
+      - name: Deploy
+        id: deploy
+        env:
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
+        run: |
+          change_states="$(git rev-parse --git-path opentide-change-states.json)"
+          [ -f "$change_states" ] || change_states=""
           opentide deploy --strategy RELEASE --prune --skip-unconfigured${change_states:+ --change-states "$change_states"}
       - name: Commit deployment write-backs
         if: ${{ always() && steps.deploy.outcome != 'skipped' }}

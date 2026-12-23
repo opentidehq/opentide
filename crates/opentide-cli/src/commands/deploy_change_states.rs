@@ -336,8 +336,15 @@ fn run(args: &Args, cx: &Context<'_>, output: &Path) -> Result<Answers, (&'stati
         ));
     }
     let numbers = recorded_changes(workspace.root(), forge).map_err(|why| (UNANSWERED, why))?;
-    let asker = Asker::new(forge, workspace.root(), cx).map_err(|why| (UNANSWERED, why))?;
-    let (states, unanswered, not_found) = ask_all(&asker, numbers, cx)?;
+    // No change to ask about needs no token: a pipeline whose forge cannot
+    // be asked (an Azure pipeline on GitHub without its token) still writes
+    // the empty answer, and the deploys after it run without a warning.
+    let (states, unanswered, not_found) = if numbers.is_empty() {
+        (BTreeMap::new(), Vec::new(), Vec::new())
+    } else {
+        let asker = Asker::new(forge, workspace.root(), cx).map_err(|why| (UNANSWERED, why))?;
+        ask_all(&asker, numbers, cx)?
+    };
     let text = render(forge, &states);
     ChangeStates::parse(&text).map_err(|why| {
         (

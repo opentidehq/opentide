@@ -133,6 +133,12 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with a Splunk tenant and two `[[macros]]` in `splunk.toml` (#3554): one sound, one whose name holds its argument count, names an unknown tenant and whose definition does not parse; the Splunk rule calls the sound one, it with no argument, and an unknown macro"
 edits = [{ path = ".opentide/configurations/platforms/splunk.toml", find = "technology landscape.\"\"\"\n", replace = "technology landscape.\"\"\"\n\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"https://splunk.invalid\"\nport = 8089\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n[[macros]]\nname = \"corp_hosts\"\nargs = [\"site\"]\ndefinition = \"host=$site$-*\"\nsharing = \"global\"\ntenants = [\"prod\"]\n\n[[macros]]\nname = \"corp_broken(1)\"\nargs = [\"x\"]\ndefinition = \"index=a ($x$\"\ntenants = [\"prod\", \"dr\"]\n" }, { path = "objects/rules/rule-0003-splunk-spl.yaml", find = "\n    query: index=main | head 1\n", replace = "\n    query: '`corp_hosts(eu)` `corp_hosts` `corp_nope` | head 1'\n" }]
 
+[fixtures.tide-corpus-change-recorded]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with one inflight id record whose SentinelOne binding pull request 41 holds: `deploy change-states` has a change to ask about, so it needs the forge's variables (#4438)"
+edits = [{ path = ".opentide/inflight/deployment/00000000-0000-4000-8003-000000000001.json", find = "", replace = "{\"changes\": {\"sentinel_one\": {\"lab\": [{\"number\": 41, \"platform\": \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \"https://forge.invalid/change\", \"version\": 1}]}}, \"object_uuid\": \"00000000-0000-4000-8003-000000000001\", \"platforms\": {\"sentinel_one\": {\"lab\": \"1900000000000000301\"}}, \"schema\": \"inflight.deployment::1.0\"}\n" }]
+
 [fixtures.tide-corpus-splunk-macros-deploy]
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
@@ -3257,11 +3263,19 @@ variant = "default"
 args = ["deploy", "change-states", "--output", "change-states.json"]
 fixtures = ["none"]
 
-# The forge's variables are not set: no request, no file
+# A recorded change and the forge's variables not set: no request, no file
 # (change_states_unanswered, exit 1).
 [[case]]
 command = "deploy change-states"
 variant = "github-unset"
+args = ["deploy", "change-states", "--forge", "github", "--output", "change-states.json"]
+fixtures = ["tide-corpus-change-recorded"]
+
+# No recorded change: nothing to ask, so no token is needed and the empty
+# answer is written, exit 0, though the forge's variables are not set (#4438).
+[[case]]
+command = "deploy change-states"
+variant = "nothing-recorded"
 args = ["deploy", "change-states", "--forge", "github", "--output", "change-states.json"]
 fixtures = ["tide-corpus"]
 
