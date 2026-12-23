@@ -33,47 +33,47 @@ parse_external = 42798826
 parse_external_allocations = 94831
 
 [datasets]
-complete-attack-technique = 32711455
+complete-attack-technique = 32711401
 complete-attack-technique_allocations = 45922
-cql = 6712442
+cql = 6712203
 cql_allocations = 10607
-datadog = 606033
-datadog-sources = 5130314
+datadog = 606108
+datadog-sources = 5130239
 datadog-sources_allocations = 8599
 datadog_allocations = 1353
-eql = 1857513
+eql = 1857484
 eql_allocations = 929
-esql = 4581623
+esql = 4581559
 esql_allocations = 9018
-exabeam = 12745416
+exabeam = 12745709
 exabeam_allocations = 12582
-falco = 13944128
+falco = 13942898
 falco_allocations = 19168
 hover-attack-technique = 26339256
 hover-attack-technique_allocations = 32089
-kql-defender = 20386822
+kql-defender = 20385882
 kql-defender_allocations = 24933
-kql-sentinel = 31126009
+kql-sentinel = 31126784
 kql-sentinel_allocations = 57104
 lucene-carbon-black = 1859797
 lucene-carbon-black_allocations = 711
-spl = 6179880
+spl = 6179407
 spl_allocations = 8063
-tide-field-catalog = 255455767
-tide-field-catalog_allocations = 585247
+tide-field-catalog = 255501917
+tide-field-catalog_allocations = 585292
 tide-vocab-attack = 83555022
 tide-vocab-attack_allocations = 11621
 tide-yaml = 10599413
 tide-yaml_allocations = 23451
-vocab-actors = 32993664
+vocab-actors = 32993125
 vocab-actors_allocations = 26274
-vocab-all = 84363808
+vocab-all = 84361691
 vocab-all_allocations = 72627
-vocab-attack = 20908683
+vocab-attack = 20910274
 vocab-attack_allocations = 20073
 yara = 4800112
 yara_allocations = 6685
-yaral = 6710236
+yaral = 6710363
 yaral_allocations = 5726
 
 [eql]
@@ -151,13 +151,13 @@ deploy-plan = 293932786
 deploy-plan_allocations = 1667239
 
 [s1ql]
-analyze_corpus = 1384245
-analyze_corpus_allocations = 4951
-analyze_external = 666314
+analyze_corpus = 1419905
+analyze_corpus_allocations = 4952
+analyze_external = 682086
 analyze_external_allocations = 2229
-parse_corpus = 614764
+parse_corpus = 630178
 parse_corpus_allocations = 1511
-parse_external = 280973
+parse_external = 288093
 parse_external_allocations = 601
 
 [sigma]

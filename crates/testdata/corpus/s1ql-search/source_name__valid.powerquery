@@ -1,0 +1,4 @@
+// prod:source_name valid
+| lookup owner from 2026-hosts.v2.csv by name
+| datasource assets
+| lookup tier from '/datatables/tiers'

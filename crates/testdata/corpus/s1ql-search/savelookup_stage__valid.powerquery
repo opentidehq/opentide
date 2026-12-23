@@ -1,0 +1,3 @@
+// prod:savelookup_stage valid
+| group last = newest(timestamp) by endpoint.name
+| savelookup 'last_seen', 'merge'

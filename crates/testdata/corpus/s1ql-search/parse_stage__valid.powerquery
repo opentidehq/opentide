@@ -1,0 +1,4 @@
+// prod:parse_stage valid
+| parse "user=$who$ from $peer$" from message
+| parse from message "id=$id$"
+| parse "code=$code$"

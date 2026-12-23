@@ -1,0 +1,41 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/parse_stage__valid.powerquery
+---
+QUERY@0..98
+  PARSE_STAGE@0..45
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "parse"
+    WHITESPACE@7..8 " "
+    LITERAL@8..32
+      STRING@8..32 "\"user=$who$ from $peer$\""
+    WHITESPACE@32..33 " "
+    FROM_CLAUSE@33..45
+      FROM_KW@33..37 "from"
+      WHITESPACE@37..38 " "
+      FIELD@38..45
+        IDENT@38..45 "message"
+  WHITESPACE@45..46 "\n"
+  PARSE_STAGE@46..76
+    PIPE@46..47 "|"
+    WHITESPACE@47..48 " "
+    COMMAND@48..53 "parse"
+    WHITESPACE@53..54 " "
+    FROM_CLAUSE@54..66
+      FROM_KW@54..58 "from"
+      WHITESPACE@58..59 " "
+      FIELD@59..66
+        IDENT@59..66 "message"
+    WHITESPACE@66..67 " "
+    LITERAL@67..76
+      STRING@67..76 "\"id=$id$\""
+  WHITESPACE@76..77 "\n"
+  PARSE_STAGE@77..98
+    PIPE@77..78 "|"
+    WHITESPACE@78..79 " "
+    COMMAND@79..84 "parse"
+    WHITESPACE@84..85 " "
+    LITERAL@85..98
+      STRING@85..98 "\"code=$code$\""

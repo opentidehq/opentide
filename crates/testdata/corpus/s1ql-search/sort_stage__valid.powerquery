@@ -1,0 +1,3 @@
+// prod:sort_stage valid
+| group n = count() by endpoint.name
+| sort -n, endpoint.name, +n

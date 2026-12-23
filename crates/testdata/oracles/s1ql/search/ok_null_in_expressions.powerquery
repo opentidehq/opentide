@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | let known = src.process.user == null ? 'no' : 'yes' | group none = count(src.process.user == null), n = count() by known

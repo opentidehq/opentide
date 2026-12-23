@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | group ports = array_agg_distinct(dst.port.number, 50) by endpoint.name | let high = ports.filter(func(p) -> p > 1024), text = ports.sort().to_string(', ') | let port = high.expand()

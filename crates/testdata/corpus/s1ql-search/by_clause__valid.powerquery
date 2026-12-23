@@ -1,0 +1,2 @@
+// prod:by_clause valid
+| group count() by event.type, os = endpoint.os, by

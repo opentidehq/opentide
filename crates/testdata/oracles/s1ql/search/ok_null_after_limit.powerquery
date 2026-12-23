@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | limit 100 | filter src.process.user = null

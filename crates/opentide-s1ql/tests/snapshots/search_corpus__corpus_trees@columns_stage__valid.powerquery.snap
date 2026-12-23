@@ -1,0 +1,41 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/columns_stage__valid.powerquery
+---
+QUERY@0..105
+  COMPARISON@0..25
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..25
+      STRING@13..25 "'IP Connect'"
+  WHITESPACE@25..26 "\n"
+  COLUMNS_STAGE@26..105
+    PIPE@26..27 "|"
+    WHITESPACE@27..28 " "
+    COMMAND@28..35 "columns"
+    WHITESPACE@35..36 " "
+    ASSIGNMENT@36..49
+      FIELD@36..49
+        IDENT@36..49 "endpoint.name"
+    COMMA@49..50 ","
+    WHITESPACE@50..51 " "
+    ASSIGNMENT@51..72
+      IDENT@51..55 "peer"
+      WHITESPACE@55..56 " "
+      EQ@56..57 "="
+      WHITESPACE@57..58 " "
+      FIELD@58..72
+        IDENT@58..72 "dst.ip.address"
+    COMMA@72..73 ","
+    WHITESPACE@73..74 " "
+    ASSIGNMENT@74..105
+      STRING@74..87 "\"Remote port\""
+      WHITESPACE@87..88 " "
+      EQ@88..89 "="
+      WHITESPACE@89..90 " "
+      FIELD@90..105
+        IDENT@90..105 "dst.port.number"

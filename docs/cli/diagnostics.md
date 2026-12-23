@@ -530,30 +530,42 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`risk_band`](#risk_band) | The risk score is outside the band of the rule's severity. |
 | [`rule_status_unknown`](#rule_status_unknown) | A `sharing.toml` block lists a rule status your configuration does not declare. |
 | [`s1ql_all_field_search`](#s1ql_all_field_search) | `* contains …` or `* matches …` in an S1QL query: valid, but it searches every field, which is slow in a rule body. |
+| [`s1ql_ambiguous_hyphen`](#s1ql_ambiguous_hyphen) | A hyphen without spaces in a SentinelOne hunt joins names of which the query already uses one (`total-errors` after `total`), so SentinelOne cannot tell a name from a subtraction and refuses it (HTTP 400 `Identifier is ambiguous`). |
 | [`s1ql_any_quoted_field`](#s1ql_any_quoted_field) | A string literal in the field list of `any()` or `all()`, which SentinelOne refuses (HTTP 400 `Expected ")"`): the list takes bare field names, with an escaped space for a name that holds one. |
 | [`s1ql_anycase_eq`](#s1ql_anycase_eq) | `=:anycase` or `==:anycase` in an S1QL query, which matches nothing on a populated field: write `in:anycase ('value')`. |
 | [`s1ql_backtick`](#s1ql_backtick) | A backtick-quoted name in an S1QL query, which SentinelOne refuses (`Don't understand [`]`): write the dotted field name bare. |
 | [`s1ql_bare_star`](#s1ql_bare_star) | A SentinelOne rule body is `*`, or starts with a `*` that is not the left side of `contains` or `matches`: the console refuses it (`Don't understand [*]`). |
 | [`s1ql_bracket_key`](#s1ql_bracket_key) | A bracketed key (`field['key']`) in an S1QL query, which SentinelOne refuses (HTTP 400). |
+| [`s1ql_columns_star`](#s1ql_columns_star) | A SentinelOne hunt asks for every column with `columns *`, which SentinelOne refuses (HTTP 400). |
+| [`s1ql_command_position`](#s1ql_command_position) | A command of a SentinelOne hunt stands where SentinelOne refuses it. |
 | [`s1ql_contradiction`](#s1ql_contradiction) | An S1QL query ANDs one field with `=` to two different literals: no event carries both, so it matches nothing. Write `field in ('a', 'b')`. |
+| [`s1ql_dot_quote`](#s1ql_dot_quote) | A `columns`, `group` or `let` of a SentinelOne hunt names a field with a quoted key after a dot (`unmapped."user id"`), which SentinelOne refuses there (HTTP 400). |
+| [`s1ql_duplicate_let`](#s1ql_duplicate_let) | A `let` of a SentinelOne hunt defines a name that a `let` of the same pipeline has already defined, which SentinelOne refuses (HTTP 400 `duplicate definition of field`). |
 | [`s1ql_event_type_case`](#s1ql_event_type_case) | An S1QL `event.type` or `event.category` compared to a value that equals a documented one only without regard to case: `event.type` is matched exactly, so the rule matches nothing. |
 | [`s1ql_field_near_miss`](#s1ql_field_near_miss) | A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own. |
+| [`s1ql_first_last_without_sort`](#s1ql_first_last_without_sort) | A `group` of a SentinelOne hunt uses `first()` or `last()` with no `sort` before it, which SentinelOne refuses (`requires a previous sort command`). |
 | [`s1ql_hyphen_field`](#s1ql_hyphen_field) | A hyphen without spaces joins two dotted field names into one name in an S1QL query (`a.b-c.d`), which is null when no such field exists: write `a.b - c.d` to subtract. |
 | [`s1ql_indexed_array`](#s1ql_indexed_array) | An indexed array field (`resources[0].name`, or the name quoted) in an S1QL query, which SentinelOne refuses (HTTP 400): use the `[*]` wildcard accessor. |
 | [`s1ql_legacy_operator`](#s1ql_legacy_operator) | An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning). |
 | [`s1ql_literal_backslash`](#s1ql_literal_backslash) | A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`. |
+| [`s1ql_named_subquery`](#s1ql_named_subquery) | A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support. |
+| [`s1ql_nolimit_subquery`](#s1ql_nolimit_subquery) | A SentinelOne hunt has a `nolimit` and a membership subquery (`field in (filter | ...)`), which SentinelOne refuses together. |
 | [`s1ql_not_star`](#s1ql_not_star) | `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`. |
-| [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
+| [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
 | [`s1ql_ocsf_field`](#s1ql_ocsf_field) | A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event. |
 | [`s1ql_ocsf_value`](#s1ql_ocsf_value) | A literal compared with an OCSF enum attribute in an S1QL query (`severity_id`, `class_uid`, any `*_id`) is not one of the numbers OCSF defines for it, so no OCSF-normalised event carries it. |
 | [`s1ql_parse_error`](#s1ql_parse_error) | The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`. |
 | [`s1ql_pipe_in_rule`](#s1ql_pipe_in_rule) | A SentinelOne rule body holds a single `|`: a rule body is one filter expression, and the console refuses a pipeline (`Don't understand [|]`). |
+| [`s1ql_presence_in_expression`](#s1ql_presence_in_expression) | A SentinelOne hunt uses `field = *` as a value: in `let`, in `columns`, or in the argument of an aggregate. SentinelOne refuses it there (HTTP 400 `Don't understand [*]`). |
 | [`s1ql_regex_backslash`](#s1ql_regex_backslash) | A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash. |
 | [`s1ql_regex_dot`](#s1ql_regex_dot) | An unescaped dot between two word characters in the pattern of an S1QL `matches`, which matches any character. |
 | [`s1ql_regex_too_long`](#s1ql_regex_too_long) | The pattern of an S1QL `matches` is longer than 1,000 bytes, SentinelOne's ceiling for a regular expression. |
-| [`s1ql_shortcut_field`](#s1ql_shortcut_field) | A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body: SentinelOne auto-disables the rule (`Don't understand [#]`). Name the fields. |
+| [`s1ql_shortcut_field`](#s1ql_shortcut_field) | A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body, where SentinelOne auto-disables the rule, or after a `|` in a hunt, which it refuses (`Don't understand [#]`). Name the fields. |
+| [`s1ql_sort_direction`](#s1ql_sort_direction) | A key of `sort` in a SentinelOne hunt is followed by `asc` or `desc`, which SentinelOne refuses (HTTP 400). |
 | [`s1ql_subquery_leading_not`](#s1ql_subquery_leading_not) | A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term. |
+| [`s1ql_subquery_position`](#s1ql_subquery_position) | A membership subquery (`field in (filter | ...)`) of a SentinelOne hunt stands after a `group`, a `sort` or a `limit`, which SentinelOne refuses (HTTP 400 `subqueries can't be used after group, sort, or limit`). |
 | [`s1ql_subquery_too_long`](#s1ql_subquery_too_long) | A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses. |
+| [`s1ql_unknown_command`](#s1ql_unknown_command) | A stage of a SentinelOne hunt starts with a word that is no PowerQuery command, so SentinelOne refuses the query (HTTP 400 `Unknown command`). |
 | [`s1ql_unknown_function`](#s1ql_unknown_function) | A call to a name the S1QL function reference does not list, which SentinelOne refuses (HTTP 400 `Unknown function`). |
 | [`s1ql_unparenthesised_negation`](#s1ql_unparenthesised_negation) | A `!` or `not` in an S1QL query negates the bare field, not the comparison that follows (or stands before `in` or a word operator): the rule matches nothing, or every event. Write `!(field contains 'x')`. |
 | [`schema_missing`](#schema_missing) | An object has no `metadata.schema`, so no schema can check it. |
@@ -9920,7 +9932,7 @@ Raise the timeout with `--check-timeout SECONDS` or `OPENTIDE_QUERY_CHECK_TIMEOU
 
 A `//` comment in a query that YAML folds into one line comments out the lines after it.
 
-Severity: error. Reported by the analysis engine on a rule or hunt query written as a `>` block, or as a plain or quoted value on several lines: YAML joins those lines with spaces, so the query the platform runs is one line, and a `//` comment on one of them runs to its end. The lines after the comment are then part of it: the filter you read is not the one deployed, and the rule can match every event. `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and an editor running `opentide lsp start` shows it. It applies to the query languages opentide checks offline whose comments are `//`: KQL (Sentinel, Defender), ES|QL and EQL (Elastic), CQL (CrowdStrike), YARA (HarfangLab, Bitdefender, the HarfangLab rule assembled from its fields included) and YARA-L (Google SecOps). SentinelOne's PowerQuery has no offline engine, so its queries are not checked. A comment followed only by blank or comment lines loses nothing and is not reported, nor is a line that is more indented than the comment, which YAML keeps on a line of its own.
+Severity: error. Reported by the analysis engine on a rule or hunt query written as a `>` block, or as a plain or quoted value on several lines: YAML joins those lines with spaces, so the query the platform runs is one line, and a `//` comment on one of them runs to its end. The lines after the comment are then part of it: the filter you read is not the one deployed, and the rule can match every event. `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and an editor running `opentide lsp start` shows it. It applies to the query languages opentide checks offline whose comments are `//`: KQL (Sentinel, Defender), ES|QL and EQL (Elastic), CQL (CrowdStrike), YARA (HarfangLab, Bitdefender, the HarfangLab rule assembled from its fields included), YARA-L (Google SecOps) and S1QL (SentinelOne, a hunt's PowerQuery included). A comment followed only by blank or comment lines loses nothing and is not reported, nor is a line that is more indented than the comment, which YAML keeps on a line of its own.
 
 ### Example
 
@@ -10155,6 +10167,26 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
+## s1ql_ambiguous_hyphen
+
+A hyphen without spaces in a SentinelOne hunt joins names of which the query already uses one (`total-errors` after `total`), so SentinelOne cannot tell a name from a subtraction and refuses it (HTTP 400 `Identifier is ambiguous`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+A hyphen is a character of a name in S1QL (`user-agent`). Reported in `let`, `group` and `columns`, when the first or the second part of the name is one that the same pipeline read or defined before. A catalogued field, or a name the pipeline defined whole, is not reported.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group total = count(), errors = count(event.login.loginIsSuccessful = false) by src.process.user
+| let ok = total-errors
+```
+
+### How to fix
+
+Put spaces around the minus: `| let ok = total - errors`.
+
 ## s1ql_any_quoted_field
 
 A string literal in the field list of `any()` or `all()`, which SentinelOne refuses (HTTP 400 `Expected ")"`): the list takes bare field names, with an escaped space for a name that holds one.
@@ -10235,6 +10267,44 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
+## s1ql_columns_star
+
+A SentinelOne hunt asks for every column with `columns *`, which SentinelOne refuses (HTTP 400).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+`columns` takes the fields to show, by name; there is no wildcard.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| columns *
+```
+
+### How to fix
+
+Name the fields: `| columns event.time, src.process.user`.
+
+## s1ql_command_position
+
+A command of a SentinelOne hunt stands where SentinelOne refuses it.
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+`join` and `union` read their rows from the queries in their parentheses, so each is the first command of its query, with no filter before it. `transpose` and `compare` reshape the final table, so each is the last command, and a `limit` or a `nolimit` goes before it. The rule holds in each query of its own: a branch of a `join` or a `union` may start with a `union`.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| union (event.type = 'Logout'), (event.type = 'DNS Resolved')
+```
+
+### How to fix
+
+Start with the command (`| union (event.type = 'Login'), (event.type = 'Logout')`), or end with it.
+
 ## s1ql_contradiction
 
 An S1QL query ANDs one field with `=` to two different literals: no event carries both, so it matches nothing. Write `field in ('a', 'b')`.
@@ -10250,6 +10320,45 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_dot_quote
+
+A `columns`, `group` or `let` of a SentinelOne hunt names a field with a quoted key after a dot (`unmapped."user id"`), which SentinelOne refuses there (HTTP 400).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+The form is not reported in the other stages, where no refusal of it is known.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| columns unmapped."user id"
+```
+
+### How to fix
+
+Write the flattened name, with a backslash before a character that ends a name: `| columns unmapped.user\ id`.
+
+## s1ql_duplicate_let
+
+A `let` of a SentinelOne hunt defines a name that a `let` of the same pipeline has already defined, which SentinelOne refuses (HTTP 400 `duplicate definition of field`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+A name is defined once in a pipeline, in one `let` stage or in two. The queries in parentheses of a `join`, a `union` or an `in` are pipelines of their own, and may use the name again.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| let score = 1
+| let score = score + 1
+```
+
+### How to fix
+
+Give the second value a name of its own: `| let total_score = score + 1`.
 
 ## s1ql_event_type_case
 
@@ -10282,6 +10391,25 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_first_last_without_sort
+
+A `group` of a SentinelOne hunt uses `first()` or `last()` with no `sort` before it, which SentinelOne refuses (`requires a previous sort command`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+The rows of a hunt have no order until a `sort` gives them one, so there is no first or last row to take.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group latest = last(src.process.user) by endpoint.name
+```
+
+### How to fix
+
+Sort first (`| sort event.time` before the `group`), or ask for the value at an extreme: `max_by(src.process.user, event.time)`.
 
 ## s1ql_hyphen_field
 
@@ -10347,6 +10475,45 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
+## s1ql_named_subquery
+
+A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support.
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+A query in parentheses stands on the right of `in` (`src.process.user in (event.type = 'Login' | columns src.process.user)`), and as a branch of `join` and `union`. It is not a value.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| let admins = (event.type = 'Group Creation' | columns src.process.user)
+```
+
+### How to fix
+
+Put the query where it is used, on the right of `in`, or join the two with `join`.
+
+## s1ql_nolimit_subquery
+
+A SentinelOne hunt has a `nolimit` and a membership subquery (`field in (filter | ...)`), which SentinelOne refuses together.
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+It is one finding for the whole query, wherever the two stand, on the first `nolimit`.
+
+### Example
+
+```text illustrative
+src.process.user in (event.type = 'Login' | columns src.process.user)
+| nolimit
+| columns src.process.user
+```
+
+### How to fix
+
+Drop `nolimit` (a `limit` sets the number of rows), or write the values in place of the subquery.
+
 ## s1ql_not_star
 
 `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`.
@@ -10365,7 +10532,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## s1ql_null_comparison
 
-`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`.
+`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`.
 
 Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -10449,6 +10616,25 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
+## s1ql_presence_in_expression
+
+A SentinelOne hunt uses `field = *` as a value: in `let`, in `columns`, or in the argument of an aggregate. SentinelOne refuses it there (HTTP 400 `Don't understand [*]`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+`= *` tests that a field is present in a filter: the start of a query and `| filter`. In a value the test is a comparison with `null`, which is the form a filter refuses (`s1ql_null_comparison`). The `where` of an aggregate's argument is not checked.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group named = count(src.process.user = *) by endpoint.name
+```
+
+### How to fix
+
+Compare with `null`: `count(src.process.user != null)` for presence, `== null` for absence.
+
 ## s1ql_regex_backslash
 
 A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash.
@@ -10499,7 +10685,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## s1ql_shortcut_field
 
-A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body: SentinelOne auto-disables the rule (`Don't understand [#]`). Name the fields.
+A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body, where SentinelOne auto-disables the rule, or after a `|` in a hunt, which it refuses (`Don't understand [#]`). Name the fields.
 
 Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -10512,6 +10698,26 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_sort_direction
+
+A key of `sort` in a SentinelOne hunt is followed by `asc` or `desc`, which SentinelOne refuses (HTTP 400).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+PowerQuery writes the direction before the key: `-` sorts downwards, and nothing (or `+`) upwards.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group logins = count() by src.process.user
+| sort logins desc
+```
+
+### How to fix
+
+Write the sign before the key: `| sort -logins`.
 
 ## s1ql_subquery_leading_not
 
@@ -10529,6 +10735,26 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
+## s1ql_subquery_position
+
+A membership subquery (`field in (filter | ...)`) of a SentinelOne hunt stands after a `group`, a `sort` or a `limit`, which SentinelOne refuses (HTTP 400 `subqueries can't be used after group, sort, or limit`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+The stages counted are those of the pipeline the subquery stands in: a `group` inside the parentheses is right.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| group logins = count() by src.process.user
+| filter src.process.user in (event.type = 'Logout' | columns src.process.user)
+```
+
+### How to fix
+
+Filter with the subquery first, then group.
+
 ## s1ql_subquery_too_long
 
 A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses.
@@ -10544,6 +10770,25 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
+
+## s1ql_unknown_command
+
+A stage of a SentinelOne hunt starts with a word that is no PowerQuery command, so SentinelOne refuses the query (HTTP 400 `Unknown command`).
+
+Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
+
+The commands are those SentinelOne's PowerQuery reference documents: `filter`, `columns`, `let`, `group`, `sort`, `limit`, `nolimit`, `parse`, `lookup`, `dataset`, `savelookup`, `datasource`, `join`, `union`, `transpose`, `compare` and `top`, in any case. A near miss of one of them has it suggested, and `head` and `take`, other languages' names for it, have `limit`. What follows an unknown command, up to the next `|`, is not checked.
+
+### Example
+
+```text illustrative
+event.type = 'Login'
+| head 10
+```
+
+### How to fix
+
+Use the command SentinelOne documents: `| limit 10`.
 
 ## s1ql_unknown_function
 

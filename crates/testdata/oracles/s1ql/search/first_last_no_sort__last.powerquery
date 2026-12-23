@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | group closer = last(event.dns.request) by endpoint.name | sort closer

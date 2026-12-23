@@ -1,0 +1,2 @@
+// prod:method_call valid
+| let n = (src.process.cmdline + ' ').len(), m = tags[*].name.len(), first = array_get(tags, 0).name, d = 'a,b'.split(',').len()

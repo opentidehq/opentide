@@ -204,7 +204,10 @@ fn a_sigma_write_reports_the_yara_files_of_its_uuid() {
         ),
     );
     stand.deploy(yara_create()).unwrap();
-    assert!(yara::listed(&stand.state).is_some(), "the YARA rule listed");
+    assert!(
+        yara::listed(&stand.state, "hl").is_some(),
+        "the YARA rule listed"
+    );
     stand.seen();
     let done = stand.deploy(sigma(Operation::Update)).unwrap();
     let found = warnings(&done);
@@ -271,7 +274,10 @@ fn a_failed_sigma_write_reports_nothing() {
         _ => (200, json!({"id": "made"}).to_string()),
     });
     stand.deploy(yara_create()).unwrap();
-    assert!(yara::listed(&stand.state).is_some(), "the YARA rule listed");
+    assert!(
+        yara::listed(&stand.state, "hl").is_some(),
+        "the YARA rule listed"
+    );
     stand.seen();
     assert!(
         stand.deploy(sigma(Operation::Update)).is_err(),

@@ -1,0 +1,91 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/method_call__valid.powerquery
+---
+QUERY@0..128
+  LET_STAGE@0..128
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..5 "let"
+    WHITESPACE@5..6 " "
+    ASSIGNMENT@6..43
+      IDENT@6..7 "n"
+      WHITESPACE@7..8 " "
+      EQ@8..9 "="
+      WHITESPACE@9..10 " "
+      METHOD_CALL@10..43
+        PAREN_EXPR@10..37
+          L_PAREN@10..11 "("
+          ADD_EXPR@11..36
+            FIELD@11..30
+              IDENT@11..30 "src.process.cmdline"
+            WHITESPACE@30..31 " "
+            PLUS@31..32 "+"
+            WHITESPACE@32..33 " "
+            LITERAL@33..36
+              STRING@33..36 "' '"
+          R_PAREN@36..37 ")"
+        IDENT@37..41 ".len"
+        ARG_LIST@41..43
+          L_PAREN@41..42 "("
+          R_PAREN@42..43 ")"
+    COMMA@43..44 ","
+    WHITESPACE@44..45 " "
+    ASSIGNMENT@45..67
+      IDENT@45..46 "m"
+      WHITESPACE@46..47 " "
+      EQ@47..48 "="
+      WHITESPACE@48..49 " "
+      METHOD_CALL@49..67
+        FIELD@49..56
+          IDENT@49..53 "tags"
+          ACCESSOR@53..56
+            L_BRACK@53..54 "["
+            STAR@54..55 "*"
+            R_BRACK@55..56 "]"
+        IDENT@56..65 ".name.len"
+        ARG_LIST@65..67
+          L_PAREN@65..66 "("
+          R_PAREN@66..67 ")"
+    COMMA@67..68 ","
+    WHITESPACE@68..69 " "
+    ASSIGNMENT@69..100
+      IDENT@69..74 "first"
+      WHITESPACE@74..75 " "
+      EQ@75..76 "="
+      WHITESPACE@76..77 " "
+      METHOD_CALL@77..100
+        CALL@77..95
+          IDENT@77..86 "array_get"
+          ARG_LIST@86..95
+            L_PAREN@86..87 "("
+            FIELD@87..91
+              IDENT@87..91 "tags"
+            COMMA@91..92 ","
+            WHITESPACE@92..93 " "
+            LITERAL@93..94
+              NUMBER@93..94 "0"
+            R_PAREN@94..95 ")"
+        IDENT@95..100 ".name"
+    COMMA@100..101 ","
+    WHITESPACE@101..102 " "
+    ASSIGNMENT@102..128
+      IDENT@102..103 "d"
+      WHITESPACE@103..104 " "
+      EQ@104..105 "="
+      WHITESPACE@105..106 " "
+      METHOD_CALL@106..128
+        METHOD_CALL@106..122
+          LITERAL@106..111
+            STRING@106..111 "'a,b'"
+          IDENT@111..117 ".split"
+          ARG_LIST@117..122
+            L_PAREN@117..118 "("
+            LITERAL@118..121
+              STRING@118..121 "','"
+            R_PAREN@121..122 ")"
+        IDENT@122..126 ".len"
+        ARG_LIST@126..128
+          L_PAREN@126..127 "("
+          R_PAREN@127..128 ")"
