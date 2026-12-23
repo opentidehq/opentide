@@ -25,6 +25,9 @@ use tokio_util::sync::CancellationToken;
 
 const TOKEN: (&str, &str) = ("SYSDIG_SECURE_API_TOKEN", "sysdig-test-token-only");
 const OLD: &str = "opentide-scratch rule";
+/// The lookup of the rules of [`OLD`] before the old rule leaves its
+/// policies.
+const OLD_LOOKUP: &str = "GET /api/secure/rules/groups?name=opentide-scratch+rule";
 const NEW: &str = "opentide-scratch rule (renamed)";
 
 /// A failure armed on the stand-in: the method and path it answers (the
@@ -387,6 +390,7 @@ fn whole_sequence() -> Vec<String> {
         "POST /api/secure/rules".to_owned(),
     ];
     sent.extend(edited(7)); // join 43
+    sent.push(OLD_LOOKUP.to_owned()); // the old name held by 42 alone
     sent.extend(edited(7)); // leave 42
     sent.extend(edited(9)); // leave 42
     sent.push("DELETE /api/secure/rules/42".to_owned());
@@ -459,6 +463,63 @@ fn sysdig_a_rename_to_a_name_another_rule_has_fails_before_any_write() {
         ["GET /api/secure/rules/42", "GET /api/v2/policies", LOOKUP]
     );
     assert_eq!(stand.names(7), json!([OLD]));
+}
+
+/// Retire one rule, step 1 (sysdig-1.23), in a replacement: another rule
+/// that holds the old name, not a tuning, would lose the policies with it.
+/// The new rule stays created and joined, the old one is neither taken out
+/// of a policy nor deleted, and `replaces` stays for the next deploy to
+/// finish. A lookup that fails does the same with its own code.
+#[test]
+fn sysdig_a_replacement_whose_old_name_another_rule_holds_retires_nothing() {
+    for (other, code) in [
+        (true, "sysdig_rule_name_taken"),
+        (false, "sysdig_rule_lookup_failed"),
+    ] {
+        let stand = Stand::new(&["Other rule", OLD], &[OLD]);
+        stand.hold(42, OLD, false);
+        if other {
+            stand.hold(60, OLD, false);
+        } else {
+            stand.fail(
+                "GET",
+                OLD_LOOKUP.trim_start_matches("GET "),
+                500,
+                r#"{"message":"boom"}"#,
+                9,
+            );
+        }
+        let (outcome, sent) = deploy(&stand, &update("42", NEW, &["7"]));
+        let failure = outcome.failure.as_ref().unwrap();
+        assert_eq!(failure.code, code, "{}", failure.message);
+        if other {
+            assert!(
+                failure.message.contains("with rule(s) 60"),
+                "{}",
+                failure.message
+            );
+        }
+        assert_eq!(outcome.state, IdChange::Record("43".to_owned()));
+        assert_eq!(
+            outcome.replaces.as_ref().map(|old| old.id.as_str()),
+            Some("42")
+        );
+        assert_eq!(
+            outcome.landed,
+            ["rule 43 created", "joined policy 7 ('policy 7')"]
+        );
+        // After the lookup, nothing is sent.
+        let looked_up = sent.iter().position(|line| line == OLD_LOOKUP).unwrap();
+        assert!(
+            sent[looked_up..]
+                .iter()
+                .all(|line| line.starts_with("GET ")),
+            "{sent:?}"
+        );
+        assert_eq!(stand.names(7), json!(["Other rule", OLD, NEW]));
+        assert_eq!(stand.names(9), json!([OLD]));
+        assert!(stand.rules().contains(&42));
+    }
 }
 
 #[test]
@@ -754,6 +815,9 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
         "GET /api/v2/policies".to_owned(),
         // The join already landed: the policy is read and not written.
         "GET /api/v2/policies/7".to_owned(),
+        // The old name is held by rule 42 alone (sysdig-1.23, Retire one
+        // rule).
+        OLD_LOOKUP.to_owned(),
     ];
     expected.extend(edited(7));
     expected.extend(edited(9));

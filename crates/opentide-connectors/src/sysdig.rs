@@ -2467,9 +2467,10 @@ impl Switch<'_> {
 }
 
 /// A replacement's retire of *old* ([`retire`]'s steps, each marked in
-/// *steps*): out of every listed policy that holds its name (not when the
-/// old rule is a tuning, as the binding's `replaces_tuning` says), then
-/// deleted. A policy neither recorded for the block nor
+/// *steps*): once no other rule but tunings holds its name
+/// ([`name_held_alone`]), out of every listed policy that holds it (neither
+/// when the old rule is a tuning, as the binding's `replaces_tuning` says),
+/// then deleted. A policy neither recorded for the block nor
 /// desired held the old rule by hand: its membership is not carried to the
 /// rule named *new*, and is reported with [`POLICY_UNRECORDED`].
 async fn retire_replaced(
@@ -2482,6 +2483,7 @@ async fn retire_replaced(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     if !old.tuning {
+        name_held_alone(client, &old.id, &old.name).await?;
         let wanted = policy_refs(policies(rule))?;
         let recorded = rule
             .recorded
@@ -2663,12 +2665,14 @@ async fn unrecorded(
     Ok(())
 }
 
-/// Retires the rule *rule_id* named *name* (sysdig-1.1, Delete and prune):
-/// it leaves every listed policy whose rule names hold *name*, whether or
-/// not deployment state records it (Sysdig refuses to delete a rule a policy
+/// Retires the rule *rule_id* named *name* (sysdig-1.23, Retire one rule):
+/// once no other rule but tunings holds *name* ([`name_held_alone`]), it
+/// leaves every listed policy whose rule names hold *name*, whether or not
+/// deployment state records it (Sysdig refuses to delete a rule a policy
 /// holds), then is deleted; a policy or a rule already gone counts as done.
-/// A tuning leaves no policy: the policies that hold its name hold the rule
-/// it tunes. A rule with no name known is in no policy.
+/// A tuning is neither looked up nor leaves a policy: the policies that hold
+/// its name hold the rule it tunes. A rule with no name known is in no
+/// policy.
 async fn retire(
     client: &Client<'_>,
     rule_id: &str,
@@ -2676,6 +2680,7 @@ async fn retire(
     tuning: bool,
 ) -> Result<(), Failure> {
     if !tuning && !name.is_empty() {
+        name_held_alone(client, rule_id, name).await?;
         let listed = client.listed_policies().await?;
         for (id, policy) in holding(&listed, name) {
             client
@@ -3386,9 +3391,6 @@ async fn retire_checked(
     if let Some(reason) = not_the_copy(rule, name, request) {
         return Ok(Retired::Left(reason));
     }
-    if !request.is_tuning() {
-        name_held_alone(client, id, name).await?;
-    }
     retire(client, id, name, request.is_tuning()).await?;
     Ok(Retired::Deleted)
 }
@@ -3418,7 +3420,7 @@ async fn name_held_alone(client: &Client<'_>, rule_id: &str, name: &str) -> Resu
         }
         .into()
     };
-    let looked_up = match client.rules_named(name).await {
+    let looked_up = match named_answer(client, name).await {
         Ok(answer) => answer,
         Err(Failure::Rule(error)) => return Err(lookup_failed(error.status, &error.message)),
         Err(tenant) => return Err(tenant),

@@ -12847,7 +12847,7 @@ impl SysdigPolicies {
     /// Rule 42, named *name*, and *policies* (`(id, rule names)`).
     fn new(name: &str, policies: &[(i64, &[&str])]) -> Self {
         let rules = Json::parse(&format!(
-            r#"{{"42": {{"id": 42, "version": 1, "name": "{name}"}}}}"#
+            r#"{{"42": {{"id": 42, "version": 1, "name": "{name}", "tags": []}}}}"#
         ))
         .unwrap();
         let listed: Vec<String> = policies
@@ -12878,7 +12878,7 @@ impl SysdigPolicies {
     /// Adds tuning *id* of the rule named *name*, as another create left it.
     fn add_tuning(&self, id: &str, name: &str) {
         let tuning = Json::parse(&format!(
-            r#"{{"id": {id}, "version": 1, "name": "{name}", "details": {{"append": true}}}}"#
+            r#"{{"id": {id}, "version": 1, "name": "{name}", "tags": [], "details": {{"append": true}}}}"#
         ))
         .unwrap();
         let mut held = self.0.lock().unwrap();

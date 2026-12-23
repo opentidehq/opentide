@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cassette_support::{repo, tenant};
+use opentide_cassette::cassette::Body;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Owned, Rule, sysdig as compile};
 use opentide_connectors::connector::{Deployer as _, TenantContext};
@@ -153,7 +154,30 @@ fn sysdig_deploy_sends_the_documented_requests() {
         ("GET", "DELETE")
     );
     assert!(read.request.url.ends_with("/api/secure/rules/43"));
+    // Each retire looks up the rules of its name before it leaves the
+    // policies (sysdig-1.23, Retire one rule), which the recorded run did
+    // not: the lookup answers the rule itself, as its read did (6 and 21),
+    // before the delete's listing of rule 43 and before rule 42 leaves
+    // policy 7 (17).
+    let looked_up = |name: &str, rule: usize| {
+        let mut lookup = cassette.interactions[1].clone();
+        lookup.request.url = lookup.request.url.replace("Sysdig+Falco+Rule", name);
+        let Body::Text(held) = &cassette.interactions[rule].response.body else {
+            panic!("rule {rule} is read as text");
+        };
+        lookup.response.body = Body::Text(format!("[{held}]"));
+        lookup
+    };
+    let renamed_lookup = looked_up("Sysdig+Falco+Rule+%28renamed%29", 21);
+    let old_lookup = looked_up("Sysdig+Falco+Rule", 6);
     cassette.interactions.insert(27, read);
+    cassette.interactions.insert(28, renamed_lookup);
+    assert_eq!(
+        cassette.interactions[17].request.method.as_str(),
+        "GET",
+        "the old rule's leave starts with the read of policy 7"
+    );
+    cassette.interactions.insert(17, old_lookup);
     let replay = cassette_support::replay_cassette(cassette, &[TOKEN]);
     let (tenant, http) = tenant(
         &replay,
@@ -1686,7 +1710,8 @@ impl Stand {
     fn hold_rule(&self, id: i64, version: i64) {
         self.0.lock().unwrap().rules.insert(
             id,
-            serde_json::json!({"id": id, "version": version, "name": "Sysdig Falco Rule"}),
+            serde_json::json!({"id": id, "version": version, "name": "Sysdig Falco Rule",
+                "tags": []}),
         );
     }
 
