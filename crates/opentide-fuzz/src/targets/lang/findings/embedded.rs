@@ -17,6 +17,8 @@ use opentide_core::{Diagnostic, LineIndex, codes};
 use opentide_esql::{SyntaxKind as K, SyntaxNode};
 use opentide_lucene::Dialect;
 
+use super::super::extra_max_input;
+
 /// How many of a text's calls are asked at, and at how many places of each: an
 /// answer reads the whole text.
 const CALLS: usize = 4;
@@ -31,8 +33,10 @@ struct Call {
     query: String,
     /// Where each byte of `query`, and its end, is written in the text.
     places: Vec<usize>,
-    /// The call's text, for what its options may change.
-    whole: String,
+    /// Whether the string is a `"""` one, which has no escapes.
+    raw: bool,
+    /// The call's text after the string: its options.
+    options: String,
 }
 
 /// The value of a string literal at `start` and the place of each of its bytes and of
@@ -104,13 +108,18 @@ fn call(node: &SyntaxNode, text: &str) -> Option<Call> {
         body,
         query,
         places,
-        whole: slice(node).1.to_owned(),
+        raw: raw.starts_with("\"\"\""),
+        options: slice(node)
+            .1
+            .get(start + raw.len() - usize::from(node.text_range().start())..)
+            .unwrap_or_default()
+            .to_owned(),
     })
 }
 
-/// A finding as the two analyses are compared by: its code, its message, the bytes
-/// of the text it covers, and what it suggests.
-type Found = (String, String, usize, usize, Option<String>);
+/// A finding as the two analyses are compared by: its code, its severity, its message,
+/// the bytes of the text it covers, and what it suggests.
+type Found = (String, &'static str, String, usize, usize, Option<String>);
 
 /// How many times each finding is made.
 fn counted(found: impl Iterator<Item = Found>) -> BTreeMap<Found, usize> {
@@ -133,6 +142,7 @@ fn inner(call: &Call, lenient: bool) -> BTreeMap<Found, usize> {
     counted(result.diagnostics.into_iter().map(|d| {
         (
             d.code,
+            d.severity.as_str(),
             d.message,
             place(lines.offset(d.range.start)),
             place(lines.offset(d.range.end)),
@@ -149,23 +159,54 @@ fn outer(call: &Call, diagnostics: &[Diagnostic], lines: &LineIndex<'_>) -> BTre
     } else {
         "lucene_"
     };
-    let raw = call.places.len() == call.body.len() + 1;
     counted(diagnostics.iter().filter_map(|d| {
         let (start, end) = (lines.offset(d.range.start), lines.offset(d.range.end));
         let inside = call.body.start <= start && end <= call.body.end;
         (inside && d.code.starts_with(prefix)).then(|| {
             let suggestion = d.suggestion.as_ref().map(|fix| {
-                // A body with no escape may be a `"…"` string's or a `"""` one's: the
-                // quotes before it say which.
-                if raw && call.whole.contains("\"\"\"") {
+                if call.raw {
                     return fix.clone();
                 }
                 decoded(&format!("\"{fix}\""), 0)
                     .map_or_else(|| format!("no string: {fix}"), |(_, fix, _)| fix)
             });
-            (d.code.clone(), d.message.clone(), start, end, suggestion)
+            (
+                d.code.clone(),
+                d.severity.as_str(),
+                d.message.clone(),
+                start,
+                end,
+                suggestion,
+            )
         })
     }))
+}
+
+/// What `options`, a call's text after its string, says of the query: whether it runs
+/// leniently, and whether it names a default field. One option written plainly is read;
+/// of any other text that names one, each answer it can mean is right.
+fn modes(options: &str) -> Vec<(bool, bool)> {
+    let plain: String = options.split_ascii_whitespace().collect();
+    match plain.as_str() {
+        ",{\"default_field\":\"message\"})" => return vec![(true, true)],
+        ",{\"lenient\":false})" => return vec![(false, false)],
+        ",{\"lenient\":\"true\"})" | ",{\"lenient\":true})" => return vec![(true, false)],
+        _ => {}
+    }
+    let lenient: &[bool] = if options.contains("lenient") {
+        &[true, false]
+    } else {
+        &[true]
+    };
+    let named: &[bool] = if options.contains("default_field") {
+        &[true, false]
+    } else {
+        &[false]
+    };
+    lenient
+        .iter()
+        .flat_map(|&lenient| named.iter().map(move |&field| (lenient, field)))
+        .collect()
 }
 
 /// `findings`: what the outer analysis says wrong of `call`'s query, if it does.
@@ -175,18 +216,13 @@ fn findings_fault(
     lines: &LineIndex<'_>,
 ) -> Option<String> {
     let found = outer(call, diagnostics, lines);
-    // The options are not read here: with one named, either answer it can give is right.
-    let options = ["lenient", "default_field"].map(|name| call.whole.contains(name));
-    let modes: &[bool] = if options[0] { &[true, false] } else { &[true] };
     let mut expected = Vec::new();
-    for lenient in modes {
-        let all = inner(call, *lenient);
-        if options[1] {
-            let mut meant = all.clone();
-            meant.retain(|found, _| {
+    for (lenient, default_field) in modes(&call.options) {
+        let mut all = inner(call, lenient);
+        if default_field {
+            all.retain(|found, _| {
                 found.0 != codes::KUERY_FREE_TEXT && found.0 != codes::LUCENE_BARE_TERM
             });
-            expected.push(meant);
         }
         expected.push(all);
     }
@@ -251,6 +287,15 @@ pub(super) fn fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
         .iter()
         .find_map(|call| findings_fault(call, diagnostics, &lines))
         .or_else(|| {
+            // Where the text does not parse, an earlier string may be read as still open,
+            // and a string the parser took for the first argument may not be. Each request
+            // reads the whole text, so a long one is not asked.
+            let whole = diagnostics
+                .iter()
+                .all(|d| d.code != codes::ESQL_PARSE_ERROR);
+            if !whole || text.len() > extra_max_input(LanguageId::Esql) {
+                return None;
+            }
             calls
                 .iter()
                 .take(CALLS)
@@ -261,6 +306,7 @@ pub(super) fn fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_core::Severity;
 
     fn found(text: &str) -> Vec<Diagnostic> {
         opentide_esql::analyze(text).diagnostics
@@ -281,6 +327,15 @@ mod tests {
     fn the_real_answers_pass() {
         for text in QUERIES {
             assert!(!calls(text).is_empty(), "{text}");
+            assert_eq!(fault(text, &found(text)), None, "{text}");
+        }
+        // An earlier string left open, no first argument, and `"""` elsewhere in the call.
+        for text in [
+            r#"FROM i | WHERE KQL("""x" | WHERE KQL("b")"#,
+            r#"FROM i | WHERE KQL(, "x")"#,
+            r#"FROM i | WHERE QSTR("fo*o:b", {"default_field": """x"""})"#,
+            r#"FROM i | WHERE QSTR("fo*o:b" /* """ */)"#,
+        ] {
             assert_eq!(fault(text, &found(text)), None, "{text}");
         }
         // No query of a string: another function's, a parameter, a string a quote ends early.
@@ -315,6 +370,27 @@ mod tests {
                 assert!(fault(text, &wrong).is_some(), "{text}: {wrong:?}");
             }
         }
+    }
+
+    /// A finding at another severity fails, and so does one an option written plainly
+    /// takes away or brings.
+    #[test]
+    fn an_option_and_a_severity_are_held() {
+        let text = r#"FROM i | WHERE KQL("a b")"#;
+        let named = r#"FROM i | WHERE KQL("a b", {"default_field": "message"})"#;
+        let real = found(text);
+        assert!(real.iter().any(|d| d.code == codes::KUERY_FREE_TEXT));
+        assert!(fault(named, &real).is_some());
+        assert_eq!(fault(named, &found(named)), None);
+        let mut louder = real;
+        for d in &mut louder {
+            d.severity = Severity::Error;
+        }
+        assert!(fault(text, &louder).is_some());
+        let mixed = r#", {"lenient": true, "default_field": "x"})"#;
+        assert_eq!(modes(mixed).len(), 4);
+        assert_eq!(modes(")"), [(true, false)]);
+        assert_eq!(modes(r#", { "lenient": false })"#), [(false, false)]);
     }
 
     /// The place of each byte: an escape's two bytes write one, and a raw string's are its own.

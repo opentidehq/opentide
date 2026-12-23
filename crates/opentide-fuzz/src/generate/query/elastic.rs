@@ -419,7 +419,11 @@ fn functions_lacking(stack: &str) -> Vec<String> {
 /// its own. In a text that does not parse, where a string ends is not known: what is
 /// before its first such call.
 fn outside_strings(text: &str) -> String {
-    if has_syntax_error(LanguageId::Esql, text) {
+    if opentide_esql::analyze(text)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == opentide_core::codes::ESQL_PARSE_ERROR)
+    {
         let lower = text.to_ascii_lowercase();
         let end = ["kql(", "qstr("].iter().filter_map(|c| lower.find(c)).min();
         return text

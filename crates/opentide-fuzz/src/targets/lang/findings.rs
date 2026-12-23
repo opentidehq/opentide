@@ -45,7 +45,7 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
         LanguageId::Kql => kql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Spl => spl::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::S1ql => {
-            s1ql::exercise(text, &response.diagnostics);
+            s1ql::exercise(text);
             hold_shape("s1ql_shape", text, shape::s1ql);
         }
         LanguageId::Sigma => hold_shape("sigma_shape", text, shape::sigma),

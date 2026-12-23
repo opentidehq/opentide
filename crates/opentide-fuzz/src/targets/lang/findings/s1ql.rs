@@ -7,92 +7,104 @@
 //!   such finding there and hover names the number.
 //! - `field`: an `s1ql_ocsf_field` finding covers one path and suggests another; with
 //!   that one in its place the text has no such finding there, and hover names an OCSF
-//!   attribute.
+//!   attribute (but where the root is what changed: it may now be SentinelOne's own).
+//!
+//! A text is read as a rule body and as a hunt. A suggestion is applied where the text has
+//! no error, and the first few findings are asked about: each costs a read of the text.
 
 use opentide_core::{Diagnostic, LineIndex, Severity, codes};
+use opentide_s1ql::Context;
 
 use crate::known;
 
-/// How many of a text's suggestions are applied: each costs an analysis.
-const APPLIED: usize = 4;
+/// How many of a text's findings are asked about, and the longest text: each costs a hover
+/// and an analysis.
+const ASKED: usize = 8;
+const MAX_INPUT: usize = 16 * 1024;
 
 /// What hover says of a number of an OCSF enum, and of an OCSF attribute.
 const VALUE: &str = "a value of OCSF ";
 const ATTRIBUTE: &str = "): OCSF ";
 
-/// The checks of the module's header on the findings of `text`.
-pub fn exercise(text: &str, diagnostics: &[Diagnostic]) {
-    if let Some((check, why)) = fault(text, diagnostics) {
-        known::fail(
-            check,
-            &format!("{check}: {why} in `{}`", text.escape_debug()),
-        );
+/// The checks of the module's header on `text`.
+pub fn exercise(text: &str) {
+    if text.len() > MAX_INPUT {
+        return;
+    }
+    for search in [false, true] {
+        let ctx = Context {
+            search,
+            ..Context::default()
+        };
+        let diagnostics = opentide_s1ql::analyze_with(text, &ctx).diagnostics;
+        if let Some((check, why)) = fault(text, &diagnostics, ctx) {
+            known::fail(
+                check,
+                &format!(
+                    "{check}: {why} in `{}` (hunt: {search})",
+                    text.escape_debug()
+                ),
+            );
+            return;
+        }
     }
 }
 
 /// What the OCSF findings of `text` say wrong, if they do: the check's name and why.
-fn fault(text: &str, diagnostics: &[Diagnostic]) -> Option<(&'static str, String)> {
+fn fault(text: &str, diagnostics: &[Diagnostic], ctx: Context) -> Option<(&'static str, String)> {
     let lines = LineIndex::new(text);
-    // A text that does not parse may join the suggestion to what follows it.
     let parses = diagnostics.iter().all(|d| d.severity != Severity::Error);
-    let mut applied = 0;
-    for d in diagnostics {
-        let value = d.code == codes::S1QL_OCSF_VALUE;
-        if !value && d.code != codes::S1QL_OCSF_FIELD {
-            continue;
-        }
-        let check = if value { "s1ql_value" } else { "s1ql_field" };
-        let (start, end) = (lines.offset(d.range.start), lines.offset(d.range.end));
-        let covered = text.get(start..end).unwrap_or_default();
-        let shaped = if value {
-            is_literal(covered)
-        } else {
-            is_path(covered) && d.suggestion.is_some()
-        };
-        if !shaped {
-            return Some((
-                check,
-                format!("{} covers `{}`", d.code, covered.escape_debug()),
-            ));
-        }
-        let at = start + covered.len() - unsigned(covered).len();
-        if value && hover_says(text, at, VALUE) {
-            return Some((
-                check,
-                format!("`{covered}` is no value of the attribute, and hover calls it one"),
-            ));
-        }
-        let Some(suggestion) = d.suggestion.as_deref().filter(|_| parses) else {
-            continue;
-        };
-        if applied == APPLIED {
-            break;
-        }
-        applied += 1;
-        let (Some(before), Some(after)) = (text.get(..start), text.get(end..)) else {
-            continue;
-        };
-        let fixed = [before, suggestion, after].concat();
-        if let Some(why) = still(&fixed, start, d, suggestion, value) {
-            return Some((check, why));
-        }
-    }
-    None
+    diagnostics
+        .iter()
+        .filter(|d| d.code == codes::S1QL_OCSF_VALUE || d.code == codes::S1QL_OCSF_FIELD)
+        .take(ASKED)
+        .find_map(|d| {
+            let value = d.code == codes::S1QL_OCSF_VALUE;
+            let check = if value { "s1ql_value" } else { "s1ql_field" };
+            let (start, end) = (lines.offset(d.range.start), lines.offset(d.range.end));
+            let covered = text.get(start..end).unwrap_or_default();
+            covers(d, value, covered)
+                .or_else(|| {
+                    let at = start + covered.len() - unsigned(covered).len();
+                    (value && hover_says(text, at, VALUE, ctx)).then(|| {
+                        format!("`{covered}` is no value of the attribute, and hover calls it one")
+                    })
+                })
+                .or_else(|| {
+                    let suggestion = d.suggestion.as_deref().filter(|_| parses)?;
+                    still(text, start..end, d, suggestion, ctx)
+                })
+                .map(|why| (check, why))
+        })
 }
 
-/// What is wrong at `start` of `fixed`, the text with `suggestion` applied for `d`.
+/// What is wrong of the text `d` covers, if something is.
+fn covers(d: &Diagnostic, value: bool, covered: &str) -> Option<String> {
+    let shaped = if value {
+        is_literal(covered)
+    } else {
+        is_path(covered) && d.suggestion.is_some()
+    };
+    (!shaped).then(|| format!("{} covers `{}`", d.code, covered.escape_debug()))
+}
+
+/// What is wrong with `text` once `suggestion` stands at `range` for `d`, if something is.
 fn still(
-    fixed: &str,
-    start: usize,
+    text: &str,
+    range: std::ops::Range<usize>,
     d: &Diagnostic,
     suggestion: &str,
-    value: bool,
+    ctx: Context,
 ) -> Option<String> {
+    let value = d.code == codes::S1QL_OCSF_VALUE;
     if value && !suggestion.bytes().all(|b| b.is_ascii_digit()) {
         return Some(format!("the suggestion `{suggestion}` is no number"));
     }
-    let lines = LineIndex::new(fixed);
-    if opentide_s1ql::analyze(fixed)
+    let start = range.start;
+    // A string ends itself and a number does not: `'High'and` would be `4and`.
+    let fixed = [text.get(..start)?, suggestion, " ", text.get(range.end..)?].concat();
+    let lines = LineIndex::new(&fixed);
+    if opentide_s1ql::analyze_with(&fixed, &ctx)
         .diagnostics
         .iter()
         .any(|new| new.code == d.code && lines.offset(new.range.start) == start)
@@ -101,13 +113,20 @@ fn still(
             "the suggestion `{suggestion}` has the same finding"
         ));
     }
-    let said = if value { VALUE } else { ATTRIBUTE };
-    (!hover_says(fixed, start, said))
+    let root = |path: &str| path.split('.').next().map(str::to_owned);
+    let said = if value {
+        VALUE
+    } else if root(suggestion) == text.get(range).and_then(root) {
+        ATTRIBUTE
+    } else {
+        return None;
+    };
+    (!hover_says(&fixed, start, said, ctx))
         .then(|| format!("hover does not know the suggestion `{suggestion}`"))
 }
 
-fn hover_says(text: &str, offset: usize, said: &str) -> bool {
-    opentide_s1ql::hover(text, offset).is_some_and(|hover| hover.contains(said))
+fn hover_says(text: &str, offset: usize, said: &str, ctx: Context) -> bool {
+    opentide_s1ql::assist::hover_with(text, offset, &ctx).is_some_and(|hover| hover.contains(said))
 }
 
 /// `covered` without the sign of a number, and what stands between the two: the number
@@ -146,6 +165,11 @@ mod tests {
 
     const TEXT: &str = "severity_id = 'High' and actor.usr.name = 'x' and class_uid in (3002, -1)";
 
+    const RULE: Context = Context {
+        search: false,
+        sub_query: false,
+    };
+
     fn found(text: &str) -> Vec<Diagnostic> {
         opentide_s1ql::analyze(text).diagnostics
     }
@@ -160,11 +184,32 @@ mod tests {
             ("severity_id = r'High' or severity_id = \"\"\"Low\"\"\"", 2),
             ("severity_id = - 7 or severity_id = '7'", 2),
             ("severity_id = 4 or class_uid = 400000", 0),
+            // A suggestion beside another word, a list with an error, and a root of SentinelOne's.
+            ("severity_id = 'High'and a = 1", 1),
+            ("(severity_id not in ('High', 7))", 3),
+            ("modul.file.name = 'x' or ur.path = 'y'", 2),
         ] {
             let diagnostics = found(text);
             assert_eq!(diagnostics.len(), findings, "{text}: {diagnostics:?}");
-            assert_eq!(fault(text, &diagnostics), None, "{text}");
+            assert_eq!(fault(text, &diagnostics, RULE), None, "{text}");
         }
+    }
+
+    /// A hunt's findings are held too, and a list of thousands of values asks a few.
+    #[test]
+    fn a_hunt_is_held_and_a_long_list_is_not_read_for_each_value() {
+        let ctx = Context {
+            search: true,
+            ..Context::default()
+        };
+        let text = "severity_id = 'Low' | filter class_uid = 9999 | limit 1";
+        let real = opentide_s1ql::analyze_with(text, &ctx).diagnostics;
+        assert_eq!(real.len(), 2, "{real:?}");
+        assert_eq!(fault(text, &real, ctx), None);
+        let mut wrong = real;
+        wrong[0].suggestion = Some("7".to_owned());
+        assert!(fault(text, &wrong, ctx).is_some());
+        exercise(&format!("class_uid in ({}7)", "7,".repeat(8_000)));
     }
 
     /// Each check fails on the answer that breaks it.
@@ -179,7 +224,7 @@ mod tests {
         let with = |code: &str, change: &dyn Fn(&mut Diagnostic)| {
             let mut all = real.clone();
             change(all.iter_mut().find(|d| d.code == code).expect("found"));
-            fault(TEXT, &all)
+            fault(TEXT, &all, RULE)
         };
         let value = codes::S1QL_OCSF_VALUE;
         let field = codes::S1QL_OCSF_FIELD;
@@ -224,7 +269,7 @@ mod tests {
                 field,
                 "s1ql_field",
                 "hover does not know",
-                Box::new(|d| d.suggestion = Some("nothing.at.all".to_owned())),
+                Box::new(|d| d.suggestion = Some("actor.nothing".to_owned())),
             ),
         ] {
             let fault = with(code, &*change).expect(why);
