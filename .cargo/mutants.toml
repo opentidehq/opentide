@@ -28,22 +28,15 @@ cap_lints = true
 # held by the generator's own checks (`codegen --check`, the conformance rules),
 # and nearly half of a language crate's mutants.
 #
-# The fuzz targets' oracles (opentide-fuzz's `targets/` and `oracles.rs`) are tests
-# themselves: each states what the engine under test must do. A mutant that
-# weakens one (a check replaced by `()`, a comparison loosened) changes nothing
-# while the engine is right, so only a test that plants a bug in the engine could
-# kill it; the tests written to the nightly's issues instead fed each check one
-# made-up observation. A third of the rows the nightly filed in its first six
-# weeks (about 150 of 460 in opentide-fuzz) were these. What keeps an oracle
-# honest is its review and the faults the fuzzer finds with it
-# (`docs/internal/test-strength.md`, "What is mutated"). The generators stay:
-# each census pins what its draws write (`generate/choose.rs`), so a mutant there
-# that changes a text fails it.
+# The fuzzing (its two crates) and `xtask` never ship, so a survivor there says only that a tool's
+# tests are weak, and a tool that is wrong fails loudly or is caught by its review.
+# (`opentide-cassette` does not ship either, but it keeps secrets out of recordings: mutated.)
 exclude_globs = [
     "**/src/generated/**",
     "bindings/python/src/models/generated.rs",
-    "crates/opentide-fuzz/src/targets/**",
-    "crates/opentide-fuzz/src/oracles.rs",
+    "crates/opentide-fuzz/**",
+    "crates/opentide-fuzz-engine/**",
+    "xtask/**",
 ]
 # Proved functions are excluded too, but not here: a function carrying `#[verus_spec]` in a
 # verified crate (xtask/verus.toml) is read from the source and excluded by name, by
@@ -56,14 +49,11 @@ exclude_globs = [
 # none to read: `C:\a` is a file name there), so its mutants are unobservable on the Linux
 # nightly; `a_windows_path_has_its_prefix_read_by_std` holds it on Windows.
 #
-# Two comparisons are equivalent at their boundary and pinned by file and line, so the
+# One comparison is equivalent at its boundary and pinned by file and line, so the
 # exclusion lapses when the line changes (the nightly mutates only changed lines):
-# - `gaps` (opentide-fuzz-engine, engine.rs:205), `from < end` -> `<=`: a piece that
-#   starts exactly at `end` pushes `(at, end - at)`, which the tail's `if at < end`
-#   pushes anyway, and `at` moving past `end` changes nothing after it (#3488).
-# - `chomped` (opentide-analysis, tide/yara.rs:137), `start > last` -> `>=`: `start` is
-#   a line start and `last` the source byte of the text's last byte, which sits on an
-#   indented content line, so a line start never equals it (#3488).
+# `chomped` (opentide-analysis, tide/yara.rs:137), `start > last` -> `>=`: `start` is
+# a line start and `last` the source byte of the text's last byte, which sits on an
+# indented content line, so a line start never equals it (#3488).
 #
 # The `x-goog-user-project` guard of `GoogleSecops::send_once` set to `true` is equivalent:
 # the arm before it takes `authorization` and the guard's own header is the quota project,
@@ -115,7 +105,6 @@ exclude_globs = [
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
-    "opentide-fuzz-engine/src/engine\\.rs:205:\\d+: replace < with <= in gaps$",
     "opentide-analysis/src/tide/yara\\.rs:137:\\d+: replace > with >= in chomped$",
     "google_secops\\.rs:\\d+:\\d+: replace match guard n\\.eq_ignore_ascii_case\\(\"x-goog-user-project\"\\) with true in GoogleSecops::send_once$",
     "opentide-analysis/src/backtest/kql\\.rs:\\d+:\\d+: delete match arm K::CONTROL_COMMAND in shape_of$",

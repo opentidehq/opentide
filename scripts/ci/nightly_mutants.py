@@ -126,7 +126,7 @@ SEED_SECONDS: dict[str, float] = {
     "opentide-kql": 23.8, "opentide-kuery": 2.2, "opentide-lsp": 38.0,
     "opentide-lucene": 51.1, "opentide-parse": 9.3, "opentide-schema": 33.9,
     "opentide-spl": 27.9, "opentide-workspace": 20.9, "opentide-yara": 5.1,
-    "opentide-yaral": 7.8, "xtask": 37.7,
+    "opentide-yaral": 7.8,
 }  # fmt: skip
 #: The cost of a package nothing has measured: above most packages' (a guess too
 #: high only costs a shard; one too low loses mutants to the box).

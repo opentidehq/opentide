@@ -51,22 +51,18 @@ code is excluded in [`.cargo/mutants.toml`](../../../.cargo/mutants.toml).
   reported missed. Hold behaviour in a unit or integration test.
 - `additional_cargo_args = ["--locked"]`.
 - `cap_lints = true`: a mutant that only trips a lint (an unused variable) still builds and is tested.
-- `exclude_globs`: each grammar's `src/generated/` and the binding's generated models, and the
-  fuzz targets' oracles (`opentide-fuzz`'s `src/targets/**` and `src/oracles.rs`; "What is not
-  mutated" below). The nightly's plan reads this list too: a night whose diff touches only
-  excluded Rust tests nothing.
+- `exclude_globs`: each grammar's `src/generated/` and the binding's generated models, the fuzz
+  crates and `xtask` ("What is not mutated" below). The nightly's plan reads this list too: a night
+  whose diff touches only excluded Rust tests nothing.
 - `exclude_re`: mutants no Linux test can observe, each with its reason (`paths::prefix_of`, see
   "Platform-only" below).
 
-**What is not mutated, and why.** A fuzz target's oracle is a test: it states what the engine
-under test must do. A mutant that weakens it (a check replaced by `()`, a comparison loosened)
-changes nothing while the engine is right, so only a planted bug in the engine could kill it; the
-tests written to answer such rows fed each check one made-up observation and found nothing. They
-were about 150 of the 460 rows the nightly filed in `opentide-fuzz` in its first six weeks. An
-oracle is held by its review (what bug does each check catch?) and by the faults the fuzzer finds.
-The rest of the harness stays mutated: the generators (their census pins what they write: habit
-6), `known.rs`, `saved.rs`, `random.rs` and the engine crate `opentide-fuzz-engine`. Exclude
-nothing else this way without the same argument, in review.
+**What is not mutated, and why.** The fuzz crates (`opentide-fuzz`, `opentide-fuzz-engine`) and
+`xtask` never ship: a survivor there says only that a tool's tests are weak, and 36% of December
+2026's rows were theirs. `opentide-cassette` does not ship either, but it keeps secrets out of
+recordings, so it stays. A fuzz oracle is a test, held by its review (what bug does each check
+catch?) and by the faults the fuzzer finds; a generator's choices are held by its census (habit 6).
+Exclude nothing else this way without the same argument, in review.
 
 **Only the mutated package's tests run.** A mutant in `opentide-schema` is tested by
 `opentide-schema`'s own tests, not by the command line's snapshots and not by the Python suite. A test that
@@ -386,8 +382,8 @@ So, while writing the code, for each function you add or change:
    bytes, and zero where an underflow would panic.
 5. **A checker must be seen to fail.** Validators, lints and every check a user runs: a test
    with a known-bad input that asserts it is **reported**, beside the known-good one. A check that
-   can become `Ok(())` unnoticed finds nothing. The fuzz harness's oracles are not mutated
-   (section 2, "What is not mutated"); their review asks the same question: name the bug each
+   can become `Ok(())` unnoticed finds nothing. The fuzz crates are not mutated
+   (section 2, "What is not mutated"); an oracle's review asks the same question: name the bug each
    check catches.
 6. **Generators make their choices with `choose!` and `dispatch!`, and a census holds them.**
    A choice written as `match d.below(4) { 0 => …, _ => … }` gives one mutant per arm that no
@@ -400,7 +396,7 @@ So, while writing the code, for each function you add or change:
    holding and failing (a guard mutated to `true` still takes its arm; only its never failing
    shows it), or any site never reached, naming its line. A test of the crate
    (`every_file_that_chooses_has_a_census`) fails a file of `generate/` that chooses without a
-   census. A guard the seeds never make fail (a depth limit) needs draws that drive it: buffers
+   census. The nightly no longer mutates the crate (section 2): the census is what is left to hold it. A guard the seeds never make fail (a depth limit) needs draws that drive it: buffers
    of one repeated byte take the same alternative again and again. Keep the census near a third
    of a second: a few thousand buffers, never a slow test. So:
    - A choice between alternatives is `choose!(self.d; 12 => …, 2 if guard => …, else 1 => …)`,
@@ -493,4 +489,4 @@ So, while writing the code, for each function you add or change:
 - A census that hands nothing (or a summary, a count) to `written.add`: the digest pins only what
   it is given.
 - Re-pinning a census's digest in a pull request that means to keep what the generator writes.
-- A test written to a row in the fuzz targets' oracles: they are not mutated (section 2).
+- A test written to a row in `xtask` or a fuzz crate: they are not mutated (section 2).
