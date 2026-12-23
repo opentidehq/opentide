@@ -1,0 +1,38 @@
+name: Search Language Outside The Vocabulary
+
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000106
+  schema: rule::1.0
+  version: 1
+  created: "2026-10-23"
+  modified: "2026-10-23"
+  tlp: clear
+
+description: |
+  An Elastic hunt names KQL as kql instead of kuery, and the Sentinel,
+  CrowdStrike and Carbon Black Cloud hunts set a language their system already
+  implies, even when it is the right one. All four fail search_language.
+
+response:
+  alert_severity: Low
+  procedure:
+    analysis: Check the parent process.
+    searches:
+      - purpose: Parent processes of the alerting process
+        system: elastic
+        language: kql
+        query: 'event.category : "process" and process.name : "cmd.exe"'
+      - purpose: The same process in Sentinel
+        system: sentinel
+        language: kuery
+        query: |
+          DeviceProcessEvents
+          | where FileName == "cmd.exe"
+      - purpose: The same process on Falcon sensors
+        system: crowdstrike
+        language: cql
+        query: '#event_simpleName=ProcessRollup2 FileName=cmd.exe'
+      - purpose: The same process on Carbon Black Cloud sensors
+        system: carbon_black_cloud
+        language: lucene
+        query: process_name:cmd.exe

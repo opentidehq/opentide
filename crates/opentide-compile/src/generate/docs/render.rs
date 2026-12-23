@@ -853,7 +853,8 @@ impl Pages<'_, '_> {
                 parts.push(format!("**Containment**\n\n{}", containment.trim()));
             }
             for search in procedure.searches.iter().flatten() {
-                let language = platforms::search_language(&search.system);
+                let language =
+                    platforms::search_language(&search.system, search.language.as_deref());
                 parts.push(format!(
                     "**Search: {}** ({}, {})",
                     search.purpose, search.system, language.name

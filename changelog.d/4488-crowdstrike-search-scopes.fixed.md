@@ -1,0 +1,1 @@
+- **CrowdStrike searches: the documented API scopes are `NGSIEM: Read` and `NGSIEM: Write`** ([#4488](https://github.com/opentidehq/opentide/issues/4488)). The documentation and the help of a refused `opentide query` or `opentide backtest` named Read alone. CrowdStrike's API reference lists Write for starting and stopping a search job.
