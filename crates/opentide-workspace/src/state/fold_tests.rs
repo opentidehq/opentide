@@ -969,10 +969,12 @@ fn a_harfanglab_binding_equal_to_the_uuid_folds_as_derived_and_another_as_stored
 
 /// A HarfangLab YARA file's id is stored like any state-backed platform's
 /// (deployment-state, "On merge (fold)", 2): a merge the forge confirms
-/// replaces the shard's other id, which goes to `displaced`.
+/// replaces the shard's other id, which goes to `displaced`. The id is shaped
+/// like a uuid but is not the rule's: only the rule's own uuid is a derived
+/// address.
 #[test]
 fn a_confirmed_merge_displaces_the_shards_harfanglab_yara_id() {
-    let mut record = bound("harfanglab", "yara-8", &[change(1, 2)]);
+    let mut record = bound("harfanglab", OTHER, &[change(1, 2)]);
     let mut shard = holding("harfanglab", "yara-7");
     let folded = run(
         &mut record,
@@ -982,7 +984,7 @@ fn a_confirmed_merge_displaces_the_shards_harfanglab_yara_id() {
         None,
     );
     assert_eq!(outcome(&folded), Outcome::Displaced(json!("yara-7")));
-    assert_eq!(shard.get("harfanglab", T), Some("yara-8"));
+    assert_eq!(shard.get("harfanglab", T), Some(OTHER));
     assert_eq!(record.displaced["harfanglab"][T], [json!("yara-7")]);
     assert!(record.duplicates.is_empty() && record.platforms.is_empty());
 }
@@ -1030,5 +1032,8 @@ fn a_harfanglab_binding_equal_to_the_uuid_never_replaces_the_shards_yara_id() {
         assert!(record.displaced.is_empty(), "{expected:?}");
         assert!(record.platforms.is_empty(), "{expected:?}");
         assert_eq!(record.duplicates.is_empty(), derives, "{expected:?}");
+        if !derives {
+            assert_eq!(record.duplicates["harfanglab"][T], [json!(UUID)]);
+        }
     }
 }

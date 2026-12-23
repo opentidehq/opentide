@@ -550,18 +550,23 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
 }
 
 /// #4399: the push that merges pull request 41 folds the record's YARA file id
-/// into the shard of a tenant that takes RELEASE, not into the record's
-/// `duplicates`, where `retire-staging` would delete production's file; the
-/// rule is then updated at that id, with no create and no delete.
+/// into the shard of a tenant that takes RELEASE, displacing production's
+/// earlier id, not into the record's `duplicates`, where `retire-staging`
+/// would delete the file production now runs; the rule is then updated at that
+/// id, with no create and no delete. The record's id is shaped like a uuid but
+/// is not the rule's, and only the forge's answer displaces: the version
+/// fallback would list it as a duplicate.
 #[test]
 fn harfanglab_a_merged_yara_binding_folds_into_the_shard() {
     use wiremock::matchers::{method, path};
     const YARA: &str = "00000000-0000-4000-8003-000000000008";
+    // A YARA file id the tenant gave the change's copy.
+    const FILE: &str = "00000000-0000-4000-8003-0000000000f8";
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
         wiremock::Mock::given(method("PUT"))
-            .and(path(format!("{YARA_FILES}17/")))
+            .and(path(format!("{YARA_FILES}{FILE}/")))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
             .expect(1)
             .mount(&server)
@@ -593,6 +598,16 @@ fn harfanglab_a_merged_yara_binding_folds_into_the_shard() {
             ),
         )],
     );
+    let shards = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(
+        shards.join(format!("{YARA}.json")),
+        format!(
+            "{{\"object_uuid\": \"{YARA}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \
+             \"16\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
     let inflight = ws.path().join(".opentide/inflight/deployment");
     std::fs::create_dir_all(&inflight).unwrap();
     let record = inflight.join(format!("{YARA}.json"));
@@ -602,7 +617,7 @@ fn harfanglab_a_merged_yara_binding_folds_into_the_shard() {
             "{{\"changes\": {{\"harfanglab\": {{\"lab\": [{{\"number\": 41, \"platform\": \
              \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
              \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
-             \"{YARA}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \"17\"}}}}, \"schema\": \
+             \"{YARA}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \"{FILE}\"}}}}, \"schema\": \
              \"inflight.deployment::1.0\"}}\n"
         ),
     )
@@ -627,16 +642,23 @@ fn harfanglab_a_merged_yara_binding_folds_into_the_shard() {
     assert_eq!(sent.result.exit, ExitCode::Success, "{err}");
     assert_eq!(
         harfanglab_id(ws.path(), YARA).as_deref(),
-        Some("17"),
+        Some(FILE),
         "{err}"
     );
-    // Nothing is left in the record, under `duplicates` or elsewhere, for the
-    // staging cleanup to delete.
-    assert!(
-        !record.exists(),
-        "{}",
-        std::fs::read_to_string(&record).unwrap_or_default()
+    // The record keeps only production's displaced id, for `retire-staging`
+    // to delete: nothing under `duplicates`, no binding.
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(
+        kept["displaced"],
+        serde_json::json!({"harfanglab": {"lab": ["16"]}}),
+        "{kept}"
     );
+    let empty = |key: &str| {
+        kept.get(key)
+            .is_none_or(|value| value.as_object().is_some_and(serde_json::Map::is_empty))
+    };
+    assert!(empty("duplicates") && empty("platforms"), "{kept}");
 }
 
 /// #4224: deploys one HarfangLab YARA rule to a stub tenant whose `SigmaRule/{uuid}/` answers
