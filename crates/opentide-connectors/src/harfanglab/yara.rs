@@ -69,14 +69,15 @@ pub fn marker_ids(content: &str) -> Vec<String> {
         .collect()
 }
 
-/// One YARA file as the tenant listed it.
+/// One YARA file as the tenant listed it, or as the run created it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YaraFile {
     /// Its id, `None` when the tenant listed `null`.
     pub id: Option<String>,
     /// The source it is in, `None` when it has none.
     pub source_id: Option<String>,
-    /// The markers its `content` carries ([`marker_ids`]).
+    /// The markers its `content` carries ([`marker_ids`]); of a file the run created, its own
+    /// rule's alone.
     pub markers: Vec<String>,
 }
 
@@ -134,7 +135,7 @@ pub fn tenant_state() -> TenantState {
 }
 
 /// The YARA files the run listed on *tenant*, the one of *state*, when it listed them
-/// completely, with what the run wrote since. It never lists: `None` before a rule needed the
+/// completely, with the files the run created since and without those it deleted. It never lists: `None` before a rule needed the
 /// listing, while one is being read, and after one that was not complete.
 #[must_use]
 pub fn listed(state: &TenantState, tenant: &str) -> Option<Arc<Vec<YaraFile>>> {
@@ -585,13 +586,17 @@ pub(super) async fn deploy(
             Target::Create => {
                 let id = client.create_yara_file(rule).await?;
                 if let Some(id) = &id {
+                    // Its own rule's marker alone: a signature is sent as written, and another
+                    // rule whose uuid it holds too must not adopt a file this rule records.
+                    let mut markers = content_of(rule)
+                        .as_deref()
+                        .map(marker_ids)
+                        .unwrap_or_default();
+                    markers.retain(|marker| marker == uuid);
                     let file = YaraFile {
                         id: Some(id.clone()),
                         source_id: source.map(str::to_owned),
-                        markers: content_of(rule)
-                            .as_deref()
-                            .map(marker_ids)
-                            .unwrap_or_default(),
+                        markers,
                     };
                     noted(cache, tenant, id, Some(file));
                 }

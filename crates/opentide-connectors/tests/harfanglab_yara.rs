@@ -561,3 +561,25 @@ fn a_sigma_rule_never_adopts() {
         );
     }
 }
+
+/// A signature is sent as its author wrote it, so it may hold another rule's marker too: that
+/// rule, deployed after it in the run, makes a file of its own, never writes over this one's.
+#[test]
+fn a_file_the_run_made_is_not_adopted_by_another_rule_its_text_names() {
+    let other = "00000000-0000-4000-8005-0000000000fe";
+    let stand = Stand::new(SOURCE, holding(Vec::new()));
+    let content = format!(
+        "rule a {{ meta: id = \"{UUID}\" condition: true }}\n\
+         rule b {{ meta: id = \"{other}\" condition: true }}"
+    );
+    let body = json!({"kind": "YARA", "rule": {"id": UUID, "content": content}});
+    for uuid in [UUID, other] {
+        let body = body.to_string().into_bytes();
+        let request = DeployRequest::new(uuid, Operation::Create, body).adopting();
+        assert!(events(&stand.deploy(request).unwrap()).is_empty());
+    }
+    assert_eq!(
+        stand.seen(),
+        [get(), format!("POST {LIST}"), format!("POST {LIST}")]
+    );
+}
