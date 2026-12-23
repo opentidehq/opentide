@@ -3127,6 +3127,7 @@ fn a_tag_that_stops_the_load_is_the_one_finding_of_its_value() {
     let field = |value: &str| search_rule(&format!("\n    a: {value}"));
     for (source, at) in [
         (field("!foo {}"), "!foo"),
+        (field("&x !foo {}"), "!foo"),
         (field("!!str {a: b}"), "!!str"),
         (field("!!omap [a: b]"), "!!omap"),
         (field("[!foo [b]]"), "!foo"),
