@@ -119,6 +119,34 @@ impl Reply {
             )
     }
 
+    /// Whether this is Splunk's not-found for the saved search *name*
+    /// itself: HTTP 404 and the message `Could not find object id=<name>`,
+    /// in XML or, for `output_mode=json`, as a `messages` entry of type
+    /// `ERROR` (splunk 1.7, retire step 2). A not-found naming another
+    /// object, or of another type, is not this saved search's.
+    fn names_missing(&self, name: &str) -> bool {
+        if self.answer.status != 404 {
+            return false;
+        }
+        let expected = format!("{NOT_FOUND} id={name}");
+        if matches!(
+            xml_message(self.answer.text().as_bytes()),
+            XmlDetail::Message(text) if text.trim() == expected
+        ) {
+            return true;
+        }
+        self.answer.json().is_some_and(|body| {
+            matches!(body.get("messages"), Some(Json::Array(messages))
+            if messages.iter().any(|message| {
+                message.get("type").and_then(Json::as_str) == Some("ERROR")
+                    && message
+                        .get("text")
+                        .and_then(Json::as_str)
+                        .is_some_and(|text| text.trim() == expected)
+            }))
+        })
+    }
+
     /// The error a failed answer is for a call that is not about one saved
     /// search: a `401` refuses the token and a `403` the account's rights, so
     /// the tenant ([`ConnectorError::Authentication`], `authentication_failed`),
@@ -1915,6 +1943,29 @@ impl Prober for Splunk {
 }
 
 impl Deployer for Splunk {
+    /// A closed change's staging copy (splunk 1.7, retiring a closed pull
+    /// request): the saved search of the recorded name, in the tenant's app,
+    /// read with `output_mode=json`, then deleted only when its description's
+    /// last non-empty line is `opentide rule <uuid>`, the rule's marker.
+    /// Splunk's own not-found, to the read or the delete, is gone.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or is not that saved search, or a `DELETE` Splunk
+    /// refuses (the rule's failure: the caller keeps the binding); a refused
+    /// token or a connection that fails (the tenant's).
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::StagedDelete,
+    ) -> BoxFuture<'a, Result<crate::connector::Retired, crate::connector::DeployError>> {
+        Box::pin(Self::retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+
     /// The tenant's address, app and token: nothing is sent.
     fn open<'a>(
         &'a self,
@@ -2254,6 +2305,135 @@ impl crate::connector::Auditor for Splunk {
             Ok(audit_held_with(request, held.as_ref(), &inherited))
         })
     }
+}
+
+impl Splunk {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        cx: TenantContext<'_>,
+        request: &crate::connector::StagedDelete,
+    ) -> Result<crate::connector::Retired, crate::connector::DeployError> {
+        use crate::connector::Retired;
+        let tenant = cx.tenant.label.tenant.as_str();
+        let name = request.id();
+        let namespace = Self::namespace(cx)?;
+        if name.trim().is_empty() {
+            return Ok(Retired::Left(
+                "an empty saved-search name is not a Splunk staging copy".to_owned(),
+            ));
+        }
+        let path = format!("{namespace}{SAVED_SEARCHES}{}", entity_name(name));
+        let read = Self::send(
+            cx,
+            crate::transport::Method::GET,
+            &format!("{path}?output_mode=json"),
+            None,
+        )
+        .await?;
+        if read.names_missing(name) {
+            return Ok(Retired::Gone);
+        }
+        read.log_failure();
+        if read.failed() {
+            return Err(retire_failed(cx, &read, name, &namespace));
+        }
+        // A `200` that is not this saved search (a proxy's `{}`, another
+        // name, no `content`) proves nothing: nothing is deleted on it.
+        let Some(description) = retired_description(&read.answer, name) else {
+            return Err(ConnectorError::refused(
+                PLATFORM,
+                tenant,
+                Some(read.answer.status),
+                format!(
+                    "Splunk's answer for the saved search {name:?} in {namespace} of tenant \
+                     {tenant:?} is not that saved search; it is left for the next run"
+                ),
+                None,
+            )
+            .into());
+        };
+        // Every entry needs the marker, a `displaced` one too: the spec
+        // makes the check mandatory, and no fold writes a Splunk `displaced`
+        // (splunk 1.7, ownership before delete).
+        let marker = format!(
+            "{}{}",
+            opentide_compile::splunk::RULE_MARKER,
+            request.uuid()
+        );
+        let last = description
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty());
+        if last != Some(marker.as_str()) {
+            return Ok(Retired::Left(format!(
+                "the saved search {name:?} in {namespace} of tenant {tenant:?} does not carry \
+                 its rule's marker, {marker:?}, as its description's last line: not proven \
+                 opentide's"
+            )));
+        }
+        let deleted = Self::send(cx, crate::transport::Method::DELETE, &path, None).await?;
+        if deleted.names_missing(name) {
+            return Ok(Retired::Gone);
+        }
+        deleted.log_failure();
+        // A `200` is deleted; any other answer, another `2xx` included,
+        // fails the copy (splunk 1.7, step 3).
+        if deleted.answer.status != 200 {
+            return Err(retire_failed(cx, &deleted, name, &namespace));
+        }
+        Ok(Retired::Deleted)
+    }
+}
+
+/// The error a failed retire read or `DELETE` is: [`refused_call`]'s scope
+/// (a `401` the tenant's), its message naming the saved search, the app and
+/// the tenant.
+fn retire_failed(
+    cx: TenantContext<'_>,
+    reply: &Reply,
+    name: &str,
+    namespace: &str,
+) -> crate::connector::DeployError {
+    let tenant = &cx.tenant.label.tenant;
+    let message = format!(
+        "{}; the saved search {name:?} in {namespace} of tenant {tenant:?} is left for the \
+         next run",
+        reply.http_error()
+    );
+    let status = Some(reply.answer.status);
+    if reply.answer.status == 401 {
+        return ConnectorError::authentication(PLATFORM, tenant, status, message).into();
+    }
+    ConnectorError::refused(PLATFORM, tenant, status, message, None).into()
+}
+
+/// The description of the saved search *name* that *answer*
+/// (`output_mode=json`) holds, empty when it has none (which carries no
+/// marker); `None` when the
+/// answer is not that saved search (not an object whose `entry` holds
+/// exactly one item, named *name* exactly, with a `content` object).
+fn retired_description(answer: &Answer, name: &str) -> Option<String> {
+    let body = answer.json()?;
+    let Some(Json::Array(entries)) = body.get("entry") else {
+        return None;
+    };
+    let [entry] = entries.as_slice() else {
+        return None;
+    };
+    if entry.get("name").and_then(Json::as_str) != Some(name) {
+        return None;
+    }
+    let Some(Json::Object(content)) = entry.get("content") else {
+        return None;
+    };
+    Some(
+        content
+            .get("description")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    )
 }
 
 #[cfg(test)]

@@ -145,7 +145,7 @@ impl Deployer for Fake {
             .unwrap()
             .push((request.uuid.clone(), request.bound_elsewhere.clone()));
         Box::pin(async move {
-            let find = || async {
+            let find = |_gone: Option<String>| async {
                 seen.lookups.fetch_add(1, Ordering::SeqCst);
                 seen.answers
                     .lock()
@@ -986,8 +986,36 @@ fn an_id_another_rule_binds_is_never_adopted() {
     }
 }
 
+/// Row 3b (#4507): the tenant answers not found for the recorded rule and
+/// still lists it. In every run the rule fails, nothing else is written and
+/// its recorded id is kept.
+#[test]
+fn a_recorded_rule_that_is_still_listed_fails_and_keeps_its_id_in_every_run() {
+    for (place, env) in PLACES {
+        let run = run_in(
+            env,
+            ("PREVIEW", "STAGING", Some(GONE)),
+            (true, vec![ids(&[GONE, FOUND])]),
+        );
+        assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
+        assert_eq!(
+            applied(&run.seen),
+            [(
+                Target::Existing(GONE.into()),
+                (GONE.to_owned(), Operation::Update, false)
+            )],
+            "{place}"
+        );
+        let row = run.row();
+        assert_eq!(text(row, "status"), Some("failed"), "{place}");
+        assert_eq!(row.get("adopted"), None, "{place}");
+        assert!(shard(run.ws.path()).contains(GONE), "{place}");
+        assert!(!shard(run.ws.path()).contains(FOUND), "{place}");
+    }
+}
+
 /// Row 3b: the recorded rule is gone. In every run, the rule is looked up by
-/// its marker, the stale id excluded: one found is adopted and replaces the
+/// its marker: one found is adopted and replaces the
 /// stale id; none found, the rule is created again.
 #[test]
 fn a_recorded_rule_that_is_gone_is_adopted_or_created_again_in_every_run() {
@@ -995,7 +1023,7 @@ fn a_recorded_rule_that_is_gone_is_adopted_or_created_again_in_every_run() {
         let run = run_in(
             env,
             ("PREVIEW", "STAGING", Some(GONE)),
-            (true, vec![ids(&[GONE, FOUND])]),
+            (true, vec![ids(&[FOUND])]),
         );
         assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
         assert_eq!(
@@ -1022,7 +1050,7 @@ fn a_recorded_rule_that_is_gone_is_adopted_or_created_again_in_every_run() {
         let run = run_in(
             env,
             ("PREVIEW", "STAGING", Some(GONE)),
-            (true, vec![ids(&[GONE])]),
+            (true, vec![ids(&[])]),
         );
         assert_eq!(
             applied(&run.seen),
@@ -1089,7 +1117,7 @@ fn drift_fix(ws: &Path, registry: &Registry) -> opentide_cli::commands::Report {
 #[test]
 fn drift_fix_adopts_the_rule_it_finds_when_the_recorded_one_is_gone() {
     let ws = workspace("STAGING", Some(GONE));
-    let (registry, seen) = fake(true, vec![ids(&[GONE, FOUND])]);
+    let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
     let report = drift_fix(ws.path(), &registry);
     let data = &report.outcome.data;
     let Some(Json::Array(fixes)) = data.get("fixes") else {

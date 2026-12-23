@@ -24,7 +24,7 @@ pub(crate) const MISSING_VALUE: &str = "missing a value";
 pub(crate) const UNEXPECTED: &str = "unexpected";
 
 const WORDISH: TokenSet = K::set(&[K::Word, K::OrKw, K::AndKw, K::NotKw]);
-const RANGE_OPS: TokenSet = K::set(&[K::Lt, K::Lte, K::Gt, K::Gte]);
+pub(crate) const RANGE_OPS: TokenSet = K::set(&[K::Lt, K::Lte, K::Gt, K::Gte]);
 const LITERAL: TokenSet = K::set(&[K::Word, K::QuotedString]);
 
 /// A tree and its parse.
@@ -141,7 +141,7 @@ fn with_events<R>(
     f(&input, events)
 }
 
-fn at(p: &mut Parser<'_>, kind: K) -> bool {
+pub(crate) fn at(p: &mut Parser<'_>, kind: K) -> bool {
     p.at(kind.raw())
 }
 
@@ -243,7 +243,7 @@ fn sub_query<const TN: bool>(p: &mut Parser<'_>) {
 }
 
 /// `)` or `}`; anything else before it is one error node.
-fn close(p: &mut Parser<'_>, kind: K, missing: &str) {
+pub(crate) fn close(p: &mut Parser<'_>, kind: K, missing: &str) {
     if at(p, kind) {
         p.bump();
         return;
@@ -335,7 +335,12 @@ fn list_unary<const TN: bool>(p: &mut Parser<'_>) {
 /// tests (`tests/trees.rs`).
 pub(crate) fn debug(source: &str) -> String {
     let (root, parse) = parse(source, true);
-    let mut out = debug_tree(&root, |k| format!("{k:?}"));
+    debug_parsed(&root, &parse)
+}
+
+/// [`debug`] of a tree and its parse.
+pub(crate) fn debug_parsed(root: &SyntaxNode, parse: &Parse) -> String {
+    let mut out = debug_tree(root, |k| format!("{k:?}"));
     out.push_str(&debug_errors(&parse.errors, |k| {
         K::from_raw(k).describe().to_owned()
     }));

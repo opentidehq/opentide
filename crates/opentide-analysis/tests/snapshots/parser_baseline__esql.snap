@@ -2332,9 +2332,18 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 14..19 keyword
 20..23 function.builtin
 23..24 punctuation.bracket
-24..74 string
+24..25 string
+25..35 property
+35..36 operator
+36..48 string
+49..51 keyword
+52..62 property
+62..63 operator
+63..73 string
+73..74 string
 74..75 punctuation.bracket
 == oracles/elasticsearch/esql-functions/kql_value_list_lowercase_or.esql
+esql_unavailable information 0:36-0:64 a list of values in `KQL()`: needs Elasticsearch 9.0 or later; 8.19 rejects it; 9.0 has it from 9.0.7 and 9.1 from 9.1.4; `(field:a or field:b)` works on every release
 esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
 0..4 keyword
 5..11 type
@@ -2342,9 +2351,18 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 14..19 keyword
 20..23 function.builtin
 23..24 punctuation.bracket
-24..65 string
+24..25 string
+25..35 property
+35..36 operator
+36..37 punctuation.bracket
+37..49 string
+50..52 keyword
+53..63 string
+63..64 punctuation.bracket
+64..65 string
 65..66 punctuation.bracket
 == oracles/elasticsearch/esql-functions/kql_value_list_uppercase_or.esql
+esql_unavailable information 0:36-0:64 a list of values in `KQL()`: needs Elasticsearch 9.0 or later; 8.19 rejects it; 9.0 has it from 9.0.7 and 9.1 from 9.1.4; `(field:a or field:b)` works on every release
 esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
 0..4 keyword
 5..11 type
@@ -2352,7 +2370,15 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 14..19 keyword
 20..23 function.builtin
 23..24 punctuation.bracket
-24..65 string
+24..25 string
+25..35 property
+35..36 operator
+36..37 punctuation.bracket
+37..49 string
+50..52 keyword
+53..63 string
+63..64 punctuation.bracket
+64..65 string
 65..66 punctuation.bracket
 == oracles/elasticsearch/esql-functions/like_escaped_backslash_control.esql
 esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
@@ -2888,7 +2914,11 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 12..17 keyword
 18..22 function.builtin
 22..23 punctuation.bracket
-23..38 string
+23..24 string
+24..31 property
+31..32 operator
+32..37 string
+37..38 string
 38..39 punctuation.bracket
 == oracles/elasticsearch/esql-reference/060_where_kql_message_error.esql
 esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
@@ -2898,7 +2928,11 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 12..17 keyword
 18..21 function.builtin
 21..22 punctuation.bracket
-22..38 string
+22..23 string
+23..30 property
+30..31 operator
+32..37 string
+37..38 string
 38..39 punctuation.bracket
 == oracles/elasticsearch/esql-reference/061_where_match_phrase_message_an_error.esql
 esql_unavailable information 0:18-0:30 function `MATCH_PHRASE()`: Elasticsearch 9.0 rejects it (it works on 8.19 and 9.1 to 9.6); GA from 9.1

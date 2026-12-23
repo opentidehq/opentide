@@ -13,6 +13,9 @@
 //! grammar (`parser`) over the `opentide-parse` toolkit, into a lossless rowan
 //! tree (`syntax`).
 //!
+//! Elasticsearch has a KQL parser of its own, which reads the query in ES|QL's
+//! `KQL("…")`: [`elasticsearch`].
+//!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
@@ -23,6 +26,7 @@ use opentide_core::text::cut;
 mod assist;
 mod check;
 mod ecs;
+pub mod elasticsearch;
 mod highlight;
 mod lexer;
 mod parser;
@@ -68,13 +72,17 @@ pub use opentide_highlight::AnalyzeResult;
 /// sign that it was written for `language: lucene`. The Lucene engine depends
 /// on this one ([`parses`]), so it cannot be called from here.
 pub fn analyze(source: &str, lucene_parses: fn(&str) -> bool) -> AnalyzeResult {
-    check::analyze(source, lucene_parses, Kibana::Unknown)
+    check::analyze(
+        source,
+        lucene_parses,
+        check::Reader::Kibana(Kibana::Unknown),
+    )
 }
 
 /// [`analyze`] for a query that runs on `kibana`: the checks that depend on
 /// Kibana's release read it (#3124).
 pub fn analyze_on(source: &str, lucene_parses: fn(&str) -> bool, kibana: Kibana) -> AnalyzeResult {
-    check::analyze(source, lucene_parses, kibana)
+    check::analyze(source, lucene_parses, check::Reader::Kibana(kibana))
 }
 
 /// The Kibana a query runs on, as far as a check depends on it.

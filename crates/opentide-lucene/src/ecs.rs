@@ -646,6 +646,18 @@ fn query_negated(query: &Node, field_query: &Node) -> bool {
     false
 }
 
+/// The bound of a one-sided range, `>=5` in `field:>=5`, which `query_string` reads from the
+/// term's text; any other term is its own value. An operator alone is a term.
+fn range_operand(term: &str) -> &str {
+    [">=", "<=", ">", "<"]
+        .iter()
+        .find_map(|operator| {
+            term.strip_prefix(operator)
+                .filter(|bound| !bound.is_empty())
+        })
+        .unwrap_or(term)
+}
+
 fn check_field_query(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
     let source = cx.source;
     let Some(field) = node.field() else {
@@ -700,7 +712,10 @@ fn check_field_query(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
                 match term.kind() {
                     K::WildcardTerm => mismatch("a wildcard".into(), &term),
                     K::Term if fuzzy => mismatch("a fuzzy query".into(), &query),
-                    K::Term => value(&unescape(term.text(source)), &term, &mut mismatch),
+                    K::Term => {
+                        let text = unescape(term.text(source));
+                        value(range_operand(&text), &term, &mut mismatch);
+                    }
                     // `field:*` asks whether the field exists.
                     _ => {}
                 }
@@ -853,6 +868,23 @@ mod tests {
         ecs_diagnostics(query)
             .iter()
             .any(|d| d.code == codes::ECS_TYPE_MISMATCH && d.severity == Severity::Error)
+    }
+
+    /// `field:>=5` is a range from 5; its bound is checked, not the operator.
+    #[test]
+    fn a_range_operator_is_no_part_of_the_value() {
+        for query in [
+            "event.duration:>=5",
+            "event.duration:>5",
+            "destination.port:(>=400 AND <=500)",
+            "source.ip:>=10.0.0.0",
+            "source.ip:<10.0.0.9",
+        ] {
+            assert!(ecs_diagnostics(query).is_empty(), "{query}");
+        }
+        assert!(mismatch("event.duration:>=abc"));
+        assert!(mismatch("source.ip:<abc"));
+        assert!(mismatch("destination.port:>="));
     }
 
     #[test]
