@@ -2402,13 +2402,14 @@ mod tests {
         assert_eq!(strict(r"a\Z"), Err(Fault::BadEscape('Z')));
     }
 
-    /// A repetition with nothing before it is refused at the operator's own span, without a lazy
-    /// `?` after it.
+    /// A repetition with nothing before it is refused at the operator's span, with the lazy `?`
+    /// after it as in RE2's own message.
     #[test]
     fn a_strict_repetition_needs_an_operand() {
         assert_eq!(strict("*a"), Err(Fault::NoArgument(0, 1)));
         assert_eq!(strict("cmd|+x"), Err(Fault::NoArgument(4, 5)));
-        assert_eq!(strict("ab(*?c)"), Err(Fault::NoArgument(3, 4)));
+        assert_eq!(strict("ab(*?c)"), Err(Fault::NoArgument(3, 5)));
+        assert_eq!(strict("a|{2}?"), Err(Fault::NoArgument(2, 6)));
     }
 
     /// `\p` names a property, `\P` and `^` negate it (twice is not negated), braced or not.
@@ -2528,6 +2529,7 @@ mod tests {
             (r"\Pp", r"\Pp"),
             (r"\\\p{Letter}", r"\p{Letter}"),
             (r"\Q\E\p{Letter}", r"\p{Letter}"),
+            (r"abc\Q\E\p{Letter}", r"\p{Letter}"),
             // No brace: the name is the one character after `\p`, of any width.
             (r"\p^", r"\p^"),
             (r"\p^L", r"\p^"),

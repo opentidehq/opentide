@@ -1,0 +1,1 @@
+- **A Sigma regular expression's repetition error quotes the whole operator** ([#4499](https://github.com/opentidehq/opentide/issues/4499)). For a `re` value that repeats nothing with a lazy operator (`(*?a)`), `sigma_invalid_regex` now says `no argument for repetition operator: *?`, as pySigma's google-re2 does. It left out the `?`.

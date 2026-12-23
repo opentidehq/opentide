@@ -1014,7 +1014,7 @@ fn repeat(chars: &[char], i: usize, cur: &mut Frame, out: &mut String) -> Result
         return Err(Fault::BadRepetition(cur.from, at));
     }
     if !cur.operand {
-        return Err(Fault::NoArgument(i, i + 1));
+        return Err(Fault::NoArgument(i, at));
     }
     out.push(op);
     if lazy {
