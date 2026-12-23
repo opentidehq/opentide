@@ -1535,7 +1535,7 @@ pub struct RuleOutcome {
     /// not found for: the inflight id record lists none of them for a cleanup.
     pub ended: OffTenant,
     /// The rule the shard binds, taken back from a rule of this change whose
-    /// record binding is released (sysdig-1.1 1.28, [`take_back`]).
+    /// record binding is released (sysdig-1.1 1.28, a take back).
     pub released: Option<String>,
 }
 
