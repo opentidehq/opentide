@@ -4197,6 +4197,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-semantics"
+version = "1.4.1"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "opentide-sigma"
 version = "1.4.1"
 dependencies = [

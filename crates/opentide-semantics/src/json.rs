@@ -1,0 +1,225 @@
+//! JSON: the values it has, and their canonical text (specs/mir.md, "JSON
+//! form").
+
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::text::{duration_text, int_text, ip_text, time_text};
+use crate::value::{Text, Value};
+
+verus! {
+
+/// A JSON value.
+pub ghost enum Json {
+    /// `null`.
+    Null,
+    /// `true` or `false`.
+    Bool(bool),
+    /// A number "written without a fraction or exponent".
+    Int(int),
+    /// Any other number.
+    Real(u64),
+    /// A string.
+    Str(Text),
+    /// An array.
+    List(Seq<Json>),
+    /// An object, its members as they stand.
+    Object(Seq<(Text, Json)>),
+}
+
+/// A `real` in the canonical form: always with a fraction or an exponent, so
+/// that it "keeps its type".
+pub uninterp spec fn real_json(bits: u64) -> Text;
+
+/// The hexadecimal digit of a number below 16.
+pub open spec fn hex(n: int) -> char {
+    if n < 10 {
+        (48 + n) as u8 as char
+    } else {
+        (87 + n) as u8 as char
+    }
+}
+
+/// A character inside a string, as RFC 8785 writes it.
+pub open spec fn escaped(c: char) -> Text {
+    if c == '"' {
+        seq!['\\', '"']
+    } else if c == '\\' {
+        seq!['\\', '\\']
+    } else if c == '\u{8}' {
+        seq!['\\', 'b']
+    } else if c == '\t' {
+        seq!['\\', 't']
+    } else if c == '\n' {
+        seq!['\\', 'n']
+    } else if c == '\u{c}' {
+        seq!['\\', 'f']
+    } else if c == '\r' {
+        seq!['\\', 'r']
+    } else if (c as u32) < 0x20 {
+        seq!['\\', 'u', '0', '0', hex(c as int / 16), hex(c as int % 16)]
+    } else {
+        seq![c]
+    }
+}
+
+/// A string.
+pub open spec fn quoted(s: Text) -> Text {
+    seq!['"'] + s.map_values(|c: char| escaped(c)).flatten() + seq!['"']
+}
+
+/// A JSON value's text, without white space, its members as they stand.
+pub open spec fn json_text(j: Json) -> Text
+    decreases j,
+{
+    match j {
+        Json::Null => "null"@,
+        Json::Bool(b) => if b {
+            "true"@
+        } else {
+            "false"@
+        },
+        Json::Int(n) => int_text(n),
+        Json::Real(r) => real_json(r),
+        Json::Str(s) => quoted(s),
+        Json::List(items) => seq!['['] + crate::text::joined(
+            Seq::new(
+                items.len(),
+                |i: int|
+                    if 0 <= i < items.len() {
+                        json_text(items[i])
+                    } else {
+                        Seq::empty()
+                    },
+            ),
+            seq![','],
+        ) + seq![']'],
+        Json::Object(items) => seq!['{'] + crate::text::joined(
+            Seq::new(
+                items.len(),
+                |i: int|
+                    if 0 <= i < items.len() {
+                        quoted(items[i].0) + seq![':'] + json_text(items[i].1)
+                    } else {
+                        Seq::empty()
+                    },
+            ),
+            seq![','],
+        ) + seq!['}'],
+    }
+}
+
+/// A value as JSON: a time, a duration and an address as their text.
+pub open spec fn shown(v: Value) -> Json
+    decreases v,
+{
+    match v {
+        Value::Missing => Json::Null,
+        Value::Bool(b) => Json::Bool(b),
+        Value::Int(n) => Json::Int(n),
+        Value::Real(r) => Json::Real(r),
+        Value::Str(s) => Json::Str(s),
+        Value::Time(n) => Json::Str(time_text(n)),
+        Value::Duration(n) => Json::Str(duration_text(n)),
+        Value::Ip(six, n) => Json::Str(ip_text(six, n)),
+        Value::List(items) => Json::List(
+            Seq::new(
+                items.len(),
+                |i: int|
+                    if 0 <= i < items.len() {
+                        shown(items[i])
+                    } else {
+                        Json::Null
+                    },
+            ),
+        ),
+        Value::Map(items) => Json::Object(
+            Seq::new(
+                items.len(),
+                |i: int|
+                    if 0 <= i < items.len() {
+                        (items[i].0, shown(items[i].1))
+                    } else {
+                        (Seq::empty(), Json::Null)
+                    },
+            ),
+        ),
+    }
+}
+
+/// A whole number as a value: a `real` when it does not fit an `int`, as in a
+/// text ([`crate::text::read_number`]).
+pub open spec fn whole_value(n: int) -> Value {
+    if crate::text::fits(n) {
+        Value::Int(n)
+    } else {
+        match crate::number::nearest(n, 1) {
+            Some(bits) => Value::Real(bits),
+            None => Value::Missing,
+        }
+    }
+}
+
+/// A JSON value read as a value: `null` is `missing`, and the last of two
+/// members with one name counts.
+pub open spec fn value_of(j: Json) -> Value
+    decreases j,
+{
+    match j {
+        Json::Null => Value::Missing,
+        Json::Bool(b) => Value::Bool(b),
+        Json::Int(n) => whole_value(n),
+        Json::Real(r) => Value::Real(r),
+        Json::Str(s) => Value::Str(s),
+        Json::List(items) => Value::List(
+            Seq::new(
+                items.len(),
+                |i: int|
+                    if 0 <= i < items.len() {
+                        value_of(items[i])
+                    } else {
+                        Value::Missing
+                    },
+            ),
+        ),
+        Json::Object(items) => Value::Map(
+            crate::value::over(
+                Seq::empty(),
+                Seq::new(
+                    items.len(),
+                    |i: int|
+                        if 0 <= i < items.len() {
+                            (items[i].0, value_of(items[i].1))
+                        } else {
+                            (Seq::empty(), Value::Missing)
+                        },
+                ),
+            ),
+        ),
+    }
+}
+
+/// "**As text**, a `bool` is `true` or `false`; […] a map its JSON. A list of
+/// several has no text." Nor has `missing`.
+pub open spec fn as_text(v: Value) -> Option<Text> {
+    match crate::value::one(v) {
+        Value::Missing => None,
+        Value::Bool(b) => Some(
+            if b {
+                "true"@
+            } else {
+                "false"@
+            },
+        ),
+        Value::Int(n) => Some(int_text(n)),
+        Value::Real(r) => Some(crate::text::real_text(r)),
+        Value::Str(s) => Some(s),
+        Value::Time(n) => Some(time_text(n)),
+        Value::Duration(n) => Some(duration_text(n)),
+        Value::Ip(six, n) => Some(ip_text(six, n)),
+        Value::List(_) => None,
+        Value::Map(r) => Some(json_text(shown(Value::Map(r)))),
+    }
+}
+
+} // verus!

@@ -1,0 +1,42 @@
+//! What a detection query means: the formal definition of the detection MIR
+//! (opentidehq/specifications, `specs/mir.md`, "Verification"; RFC 0045,
+//! section 9).
+//!
+//! Specifications and lemmas only. A normal build erases them, and nothing
+//! here runs. `opentide-mir` is proved against these definitions, and they
+//! are a crate of their own so that no change to that code can also change
+//! what is proved about it.
+//!
+//! Each definition quotes the sentences of `specs/mir.md` it writes down.
+//! Where the two differ, the specification wins and the definition has a bug.
+
+// A normal build erases the functions, and with them the use of what they name.
+#![cfg_attr(
+    not(verus_keep_ghost),
+    allow(unused_imports, reason = "only the erased functions use them")
+)]
+
+// The definitions read best with the words of the others at hand.
+#![allow(clippy::wildcard_imports)]
+
+pub mod aggregate;
+pub mod alert;
+pub mod canonical;
+pub mod env;
+pub mod form;
+pub mod formed;
+pub mod function;
+pub mod grammar;
+pub mod json;
+pub mod keys;
+pub mod meaning;
+pub mod module;
+pub mod nodes;
+pub mod number;
+pub mod part;
+pub mod sequence;
+pub mod test;
+pub mod text;
+pub mod truth;
+pub mod value;
+pub mod words;

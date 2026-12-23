@@ -61,6 +61,10 @@ lines = 88
 crate = "opentide-spec"
 reason = "only Verus ghost code, which a normal build erases: no line to measure"
 
+[[ghost]]
+crate = "opentide-semantics"
+reason = "only Verus specifications (#4515), which a normal build erases: no line to measure"
+
 # Fuzz reach (#2763, epic #2759): `cargo xtask coverage gate --fuzz reach.json
 # [--previous old.json]` holds the lines the replay of opentide-fuzz's saved
 # inputs reaches (`cargo xtask coverage fuzz`, run by the nightly) to these.

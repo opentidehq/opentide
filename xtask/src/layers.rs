@@ -974,6 +974,7 @@ mod tests {
     /// real graph; this copy lets a unit test change it.
     const WORKSPACE: &Graph<'static> = &[
         // The Verus proofs' shared ghost specs (#2588): no workspace dependency.
+        ("opentide-semantics", &[("vstd", None)]),
         ("opentide-spec", &[("vstd", None)]),
         ("opentide-core", &[("opentide-spec", None), ("vstd", None)]),
         // The embedded datasets' container and decoder (#1743): no workspace dependency.

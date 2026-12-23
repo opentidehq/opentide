@@ -11,6 +11,7 @@ exclude = ["vendor"]
 members = [
     "crates/opentide-core",
     "crates/opentide-dataset",
+    "crates/opentide-semantics",
     "crates/opentide-spec",
     "crates/opentide-highlight",
     "crates/opentide-parse",
@@ -59,6 +60,7 @@ homepage = "https://opentide.org"
 authors = ["opentide"]
 
 [workspace.dependencies]
+opentide-semantics = { path = "crates/opentide-semantics", version = "=1.4.1" }
 opentide-spec = { path = "crates/opentide-spec", version = "=1.4.1" }
 opentide-core = { path = "crates/opentide-core", version = "=1.4.1" }
 opentide-dataset = { path = "crates/opentide-dataset", version = "=1.4.1" }

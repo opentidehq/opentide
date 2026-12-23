@@ -27,6 +27,7 @@
     "opentide-parse": 0.02,
     "opentide-schema": 0.52,
     "opentide-schema-derive": 0.0,
+    "opentide-semantics": 0.0,
     "opentide-spec": 0.0,
     "opentide-spl": 0.48,
     "opentide-wasm": 0.02,

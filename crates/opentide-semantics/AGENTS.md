@@ -1,0 +1,40 @@
+# opentide-semantics — agent guide
+
+What a detection query means: the formal definition of the detection MIR (#4515, epic #4526),
+[`specs/mir.md`](https://github.com/opentidehq/specifications/blob/main/specs/mir.md), written as
+Verus `spec` functions. `opentide-mir` is proved against it, and other specifications state their
+theorems with its names. How proofs are written, run and reviewed:
+[`.agents/skills/verus/SKILL.md`](../../.agents/skills/verus/SKILL.md).
+
+## Place
+
+specification, the bottom layer, beside `opentide-spec`: depends only on `vstd`
+(`xtask/layers.toml`). It stays so: a definition that used an implementation's code could change
+with it.
+
+## Where things are
+
+| Module | Holds |
+| --- | --- |
+| `alert` | the entry: `meaning`, `rows`, `runs`, `eval_term`, `eval_pred`, and the alert level |
+| `meaning`, `nodes`, `sequence`, `aggregate`, `keys` | what a plan, predicate and term give |
+| `function`, `test`, `number`, `text`, `value`, `truth` | the functions, tests and values |
+| `env` | traces, environments, runs, scopes, and what stops a row or a run |
+| `module`, `words` | a module, with every default filled in |
+| `part`, `formed` | the parts of a module: `position`, `well_formed`, `admits`, `extends` |
+| `grammar`, `json`, `form`, `canonical` | the JSON a text writes, the module it is, its canonical form |
+
+## Invariants
+
+- Specifications and lemmas only: no `exec` function, `assume`, `admit` or `external_body`.
+- `specs/mir.md` decides. Each definition quotes the sentences it writes down; where the text is
+  wrong or silent, change the text first, with a fixture, and then the definition.
+- A function whose definition nobody has written yet (a regular expression dialect, a time zone, a
+  hash, a double's arithmetic) is `uninterp`, and its doc comment says what it stands for.
+
+## Test
+
+```bash
+cargo xtask verify -p opentide-semantics
+cargo clippy -p opentide-semantics --all-targets -- -D warnings
+```
