@@ -253,7 +253,7 @@ pub(super) fn check_name(
 }
 
 /// Whether *rule* is a tuning: its `details.append` is `true`.
-fn appends(rule: &Object) -> bool {
+pub(super) fn appends(rule: &Object) -> bool {
     rule.get("details")
         .and_then(|details| details.get("append"))
         .is_some_and(Json::is_true)
@@ -290,13 +290,13 @@ fn identifies(id: Option<&Json>) -> bool {
 /// `tags`, equal to it once trimmed, in exact case (deploy writes the uuid in
 /// lower case; sysdig-1.1, Pull-request staging). A longer or a shorter value,
 /// another case, and a marker inside another tag are not it.
-fn carries(rule: &Object, marker: &str) -> bool {
+pub(super) fn carries(rule: &Object, marker: &str) -> bool {
     matches!(rule.get("tags"), Some(Json::Array(tags))
         if tags.iter().filter_map(Json::as_str).any(|tag| tag.trim() == marker))
 }
 
 /// Whether *rule* is a rule of Sysdig's own (`origin` `Sysdig`).
-fn sysdig_own(rule: &Object) -> bool {
+pub(super) fn sysdig_own(rule: &Object) -> bool {
     rule.get("origin").and_then(Json::as_str) == Some("Sysdig")
 }
 

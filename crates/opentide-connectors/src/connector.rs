@@ -1505,6 +1505,8 @@ pub struct StagedDelete {
     id: String,
     uuid: String,
     marker_required: bool,
+    name: Option<String>,
+    tuning: bool,
 }
 
 impl StagedDelete {
@@ -1515,6 +1517,8 @@ impl StagedDelete {
             id: id.into(),
             uuid: uuid.into(),
             marker_required: true,
+            name: None,
+            tuning: false,
         }
     }
 
@@ -1527,6 +1531,23 @@ impl StagedDelete {
             marker_required: false,
             ..Self::new(id, uuid)
         }
+    }
+
+    /// The same copy, deployed under the name *name*: what its binding
+    /// records (Sysdig's). A platform that checks a name leaves a copy whose
+    /// name is not known.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// The same copy, a tuning when *tuning* (Sysdig's: a rule appended to
+    /// another, which carries no marker), as its binding records.
+    #[must_use]
+    pub fn tuning(mut self, tuning: bool) -> Self {
+        self.tuning = tuning;
+        self
     }
 
     /// The platform's id of the copy (a derived platform's address).
@@ -1546,6 +1567,18 @@ impl StagedDelete {
     #[must_use]
     pub fn marker_required(&self) -> bool {
         self.marker_required
+    }
+
+    /// The name the copy was deployed under, when its binding records one.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Whether the binding records the copy as a tuning.
+    #[must_use]
+    pub fn is_tuning(&self) -> bool {
+        self.tuning
     }
 }
 
