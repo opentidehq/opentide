@@ -251,7 +251,7 @@ fn held_name(held: NamedHeld) -> &'static str {
 fn named_left_reason(left: Left) -> &'static str {
     match left {
         Left::Production => "handed to production: the default branch deploys it",
-        Left::OwnedElsewhere => left_reason(left),
+        Left::OwnedElsewhere | Left::Unfinished => left_reason(left),
     }
 }
 

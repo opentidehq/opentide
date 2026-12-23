@@ -437,6 +437,60 @@ fn a_sysdig_duplicate_the_shard_binds_stays_listed_beside_a_binding() {
     }
 }
 
+/// deployment-state 1.43: while the shard's binding still replaces a rule,
+/// any earlier rule may be the one that runs. On a tenant that accepts
+/// `RELEASE` none is deleted, wherever the record holds it, and each stays in
+/// the record; they go once production has finished.
+#[test]
+fn a_sysdig_rule_waits_for_productions_own_replacement() {
+    let entry = |id: &str| json!({"id": id, "name": id, "policies": [], "replaces": "9", "replaces_name": "9"});
+    for (pending, release, waits) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let mut record = record();
+        record
+            .set_displaced(sysdig::PLATFORM, T, vec![entry("45")])
+            .expect("lists");
+        record
+            .set_duplicates(sysdig::PLATFORM, T, vec![without_replaces(entry("46"))])
+            .expect("lists");
+        let staged = Recorded::new("Staged", [7]).replacing(Some(Replaced::new("44", "Third")));
+        record
+            .bind_sysdig(T, &SysdigBinding::new("47", staged), change(7))
+            .expect("binds");
+        let mut shard = shard();
+        let replaces = pending.then(|| Replaced::new("43", "New"));
+        let bound = Recorded::new("Third", [7]).replacing(replaces);
+        shard
+            .set_sysdig(T, &SysdigBinding::new("44", bound))
+            .expect("sets");
+        let given = Given {
+            release,
+            ..Given::default()
+        };
+        let plan = planned(&record, &shard, &given);
+        let case = format!("{pending} {release}: {:?}", plan.retirements);
+        for id in ["45", "46", "47", "9"] {
+            let found = plan.retirements.iter().find(|one| one.id == id);
+            let action = if waits {
+                Action::Leave(Left::Unfinished)
+            } else {
+                Action::Delete
+            };
+            assert_eq!(found.map(|one| one.action), Some(action), "{id} {case}");
+        }
+        let outcomes = vec![Outcome::Deleted; plan.retirements.len()];
+        let settled = settle(&plan, &outcomes).expect("settles");
+        if waits {
+            assert_eq!(settled, record, "{case}");
+        } else {
+            assert!(settled.is_empty(), "{case}: {settled:?}");
+        }
+    }
+}
+
 /// Only a Sysdig rule stays listed: another platform's duplicate of the same
 /// id and tenant is retired, though production is about to take the Sysdig one.
 #[test]
@@ -1792,6 +1846,12 @@ mod properties {
                         .and_then(|binding| binding.get("replaces"))
                         .and_then(Value::as_str);
                     prop_assert_ne!(shard_replaces, Some(id));
+                    // Nor any while production's own replacement is pending.
+                    prop_assert!(
+                        shard_replaces.is_none()
+                            || answers.release[tenant_at(tenant)] == Some(false),
+                        "{:?}", retirement
+                    );
                 }
                 prop_assert_ne!(answers.owned_elsewhere[at(id)], Some(true));
                 // Never the record's own binding but through that binding.
@@ -1850,11 +1910,13 @@ mod properties {
                 prop_assert!(settled.validate().is_ok(), "{:?}", settled.validate());
             }
             let kept_at = |index: usize| {
-                planned.retirements[index].action == Action::Delete
-                    && matches!(
+                match planned.retirements[index].action {
+                    Action::Delete => matches!(
                         outcomes.get(index).copied().unwrap_or(Outcome::Failed),
                         Outcome::Failed | Outcome::Unavailable
-                    )
+                    ),
+                    Action::Leave(left) => left == Left::Unfinished,
+                }
             };
             // Kept down a chain: an entry whose replaced rule's retire was
             // kept is kept, and so is what replaces it.

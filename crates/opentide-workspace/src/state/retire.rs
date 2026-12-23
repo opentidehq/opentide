@@ -87,6 +87,11 @@ pub enum Left {
     /// The `RELEASE`-tenant guard: the default-branch tip deploys it there,
     /// so production owns it.
     Production,
+    /// The tenant accepts `RELEASE` and the shard's Sysdig binding there still
+    /// replaces a rule: production has not finished its own replacement, so
+    /// any earlier rule of this one may be the one that runs (deployment-state
+    /// 1.43). The entry is kept as it is, for a retire after production's.
+    Unfinished,
 }
 
 /// What the plan does with one id.
@@ -95,7 +100,8 @@ pub enum Action {
     /// Delete it on the tenant, after the platform's own checks (the marker,
     /// unless [`Retirement::marker_required`] is false).
     Delete,
-    /// Leave the rule; the record forgets the id.
+    /// Leave the rule; the record forgets the id, but for
+    /// [`Left::Unfinished`].
     Leave(Left),
 }
 
@@ -337,7 +343,10 @@ fn stays_listed(
                 .any(|other| other.held == Held::Binding && at(other) == (platform, tenant, bound))
         }));
     }
-    if retirement.action != Action::Delete {
+    if !matches!(
+        retirement.action,
+        Action::Delete | Action::Leave(Left::Unfinished)
+    ) {
         return Ok(false);
     }
     let Some((name, tuning)) = to_take_back(shard, record, tenant, id) else {
@@ -860,6 +869,15 @@ fn action(
             .map_err(|why| unread(record, (platform, tenant, id), why))?
         {
             Action::Leave(Left::Production)
+        } else if platform == sysdig::PLATFORM
+            && shard
+                .sysdig
+                .get(tenant)
+                .is_some_and(|bound| replaced(bound).is_some())
+            && (facts.release_tenant)(platform, tenant)
+                .map_err(|why| unread(record, (platform, tenant, id), why))?
+        {
+            Action::Leave(Left::Unfinished)
         } else {
             Action::Delete
         },
@@ -889,6 +907,7 @@ fn without(list: &[Value], id: &str) -> Vec<Value> {
 /// [`plan`] read).
 pub fn settle(plan: &Plan, outcomes: &[Outcome]) -> Result<DeploymentRecord, StateError> {
     let outcome_of = |at: usize, retirement: &Retirement| match retirement.action {
+        Action::Leave(Left::Unfinished) => Outcome::Unavailable,
         Action::Leave(_) => Outcome::Left,
         Action::Delete => outcomes.get(at).copied().unwrap_or(Outcome::Failed),
     };

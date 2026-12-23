@@ -603,6 +603,9 @@ pub struct Client<'a> {
     /// With [`Client::kept`]: the id the shard binds on the tenant
     /// ([`DeployRequest::shard_bound`]), `None` when not known.
     shard_bound: Option<String>,
+    /// With [`Client::kept`]: the rule the shard's binding still replaces
+    /// ([`DeployRequest::shard_replaces`]).
+    shard_replaces: Option<String>,
     /// The id the inflight id record binds ([`DeployRequest::record_bound`]).
     record_bound: Option<String>,
     /// With [`Client::kept`]: the other changes the record's binding lists
@@ -640,6 +643,7 @@ impl<'a> Client<'a> {
             unknown: None,
             kept: None,
             shard_bound: None,
+            shard_replaces: None,
             record_bound: None,
             shared_with: Vec::new(),
         }
@@ -653,6 +657,7 @@ impl<'a> Client<'a> {
     fn keeping(mut self, request: &DeployRequest) -> Self {
         self.kept = Some(SHARD_KEPT);
         self.shard_bound.clone_from(&request.shard_bound);
+        self.shard_replaces.clone_from(&request.shard_replaces);
         self.record_bound.clone_from(&request.record_bound);
         self.shared_with.clone_from(&request.shared_with);
         self
@@ -2609,7 +2614,10 @@ fn taking_back(
 /// holds its name, then deleted; a tuning only deleted), and the record's
 /// binding released ([`RuleOutcome::released`]): the shard binds the rule. A rule
 /// another open change also holds is theirs too: it is left, with
-/// [`RULE_SHARED`], and only this change leaves the binding. A step that
+/// [`RULE_SHARED`], and only this change leaves the binding. While the
+/// shard's own binding still replaces a rule, *own* may be the one that runs:
+/// it is left where it is, in its policies, with [`SHARD_KEPT`] (sysdig-1.1
+/// 1.31), and the record lists it unless the shard names it. A step that
 /// fails leaves the binding as it was, so the rerun comes back here.
 async fn take_back(
     client: &Client<'_>,
@@ -2619,6 +2627,8 @@ async fn take_back(
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let shared = !client.shared_with.is_empty();
+    let unfinished = client.shard_replaces.as_deref();
+    let left = shared || unfinished.is_some();
     let targets = if rule.disable {
         Vec::new()
     } else {
@@ -2628,7 +2638,7 @@ async fn take_back(
         .iter()
         .map(|(id, name)| format!("add rule {back} to policy '{name}' ({id})"))
         .collect();
-    if !shared {
+    if !left {
         todo.extend(retire_steps(own));
     }
     let mut steps = Steps::new(todo);
@@ -2656,7 +2666,7 @@ async fn take_back(
                 .await?;
             steps.next();
         }
-        if !shared {
+        if !left {
             retire_replaced(client, rule, own, &rule.name, false, &mut steps, outcome).await?;
         }
         Ok(())
@@ -2666,7 +2676,25 @@ async fn take_back(
     // leaves it for the rerun.
     outcome.binding = None;
     taken.map_err(|failure| steps.unfinished(failure, client.has_landed()))?;
-    if shared {
+    if let Some(old) = unfinished {
+        let why = if old == own.id {
+            "which that binding still replaces: the production run retires it after merge"
+                .to_owned()
+        } else {
+            format!(
+                "while that binding still replaces rule {old}: the staging cleanup deletes it \
+                 once production has finished"
+            )
+        };
+        outcome.warnings.push(Warning {
+            event: SHARD_KEPT,
+            detail: format!(
+                "the rule is back under the name of rule {back}, which deployment state binds, \
+                 and this run cannot persist state, so it leaves rule {} ('{}'), {why}",
+                own.id, own.name
+            ),
+        });
+    } else if shared {
         outcome.warnings.push(Warning {
             event: RULE_SHARED,
             detail: format!(
@@ -2770,13 +2798,15 @@ fn left_shared(client: &Client<'_>, rule: &RuleDeploy, old: &Replaced) -> Warnin
 
 /// The shard's rule, when *old* is a rule this change made in its place: the
 /// pending `replaces` of a record binding. `None` when *old* is the rule the
-/// shard binds, which may carry a replacement of its own, or when the shard's
-/// id is not known.
+/// shard binds, which may carry a replacement of its own, while the shard's
+/// binding does (*old* may then be the rule that runs, sysdig-1.1 1.31), or
+/// when the shard's id is not known.
 fn own_replacement(client: &Client<'_>, old: &Replaced, outcome: &RuleOutcome) -> Option<Replaced> {
     outcome
         .replaces
         .clone()
         .filter(|_| client.shard_bound.as_deref().is_some_and(|id| id != old.id))
+        .filter(|_| client.shard_replaces.is_none())
 }
 
 /// Takes *old*, a rule to disable whose block has another name now, out of
@@ -2859,7 +2889,8 @@ async fn keep_disabled(
         format!("renamed to '{}'", rule.name)
     };
     // The change's own rule: a record binding, which a pending replacement of
-    // the shard's rule names; never the shard's rule itself.
+    // the shard's rule names; never the shard's rule itself, nor any while the
+    // shard's binding still replaces one.
     let own = own_replacement(client, old, outcome);
     // A tuning the change made leaves no policy: nothing is written for it
     // either.
@@ -2867,9 +2898,15 @@ async fn keep_disabled(
     let detail = match own {
         None => format!(
             "the rule is disabled and {change}, and this run cannot persist state, so it keeps \
-             rule {} ('{}'), which deployment state binds: nothing was written; the production \
+             rule {} ('{}'), which deployment state {}: nothing was written; the production \
              run retires it after merge",
-            old.id, old.name
+            old.id,
+            old.name,
+            if client.shard_replaces.as_deref() == Some(old.id.as_str()) {
+                "still replaces"
+            } else {
+                "binds"
+            }
         ),
         Some(bound) => {
             let done = if old.tuning {

@@ -15565,6 +15565,320 @@ impl SysdigRename {
     }
 }
 
+/// The arguments of a run of every rule on Sysdig.
+fn sysdig_all() -> Args {
+    Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    }
+}
+
+impl SysdigRename {
+    /// Production renamed the rule and could not finish: its `DELETE` of 42
+    /// failed, so the shard binds 43, "New name", with `replaces` 42, both on
+    /// the tenant. *in_policy*: 42 is in its policy still, and 43 in none, as
+    /// when a join failed.
+    fn half_finished(uuid: &'static str, tuning: bool, in_policy: bool) -> Self {
+        let run = Self::new(uuid, tuning);
+        if !tuning {
+            // 42 as a deploy leaves it: with the rule's marker.
+            let rule = format!(
+                r#"{{"id": 42, "version": 1, "name": "Old name", "tags": ["opentide_uuid:{uuid}"], "details": {{"append": false}}}}"#
+            );
+            let mut held = run.stand.0.lock().unwrap();
+            if let Json::Object(rules) = &mut held.0 {
+                rules.insert("42".to_owned(), Json::parse(&rule).unwrap());
+            }
+        }
+        let err = run.production_failing("New name", None);
+        let shard: serde_json::Value =
+            serde_json::from_str(&shard_of(run.ws.path(), run.uuid)).unwrap();
+        let bound = &shard["platforms"]["sysdig"]["lab"];
+        assert_eq!(bound["id"], "43", "{shard} {err}");
+        assert_eq!(bound["replaces"], "42", "{shard} {err}");
+        assert_eq!(run.stand.rules(), ["42", "43"], "{err}");
+        if in_policy {
+            let mut held = run.stand.0.lock().unwrap();
+            let old = held.1.to_compact().replace("New name", "Old name");
+            held.1 = Json::parse(&old).unwrap();
+        }
+        run
+    }
+
+    /// A production run whose every `DELETE` fails, with the forge's answer
+    /// *states*: what it logged.
+    fn production_failing(&self, name: &str, states: Option<&str>) -> String {
+        self.named(name, "PRODUCTION");
+        let file = self.events.path().join("states.json");
+        if let Some(states) = states {
+            std::fs::write(&file, states).unwrap();
+        }
+        let args = Args {
+            change_states: states.map(|_| file.to_str().unwrap().to_owned()),
+            ..sysdig_all()
+        };
+        let env = Env::from_pairs([
+            ("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned()),
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ]);
+        self.stand.fail_deletes(100);
+        let registry = opentide_connectors::builtin();
+        let (_, err) = deploy_with(self.ws.path(), &args, &env, &registry, 1);
+        self.stand.fail_deletes(0);
+        err
+    }
+
+    /// Pull request *number* deploys the rule under *name* with *status*:
+    /// the codes of what failed.
+    fn staged(&self, number: u64, name: &str, status: &str) -> Vec<String> {
+        self.named(name, status);
+        let env = pull_request_env(self.events.path(), SYSDIG_TOKEN);
+        let event = self.events.path().join("event.json");
+        let text = std::fs::read_to_string(&event).unwrap();
+        std::fs::write(&event, text.replace("41", &number.to_string())).unwrap();
+        let registry = opentide_connectors::builtin();
+        let (sent, _) = deploy_logged(self.ws.path(), &sysdig_all(), &env, &registry);
+        self.nothing_is_forgotten();
+        rows(&sent)
+            .into_iter()
+            .filter_map(|(_, code)| code)
+            .collect()
+    }
+}
+
+/// One step of a history: a pull request, the rule's name and its status.
+type Step = (u64, &'static str, &'static str);
+
+/// Every history of *steps* steps by *numbers*, under each name and status.
+fn histories(numbers: &[u64], statuses: &[&'static str], steps: usize) -> Vec<Vec<Step>> {
+    let mut all = vec![Vec::new()];
+    for _ in 0..steps {
+        let mut longer = Vec::new();
+        for history in all {
+            for &number in numbers {
+                for name in ["Old name", "New name", "Third name"] {
+                    for &status in statuses {
+                        let mut next: Vec<Step> = history.clone();
+                        next.push((number, name, status));
+                        longer.push(next);
+                    }
+                }
+            }
+        }
+        all = longer;
+    }
+    all
+}
+
+/// Runs *history* from a production rename not finished; what it broke. No
+/// step may fail, delete 42 or 43, which the shard names, or take 42 out of its
+/// policy but by disabling it under its own name. The cleanup, once the pull
+/// requests closed, deletes neither, and production's next run retires 42.
+fn unfinished_rename_broken_by(tuning: bool, in_policy: bool, history: &[Step]) -> Vec<String> {
+    let run =
+        SysdigRename::half_finished("00000000-0000-4000-8099-000000000337", tuning, in_policy);
+    let mut broken = Vec::new();
+    let mut refused = Vec::new();
+    let mut disabled = false;
+    let mut check = |at: String, disabled: bool| {
+        let rules = run.stand.rules();
+        for id in ["42", "43"] {
+            if !rules.iter().any(|held| held == id) {
+                broken.push(format!("{at}: {id} is gone"));
+            }
+        }
+        if in_policy && !disabled && run.stand.holding("Old name").is_empty() {
+            broken.push(format!("{at}: 42 left its policy"));
+        }
+    };
+    for step @ (number, name, status) in history {
+        disabled |= *name == "Old name" && *status == "DISABLED";
+        let failed = run.staged(*number, name, status);
+        check(format!("{step:?} {failed:?}"), disabled);
+        // A tuning carries no marker: after a third name, the block cannot be
+        // told to be the one the shard still replaces, and nothing is written.
+        refused.extend(
+            failed
+                .iter()
+                .filter(|why| !(tuning && *name == "Old name" && why.contains("cannot be told")))
+                .map(|why| format!("{step:?}: {why}")),
+        );
+    }
+    run.named("New name", "PRODUCTION");
+    retire_staging(run.ws.path(), vec![41, 52]);
+    check("cleanup".to_owned(), disabled);
+    run.production("New name", None);
+    let (bound, left) = run.left();
+    if bound != "43" || left.iter().any(|(id, _)| id == "42") {
+        broken.push(format!("production: {bound} {left:?}"));
+    }
+    broken.extend(refused);
+    broken
+}
+
+/// #4603: production's rename is not finished, and one pull request, or two,
+/// deploy the rule under each name, enabled or disabled, in every order: the
+/// rules the shard names are production's to retire.
+fn no_history_breaks_an_unfinished_rename(tuning: bool, in_policy: bool) {
+    let steps = std::env::var("SYSDIG_HISTORY_STEPS").map_or(2, |steps| steps.parse().unwrap());
+    let mut all = histories(&[41, 52], &["STAGING", "DISABLED"], steps);
+    // Which of the two pull requests runs first makes no difference.
+    all.retain(|history| history[0].0 == 41);
+    // The third name's rule, made and listed, is taken back disabled.
+    all.push(vec![
+        (41, "Third name", "STAGING"),
+        (41, "Old name", "STAGING"),
+        (41, "Third name", "DISABLED"),
+    ]);
+    let mut broken = Vec::new();
+    for history in all {
+        for problem in unfinished_rename_broken_by(tuning, in_policy, &history) {
+            broken.push(format!("{history:?}: {problem}"));
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "{}:\n{}",
+        broken.len(),
+        broken.join("\n")
+    );
+}
+
+#[test]
+fn sysdig_no_pull_request_retires_the_rule_production_is_still_replacing() {
+    no_history_breaks_an_unfinished_rename(false, false);
+}
+
+#[test]
+fn sysdig_no_pull_request_takes_the_rule_production_is_still_replacing_out_of_its_policy() {
+    no_history_breaks_an_unfinished_rename(false, true);
+}
+
+#[test]
+fn sysdig_no_pull_request_retires_the_tuning_production_is_still_replacing() {
+    no_history_breaks_an_unfinished_rename(true, false);
+}
+
+/// #4603: production's rename is not finished, and a pull request that names
+/// the rule again merges. Production ends with the merged rule alone, and none
+/// is forgotten. When it cannot finish that one either, the cleanup deletes
+/// no rule: 42 may be the one that runs.
+#[test]
+fn sysdig_a_merge_over_an_unfinished_rename_forgets_no_rule() {
+    let merged = Some(r#"{"github": {"41": "merged"}}"#);
+    for (tuning, in_policy) in [(false, false), (false, true), (true, false)] {
+        for (names, last) in [
+            (&["Third name"][..], "Third name"),
+            (&["Old name", "Third name"], "Third name"),
+            (&["Old name"], "Old name"),
+            // Merged for its other changes: the rename back was dropped.
+            (&["Old name"], "New name"),
+        ] {
+            for stuck in [false, true] {
+                let case = format!("{tuning} {in_policy} {names:?} {last} {stuck}");
+                let run = SysdigRename::half_finished(
+                    "00000000-0000-4000-8099-000000000338",
+                    tuning,
+                    in_policy,
+                );
+                for name in names {
+                    assert!(run.staged(41, name, "STAGING").is_empty(), "{case}");
+                }
+                if stuck {
+                    let held = run.stand.rules();
+                    run.production_failing(last, merged);
+                    let (exit, report) = retired_staging(run.ws.path(), Vec::new());
+                    assert_eq!(exit, ExitCode::Success, "{case}: {report}");
+                    let kept = report.contains("production has not finished");
+                    assert_eq!(kept, last == "Third name", "{case}: {report}");
+                    assert_eq!(run.stand.rules(), held, "{case}");
+                    run.nothing_is_forgotten();
+                }
+                run.production(last, merged);
+                retire_staging(run.ws.path(), Vec::new());
+                run.nothing_is_forgotten();
+                let record = format!(".opentide/inflight/deployment/{}.json", run.uuid);
+                assert!(!run.ws.path().join(record).exists(), "{case}");
+                let (bound, left) = run.left();
+                assert_eq!(left, [(bound, last.to_owned())], "{case}");
+            }
+        }
+    }
+}
+
+/// #4603: a pull request that deletes the rule's file, with `--prune`, while
+/// production's rename is not finished and the record binds the rule it still
+/// replaces: nothing is deleted. The dry run says so too.
+#[test]
+fn sysdig_a_pull_requests_prune_leaves_the_rule_production_is_still_replacing() {
+    for tuning in [false, true] {
+        let run =
+            SysdigRename::half_finished("00000000-0000-4000-8099-000000000339", tuning, !tuning);
+        assert!(run.staged(41, "Old name", "STAGING").is_empty(), "{tuning}");
+        // Another rule keeps the workspace whole.
+        let rules = run.ws.path().join("objects/rules");
+        std::fs::remove_file(rules.join("a.yaml")).unwrap();
+        let draft = rule(
+            "Draft rule",
+            "00000000-0000-4000-8099-000000000399",
+            "Draft.",
+            "  sysdig:\n    schema: platform::sysdig::1.0\n    status: DESIGN\n    condition: spawned_process\n    policies: [102]\n",
+        );
+        std::fs::write(rules.join("b.yaml"), draft).unwrap();
+        let env = pull_request_env(run.events.path(), SYSDIG_TOKEN);
+        let args = Args {
+            strategies: vec!["RELEASE".into()],
+            prune: true,
+            ..sysdig_all()
+        };
+        let registry = opentide_connectors::builtin();
+        let (sent, err) = deploy_logged(run.ws.path(), &args, &env, &registry);
+        assert_eq!(run.stand.rules(), ["42", "43"], "{tuning}: {err}");
+        assert!(
+            err.contains("still replaces id 42") && err.contains("deployment_state_shard_kept"),
+            "{err} {:?}",
+            rows(&sent)
+        );
+        if !tuning {
+            assert!(!run.stand.holding("Old name").is_empty(), "{err}");
+        }
+        run.nothing_is_forgotten();
+    }
+}
+
+/// #4603: the rule a merge listed (42) is taken by another pull request while
+/// production still cannot finish. Closing that one, or renaming on, leaves
+/// 42 on the tenant and in state: it may be the rule that runs.
+#[test]
+fn sysdig_a_listed_rule_a_pull_request_takes_outlives_an_unfinished_merge() {
+    let merged = Some(r#"{"github": {"41": "merged"}}"#);
+    for next in [None, Some("STAGING"), Some("DISABLED")] {
+        let run = SysdigRename::half_finished("00000000-0000-4000-8099-000000000340", false, true);
+        assert!(run.staged(41, "Third name", "STAGING").is_empty());
+        run.production_failing("Third name", merged);
+        assert!(run.staged(52, "Old name", "STAGING").is_empty());
+        let held = run.stand.holding("Old name");
+        assert!(!held.is_empty(), "{next:?}");
+        if let Some(status) = next {
+            assert!(run.staged(52, "Third name", status).is_empty(), "{next:?}");
+        }
+        run.named("Third name", "PRODUCTION");
+        retire_staging(run.ws.path(), vec![52]);
+        assert!(run.stand.rules().contains(&"42".to_owned()), "{next:?}");
+        assert_eq!(run.stand.holding("Old name"), held, "{next:?}");
+        run.nothing_is_forgotten();
+        // Production finishes, and nothing keeps the older rules any more.
+        run.production("Third name", merged);
+        retire_staging(run.ws.path(), vec![52]);
+        let (bound, left) = run.left();
+        assert_eq!(left, [(bound, "Third name".to_owned())], "{next:?}");
+    }
+}
+
 /// Pull request 41 renamed the rule (43), then 52 ran, which names it as the
 /// shard does (42) or by a third name: 43 is 41's, so the record keeps it as
 /// it is (sysdig-1.1 1.28 and 1.29). 41 merges, whether the forge was asked
