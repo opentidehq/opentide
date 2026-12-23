@@ -406,7 +406,7 @@ fn body_for(item: &Json, tenant: &str) -> Json {
 /// deployment state records, for a platform that keeps one; the rule's
 /// UUID otherwise.
 pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
-    if opentide_workspace::state::stores_ids(&expected.platform) {
+    let recorded = || {
         opentide_compile::plan::state_id(
             &OsFs,
             root,
@@ -414,9 +414,47 @@ pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
             &expected.platform,
             &expected.tenant,
         )
-    } else {
-        Some(expected.uuid.clone())
+    };
+    let uuid = || Some(expected.uuid.clone());
+    if !opentide_workspace::state::stores_ids(&expected.platform) {
+        return uuid();
     }
+    // HarfangLab keeps a YARA file's id alone: a Sigma rule is addressed by
+    // its uuid. A YARA file with no recorded id is read under its uuid, which
+    // the tenant never keeps as a file's id, and the auditor finds it by its
+    // marker (harfanglab-1.0, "Drift read-back"). A deletion read back names
+    // no kind: the recorded id, else the uuid (one with no recorded id has no
+    // write at all, `[]`).
+    if expected.platform == opentide_compile::harfanglab::PLATFORM {
+        use opentide_compile::harfanglab::Kind;
+        return match opentide_connectors::harfanglab::expectation(&expected.body) {
+            Some((Kind::Sigma, _)) => uuid(),
+            Some((Kind::Yara, _)) => recorded().or_else(uuid),
+            None if expected.action == "delete" => recorded().or_else(uuid),
+            None => recorded(),
+        };
+    }
+    recorded()
+}
+
+/// Whether *rule* is a HarfangLab YARA rule read under *id* with no binding: its uuid, which
+/// the tenant never keeps as a file's id ([`remote_id`]), so the auditor finds the file by its
+/// marker.
+pub(crate) fn unbound_yara(rule: &Expected, id: &str) -> bool {
+    use opentide_compile::harfanglab::{Kind, PLATFORM};
+    rule.platform == PLATFORM
+        && id == rule.uuid
+        && !matches!(
+            opentide_connectors::harfanglab::expectation(&rule.body),
+            Some((Kind::Sigma, _))
+        )
+}
+
+/// The id a report names *rule* by, read under *id*: the binding, or the id opentide derives
+/// on a platform that assigns none (drift.md, "Remote id"). An unbound HarfangLab YARA rule
+/// ([`unbound_yara`]) has none until its lookup finds a file (`Audit::found`).
+fn reported_id(rule: &Expected, id: &str) -> Option<String> {
+    (!unbound_yara(rule, id)).then(|| id.to_owned())
 }
 
 /// Runs `opentide drift` with the built-in platforms.
@@ -1476,11 +1514,21 @@ pub(crate) fn read_tenant(opened: &Opened, reads: &Reads<'_>, rules: &[&Expected
             });
             continue;
         };
+        // Deploy sends nothing for a YARA rule to disable or delete with no recorded id on a
+        // tenant that names no YARA source: nothing is known to exist there, as for any rule
+        // to disable or delete with no binding.
+        if matches!(rule.action.as_str(), "delete" | "disable")
+            && unbound_yara(rule, &id)
+            && !opentide_connectors::harfanglab::names_yara_source(opened.context())
+        {
+            continue;
+        }
         if let Some(reason) = &halted {
             findings.push(Finding {
                 expected: (*rule).clone(),
-                // What deployment state records, as for a rule that was read.
-                remote_id: Some(id),
+                // The binding, or the id opentide derives, as for a rule that was read; none
+                // for a rule only a lookup would find, which was not read.
+                remote_id: reported_id(rule, &id),
                 state: "not_reached",
                 differences: Vec::new(),
                 info: Vec::new(),
@@ -1518,6 +1566,7 @@ fn read_rule(
     let recorded = recorded_of(reads.root, reads.platform, reads.tenant, rule);
     let request = request_for(rule, id);
     let Audit {
+        found,
         state,
         differences,
         held,
@@ -1531,13 +1580,13 @@ fn read_rule(
     )?;
     let mut finding = Finding {
         expected: rule.clone(),
-        remote_id: Some(id.to_owned()),
+        remote_id: found.or_else(|| reported_id(rule, id)),
         state: state.name(),
         differences: differences
             .iter()
             .map(|difference| difference.masked(identifiers))
             .collect(),
-        info: Vec::new(),
+        info: read_notes(reads.auditor, context, &request, &opened.cancel, reads.host),
         inflight: None,
         held,
         reason: None,
@@ -1569,6 +1618,7 @@ fn read_rule(
 /// What the platform's check is asked of *rule* on the tenant under *id*.
 pub(crate) fn request_for(rule: &Expected, id: &str) -> AuditRequest {
     AuditRequest {
+        uuid: Some(rule.uuid.clone()),
         rule_id: id.to_owned(),
         expect: if rule.action == "delete" {
             Expect::Absent
@@ -1635,7 +1685,7 @@ fn unread(
     let stop = error.class == AuditFailure::Cancelled || error.stops_the_tenant();
     let finding = Finding {
         expected: rule.clone(),
-        remote_id: Some(id),
+        remote_id: reported_id(rule, &id),
         state: if stop { "not_reached" } else { "unreadable" },
         differences: Vec::new(),
         info: Vec::new(),
@@ -1731,6 +1781,29 @@ fn read_one(
         Ok(Ok(Ok(result))) => result,
         Ok(Ok(Err(error))) => Err(AuditError::of(&error)),
         Ok(Err(_)) | Err(_) => Err(AuditError::new(AuditFailure::Crashed)),
+    }
+}
+
+/// The notes the auditor reads beside a verdict ([`Auditor::notes`]), on the shared runtime,
+/// Ctrl-C watched: none when the read fails, crashes or is stopped, as they never decide a
+/// state.
+fn read_notes(
+    auditor: &dyn Auditor,
+    context: TenantContext<'_>,
+    request: &AuditRequest,
+    cancel: &CancellationToken,
+    host: Host<'_>,
+) -> Vec<&'static str> {
+    let ran = opentide_connectors::runtime::sync_call(|| {
+        opentide_connectors::runtime::block_on(watched(
+            async { Ok(auditor.notes(context, request).await) },
+            cancel,
+            host.interrupted,
+        ))
+    });
+    match ran {
+        Ok(Ok(Ok(notes))) => notes,
+        _ => Vec::new(),
     }
 }
 
@@ -2291,3 +2364,7 @@ mod scope_tests {
         assert_eq!(body_for(&json("{}"), "eu"), Json::Null);
     }
 }
+
+#[cfg(test)]
+#[path = "drift/harfanglab_id_tests.rs"]
+mod harfanglab_id_tests;

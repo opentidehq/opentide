@@ -896,6 +896,7 @@ fn the_read_back_is_the_deploys_check_and_sends_only_reads() {
     let fake = FakeSplunk::default();
     send_outcomes(&fake, &[scheduled("07 */2 * * *", None)]);
     let request = |body: Json, expect: Expect| AuditRequest {
+        uuid: None,
         rule_id: A.to_owned(),
         expect,
         disabled: false,

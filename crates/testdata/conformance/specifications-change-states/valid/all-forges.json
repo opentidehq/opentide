@@ -1,0 +1,17 @@
+{
+  "azure": {
+    "12": "closed",
+    "13": "merged",
+    "14": "open"
+  },
+  "github": {
+    "41": "merged",
+    "57": "open",
+    "60": "closed"
+  },
+  "gitlab": {
+    "7": "open",
+    "8": "closed",
+    "9": "merged"
+  }
+}

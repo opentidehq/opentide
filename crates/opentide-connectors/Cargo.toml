@@ -62,6 +62,9 @@ percent-encoding.workspace = true
 # Splunk's XML: the error body's message and the Atom feed of saved searches.
 roxmltree = { version = "0.21", default-features = false, features = ["std"] }
 shlex.workspace = true
+# HarfangLab's YARA files are found by the meta `id` of their rules (#4194):
+# parsed by YARA-X's parser, never searched as text.
+yara-x-parser.workspace = true
 # `generate extract` (src/extract): a rule document as YAML, as the importer writes it.
 serde-saphyr.workspace = true
 # `share`: a document's path resolved through its links where it exists.
@@ -103,6 +106,9 @@ opentide-schema.workspace = true
 # wiremock (tests/harness.rs).
 opentide-cassette.workspace = true
 wiremock.workspace = true
+# A stand-in tenant's port stays held after its listener closes, so later
+# connections are refused and never answered by another test (tests/held_port).
+socket2.workspace = true
 # Exabeam's pacer is tested on a paused clock (`tokio::time::pause`).
 tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
 tokio-rustls.workspace = true

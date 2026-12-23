@@ -278,9 +278,9 @@ pub fn builtin_with(environment: &Environment) -> Registry {
         Box::new(sentinel::Sentinel::new()),
         Box::new(microsoft_defender::MicrosoftDefender::new()),
         Box::new(splunk::Splunk::new()),
-        Box::new(sentinel_one::SentinelOne),
+        Box::new(sentinel_one::SentinelOne::default()),
         Box::new(crowdstrike::Crowdstrike::new()),
-        Box::new(harfanglab::HarfangLab),
+        Box::new(harfanglab::HarfangLab::default()),
         Box::new(carbon_black::CarbonBlack::default()),
         Box::new(elastic::Elastic),
         Box::new(sysdig::Sysdig::default()),
@@ -347,6 +347,31 @@ mod tests {
             super::http_settings("unknown", timeout),
             super::HttpSettings::default()
         );
+    }
+
+    #[test]
+    fn the_platforms_that_make_the_staging_ownership_check_are_pinned() {
+        // Every platform in the registry, so a new one is decided, never
+        // switched on (or left off) by accident: `opentide deploy
+        // retire-staging` opens only these.
+        let registry = super::builtin();
+        for platform in opentide_schema::platforms::PLATFORMS.iter().map(|p| p.id) {
+            let want = matches!(
+                platform,
+                "bitdefender"
+                    | "sentinel_one"
+                    | "crowdstrike"
+                    | "google_secops"
+                    | "graylog"
+                    | "datadog"
+                    | "exabeam"
+            );
+            let deployer = registry
+                .get(platform)
+                .and_then(crate::Platform::deployer)
+                .unwrap_or_else(|| panic!("{platform}: no deployer"));
+            assert_eq!(deployer.retires_staged(), want, "{platform}");
+        }
     }
 
     #[test]

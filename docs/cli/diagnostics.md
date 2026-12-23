@@ -103,6 +103,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`cql_unnamed_argument`](#cql_unnamed_argument) | A CQL function gets an argument without a name that it cannot take: a second one, or one when every parameter needs its name. |
 | [`credential_unset`](#credential_unset) | A tenant's setup names an environment variable that is not set, so the command stopped before it called the tenant. |
 | [`credentials`](#credentials) | Per configured tenant, whether every `$VARIABLE` its setup names is set. |
+| [`crowdstrike_rule_adopted`](#crowdstrike_rule_adopted) | A CrowdStrike correlation rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
+| [`crowdstrike_rule_duplicated`](#crowdstrike_rule_duplicated) | Several CrowdStrike rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
+| [`crowdstrike_rule_lookup_failed`](#crowdstrike_rule_lookup_failed) | The tenant's CrowdStrike rules could not be looked up by the rule's opentide marker, so nothing was written. |
 | [`crowdstrike_unsupported`](#crowdstrike_unsupported) | Retired in engine 0.12.0; CrowdStrike queries are now checked as CQL: see the `cql_*` codes. |
 | [`cve_lookup_unavailable`](#cve_lookup_unavailable) | A threat lists CVE identifiers, but Vulnerability-Lookup could not be reached to check them. |
 | [`datadog_calculated_field`](#datadog_calculated_field) | A Datadog calculated field is set on a rule with no `schedule`, has no `name` or `expression`, or shares its name with another. |
@@ -138,9 +141,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_rate_limited`](#datadog_rate_limited) | Datadog's rate limit held after the waits a deploy allows. |
 | [`datadog_regex`](#datadog_regex) | A Datadog search term holds `~` or `^`: the search syntax has no regular expression, fuzzy or boost operator. |
 | [`datadog_request_failed`](#datadog_request_failed) | Datadog answered a rule's request with an error other than a refusal of the rule. |
+| [`datadog_rule_adopted`](#datadog_rule_adopted) | A Datadog rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded. |
 | [`datadog_rule_default`](#datadog_rule_default) | The id a deployment state names is a Datadog default rule, which opentide never changes. |
-| [`datadog_rule_duplicated`](#datadog_rule_duplicated) | A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag. |
+| [`datadog_rule_duplicated`](#datadog_rule_duplicated) | More than one of the org's rules holds a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing. |
 | [`datadog_rule_invalid`](#datadog_rule_invalid) | Datadog refused the rule: its validation, or a write, answered `400`. |
+| [`datadog_rule_lookup_failed`](#datadog_rule_lookup_failed) | Listing the org's rules to find a Datadog rule by its `opentide_uuid` tag failed, so nothing was created. |
 | [`datadog_rule_missing`](#datadog_rule_missing) | The rule a deployment state names no longer exists on the Datadog tenant. |
 | [`datadog_rule_recreated`](#datadog_rule_recreated) | The rule a deployment state names was gone, and deploy created it again. |
 | [`datadog_rule_reference`](#datadog_rule_reference) | A Datadog signals query's `rules` names no rule of the workspace with a `datadog` block, the rule itself, or a rule with no Datadog id on the tenant; or `rules` is on a query that is not `from: signals`. |
@@ -247,7 +252,10 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_request_rejected`](#exabeam_request_rejected) | Exabeam refused the rule with HTTP 400. |
 | [`exabeam_reserved_alias`](#exabeam_reserved_alias) | An Exabeam AS name is one of the Search guide's reserved words. |
 | [`exabeam_rgx_extract_limit`](#exabeam_rgx_extract_limit) | An Exabeam query has more than three RGX_EXTRACT calls. |
+| [`exabeam_rule_adopted`](#exabeam_rule_adopted) | An Exabeam rule with no recorded id was found on the tenant by its `opentide:` marker, and adopted: its id is recorded. |
 | [`exabeam_rule_auto_disabled`](#exabeam_rule_auto_disabled) | Exabeam has stopped the rule on its own. |
+| [`exabeam_rule_duplicated`](#exabeam_rule_duplicated) | More than one rule of the tenant carries a rule's `opentide:` marker: deploy cannot tell which one is the rule, and writes nothing. |
+| [`exabeam_rule_lookup_failed`](#exabeam_rule_lookup_failed) | Listing the tenant's rules to find an Exabeam rule by its `opentide:` marker failed, so nothing was created. |
 | [`exabeam_rule_missing`](#exabeam_rule_missing) | A rule to disable or delete was already gone from Exabeam, so its id was removed. |
 | [`exabeam_rule_recreated`](#exabeam_rule_recreated) | The recorded Exabeam rule was gone, so deploy created it again. |
 | [`exabeam_schedule`](#exabeam_schedule) | A `schedule` recurrence is not one Exabeam takes. |
@@ -315,13 +323,16 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`google_secops_name_duplicate`](#google_secops_name_duplicate) | Two enabled Google SecOps blocks resolve to one YARA-L rule name. |
 | [`google_secops_request_failed`](#google_secops_request_failed) | A Chronicle API request for one Google SecOps rule failed. |
 | [`google_secops_risk_score_missing`](#google_secops_risk_score_missing) | A Google SecOps rule's `outcome` assigns no `$risk_score`. |
+| [`google_secops_rule_adopted`](#google_secops_rule_adopted) | A Google SecOps rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
 | [`google_secops_rule_compilation_failed`](#google_secops_rule_compilation_failed) | Google reports that a deployed Google SecOps rule no longer compiles. |
 | [`google_secops_rule_conflict`](#google_secops_rule_conflict) | A Google SecOps rule changed between deploy's read and its update. |
+| [`google_secops_rule_duplicated`](#google_secops_rule_duplicated) | Several Google SecOps rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
 | [`google_secops_rule_execution_limited`](#google_secops_rule_execution_limited) | Google reports that it limits or pauses a Google SecOps rule's runs. |
 | [`google_secops_rule_id_literal`](#google_secops_rule_id_literal) | A Google SecOps rule matches a producer rule by a literal `ru_…` id. |
+| [`google_secops_rule_lookup_failed`](#google_secops_rule_lookup_failed) | The instance's Google SecOps rules could not be listed to look the rule up by its opentide marker, so nothing was written. |
 | [`google_secops_rule_missing`](#google_secops_rule_missing) | The Google SecOps rule a binding names no longer exists, and the rule is being retired. |
 | [`google_secops_rule_name`](#google_secops_rule_name) | A Google SecOps block's `name` is not a YARA-L rule name. |
-| [`google_secops_rule_recreated`](#google_secops_rule_recreated) | The Google SecOps rule a binding names no longer exists, so deploy created it again. |
+| [`google_secops_rule_recreated`](#google_secops_rule_recreated) | The Google SecOps rule a binding names no longer exists, so it was created again. |
 | [`google_secops_run_frequency`](#google_secops_run_frequency) | A Google SecOps block's `run_frequency` is not one opentide deploys. |
 | [`google_secops_run_frequency_not_allowed`](#google_secops_run_frequency_not_allowed) | A Google SecOps block's `run_frequency` is not one Google allows for the rule. |
 | [`google_secops_schedule`](#google_secops_schedule) | A Google SecOps block's `schedule` cannot be sent with its run frequency, or holds a duration that is not one. |
@@ -360,6 +371,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_regex_quote`](#graylog_regex_quote) | A Graylog regex holds an unescaped double quote. |
 | [`graylog_regex_unsupported`](#graylog_regex_unsupported) | A Graylog regex uses syntax Lucene's regex engine does not have. |
 | [`graylog_request_failed`](#graylog_request_failed) | A Graylog request failed for a reason the failure table does not name. |
+| [`graylog_rule_adopted`](#graylog_rule_adopted) | A Graylog rule with no recorded id was found on the tenant by its opentide marker, and adopted: its id is recorded. |
+| [`graylog_rule_duplicated`](#graylog_rule_duplicated) | More than one of the tenant's event definitions carries a rule's opentide marker: deploy cannot tell which one is the rule, and writes nothing. |
+| [`graylog_rule_lookup_failed`](#graylog_rule_lookup_failed) | Listing the tenant's event definitions to find a Graylog rule by its opentide marker failed, so nothing was created. |
 | [`graylog_schedule`](#graylog_schedule) | A Graylog block's schedule is invalid. |
 | [`graylog_schema_field`](#graylog_schema_field) | A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field. |
 | [`graylog_tenant_unauthorized`](#graylog_tenant_unauthorized) | A Graylog tenant refused the access token. |
@@ -370,14 +384,23 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_version_unsupported`](#graylog_version_unsupported) | A Graylog tenant runs a version opentide does not deploy to. |
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
 | [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
+| [`harfanglab_rule_adopted`](#harfanglab_rule_adopted) | A HarfangLab YARA file that carries the rule's marker was found and adopted: its id is recorded. |
+| [`harfanglab_rule_duplicated`](#harfanglab_rule_duplicated) | Several HarfangLab YARA files carry the rule's marker, so deploy cannot tell which one is the rule. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
-| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service is the empty string, which names no event log. |
-| [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores. |
+| [`harfanglab_rule_leftover`](#harfanglab_rule_leftover) | A HarfangLab tenant still holds a rule of the other kind under the uuid of a rule that opentide deploys there: a change of kind left the old rule live, a Sigma rule beside a YARA rule or a YARA file beside a Sigma rule. |
+| [`harfanglab_rule_lookup_failed`](#harfanglab_rule_lookup_failed) | What the tenant holds of the rule's YARA file is not known, so nothing was written. |
+| [`harfanglab_rule_name_duplicate`](#harfanglab_rule_name_duplicate) | Two HarfangLab rules of one kind share a `name`. |
+| [`harfanglab_sigma_empty`](#harfanglab_sigma_empty) | A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out. |
+| [`harfanglab_sigma_group_mixed`](#harfanglab_sigma_group_mixed) | A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does. |
+| [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule. |
+| [`harfanglab_source_id_deprecated`](#harfanglab_source_id_deprecated) | A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
+| [`harfanglab_yara_os`](#harfanglab_yara_os) | A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice. |
 | [`harfanglab_yara_rule_name`](#harfanglab_yara_rule_name) | The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore. |
+| [`harfanglab_yara_score`](#harfanglab_yara_score) | A decomposed HarfangLab YARA meta.score number is outside 0 to 100. |
 | [`harfanglab_yara_section_header`](#harfanglab_yara_section_header) | A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself. |
 | [`harfanglab_yara_unreadable`](#harfanglab_yara_unreadable) | `opentide doctor --live` found that a HarfangLab tenant's API token may not read YARA files. |
 | [`internal`](#internal) | opentide stopped on an exception it did not handle: a bug in opentide, not in your input. |
@@ -537,6 +560,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`self_signal`](#self_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries. |
 | [`sentinel_frequency`](#sentinel_frequency) | A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days. |
 | [`sentinel_lookback`](#sentinel_lookback) | A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency. |
+| [`sentinel_one_rule_adopted`](#sentinel_one_rule_adopted) | A SentinelOne STAR rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
+| [`sentinel_one_rule_duplicated`](#sentinel_one_rule_duplicated) | Several SentinelOne rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
+| [`sentinel_one_rule_lookup_failed`](#sentinel_one_rule_lookup_failed) | The tenant's SentinelOne rules could not be looked up by the rule's opentide marker, so nothing was written. |
 | [`share_failed`](#share_failed) | `share` reached the destination, and every object failed. |
 | [`share_partial`](#share_partial) | `share` shared some objects, and others failed. |
 | [`share_unreachable`](#share_unreachable) | `share` could not authenticate to, or reach, any destination. |
@@ -638,8 +664,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_priority`](#sysdig_priority) | `priority` is not one of Falco's eight priorities (or `INFO`), compared case-insensitively. |
 | [`sysdig_rate_limited`](#sysdig_rate_limited) | Sysdig's rate limit held after the waits a deploy allows. |
 | [`sysdig_request_failed`](#sysdig_request_failed) | A Sysdig request failed for a reason no other Sysdig code names. |
+| [`sysdig_rule_adopted`](#sysdig_rule_adopted) | A Sysdig rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded. |
+| [`sysdig_rule_duplicated`](#sysdig_rule_duplicated) | More than one rule on the Sysdig tenant carries a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing. |
 | [`sysdig_rule_in_use`](#sysdig_rule_in_use) | Sysdig refused to delete a rule because a runtime policy still holds it. |
 | [`sysdig_rule_invalid`](#sysdig_rule_invalid) | Sysdig's server-side validation refused the rule. |
+| [`sysdig_rule_lookup_failed`](#sysdig_rule_lookup_failed) | Looking up a Sysdig rule by its name and `opentide_uuid` tag failed, so nothing was created. |
 | [`sysdig_rule_name_taken`](#sysdig_rule_name_taken) | Another rule on the Sysdig tenant already has the name of the rule deploy would create. |
 | [`sysdig_rule_shape`](#sysdig_rule_shape) | A Sysdig block is a new rule with a non-blank `condition`, or a tuning (`append_to_rule`) that appends a condition, exceptions, or both. |
 | [`sysdig_rule_write_dropped`](#sysdig_rule_write_dropped) | Sysdig answered a rule update without applying it. |
@@ -1531,7 +1560,7 @@ Keep one kind per rule. Split a Basic rule and a YARA rule into two opentide rul
 
 The tenant's GravityZone rules could not be listed to look the rule up by its opentide marker, so nothing was written.
 
-Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). Deploy lists the company's custom rules (`getCustomRulesList`) to find the one tagged `opentide:<uuid>` before it creates a rule with no recorded id, or creates again a recorded rule that is gone. The listing failed: GravityZone refused a page with a JSON-RPC error, a page could not be read (an item without an `id` or a `tags` list), or the listing passed 500 pages. Deploy never creates a rule it could not look up, so a copy is never doubled. A refused key stops the tenant instead (`bitdefender_tenant_unauthorized`), as does a tenant that does not answer (`bitdefender_tenant_unreachable`). The failure is kept for the run, so the tenant's other rules fail with it without listing again.
+Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). Deploy lists the company's custom rules (`getCustomRulesList`) to find the one tagged `opentide:<uuid>` before it creates a rule with no recorded id, or creates again a recorded rule that is gone. The listing failed: GravityZone refused a page with a JSON-RPC error, a page could not be read (an item without an `id` or a `tags` list), the listing passed 500 pages, or it ended short of the `total` GravityZone reports. An adoption whose rule id is not a UUID fails the same way: no marker can name it. Deploy never creates a rule it could not look up, so a copy is never doubled. A refused key stops the tenant instead (`bitdefender_tenant_unauthorized`), as does a tenant that does not answer (`bitdefender_tenant_unreachable`). A listing that failed is not kept: the tenant's next rule lists again.
 
 When GravityZone refused a create for its name, or a retried create may have landed, and the listing then fails, the rule keeps that failure (`bitdefender_name_conflict`, `bitdefender_create_unconfirmed`) and this code is a warning before it.
 
@@ -2461,6 +2490,80 @@ Reported by `opentide doctor`. Warns when a variable is unset or empty, with `su
 
 Set the variables it names in the environment the deploy runs in (a CI secret, or a `.env` file you load). Never write the value into the TOML.
 
+## crowdstrike_rule_adopted
+
+A CrowdStrike correlation rule that carries the rule's opentide marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `crowdstrike` block (crowdstrike-1.0); its `--json` row has `adopted: true` when the rule had no recorded id. Deploy ends every correlation rule's description with the line `opentide: <uuid>`.
+
+Deploy looks the rule up by that line, compared exactly, in two cases:
+
+- before it creates a rule with no id for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others);
+- when the recorded rule is gone.
+
+To look, it lists the tenant's correlation rules: the rule ids, 100 at a time (`GET queries/rules/v1`), then the rules themselves (`GET entities/rules/v1`). The marker must be the description's last non-empty line. A rule whose id is bound to another rule in deployment state never counts. Exactly one other rule held the marker, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another, and recorded its id as a create's. The listing is read once per tenant per run.
+
+A rule deployed by an earlier release has no marker line until its next update writes one, so a copy such a release left without an id is not found. Neither is a rule whose marker line was removed or edited in the console.
+
+### Example
+
+```text illustrative
+crowdstrike_rule_adopted: rule_id 0a1b2c3d4e5f40718293a4b5c6d7e8f1
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state where the run keeps it.
+
+## crowdstrike_rule_duplicated
+
+Several CrowdStrike rules carry the rule's opentide marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `crowdstrike` block (crowdstrike-1.0). Deploy looked the rule up by its `opentide: <uuid>` description line (a rule with no recorded id, or a recorded rule that is gone) and more than one of the tenant's correlation rules held it. Nothing was written; the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+crowdstrike_rule_duplicated: 2 CrowdStrike rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000051: 0a1b2c3d4e5f40718293a4b5c6d7e8f1, 0a1b2c3d4e5f40718293a4b5c6d7e8f2. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the Falcon console, delete every rule the message names but one, or all of them, and deploy again.
+
+## crowdstrike_rule_lookup_failed
+
+The tenant's CrowdStrike rules could not be looked up by the rule's opentide marker, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `crowdstrike` block (crowdstrike-1.0).
+
+Deploy lists the tenant's correlation rules: the rule ids, 100 at a time (`GET queries/rules/v1`), then the rules themselves (`GET entities/rules/v1`) to find the one whose description ends with `opentide: <uuid>`. It does so before it creates a rule with no recorded id, and when the recorded rule is gone. The listing failed, for one of these reasons:
+
+- CrowdStrike answered a request with a status other than 2xx;
+- an answer could not be read (no `resources` list, or a rule with no `rule_id`);
+- a read of the rules lacked an id that was asked for;
+- the listing named no `meta.pagination.total`, or a negative one;
+- a page of ids ended short of that total;
+- the listing was not at its end after 100 pages.
+
+The same code is reported when:
+
+- the adoption's rule id is not a UUID: it "is not a UUID, so no marker can name it";
+- the ids other rules bind on the tenant are not known, so a rule carrying the marker could be another rule's;
+- a rule found by its marker answered not found when the request was sent to it.
+
+Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the tenant refuses (the sign-in, or a `401` for a new token too) stop the tenant instead (`authentication_failed`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
+
+### Example
+
+```text illustrative
+crowdstrike_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000051 by its opentide marker failed, so nothing was written: the CrowdStrike correlation rules of tenant "falcon-eu" could not be listed (Was not able to list rules (listing the correlation rule ids) against tenant falcon-eu - Error Code 500)
+```
+
+### How to fix
+
+Run the deploy again. If it keeps failing, check that the API client may read correlation rules.
+
 ## crowdstrike_unsupported
 
 Retired in engine 0.12.0; CrowdStrike queries are now checked as CQL: see the `cql_*` codes.
@@ -3112,6 +3215,22 @@ datadog_request_failed: PUT /api/v2/security_monitoring/rules/abc-def-ghi: HTTP 
 
 Deploy again; if it persists, check Datadog's status page.
 
+## datadog_rule_adopted
+
+A Datadog rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant. Before creating anything, deploy lists the org's custom rules (one listing per tenant per run) and looks for the tag `opentide_uuid:<uuid>` with the rule's uuid. Exactly one rule held it, so deploy took that rule as the rule's: it was read, updated when it differed (or disabled, or deleted, as the strategy says), and its id recorded as a create's. A staging run of a pull request whose recorded id was lost (a fork, a rerun before the record was published) therefore updates the rule it created before instead of creating a second one. A recorded rule gone from the tenant is looked up the same way before it is created again.
+
+### Example
+
+```text illustrative
+datadog_rule_adopted rule_id=abc-def-ghi
+```
+
+### How to fix
+
+Nothing to fix. If the rule found is not this rule's (someone copied the tag onto another rule), remove the tag `opentide_uuid:<uuid>` from that rule in Datadog, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
 ## datadog_rule_default
 
 The id a deployment state names is a Datadog default rule, which opentide never changes.
@@ -3130,19 +3249,19 @@ Remove the id from `.opentide/states/deployment/<uuid>.json`: the next deploy cr
 
 ## datadog_rule_duplicated
 
-A Datadog create went unconfirmed, and more than one of the org's rules holds the rule's uuid tag.
+More than one of the org's rules holds a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing.
 
-Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`). The create timed out, the connection was reset, or Datadog answered `5xx`. Deploy then listed the org's custom rules and found several tagged `opentide_uuid:<uuid>` with the rule's uuid, so it cannot tell which one is the rule. It records none, and sends nothing again.
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`) in two cases. Before a create: the rule has no recorded id on the tenant, and the org's custom rules hold several tagged `opentide_uuid:<uuid>` with its uuid (the lookup that `datadog_rule_adopted` reports when it finds one). After a create that went unconfirmed (the create timed out, the connection was reset, or Datadog answered `5xx`): the listing taken after it found several. Either way it records none, and sends nothing.
 
 ### Example
 
 ```text illustrative
-datadog_rule_duplicated: the create of 'Okta brute force followed by a successful login' was not confirmed, and the org's rules hold 2 tagged opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: abc-def-ghi, jkl-mno-pqr. Delete all but one in Datadog and record its id in .opentide/states/deployment/, or delete them all and deploy again
+datadog_rule_duplicated: 2 Datadog rules on this tenant carry the opentide marker of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: abc-def-ghi, jkl-mno-pqr. Nothing was written. Delete all but one of them, or all of them, and deploy again.
 ```
 
 ### How to fix
 
-In Datadog, delete every rule the message names but one, and record that one's id under `platforms.datadog.<tenant>` in `.opentide/states/deployment/<uuid>.json`. Or delete them all and deploy again.
+In Datadog, delete every rule the message names but one and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
 
 ## datadog_rule_invalid
 
@@ -3159,6 +3278,22 @@ datadog_rule_invalid: POST /api/v2/security_monitoring/rules/validation: HTTP 40
 ### How to fix
 
 Fix what Datadog names, then run `opentide validate query --live --platform datadog` before deploying.
+
+## datadog_rule_lookup_failed
+
+Listing the org's rules to find a Datadog rule by its `opentide_uuid` tag failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on a `datadog` block (`platform::datadog::1.0`) for a rule with no recorded id on the tenant, or a recorded rule gone from it. Deploy looks the rule up by its tag before it creates it (`datadog_rule_adopted`), with `GET /api/v2/security_monitoring/rules`, every page of 100. The listing was refused (a non-2xx answer other than a refused key), stayed rate limited, answered something that is not a list of rules, or held more than 100 000 rules. Deploy never reads a failed listing as "no rule holds the tag", so the rule fails and nothing is written: a create then could make a second copy of a rule an earlier run made.
+
+### Example
+
+```text illustrative
+datadog_rule_lookup_failed: the lookup of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11 by its opentide marker failed, so nothing was written: listing the org's rules to find the rule tagged opentide_uuid:2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11 failed, so it is not known whether Datadog already holds it; nothing was created: GET /api/v2/security_monitoring/rules?page%5Bsize%5D=100&page%5Bnumber%5D=0: HTTP 400
+```
+
+### How to fix
+
+Read the listing's error at the end of the message. A rate limit passes: deploy again. Check that the application key can read detection rules (`security_monitoring_rules_read`). Once the listing answers, deploy again.
 
 ## datadog_rule_missing
 
@@ -4990,6 +5125,22 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
 
+## exabeam_rule_adopted
+
+An Exabeam rule with no recorded id was found on the tenant by its `opentide:` marker, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant. Before creating anything, deploy lists the tenant's rules (`GET /correlation-rules/v2/rules`, unfiltered, one listing per tenant per run) and looks for the rule whose `description` ends with the line `opentide: <uuid>` with the rule's uuid (the last non-empty line, exact case). Exactly one rule held it, so deploy took that rule as the rule's: it was updated (or disabled, or deleted, as the strategy says) by its id, with no name check, and its id recorded as a create's. A staging run of a pull request whose recorded id was lost (a fork, a rerun before the record was published) therefore updates the rule it created before instead of creating a second one. A recorded rule whose `PUT` answers `404` is looked up the same way before it is created again.
+
+### Example
+
+```text illustrative
+exabeam_rule_adopted rule_id=016dbc1d-a727-43df-a143-9546dcc81a5a
+```
+
+### How to fix
+
+Nothing to fix. If the rule found is not this rule's (someone copied the marker line onto another rule), remove the line `opentide: <uuid>` from that rule's description in the Exabeam console, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
 ## exabeam_rule_auto_disabled
 
 Exabeam has stopped the rule on its own.
@@ -5005,6 +5156,38 @@ exabeam_rule_auto_disabled: Exabeam stopped rule 016dbc1d-a727-43df-a143-9546dcc
 ### How to fix
 
 Narrow the query or raise the threshold, check the context tables it reads, then re-enable the rule in the console.
+
+## exabeam_rule_duplicated
+
+More than one rule of the tenant carries a rule's `opentide:` marker: deploy cannot tell which one is the rule, and writes nothing.
+
+Severity: error. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`) for a rule with no recorded id on the tenant, or a recorded rule whose `PUT` answered `404`. The tenant's rule listing (`GET /correlation-rules/v2/rules`, unfiltered) held several rules whose `description` ends with the line `opentide: <uuid>` with the rule's uuid (the lookup that `exabeam_rule_adopted` reports when it finds one). Deploy records none, and sends nothing: the rule fails, naming every id.
+
+### Example
+
+```text illustrative
+exabeam_rule_duplicated: 2 Exabeam rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000071: 7a1b2c3d-0000-4000-8000-00000000000a, 7a1b2c3d-0000-4000-8000-00000000000b. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the Exabeam console, delete every rule the message names but one and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
+
+## exabeam_rule_lookup_failed
+
+Listing the tenant's rules to find an Exabeam rule by its `opentide:` marker failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on an `exabeam` block (`platform::exabeam::1.0`) for a rule with no recorded id on the tenant, or a recorded rule whose `PUT` answered `404`. Deploy looks the rule up by the last line of its `description` (`opentide: <uuid>`) before it creates it (`exabeam_rule_adopted`), in the unfiltered `GET /correlation-rules/v2/rules`. The listing was refused (a non-2xx answer other than a refused key), answered something that is not a list of rules, held rules and no `description` to read a marker from, carried a paging member (a next token or link), or counted (`total`, `count`) a number of rules other than the ones it listed. Deploy never reads such a listing as "no rule holds the marker", so the rule fails and nothing is written: a create then could make a second copy of a rule an earlier run made.
+
+### Example
+
+```text illustrative
+exabeam_rule_lookup_failed: listing the tenant's rules to find the rule with the opentide marker of rule 00000000-0000-4000-8003-000000000071 failed, so it is not known whether Exabeam already holds it; nothing was created: GET /correlation-rules/v2/rules: HTTP 500
+```
+
+### How to fix
+
+Read the listing's error at the end of the message. Check that the API key can read correlation rules, and that the tenant's rules carry a description. Once the listing answers whole, deploy again.
 
 ## exabeam_rule_missing
 
@@ -5026,7 +5209,7 @@ Commit the updated deployment state. Nothing else is needed: the rule is not on 
 
 The recorded Exabeam rule was gone, so deploy created it again.
 
-Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). The `PUT` answered `404`: someone deleted the rule in the console. Deploy creates it again (after the name check) and replaces the id in `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on an `exabeam` block (exabeam-1.0). The `PUT` answered `404`: someone deleted the rule in the console. Deploy first looks the rule up by its `opentide:` marker (`exabeam_rule_adopted` when one rule holds it, and its id replaces the stale one); finding none, it creates the rule again (after the name check) and replaces the id in `.opentide/states/deployment/`.
 
 ### Example
 
@@ -5995,7 +6178,7 @@ Find the rule in Google SecOps (Detection, Rules) by its name. Delete it, or rec
 
 A Google SecOps create got no answer or a server error, so the rule may exist without a binding.
 
-Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). The `rules.create` request timed out, its connection was reset, or Google answered a 5xx (`503` included), which can come after the rule was written. Google may have created the rule, but its id never reached opentide, so nothing was recorded, and deploy does not send the create again: a second rule with the same name would follow.
+Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). The `rules.create` request timed out, its connection was reset, or Google answered a 5xx (`503` included), which can come after the rule was written. Google may have created the rule, but its id never reached opentide, so nothing was recorded, and deploy does not send the create again: a second rule with the same name would follow. The next deploy of the rule lists the instance's rules first and adopts the one whose `meta:` holds the rule's `opentide_uuid` (`google_secops_rule_adopted`): the create that landed.
 
 ### Example
 
@@ -6151,6 +6334,31 @@ configurations:
 
 Add a `$risk_score` line to `outcome`, an integer from 0 to 100 (`$risk_score = 70`), or an aggregation in a rule with `match` (`$risk_score = max(70)`).
 
+## google_secops_rule_adopted
+
+A Google SecOps rule that carries the rule's opentide marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Its `--json` row has `adopted: true` when the rule had no recorded id. Deploy writes `opentide_uuid = "<uuid>"` into every rule's `meta:` section.
+
+Deploy looks the rule up by that marker, compared exactly, in two cases:
+
+- before it creates a rule that has no binding for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others);
+- when the recorded rule answers `404`.
+
+To look, it lists the instance's rules (`GET rules?view=FULL`, every page). A rule whose id is bound to another rule in deployment state never counts. Exactly one other rule held the marker. Deploy updated it (or disabled it, archived it or deleted it, as the status says) instead of creating another, and recorded its `ru_` id as a create's. The listing is read once per tenant per run.
+
+Every opentide release that deployed to Google SecOps (0.28.0 on) wrote the marker, so a copy an earlier run created without keeping its id is found too. A rule whose `opentide_uuid` was edited out in the console is not.
+
+### Example
+
+```text illustrative
+google_secops_rule_adopted: rule_id ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state wherever the run keeps it.
+
 ## google_secops_rule_compilation_failed
 
 Google reports that a deployed Google SecOps rule no longer compiles.
@@ -6182,6 +6390,22 @@ google_secops_rule_conflict: rule ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1 change
 ### How to fix
 
 Deploy again. When it keeps happening, find what else edits the rule in Google SecOps.
+
+## google_secops_rule_duplicated
+
+Several Google SecOps rules carry the rule's opentide marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Deploy looked the rule up by its `opentide_uuid` meta entry, either because the rule has no binding or because its recorded rule answered `404`. More than one of the instance's rules held it. Nothing was written. The error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+google_secops_rule_duplicated: 2 Google SecOps rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000061: ru_…b1, ru_…b2. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In Google SecOps (Detection, Rules), archive or delete every rule the message names but one, or all of them. Then deploy again.
 
 ## google_secops_rule_execution_limited
 
@@ -6218,11 +6442,38 @@ configurations:
 
 Match the producer by its name, which opentide derives the same way on every instance: `$d.detection.detection.rule_name = "password_spray_then_success"`.
 
+## google_secops_rule_lookup_failed
+
+The instance's Google SecOps rules could not be listed to look the rule up by its opentide marker, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0).
+
+Deploy lists the instance's rules (`GET rules?view=FULL`) to find the one whose `meta:` holds `opentide_uuid = "<uuid>"`. It does so before it creates a rule with no binding, and before it creates again a recorded rule that answered `404`. The listing failed, for one of these reasons:
+
+- Google refused a page;
+- a page could not be read (a rule with no `name`, a `name` that ends with a malformed `ru_` id, a rule with no `text`, or a `nextPageToken` that is not text); a rule whose id is not a `ru_` one is left out, not a failure;
+- a page token repeated;
+- the listing passed its page limit.
+
+An adoption whose rule id is not a UUID fails the same way: no marker can name it.
+
+Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the instance refuses, or an instance that cannot be reached, stop the tenant instead (`google_secops_tenant_unauthorized`, `google_secops_tenant_unreachable`). A listing that failed is not kept: the tenant's next rule lists again.
+
+### Example
+
+```text illustrative
+google_secops_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000061 by its opentide marker failed, so nothing was written: the rules of the instance could not be listed (GET rules: HTTP 500 INTERNAL: backend error)
+```
+
+### How to fix
+
+Run the deploy again. If it keeps failing, check that the credentials may list rules (`chronicle.rules.list`).
+
 ## google_secops_rule_missing
 
 The Google SecOps rule a binding names no longer exists, and the rule is being retired.
 
-Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DISABLEMENT`, reading or updating the recorded rule answered 404. Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
+Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Under `DELETION`, its `DELETE`, or the archive's read and writes, answered `404` with `NOT_FOUND` in Google's error envelope, and the instance's rule list (`GET rules`, every page) answered without the rule; the rule's row is `skipped`, `already gone from the tenant`. Deploy created nothing and removed the binding. Under `DISABLEMENT`, reading or updating the recorded rule answered 404: deploy creates nothing, removes the binding and raises this warning. `opentide deploy` then looks the rule up by its `opentide_uuid`: it disables the one rule found (`google_secops_rule_adopted`) and records its id, or, when none carries it, skips the rule with `external_id_missing`. A project, location or instance that does not exist answers `NOT_FOUND` too, and its rule list fails: that is not this warning, nor a list that still names the rule, nor a `404` without Google's `NOT_FOUND` (a proxy's page, an endpoint that is not the Chronicle API). Each fails the rule and keeps the binding.
 
 ### Example
 
@@ -6254,9 +6505,9 @@ Write the name with letters, digits and underscores (`password_spray`), or remov
 
 ## google_secops_rule_recreated
 
-The Google SecOps rule a binding names no longer exists, so deploy created it again.
+The Google SecOps rule a binding names no longer exists, so it was created again.
 
-Severity: warning. Reported by `opentide deploy` on a `google_secops` tenant (google-secops-1.0). Reading or updating the recorded rule answered 404. Deploy verified and created the rule again and replaced the binding with the new id. Detections of the old rule are not carried over.
+Severity: warning. Raised when reading or updating the recorded rule answers 404 (google-secops-1.0, Errors). `opentide deploy` first lists the instance's rules for one whose `meta:` holds the rule's `opentide_uuid`, leaving out the recorded id and ids bound to other rules. One found is adopted instead (`google_secops_rule_adopted`, not this warning). When none is, the rule is verified and created again, the binding is replaced with the new id, and this warning is raised. A request that names no rule UUID (the SDK's `deploy_rule`) creates it again without the lookup. Detections of the old rule are not carried over.
 
 ### Example
 
@@ -6463,19 +6714,17 @@ Match a keyword field the pipeline extracts, or search the words as a phrase (`m
 
 A Graylog create got no answer, so the definition may exist without a binding.
 
-Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). `POST /api/events/definitions` got no answer (a timeout, a reset), or answered no id. The create may have succeeded, but its id never reached opentide, so nothing was recorded. Titles are not unique, so deploy does not retry, which could create a second definition, and never lists definitions to find it.
+Severity: error. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). `POST /api/events/definitions` got no answer (a timeout, a reset), or answered no id. The create may have succeeded, but its id never reached opentide, so nothing was recorded. Titles are not unique, so deploy does not retry in the run, which could create a second definition, and the listing it made before the create cannot settle it. The definition carries the rule's opentide marker (the tag `opentide.<uuid>` on 7.2 and later, the description's last line `opentide: <uuid>` before), so the next run finds it by that marker and adopts it (`graylog_rule_adopted`), or creates it if Graylog kept none.
 
 ### Example
 
 ```text illustrative
-graylog_create_unconfirmed: the create got no answer, so it may have succeeded with an id opentide
-does not know. Find the definition by the title 'mshta remote script' or the tag
-'opentide.00000000-0000-4000-8003-000000000061' in Graylog
+graylog_create_unconfirmed: the create of "mshta remote script" got no answer, so Graylog may have saved the definition with an id opentide does not know. It was not sent again, since titles are not unique and a second create could make a copy. The definition carries the tag opentide.00000000-0000-4000-8003-000000000061: the next deploy finds it by that marker and adopts it, or creates it if Graylog kept none
 ```
 
 ### How to fix
 
-Find the definition by its title (on 7.2, by the `opentide.<uuid>` tag). Delete it and deploy again, or record its 24-hex id under `platforms.graylog.<tenant>` in the rule's `.opentide/states/deployment/<uuid>.json` and commit it.
+Deploy again. Nothing is deleted or recorded by hand: the rerun adopts the definition if Graylog kept it. If the rerun reports `graylog_rule_duplicated`, delete all but one of the definitions it names.
 
 ## graylog_definition_immutable
 
@@ -6529,7 +6778,7 @@ Fix the field Graylog names: for an id, the tenant's `stream_ids` or `notificati
 
 The recorded Graylog event definition was gone when deploy came to disable it.
 
-Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0) under `DISABLEMENT`. `PUT` answered 404; there is nothing to disable, so deploy creates nothing and removes the id from `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0) under `DISABLEMENT`. The scope read or `PUT` answered 404; deploy looks the rule up by its opentide marker, and when no definition carries it there is nothing to disable, so it creates nothing and removes the id from `.opentide/states/deployment/` (a definition that carries it is adopted and disabled instead: `graylog_rule_adopted`).
 
 ### Example
 
@@ -6545,7 +6794,7 @@ Commit the updated deployment state.
 
 The recorded Graylog event definition was gone, so deploy created it again.
 
-Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). `PUT /api/events/definitions/{id}` answered 404: someone deleted the definition in Graylog. Deploy creates it again and replaces the id in `.opentide/states/deployment/`.
+Severity: warning. Reported by `opentide deploy` on a `graylog` block (graylog-1.0). The scope read or `PUT /api/events/definitions/{id}` answered 404 (`Event definition <id> doesn't exist`): someone deleted the definition in Graylog. Deploy looks the rule up by its opentide marker in the tenant's definitions first; when none carries it, it creates the definition again and replaces the id in `.opentide/states/deployment/` (when one does, it adopts that one: `graylog_rule_adopted`).
 
 ### Example
 
@@ -6927,6 +7176,54 @@ graylog_request_failed: PUT /api/events/definitions/65f1c0de2a3b4c5d6e7f8091?sch
 
 Read Graylog's message and server log, then deploy again.
 
+## graylog_rule_adopted
+
+A Graylog rule with no recorded id was found on the tenant by its opentide marker, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant, or holds one whose definition Graylog answers `404 Event definition <id> doesn't exist`. Before it creates anything, deploy lists the tenant's event definitions (`GET /api/events/definitions/paginated`, 100 a page, unfiltered, one listing per tenant per run) and looks for the rule's marker: the tag `opentide.<uuid>` (7.2 and later), or the description's last line `opentide: <uuid>` (every version; before 7.2 the only marker). Exactly one definition held it, so deploy took that definition as the rule's: its scope was read, it was updated (or disabled, or deleted, as the strategy says), and its id recorded as a create's. A staging run of a pull request whose recorded id was lost (a fork, a rerun before the record was published) therefore updates the definition it created before instead of creating a second one.
+
+### Example
+
+```text illustrative
+graylog_rule_adopted rule_id=65f1c0de2a3b4c5d6e7f0001
+```
+
+### How to fix
+
+Nothing to fix. If the definition found is not this rule's (someone copied the marker onto another definition), remove the tag or the last description line from that definition in Graylog, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
+## graylog_rule_duplicated
+
+More than one of the tenant's event definitions carries a rule's opentide marker: deploy cannot tell which one is the rule, and writes nothing.
+
+Severity: error. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`) for a rule with no recorded id on the tenant, or whose recorded definition is gone. The listing of the tenant's definitions found several holding the marker: the tag `opentide.<uuid>` or the description's last line `opentide: <uuid>` on 7.2 and later (a tag on one definition and the line on another are two), the line before 7.2. One definition holding both is one. Deploy records no id, and sends nothing.
+
+### Example
+
+```text illustrative
+graylog_rule_duplicated: 2 Graylog rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000060: 65f1c0de2a3b4c5d6e7f0001, 65f1c0de2a3b4c5d6e7f0002. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In Graylog, delete every definition the message names but one and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
+
+## graylog_rule_lookup_failed
+
+Listing the tenant's event definitions to find a Graylog rule by its opentide marker failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on a `graylog` block (`platform::graylog::1.0`) for a rule with no recorded id on the tenant, or whose recorded definition is gone. Deploy looks the rule up by its marker before it creates it (`graylog_rule_adopted`), with `GET /api/events/definitions/paginated`, page after page of 100 until the definitions read reach the answer's `total`. The listing was refused (a non-2xx answer other than a refused token), answered something that is not a page of definitions (no list, or no `total`), came back short or empty with fewer definitions read than its `total`, or needed more than 50 pages (5,000 definitions). Deploy never reads a failed listing as "no definition carries the marker", so the rule fails and nothing is written: a create then could make a second copy of a definition an earlier run made.
+
+### Example
+
+```text illustrative
+graylog_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000060 by its opentide marker failed, so nothing was written: GET /api/events/definitions/paginated?page=1&per_page=100: HTTP 500: Internal error
+```
+
+### How to fix
+
+Read the listing's error at the end of the message. Check that the token's user can read event definitions (`eventdefinitions:read`). Once the listing answers, deploy again. A tenant of more than 5,000 definitions cannot be looked up: remove the definitions it does not need.
+
 ## graylog_schedule
 
 A Graylog block's schedule is invalid.
@@ -7109,6 +7406,40 @@ configurations:
     maturity: Stable
 ```
 
+## harfanglab_rule_adopted
+
+A HarfangLab YARA file that carries the rule's marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `harfanglab` block with a `yara` rule (harfanglab-1.0). HarfangLab gives a YARA file its own id and ignores the one sent, so `.opentide/states/deployment/` records the id of each file. For a rule with none for the tenant, or whose recorded file is gone, deploy lists the tenant's YARA files (every page, once per tenant per run) and looks for the meta `id = "<uuid>"` of a rule in their `content`, among the files of the tenant's YARA source (`yara_source_id`, else `source_id`). A file whose id is bound to another rule never counts. Exactly one file carried it, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another.
+
+A Sigma rule is addressed by its uuid and never adopted.
+
+### Example
+
+```text illustrative
+harfanglab_rule_adopted: rule_id 42
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state where the run keeps it.
+
+## harfanglab_rule_duplicated
+
+Several HarfangLab YARA files carry the rule's marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `harfanglab` block with a `yara` rule (harfanglab-1.0). Deploy looked the rule's file up by its meta `id = "<uuid>"` (a rule with no recorded id, or a recorded file that is gone) and more than one file of the tenant's YARA source held it. Nothing was written; the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+harfanglab_rule_duplicated: 2 HarfangLab rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000061: 41, 42. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the HarfangLab console, delete every YARA file the message names but one, or all of them, and deploy again.
+
 ## harfanglab_rule_kind
 
 A HarfangLab block sets both sigma and yara; a block is one kind.
@@ -7125,9 +7456,92 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
+## harfanglab_rule_leftover
+
+A HarfangLab tenant still holds a rule of the other kind under the uuid of a rule that opentide deploys there: a change of kind left the old rule live, a Sigma rule beside a YARA rule or a YARA file beside a Sigma rule.
+
+Severity: warning. Reported by `opentide deploy`, and as a finding note by `opentide drift` (harfanglab-1.0 1.20, drift 1.18). A Tide rule is one HarfangLab kind, Sigma or YARA, written at that kind's own endpoint. When a rule's `sigma` block is replaced by a `yara` block, deploy writes the YARA file and HarfangLab keeps the Sigma rule of the same uuid, and the same name, running beside it. After each YARA write that is not a delete, deploy reads `SigmaRule/<uuid>/` once. A Sigma rule of the tenant's Sigma source (`sigma_source_id`, or the deprecated `source_id` where that is not set) is this warning. A Sigma rule of another source, or of none, is logged at information level under the same name and does not raise the run's warnings. Any other answer reports nothing. The read never fails the rule, deletes or writes anything, or changes deployment state, and a dry run does not make it. `opentide drift` makes the same read for each YARA rule it expects on the tenant and adds the note to the rule's finding without changing its state. After a Sigma write that is not a delete, deploy looks in the YARA listing the run already made for its YARA rules (harfanglab-1.0 1.23); the Sigma rule never makes one. A file there that carries the rule's marker, meta `id = "<uuid>"`, is this warning, naming the file's id, when it is in the tenant's YARA source (`yara_source_id`, or the deprecated `source_id`), and is logged at information level otherwise. It looks only when the run's YARA rules made a complete listing: a run that deploys no YARA rule, whose listing did not complete, or whose YARA rules are all already bound (each written by `PUT` at its recorded id, with no lookup) does not look.
+
+### Example
+
+```text illustrative
+harfanglab_rule_leftover: HarfangLab tenant soc still holds the Sigma rule 00000000-0000-4000-8003-000000000018, of this YARA rule's uuid: a change of kind leaves the old rule live. Delete it on the tenant if the YARA file replaces it; opentide never deletes it
+```
+
+### How to fix
+
+If the YARA rule replaces the Sigma rule, delete the Sigma rule of that uuid in the HarfangLab console (Threat Intelligence, Sigma rules). If the Sigma rule replaces the YARA rule, delete the YARA file the warning names (Threat Intelligence, YARA files). If both should run, give them separate Tide rules: one uuid deploys one kind.
+
+## harfanglab_rule_lookup_failed
+
+What the tenant holds of the rule's YARA file is not known, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `harfanglab` block with a `yara` rule (harfanglab-1.0). One of:
+
+- The list of YARA files is not complete: a page failed or did not read, a file has no `id`, `content` or `source_id` member, fewer files were read than the list's `count`, or it passed 1000 pages. Deploy never creates a file it could not look up.
+- The recorded file answered `404`, but the tenant still lists it, in another source for instance. A `404` alone does not prove a file is gone: the recorded id is kept.
+- The tenant has no YARA source (`yara_source_id`, else `source_id`): nothing is looked up or proven gone, and no YARA file is deleted there.
+
+A refused token stops the tenant instead.
+
+### Example
+
+```text illustrative
+harfanglab_rule_lookup_failed: YARA file 42 answered 404, but the tenant lists it in source 7: check `yara_source_id`. Nothing was written and the recorded id is kept.
+```
+
+### How to fix
+
+Set the tenant's `yara_source_id` to the source that holds its YARA files, or run the deploy again if the list failed. Check that the API token may read `/api/data/threat_intelligence/YaraFile/`.
+
+## harfanglab_rule_name_duplicate
+
+Two HarfangLab rules of one kind share a `name`.
+
+Severity: warning. Reported by `opentide validate` on the later rule's `name`, in index order (harfanglab-1.0); never fails a rule. Two rules whose `harfanglab` blocks are both `sigma`, or both `yara`, have the same `name`, compared exactly as written. HarfangLab lets two rules of one kind share a name, so both live on the tenant and nothing tells them apart. A Sigma rule and a YARA file of one name do not count. The check reads the whole workspace, so a run narrowed to one rule reports it when the earlier rule is outside the run.
+
+### Example
+
+```yaml
+# rules/a.yaml and rules/b.yaml, both:
+name: Command shell started
+configurations:
+  harfanglab:
+    sigma:
+      logsource:
+        category: process_creation
+        product: windows
+      selections:
+        - name: selection
+          field: Image
+          value: cmd.exe
+          modifiers: [endswith]
+      condition: selection
+```
+
+### How to fix
+
+Rename one of the two rules.
+
 ## harfanglab_sigma_empty
 
-A HarfangLab Sigma block's logsource.service is the empty string, which names no event log.
+A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_sigma_group_mixed
+
+A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -7143,7 +7557,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 ## harfanglab_sigma_name
 
-A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores.
+A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -7156,6 +7570,32 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_source_id_deprecated
+
+A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace.
+
+Severity: warning. Reported by `opentide validate` (check `configuration`) at the tenant's `source_id` key. A HarfangLab source takes one kind of rule: HarfangLab answers 404 for a Sigma rule sent to a YARA source's id, and for a YARA file sent to a Sigma source's id. While `source_id` is set, deploy sends it for both kinds in place of a kind's own key, so it can serve only one of them.
+
+### Example
+
+```toml
+[[tenants]]
+name = "Production"
+[tenants.setup]
+url = "https://harfanglab.example.com"
+api_token = "$HARFANGLAB_API_TOKEN"
+source_id = "3f1c2a54"   # deprecated
+```
+
+### How to fix
+
+Set `sigma_source_id` to the id of the source that takes Sigma rules and `yara_source_id` to the id of the source that takes YARA files (either one alone, if the tenant deploys one kind), then delete `source_id`:
+
+```toml
+sigma_source_id = "3f1c2a54"
+yara_source_id = "9b07d6e1"
+```
 
 ## harfanglab_write_unconfirmed
 
@@ -7237,9 +7677,41 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
+## harfanglab_yara_os
+
+A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
 ## harfanglab_yara_rule_name
 
 The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## harfanglab_yara_score
+
+A decomposed HarfangLab YARA meta.score number is outside 0 to 100.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -8837,7 +9309,7 @@ Nothing to fix: no command reports this code any more. A suppression list or SAR
 
 A configuration file is missing a required key, once it is merged with the bundled file and the parent instance.
 
-Severity: error. Reported by `opentide validate` (check `configuration`) for the files under `.opentide/configurations/`, and by `opentide validate --check sharing-config` and `opentide share` for a `sharing.toml` block. A file that only overrides some keys is not reported for the keys it inherits.
+Severity: error. Reported by `opentide validate` (check `configuration`) for the files under `.opentide/configurations/`, and by `opentide validate --check sharing-config` and `opentide share` for a `sharing.toml` block. A file that only overrides some keys is not reported for the keys it inherits. A HarfangLab tenant needs a source for each kind of rule it receives: one that sets none of `sigma_source_id`, `yara_source_id` and `source_id` is reported at `sigma_source_id`, and one that sets a source of one kind only is reported at the other kind's key while a rule of the workspace deploys that kind (its status not mapped to `DELETION` or `INERT`), naming those rules; the deploy would fail each with `compile_missing_field`. `context.tenant` names the tenant.
 
 ### Example
 
@@ -10154,6 +10626,79 @@ configurations:
 
 Make the lookback at least the frequency and at most 14 days (`frequency: 1h`, `lookback: 2h`).
 
+## sentinel_one_rule_adopted
+
+A SentinelOne STAR rule that carries the rule's opentide marker was found and adopted: its id is recorded.
+
+Severity: warning. Logged by `opentide deploy` on a `sentinel_one` block (sentinel-one-1.0); its `--json` row has `adopted: true` when the rule had no recorded id. Deploy ends every STAR rule's description with the line `opentide: <uuid>`.
+
+Deploy looks the rule up by that line, compared exactly, in two cases:
+
+- before it creates a rule with no id for the tenant in `.opentide/states/deployment/` (a pull request's staging job, whose state is never committed, among others);
+- when the recorded rule is gone.
+
+To look, it lists the STAR rules of the scope it writes into, the site if the tenant names one, else the account (`GET /web/api/v2.1/cloud-detection/rules`, every page). A rule of another scope is left out. The marker must be the description's last non-empty line. A rule whose id is bound to another rule in deployment state never counts. Exactly one other rule held the marker, so deploy updated it (or disabled or deleted it, as the status says) instead of creating another, and recorded its id as a create's. The listing is read once per tenant per run.
+
+A rule deployed by an earlier release has no marker line until its next update writes one, so a copy such a release left without an id is not found. Neither is a rule whose marker line was removed or edited in the console.
+
+### Example
+
+```text illustrative
+sentinel_one_rule_adopted: rule_id 1234567890123456781
+```
+
+### How to fix
+
+Nothing to fix. Commit the updated deployment state where the run keeps it.
+
+## sentinel_one_rule_duplicated
+
+Several SentinelOne rules carry the rule's opentide marker, so deploy cannot tell which one is the rule.
+
+Severity: error. Reported by `opentide deploy` on a `sentinel_one` block (sentinel-one-1.0). Deploy looked the rule up by its `opentide: <uuid>` description line (a rule with no recorded id, or a recorded rule that is gone) and more than one of the STAR rules of the tenant's site or account held it. Nothing was written; the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+sentinel_one_rule_duplicated: 2 SentinelOne rules on this tenant carry the opentide marker of rule 00000000-0000-4000-8003-000000000051: 1234567890123456781, 1234567890123456782. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In the SentinelOne console, delete every rule the message names but one, or all of them, and deploy again.
+
+## sentinel_one_rule_lookup_failed
+
+The tenant's SentinelOne rules could not be looked up by the rule's opentide marker, so nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `sentinel_one` block (sentinel-one-1.0).
+
+Deploy lists the STAR rules of the scope it writes into, the site if the tenant names one, else the account (`GET /web/api/v2.1/cloud-detection/rules`, every page) to find the one whose description ends with `opentide: <uuid>`; a rule of another scope is left out. It does so before it creates a rule with no recorded id, and when the recorded rule is gone. The listing failed, for one of these reasons:
+
+- SentinelOne answered a page with a status other than 2xx (a `401` stops the tenant instead);
+- a page could not be read (no `data` list, a non-empty `errors`, no `pagination` object, a rule with no readable `id`, or a `nextCursor` that is neither text nor `null`);
+- a cursor repeated;
+- the listing still had a next cursor after 100 pages;
+- it ended short of the `pagination.totalItems` SentinelOne counts (a rule deleted while the pages were read does this too).
+
+The same code is reported when:
+
+- the adoption's rule id is not a UUID: it "is not a UUID, so no marker can name it";
+- the ids other rules bind on the tenant are not known, so a rule carrying the marker could be another rule's;
+- a rule found by its marker answered not found when the request was sent to it.
+
+Deploy never creates a rule it could not look up, so a copy is never doubled. A refused API token (`401`) stops the tenant instead (`sentinel_one_unauthorized`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
+
+### Example
+
+```text illustrative
+sentinel_one_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000051 by its opentide marker failed, so nothing was written: the SentinelOne STAR rules of tenant "s1-eu" could not be listed (SentinelOne refused the listing of the STAR rules on s1-eu (HTTP 500))
+```
+
+### How to fix
+
+Run the deploy again. If it keeps failing, check that the API token may list the STAR rules of the site or account.
+
 ## share_failed
 
 `share` reached the destination, and every object failed.
@@ -11235,17 +11780,17 @@ Read the row's `error`. For a refused token, check `token` in `.opentide/configu
 
 A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling). A create (`POST /api/secure/rules`) that timed out, whose connection was lost once the request was sent, whose answer could not be read, or that Sysdig answered `5xx` may have created the rule. Deploy never sends it again, which could make two rules, and never lists rules to find it. Nothing is recorded in deployment state.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Failure handling). A create (`POST /api/secure/rules`) that timed out, whose connection was lost once the request was sent, whose answer could not be read, or that Sysdig answered `5xx` may have created the rule. Deploy never sends it again, which could make two rules. The rule fails in this run and nothing is recorded in deployment state. The next run's lookup finds the rule by the `opentide_uuid` tag the create sent and adopts it (`sysdig_rule_adopted`). A tuning carries no tag and is not adopted: its next create is `sysdig_rule_name_taken`.
 
 ### Example
 
 ```text illustrative
-sysdig_create_unconfirmed: create rule: HTTP 503: Service Unavailable; Sysdig may have created the rule, so it is not sent again. If it did, the next create of this name fails with sysdig_rule_name_taken: delete that rule in Sysdig, or record its id in deployment state
+sysdig_create_unconfirmed: create rule: HTTP 503: Service Unavailable; Sysdig may have created the rule, so it is not sent again (the lookup before the create cannot see it). If it did, the next deploy finds it by its opentide marker tag and adopts it: there is nothing to delete or record by hand
 ```
 
 ### How to fix
 
-Look for the rule in Sysdig Secure (Policies > Rules). If it is there, record its id in the rule's deployment state, or delete it; then deploy again. If it is not, deploy again. While it is there and unrecorded, the next create fails with `sysdig_rule_name_taken`.
+Deploy again: the lookup finds a rule the create made by its `opentide_uuid` tag and adopts it, and creates the rule when there is none. Nothing is deleted or recorded by hand. A tuning that was created has no tag: find it in Sysdig Secure (Policies > Rules), record its id in the rule's deployment state or delete it, then deploy again.
 
 ## sysdig_definition_duplicate
 
@@ -11836,6 +12381,38 @@ sysdig_request_failed: read policy 'opentide runtime detections': HTTP 500: inte
 
 Read Sysdig's message, then deploy again.
 
+## sysdig_rule_adopted
+
+A Sysdig rule with no recorded id was found on the tenant by its `opentide_uuid` tag, and adopted: its id is recorded.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`), in every run, when deployment state (and, in a pull or merge request run, the inflight id record) holds no id for the rule on the tenant. Before creating anything, deploy looks the rule up with `GET /api/secure/rules/groups?name=<name>` (the call the name check sends; one a tenant and name per run). A rule of that name is the rule's when its `tags` hold `opentide_uuid:<uuid>` as a whole tag, in exact case, it is not Sysdig's own (`origin`), it is not a tuning (`details.append`), and no other rule's binding names its id. Exactly one rule qualified, so deploy took it as the rule's: it was read, updated when it differed (or disabled, or deleted, as the strategy says), joined to its policies, and its id and name recorded as a create's. A staging run of a pull request whose recorded id was lost therefore updates the rule it created before instead of failing `sysdig_rule_name_taken`. A recorded rule gone from the tenant is looked up the same way before it is created again. So is the new name of a renamed rule, before the replacement creates it: a pull or merge request run that cannot persist state leaves the rule it created unrecorded, so a rerun, and the production run after the merge, take that rule as the new one instead of creating another or failing `sysdig_rule_name_taken`. A tuning is never adopted.
+
+### Example
+
+```text illustrative
+sysdig_rule_adopted rule_id=20482
+```
+
+### How to fix
+
+Nothing to fix. If the rule found is not this rule's (someone copied the tag onto another rule), remove the tag `opentide_uuid:<uuid>` from it in Sysdig Secure, forget its id in `.opentide/states/deployment/<uuid>.json`, and deploy again.
+
+## sysdig_rule_duplicated
+
+More than one rule on the Sysdig tenant carries a rule's `opentide_uuid` tag: deploy cannot tell which one is the rule, and writes nothing.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) for a rule with no recorded id on the tenant (or a recorded rule gone from it, or a renamed rule under its new name): the lookup by name (`GET /api/secure/rules/groups?name=<name>`) found several custom rules of that name, none a tuning, that hold the tag `opentide_uuid:<uuid>`. Sysdig keeps custom rule names unique, so this is a tenant where it did not, or two rules that carry one marker. Deploy records none of them, sends nothing, and the error's `ids` field lists them.
+
+### Example
+
+```text illustrative
+sysdig_rule_duplicated: 2 Sysdig rules on this tenant carry the opentide marker of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11: 20482, 20511. Nothing was written. Delete all but one of them, or all of them, and deploy again.
+```
+
+### How to fix
+
+In Sysdig Secure, delete every rule the message names but one (take it out of its policies first) and deploy again: deploy adopts the one left and records its id. Or delete them all and deploy again.
+
 ## sysdig_rule_in_use
 
 Sysdig refused to delete a rule because a runtime policy still holds it.
@@ -11868,11 +12445,27 @@ sysdig_rule_invalid: create rule: Sysdig refused the rule (HTTP 400): Error pars
 
 Read Sysdig's message and fix the block's condition, exceptions, macros or lists; `opentide validate` checks most of what Sysdig does offline. A field or syntax newer than the agent the tenant runs is refused here even when Falco upstream takes it.
 
+## sysdig_rule_lookup_failed
+
+Looking up a Sysdig rule by its name and `opentide_uuid` tag failed, so nothing was created.
+
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (`platform::sysdig::1.1`) for a rule with no recorded id on the tenant, a recorded rule gone from it, or a renamed rule before its new name is created. Deploy looks the rule up before it creates it (`sysdig_rule_adopted`), with `GET /api/secure/rules/groups?name=<name>`. The request was refused (a non-2xx answer other than a refused token), or its answer is not a list of objects that each have an `id` and a `tags` list. Deploy never reads a failed lookup as "no rule holds the tag": a create then could make a second copy of a rule an earlier run made. The rule fails and nothing is written.
+
+### Example
+
+```text illustrative
+sysdig_rule_lookup_failed: the lookup of rule 2b0d7c1e-0b55-4f0e-9d0b-3c0f2a8f9a11 by its opentide marker failed, so nothing was written: look up rule name 'Terminal shell in container': HTTP 500: boom
+```
+
+### How to fix
+
+Read the lookup's error at the end of the message. A rate limit passes: deploy again. Check that the token's role can read rules. Once the lookup answers, deploy again.
+
 ## sysdig_rule_name_taken
 
 Another rule on the Sysdig tenant already has the name of the rule deploy would create.
 
-Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before a create, a recreate, or the create of a replacement. Sysdig keeps rule names unique (a create of a taken name fails), and has no dry run, so deploy asks first: `GET /api/secure/rules/groups?name=<name>`, matched as written. A tuning (`append_to_rule`) shares its base rule's name, which is no clash, and the rule bound in deployment state does not count. Sysdig's own rules count: a custom rule cannot take the name of one of them.
+Severity: error. Reported by `opentide deploy` on a `sysdig` block (sysdig-1.1, Preflight) before a create, a recreate, or the create of a replacement. Sysdig keeps rule names unique (a create of a taken name fails), and has no dry run, so deploy asks first: `GET /api/secure/rules/groups?name=<name>`, matched as written. A tuning (`append_to_rule`) shares its base rule's name, which is no clash, and the rule bound in deployment state does not count; a rule that carries the rule's own `opentide_uuid` tag is adopted (`sysdig_rule_adopted`) rather than refused, the new name of a renamed rule included. A rule the same run created holds its name against every other rule. A tuning with no binding is refused when a custom tuning of its name exists that no deployment state binds, since a tuning carries no tag and by name alone deploy cannot tell its own earlier tuning from a hand-made one; the message names their ids. Sysdig's own rules count: a custom rule cannot take the name of one of them.
 
 ### Example
 

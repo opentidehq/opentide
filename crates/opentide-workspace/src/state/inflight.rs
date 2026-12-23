@@ -11,6 +11,11 @@
 //! The text is the shard's canonical form: sorted keys, a two-space indent,
 //! one trailing newline, root keys this version does not know kept as
 //! written ([`DeploymentRecord::render`]).
+//!
+//! The name-keyed records of Sysdig Falco definitions and Splunk search
+//! macros ([`FalcoRecord`], [`MacrosRecord`], deployment-state "Name-keyed
+//! state in pull requests") are in a submodule: they share this module's
+//! [`Change`] lists and canonical form, and are keyed by name, per tenant.
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -18,6 +23,13 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde_json::{Map, Value};
+
+mod named;
+
+pub use named::{
+    FALCO_SCHEMA, FalcoEntry, FalcoId, FalcoRecord, MACROS_SCHEMA, MacroEntry, MacroKey,
+    MacrosRecord, falco_record_dir, macros_record_dir,
+};
 
 use super::shard::{
     ExternalId, Shard, StateError, canonical, json_kind, json_stem, normalise_external_id,
@@ -256,23 +268,37 @@ pub fn render_changes(list: &[Change], with_version: bool) -> Value {
     )
 }
 
-/// *change* as the deployment record's reader requires it: a number and a
-/// version of at least 1, a non-empty `url` and `recorded_at`.
-fn check_change(path: &Path, at: &str, change: &Change) -> Result<(), StateError> {
+/// *change* as a record's reader requires it: a number of at least 1, a
+/// non-empty `url` and `recorded_at`, and, with *with_version* (the
+/// deployment record's), a version of at least 1; without it (the name-keyed
+/// records'), no version at all.
+fn check_change(
+    path: &Path,
+    at: &str,
+    change: &Change,
+    with_version: bool,
+) -> Result<(), StateError> {
     if change.number < 1 {
         return Err(StateError::shape(
             path,
             &format!("{at}.number is not an integer of at least 1"),
         ));
     }
-    match change.version {
-        Some(version) if version >= 1 => {}
-        _ => {
-            return Err(StateError::shape(
-                path,
-                &format!("{at}.version is not an integer of at least 1"),
-            ));
+    if with_version {
+        match change.version {
+            Some(version) if version >= 1 => {}
+            _ => {
+                return Err(StateError::shape(
+                    path,
+                    &format!("{at}.version is not an integer of at least 1"),
+                ));
+            }
         }
+    } else if change.version.is_some() {
+        return Err(StateError::shape(
+            path,
+            &format!("{at} has a version, which this record's changes do not have"),
+        ));
     }
     for (key, text) in [("url", &change.url), ("recorded_at", &change.recorded_at)] {
         if text.is_empty() {
@@ -285,14 +311,20 @@ fn check_change(path: &Path, at: &str, change: &Change) -> Result<(), StateError
     Ok(())
 }
 
-/// A tenant's changes as the reader requires them: non-empty, each change
-/// well formed, sorted by forge and number with no repeats.
-fn check_change_list(path: &Path, at: &str, list: &[Change]) -> Result<(), StateError> {
+/// A list of changes as the reader requires it: non-empty, each change well
+/// formed ([`check_change`], *with_version* as there), sorted by forge and
+/// number with no repeats.
+fn check_change_list(
+    path: &Path,
+    at: &str,
+    list: &[Change],
+    with_version: bool,
+) -> Result<(), StateError> {
     if list.is_empty() {
         return Err(StateError::shape(path, &format!("{at} is an empty list")));
     }
     for (index, change) in list.iter().enumerate() {
-        check_change(path, &format!("{at}[{index}]"), change)?;
+        check_change(path, &format!("{at}[{index}]"), change, with_version)?;
         if index > 0 && list[index - 1].key() >= change.key() {
             let problem = if list[index - 1].key() == change.key() {
                 "repeats a change"
@@ -493,11 +525,15 @@ fn section<'a>(path: &Path, name: &str, value: &'a Value) -> Result<Vec<Platform
     Ok(out)
 }
 
-/// A platform that `displaced` or `duplicates` may name: one that keeps a
-/// vendor id (the others derive their address, so they have none to lose).
+/// A platform that `displaced` or `duplicates` may name: any for
+/// `duplicates` (a platform that keeps no id lists the derived addresses a
+/// later run replaced), and for `displaced` only one that keeps a vendor id.
 fn check_keeps_ids(path: &Path, name: &str, platform: &str) -> Result<(), StateError> {
     kind_of(path, platform)?;
-    if stores_ids(platform) {
+    // A derived address a later run replaced goes to `duplicates`
+    // (deployment-state 1.25); nothing is displaced on a platform that keeps
+    // no id, since the fold only removes its bindings.
+    if stores_ids(platform) || name == "duplicates" {
         return Ok(());
     }
     Err(StateError::shape(
@@ -541,6 +577,33 @@ fn read_binding_list(
         bindings.push(kept);
     }
     Ok(bindings)
+}
+
+/// A derived address is either bound or listed under `duplicates` to be
+/// deleted, never both (deployment-state 1.25): the staging cleanup would
+/// delete the copy the record still binds.
+fn check_derived_duplicates(
+    path: &Path,
+    platforms: &IndexMap<String, IndexMap<String, String>>,
+    duplicates: &IndexMap<String, IndexMap<String, Vec<Value>>>,
+) -> Result<(), StateError> {
+    for (platform, tenants) in duplicates {
+        if stores_ids(platform) {
+            continue;
+        }
+        for (tenant, list) in tenants {
+            let bound = platforms.get(platform).and_then(|bound| bound.get(tenant));
+            if bound.is_some_and(|bound| list.iter().any(|item| item.as_str() == Some(bound))) {
+                return Err(StateError::shape(
+                    path,
+                    &format!(
+                        "duplicates.{platform}.{tenant} lists the address the record binds there"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `displaced` or `duplicates`: platform to tenant to a non-empty list of
@@ -707,6 +770,7 @@ impl DeploymentRecord {
             Some(value) => read_bindings_section(path, "duplicates", value)?,
             None => IndexMap::new(),
         };
+        check_derived_duplicates(path, &platforms, &duplicates)?;
         if platforms.is_empty() && displaced.is_empty() && duplicates.is_empty() {
             return Err(StateError::shape(
                 path,
@@ -856,10 +920,11 @@ impl DeploymentRecord {
                 {
                     return Err(error);
                 }
-                check_change_list(path, &format!("changes.{platform}.{tenant}"), list)?;
+                check_change_list(path, &format!("changes.{platform}.{tenant}"), list, true)?;
             }
         }
         check_same_keys(path, &self.platforms, &self.changes)?;
+        check_derived_duplicates(path, &self.platforms, &self.duplicates)?;
         for (name, held) in [
             ("displaced", &self.displaced),
             ("duplicates", &self.duplicates),
@@ -1032,6 +1097,7 @@ impl DeploymentRecord {
             &self.path,
             &format!("changes.{platform}.{tenant}[0]"),
             &change,
+            true,
         )?;
         let stored = match kind_of(&self.path, platform)? {
             Kind::Stored if platform == sysdig::PLATFORM => {
@@ -1082,6 +1148,7 @@ impl DeploymentRecord {
             &self.path,
             &format!("changes.{}.{}[0]", sysdig::PLATFORM, tenant_key(tenant)),
             &change,
+            true,
         )?;
         let mut scratch = self.scratch();
         let stored = scratch.set_sysdig(tenant, binding)?;
@@ -1129,6 +1196,22 @@ impl DeploymentRecord {
         let id = self.get(sysdig::PLATFORM, tenant)?;
         let (held, recorded) = sysdig::read(self.sysdig.get(tenant_key(tenant))?).ok()?;
         (held == id).then(|| sysdig::SysdigBinding::new(held, recorded))
+    }
+
+    /// Whether the record's binding of *platform* and *tenant* replaces the
+    /// one *shard* holds: a Sysdig binding whose `replaces` is the shard's
+    /// id, the rule a run that keeps it created under a new name. A run that
+    /// records then sees the record's binding, not the shard's, so its rerun
+    /// takes that rule instead of renaming the shard's again. A shard that
+    /// binds anything else wins.
+    #[must_use]
+    pub fn replaces_shards(&self, shard: &Shard, platform: &str, tenant: &str) -> bool {
+        platform == sysdig::PLATFORM
+            && shard.get(platform, tenant).is_some_and(|bound| {
+                self.sysdig_binding(tenant)
+                    .and_then(|binding| binding.recorded.replaces)
+                    .is_some_and(|replaced| replaced.id == bound)
+            })
     }
 
     /// Removes the binding of *platform* and *tenant* and its changes (and a
@@ -1215,7 +1298,9 @@ fn read_platforms(
 /// The id a run sees for the rule *uuid* on *platform* and *tenant*
 /// (deployment-state "Who writes it and who reads it"): the shard's binding,
 /// else, when the run *records* (a pull or merge request run that does not
-/// persist state), the inflight id record's. Every reader of a binding goes
+/// persist state), the inflight id record's. A run that records sees the
+/// record's also where it replaces the shard's
+/// ([`DeploymentRecord::replaces_shards`]). Every reader of a binding goes
 /// through here (or [`seen_sysdig`]), so none plans from the shard alone what
 /// the record binds.
 ///
@@ -1236,8 +1321,12 @@ pub fn seen_id(
         .then(|| DeploymentRecord::load(fs, workspace, uuid))
         .transpose()?;
     let shard = Shard::load(fs, workspace, uuid)?;
-    Ok(shard
-        .get(platform, tenant)
+    let replacing = record
+        .as_ref()
+        .filter(|record| record.replaces_shards(&shard, platform, tenant));
+    Ok(replacing
+        .and_then(|record| record.get(platform, tenant))
+        .or_else(|| shard.get(platform, tenant))
         .or_else(|| record.as_ref()?.get(platform, tenant))
         .map(str::to_owned))
 }
@@ -1259,7 +1348,10 @@ pub fn seen_sysdig(
         .then(|| DeploymentRecord::load(fs, workspace, uuid))
         .transpose()?;
     let shard = Shard::load(fs, workspace, uuid)?;
-    if shard.get(sysdig::PLATFORM, tenant).is_some() {
+    let replacing = record
+        .as_ref()
+        .is_some_and(|record| record.replaces_shards(&shard, sysdig::PLATFORM, tenant));
+    if !replacing && shard.get(sysdig::PLATFORM, tenant).is_some() {
         return Ok(shard.sysdig_binding(tenant));
     }
     Ok(record.and_then(|record| record.sysdig_binding(tenant)))
@@ -1286,6 +1378,10 @@ pub struct RecordBinding {
     pub id: String,
     /// Who binds it.
     pub owner: RecordOwner,
+    /// Whether it is a Sysdig binding that names a tuning (its object's
+    /// `tuning`, sysdig-1.1, line 591). `false` for a `displaced` or
+    /// `duplicates` entry, which is no binding, and on any other platform.
+    pub tuning: bool,
 }
 
 /// Every id the inflight id records of *workspace* bind, in file then
@@ -1312,11 +1408,18 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
         };
         for (platform, tenants) in &record.platforms {
             for (tenant, id) in tenants {
+                let tuning = platform == sysdig::PLATFORM
+                    && record
+                        .sysdig
+                        .get(tenant)
+                        .and_then(|binding| sysdig::read(binding).ok())
+                        .is_some_and(|(_, recorded)| recorded.tuning);
                 ids.push(RecordBinding {
                     platform: platform.clone(),
                     tenant: tenant.clone(),
                     id: id.clone(),
                     owner: RecordOwner::Rule(record.object_uuid.clone()),
+                    tuning,
                 });
             }
         }
@@ -1334,6 +1437,7 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                                 tenant: tenant.clone(),
                                 id: id.to_owned(),
                                 owner: RecordOwner::Retiring,
+                                tuning: false,
                             });
                         }
                     }

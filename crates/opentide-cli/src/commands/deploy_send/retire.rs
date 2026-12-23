@@ -6,6 +6,7 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 
+use super::tenant::bound_on;
 use super::{
     Connection, DeployLog, Raised, RuleResult, Sender, coded_failure, raised, tenant_batch,
 };
@@ -96,8 +97,10 @@ impl Sender<'_, '_> {
             let Some(connection) = self.open_or_fail(platform, &batch, log, deployer)? else {
                 continue;
             };
-            // Sysdig: one policy listing for the tenant's retirements (#3448).
+            // Sysdig: one policy listing for the tenant's retirements (#3448);
+            // HarfangLab: one YARA listing.
             let listing = opentide_connectors::sysdig::tenant_state();
+            let yara = opentide_connectors::harfanglab::yara::tenant_state();
             for (retirement, rule_id, body, state) in sendable {
                 let mut result = row(retirement);
                 connection.rule_begins();
@@ -105,6 +108,8 @@ impl Sender<'_, '_> {
                     .at(self.cx.now);
                 let request =
                     self.sysdig_retirement(platform, retirement, state, &listing, request);
+                let request =
+                    self.yara_retirement(platform, retirement, (body, state), &yara, request);
                 let outcome = self.retire_rule(
                     platform,
                     tenant,
@@ -176,6 +181,39 @@ impl Sender<'_, '_> {
         sendable
     }
 
+    /// *request* for a HarfangLab YARA file's retirement: on the tenant's one
+    /// YARA *listing*, with the rule's marker. With no recorded id (`state`
+    /// false) the file is found by it, never one another rule's shard binds.
+    fn yara_retirement(
+        &self,
+        platform: &str,
+        retirement: &super::deploy_retire::Retirement,
+        (body, state): (&[u8], bool),
+        listing: &opentide_connectors::connector::TenantState,
+        request: DeployRequest,
+    ) -> DeployRequest {
+        if PlatformId::parse(platform) != Some(PlatformId::Harfanglab)
+            || body != super::super::deploy_retire::yara_delete_body()
+        {
+            return request;
+        }
+        // HarfangLab: no tuning, so no record's tuning to read.
+        let bound = bound_on(self.workspace.root(), platform, &retirement.tenant, false);
+        let elsewhere = bound
+            .ids
+            .into_iter()
+            .filter(|(uuid, _)| *uuid != retirement.uuid)
+            .map(|(_, id)| id)
+            .collect();
+        let mut request = request
+            .with_state(listing.clone())
+            .marked(retirement.uuid.clone(), elsewhere);
+        if let Some(why) = bound.unknown {
+            request = request.bound_unknown(why);
+        }
+        if state { request } else { request.adopting() }
+    }
+
     /// *request* for a Sysdig retirement: on the tenant's one policy
     /// *listing*, with the name and policies the rule's binding records
     /// (`state`: deployment state holds it). Another platform's as it is.
@@ -243,6 +281,14 @@ impl Sender<'_, '_> {
                     result.skip(super::ALREADY_GONE);
                 }
             }
+            // A lookup by marker that found no file: nothing to delete, and
+            // never "already gone" (a copy without the marker may run).
+            Err(failed)
+                if request.adopt
+                    && failed.failure.code == opentide_connectors::deploy::adopt::MISSING =>
+            {
+                result.skip(&failed.failure.message);
+            }
             Err(failed) => return Err(coded_failure(failed)),
         }
         if state {
@@ -284,7 +330,7 @@ fn a_404_is_gone(platform: &str) -> bool {
 /// Whether *tenant*, one of *tables*, accepts `RELEASE`: it names the
 /// strategy, or names none (a tenant the configuration lacks is read as
 /// [`tenant_batch`] reads it, as one that names none).
-pub(super) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenant: &str) -> bool {
+pub(crate) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenant: &str) -> bool {
     tables
         .iter()
         .find(|table| table.name == tenant)

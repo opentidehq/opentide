@@ -69,6 +69,17 @@ fn run(
     release: bool,
     tip: Option<u64>,
 ) -> Folded {
+    run_deriving(record, shard, answers, (release, tip), &|_, _, _| true)
+}
+
+/// [`run`], *derives* saying what production derives.
+fn run_deriving(
+    record: &mut DeploymentRecord,
+    shard: &mut Shard,
+    answers: &[(u64, Merged)],
+    (release, tip): (bool, Option<u64>),
+    derives: &dyn Fn(&str, &str, &str) -> bool,
+) -> Folded {
     let folded = fold(
         record,
         shard,
@@ -81,6 +92,7 @@ fn run(
         },
         &|_, _| release,
         tip,
+        derives,
     )
     .expect("folds");
     record.validate().expect("a valid record");
@@ -321,6 +333,38 @@ fn a_derived_address_is_only_removed_from_the_record() {
     assert!(shard.platforms.is_empty());
 }
 
+/// deployment-state 1.25: a merged change's derived address is dropped only
+/// when production derives the same address on the tenant (asked with the
+/// binding's platform, tenant and address); otherwise the copy is the
+/// change's and moves to `duplicates` for the staging cleanup.
+#[test]
+fn a_derived_address_production_does_not_derive_moves_to_duplicates() {
+    let mut record = bound("splunk", "Old name", &[change(1, 2)]);
+    let asked = std::cell::RefCell::new(Vec::new());
+    let folded = run_deriving(
+        &mut record,
+        &mut shard(),
+        &[(1, Merged::Unknown)],
+        (true, Some(2)),
+        &|platform, tenant, address| {
+            asked
+                .borrow_mut()
+                .push((platform.to_owned(), tenant.to_owned(), address.to_owned()));
+            false
+        },
+    );
+    assert_eq!(
+        asked.into_inner(),
+        [("splunk".to_owned(), T.to_owned(), "Old name".to_owned())]
+    );
+    assert_eq!(outcome(&folded), Outcome::Duplicate(json!("Old name")));
+    assert_eq!(record.get("splunk", T), None);
+    assert_eq!(record.duplicates["splunk"][T], [json!("Old name")]);
+    // Its changes go with the binding; the list stays for the cleanup.
+    assert!(record.changes.is_empty());
+    record.validate().expect("valid");
+}
+
 #[test]
 fn a_closed_change_leaves_the_list() {
     let mut record = bound(S1, "41", &[flagged(1, 2), change(2, 2)]);
@@ -369,6 +413,7 @@ fn each_binding_is_folded_by_its_own_tenant() {
         &|_| Merged::MergedIntoDefault,
         &|platform, tenant| platform == S1 && tenant == T,
         None,
+        &|_, _, _| true,
     )
     .expect("folds");
     let outcomes: Vec<(&str, &Outcome)> = folded
@@ -416,6 +461,34 @@ fn a_sysdig_binding_moves_and_displaces_as_an_object() {
     assert_eq!(record.displaced[sysdig::PLATFORM][T], [former]);
 }
 
+/// A pending replacement the record holds (a kept rename) reaches an empty
+/// shard whole, for the production run to finish.
+#[test]
+fn a_sysdig_replacement_moves_into_an_empty_shard_with_its_replaces() {
+    let binding = SysdigBinding::new(
+        "43",
+        Recorded::new("New", []).replacing(Some(Replaced::new("42", "Old").with_tuning(true))),
+    );
+    let mut record = record();
+    record
+        .bind_sysdig(T, &binding, change(1, 2))
+        .expect("binds");
+    let mut shard = shard();
+    let folded = run(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::MergedIntoDefault)],
+        true,
+        None,
+    );
+    assert_eq!(outcome(&folded), Outcome::Moved);
+    assert_eq!(shard.sysdig_binding(T), Some(binding));
+    let object = &shard.sysdig[T];
+    assert_eq!(object["replaces"], json!("42"));
+    assert_eq!(object["replaces_name"], json!("Old"));
+    assert_eq!(object["replaces_tuning"], json!(true));
+}
+
 #[test]
 fn a_sysdig_duplicate_is_the_records_object() {
     let mut record = record();
@@ -434,9 +507,104 @@ fn a_sysdig_duplicate_is_the_records_object() {
         true,
         Some(2),
     );
-    assert_eq!(outcome(&folded), Outcome::Duplicate(own.clone()));
-    assert_eq!(record.duplicates[sysdig::PLATFORM][T], [own]);
+    // Listed to be deleted only: the replacement it was making is dropped
+    // from the entry (deployment-state 1.25).
+    let mut listed = own.clone();
+    for key in ["replaces", "replaces_name"] {
+        assert!(
+            listed.as_object_mut().unwrap().remove(key).is_some(),
+            "{key}"
+        );
+    }
+    assert_eq!(outcome(&folded), Outcome::Duplicate(listed.clone()));
+    assert_eq!(record.duplicates[sysdig::PLATFORM][T], [listed]);
     assert!(record.sysdig.is_empty());
+    record.validate().expect("valid");
+}
+
+/// A Sysdig binding that replaces the very rule the shard binds (row 3c:
+/// {20, replaces 10} over 10) is production's replacement once the forge
+/// says it merged: the shard takes it, `replaces` and all, and 10 is not
+/// displaced, so the cleanup never deletes what production retires.
+#[test]
+fn a_merged_sysdig_replacement_of_the_shards_rule_moves_with_nothing_displaced() {
+    for tuning in [false, true] {
+        let replacing = SysdigBinding::new(
+            "20",
+            Recorded::new("New", [7])
+                .replacing(Some(Replaced::new("10", "Former").with_tuning(tuning))),
+        );
+        let mut record = record();
+        record
+            .bind_sysdig(T, &replacing, change(1, 2))
+            .expect("binds");
+        let own = record.sysdig[T].clone();
+        let mut shard = shard();
+        shard
+            .set_sysdig(T, &sysdig_binding("10", "Former"))
+            .expect("sets");
+        let folded = run(
+            &mut record,
+            &mut shard,
+            &[(1, Merged::MergedIntoDefault)],
+            true,
+            None,
+        );
+        assert_eq!(outcome(&folded), Outcome::Moved, "{tuning}");
+        assert_eq!(shard.sysdig_binding(T), Some(replacing));
+        assert!(record.displaced.is_empty(), "{tuning}");
+        assert!(record.duplicates.is_empty(), "{tuning}");
+        assert!(record.sysdig.is_empty(), "{tuning}");
+        // Without the forge (the version fallback), production's rule is
+        // never acted on: the shard keeps 10, and 20 is only listed to be
+        // deleted, without the replacement.
+        let mut record = record_with_sysdig(&own);
+        let mut shard = shard_with("10");
+        let folded = run(
+            &mut record,
+            &mut shard,
+            &[(1, Merged::Unknown)],
+            true,
+            Some(2),
+        );
+        let mut listed = own.clone();
+        let object = listed.as_object_mut().unwrap();
+        object.remove("replaces");
+        object.remove("replaces_name");
+        object.remove("replaces_tuning");
+        assert_eq!(
+            outcome(&folded),
+            Outcome::Duplicate(listed.clone()),
+            "{tuning}"
+        );
+        assert_eq!(record.duplicates[sysdig::PLATFORM][T], [listed]);
+        assert_eq!(
+            shard.sysdig_binding(T),
+            Some(sysdig_binding("10", "Former"))
+        );
+        assert!(record.displaced.is_empty());
+        record.validate().expect("valid");
+    }
+}
+
+/// A record whose Sysdig binding on `T` is *object*, for change 1 at
+/// version 2.
+fn record_with_sysdig(object: &serde_json::Value) -> DeploymentRecord {
+    let binding = sysdig::read(object).expect("a binding");
+    let mut record = record();
+    record
+        .bind_sysdig(T, &SysdigBinding::new(binding.0, binding.1), change(1, 2))
+        .expect("binds");
+    record
+}
+
+/// A shard binding `T` to the Sysdig rule *id*, `Former`.
+fn shard_with(id: &str) -> Shard {
+    let mut shard = shard();
+    shard
+        .set_sysdig(T, &sysdig_binding(id, "Former"))
+        .expect("sets");
+    shard
 }
 
 #[test]
@@ -455,6 +623,7 @@ fn a_fold_that_fails_changes_neither_side() {
         &|_| Merged::MergedIntoDefault,
         &|_, _| true,
         None,
+        &|_, _, _| true,
     )
     .expect_err("refused");
     assert_eq!(error.code, "deployment_state_shape");
@@ -465,9 +634,16 @@ fn a_fold_that_fails_changes_neither_side() {
 #[test]
 fn another_rules_shard_and_an_invalid_record_are_refused() {
     let fold_with = |record: &mut DeploymentRecord, shard: &mut Shard| {
-        fold(record, shard, &|_| Merged::Open, &|_, _| true, None)
-            .expect_err("refused")
-            .code
+        fold(
+            record,
+            shard,
+            &|_| Merged::Open,
+            &|_, _| true,
+            None,
+            &|_, _, _| true,
+        )
+        .expect_err("refused")
+        .code
     };
     let mut other = shard();
     other.object_uuid = OTHER.to_owned();
@@ -481,6 +657,76 @@ fn another_rules_shard_and_an_invalid_record_are_refused() {
         fold_with(&mut invalid, &mut shard()),
         "deployment_state_shape"
     );
+}
+
+/// `--change-states` names each change by forge and number; a change it
+/// does not name, or names on another forge, is unknown.
+#[test]
+fn the_change_states_file_answers_each_named_change_and_no_other() {
+    let states = ChangeStates::parse(
+        r#"{"github": {"41": "merged", "7": "closed", "8": "open"}, "gitlab": {"41": "open"}}"#,
+    )
+    .unwrap();
+    let on = |forge, number| Change {
+        forge,
+        ..change(number, 1)
+    };
+    assert_eq!(
+        states.ask(&on(Forge::GitHub, 41)),
+        Merged::MergedIntoDefault
+    );
+    assert_eq!(states.ask(&on(Forge::GitHub, 7)), Merged::Closed);
+    assert_eq!(states.ask(&on(Forge::GitHub, 8)), Merged::Open);
+    assert_eq!(states.ask(&on(Forge::GitLab, 41)), Merged::Open);
+    assert_eq!(states.ask(&on(Forge::GitHub, 9)), Merged::Unknown);
+    assert_eq!(states.ask(&on(Forge::Azure, 41)), Merged::Unknown);
+    assert_eq!(ChangeStates::parse("{}").unwrap(), ChangeStates::default());
+}
+
+/// Anything but the documented shape fails, naming what is wrong.
+#[test]
+fn the_change_states_file_refuses_every_other_shape() {
+    for (text, says) in [
+        ("not json", "it is not JSON"),
+        ("[]", "not a JSON object of forges"),
+        (r#"{"bitbucket": {}}"#, "`bitbucket` is not a forge"),
+        (r#"{"GitHub": {}}"#, "`GitHub` is not a forge"),
+        (r#"{"github": []}"#, "`github` is not an object"),
+        (
+            r#"{"github": {"0": "open"}}"#,
+            "`github.0` is not a change number",
+        ),
+        (
+            r#"{"github": {"07": "open"}}"#,
+            "`github.07` is not a change number",
+        ),
+        (
+            r#"{"github": {"+7": "open"}}"#,
+            "`github.+7` is not a change number",
+        ),
+        (
+            r#"{"github": {"x": "open"}}"#,
+            "`github.x` is not a change number",
+        ),
+        (r#"{"github": {"7": "MERGED"}}"#, "`github.7` is \"MERGED\""),
+        (
+            r#"{"github": {"7": "completed"}}"#,
+            "`github.7` is \"completed\"",
+        ),
+        (r#"{"github": {"7": true}}"#, "`github.7` is true"),
+        // A key written twice is refused, not read as its last value.
+        (
+            r#"{"github": {"7": "open", "7": "merged"}}"#,
+            "the key `7` is written twice",
+        ),
+        (
+            r#"{"github": {"7": "open"}, "github": {"8": "merged"}}"#,
+            "the key `github` is written twice",
+        ),
+    ] {
+        let error = ChangeStates::parse(text).unwrap_err();
+        assert!(error.contains(says), "{text}: {error}");
+    }
 }
 
 /// A displaced Sysdig binding whose id `displaced` already holds keeps the
@@ -581,9 +827,25 @@ fn folding_twice_is_folding_once() {
         _ => Merged::Open,
     };
     let release = |platform: &str, tenant: &str| platform == S1 && tenant == T;
-    fold(&mut record, &mut shard, &answers, &release, None).expect("folds");
+    fold(
+        &mut record,
+        &mut shard,
+        &answers,
+        &release,
+        None,
+        &|_, _, _| true,
+    )
+    .expect("folds");
     let (once, once_shard) = (record.clone(), shard.clone());
-    let again = fold(&mut record, &mut shard, &answers, &release, None).expect("folds");
+    let again = fold(
+        &mut record,
+        &mut shard,
+        &answers,
+        &release,
+        None,
+        &|_, _, _| true,
+    )
+    .expect("folds");
     assert_eq!(record, once);
     assert_eq!(shard, once_shard);
     assert!(
@@ -638,4 +900,68 @@ fn a_merged_and_a_closed_change_move_the_binding() {
     assert_eq!(folded.bindings[0].closed, [(Forge::GitHub, 2)]);
     assert_eq!(shard.get(S1, T), Some("41"));
     assert!(record.is_empty());
+}
+
+/// The specification's change-states fixtures (deployment-state 1.25): each
+/// valid file is read, each invalid one refused.
+#[test]
+fn the_specifications_change_states_fixtures_read_as_specified() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../testdata/conformance/specifications-change-states");
+    for (folder, valid) in [("valid", true), ("invalid", false)] {
+        let mut seen = 0;
+        for entry in std::fs::read_dir(root.join(folder)).expect("the fixtures") {
+            let path = entry.expect("an entry").path();
+            let text = std::fs::read_to_string(&path).expect("UTF-8");
+            let read = ChangeStates::parse(&text);
+            assert_eq!(read.is_ok(), valid, "{}: {read:?}", path.display());
+            seen += 1;
+        }
+        assert!(seen >= 2, "{folder}: {seen}");
+    }
+    let all = std::fs::read_to_string(root.join("valid/all-forges.json")).expect("the fixture");
+    let states = ChangeStates::parse(&all).expect("valid");
+    let on = |forge, number| {
+        states.ask(&Change {
+            forge,
+            ..change(number, 1)
+        })
+    };
+    assert_eq!(on(Forge::Azure, 12), Merged::Closed);
+    assert_eq!(on(Forge::Azure, 13), Merged::MergedIntoDefault);
+    assert_eq!(on(Forge::GitHub, 57), Merged::Open);
+    assert_eq!(on(Forge::GitLab, 9), Merged::MergedIntoDefault);
+}
+
+/// HarfangLab keeps an id for a YARA file alone (deployment-state 1.24): a binding that is the
+/// rule's own uuid is a Sigma rule's derived address, folded as one (here, production does not
+/// derive it, so it moves to `duplicates` and the shard stays empty), and any other id is the
+/// tenant's, which moves to the shard.
+#[test]
+fn a_harfanglab_binding_equal_to_the_uuid_folds_as_derived_and_another_as_stored() {
+    let mut record = bound("harfanglab", UUID, &[change(1, 2)]);
+    let mut shard = shard();
+    let folded = run_deriving(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::Unknown)],
+        (true, Some(2)),
+        &|_, _, _| false,
+    );
+    assert_eq!(outcome(&folded), Outcome::Duplicate(json!(UUID)));
+    assert_eq!(shard.get("harfanglab", T), None);
+    assert_eq!(record.duplicates["harfanglab"][T], [json!(UUID)]);
+
+    let mut record = bound("harfanglab", "yara-7", &[change(1, 2)]);
+    let mut shard = self::shard();
+    let folded = run_deriving(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::Unknown)],
+        (true, Some(2)),
+        &|_, _, _| false,
+    );
+    assert_eq!(outcome(&folded), Outcome::Moved);
+    assert_eq!(shard.get("harfanglab", T), Some("yara-7"));
+    assert_eq!(record.get("harfanglab", T), None);
 }

@@ -42,6 +42,8 @@ pub(super) struct Rendering {
     pub named_warnings: &'static [&'static str],
     /// Whether the deploy's events are logged as they come.
     pub log_events: bool,
+    /// The events logged as they come where [`Self::log_events`] is off.
+    pub logged_events: &'static [&'static str],
     /// The warnings that say a deploy found nothing to do: the row is
     /// skipped, with this reason (Defender's `microsoft_defender_rule_absent`).
     pub skips: &'static [(&'static str, &'static str)],
@@ -160,6 +162,7 @@ const BASE: Rendering = Rendering {
     warning: WarningLine::Rule,
     named_warnings: &[],
     log_events: true,
+    logged_events: &[],
     skips: &[],
     lists_removed: &[],
     absent: |_| String::new(),
@@ -280,7 +283,14 @@ pub(super) const fn rendering(platform: PlatformId) -> Rendering {
             tenant_text: TenantText::Described,
             ..BASE
         },
-        PlatformId::Sentinel | PlatformId::Harfanglab => BY_UUID,
+        PlatformId::Sentinel => BY_UUID,
+        // The Sigma rule a YARA rule left is a warning, or an event when another source
+        // holds it (#4224); the request's own failures are the row's.
+        PlatformId::Harfanglab => Rendering {
+            warning: WarningLine::RuleWithCode,
+            logged_events: &[opentide_connectors::harfanglab::RULE_LEFTOVER],
+            ..BY_UUID
+        },
         PlatformId::MicrosoftDefender => Rendering {
             warning: WarningLine::Detail,
             skips: &[(
@@ -370,6 +380,9 @@ impl Sender<'_, '_> {
             RuleOutcome::Done { done, applied, .. } => {
                 self.log_done(at, &mut result, &done);
                 let adopted = Self::log_adopted(at, &done);
+                if platform == opentide_compile::harfanglab::PLATFORM {
+                    result.addressed.clone_from(&done.remote_id);
+                }
                 // The tenant already held the rule as requested: nothing
                 // was written (#1711); an `upsert` reads as what the tenant
                 // did (#1662, OT-3).
@@ -558,11 +571,14 @@ impl Sender<'_, '_> {
                 }
             }
         }
-        if !rendering.log_events {
-            return;
-        }
         let adopted = format!("{}_rule_adopted", at.platform);
-        for event in done.events.iter().filter(|event| event.name != adopted) {
+        for event in done.events.iter().filter(|event| {
+            if rendering.log_events {
+                event.name != adopted
+            } else {
+                rendering.logged_events.contains(&event.name.as_str())
+            }
+        }) {
             let field = |name: &str| {
                 event
                     .fields
@@ -575,6 +591,8 @@ impl Sender<'_, '_> {
                 rule_id = field("rule_id"),
                 definition_id = field("definition_id"),
                 changed = field("changed"),
+                sigma_rule = field("sigma_rule"),
+                yara_file = field("yara_file"),
                 "{}",
                 event.name
             );

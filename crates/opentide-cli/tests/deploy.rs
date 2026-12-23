@@ -140,10 +140,11 @@ fn a_dry_run_prints_the_plan_the_failing_rule_the_tally_and_the_note() {
          \n\
          sysdig · 1 tenant\n  \
            one\n    \
-             ✗ would fail  Rule b1  …0000000000b1  status STAGING\n    \
-             + create      Rule b2  …0000000000b2  status STAGING · by type at deploy 7\n\
+             ✗ would fail       Rule b1  …0000000000b1  status STAGING\n    \
+             + create or adopt  Rule b2  …0000000000b2  status STAGING · by type at deploy 7\n\
          \n\
-         Plan: 1 to create, 0 to update, 0 to disable, 0 to delete, 1 would fail\n\
+         Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 to create or adopt, \
+         1 would fail\n\
          dry run, nothing sent\n"
     );
     // The frame names the rule's file; the unset variable is a warning, not
@@ -179,7 +180,8 @@ fn quiet_keeps_the_frames_and_the_tally_and_drops_the_plan_and_the_note() {
     assert_eq!(ran.exit_code, 1);
     assert_eq!(
         ran.stdout,
-        "Plan: 1 to create, 0 to update, 0 to disable, 0 to delete, 1 would fail\n"
+        "Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 to create or adopt, \
+         1 would fail\n"
     );
     assert!(
         ran.stderr.starts_with("error[compile_failed]"),
@@ -793,4 +795,68 @@ fn a_dry_run_shows_a_renamed_sysdig_rule_as_a_replacement() {
     );
     assert_eq!(changes[0].get("replaces_name"), Some(&Json::str("Rule b2")));
     let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// `--dry-run` refuses a `--change-states` file the run itself would
+/// refuse, with the same code and exit 1, before it plans; a usable file
+/// changes nothing in the plan.
+#[test]
+fn a_dry_run_refuses_a_change_states_file_the_run_would_refuse() {
+    let ws = workspace();
+    let states = ws.join("states.json");
+    for (text, says) in [
+        (None, "could not be read"),
+        (
+            Some(r#"{"github": {"7": "open", "7": "merged"}}"#),
+            "the key `7` is written twice",
+        ),
+        (Some(r#"{"bitbucket": {}}"#), "`bitbucket` is not a forge"),
+    ] {
+        if let Some(text) = text {
+            std::fs::write(&states, text).unwrap();
+        }
+        let ran = deploy(
+            &ws,
+            &[
+                "--json",
+                "deploy",
+                "--strategy",
+                "PREVIEW",
+                "--all",
+                "--dry-run",
+                "--change-states",
+                states.to_str().unwrap(),
+            ],
+            &[],
+        );
+        assert_eq!(ran.exit_code, 1, "{}{}", ran.stdout, ran.stderr);
+        let document: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+        assert_eq!(
+            document["failure"]["code"], "change_states_invalid",
+            "{document}"
+        );
+        let message = document["failure"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(says), "{message}");
+    }
+    std::fs::write(&states, r#"{"github": {"7": "merged"}}"#).unwrap();
+    let with = deploy(
+        &ws,
+        &[
+            "deploy",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+            "--dry-run",
+            "--change-states",
+            states.to_str().unwrap(),
+        ],
+        &[],
+    );
+    let without = deploy(
+        &ws,
+        &["deploy", "--strategy", "PREVIEW", "--all", "--dry-run"],
+        &[],
+    );
+    assert_eq!(with.exit_code, without.exit_code);
+    assert_eq!(with.stdout, without.stdout);
 }

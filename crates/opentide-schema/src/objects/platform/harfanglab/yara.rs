@@ -8,7 +8,8 @@
 //!   signature;
 //! - [`derived_rule_name`], [`rule_name_problem`]: the rule name deploy
 //!   derives;
-//! - [`context_accepted`], [`decomposed_context`], [`deployed_signature`]:
+//! - [`context_accepted`], [`file_context`], [`decomposed_context`], [`os_names`],
+//!   [`deployed_os`], [`deployed_signature`]:
 //!   what deploy sends;
 //! - [`block_codes`]: the named check `harfanglab_rule_shape`.
 
@@ -125,6 +126,11 @@ pub mod codes {
     pub const IMPORT: &str = "harfanglab_yara_import";
     /// The rule name deploy derives from `name` is one libyara refuses.
     pub const RULE_NAME: &str = "harfanglab_yara_rule_name";
+    /// A `meta.os` value that is not `Windows`, `MacOS` or `Linux`, or a list that is empty or
+    /// names a system twice.
+    pub const YARA_OS: &str = "harfanglab_yara_os";
+    /// A numeric `meta.score` outside 0..100.
+    pub const YARA_SCORE: &str = "harfanglab_yara_score";
     /// An `include` directive, which no platform resolves.
     pub const INCLUDE: &str = "yara_include";
     /// A signature with no rule to deploy.
@@ -386,22 +392,97 @@ pub fn context_accepted(value: &str) -> bool {
         .all(|part| HARFANGLAB_CONTEXTS.contains(&part))
 }
 
-/// The meta `context` the decomposed form deploys: `file` rewritten from `os`.
+/// Whether `name` is a system the decomposed form's `meta.os` takes: `Windows`, `MacOS` or
+/// `Linux`, spelled so (harfanglab-1.0 1.21).
 #[must_use]
-pub fn decomposed_context(contexts: &[String], os: &str) -> String {
-    let file = OS_FILE_CONTEXT
+pub fn is_known_os(name: &str) -> bool {
+    OS_FILE_CONTEXT.iter().any(|(known, _)| *known == name)
+}
+
+/// Why harfanglab-1.0 1.21 refuses the decomposed form's `meta.os` (`harfanglab_yara_os`), the
+/// systems as written: a list written empty (`empty_list`), a value that is not a known system
+/// ([`is_known_os`]; one with a comma is told to be a list, #4372), or a system named twice.
+/// `None` when it is valid.
+#[must_use]
+pub fn os_problem(systems: &[&str], empty_list: bool) -> Option<String> {
+    if empty_list {
+        return Some("meta.os is an empty list".to_owned());
+    }
+    if let Some(name) = systems.iter().find(|name| !is_known_os(name)) {
+        let hint = if name.contains(',') {
+            "; write several systems as a list, as in [Windows, Linux]"
+        } else {
+            ""
+        };
+        return Some(format!(
+            "meta.os {} is not Windows, MacOS or Linux{hint}",
+            quote(name)
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    systems
         .iter()
-        .find(|(name, _)| *name == os)
-        .map(|(_, file)| *file);
+        .find(|name| !seen.insert(**name))
+        .map(|name| format!("meta.os names {name} twice"))
+}
+
+/// What the decomposed form deploys for the context `file`, by `os`: each system's file context
+/// in the order written (harfanglab-1.0 1.14, #4222), `file` itself when none is known.
+#[must_use]
+pub fn file_context(os: &[&str]) -> String {
+    let files: Vec<&str> = os
+        .iter()
+        .filter_map(|name| {
+            OS_FILE_CONTEXT
+                .iter()
+                .find(|(known, _)| known == name)
+                .map(|(_, file)| *file)
+        })
+        .collect();
+    if files.is_empty() {
+        "file".to_owned()
+    } else {
+        files.join(",")
+    }
+}
+
+/// The meta `context` the decomposed form deploys: `file` rewritten from `os`
+/// ([`file_context`]), every other context kept in place.
+#[must_use]
+pub fn decomposed_context(contexts: &[String], os: &[&str]) -> String {
+    let file = file_context(os);
     contexts
         .iter()
-        .map(|context| match file {
-            Some(file) if context == "file" => file,
-            _ => context.as_str(),
+        .map(|context| {
+            if context == "file" {
+                file.as_str()
+            } else {
+                context.as_str()
+            }
         })
         .collect::<Vec<_>>()
         .join(",")
 }
+
+/// The systems a `meta.os` *node* names: one string, or the strings of a
+/// list, in order; nothing for any other value.
+#[must_use]
+pub fn os_names(os: Option<Node<'_>>) -> Vec<&str> {
+    match os.map(|os| (os, os.value())) {
+        Some((os, Value::Str(_))) => os.as_str().into_iter().collect(),
+        Some((_, Value::Seq(items))) => items.iter().filter_map(|item| item.as_str()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The meta `os` line's value: the systems joined with commas (`Windows,Linux`).
+#[must_use]
+pub fn deployed_os(os: &[&str]) -> String {
+    os.join(",")
+}
+
+/// The lowest and highest numeric meta `score` (harfanglab-1.0 1.14).
+pub const SCORE_RANGE: std::ops::RangeInclusive<i64> = 0..=100;
 
 /// `signature` as deploy sends it: `\n` line endings, and a trailing newline
 /// if it has none. yara-1.0 allows nothing else: blank lines, at the end or
@@ -462,6 +543,29 @@ pub fn block_codes(block: Node<'_>) -> BTreeSet<&'static str> {
             && section_header_pattern().is_match(body)
         {
             found.insert(codes::SECTION_HEADER);
+        }
+    }
+    if let Some(meta) = entry(yara, "meta") {
+        // A value that is not a string is the schema check's type error.
+        if let Some(os) = entry(meta, "os") {
+            let problem = match os.value() {
+                Value::Seq(systems) => {
+                    let names: Vec<&str> = systems
+                        .iter()
+                        .filter_map(|system| system.as_str())
+                        .collect();
+                    os_problem(&names, systems.is_empty())
+                }
+                _ => os.as_str().and_then(|name| os_problem(&[name], false)),
+            };
+            if problem.is_some() {
+                found.insert(codes::YARA_OS);
+            }
+        }
+        if let Some(Value::Int(score)) = entry(meta, "score").map(Node::value)
+            && !SCORE_RANGE.contains(&score)
+        {
+            found.insert(codes::YARA_SCORE);
         }
     }
     if let Some(Value::Seq(imports)) = entry(yara, "imports").map(Node::value)
@@ -626,7 +730,7 @@ pub fn advisories(signature: &str) -> Vec<YaraAdvisory> {
 /// (harfanglab-1.0 1.3); deploy writes no `context` for an empty list. A
 /// `context` that is not a list of strings is the schema check's finding.
 #[must_use]
-pub fn decomposed_advisory(contexts: Node<'_>, os: Option<&str>) -> Option<(&'static str, String)> {
+pub fn decomposed_advisory(contexts: Node<'_>, os: &[&str]) -> Option<(&'static str, String)> {
     let Value::Seq(items) = contexts.value() else {
         return None;
     };
@@ -642,7 +746,7 @@ pub fn decomposed_advisory(contexts: Node<'_>, os: Option<&str>) -> Option<(&'st
                 .to_owned(),
         ));
     }
-    let written = decomposed_context(&contexts, os.unwrap_or_default());
+    let written = decomposed_context(&contexts, os);
     if context_accepted(&written) {
         return None;
     }
@@ -721,6 +825,110 @@ mod tests {
     }
 
     #[test]
+    fn block_codes_of_the_structured_meta() {
+        // #4222: `os` one system or a list of distinct ones, `score` a word or 0..100.
+        let meta = |meta: &str| block(&format!("yara: {{condition: x, meta: {meta}}}"));
+        assert!(meta("{os: Windows, score: High}").is_empty());
+        assert!(meta("{os: [Windows, Linux], score: 0}").is_empty());
+        assert!(meta("{os: [MacOS], score: 100}").is_empty());
+        assert_eq!(meta("{os: []}"), BTreeSet::from([codes::YARA_OS]));
+        assert_eq!(
+            meta("{os: [Linux, Windows, Linux]}"),
+            BTreeSet::from([codes::YARA_OS])
+        );
+        assert_eq!(meta("{score: 101}"), BTreeSet::from([codes::YARA_SCORE]));
+        assert_eq!(meta("{score: -1}"), BTreeSet::from([codes::YARA_SCORE]));
+        assert_eq!(
+            meta("{os: [], score: 200}"),
+            BTreeSet::from([codes::YARA_OS, codes::YARA_SCORE])
+        );
+        // A meta that is not a mapping is the schema check's.
+        assert!(block("yara: {condition: x, meta: [os]}").is_empty());
+    }
+
+    #[test]
+    fn block_codes_refuse_an_os_that_is_not_a_known_system() {
+        // #4372, harfanglab-1.0 1.21: each value, alone or in a list, is one of three systems.
+        let meta = |meta: &str| block(&format!("yara: {{condition: x, meta: {meta}}}"));
+        for os in ["Windows", "MacOS", "Linux", "[Windows, MacOS, Linux]"] {
+            assert!(meta(&format!("{{os: {os}}}")).is_empty(), "{os}");
+        }
+        for os in [
+            "Plan9",
+            "''",
+            "'Windows,Linux'",
+            "windows",
+            "macOS",
+            "LINUX",
+            "[Windows, Plan9]",
+            "[linux]",
+            "['Windows,Linux']",
+        ] {
+            assert_eq!(
+                meta(&format!("{{os: {os}}}")),
+                BTreeSet::from([codes::YARA_OS]),
+                "{os}"
+            );
+        }
+        // A value that is not a string is the schema check's type error.
+        assert!(meta("{os: 3}").is_empty());
+    }
+
+    #[test]
+    fn the_os_problem_says_what_to_write() {
+        assert_eq!(os_problem(&["Windows", "Linux"], false), None);
+        assert_eq!(
+            os_problem(&[], true).as_deref(),
+            Some("meta.os is an empty list")
+        );
+        assert_eq!(
+            os_problem(&["Plan9"], false).as_deref(),
+            Some("meta.os \"Plan9\" is not Windows, MacOS or Linux")
+        );
+        assert_eq!(
+            os_problem(&["Windows,Linux"], false).as_deref(),
+            Some(
+                "meta.os \"Windows,Linux\" is not Windows, MacOS or Linux; write several systems \
+                 as a list, as in [Windows, Linux]"
+            )
+        );
+        assert_eq!(
+            os_problem(&["Linux", "Windows", "Linux"], false).as_deref(),
+            Some("meta.os names Linux twice")
+        );
+        assert!(is_known_os("MacOS"));
+        assert!(!is_known_os("macos"));
+        assert!(!is_known_os(""));
+    }
+
+    #[test]
+    fn os_is_written_as_deploy_writes_it() {
+        assert_eq!(file_context(&["Windows"]), "file.pe");
+        assert_eq!(file_context(&["Windows", "Linux"]), "file.pe,file.elf");
+        assert_eq!(file_context(&["MacOS", "Plan9"]), "file.macho");
+        assert_eq!(file_context(&["Plan9"]), "file");
+        assert_eq!(file_context(&[]), "file");
+        let contexts = ["memory".to_owned(), "file".to_owned()];
+        assert_eq!(
+            decomposed_context(&contexts, &["Linux", "Windows"]),
+            "memory,file.elf,file.pe"
+        );
+        assert_eq!(deployed_os(&["Windows", "Linux"]), "Windows,Linux");
+        assert_eq!(deployed_os(&["MacOS"]), "MacOS");
+        let names = |yaml: &str| {
+            let document = crate::node::load(yaml).unwrap();
+            os_names(document.root_node().unwrap().get("os"))
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("os: Linux"), ["Linux"]);
+        assert_eq!(names("os: [Windows, 3, MacOS]"), ["Windows", "MacOS"]);
+        assert!(names("os: 3").is_empty());
+        assert!(names("other: 3").is_empty());
+    }
+
+    #[test]
     fn rule_names_and_texts_follow_deploy() {
         assert_eq!(derived_rule_name("Cmd String-Exec"), "cmd_string_exec");
         assert_eq!(derived_rule_name("2024 Loader"), "rule_2024_loader");
@@ -738,8 +946,8 @@ mod tests {
         assert!(context_accepted("file.pe,memory"));
         assert!(!context_accepted("file, memory"));
         let contexts = ["file".to_owned(), "memory".to_owned()];
-        assert_eq!(decomposed_context(&contexts, "Linux"), "file.elf,memory");
-        assert_eq!(decomposed_context(&contexts, "Plan9"), "file,memory");
+        assert_eq!(decomposed_context(&contexts, &["Linux"]), "file.elf,memory");
+        assert_eq!(decomposed_context(&contexts, &["Plan9"]), "file,memory");
     }
 
     #[test]
@@ -843,22 +1051,23 @@ mod tests {
     fn the_decomposed_context_is_read_as_deploy_writes_it() {
         // #1614: an empty list, a list deploy turns into an accepted value,
         // one it turns into a refused one, and values it does not read.
-        let advisory = |yaml: &str, os: Option<&str>| {
+        let advisory = |yaml: &str, os: &[&str]| {
             let document = crate::node::load(yaml).unwrap();
             decomposed_advisory(document.root_node().unwrap(), os)
         };
-        let (code, message) = advisory("[]", None).unwrap();
+        let (code, message) = advisory("[]", &[]).unwrap();
         assert_eq!(code, "yara_meta_missing");
         assert!(message.starts_with("meta.context is empty"), "{message}");
-        assert_eq!(advisory("[file, memory]", Some("Windows")), None);
-        let (code, message) = advisory("[disk]", Some("Windows")).unwrap();
+        assert_eq!(advisory("[file, memory]", &["Windows"]), None);
+        assert_eq!(advisory("[file]", &["Windows", "Linux"]), None);
+        let (code, message) = advisory("[disk]", &["Windows"]).unwrap();
         assert_eq!(code, "harfanglab_yara_context");
         assert!(
             message.starts_with("meta.context deploys as context \"disk\"; HarfangLab expects "),
             "{message}"
         );
-        assert_eq!(advisory("file", None), None);
-        assert_eq!(advisory("[file, 1]", None), None);
+        assert_eq!(advisory("file", &[]), None);
+        assert_eq!(advisory("[file, 1]", &[]), None);
     }
 
     #[test]

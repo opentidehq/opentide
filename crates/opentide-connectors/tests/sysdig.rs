@@ -9,6 +9,7 @@
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
 mod cassette_support;
+mod held_port;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -114,6 +115,8 @@ fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&st
         replaces: None,
         landed: landed.iter().map(|write| (*write).to_owned()).collect(),
         gone: false,
+        marked: Vec::new(),
+        lost: false,
     }
 }
 
@@ -1025,7 +1028,7 @@ fn sysdig_a_create_whose_connection_drops_after_sending_is_unconfirmed() {
 fn sysdig_a_create_that_never_left_is_the_tenant_unreachable() {
     use opentide_connectors::connector::{DeployRequest, DeployScope, Operation};
     use std::io::{BufRead, BufReader, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (listener, _held) = held_port::listener();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
         // The policy listing, then the name check.
@@ -2334,9 +2337,9 @@ fn sysdig_a_gateway_answer_resends_a_get_and_never_a_post() {
     assert_eq!(
         error.failure.message,
         "create rule: HTTP 503: Service Unavailable; Sysdig may have created the rule, so it is \
-         not sent again. If it did, the next create of this name fails with \
-         sysdig_rule_name_taken: delete that rule in Sysdig, or record its id in deployment \
-         state"
+         not sent again (the lookup before the create cannot see it). If it did, the next \
+         deploy finds it by its opentide marker tag and adopts it: there is nothing to delete \
+         or record by hand"
     );
     assert_eq!(
         error

@@ -72,6 +72,7 @@ impl Run<'_> {
             skip_promotion: args.skip_promotion,
             skip_unconfigured: args.skip_unconfigured,
             persist_state_externally: args.persist_state_externally,
+            change_states: args.change_states.clone(),
             prune: parsed.prune,
             retire_definitions: parsed.retire_definitions,
             allow_bulk: parsed.allow_bulk,
@@ -165,6 +166,32 @@ impl Run<'_> {
                     &self.cwd,
                     self.env,
                     &replay.state_commit,
+                );
+                self.emit_report(&report, out, err)
+            }
+            Some(Command::RetireStaging(retire)) => {
+                if self.interrupted() {
+                    return Ok(INTERRUPTED_EXIT_CODE);
+                }
+                let interrupt = &self.host.interrupt;
+                let interrupted = || interrupt.requested();
+                let registry = crate::plugins::registry(
+                    &opentide_connectors::Environment::from_pairs(self.env.iter()),
+                );
+                let report = crate::commands::deploy_retire_staging::report(
+                    &crate::commands::deploy_retire_staging::Args {
+                        closed_unmerged: retire.closed_unmerged.clone(),
+                        forge: retire.forge.clone(),
+                        change_states: retire.change_states.clone(),
+                    },
+                    &crate::commands::deploy_retire_staging::Context {
+                        repo: self.globals.repo.as_deref(),
+                        env: self.env,
+                        cwd: &self.cwd,
+                        proxy: self.globals.proxy.as_deref(),
+                        interrupted: &interrupted,
+                        registry: &registry,
+                    },
                 );
                 self.emit_report(&report, out, err)
             }

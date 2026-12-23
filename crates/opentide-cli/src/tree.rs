@@ -1518,9 +1518,15 @@ pub struct DeployArgs {
     pub skip_unconfigured: bool,
     #[arg(
         long = "persist-state-externally",
-        help = "Allow creates on a platform that keeps vendor ids and does not adopt by marker, or a platform plugin, in a CI run other than a RELEASE run on a push; this pipeline must commit .opentide/states/deployment/ itself"
+        help = "In a CI run other than a RELEASE run on a push, write .opentide/states/deployment/ rather than the inflight id record, and allow the creates refused as deployment_state_unpersisted (a platform plugin's rules); this pipeline must commit .opentide/states/ itself"
     )]
     pub persist_state_externally: bool,
+    #[arg(
+        long = "change-states",
+        value_name = "FILE",
+        help = "A JSON file of what the forge says of each pull or merge request, {\"github\": {\"41\": \"merged\"}}: merged (into the default branch), open or closed. A RELEASE run on a push reads it to fold the inflight id records; the generated CI jobs will write it (planned, #4228). Without it, a change counts as merged only when the rule's version says so, and never displaces"
+    )]
+    pub change_states: Option<String>,
     #[arg(
         long = "allow-bulk",
         help = "Deploy even when a tenant would have more rules changed than max_changed_rules allows ([deployment] in deployment.toml, 50 by default). Also set by OPENTIDE_ALLOW_BULK=1. --all is exempt, but not its --prune retirements"
@@ -1564,6 +1570,30 @@ pub struct DeployReplayStateArgs {
 /// `opentide deploy migrate-state`.
 #[derive(Debug, Args)]
 pub struct DeployMigrateStateArgs {}
+
+/// `opentide deploy retire-staging`.
+#[derive(Debug, Args)]
+pub struct DeployRetireStagingArgs {
+    #[arg(
+        long = "closed-unmerged",
+        help = "Number of a pull or merge request that closed without merging (repeatable)",
+        value_name = "NUMBER"
+    )]
+    pub closed_unmerged: Vec<u64>,
+    #[arg(
+        long = "forge",
+        help = "Forge the --closed-unmerged numbers belong to: github, gitlab or azure (default: the CI's)",
+        value_name = "FORGE",
+        value_parser = ["github", "gitlab", "azure"]
+    )]
+    pub forge: Option<String>,
+    #[arg(
+        long = "change-states",
+        help = "JSON file of the forge's answers ({\"github\": {\"41\": \"merged|open|closed\"}}); only closed counts, as --closed-unmerged",
+        value_name = "FILE"
+    )]
+    pub change_states: Option<String>,
+}
 
 /// `opentide rules`.
 #[derive(Debug, Args)]
@@ -2551,6 +2581,13 @@ pub enum DeployCommand {
         after_help = "Examples:\n  $ opentide deploy replay-state HEAD"
     )]
     ReplayState(DeployReplayStateArgs),
+    #[command(
+        name = "retire-staging",
+        about = "Delete closed pull requests' staging copies (CI staging cleanup)",
+        long_about = "Delete closed pull requests' staging copies (CI staging cleanup).\n\nReads every inflight id record under .opentide/inflight/deployment/: the\nchanges --closed-unmerged and --change-states name closed without merging\nleave every list, and a binding no open or merged change holds is deleted\non its staging tenant, as is every displaced and duplicates id, after the ownership check and, on a\ntenant that accepts RELEASE, the default-branch guard. Each record is\nwritten as the deletes leave it; a delete that fails keeps its entry for\nthe next run (staging_retire_failed, exit 1). Run it on a checkout of the\nfetched default-branch tip (staging_tip_unread otherwise). Writes no shard.",
+        after_help = "Examples:\n  $ opentide deploy retire-staging --closed-unmerged 41\n  $ opentide deploy retire-staging --change-states states.json\n  $ opentide --json deploy retire-staging --forge gitlab --closed-unmerged 7"
+    )]
+    RetireStaging(DeployRetireStagingArgs),
     #[command(
         name = "metadata",
         about = "Reserved for a future metadata deployment implementation.",

@@ -247,6 +247,7 @@ fn reason(row: &Row, endpoint: &str, status: u16) -> String {
     let auditor = registry.get(row.id).unwrap().auditor().unwrap();
     let body = (row.body)();
     let request = AuditRequest {
+        uuid: None,
         rule_id: row.rule_id.into(),
         expect: Expect::Present,
         disabled: false,

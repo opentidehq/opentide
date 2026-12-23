@@ -242,6 +242,7 @@ pub fn audit_held(
         )),
         // A disable creates nothing for a rule it does not find.
         Expect::Present if request.disabled && held.is_none() => Ok(Audit {
+            found: None,
             state: AuditState::InSync,
             differences: Vec::new(),
             held: None,
@@ -409,6 +410,7 @@ mod tests {
 
     fn request(body: &str, expect: Expect, disabled: bool) -> AuditRequest {
         AuditRequest {
+            uuid: None,
             rule_id: "ru_1".to_owned(),
             expect,
             disabled,

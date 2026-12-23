@@ -790,7 +790,8 @@ class CrowdstrikeDetails:
     @property
     def description(self, /) -> str | None:
         """
-        Falcon description. Deploy uses the Tide rule `description` when omitted.
+        Falcon description. Deploy uses the Tide rule `description` when omitted,
+        and appends the opentide marker line.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> CrowdstrikeDetails:
         """
@@ -7663,6 +7664,15 @@ class HarfangLabSigmaSelection:
         """
         Event field (`Image`, `CommandLine`).
         """
+    @property
+    def group(self, /) -> str | None:
+        """
+        OR group within the selection `name`. The entries of one name that carry a group become
+        a Sigma list of maps, one map per group in the order each group first appears, which
+        matches when any map matches; the group names are not written. Either every entry of a
+        name has a group or none does (`harfanglab_sigma_group_mixed`). Not empty
+        (`harfanglab_sigma_empty`).
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabSigmaSelection:
         """
         A copy, with `update`'s fields replaced; the result is
@@ -7788,7 +7798,7 @@ class HarfangLabYara:
     def strings(self, /) -> str | None:
         """
         Decomposed form: YARA string section body, one definition per line, without the
-        `strings:` header. Required without `signature`.
+        `strings:` header. Optional: without it, the rule has no `strings:` section.
         """
 
 @final
@@ -7818,8 +7828,9 @@ class HarfangLabYaraMeta:
     @property
     def context(self, /) -> list[str]:
         """
-        Scan contexts. The value `file` is rewritten from `os`: `Windows` → `file.pe`, `MacOS` →
-        `file.macho`, `Linux` → `file.elf`. Other context values are kept.
+        Scan contexts. The value `file` is rewritten from `os`, each OS in the order written:
+        `Windows` → `file.pe`, `MacOS` → `file.macho`, `Linux` → `file.elf`, so `os: [Windows,
+        Linux]` writes `file.pe,file.elf`. Other context values are kept in place.
         """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> HarfangLabYaraMeta:
         """
@@ -7855,16 +7866,17 @@ class HarfangLabYaraMeta:
         `model_validate` of a JSON document.
         """
     @property
-    def os(self, /) -> str:
+    def os(self, /) -> str | list[str]:
         """
-        `Windows`, `MacOS`, or `Linux`. Also written to meta `os`.
+        `Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to
+        meta `os`, a list joined with commas (`os = "Windows,Linux"`).
         """
     @property
-    def score(self, /) -> str | None:
+    def score(self, /) -> str | int | None:
         """
-        `Informational`, `Low`, `Medium`, `High`, or `Critical`. A known value overrides the score
-        taken from `response.alert_severity`. An unknown value falls back to that severity, then to
-        50.
+        `Informational`, `Low`, `Medium`, `High`, or `Critical`, or a number from 0 to 100. A
+        number is written as the meta `score`; a known word overrides the score taken from
+        `response.alert_severity`. An unknown word falls back to that severity, then to 50.
         """
 
 @final

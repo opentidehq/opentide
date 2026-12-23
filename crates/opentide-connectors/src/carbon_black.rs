@@ -2080,6 +2080,7 @@ mod tests {
 
     fn audit_request(body: Json, expect: Expect, disabled: bool) -> AuditRequest {
         AuditRequest {
+            uuid: None,
             rule_id: "u-1".into(),
             expect,
             disabled,

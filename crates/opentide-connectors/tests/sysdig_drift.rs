@@ -43,6 +43,7 @@ fn held() -> String {
 
 fn request(disabled: bool, expect: Expect) -> AuditRequest {
     AuditRequest {
+        uuid: None,
         rule_id: RULE.into(),
         expect,
         disabled,

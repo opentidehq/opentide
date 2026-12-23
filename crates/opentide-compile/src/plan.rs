@@ -1924,6 +1924,27 @@ pub fn action(
     .name()
 }
 
+/// Whether the rule of *block* is addressed by its uuid on *platform*, though
+/// the platform keeps ids: a HarfangLab Sigma rule (harfanglab-1.0 1.18), which
+/// keeps no deployment state and never adopts; a YARA file's id is the tenant's.
+/// The `sigma` key decides first, as the block's kind does.
+#[must_use]
+pub fn keeps_no_id(platform: &str, block: Option<&Json>) -> bool {
+    let has = |kind: &str| {
+        block
+            .and_then(|block| block.get(kind))
+            .is_some_and(|value| !value.is_null())
+    };
+    platform == crate::harfanglab::PLATFORM && (has("sigma") || !has("yara"))
+}
+
+/// [`action`] for a rule [`keeps_no_id`] says is addressed by its uuid:
+/// `upsert`, `disable` or `delete`.
+#[must_use]
+pub fn action_by_uuid(statuses: &Statuses, has_tenant: bool, status: &str) -> &'static str {
+    action_of(statuses.strategy(status).ok(), false, has_tenant, false).name()
+}
+
 /// What a change does on a platform.
 #[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2457,6 +2478,660 @@ pub fn bulk(changes: &[Change], limit: usize) -> Vec<Bulk> {
     over
 }
 
+/// The files under `parts` (each a list of names, appended to `found`): the
+/// `.yaml` and `.yml` files of each folder down to `MAX_DEPTH` names, links
+/// not followed.
+///
+/// Proved (#2653): what it lists and finds is `walked_from` the start: each
+/// folder listed once and each file found once (an entry whose name an
+/// earlier entry of the same listing has is skipped), a folder entered only
+/// as a `Folder` entry of a folder listed (never a `Link`) and never deeper
+/// than `MAX_DEPTH` names; each listing is what `folders` list there (one
+/// that cannot be listed has no entries); and nothing is left out
+/// (`complete_from`): of each listing's entries, the first of each name,
+/// every `Folder` within `MAX_DEPTH` names is listed and every `Yaml` file
+/// found. It ends (`decreases` the depth left).
+///
+/// The work bound (#2653): the folders it lists, in order, are the folders
+/// of the walk (`log`, a ghost record of each `Folders::list`), which has
+/// no duplicates: each folder is listed at most once.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the proof's steps are most of its lines"
+)]
+// The routing proofs in this module (#2937) give the solver more to read:
+// at the default rlimit this walk's proof runs out (seen on #3119).
+#[verus_verify(rlimit(20))]
+#[verus_spec(walked =>
+    with
+        Tracked(log): Tracked<&mut Seq<Seq<Seq<char>>>>
+    requires
+        old(parts)@.len() <= MAX_DEPTH,
+    ensures
+        *final(log) == *old(log) + walked@.0,
+        final(parts)@ == old(parts)@,
+        final(found)@.len() >= old(found)@.len(),
+        final(found)@.subrange(0, old(found)@.len() as int) == old(found)@,
+        walked_from(
+            path(old(parts)@),
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+        ),
+        walked@.1 == listings_of(folders, walked@.0),
+        walked@.0.len() > 0 && walked@.0[0] == path(old(parts)@),
+        complete_from(
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+            0,
+        ),
+    decreases MAX_DEPTH - old(parts)@.len(),
+)]
+pub fn walk_folders_logged<F: Folders>(
+    folders: &F,
+    parts: &mut Vec<String>,
+    found: &mut Vec<Vec<String>>,
+) -> Ghost<FolderWalk> {
+    proof_decl! { let ghost start = path(parts@); }
+    proof_decl! { let ghost base = found@.len() as int; }
+    proof_decl! { let ghost first = found@; }
+    let Some(entries) = verus_exec_expr!(folders.list(parts.as_slice(), Tracked(&mut *log))) else {
+        proof_decl! { let ghost listed: Seq<Seq<Seq<char>>> = seq![start]; }
+        proof_decl! { let ghost listings: Seq<Seq<Listed>> = seq![Seq::empty()]; }
+        proof! {
+            assert(paths(found@.subrange(base, found@.len() as int)) =~= Seq::<
+                Seq<Seq<char>>,
+            >::empty());
+            assert(found@.subrange(0, base) =~= found@);
+            assert(start.subrange(0, start.len() as int) =~= start);
+            assert(listed.no_duplicates());
+            assert(listings =~= listings_of(folders, listed));
+            assert(*log =~= *old(log) + listed);
+        }
+        return verus_exec_expr!(Ghost((listed, listings)));
+    };
+    proof_decl! { let ghost mut listed: Seq<Seq<Seq<char>>> = seq![start]; }
+    proof_decl! { let ghost mut listings: Seq<Seq<Listed>> = seq![entries@]; }
+    let mut names = StringHashSet::new();
+    let mut k = 0;
+    proof! {
+        assert(found@.subrange(0, base) =~= found@);
+        assert(paths(found@.subrange(base, found@.len() as int)) =~= Seq::<
+            Seq<Seq<char>>,
+        >::empty());
+        assert(start.subrange(0, start.len() as int) =~= start);
+        assert(listed.no_duplicates());
+        assert(listings =~= listings_of(folders, listed));
+        assert(*log =~= *old(log) + listed);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= k <= entries@.len(),
+            path(parts@) == start,
+            parts@ == old(parts)@,
+            parts@.len() <= MAX_DEPTH,
+            found@.len() >= base,
+            base == first.len(),
+            found@.subrange(0, base) == first,
+            first == old(found)@,
+            names.well_formed(),
+            listed.len() > 0,
+            listed[0] == start,
+            listings[0] == entries@,
+            walked_from(start, listed, listings, paths(found@.subrange(base, found@.len() as int))),
+            forall|i: int|
+                #![trigger listed[i]]
+                1 <= i < listed.len() ==> listed[i].len() > start.len() && names@.contains(
+                    listed[i][start.len() as int],
+                ),
+            forall|i: int|
+                #![trigger found@[i]]
+                base <= i < found@.len() ==> path(found@[i]@).len() > start.len()
+                    && names@.contains(path(found@[i]@)[start.len() as int]),
+            listings == listings_of(folders, listed),
+            *log == *old(log) + listed,
+            forall|t: Seq<char>| #[trigger]
+                names@.contains(t) <==> exists|j: int|
+                    0 <= j < k && (#[trigger] entries@[j]).name@ == t,
+            complete_from(listed, listings, paths(found@.subrange(base, found@.len() as int)), 1),
+            forall|j: int|
+                0 <= j < k && first_named(entries@, j) ==> #[trigger] entry_walked(
+                    listed,
+                    listings,
+                    paths(found@.subrange(base, found@.len() as int)),
+                    0,
+                    j,
+                ),
+        decreases entries@.len() - k,
+    ))]
+    while k < entries.len() {
+        let entry = &entries[k];
+        proof_decl! { let ghost old_names = names@; }
+        proof_decl! { let ghost old_found = found@; }
+        proof_decl! { let ghost old_listed = listed; }
+        proof_decl! { let ghost old_listings = listings; }
+        proof_decl! { let ghost name = entry.name@; }
+        if names.contains(entry.name.as_str()) {
+            proof! {
+                assert forall|i: int|
+                    #![trigger listed[i]]
+                    1 <= i < listed.len() implies listed[i].len() > start.len() && names@.contains(
+                    listed[i][start.len() as int],
+                ) by {
+                    assert(old_names.contains(listed[i][start.len() as int]));
+                }
+                assert forall|i: int| #![trigger found@[i]] base <= i < found@.len() implies path(
+                    found@[i]@,
+                ).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]) by {
+                    assert(old_names.contains(path(found@[i]@)[start.len() as int]));
+                }
+                assert(entries@[k as int].name@ == name);
+                assert(!first_named(entries@, k as int)) by {
+                    let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == name;
+                    assert(entries@[j].name@ == entries@[k as int].name@);
+                }
+                assert forall|t: Seq<char>| #[trigger]
+                    names@.contains(t) <==> exists|j: int|
+                        0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t by {
+                    if exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t {
+                        let j = choose|j: int|
+                            0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t;
+                        if j == k {
+                            assert(t == name);
+                        }
+                    }
+                    if names@.contains(t) {
+                        let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t;
+                        assert(0 <= j < k + 1);
+                    }
+                }
+            }
+        } else {
+            names.insert(entry.name.clone());
+            proof! {
+                assert(entries@[k as int].name@ == name);
+                assert(first_named(entries@, k as int)) by {
+                    assert forall|j: int| 0 <= j < k implies (#[trigger] entries@[j]).name@
+                        != entries@[k as int].name@ by {
+                        if entries@[j].name@ == name {
+                            assert(old_names.contains(name));
+                        }
+                    }
+                }
+                assert forall|t: Seq<char>| #[trigger]
+                    names@.contains(t) <==> exists|j: int|
+                        0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t by {
+                    if exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t {
+                        let j = choose|j: int|
+                            0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t;
+                        if j < k {
+                            assert(old_names.contains(t));
+                        }
+                    }
+                    if names@.contains(t) && t != name {
+                        assert(old_names.contains(t));
+                        let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t;
+                        assert(0 <= j < k + 1);
+                    }
+                    if t == name {
+                        assert(entries@[k as int].name@ == t);
+                    }
+                }
+            }
+            if matches!(entry.kind, Kind::Folder) && parts.len() < MAX_DEPTH {
+                proof_decl! { let ghost old_parts = parts@; }
+                parts.push(entry.name.clone());
+                proof! {
+                    lemma_path_push(old_parts, entry.name);
+                }
+                proof_decl! { let ghost before_log = *log; }
+                proof_with! { Tracked(&mut *log) }
+                let _child = walk_folders_logged(folders, parts, found);
+                parts.pop();
+                proof! {
+                    assert(parts@ =~= old_parts);
+                    let child_start = start.push(name);
+                    let sub = _child@.0;
+                    let sub_listings = _child@.1;
+                    let files = paths(found@.subrange(base, found@.len() as int));
+                    let old_files = paths(old_found.subrange(base, old_found.len() as int));
+                    let new_files = paths(
+                        found@.subrange(old_found.len() as int, found@.len() as int),
+                    );
+                    assert(found@.subrange(base, found@.len() as int) =~= old_found.subrange(
+                        base,
+                        old_found.len() as int,
+                    ) + found@.subrange(old_found.len() as int, found@.len() as int));
+                    assert(files =~= old_files + new_files);
+                    assert(found@.subrange(0, base) =~= found@.subrange(
+                        0,
+                        old_found.len() as int,
+                    ).subrange(0, base));
+                    assert forall|i: int| 0 <= i < old_found.len() implies #[trigger] found@[i]
+                        == old_found[i] by {
+                        assert(found@[i] == found@.subrange(0, old_found.len() as int)[i]);
+                    }
+                    listed = old_listed + sub;
+                    listings = old_listings + sub_listings;
+                    assert(listings[0] == entries@);
+                    assert(listed[0] == start);
+                    assert(lists(entries@, name, Kind::Folder)) by {
+                        assert(entries@[k as int].name@ == name);
+                    }
+                    assert(child_start.drop_last() =~= start);
+                    // Each listed once.
+                    assert forall|i: int, j: int|
+                        0 <= i < listed.len() && 0 <= j < listed.len() && i != j implies listed[i]
+                        != listed[j] by {
+                        if i < old_listed.len() && j < old_listed.len() {
+                            assert(listed[i] == old_listed[i] && listed[j] == old_listed[j]);
+                        } else if i >= old_listed.len() && j >= old_listed.len() {
+                            assert(listed[i] == sub[i - old_listed.len()]);
+                            assert(listed[j] == sub[j - old_listed.len()]);
+                        } else {
+                            let a = if i < old_listed.len() {
+                                i
+                            } else {
+                                j
+                            };
+                            let b = if i < old_listed.len() {
+                                j
+                            } else {
+                                i
+                            };
+                            assert(listed[b] == sub[b - old_listed.len()]);
+                            lemma_through(start, name, sub[b - old_listed.len()]);
+                            assert(listed[a] == old_listed[a]);
+                            if a > 0 {
+                                assert(old_names.contains(old_listed[a][start.len() as int]));
+                            }
+                        }
+                    }
+                    // Each file once.
+                    assert forall|i: int, j: int|
+                        0 <= i < files.len() && 0 <= j < files.len() && i != j implies files[i]
+                        != files[j] by {
+                        if i < old_files.len() && j < old_files.len() {
+                            assert(files[i] == old_files[i] && files[j] == old_files[j]);
+                        } else if i >= old_files.len() && j >= old_files.len() {
+                            assert(files[i] == new_files[i - old_files.len()]);
+                            assert(files[j] == new_files[j - old_files.len()]);
+                        } else {
+                            let a = if i < old_files.len() {
+                                i
+                            } else {
+                                j
+                            };
+                            let b = if i < old_files.len() {
+                                j
+                            } else {
+                                i
+                            };
+                            assert(files[b] == new_files[b - old_files.len()]);
+                            lemma_through(start, name, new_files[b - old_files.len()]);
+                            assert(files[a] == old_files[a]);
+                            assert(old_files[a] == path(old_found[base + a]@));
+                            assert(old_names.contains(
+                                path(old_found[base + a]@)[start.len() as int],
+                            ));
+                        }
+                    }
+                    assert forall|i: int| 0 <= i < listed.len() implies under(
+                        start,
+                        #[trigger] listed[i],
+                    ) && listed[i].len() <= MAX_DEPTH by {
+                        if i >= old_listed.len() {
+                            assert(listed[i] == sub[i - old_listed.len()]);
+                            lemma_through(start, name, sub[i - old_listed.len()]);
+                        } else {
+                            assert(listed[i] == old_listed[i]);
+                        }
+                    }
+                    assert forall|i: int|
+                        0 <= i < listed.len() && #[trigger] listed[i]
+                            != start implies listed[i].len() > start.len() && from_listing(
+                        listed,
+                        listings,
+                        listed[i],
+                        Kind::Folder,
+                    ) by {
+                        let q = listed[i];
+                        if i >= old_listed.len() {
+                            assert(q == sub[i - old_listed.len()]);
+                            lemma_through(start, name, q);
+                            if q == child_start {
+                                assert(listed[0] == q.drop_last());
+                            } else {
+                                lemma_from_listing(
+                                    old_listed,
+                                    old_listings,
+                                    sub,
+                                    sub_listings,
+                                    q,
+                                    Kind::Folder,
+                                );
+                            }
+                        } else {
+                            assert(q == old_listed[i]);
+                            lemma_from_listing(
+                                old_listed,
+                                old_listings,
+                                sub,
+                                sub_listings,
+                                q,
+                                Kind::Folder,
+                            );
+                        }
+                    }
+                    assert forall|i: int| 0 <= i < files.len() implies under(
+                        start,
+                        #[trigger] files[i],
+                    ) && files[i].len() > start.len() && from_listing(
+                        listed,
+                        listings,
+                        files[i],
+                        Kind::Yaml,
+                    ) by {
+                        if i >= old_files.len() {
+                            assert(files[i] == new_files[i - old_files.len()]);
+                            lemma_through(start, name, files[i]);
+                            lemma_from_listing(
+                                old_listed,
+                                old_listings,
+                                sub,
+                                sub_listings,
+                                files[i],
+                                Kind::Yaml,
+                            );
+                        } else {
+                            assert(files[i] == old_files[i]);
+                            lemma_from_listing(
+                                old_listed,
+                                old_listings,
+                                sub,
+                                sub_listings,
+                                files[i],
+                                Kind::Yaml,
+                            );
+                        }
+                    }
+                    assert forall|i: int|
+                        #![trigger listed[i]]
+                        1 <= i < listed.len() implies listed[i].len() > start.len()
+                        && names@.contains(listed[i][start.len() as int]) by {
+                        if i >= old_listed.len() {
+                            assert(listed[i] == sub[i - old_listed.len()]);
+                            lemma_through(start, name, listed[i]);
+                        } else {
+                            assert(listed[i] == old_listed[i]);
+                            assert(old_names.contains(old_listed[i][start.len() as int]));
+                        }
+                    }
+                    assert forall|i: int|
+                        #![trigger found@[i]]
+                        base <= i < found@.len() implies path(found@[i]@).len() > start.len()
+                        && names@.contains(path(found@[i]@)[start.len() as int]) by {
+                        if i >= old_found.len() {
+                            let n = i - old_found.len();
+                            assert(new_files[n] == path(found@[i]@));
+                            lemma_through(start, name, path(found@[i]@));
+                        } else {
+                            assert(found@[i] == old_found[i]);
+                            assert(old_names.contains(path(old_found[i]@)[start.len() as int]));
+                        }
+                    }
+                    // Each folder listed is in the log.
+                    assert(*log =~= *old(log) + listed);
+                    // What `folders` list, and nothing left out.
+                    assert(listings_of(folders, listed) =~= listings_of(folders, old_listed)
+                        + listings_of(folders, sub));
+                    assert forall|i: int, j: int|
+                        1 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(
+                            listings[i],
+                            j,
+                        ) implies #[trigger] entry_walked(listed, listings, files, i, j) by {
+                        if i < old_listed.len() {
+                            assert(listings[i] == old_listings[i]);
+                            assert(entry_walked(old_listed, old_listings, old_files, i, j));
+                            lemma_walked_extend(
+                                old_listed,
+                                old_listings,
+                                old_files,
+                                sub,
+                                sub_listings,
+                                new_files,
+                                i,
+                                j,
+                            );
+                        } else {
+                            let n = i - old_listed.len();
+                            assert(listings[i] == sub_listings[n]);
+                            assert(entry_walked(sub, sub_listings, new_files, n, j));
+                            lemma_walked_shift(
+                                old_listed,
+                                old_listings,
+                                old_files,
+                                sub,
+                                sub_listings,
+                                new_files,
+                                n,
+                                j,
+                            );
+                        }
+                    }
+                    assert forall|j: int|
+                        0 <= j < k + 1 && first_named(entries@, j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        0,
+                        j,
+                    ) by {
+                        if j < k {
+                            assert(entry_walked(old_listed, old_listings, old_files, 0, j));
+                            lemma_walked_extend(
+                                old_listed,
+                                old_listings,
+                                old_files,
+                                sub,
+                                sub_listings,
+                                new_files,
+                                0,
+                                j,
+                            );
+                        } else {
+                            assert(listed[old_listed.len() as int] == sub[0]);
+                            assert(sub[0] == child_start);
+                            assert(listed.contains(child_start));
+                            assert(listings[0][j].name@ == name);
+                        }
+                    }
+                }
+            } else if matches!(entry.kind, Kind::Yaml) {
+                let all = joined(parts, &entry.name);
+                found.push(all);
+                proof! {
+                    lemma_path_push(parts@, entry.name);
+                    let q = start.push(name);
+                    let files = paths(found@.subrange(base, found@.len() as int));
+                    let old_files = paths(old_found.subrange(base, old_found.len() as int));
+                    assert(found@.subrange(base, found@.len() as int) =~= old_found.subrange(
+                        base,
+                        old_found.len() as int,
+                    ).push(all));
+                    assert(files =~= old_files.push(q));
+                    assert(found@.subrange(0, base) =~= old_found.subrange(0, base));
+                    assert(q.subrange(0, start.len() as int) =~= start);
+                    assert(q.drop_last() =~= start);
+                    assert(through(start, q, name));
+                    assert(lists(entries@, name, Kind::Yaml)) by {
+                        assert(entries@[k as int].name@ == name);
+                    }
+                    assert(from_listing(listed, listings, q, Kind::Yaml)) by {
+                        assert(listed[0] == q.drop_last());
+                    }
+                    assert forall|i: int, j: int|
+                        0 <= i < files.len() && 0 <= j < files.len() && i != j implies files[i]
+                        != files[j] by {
+                        if i < old_files.len() && j < old_files.len() {
+                            assert(files[i] == old_files[i] && files[j] == old_files[j]);
+                        } else {
+                            let a = if i < old_files.len() {
+                                i
+                            } else {
+                                j
+                            };
+                            assert(files[a] == old_files[a]);
+                            assert(old_files[a] == path(old_found[base + a]@));
+                            assert(old_names.contains(
+                                path(old_found[base + a]@)[start.len() as int],
+                            ));
+                        }
+                    }
+                    assert forall|i: int| 0 <= i < files.len() implies under(
+                        start,
+                        #[trigger] files[i],
+                    ) && files[i].len() > start.len() && from_listing(
+                        listed,
+                        listings,
+                        files[i],
+                        Kind::Yaml,
+                    ) by {
+                        if i < old_files.len() {
+                            assert(files[i] == old_files[i]);
+                        }
+                    }
+                    assert forall|i: int|
+                        #![trigger listed[i]]
+                        1 <= i < listed.len() implies listed[i].len() > start.len()
+                        && names@.contains(listed[i][start.len() as int]) by {
+                        assert(old_names.contains(listed[i][start.len() as int]));
+                    }
+                    assert forall|i: int|
+                        #![trigger found@[i]]
+                        base <= i < found@.len() implies path(found@[i]@).len() > start.len()
+                        && names@.contains(path(found@[i]@)[start.len() as int]) by {
+                        if i < old_found.len() {
+                            assert(found@[i] == old_found[i]);
+                            assert(old_names.contains(path(old_found[i]@)[start.len() as int]));
+                        } else {
+                            assert(found@[i] == all);
+                        }
+                    }
+                    // Nothing left out: the file is found.
+                    assert(old_files + seq![q] =~= files);
+                    assert forall|i: int, j: int|
+                        1 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(
+                            listings[i],
+                            j,
+                        ) implies #[trigger] entry_walked(listed, listings, files, i, j) by {
+                        assert(entry_walked(listed, listings, old_files, i, j));
+                        lemma_contains_concat(
+                            old_files,
+                            seq![q],
+                            listed[i].push(listings[i][j].name@),
+                        );
+                    }
+                    assert forall|j: int|
+                        0 <= j < k + 1 && first_named(entries@, j) implies #[trigger] entry_walked(
+                        listed,
+                        listings,
+                        files,
+                        0,
+                        j,
+                    ) by {
+                        if j < k {
+                            assert(entry_walked(listed, listings, old_files, 0, j));
+                            lemma_contains_concat(
+                                old_files,
+                                seq![q],
+                                listed[0].push(listings[0][j].name@),
+                            );
+                        } else {
+                            assert(files[old_files.len() as int] == q);
+                            assert(listings[0][j].name@ == name);
+                        }
+                    }
+                }
+            } else {
+                proof! {
+                    assert forall|i: int|
+                        #![trigger listed[i]]
+                        1 <= i < listed.len() implies listed[i].len() > start.len()
+                        && names@.contains(listed[i][start.len() as int]) by {
+                        assert(old_names.contains(listed[i][start.len() as int]));
+                    }
+                    assert forall|i: int|
+                        #![trigger found@[i]]
+                        base <= i < found@.len() implies path(found@[i]@).len() > start.len()
+                        && names@.contains(path(found@[i]@)[start.len() as int]) by {
+                        assert(old_names.contains(path(found@[i]@)[start.len() as int]));
+                    }
+                    // A link, another file or a folder past `MAX_DEPTH`: none walked.
+                    assert(start.len() == parts@.len());
+                    assert(listings[0][k as int] == entries@[k as int]);
+                    assert(entry_walked(
+                        listed,
+                        listings,
+                        paths(found@.subrange(base, found@.len() as int)),
+                        0,
+                        k as int,
+                    ));
+                }
+            }
+        }
+        k += 1;
+    }
+    proof! {
+        let files = paths(found@.subrange(base, found@.len() as int));
+        assert forall|i: int, j: int|
+            0 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(
+                listings[i],
+                j,
+            ) implies #[trigger] entry_walked(listed, listings, files, i, j) by {
+            if i == 0 {
+                assert(listings[0] == entries@);
+            }
+        }
+    }
+    verus_exec_expr!(Ghost((listed, listings)))
+}
+
+/// The files under `parts` (`walk_folders_logged`, its log of the folders
+/// listed dropped).
+#[verus_spec(walked =>
+    requires
+        old(parts)@.len() <= MAX_DEPTH,
+    ensures
+        final(parts)@ == old(parts)@,
+        final(found)@.len() >= old(found)@.len(),
+        final(found)@.subrange(0, old(found)@.len() as int) == old(found)@,
+        walked_from(
+            path(old(parts)@),
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+        ),
+        walked@.1 == listings_of(folders, walked@.0),
+        walked@.0.len() > 0 && walked@.0[0] == path(old(parts)@),
+        complete_from(
+            walked@.0,
+            walked@.1,
+            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
+            0,
+        ),
+)]
+pub fn walk_folders<F: Folders>(
+    folders: &F,
+    parts: &mut Vec<String>,
+    found: &mut Vec<Vec<String>>,
+) -> Ghost<FolderWalk> {
+    proof_decl! { let tracked mut log: Seq<Seq<Seq<char>>> = Seq::tracked_empty(); }
+    proof_with! { Tracked(&mut log) }
+    walk_folders_logged(folders, parts, found)
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -2478,6 +3153,7 @@ impl Folders for Disk<'_> {
     }
 }
 
+// `Folders` and its impls stay here: Verus refuses `with` on trait methods.
 /// The folders a walk lists, by their path of names below the start.
 pub trait Folders {
     /// The entries of the folder at `path`, `None` when it cannot be
@@ -2763,655 +3439,6 @@ proof fn lemma_walked_shift(
     let q = more[i].push(more_listings[i][k].name@);
     lemma_contains_concat(listed, more, q);
     lemma_contains_concat(files, more_files, q);
-}
-
-/// The files under `parts` (each a list of names, appended to `found`): the
-/// `.yaml` and `.yml` files of each folder down to `MAX_DEPTH` names, links
-/// not followed.
-///
-/// Proved (#2653): what it lists and finds is `walked_from` the start: each
-/// folder listed once and each file found once (an entry whose name an
-/// earlier entry of the same listing has is skipped), a folder entered only
-/// as a `Folder` entry of a folder listed (never a `Link`) and never deeper
-/// than `MAX_DEPTH` names; each listing is what `folders` list there (one
-/// that cannot be listed has no entries); and nothing is left out
-/// (`complete_from`): of each listing's entries, the first of each name,
-/// every `Folder` within `MAX_DEPTH` names is listed and every `Yaml` file
-/// found. It ends (`decreases` the depth left).
-///
-/// The work bound (#2653): the folders it lists, in order, are the folders
-/// of the walk (`log`, a ghost record of each `Folders::list`), which has
-/// no duplicates: each folder is listed at most once.
-#[expect(clippy::too_many_lines, reason = "the proof's steps are most of its lines")]
-// The routing proofs in this module (#2937) give the solver more to read:
-// at the default rlimit this walk's proof runs out (seen on #3119).
-#[verifier::rlimit(20)]
-pub fn walk_folders_logged<F: Folders>(
-    folders: &F,
-    parts: &mut Vec<String>,
-    found: &mut Vec<Vec<String>>,
-    Tracked(log): Tracked<&mut Seq<Seq<Seq<char>>>>,
-) -> (walked: Ghost<FolderWalk>)
-    requires
-        old(parts)@.len() <= MAX_DEPTH,
-    ensures
-        *final(log) == *old(log) + walked@.0,
-        final(parts)@ == old(parts)@,
-        final(found)@.len() >= old(found)@.len(),
-        final(found)@.subrange(0, old(found)@.len() as int) == old(found)@,
-        walked_from(
-            path(old(parts)@),
-            walked@.0,
-            walked@.1,
-            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
-        ),
-        walked@.1 == listings_of(folders, walked@.0),
-        walked@.0.len() > 0 && walked@.0[0] == path(old(parts)@),
-        complete_from(
-            walked@.0,
-            walked@.1,
-            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
-            0,
-        ),
-    decreases MAX_DEPTH - old(parts)@.len(),
-{
-    let ghost start = path(parts@);
-    let ghost base = found@.len() as int;
-    let ghost first = found@;
-    let Some(entries) = folders.list(parts.as_slice(), Tracked(&mut *log)) else {
-        let ghost listed: Seq<Seq<Seq<char>>> = seq![start];
-        let ghost listings: Seq<Seq<Listed>> = seq![Seq::empty()];
-        proof {
-            assert(paths(found@.subrange(base, found@.len() as int)) =~= Seq::<
-                Seq<Seq<char>>,
-            >::empty());
-            assert(found@.subrange(0, base) =~= found@);
-            assert(start.subrange(0, start.len() as int) =~= start);
-            assert(listed.no_duplicates());
-            assert(listings =~= listings_of(folders, listed));
-            assert(*log =~= *old(log) + listed);
-        }
-        return Ghost((listed, listings));
-    };
-    let ghost mut listed: Seq<Seq<Seq<char>>> = seq![start];
-    let ghost mut listings: Seq<Seq<Listed>> = seq![entries@];
-    let mut names = StringHashSet::new();
-    let mut k = 0;
-    proof {
-        assert(found@.subrange(0, base) =~= found@);
-        assert(paths(found@.subrange(base, found@.len() as int)) =~= Seq::<
-            Seq<Seq<char>>,
-        >::empty());
-        assert(start.subrange(0, start.len() as int) =~= start);
-        assert(listed.no_duplicates());
-        assert(listings =~= listings_of(folders, listed));
-        assert(*log =~= *old(log) + listed);
-    }
-    while k < entries.len()
-        invariant
-            0 <= k <= entries@.len(),
-            path(parts@) == start,
-            parts@ == old(parts)@,
-            parts@.len() <= MAX_DEPTH,
-            found@.len() >= base,
-            base == first.len(),
-            found@.subrange(0, base) == first,
-            first == old(found)@,
-            names.well_formed(),
-            listed.len() > 0,
-            listed[0] == start,
-            listings[0] == entries@,
-            walked_from(start, listed, listings, paths(found@.subrange(base, found@.len() as int))),
-            forall|i: int|
-                #![trigger listed[i]]
-                1 <= i < listed.len() ==> listed[i].len() > start.len() && names@.contains(
-                    listed[i][start.len() as int],
-                ),
-            forall|i: int|
-                #![trigger found@[i]]
-                base <= i < found@.len() ==> path(found@[i]@).len() > start.len()
-                    && names@.contains(path(found@[i]@)[start.len() as int]),
-            listings == listings_of(folders, listed),
-            *log == *old(log) + listed,
-            forall|t: Seq<char>| #[trigger]
-                names@.contains(t) <==> exists|j: int|
-                    0 <= j < k && (#[trigger] entries@[j]).name@ == t,
-            complete_from(listed, listings, paths(found@.subrange(base, found@.len() as int)), 1),
-            forall|j: int|
-                0 <= j < k && first_named(entries@, j) ==> #[trigger] entry_walked(
-                    listed,
-                    listings,
-                    paths(found@.subrange(base, found@.len() as int)),
-                    0,
-                    j,
-                ),
-        decreases entries@.len() - k,
-    {
-        let entry = &entries[k];
-        let ghost old_names = names@;
-        let ghost old_found = found@;
-        let ghost old_listed = listed;
-        let ghost old_listings = listings;
-        let ghost name = entry.name@;
-        if names.contains(entry.name.as_str()) {
-            proof {
-                assert forall|i: int|
-                    #![trigger listed[i]]
-                    1 <= i < listed.len() implies listed[i].len() > start.len() && names@.contains(
-                    listed[i][start.len() as int],
-                ) by {
-                    assert(old_names.contains(listed[i][start.len() as int]));
-                }
-                assert forall|i: int| #![trigger found@[i]] base <= i < found@.len() implies path(
-                    found@[i]@,
-                ).len() > start.len() && names@.contains(path(found@[i]@)[start.len() as int]) by {
-                    assert(old_names.contains(path(found@[i]@)[start.len() as int]));
-                }
-                assert(entries@[k as int].name@ == name);
-                assert(!first_named(entries@, k as int)) by {
-                    let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == name;
-                    assert(entries@[j].name@ == entries@[k as int].name@);
-                }
-                assert forall|t: Seq<char>| #[trigger]
-                    names@.contains(t) <==> exists|j: int|
-                        0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t by {
-                    if exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t {
-                        let j = choose|j: int|
-                            0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t;
-                        if j == k {
-                            assert(t == name);
-                        }
-                    }
-                    if names@.contains(t) {
-                        let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t;
-                        assert(0 <= j < k + 1);
-                    }
-                }
-            }
-            ;
-        } else {
-            names.insert(entry.name.clone());
-            proof {
-                assert(entries@[k as int].name@ == name);
-                assert(first_named(entries@, k as int)) by {
-                    assert forall|j: int| 0 <= j < k implies (#[trigger] entries@[j]).name@
-                        != entries@[k as int].name@ by {
-                        if entries@[j].name@ == name {
-                            assert(old_names.contains(name));
-                        }
-                    }
-                }
-                assert forall|t: Seq<char>| #[trigger]
-                    names@.contains(t) <==> exists|j: int|
-                        0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t by {
-                    if exists|j: int| 0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t {
-                        let j = choose|j: int|
-                            0 <= j < k + 1 && (#[trigger] entries@[j]).name@ == t;
-                        if j < k {
-                            assert(old_names.contains(t));
-                        }
-                    }
-                    if names@.contains(t) && t != name {
-                        assert(old_names.contains(t));
-                        let j = choose|j: int| 0 <= j < k && (#[trigger] entries@[j]).name@ == t;
-                        assert(0 <= j < k + 1);
-                    }
-                    if t == name {
-                        assert(entries@[k as int].name@ == t);
-                    }
-                }
-            }
-            if matches!(entry.kind, Kind::Folder) && parts.len() < MAX_DEPTH {
-                let ghost old_parts = parts@;
-                parts.push(entry.name.clone());
-                proof {
-                    lemma_path_push(old_parts, entry.name);
-                }
-                let ghost before_log = *log;
-                let _child = walk_folders_logged(folders, parts, found, Tracked(&mut *log));
-                parts.pop();
-                proof {
-                    assert(parts@ =~= old_parts);
-                    let child_start = start.push(name);
-                    let sub = _child@.0;
-                    let sub_listings = _child@.1;
-                    let files = paths(found@.subrange(base, found@.len() as int));
-                    let old_files = paths(old_found.subrange(base, old_found.len() as int));
-                    let new_files = paths(
-                        found@.subrange(old_found.len() as int, found@.len() as int),
-                    );
-                    assert(found@.subrange(base, found@.len() as int) =~= old_found.subrange(
-                        base,
-                        old_found.len() as int,
-                    ) + found@.subrange(old_found.len() as int, found@.len() as int));
-                    assert(files =~= old_files + new_files);
-                    assert(found@.subrange(0, base) =~= found@.subrange(
-                        0,
-                        old_found.len() as int,
-                    ).subrange(0, base));
-                    assert forall|i: int| 0 <= i < old_found.len() implies #[trigger] found@[i]
-                        == old_found[i] by {
-                        assert(found@[i] == found@.subrange(0, old_found.len() as int)[i]);
-                    }
-                    listed = old_listed + sub;
-                    listings = old_listings + sub_listings;
-                    assert(listings[0] == entries@);
-                    assert(listed[0] == start);
-                    assert(lists(entries@, name, Kind::Folder)) by {
-                        assert(entries@[k as int].name@ == name);
-                    }
-                    assert(child_start.drop_last() =~= start);
-                    // Each listed once.
-                    assert forall|i: int, j: int|
-                        0 <= i < listed.len() && 0 <= j < listed.len() && i != j implies listed[i]
-                        != listed[j] by {
-                        if i < old_listed.len() && j < old_listed.len() {
-                            assert(listed[i] == old_listed[i] && listed[j] == old_listed[j]);
-                        } else if i >= old_listed.len() && j >= old_listed.len() {
-                            assert(listed[i] == sub[i - old_listed.len()]);
-                            assert(listed[j] == sub[j - old_listed.len()]);
-                        } else {
-                            let a = if i < old_listed.len() {
-                                i
-                            } else {
-                                j
-                            };
-                            let b = if i < old_listed.len() {
-                                j
-                            } else {
-                                i
-                            };
-                            assert(listed[b] == sub[b - old_listed.len()]);
-                            lemma_through(start, name, sub[b - old_listed.len()]);
-                            assert(listed[a] == old_listed[a]);
-                            if a > 0 {
-                                assert(old_names.contains(old_listed[a][start.len() as int]));
-                            }
-                        }
-                    }
-                    // Each file once.
-                    assert forall|i: int, j: int|
-                        0 <= i < files.len() && 0 <= j < files.len() && i != j implies files[i]
-                        != files[j] by {
-                        if i < old_files.len() && j < old_files.len() {
-                            assert(files[i] == old_files[i] && files[j] == old_files[j]);
-                        } else if i >= old_files.len() && j >= old_files.len() {
-                            assert(files[i] == new_files[i - old_files.len()]);
-                            assert(files[j] == new_files[j - old_files.len()]);
-                        } else {
-                            let a = if i < old_files.len() {
-                                i
-                            } else {
-                                j
-                            };
-                            let b = if i < old_files.len() {
-                                j
-                            } else {
-                                i
-                            };
-                            assert(files[b] == new_files[b - old_files.len()]);
-                            lemma_through(start, name, new_files[b - old_files.len()]);
-                            assert(files[a] == old_files[a]);
-                            assert(old_files[a] == path(old_found[base + a]@));
-                            assert(old_names.contains(
-                                path(old_found[base + a]@)[start.len() as int],
-                            ));
-                        }
-                    }
-                    assert forall|i: int| 0 <= i < listed.len() implies under(
-                        start,
-                        #[trigger] listed[i],
-                    ) && listed[i].len() <= MAX_DEPTH by {
-                        if i >= old_listed.len() {
-                            assert(listed[i] == sub[i - old_listed.len()]);
-                            lemma_through(start, name, sub[i - old_listed.len()]);
-                        } else {
-                            assert(listed[i] == old_listed[i]);
-                        }
-                    }
-                    assert forall|i: int|
-                        0 <= i < listed.len() && #[trigger] listed[i]
-                            != start implies listed[i].len() > start.len() && from_listing(
-                        listed,
-                        listings,
-                        listed[i],
-                        Kind::Folder,
-                    ) by {
-                        let q = listed[i];
-                        if i >= old_listed.len() {
-                            assert(q == sub[i - old_listed.len()]);
-                            lemma_through(start, name, q);
-                            if q == child_start {
-                                assert(listed[0] == q.drop_last());
-                            } else {
-                                lemma_from_listing(
-                                    old_listed,
-                                    old_listings,
-                                    sub,
-                                    sub_listings,
-                                    q,
-                                    Kind::Folder,
-                                );
-                            }
-                        } else {
-                            assert(q == old_listed[i]);
-                            lemma_from_listing(
-                                old_listed,
-                                old_listings,
-                                sub,
-                                sub_listings,
-                                q,
-                                Kind::Folder,
-                            );
-                        }
-                    }
-                    assert forall|i: int| 0 <= i < files.len() implies under(
-                        start,
-                        #[trigger] files[i],
-                    ) && files[i].len() > start.len() && from_listing(
-                        listed,
-                        listings,
-                        files[i],
-                        Kind::Yaml,
-                    ) by {
-                        if i >= old_files.len() {
-                            assert(files[i] == new_files[i - old_files.len()]);
-                            lemma_through(start, name, files[i]);
-                            lemma_from_listing(
-                                old_listed,
-                                old_listings,
-                                sub,
-                                sub_listings,
-                                files[i],
-                                Kind::Yaml,
-                            );
-                        } else {
-                            assert(files[i] == old_files[i]);
-                            lemma_from_listing(
-                                old_listed,
-                                old_listings,
-                                sub,
-                                sub_listings,
-                                files[i],
-                                Kind::Yaml,
-                            );
-                        }
-                    }
-                    assert forall|i: int|
-                        #![trigger listed[i]]
-                        1 <= i < listed.len() implies listed[i].len() > start.len()
-                        && names@.contains(listed[i][start.len() as int]) by {
-                        if i >= old_listed.len() {
-                            assert(listed[i] == sub[i - old_listed.len()]);
-                            lemma_through(start, name, listed[i]);
-                        } else {
-                            assert(listed[i] == old_listed[i]);
-                            assert(old_names.contains(old_listed[i][start.len() as int]));
-                        }
-                    }
-                    assert forall|i: int|
-                        #![trigger found@[i]]
-                        base <= i < found@.len() implies path(found@[i]@).len() > start.len()
-                        && names@.contains(path(found@[i]@)[start.len() as int]) by {
-                        if i >= old_found.len() {
-                            let n = i - old_found.len();
-                            assert(new_files[n] == path(found@[i]@));
-                            lemma_through(start, name, path(found@[i]@));
-                        } else {
-                            assert(found@[i] == old_found[i]);
-                            assert(old_names.contains(path(old_found[i]@)[start.len() as int]));
-                        }
-                    }
-                    // Each folder listed is in the log.
-                    assert(*log =~= *old(log) + listed);
-                    // What `folders` list, and nothing left out.
-                    assert(listings_of(folders, listed) =~= listings_of(folders, old_listed)
-                        + listings_of(folders, sub));
-                    assert forall|i: int, j: int|
-                        1 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(
-                            listings[i],
-                            j,
-                        ) implies #[trigger] entry_walked(listed, listings, files, i, j) by {
-                        if i < old_listed.len() {
-                            assert(listings[i] == old_listings[i]);
-                            assert(entry_walked(old_listed, old_listings, old_files, i, j));
-                            lemma_walked_extend(
-                                old_listed,
-                                old_listings,
-                                old_files,
-                                sub,
-                                sub_listings,
-                                new_files,
-                                i,
-                                j,
-                            );
-                        } else {
-                            let n = i - old_listed.len();
-                            assert(listings[i] == sub_listings[n]);
-                            assert(entry_walked(sub, sub_listings, new_files, n, j));
-                            lemma_walked_shift(
-                                old_listed,
-                                old_listings,
-                                old_files,
-                                sub,
-                                sub_listings,
-                                new_files,
-                                n,
-                                j,
-                            );
-                        }
-                    }
-                    assert forall|j: int|
-                        0 <= j < k + 1 && first_named(entries@, j) implies #[trigger] entry_walked(
-                        listed,
-                        listings,
-                        files,
-                        0,
-                        j,
-                    ) by {
-                        if j < k {
-                            assert(entry_walked(old_listed, old_listings, old_files, 0, j));
-                            lemma_walked_extend(
-                                old_listed,
-                                old_listings,
-                                old_files,
-                                sub,
-                                sub_listings,
-                                new_files,
-                                0,
-                                j,
-                            );
-                        } else {
-                            assert(listed[old_listed.len() as int] == sub[0]);
-                            assert(sub[0] == child_start);
-                            assert(listed.contains(child_start));
-                            assert(listings[0][j].name@ == name);
-                        }
-                    }
-                }
-                ;
-            } else if matches!(entry.kind, Kind::Yaml) {
-                let all = joined(parts, &entry.name);
-                found.push(all);
-                proof {
-                    lemma_path_push(parts@, entry.name);
-                    let q = start.push(name);
-                    let files = paths(found@.subrange(base, found@.len() as int));
-                    let old_files = paths(old_found.subrange(base, old_found.len() as int));
-                    assert(found@.subrange(base, found@.len() as int) =~= old_found.subrange(
-                        base,
-                        old_found.len() as int,
-                    ).push(all));
-                    assert(files =~= old_files.push(q));
-                    assert(found@.subrange(0, base) =~= old_found.subrange(0, base));
-                    assert(q.subrange(0, start.len() as int) =~= start);
-                    assert(q.drop_last() =~= start);
-                    assert(through(start, q, name));
-                    assert(lists(entries@, name, Kind::Yaml)) by {
-                        assert(entries@[k as int].name@ == name);
-                    }
-                    assert(from_listing(listed, listings, q, Kind::Yaml)) by {
-                        assert(listed[0] == q.drop_last());
-                    }
-                    assert forall|i: int, j: int|
-                        0 <= i < files.len() && 0 <= j < files.len() && i != j implies files[i]
-                        != files[j] by {
-                        if i < old_files.len() && j < old_files.len() {
-                            assert(files[i] == old_files[i] && files[j] == old_files[j]);
-                        } else {
-                            let a = if i < old_files.len() {
-                                i
-                            } else {
-                                j
-                            };
-                            assert(files[a] == old_files[a]);
-                            assert(old_files[a] == path(old_found[base + a]@));
-                            assert(old_names.contains(
-                                path(old_found[base + a]@)[start.len() as int],
-                            ));
-                        }
-                    }
-                    assert forall|i: int| 0 <= i < files.len() implies under(
-                        start,
-                        #[trigger] files[i],
-                    ) && files[i].len() > start.len() && from_listing(
-                        listed,
-                        listings,
-                        files[i],
-                        Kind::Yaml,
-                    ) by {
-                        if i < old_files.len() {
-                            assert(files[i] == old_files[i]);
-                        }
-                    }
-                    assert forall|i: int|
-                        #![trigger listed[i]]
-                        1 <= i < listed.len() implies listed[i].len() > start.len()
-                        && names@.contains(listed[i][start.len() as int]) by {
-                        assert(old_names.contains(listed[i][start.len() as int]));
-                    }
-                    assert forall|i: int|
-                        #![trigger found@[i]]
-                        base <= i < found@.len() implies path(found@[i]@).len() > start.len()
-                        && names@.contains(path(found@[i]@)[start.len() as int]) by {
-                        if i < old_found.len() {
-                            assert(found@[i] == old_found[i]);
-                            assert(old_names.contains(path(old_found[i]@)[start.len() as int]));
-                        } else {
-                            assert(found@[i] == all);
-                        }
-                    }
-                    // Nothing left out: the file is found.
-                    assert(old_files + seq![q] =~= files);
-                    assert forall|i: int, j: int|
-                        1 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(
-                            listings[i],
-                            j,
-                        ) implies #[trigger] entry_walked(listed, listings, files, i, j) by {
-                        assert(entry_walked(listed, listings, old_files, i, j));
-                        lemma_contains_concat(
-                            old_files,
-                            seq![q],
-                            listed[i].push(listings[i][j].name@),
-                        );
-                    }
-                    assert forall|j: int|
-                        0 <= j < k + 1 && first_named(entries@, j) implies #[trigger] entry_walked(
-                        listed,
-                        listings,
-                        files,
-                        0,
-                        j,
-                    ) by {
-                        if j < k {
-                            assert(entry_walked(listed, listings, old_files, 0, j));
-                            lemma_contains_concat(
-                                old_files,
-                                seq![q],
-                                listed[0].push(listings[0][j].name@),
-                            );
-                        } else {
-                            assert(files[old_files.len() as int] == q);
-                            assert(listings[0][j].name@ == name);
-                        }
-                    }
-                }
-                ;
-            } else {
-                proof {
-                    assert forall|i: int|
-                        #![trigger listed[i]]
-                        1 <= i < listed.len() implies listed[i].len() > start.len()
-                        && names@.contains(listed[i][start.len() as int]) by {
-                        assert(old_names.contains(listed[i][start.len() as int]));
-                    }
-                    assert forall|i: int|
-                        #![trigger found@[i]]
-                        base <= i < found@.len() implies path(found@[i]@).len() > start.len()
-                        && names@.contains(path(found@[i]@)[start.len() as int]) by {
-                        assert(old_names.contains(path(found@[i]@)[start.len() as int]));
-                    }
-                    // A link, another file or a folder past `MAX_DEPTH`: none walked.
-                    assert(start.len() == parts@.len());
-                    assert(listings[0][k as int] == entries@[k as int]);
-                    assert(entry_walked(
-                        listed,
-                        listings,
-                        paths(found@.subrange(base, found@.len() as int)),
-                        0,
-                        k as int,
-                    ));
-                }
-                ;
-            }
-        }
-        k += 1;
-    }
-    proof {
-        let files = paths(found@.subrange(base, found@.len() as int));
-        assert forall|i: int, j: int|
-            0 <= i < listed.len() && 0 <= j < listings[i].len() && first_named(
-                listings[i],
-                j,
-            ) implies #[trigger] entry_walked(listed, listings, files, i, j) by {
-            if i == 0 {
-                assert(listings[0] == entries@);
-            }
-        }
-    }
-    Ghost((listed, listings))
-}
-
-/// The files under `parts` (`walk_folders_logged`, its log of the folders
-/// listed dropped).
-pub fn walk_folders<F: Folders>(
-    folders: &F,
-    parts: &mut Vec<String>,
-    found: &mut Vec<Vec<String>>,
-) -> (walked: Ghost<FolderWalk>)
-    requires
-        old(parts)@.len() <= MAX_DEPTH,
-    ensures
-        final(parts)@ == old(parts)@,
-        final(found)@.len() >= old(found)@.len(),
-        final(found)@.subrange(0, old(found)@.len() as int) == old(found)@,
-        walked_from(
-            path(old(parts)@),
-            walked@.0,
-            walked@.1,
-            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
-        ),
-        walked@.1 == listings_of(folders, walked@.0),
-        walked@.0.len() > 0 && walked@.0[0] == path(old(parts)@),
-        complete_from(
-            walked@.0,
-            walked@.1,
-            paths(final(found)@.subrange(old(found)@.len() as int, final(found)@.len() as int)),
-            0,
-        ),
-{
-    let tracked mut log: Seq<Seq<Seq<char>>> = Seq::tracked_empty();
-    walk_folders_logged(folders, parts, found, Tracked(&mut log))
 }
 
 /// Whether a block's `tenants` list names `name`.

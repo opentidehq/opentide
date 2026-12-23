@@ -10,7 +10,7 @@ mod cassette_support;
 
 use std::time::Duration;
 
-use cassette_support::{json, replay, replay_cassette, rows, tenant, window};
+use cassette_support::{json, replay_cassette, rows, tenant, window};
 use opentide_compile::Json;
 use opentide_connectors::ConnectorError;
 use opentide_connectors::Registry;
@@ -97,7 +97,7 @@ fn yara(name: &str) -> Vec<u8> {
 
 fn registry() -> Registry {
     let mut registry = Registry::new();
-    registry.register(Box::new(HarfangLab)).unwrap();
+    registry.register(Box::new(HarfangLab::default())).unwrap();
     registry
 }
 
@@ -123,7 +123,17 @@ fn deploy_refusal(error: &DeployError) -> (String, Option<String>) {
 
 #[test]
 fn harfanglab_deploy_sends_the_documented_requests() {
-    let replay = replay("harfanglab/deploy", &[TOKEN]);
+    // The cassette's YARA exchanges are by the rule's UUID, which a tenant ignores
+    // (harfanglab-1.0 1.18): `harfanglab_yara.rs` holds YARA files.
+    let mut recorded = cassette_support::cassette("harfanglab/deploy");
+    // Nor the read of a Sigma rule that follows each of its YARA writes.
+    recorded.interactions.retain(|one| {
+        let request = format!("{:?}", one.request);
+        !(request.contains("/YaraFile/")
+            || request.contains("GET") && request.contains("/SigmaRule/"))
+    });
+    recorded.digest = recorded.compute_digest();
+    let replay = replay_cassette(recorded, &[TOKEN]);
     let registry = registry();
     let platform = registry.get("harfanglab").unwrap();
     assert!(platform.live_validator().is_none(), "no live validation");
@@ -146,7 +156,10 @@ fn harfanglab_deploy_sends_the_documented_requests() {
         let request = DeployRequest::new(rule_id.to_owned(), operation, envelope(kind, &body));
         block_on(async { deployer.deploy(cx, &request).await })
             .unwrap()
-            .map(|outcome| outcome.remote_id)
+            .map(|outcome| {
+                assert!(outcome.warnings.is_empty(), "{kind} {operation:?}");
+                outcome.remote_id
+            })
     };
     let name = "Mimikatz: sekurlsa";
     // Not on the tenant: PUT is a 404, then POST creates it.
@@ -188,30 +201,6 @@ fn harfanglab_deploy_sends_the_documented_requests() {
         run("Sigma", Operation::Delete, "sigma-missing", Vec::new()).unwrap(),
         None
     );
-    // The same tenant takes YARA files by the rule's UUID, as it takes Sigma
-    // rules: put (a 404: posted with the UUID as its id), put again, then
-    // deleted by that UUID from the YaraFile endpoint.
-    run(
-        "YARA",
-        Operation::Create,
-        RULE_ID,
-        yara("HarfangLab YARA Loader"),
-    )
-    .unwrap();
-    run(
-        "YARA",
-        Operation::Update,
-        RULE_ID,
-        yara("HarfangLab YARA Loader"),
-    )
-    .unwrap();
-    run("YARA", Operation::Delete, RULE_ID, Vec::new()).unwrap();
-    let rejected = run("YARA", Operation::Update, RULE_ID, yara("Rejected YARA")).unwrap_err();
-    assert_eq!(
-        deploy_refusal(&rejected).0,
-        "Could not create or update the YARA file on HarfangLab tenant hl (HTTP 400)"
-    );
-    run("YARA", Operation::Delete, "yara-missing", Vec::new()).unwrap();
     assert_eq!(replay.proxy.verify(), Vec::new());
 }
 
@@ -494,138 +483,6 @@ fn a_rule_id_is_one_segment_of_the_path_it_is_asked_for_by() {
     }
 }
 
-/// #3574: a YARA file is put, created and deleted under one id, the rule's
-/// uuid. It was posted with no id, so the tenant held it under an id of its
-/// own and the delete by uuid never found it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one tenant walked through every request a YARA file takes, in order"
-)]
-#[test]
-fn a_yara_file_is_created_updated_and_deleted_under_the_rules_uuid() {
-    use wiremock::matchers::{method, path};
-    const ENDPOINT: &str = "/api/data/threat_intelligence/YaraFile/";
-    let body =
-        || serde_json::from_slice::<serde_json::Value>(&yara("HarfangLab YARA Loader")).unwrap();
-    let at = format!("{ENDPOINT}{RULE_ID}/");
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let server = runtime.block_on(wiremock::MockServer::start());
-    let env = opentide_connectors::Environment::from_pairs([TOKEN]);
-    let setup: opentide_core::json::Object = toml::from_str(&format!(
-        "url = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
-        server.uri()
-    ))
-    .unwrap();
-    let tenant = opentide_connectors::Tenant::from_setup(
-        "harfanglab",
-        "hl",
-        &setup,
-        &env,
-        opentide_connectors::credentials::Mode::Required,
-        &harfanglab::http_defaults(),
-    )
-    .unwrap();
-    let http =
-        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
-    let cancel = CancellationToken::new();
-    let registry = registry();
-    let deployer = registry.get("harfanglab").unwrap().deployer().unwrap();
-    let try_send_with = |operation, rule: Vec<u8>| {
-        let cx = TenantContext {
-            tenant: &tenant,
-            http: &http,
-            cancel: &cancel,
-        };
-        let request = DeployRequest::new(RULE_ID.to_owned(), operation, envelope("YARA", &rule));
-        block_on(async { deployer.deploy(cx, &request).await }).unwrap()
-    };
-    let try_send = |operation| try_send_with(operation, Vec::new());
-    let send = |operation, rule: Vec<u8>| try_send_with(operation, rule).unwrap();
-    // What the tenant received since the last call, in order: method, path, body.
-    let received = || -> Vec<(String, String, serde_json::Value)> {
-        let requests = runtime.block_on(server.received_requests()).unwrap();
-        runtime.block_on(server.reset());
-        requests
-            .iter()
-            .map(|request| {
-                (
-                    request.method.to_string(),
-                    request.url.path().to_owned(),
-                    serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null),
-                )
-            })
-            .collect()
-    };
-    let answer = |verb: &str, at: &str, status: u16| {
-        runtime.block_on(
-            wiremock::Mock::given(method(verb))
-                .and(path(at))
-                // The file echoed back: a write the tenant stored (#4193).
-                .respond_with(
-                    wiremock::ResponseTemplate::new(status)
-                        .set_body_string(format!(r#"{{"id":"{RULE_ID}"}}"#)),
-                )
-                .mount(&server),
-        );
-    };
-    // The tenant does not hold the file: the put is a 404 and the create
-    // posts the body, whose `id` is the uuid.
-    answer("PUT", &at, 404);
-    answer("POST", ENDPOINT, 201);
-    send(Operation::Create, yara("HarfangLab YARA Loader"));
-    assert_eq!(
-        received(),
-        [
-            ("PUT".to_owned(), at.clone(), body()),
-            ("POST".to_owned(), ENDPOINT.to_owned(), body()),
-        ]
-    );
-    // The tenant holds it: one put, no post.
-    answer("PUT", &at, 200);
-    send(Operation::Update, yara("HarfangLab YARA Loader"));
-    assert_eq!(received(), [("PUT".to_owned(), at.clone(), body())]);
-    // The delete asks for the address the put did.
-    answer("DELETE", &at, 204);
-    let deleted = send(Operation::Delete, Vec::new());
-    assert!(!deleted.gone());
-    assert_eq!(
-        received(),
-        [("DELETE".to_owned(), at.clone(), serde_json::Value::Null)]
-    );
-    // The vendor's own "no such rule" (a REST framework's `{"detail": ...}`)
-    // means nothing was deleted: the delete is gone already, not a failure.
-    runtime.block_on(
-        wiremock::Mock::given(method("DELETE"))
-            .and(path(at.as_str()))
-            .respond_with(
-                wiremock::ResponseTemplate::new(404).set_body_string(r#"{"detail":"Not found."}"#),
-            )
-            .mount(&server),
-    );
-    let absent = send(Operation::Delete, Vec::new());
-    assert!(absent.gone());
-    assert!(!absent.unchanged());
-    assert_eq!(
-        received(),
-        [("DELETE".to_owned(), at.clone(), serde_json::Value::Null)]
-    );
-    // Any other 404 (a page, an empty answer) is the route's, not the rule's.
-    for body in ["<html>no such page</html>", "", "{}"] {
-        runtime.block_on(
-            wiremock::Mock::given(method("DELETE"))
-                .and(path(at.as_str()))
-                .respond_with(wiremock::ResponseTemplate::new(404).set_body_string(body))
-                .mount(&server),
-        );
-        assert!(
-            try_send(Operation::Delete).is_err(),
-            "a route 404 ({body:?}) is an error"
-        );
-        received();
-    }
-    assert_eq!(body()["id"], RULE_ID);
-}
-
 /// A tenant's answer to a write, from `tests/fixtures/harfanglab/answers/` (README there).
 fn answer_fixture(name: &str) -> String {
     std::fs::read_to_string(
@@ -689,6 +546,8 @@ fn deploy_answered(
     } else {
         Operation::Update
     };
+    // A YARA file with no recorded id is created outright here (`harfanglab_yara.rs` holds
+    // the lookup); with one, it is put at it.
     let request = DeployRequest::new(RULE_ID.to_owned(), operation, envelope(kind, &rule));
     let outcome = block_on(async { deployer.deploy(cx, &request).await })
         .unwrap()
@@ -717,8 +576,13 @@ fn a_write_answered_200_with_a_false_status_is_refused() {
         } else {
             "the YARA file"
         };
+        let created = if kind == "Sigma" {
+            vec!["PUT", "POST"]
+        } else {
+            vec!["POST"]
+        };
         for (put, post, sent) in [
-            (NOT_FOUND, (200, refusal.as_str()), vec!["PUT", "POST"]),
+            (NOT_FOUND, (200, refusal.as_str()), created),
             ((200, refusal.as_str()), NOT_FOUND, vec!["PUT"]),
         ] {
             let (outcome, methods) = deploy_answered(kind, put, post);
@@ -752,11 +616,17 @@ fn a_write_the_tenant_says_it_stored_is_deployed() {
                     Ok(()),
                     "{kind} {status} {body}"
                 );
-                assert_eq!(methods, ["PUT", "POST"]);
+                // A YARA write is followed by the read of a Sigma rule it may have left (#4224).
+                if kind == "Sigma" {
+                    assert_eq!(methods, ["PUT", "POST"]);
+                } else {
+                    assert_eq!(methods, ["POST", "GET"]);
+                }
             }
             let (outcome, methods) = deploy_answered(kind, (200, body), NOT_FOUND);
             assert_eq!(outcome.map_err(|e| e.to_string()), Ok(()), "{kind} {body}");
-            assert_eq!(methods, ["PUT"]);
+            let read = if kind == "YARA" { &["GET"][..] } else { &[] };
+            assert_eq!(methods, [&["PUT"][..], read].concat());
         }
         // Stored, but not by a status a write answers with: not deployed.
         let (outcome, _) = deploy_answered(kind, NOT_FOUND, (202, stored.as_str()));
@@ -1073,5 +943,392 @@ fn a_reserved_filter_given_directly_is_refused_not_dropped() {
             .block_on(server.received_requests())
             .unwrap()
             .is_empty()
+    );
+}
+
+/// A deploy of `kind`'s rule by *operation* on a tenant whose setup adds *sources* to its
+/// `url` and `api_token`, whose writes are stored and whose `GET SigmaRule/{uuid}/` answers
+/// *held* (a status and a body); the outcome and the requests received, as method and path.
+fn deploy_beside_a_sigma_rule(
+    kind: &str,
+    operation: Operation,
+    sources: &str,
+    held: (u16, &str),
+) -> (
+    opentide_connectors::connector::DeployOutcome,
+    Vec<(String, String)>,
+) {
+    let (outcome, requests) =
+        deploy_written_beside_a_sigma_rule(kind, operation, sources, held, 200);
+    (outcome.unwrap(), requests)
+}
+
+/// [`deploy_beside_a_sigma_rule`] on a tenant that answers its writes *written* (200 stores).
+fn deploy_written_beside_a_sigma_rule(
+    kind: &str,
+    operation: Operation,
+    sources: &str,
+    held: (u16, &str),
+    written: u16,
+) -> (
+    Result<
+        opentide_connectors::connector::DeployOutcome,
+        opentide_connectors::connector::DeployError,
+    >,
+    Vec<(String, String)>,
+) {
+    use wiremock::matchers::{method, path};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    let stored = answer_fixture("stored.json");
+    for verb in ["PUT", "POST"] {
+        runtime.block_on(
+            wiremock::Mock::given(method(verb))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(written).set_body_string(stored.clone()),
+                )
+                .mount(&server),
+        );
+    }
+    runtime.block_on(
+        wiremock::Mock::given(method("DELETE"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server),
+    );
+    runtime.block_on(
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/data/threat_intelligence/SigmaRule/{RULE_ID}/"
+            )))
+            .respond_with(wiremock::ResponseTemplate::new(held.0).set_body_string(held.1))
+            .mount(&server),
+    );
+    let env = opentide_connectors::Environment::from_pairs([TOKEN]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n{sources}",
+        server.uri()
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "harfanglab",
+        "hl",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &harfanglab::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let registry = registry();
+    let deployer = registry.get("harfanglab").unwrap().deployer().unwrap();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let rule = match (kind, operation) {
+        (_, Operation::Delete) => Vec::new(),
+        ("Sigma", _) => sigma("Mimikatz: sekurlsa", true),
+        _ => yara("HarfangLab YARA Loader"),
+    };
+    let request = DeployRequest::new(RULE_ID.to_owned(), operation, envelope(kind, &rule));
+    let outcome = block_on(async { deployer.deploy(cx, &request).await }).unwrap();
+    let requests = runtime
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| (request.method.to_string(), request.url.path().to_owned()))
+        .collect();
+    (outcome, requests)
+}
+
+/// The tenant's own Sigma source, and another.
+const OWN: &str = "sigma_source_id = \"sigma-src\"\nyara_source_id = \"yara-src\"\n";
+
+/// The Sigma rule a YARA rule's uuid also names, of the source `source` (none when `None`).
+fn held_sigma(source: Option<&str>) -> String {
+    match source {
+        Some(source) => {
+            format!(r#"{{"id":"{RULE_ID}","name":"Mimikatz: sekurlsa","source_id":"{source}"}}"#)
+        }
+        None => format!(r#"{{"id":"{RULE_ID}","name":"Mimikatz: sekurlsa"}}"#),
+    }
+}
+
+/// #4224, harfanglab-1.0 1.20: a change of kind leaves the Sigma rule live. After a YARA
+/// write, the Sigma rule of the same uuid in the tenant's own Sigma source is the warning
+/// `harfanglab_rule_leftover`; of another source or none, an event of that name; any other
+/// answer, nothing. The rule is deployed whatever the read says, and nothing is deleted.
+#[test]
+fn a_sigma_rule_a_yara_rule_left_is_a_warning_and_never_deleted() {
+    let codes = |outcome: &opentide_connectors::connector::DeployOutcome| {
+        (
+            outcome
+                .warnings
+                .iter()
+                .map(|w| (w.code.clone(), w.raised))
+                .collect::<Vec<_>>(),
+            outcome
+                .events
+                .iter()
+                .map(|e| (e.name.clone(), e.fields.clone()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let warning = vec![("harfanglab_rule_leftover".to_owned(), true)];
+    let event = vec![(
+        "harfanglab_rule_leftover".to_owned(),
+        vec![("sigma_rule".to_owned(), RULE_ID.to_owned())],
+    )];
+    let own = held_sigma(Some("sigma-src"));
+    let yara_source = held_sigma(Some("yara-src"));
+    let foreign = held_sigma(Some("another-src"));
+    let unsourced = held_sigma(None);
+    for (answer, expected) in [
+        ((200, own.as_str()), (warning.clone(), vec![])),
+        // The tenant's YARA source is not its Sigma source.
+        ((200, yara_source.as_str()), (vec![], event.clone())),
+        ((200, foreign.as_str()), (vec![], event.clone())),
+        ((200, unsourced.as_str()), (vec![], event.clone())),
+        ((404, r#"{"detail": "Not found."}"#), (vec![], vec![])),
+        ((404, "<html>Not Found</html>"), (vec![], vec![])),
+        ((500, "<html>Server Error</html>"), (vec![], vec![])),
+        ((200, "<html>a page</html>"), (vec![], vec![])),
+        ((200, "[]"), (vec![], vec![])),
+    ] {
+        for operation in [Operation::Create, Operation::Update, Operation::Disable] {
+            let (outcome, requests) = deploy_beside_a_sigma_rule("YARA", operation, OWN, answer);
+            assert_eq!(codes(&outcome), expected, "{answer:?} {operation:?}");
+            assert_eq!(
+                requests.last().unwrap(),
+                &(
+                    "GET".to_owned(),
+                    format!("/api/data/threat_intelligence/SigmaRule/{RULE_ID}/")
+                ),
+                "{answer:?}"
+            );
+            assert!(
+                requests.iter().all(|(verb, _)| verb != "DELETE"),
+                "never deleted: {requests:?}"
+            );
+        }
+    }
+    // The warning names the tenant and the Sigma rule.
+    let (outcome, _) =
+        deploy_beside_a_sigma_rule("YARA", Operation::Update, OWN, (200, own.as_str()));
+    let message = &outcome.warnings[0].message;
+    assert!(message.contains("tenant hl"), "{message}");
+    assert!(message.contains(RULE_ID), "{message}");
+    assert!(message.contains("never deletes"), "{message}");
+}
+
+/// The deprecated `source_id` stands for the Sigma source where `sigma_source_id` is not set,
+/// and never where it is.
+#[test]
+fn the_deprecated_source_id_is_the_sigma_source_only_without_its_own_key() {
+    let legacy = held_sigma(Some("legacy-src"));
+    let (alone, _) = deploy_beside_a_sigma_rule(
+        "YARA",
+        Operation::Update,
+        "source_id = \"legacy-src\"\n",
+        (200, legacy.as_str()),
+    );
+    assert_eq!(alone.warnings.len(), 1);
+    assert!(alone.events.is_empty());
+    let (beside, _) = deploy_beside_a_sigma_rule(
+        "YARA",
+        Operation::Update,
+        "source_id = \"legacy-src\"\nsigma_source_id = \"sigma-src\"\n",
+        (200, legacy.as_str()),
+    );
+    assert!(beside.warnings.is_empty());
+    assert_eq!(beside.events.len(), 1);
+}
+
+/// A blank `sigma_source_id` is unset (#4258), so `source_id` beside it is the Sigma source; a
+/// tenant that names no source holds no Sigma rule of its own, so any is another source's.
+#[test]
+fn a_blank_sigma_source_is_unset_and_no_source_owns_nothing() {
+    let legacy = held_sigma(Some("legacy-src"));
+    for blank in ["\"\"", "\"  \""] {
+        let (outcome, _) = deploy_beside_a_sigma_rule(
+            "YARA",
+            Operation::Update,
+            &format!("source_id = \"legacy-src\"\nsigma_source_id = {blank}\n"),
+            (200, legacy.as_str()),
+        );
+        assert_eq!(outcome.warnings.len(), 1, "{blank}");
+        assert_eq!(outcome.warnings[0].code, "harfanglab_rule_leftover");
+    }
+    let (outcome, _) =
+        deploy_beside_a_sigma_rule("YARA", Operation::Update, "", (200, legacy.as_str()));
+    assert!(outcome.warnings.is_empty());
+    assert_eq!(
+        outcome
+            .events
+            .iter()
+            .map(|event| event.name.as_str())
+            .collect::<Vec<_>>(),
+        ["harfanglab_rule_leftover"]
+    );
+}
+
+/// The read is sent once whatever the tenant answers, though the tenant's writes are retried
+/// (`http_defaults`): a 503 or a 429 is the check skipped, never a second `GET`.
+#[test]
+fn the_sigma_rule_is_read_once_never_retried() {
+    for status in [503, 429] {
+        let (outcome, requests) =
+            deploy_beside_a_sigma_rule("YARA", Operation::Update, OWN, (status, "busy"));
+        assert!(outcome.warnings.is_empty(), "{status}");
+        assert!(outcome.events.is_empty(), "{status}");
+        assert_eq!(
+            requests.iter().filter(|(verb, _)| verb == "GET").count(),
+            1,
+            "{status}: {requests:?}"
+        );
+    }
+}
+
+/// A YARA write the tenant refuses fails the rule and reads nothing after it.
+#[test]
+fn a_failed_yara_write_reads_no_sigma_rule() {
+    let own = held_sigma(Some("sigma-src"));
+    let (outcome, requests) = deploy_written_beside_a_sigma_rule(
+        "YARA",
+        Operation::Update,
+        OWN,
+        (200, own.as_str()),
+        400,
+    );
+    assert!(outcome.is_err());
+    assert!(
+        requests.iter().all(|(verb, _)| verb != "GET"),
+        "{requests:?}"
+    );
+}
+
+/// A Sigma write, and a YARA delete, read nothing: only a YARA rule that stays is checked.
+#[test]
+fn only_a_yara_rule_that_stays_reads_the_sigma_rule() {
+    let own = held_sigma(Some("sigma-src"));
+    for (kind, operation) in [
+        ("Sigma", Operation::Create),
+        ("Sigma", Operation::Update),
+        ("Sigma", Operation::Disable),
+        ("YARA", Operation::Delete),
+    ] {
+        let (outcome, requests) =
+            deploy_beside_a_sigma_rule(kind, operation, OWN, (200, own.as_str()));
+        assert!(outcome.warnings.is_empty(), "{kind} {operation:?}");
+        assert!(
+            outcome
+                .events
+                .iter()
+                .all(|e| e.name != "harfanglab_rule_leftover"),
+            "{kind} {operation:?}"
+        );
+        assert!(
+            requests.iter().all(|(verb, _)| verb != "GET"),
+            "{kind} {operation:?}: {requests:?}"
+        );
+    }
+}
+
+/// The notes drift reads beside a verdict (drift 1.18): the YARA rule `kind`, expected
+/// `expect`, beside a Sigma rule of its uuid answered `held` on the tenant [`OWN`] sets up;
+/// and the requests the tenant received.
+fn notes_beside(
+    kind: &str,
+    expect: opentide_connectors::connector::Expect,
+    held: (u16, &str),
+) -> (Vec<&'static str>, usize) {
+    use wiremock::matchers::method;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    runtime.block_on(
+        wiremock::Mock::given(method("GET"))
+            .and(wiremock::matchers::path(format!(
+                "/api/data/threat_intelligence/SigmaRule/{RULE_ID}/"
+            )))
+            .respond_with(wiremock::ResponseTemplate::new(held.0).set_body_string(held.1))
+            .mount(&server),
+    );
+    let env = opentide_connectors::Environment::from_pairs([TOKEN]);
+    let setup: opentide_core::json::Object = toml::from_str(&format!(
+        "url = \"{}/\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n{OWN}",
+        server.uri()
+    ))
+    .unwrap();
+    let tenant = opentide_connectors::Tenant::from_setup(
+        "harfanglab",
+        "hl",
+        &setup,
+        &env,
+        opentide_connectors::credentials::Mode::Required,
+        &harfanglab::http_defaults(),
+    )
+    .unwrap();
+    let http =
+        opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+    let cancel = CancellationToken::new();
+    let registry = registry();
+    let auditor = registry.get("harfanglab").unwrap().auditor().unwrap();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let rule = if kind == "Sigma" {
+        sigma("Mimikatz: sekurlsa", true)
+    } else {
+        yara("HarfangLab YARA Loader")
+    };
+    let request = opentide_connectors::connector::AuditRequest {
+        uuid: None,
+        rule_id: RULE_ID.to_owned(),
+        expect,
+        disabled: false,
+        body: serde_json::from_slice(&envelope(kind, &rule)).unwrap(),
+        compiled: None,
+    };
+    let notes = block_on(async { auditor.notes(cx, &request).await }).unwrap();
+    let requests = runtime.block_on(server.received_requests()).unwrap().len();
+    (notes, requests)
+}
+
+/// Drift notes `harfanglab_rule_leftover` exactly where deploy warns: a YARA rule expected on
+/// the tenant beside a Sigma rule of its uuid in the tenant's own Sigma source. Another
+/// source, any other answer, a Sigma rule or a rule expected gone note nothing, and only a
+/// YARA rule expected on the tenant reads.
+#[test]
+fn drift_notes_a_sigma_rule_left_where_deploy_warns() {
+    use opentide_connectors::connector::Expect;
+    let own = held_sigma(Some("sigma-src"));
+    let foreign = held_sigma(Some("another-src"));
+    assert_eq!(
+        notes_beside("YARA", Expect::Present, (200, own.as_str())),
+        (vec!["harfanglab_rule_leftover"], 1)
+    );
+    for held in [
+        (200, foreign.as_str()),
+        (404, r#"{"detail": "Not found."}"#),
+        (500, "<html>Server Error</html>"),
+    ] {
+        assert_eq!(
+            notes_beside("YARA", Expect::Present, held),
+            (vec![], 1),
+            "{held:?}"
+        );
+    }
+    assert_eq!(
+        notes_beside("YARA", Expect::Absent, (200, own.as_str())),
+        (vec![], 0)
+    );
+    assert_eq!(
+        notes_beside("Sigma", Expect::Present, (200, own.as_str())),
+        (vec![], 0)
     );
 }

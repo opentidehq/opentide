@@ -5,7 +5,7 @@
 //! highlight tokens, from one parse and one line index.
 
 use crate::highlight::highlight_span;
-use crate::parser::parse_once;
+use crate::parser::{parse, parse_once};
 use crate::syntax::SyntaxElement;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::syntax_util::{is_operator, legacy_kind, span, text, token_at};
@@ -276,6 +276,27 @@ pub(crate) fn columns(source: &str, catalog: &CatalogRef) -> Rc<schema::Analysis
         *last.borrow_mut() = Some((source.to_owned(), catalog.clone(), Rc::clone(&analysis)));
     });
     analysis
+}
+
+/// The columns the rows hold after `input`, the query up to a `|`: what the
+/// pipeline still open at its end returns. `None` where no pipeline reaches
+/// the end. The parse is not memoised: `input` is a part of the editor's
+/// text, whose own parse the memo keeps.
+pub(crate) fn schema_after(input: &str, catalog: &Catalog) -> Option<schema::Schema> {
+    let input = input.trim_end();
+    let root = SyntaxNode::new_root(parse(input).green);
+    let end = crate::lexer::lex_kql(input)
+        .iter()
+        .rev()
+        .find(|l| !matches!(K::from_raw(l.kind), K::WHITESPACE | K::COMMENT))
+        .map(|l| usize::from(l.range.end()))?;
+    schema::new_tree::analyze(&root, input, &LineIndex::new(input), catalog, false)
+        .pipelines
+        .into_iter()
+        .filter(|p| p.span.end >= end)
+        // The innermost: `T | join (U | project A` continues the inner one.
+        .max_by_key(|p| p.span.start)
+        .map(|mut p| p.stages.pop().map_or(p.source, |stage| stage.output))
 }
 
 /// The same catalog: the same static, or the same `Arc`.
@@ -1210,6 +1231,321 @@ impl ScopeWalk {
     }
 }
 
+/// The scopes of a walk's nodes: each node's parent, and the layers of the
+/// functions over it. Built by [`scope_walk`] alone, which proves
+/// [`scopes_hold`] of it.
+#[verus_verify]
+pub(crate) struct ScopeWalk {
+    /// Each node's parent, by index (`None` at the top), and the innermost layer over it: 0 (no
+    /// function's), or a layer. One list: the throughput budgets count each allocation.
+    cells: Vec<(Option<usize>, usize)>,
+    /// Each layer's layer below and its function definition, by index; layer 0, the query's
+    /// own, is its own and has none (0).
+    layers: Vec<(usize, usize)>,
+    /// The depths the walk read.
+    #[cfg(verus_keep_ghost_body)]
+    depths: Ghost<Seq<usize>>,
+    /// Which nodes add a layer.
+    #[cfg(verus_keep_ghost_body)]
+    opens: Ghost<Seq<bool>>,
+}
+
+/// The node at depth `depth - 1` on the path to the node before `index`: up the parents from
+/// that node, one level a step, so the steps of a whole walk add up to its length.
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::needless_else,
+        reason = "ghost: the `else` arm holds a proof alone"
+    )
+)]
+#[verus_spec(r =>
+    with
+        Tracked(path): Tracked<Ghost<Seq<usize>>>
+    requires
+        0 < index < depths@.len(),
+        1 <= depth <= path@.len(),
+        cells@.len() == index,
+        path@.len() == depths@[index - 1] + 1,
+        path@[path@.len() - 1] == index - 1,
+        forall|d: int|
+            0 <= d < path@.len() ==> (#[trigger] path@[d]) < index && depths@[path@[d] as int] == d,
+        forall|k: int|
+            0 < k < path@.len() ==> firsts(cells@)[#[trigger] path@[k] as int] == Some(
+                path@[k - 1],
+            ),
+    ensures
+        r == path@[depth - 1],
+)]
+fn parent_up(
+    depths: &[usize],
+    cells: &[(Option<usize>, usize)],
+    index: usize,
+    depth: usize,
+) -> usize {
+    proof_decl! { let ghost path = path@; }
+    let mut j = index - 1;
+    proof_decl! { let ghost mut m: int = path.len() - 1; }
+    proof! {
+        assert(path[m] < index);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < index < depths@.len(),
+            1 <= depth <= path.len(),
+            cells@.len() == index,
+            depth - 1 <= m < path.len(),
+            j == path[m],
+            forall|d: int|
+                0 <= d < path.len() ==> (#[trigger] path[d]) < index && depths@[path[d] as int]
+                    == d,
+            forall|k: int|
+                0 < k < path.len() ==> firsts(cells@)[#[trigger] path[k] as int] == Some(
+                    path[k - 1],
+                ),
+        decreases m,
+    ))]
+    while depths[j] >= depth {
+        proof! {
+            assert(depths@[path[m] as int] == m);
+            assert(firsts(cells@)[path[m] as int] == Some(path[m - 1]));
+            assert(firsts(cells@)[j as int] == cells@[j as int].0);
+            assert(path[m - 1] < index);
+        }
+        if let Some(p) = cells[j].0 {
+            j = p;
+            proof! {
+                m = m - 1;
+            }
+        } else {
+            proof! {
+                assert(false);
+            }
+        }
+    }
+    proof! {
+        assert(depths@[path[m] as int] == m);
+    }
+    j
+}
+
+/// The scopes of the nodes whose depths are `depths` (a walk's, in
+/// preorder) and of which `opens` add a layer (none when it is empty);
+/// `None` when the depths are not a preorder (no walk gives one) or the two
+/// lengths differ.
+///
+/// Proved (#2671): `Some` exactly for a preorder, and then [`scopes_hold`]:
+/// each node's parent is its true parent (the replaced `debug_assert`), and
+/// the chain of layers from its scope down to 0 holds exactly the layers of
+/// the functions over it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop and the proof steps between its lines"
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::needless_else,
+        reason = "ghost: the `else` arm holds a proof alone"
+    )
+)]
+#[verus_spec(r =>
+    ensures
+        r is Some <==> ((opens@.len() == 0 || depths@.len() == opens@.len()) && preorder(depths@)),
+        r matches Some(w) ==> w.depths() == depths@ && w.opens() == opens_of(opens@, depths@.len()),
+)]
+pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> Option<ScopeWalk> {
+    // The pairs' views stay folded: the loop reads the plain sequences. `hide` is a header,
+    // so it comes first in the body, and `proof!` cannot hold it.
+    verus_exec_expr! { {
+        hide(firsts);
+        hide(seconds);
+    } };
+    if !opens.is_empty() && depths.len() != opens.len() {
+        return None;
+    }
+    proof_decl! { let ghost ds = depths@; }
+    proof_decl! { let ghost os = opens_of(opens@, depths@.len()); }
+    // Two lists, the first sized once: the throughput budgets count each call into the
+    // allocator. The path to the node before this one is ghost: a node's parent is found up the
+    // parents from the node before it.
+    let mut cells: Vec<(Option<usize>, usize)> = Vec::with_capacity(depths.len());
+    let mut layers: Vec<(usize, usize)> = Vec::new();
+    layers.push((0, 0));
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    proof_decl! { let ghost mut path: Seq<usize> = Seq::empty(); }
+    let mut index = 0;
+    proof! {
+        reveal(layers_ok);
+        reveal(parents_ok);
+        reveal(scopes_ok);
+        reveal(path_ok);
+        reveal(open_ok);
+        reveal(open_complete);
+        assert(layers@[0] == (0usize, 0usize));
+        lemma_push_pair(Seq::<(usize, usize)>::empty(), (0usize, 0usize));
+        assert(Seq::<(usize, usize)>::empty().push((0usize, 0usize)) =~= layers@);
+        assert(layers@.len() == 1);
+        assert(firsts(layers@) =~= seq![0usize] && seconds(layers@) =~= seq![0usize] && firsts(
+            cells@,
+        ) =~= Seq::<Option<usize>>::empty() && seconds(cells@) =~= Seq::<usize>::empty()) by {
+            reveal(firsts);
+            reveal(seconds);
+        }
+    }
+    // The lists' halves, as plain sequences the proof reads.
+    proof_decl! { let ghost mut pv: Seq<Option<usize>> = firsts(cells@); }
+    proof_decl! { let ghost mut sv: Seq<usize> = seconds(cells@); }
+    proof_decl! { let ghost mut bv: Seq<usize> = firsts(layers@); }
+    proof_decl! { let ghost mut nv: Seq<usize> = seconds(layers@); }
+    proof! {
+        assert(chain_ok(pv, path, 0)) by {
+            reveal(chain_ok);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ds == depths@,
+            pv == firsts(cells@),
+            sv == seconds(cells@),
+            bv == firsts(layers@),
+            nv == seconds(layers@),
+            cells@.len() == index,
+            layers@.len() == bv.len(),
+            os == opens_of(opens@, depths@.len()),
+            opens@.len() == 0 || opens@.len() == ds.len(),
+            frame(ds, os, index as int, pv, sv, bv, nv, path),
+            open_ok(ds, index as int, bv, nv, open@),
+            open_complete(ds, os, index as int, nv, open@, ANY_DEPTH),
+            index > 0 ==> ds[0] == 0,
+            chain_ok(pv, path, index as int),
+            forall|i: int| 1 <= i < index ==> #[trigger] ds[i] <= ds[i - 1] + 1,
+        decreases depths@.len() - index,
+    ))]
+    while index < depths.len() {
+        let depth = depths[index];
+        let deeper = if index == 0 {
+            depth > 0
+        } else {
+            depth > depths[index - 1] && depth - depths[index - 1] > 1
+        };
+        if deeper {
+            // A node two levels below the one before it: not a preorder.
+            proof! {
+                if index > 0 {
+                    assert(!(ds[index as int] as int <= ds[index - 1] + 1));
+                }
+            }
+            return None;
+        }
+        proof! {
+            lemma_complete_under(ds, os, index as int, nv, open@, depth as int);
+        }
+        // The functions over the last node that are not over this one.
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ds == depths@,
+                pv == firsts(cells@),
+                sv == seconds(cells@),
+                bv == firsts(layers@),
+                nv == seconds(layers@),
+                cells@.len() == index,
+                layers@.len() == bv.len(),
+                index < ds.len(),
+                depth == ds[index as int],
+                frame(ds, os, index as int, pv, sv, bv, nv, path),
+                open_ok(ds, index as int, bv, nv, open@),
+                open_complete(ds, os, index as int, nv, open@, depth as int),
+                chain_ok(pv, path, index as int),
+            decreases open@.len(),
+        ))]
+        while !open.is_empty() && open[open.len() - 1].0 >= depth {
+            proof_decl! { let ghost before = open@; }
+            open.pop();
+            proof! {
+                lemma_pop(ds, os, index as int, bv, nv, before, depth as int);
+                assert(open@ =~= before.drop_last());
+            }
+        }
+        proof_decl! { let ghost path0 = path; }
+        proof_decl! { let ghost cells0 = cells@; }
+        proof_decl! { let ghost parent0 = pv; }
+        proof_decl! { let ghost scope0 = sv; }
+
+        proof! {
+            lemma_path_levels(ds, index as int, path);
+            lemma_chain_open(pv, path, index as int);
+        }
+        let up = if depth == 0 {
+            None
+        } else {
+            proof_with! { Tracked(Ghost(path)) }
+            let parent = parent_up(depths, cells.as_slice(), index, depth);
+            Some(parent)
+        };
+        let here = if open.is_empty() {
+            0
+        } else {
+            open[open.len() - 1].1
+        };
+        cells.push((up, here));
+        proof! {
+            lemma_push_pair(cells0, (up, here));
+            pv = parent0.push(up);
+            sv = scope0.push(here);
+            path = path0.take(depth as int).push(index);
+            let i = index as int;
+            if depth > 0 {
+                assert(up == Some(path0[depth - 1]));
+            }
+            lemma_step_tree(ds, i, parent0, path0);
+            lemma_step_open(ds, os, i, bv, nv, open@);
+            lemma_step_scope(ds, i, scope0, bv, nv, here);
+            reveal(open_ok);
+            lemma_step_chain(parent0, path0, path, index, depth as int, up);
+        }
+        let opens_here = !opens.is_empty() && opens[index];
+        proof! {
+            assert(opens_here == os[index as int]);
+        }
+        if opens_here {
+            proof_decl! { let ghost layers0 = layers@; }
+            proof_decl! { let ghost below0 = bv; }
+            proof_decl! { let ghost node0 = nv; }
+            proof_decl! { let ghost open0 = open@; }
+            layers.push((here, index));
+            let layer = layers.len() - 1;
+            open.push((depth, layer));
+            proof! {
+                lemma_push_pair(layers0, (here, index));
+                bv = below0.push(here);
+                nv = node0.push(index);
+                lemma_add_layer(ds, os, index as int, sv, below0, node0, open0);
+            }
+        } else {
+            proof! {
+                lemma_no_layer(ds, os, index as int, bv, nv, open@);
+            }
+        }
+        index += 1;
+    }
+    proof! {
+        lemma_finish(ds, os, pv, sv, bv, nv, path);
+        assert forall|i: int| 0 <= i < ds.len() implies #[trigger] ds[i] as int <= if i == 0 {
+            0
+        } else {
+            ds[i - 1] + 1
+        } by {
+            if i > 0 {
+                assert(ds[i] <= ds[i - 1] + 1);
+            }
+        }
+    }
+    proof_with! { depths: Ghost(depths@), opens: Ghost(os) }
+    let walk = ScopeWalk { cells, layers };
+    Some(walk)
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -1313,30 +1649,6 @@ pub(crate) open spec fn scopes_hold(
             #[trigger] scope[i] as int,
             l,
         ) <==> is_ancestor(ds, #[trigger] node[l] as int, i))
-}
-
-/// The scopes of a walk's nodes: each node's parent, and the layers of the
-/// functions over it. Built by [`scope_walk`] alone, which proves
-/// [`scopes_hold`] of it.
-pub(crate) struct ScopeWalk {
-    /// Each node's parent, by index (`None` at the top), and the innermost layer over it: 0 (no
-    /// function's), or a layer. One list: the throughput budgets count each allocation.
-    cells: Vec<(Option<usize>, usize)>,
-    /// Each layer's layer below and its function definition, by index; layer 0, the query's
-    /// own, is its own and has none (0).
-    layers: Vec<(usize, usize)>,
-    /// The depths the walk read.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: the proofs read it, a build erases it")
-    )]
-    depths: Ghost<Seq<usize>>,
-    /// Which nodes add a layer.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(dead_code, reason = "ghost: the proofs read it, a build erases it")
-    )]
-    opens: Ghost<Seq<bool>>,
 }
 
 impl ScopeWalk {
@@ -2033,81 +2345,6 @@ pub(crate) open spec fn opens_of(opens: Seq<bool>, n: nat) -> Seq<bool> {
     }
 }
 
-/// The node at depth `depth - 1` on the path to the node before `index`: up the parents from
-/// that node, one level a step, so the steps of a whole walk add up to its length.
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "ghost: the proof reads `path`, a build erases it")
-)]
-fn parent_up(
-    depths: &[usize],
-    cells: &[(Option<usize>, usize)],
-    index: usize,
-    depth: usize,
-    path: Ghost<Seq<usize>>,
-) -> (r: usize)
-    requires
-        0 < index < depths@.len(),
-        1 <= depth <= path@.len(),
-        cells@.len() == index,
-        path@.len() == depths@[index - 1] + 1,
-        path@[path@.len() - 1] == index - 1,
-        forall|d: int|
-            0 <= d < path@.len() ==> (#[trigger] path@[d]) < index && depths@[path@[d] as int] == d,
-        forall|k: int|
-            0 < k < path@.len() ==> firsts(cells@)[#[trigger] path@[k] as int] == Some(
-                path@[k - 1],
-            ),
-    ensures
-        r == path@[depth - 1],
-{
-    let ghost path = path@;
-    let mut j = index - 1;
-    let ghost mut m: int = path.len() - 1;
-    proof {
-        assert(path[m] < index);
-    }
-    while depths[j] >= depth
-        invariant
-            0 < index < depths@.len(),
-            1 <= depth <= path.len(),
-            cells@.len() == index,
-            depth - 1 <= m < path.len(),
-            j == path[m],
-            forall|d: int|
-                0 <= d < path.len() ==> (#[trigger] path[d]) < index && depths@[path[d] as int]
-                    == d,
-            forall|k: int|
-                0 < k < path.len() ==> firsts(cells@)[#[trigger] path[k] as int] == Some(
-                    path[k - 1],
-                ),
-        decreases m,
-    {
-        proof {
-            assert(depths@[path[m] as int] == m);
-            assert(firsts(cells@)[path[m] as int] == Some(path[m - 1]));
-            assert(firsts(cells@)[j as int] == cells@[j as int].0);
-            assert(path[m - 1] < index);
-        }
-        if let Some(p) = cells[j].0 {
-            j = p;
-            proof {
-                m = m - 1;
-            }
-            ;
-        } else {
-            proof {
-                assert(false);
-            }
-            ;
-        }
-    }
-    proof {
-        assert(depths@[path[m] as int] == m);
-    }
-    j
-}
-
 /// Each node on the path past the first has the one a level above it as its parent, and the
 /// path ends at the node before `index`.
 #[verifier::opaque]
@@ -2171,206 +2408,6 @@ proof fn lemma_step_chain(
             assert(path[k - 1] == path0[depth - 1]);
         }
     }
-}
-
-/// The scopes of the nodes whose depths are `depths` (a walk's, in
-/// preorder) and of which `opens` add a layer (none when it is empty);
-/// `None` when the depths are not a preorder (no walk gives one) or the two
-/// lengths differ.
-///
-/// Proved (#2671): `Some` exactly for a preorder, and then [`scopes_hold`]:
-/// each node's parent is its true parent (the replaced `debug_assert`), and
-/// the chain of layers from its scope down to 0 holds exactly the layers of
-/// the functions over it.
-#[expect(clippy::too_many_lines, reason = "one loop and the proof steps between its lines")]
-pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> (r: Option<ScopeWalk>)
-    ensures
-        r is Some <==> ((opens@.len() == 0 || depths@.len() == opens@.len()) && preorder(depths@)),
-        r matches Some(w) ==> w.depths() == depths@ && w.opens() == opens_of(opens@, depths@.len()),
-{
-    // The pairs' views stay folded: the loop reads the plain sequences.
-    hide(firsts);
-    hide(seconds);
-    if !opens.is_empty() && depths.len() != opens.len() {
-        return None;
-    }
-    let ghost ds = depths@;
-    let ghost os = opens_of(opens@, depths@.len());
-    // Two lists, the first sized once: the throughput budgets count each call into the
-    // allocator. The path to the node before this one is ghost: a node's parent is found up the
-    // parents from the node before it.
-    let mut cells: Vec<(Option<usize>, usize)> = Vec::with_capacity(depths.len());
-    let mut layers: Vec<(usize, usize)> = Vec::new();
-    layers.push((0, 0));
-    let mut open: Vec<(usize, usize)> = Vec::new();
-    let ghost mut path: Seq<usize> = Seq::empty();
-    let mut index = 0;
-    proof {
-        reveal(layers_ok);
-        reveal(parents_ok);
-        reveal(scopes_ok);
-        reveal(path_ok);
-        reveal(open_ok);
-        reveal(open_complete);
-        assert(layers@[0] == (0usize, 0usize));
-        lemma_push_pair(Seq::<(usize, usize)>::empty(), (0usize, 0usize));
-        assert(Seq::<(usize, usize)>::empty().push((0usize, 0usize)) =~= layers@);
-        assert(layers@.len() == 1);
-        assert(firsts(layers@) =~= seq![0usize] && seconds(layers@) =~= seq![0usize] && firsts(
-            cells@,
-        ) =~= Seq::<Option<usize>>::empty() && seconds(cells@) =~= Seq::<usize>::empty()) by {
-            reveal(firsts);
-            reveal(seconds);
-        }
-    }
-    // The lists' halves, as plain sequences the proof reads.
-    let ghost mut pv: Seq<Option<usize>> = firsts(cells@);
-    let ghost mut sv: Seq<usize> = seconds(cells@);
-    let ghost mut bv: Seq<usize> = firsts(layers@);
-    let ghost mut nv: Seq<usize> = seconds(layers@);
-    proof {
-        assert(chain_ok(pv, path, 0)) by {
-            reveal(chain_ok);
-        }
-    }
-    while index < depths.len()
-        invariant
-            ds == depths@,
-            pv == firsts(cells@),
-            sv == seconds(cells@),
-            bv == firsts(layers@),
-            nv == seconds(layers@),
-            cells@.len() == index,
-            layers@.len() == bv.len(),
-            os == opens_of(opens@, depths@.len()),
-            opens@.len() == 0 || opens@.len() == ds.len(),
-            frame(ds, os, index as int, pv, sv, bv, nv, path),
-            open_ok(ds, index as int, bv, nv, open@),
-            open_complete(ds, os, index as int, nv, open@, ANY_DEPTH),
-            index > 0 ==> ds[0] == 0,
-            chain_ok(pv, path, index as int),
-            forall|i: int| 1 <= i < index ==> #[trigger] ds[i] <= ds[i - 1] + 1,
-        decreases depths@.len() - index,
-    {
-        let depth = depths[index];
-        let deeper = if index == 0 {
-            depth > 0
-        } else {
-            depth > depths[index - 1] && depth - depths[index - 1] > 1
-        };
-        if deeper {
-            // A node two levels below the one before it: not a preorder.
-            proof {
-                if index > 0 {
-                    assert(!(ds[index as int] as int <= ds[index - 1] + 1));
-                }
-            }
-            return None;
-        }
-        proof {
-            lemma_complete_under(ds, os, index as int, nv, open@, depth as int);
-        }
-        // The functions over the last node that are not over this one.
-        while !open.is_empty() && open[open.len() - 1].0 >= depth
-            invariant
-                ds == depths@,
-                pv == firsts(cells@),
-                sv == seconds(cells@),
-                bv == firsts(layers@),
-                nv == seconds(layers@),
-                cells@.len() == index,
-                layers@.len() == bv.len(),
-                index < ds.len(),
-                depth == ds[index as int],
-                frame(ds, os, index as int, pv, sv, bv, nv, path),
-                open_ok(ds, index as int, bv, nv, open@),
-                open_complete(ds, os, index as int, nv, open@, depth as int),
-                chain_ok(pv, path, index as int),
-            decreases open@.len(),
-        {
-            let ghost before = open@;
-            open.pop();
-            proof {
-                lemma_pop(ds, os, index as int, bv, nv, before, depth as int);
-                assert(open@ =~= before.drop_last());
-            }
-            ;
-        }
-        let ghost path0 = path;
-        let ghost cells0 = cells@;
-        let ghost parent0 = pv;
-        let ghost scope0 = sv;
-
-        proof {
-            lemma_path_levels(ds, index as int, path);
-            lemma_chain_open(pv, path, index as int);
-        }
-        let up = if depth == 0 {
-            None
-        } else {
-            Some(parent_up(depths, cells.as_slice(), index, depth, Ghost(path)))
-        };
-        let here = if open.is_empty() {
-            0
-        } else {
-            open[open.len() - 1].1
-        };
-        cells.push((up, here));
-        proof {
-            lemma_push_pair(cells0, (up, here));
-            pv = parent0.push(up);
-            sv = scope0.push(here);
-            path = path0.take(depth as int).push(index);
-            let i = index as int;
-            if depth > 0 {
-                assert(up == Some(path0[depth - 1]));
-            }
-            lemma_step_tree(ds, i, parent0, path0);
-            lemma_step_open(ds, os, i, bv, nv, open@);
-            lemma_step_scope(ds, i, scope0, bv, nv, here);
-            reveal(open_ok);
-            lemma_step_chain(parent0, path0, path, index, depth as int, up);
-        }
-        let opens_here = !opens.is_empty() && opens[index];
-        proof {
-            assert(opens_here == os[index as int]);
-        }
-        if opens_here {
-            let ghost layers0 = layers@;
-            let ghost below0 = bv;
-            let ghost node0 = nv;
-            let ghost open0 = open@;
-            layers.push((here, index));
-            let layer = layers.len() - 1;
-            open.push((depth, layer));
-            proof {
-                lemma_push_pair(layers0, (here, index));
-                bv = below0.push(here);
-                nv = node0.push(index);
-                lemma_add_layer(ds, os, index as int, sv, below0, node0, open0);
-            }
-            ;
-        } else {
-            proof {
-                lemma_no_layer(ds, os, index as int, bv, nv, open@);
-            }
-            ;
-        }
-        index += 1;
-    }
-    proof {
-        lemma_finish(ds, os, pv, sv, bv, nv, path);
-        assert forall|i: int| 0 <= i < ds.len() implies #[trigger] ds[i] as int <= if i == 0 {
-            0
-        } else {
-            ds[i - 1] + 1
-        } by {
-            if i > 0 {
-                assert(ds[i] <= ds[i - 1] + 1);
-            }
-        }
-    }
-    Some(ScopeWalk { cells, layers, depths: Ghost(depths@), opens: Ghost(os) })
 }
 
 } // verus!

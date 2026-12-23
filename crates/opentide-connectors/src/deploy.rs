@@ -410,17 +410,9 @@ pub fn splunk_request(
         },
     )
     .map_err(BuildError::Compile)?;
-    let mut name = rule.name.trim().to_owned();
-    let correlation = match rule
-        .block(platform)
-        .and_then(|block| block.get("correlation_search"))
-    {
-        Some(Json::Bool(set)) => *set,
-        _ => opentide_compile::splunk::enterprise_security(table).map_err(BuildError::Compile)?,
-    };
-    if correlation {
-        name.push_str(" - Rule");
-    }
+    let correlation = opentide_compile::splunk::correlation_search(rule.block(platform), table)
+        .map_err(BuildError::Compile)?;
+    let name = opentide_compile::splunk::saved_search_name(&rule.name, correlation);
     let (operation, body) = if deletion {
         let mut named = opentide_compile::json::Object::new();
         named.insert(
@@ -993,6 +985,161 @@ mod tests {
         for action in [Planned::Create, Planned::Update("7".into())] {
             assert!(!crowdstrike_request(&rule, &action, StatusStrategy::Release, &body).adopt);
             assert!(!sentinel_one_request(&rule, &action, StatusStrategy::Release, &body).adopt);
+        }
+    }
+
+    /// [`derived_address`](opentide_compile::derived::derived_address) is what
+    /// each request builder sends, for the compile corpus's rules (Defender's
+    /// is its connector fixture: the corpus holds none).
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of cases, and the builder each platform's request comes from"
+    )]
+    fn the_derived_address_is_what_each_request_names() {
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        use opentide_compile::config::Tenant as Table;
+        use opentide_compile::derived::derived_address;
+        use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
+
+        let repository = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/");
+        let corpus = "golden/payloads/corpus/objects/rules/";
+        let cases = [
+            ("sentinel", format!("{corpus}sentinel-full.yaml"), ""),
+            (
+                "microsoft_defender",
+                "fixtures/microsoft_defender/microsoft-defender-minimal.yaml".to_owned(),
+                "",
+            ),
+            ("splunk", format!("{corpus}splunk-full.yaml"), ""),
+            (
+                "splunk",
+                format!("{corpus}splunk-full.yaml"),
+                r#""enterprise_security": true"#,
+            ),
+            (
+                "harfanglab",
+                format!("{corpus}harfanglab-sigma.yaml"),
+                r#""source_id": "s""#,
+            ),
+            (
+                "harfanglab",
+                format!("{corpus}harfanglab-yara.yaml"),
+                r#""source_id": "s""#,
+            ),
+            (
+                "carbon_black_cloud",
+                format!("{corpus}carbon-black-full.yaml"),
+                r#""watchlist": "w""#,
+            ),
+            ("elastic", format!("{corpus}elastic-full.yaml"), ""),
+        ];
+        for (platform, file, setup) in cases {
+            let text = std::fs::read_to_string(format!("{repository}{file}")).unwrap();
+            let fs = Arc::new(MemoryFs::new());
+            fs.create_dir("/ws/.opentide/configurations/platforms");
+            fs.create_dir("/ws/objects/rules");
+            fs.write("/ws/objects/rules/r.yaml", text);
+            let roots = RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            };
+            let workspace = Workspace::open(fs as Arc<dyn FileSystem>, Options { roots }).unwrap();
+            let owned = opentide_compile::Owned::new(
+                &opentide_schema::vocab::Vocabularies::bundled(),
+                &workspace.configuration().resolved,
+            )
+            .unwrap();
+            let index = workspace.index().clone();
+            let cx = owned.context(&index);
+            let document = opentide_schema::node::load(
+                &std::fs::read_to_string(format!("{repository}{file}")).unwrap(),
+            )
+            .unwrap();
+            let rule = opentide_compile::Rule::new(document.root_node().unwrap(), None);
+            let json = format!(r#"{{"name": "staging", "setup": {{{setup}}}}}"#);
+            let table = Table::from_json(&serde_json::from_str(&json).unwrap()).unwrap();
+            let connection = || {
+                Tenant::from_setup(
+                    platform,
+                    "staging",
+                    table.setup.as_object().unwrap(),
+                    &crate::Environment::from_pairs([("UNUSED", "")]),
+                    crate::credentials::Mode::Required,
+                    &crate::harfanglab::http_defaults(),
+                )
+                .unwrap()
+            };
+            let now = jiff::Timestamp::UNIX_EPOCH;
+            let release = StatusStrategy::Release;
+            let delete = StatusStrategy::Deletion;
+            let sent: Vec<DeployRequest> = match platform {
+                "sentinel" => [false, true]
+                    .map(|deletion| {
+                        sentinel_request(&cx, &rule, "staging", deletion)
+                            .unwrap()
+                            .request
+                    })
+                    .into(),
+                "microsoft_defender" => [release, delete]
+                    .map(|strategy| {
+                        microsoft_defender_request(&cx, &rule, "staging", strategy)
+                            .unwrap()
+                            .request
+                    })
+                    .into(),
+                "splunk" => [false, true]
+                    .map(|deletion| {
+                        splunk_request(&cx, &rule, platform, &table, now, deletion)
+                            .unwrap()
+                            .request
+                    })
+                    .into(),
+                "harfanglab" => [false, true]
+                    .map(|deletion| {
+                        harfanglab_request(&cx, &rule, &table, &connection(), deletion)
+                            .unwrap()
+                            .request
+                    })
+                    .into(),
+                "carbon_black_cloud" => {
+                    let built = carbon_black_request(&cx, &rule, &table, &connection(), now)
+                        .unwrap()
+                        .unwrap();
+                    // The IOC id is the body's `uuid`, the report's.
+                    let body: serde_json::Value =
+                        serde_json::from_slice(&built.request.body).unwrap();
+                    assert_eq!(body["uuid"].as_str(), Some(built.request.rule_id.as_str()));
+                    vec![built.request]
+                }
+                _ => [release, delete]
+                    .map(|strategy| {
+                        elastic_request(&cx, &rule, &table, strategy)
+                            .unwrap()
+                            .request
+                    })
+                    .into(),
+            };
+            let address = derived_address(platform, &rule, &table);
+            // A HarfangLab YARA file is addressed by the id HarfangLab gives
+            // it, kept in state: it has no derived address.
+            if platform == "harfanglab"
+                && opentide_compile::harfanglab::Kind::of(&rule)
+                    == Some(opentide_compile::harfanglab::Kind::Yara)
+            {
+                assert_eq!(address, None, "{file}");
+                continue;
+            }
+            for request in sent {
+                assert_eq!(
+                    address.as_deref(),
+                    Some(request.rule_id.as_str()),
+                    "{platform} {file} {setup}"
+                );
+            }
         }
     }
 }

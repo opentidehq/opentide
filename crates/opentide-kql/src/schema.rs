@@ -579,6 +579,19 @@ impl Schema {
         self.known = Known::Open;
     }
 
+    /// Nothing says which columns the source holds, and no operator narrowed
+    /// them to the ones it names: the query makes every column known here.
+    pub(crate) fn source_unknown(&self) -> bool {
+        self.known == Known::Open
+            && !self.narrowed
+            && self.columns.iter().all(|c| c.made_by.is_some())
+    }
+
+    /// Whether an operator (`project-away`, `project-rename`) removed `name`.
+    pub(crate) fn was_removed(&self, name: &str) -> bool {
+        self.removed.contains_key(name)
+    }
+
     /// What the pipeline reads, for messages.
     pub fn describe_source(&self) -> String {
         match &self.source {
