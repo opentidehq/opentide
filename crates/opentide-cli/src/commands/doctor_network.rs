@@ -245,8 +245,8 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         assert_eq!(connect("127.0.0.1", port, NETWORK_TIMEOUT), Ok(()));
-        drop(listener);
-        let refused = connect("127.0.0.1", port, NETWORK_TIMEOUT).unwrap_err();
+        // Port 1, not the listener's once closed: another test's server may be given that one.
+        let refused = connect("127.0.0.1", 1, NETWORK_TIMEOUT).unwrap_err();
         assert!(refused.to_lowercase().contains("refused"), "{refused}");
         let unresolved = connect("name.invalid", 80, NETWORK_TIMEOUT).unwrap_err();
         assert!(

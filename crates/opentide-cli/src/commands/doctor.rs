@@ -2721,11 +2721,9 @@ mod tests {
 
     #[test]
     fn without_offline_it_asks_pypi_and_the_proxy() {
-        // A port nothing listens on: the proxy refuses, so nothing leaves
-        // this machine.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let proxy = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        drop(listener);
+        // Port 1: nothing listens on it, and no other test's server is ever
+        // given it. The proxy refuses, so nothing leaves this machine.
+        let proxy = "http://127.0.0.1:1".to_owned();
         let env = Env::from_pairs([("HTTPS_PROXY".to_owned(), proxy.clone())]);
         let dir = tempfile::tempdir().unwrap();
         let report = run(DoctorMode::Default, &context(&env, dir.path()));
@@ -3406,9 +3404,7 @@ mod tests {
     fn the_proxy_checked_is_the_one_the_connectors_use() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let up = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let down = format!("http://127.0.0.1:{}", closed.local_addr().unwrap().port());
-        drop(closed);
+        let down = "http://127.0.0.1:1";
         let passes = |env: &[(&str, &str)], flag: Option<&str>| {
             let check = proxy_check(env, flag);
             assert_eq!(
@@ -3418,16 +3414,16 @@ mod tests {
             );
         };
         // `OPENTIDE_PROXY` wins over the scheme variables, as `--proxy` does.
-        passes(&[("OPENTIDE_PROXY", &up), ("HTTPS_PROXY", &down)], None);
-        passes(&[("OPENTIDE_PROXY", &down)], Some(&up));
+        passes(&[("OPENTIDE_PROXY", &up), ("HTTPS_PROXY", down)], None);
+        passes(&[("OPENTIDE_PROXY", down)], Some(&up));
         // `all_proxy` (else `ALL_PROXY`) when no scheme variable is set.
         passes(&[("all_proxy", &up)], None);
         passes(&[("ALL_PROXY", &up)], None);
-        passes(&[("all_proxy", &down), ("HTTPS_PROXY", &up)], None);
+        passes(&[("all_proxy", down), ("HTTPS_PROXY", &up)], None);
         // The lower-case spelling first, as curl and the connectors read them.
-        passes(&[("https_proxy", &up), ("HTTPS_PROXY", &down)], None);
+        passes(&[("https_proxy", &up), ("HTTPS_PROXY", down)], None);
         // `https_proxy` before `http_proxy`: PyPI and the tenants are https.
-        passes(&[("http_proxy", &down), ("HTTPS_PROXY", &up)], None);
+        passes(&[("http_proxy", down), ("HTTPS_PROXY", &up)], None);
         // Only `http_proxy`: an https request goes direct, so it says so.
         let check = proxy_check(&[("http_proxy", &up)], None);
         assert_eq!(

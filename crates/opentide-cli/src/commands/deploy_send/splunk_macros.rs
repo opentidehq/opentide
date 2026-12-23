@@ -13,6 +13,7 @@ use opentide_connectors::splunk::Splunk;
 use opentide_connectors::splunk::macros::{
     self as wire, MacroAction, MacroDeploy, MacroFinish, MacroOutcome, Retire, StateChange,
 };
+use opentide_workspace::state::inflight::{Change, MacroKey};
 
 use super::log::MacroRow;
 use super::{Batch, Connection, DeployLog, Raised, RuleResult, Sender, Stops};
@@ -46,6 +47,10 @@ impl Sender<'_, '_> {
     ) -> Result<bool, Raised> {
         let tenant = batch.tenant.name.as_str();
         let macros = self.macros;
+        // A pull-request run records in the tenant's inflight record, and its
+        // read has the outcomes of splunk-macros 1.2, "Pull-request staging".
+        let named = self.named_change();
+        let persists = self.with_planning(|planning| planning.persists());
         for item in macros.of(tenant).filter(|item| item.writes()) {
             if self.interrupted() {
                 return Err(Raised::new("interrupted").stopping(Stops::Run));
@@ -53,7 +58,8 @@ impl Sender<'_, '_> {
             let Some(want) = &item.want else { continue };
             let deploy = MacroDeploy::new(want.clone())
                 .with_recorded(item.recorded.clone())
-                .with_create_refusal(self.macro_create_refusal(tenant));
+                .with_create_refusal(self.macro_create_refusal(tenant))
+                .with_staging(named.is_some());
             let connector = Splunk::new();
             let outcome = self.block(async {
                 connector
@@ -71,7 +77,7 @@ impl Sender<'_, '_> {
                     return Ok(true);
                 }
             };
-            self.settle_macro(item, &mut result, &outcome);
+            self.settle_macro(item, &mut result, &outcome, (persists, named.as_ref()));
             log.finished(result);
         }
         Ok(false)
@@ -178,7 +184,11 @@ impl Sender<'_, '_> {
             {
                 found.callers = Some(callers);
             }
-            self.settle_macro(item, &mut result, &outcome);
+            let run = (
+                self.with_planning(|planning| planning.persists()),
+                self.named_change(),
+            );
+            self.settle_macro(item, &mut result, &outcome, (run.0, run.1.as_ref()));
             if outcome.action == Some(MacroAction::Retire) && outcome.failure.is_none() {
                 macros.retired(tenant, &item.identity);
                 result.retired = true;
@@ -192,14 +202,16 @@ impl Sender<'_, '_> {
     /// ignored by git, or this run in CI cannot keep it (deployment-state
     /// 1.16, "The run cannot persist state").
     fn macro_create_refusal(&self, tenant: &str) -> Option<(&'static str, String)> {
-        let error = self.with_planning(|planning| {
+        let Some(error) = self.with_planning(|planning| {
             planning.name_keyed_refusal(
                 "splunk-macros",
                 PLATFORM,
                 tenant,
                 opentide_schema::platforms::SPLUNK_MACROS_ADOPTS_BY_NAME,
             )
-        })?;
+        }) else {
+            return self.unrecordable(tenant, "Splunk search macro", "splunk-macros");
+        };
         let message = if error.code == "deployment_state_unpersisted" {
             format!(
                 "a create of a Splunk search macro on tenant {tenant:?} in this CI run cannot \
@@ -214,15 +226,47 @@ impl Sender<'_, '_> {
         Some((error.code, message))
     }
 
-    /// Writes what *outcome* changes in the state file, logs its warnings,
-    /// and settles *result* on it.
-    fn settle_macro(&mut self, item: &Item, result: &mut RuleResult, outcome: &MacroOutcome) {
+    /// Writes what *outcome* changes, logs its warnings, and settles
+    /// *result* on it. Where it is written is the run's (*run*: whether it
+    /// can persist state, and a pull-request run's change): the state file,
+    /// or, for a macro the state file does not record in a pull-request run,
+    /// the tenant's inflight record with the run's change (splunk-macros 1.2,
+    /// "Pull-request staging"). A run that can neither persist state nor
+    /// record writes only what the state file already records.
+    fn settle_macro(
+        &mut self,
+        item: &Item,
+        result: &mut RuleResult,
+        outcome: &MacroOutcome,
+        run: (bool, Option<&Change>),
+    ) {
+        let (persists, named) = run;
         result.action = outcome.action.map(|action| action.as_str().to_owned());
-        let owned = owned_change(item, outcome);
-        let state = owned.as_ref().unwrap_or(&outcome.state);
-        if let Err(error) =
-            deploy_macros::record(self.workspace, &item.tenant, &item.identity, state)
-        {
+        let state_bound = item.recorded.is_some() && !item.from_record;
+        let written = match named {
+            Some(change) if !state_bound => {
+                if item.from_record && adopted(outcome) {
+                    // A log record only: the run's warnings are not raised.
+                    tracing::warn!(
+                        code = wire::ADOPTED,
+                        tenant = item.tenant.as_str(),
+                        app = item.identity.app.as_str(),
+                        name = item.identity.name.as_str(),
+                        arity = item.identity.arity,
+                        "{}",
+                        wire::ADOPTED
+                    );
+                }
+                record_inflight(self.workspace, item, outcome, change)
+            }
+            _ if !persists && !state_bound => Ok(()),
+            _ => {
+                let owned = owned_change(item, outcome);
+                let state = owned.as_ref().unwrap_or(&outcome.state);
+                deploy_macros::record(self.workspace, &item.tenant, &item.identity, state)
+            }
+        };
+        if let Err(error) = written {
             self.fail_macro(result, item, &error);
         }
         for warning in &outcome.warnings {
@@ -278,6 +322,82 @@ fn search_failed_on(results: &[RuleResult], tenant: &str) -> bool {
             && result.tenant.as_deref() == Some(tenant)
             && result.splunk_macro.is_none()
             && result.status == "failed"
+    })
+}
+
+/// Whether a pull-request run bound *outcome*'s macro through the inflight
+/// record (`splunk_macro_adopted`): it read the stanza of the identity's app
+/// and wrote or kept it, rather than finding it gone and creating it again.
+fn adopted(outcome: &MacroOutcome) -> bool {
+    outcome.failure.is_none()
+        && outcome.action.is_some()
+        && !outcome
+            .warnings
+            .iter()
+            .any(|warning| warning.code == wire::RECREATED)
+}
+
+/// Writes *outcome* of *item* into its tenant's macros inflight record, with
+/// *change*, under the writers' lock: a new or changed entry is bound, and a
+/// macro the record bound that the deploy kept is bound again, so the record
+/// lists this change as a holder; a forgotten one is unbound.
+///
+/// # Errors
+///
+/// The record cannot be written: `deployment_state_write_failed`, naming the
+/// macro Splunk holds (it is not removed).
+fn record_inflight(
+    workspace: &opentide_workspace::Workspace,
+    item: &Item,
+    outcome: &MacroOutcome,
+    change: &Change,
+) -> Result<(), String> {
+    let identity = &item.identity;
+    let key = MacroKey {
+        app: identity.app.clone(),
+        name: identity.name.clone(),
+        arity: u64::try_from(identity.arity).unwrap_or(u64::MAX),
+    };
+    let (sharing, updated) = match &outcome.state {
+        StateChange::Record(entry) => (entry.sharing.clone(), entry.updated.clone()),
+        StateChange::Keep => match &item.recorded {
+            Some(held) if item.from_record && outcome.failure.is_none() => {
+                (held.sharing.clone(), held.updated.clone())
+            }
+            _ => return Ok(()),
+        },
+        StateChange::Forget => {
+            return opentide_workspace::state::macros_record_write(
+                &opentide_workspace::OsFs,
+                workspace.root(),
+                &item.tenant,
+                |record| Ok(record.unbind(&key)),
+            )
+            .map(|_| ())
+            .map_err(|error| {
+                format!(
+                    "deployment_state_write_failed: the macro {identity} left the tenant, but the \
+                     inflight record of tenant {} could not be written ({}: {})",
+                    item.tenant, error.code, error.message
+                )
+            });
+        }
+    };
+    let sharing = opentide_core::splunk_macros::Sharing::parse(&sharing).unwrap_or_default();
+    opentide_workspace::state::macros_record_write(
+        &opentide_workspace::OsFs,
+        workspace.root(),
+        &item.tenant,
+        |record| record.bind(&key, sharing, updated.as_deref(), change.clone()),
+    )
+    .map_err(|error| {
+        format!(
+            "deployment_state_write_failed: Splunk holds the macro {identity} on tenant {}, but the \
+             inflight record could not be written ({}: {}). The macro was not removed; write it \
+             into the record, or delete it from its app on the staging tenant, before this \
+             change runs again",
+            item.tenant, error.code, error.message
+        )
     })
 }
 

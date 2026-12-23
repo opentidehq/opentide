@@ -28,7 +28,6 @@ use opentide_compile::plan::{self, Change, Tenant};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::sysdig::Content;
 use opentide_schema::platforms::PlatformKey;
-use opentide_workspace::state::fold_named::production_owns;
 use opentide_workspace::state::inflight::FalcoRecord;
 use opentide_workspace::sysdig_falco::{
     self, Body, Entry, Issue, Key, Kind, StateEntry, identifiers,
@@ -323,10 +322,9 @@ pub(crate) struct Search<'a> {
     /// The rules the run sends to Sysdig, by tenant: what a narrowed run's
     /// entries are named by.
     pub rules: &'a IndexMap<String, Vec<String>>,
-    /// What the forge says of a change, when the run can persist state: it
-    /// then reads each `RELEASE` tenant's Falco record for ownership
-    /// ([`owned_by_record`]). `None` in a run that cannot.
-    pub owning: Option<&'a crate::commands::deploy_send::Owning<'a>>,
+    /// Which tenants' Falco records the plan reads, and which of their
+    /// entries bind ([`owned_by_record`]).
+    pub ownership: crate::commands::deploy_send::Ownership<'a>,
 }
 
 /// *read*'s value, or `None` with its error added to *issues*: the run is
@@ -345,13 +343,18 @@ fn refused_on<T>(
     .ok()
 }
 
-/// What *tenant*'s Falco record makes the workspace's in a production run
-/// (deployment-state 1.33, "Production reads the records for ownership";
-/// sysdig-falco 1.3): each entry the record lists for a change not known to
-/// be closed, bound by the record's id. Only on a tenant that accepts
-/// `RELEASE`, in a run that can persist state; nothing otherwise. The deploy
-/// then updates the entry by that id, with the checks of a recorded one, and
-/// writes it into the state file; the record is never written.
+/// What *tenant*'s Falco record binds, by the run's
+/// [`Ownership`](crate::commands::deploy_send::Ownership): each entry it
+/// binds, by the record's id, with the checks of a recorded one.
+///
+/// - A production run (deployment-state 1.33, "Production reads the records
+///   for ownership"; sysdig-falco 1.3) reads a tenant that accepts `RELEASE`,
+///   for the entries a change not known to be closed holds; it updates them
+///   and writes them into the state file, never the record.
+/// - A pull-request run reads every tenant, every entry: the record is where
+///   it records what it creates, and how a rerun finds it (sysdig-falco 1.3,
+///   "Pull-request staging").
+/// - Drift reads a `PREVIEW`-only tenant's, whose state it is.
 ///
 /// # Errors
 ///
@@ -361,12 +364,13 @@ fn owned_by_record(
     search: &Search<'_>,
     tenant: &Tenant,
 ) -> Result<BTreeMap<Key, StateEntry>, opentide_workspace::state::shard::StateError> {
-    let Some(ask) = search.owning else {
-        return Ok(BTreeMap::new());
-    };
     let config = &search.owned.config;
     let tables = plan::tenants(config, &PlatformKey::new(PLATFORM));
-    if !crate::commands::deploy_send::accepts_release(tables, &tenant.name) {
+    let ownership = search.ownership;
+    if !ownership.reads(crate::commands::deploy_send::accepts_release(
+        tables,
+        &tenant.name,
+    )) {
         return Ok(BTreeMap::new());
     }
     let workspace = search.workspace;
@@ -379,7 +383,7 @@ fn owned_by_record(
     Ok(record
         .entries
         .iter()
-        .filter(|entry| production_owns(&entry.changes, ask))
+        .filter(|entry| ownership.binds(&entry.changes))
         .map(|entry| {
             (
                 entry.key.clone(),
@@ -1100,7 +1104,7 @@ mod tests {
             selecting: true,
             keys: &keys,
             rules: &rules,
-            owning: None,
+            ownership: crate::commands::deploy_send::Ownership::StateFile,
         });
         assert!(run.issues.is_empty(), "{:?}", run.issues);
         let planned: Vec<(&str, &str)> = run
