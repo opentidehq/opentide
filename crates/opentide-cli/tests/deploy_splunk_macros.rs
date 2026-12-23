@@ -995,9 +995,10 @@ fn a_sync_writes_the_snapshot_a_second_writes_nothing_and_check_finds_drift() {
 
 /// #4359: a `RELEASE` push's dry run folds the name-keyed records too, in
 /// memory: the macro a merged pull request created is planned as the deploy
-/// plans it after its fold, from the state file the fold writes, and
-/// nothing under the workspace is written. The same dry run with the change
-/// still open plans it from the empty state file.
+/// plans it after its fold (an `update`, from the state file the fold
+/// writes), and nothing under the workspace is written or sent. With the
+/// change still open the record stays, and the run reads it for ownership
+/// (deployment-state 1.33), so it plans the same `update`.
 #[test]
 fn a_release_push_dry_run_plans_a_merged_macro_from_the_folded_state() {
     use opentide_workspace::OsFs;
@@ -1051,10 +1052,8 @@ fn a_release_push_dry_run_plans_a_merged_macro_from_the_folded_state() {
             .unwrap_or_else(|| panic!("{}", document.to_compact()));
         row.get("action").and_then(Json::as_str).unwrap().to_owned()
     };
-    let open = action("open");
-    let merged = action("merged");
-    assert_ne!(open, merged);
-    assert_eq!(merged, "update");
+    assert_eq!(action("merged"), "update");
+    assert_eq!(action("open"), "update");
     // Nothing written: the record is as it was, and no state file exists.
     assert_eq!(std::fs::read(&record.path).unwrap(), record_bytes);
     assert!(state(ws.path()).is_none());

@@ -159,3 +159,28 @@ fn a_rename_moves_the_bytes_and_a_case_only_one_keeps_them() {
     );
     assert_eq!(base.read(Path::new("/ws/states/a.json")).unwrap(), b"a");
 }
+
+/// A removed entry that is a symbolic link is keyed by its target, as every
+/// change is: the listing drops it all the same.
+#[cfg(unix)]
+#[test]
+fn a_removed_link_is_gone_from_its_folders_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let records = dir.path().join("records");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::create_dir_all(dir.path().join("elsewhere")).unwrap();
+    std::fs::write(dir.path().join("elsewhere/target.json"), "t").unwrap();
+    std::fs::write(records.join("kept.json"), "k").unwrap();
+    std::os::unix::fs::symlink(
+        dir.path().join("elsewhere/target.json"),
+        records.join("link.json"),
+    )
+    .unwrap();
+    let scratch = Scratch::new(Arc::new(crate::OsFs));
+    scratch.remove_durable(&records.join("link.json")).unwrap();
+    let listed = names(&scratch, records.to_str().unwrap());
+    assert_eq!(listed, [("kept.json".to_owned(), EntryKind::File)]);
+    // The disk keeps both.
+    assert!(records.join("link.json").exists());
+    assert!(dir.path().join("elsewhere/target.json").exists());
+}

@@ -138,8 +138,11 @@ impl FileSystem for Scratch {
             Err(_) => return listed,
         };
         let changed = self.changed();
-        // What was removed here is gone from the listing.
-        entries.retain(|entry| changed.get(&folder.join(&entry.file_name)) != Some(&Held::Removed));
+        // What was removed here is gone from the listing. The keys are
+        // resolved paths: an entry that is a link is keyed by its target.
+        entries.retain(|entry| {
+            changed.get(&self.base.resolve(&path.join(&entry.file_name))) != Some(&Held::Removed)
+        });
         // What was written here, or in a folder under it, is listed.
         for (written, held) in changed.iter() {
             if *held == Held::Removed {

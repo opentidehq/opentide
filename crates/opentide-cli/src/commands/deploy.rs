@@ -79,8 +79,10 @@ pub struct Args {
     pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
-    /// `--change-states`: the dry run refuses a file the run itself would
-    /// refuse (`change_states_invalid`), though it folds nothing.
+    /// `--change-states`: what the forge says of each change, read once. A
+    /// `RELEASE` push's dry run folds the inflight records with it, in
+    /// memory, as the deploy folds them, and refuses a file the deploy would
+    /// refuse (`change_states_invalid`).
     pub change_states: Option<String>,
     /// `--persist-state-externally`: the run writes the shard, so it neither
     /// reads nor writes the inflight id record.
@@ -322,12 +324,17 @@ fn planned(
     )
 }
 
-/// A `--change-states` file the run itself would refuse: exit 1 and
-/// `change_states_invalid`, as without `--dry-run`, though nothing is folded.
-fn change_states_refused(args: &Args, cwd: &Path) -> Option<DryRun> {
+/// `--change-states`, read once: the fold and the name-keyed records'
+/// ownership both take this answer, so a file that reads only once (a pipe,
+/// `/dev/stdin`) gives both the same. A file the deploy would refuse fails
+/// the dry run as it fails the deploy: exit 1 and `change_states_invalid`.
+///
+/// # Errors
+///
+/// The dry run's failure, when the file does not read or parse.
+fn change_states_of(args: &Args, cwd: &Path) -> Result<ChangeStates, Box<DryRun>> {
     super::deploy_send::change_states(args.change_states.as_deref(), cwd)
-        .err()
-        .map(|message| failed_with("change_states_invalid", message))
+        .map_err(|message| Box::new(failed_with("change_states_invalid", message)))
 }
 
 /// Whether the dry run reads the inflight id record after the shard: a pull
@@ -348,9 +355,13 @@ fn records_inflight(
 
 /// Runs `deploy --dry-run`.
 pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
-    if let Some(refused) = refusal(args).or_else(|| change_states_refused(args, cx.cwd)) {
+    if let Some(refused) = refusal(args) {
         return refused;
     }
+    let states = match change_states_of(args, cx.cwd) {
+        Ok(states) => states,
+        Err(refused) => return *refused,
+    };
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = match super::open_for(COMMAND, options.clone()) {
         Ok(workspace) => workspace,
@@ -372,7 +383,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     // A RELEASE push folds the inflight records into the deployment state
     // before it plans: fold them in memory, so the plan reads the state the
     // deploy will (#4359). Nothing is written.
-    let (scratch, folds) = fold_in_memory(args, cx, &workspace, &owned);
+    let (scratch, folds) = fold_in_memory(args, cx, &workspace, &owned, &states);
     // A RELEASE push promotes before it deploys: plan the promoted rules,
     // as the push's deploy will (#1653, smoke E13).
     let preview = match preview(args, cx, &workspace, &owned, options) {
@@ -443,7 +454,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
             );
         }
     }
-    finish(&mut result, args, cx, &workspace, &owned);
+    finish(&mut result, args, cx, &workspace, &owned, &states);
     fold_failures(&mut result, &folds);
     // The index is large on a heavy workspace (see `app::release`).
     crate::app::release(workspace);
@@ -480,12 +491,13 @@ fn request_of(
 /// The fold a `RELEASE` push's deploy makes before it plans
 /// ([`super::deploy_send::fold_before_planning`]), made into memory over
 /// *workspace*'s files: the scratch it wrote, and the records it could not
-/// fold. `--change-states` was read already ([`change_states_refused`]).
+/// fold, with *states*, `--change-states` as [`change_states_of`] read it.
 fn fold_in_memory(
     args: &Args,
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
+    states: &ChangeStates,
 ) -> (Scratch, super::deploy_send::Folds) {
     let scratch = Scratch::new(workspace.fs().clone());
     let Ok(runs) = opentide_compile::strategy::parse_strategies(
@@ -496,10 +508,14 @@ fn fold_in_memory(
         // The plan reports the strategies; there is nothing to fold for.
         return (scratch, super::deploy_send::Folds::default());
     };
-    let states = super::deploy_send::change_states(args.change_states.as_deref(), cx.cwd)
-        .unwrap_or_default();
     let folds = super::deploy_send::fold_before_planning(
-        &scratch, workspace, owned, &runs, &states, cx.env,
+        &scratch,
+        workspace,
+        owned,
+        &runs,
+        states,
+        cx.env,
+        super::deploy_send::Events::WOULD,
     );
     (scratch, folds)
 }
@@ -569,10 +585,11 @@ fn finish(
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
+    states: &ChangeStates,
 ) {
     with_retirements(dry, args, cx, workspace, owned);
-    with_definitions(dry, args, cx, workspace, owned);
-    with_macros(dry, args, cx, workspace, owned);
+    with_definitions(dry, args, cx, workspace, owned, states);
+    with_macros(dry, args, cx, workspace, owned, states);
     let records = records_inflight(workspace, cx, args);
     super::deploy_replace::with_replacements(dry, workspace, records);
     super::deploy_bindings::with_policies(dry, workspace, owned, records);
@@ -610,6 +627,7 @@ fn with_kept(
         .map(|row| {
             let kept = change_of(row).and_then(|change| {
                 super::deploy_send::kept_delete(
+                    workspace.fs().as_ref(),
                     &change,
                     workspace.root(),
                     &runs,
@@ -776,24 +794,23 @@ fn with_retirements(
 
 /// The forge's answers the run would read the name-keyed records for
 /// ownership with, when it can persist state (deployment-state 1.33):
-/// `--change-states`, which [`change_states_refused`] has read already, or
+/// *states*, `--change-states` as [`change_states_of`] read it, or
 /// none. `None` when the run cannot persist state, as the run would not read
 /// the records.
-fn owning_states(
+fn owning_states<'a>(
     args: &Args,
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     runs: &[opentide_compile::strategy::StatusStrategy],
-) -> Option<ChangeStates> {
+    states: &'a ChangeStates,
+) -> Option<&'a ChangeStates> {
     super::deploy_send::persists(
         workspace.root(),
         runs,
         args.persist_state_externally,
         cx.env,
     )
-    .then(|| {
-        super::deploy_send::change_states(args.change_states.as_deref(), cx.cwd).unwrap_or_default()
-    })
+    .then_some(states)
 }
 
 /// The `[[macros]]` and `[[lists]]` of `sysdig.toml` in the plan (#3457): one row per entry
@@ -805,6 +822,7 @@ fn with_definitions(
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
+    states: &ChangeStates,
 ) {
     if !dry.outcome.ok() {
         return;
@@ -837,7 +855,7 @@ fn with_definitions(
             }
         }
     }
-    let states = owning_states(args, cx, workspace, &runs);
+    let states = owning_states(args, cx, workspace, &runs, states);
     let ask = |change: &opentide_workspace::state::inflight::Change| {
         states
             .as_ref()
@@ -886,6 +904,7 @@ fn with_macros(
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
+    states: &ChangeStates,
 ) {
     if !dry.outcome.ok() {
         return;
@@ -898,7 +917,7 @@ fn with_macros(
         return;
     };
     let rules = planned_rules(dry, super::deploy_macros::PLATFORM);
-    let states = owning_states(args, cx, workspace, &runs);
+    let states = owning_states(args, cx, workspace, &runs, states);
     let ask = |change: &opentide_workspace::state::inflight::Change| {
         states
             .as_ref()

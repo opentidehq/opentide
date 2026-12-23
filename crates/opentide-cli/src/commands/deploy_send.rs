@@ -80,7 +80,7 @@ mod verify;
 
 pub(crate) use derived::{Deployed, production as derived_production};
 use ending::{Ran, ending, stopped_by};
-pub(crate) use fold::{FOLD_FAILED, Folds, change_states};
+pub(crate) use fold::{Events, FOLD_FAILED, Folds, change_states};
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
 use planning::{Unpromote, plan_changes, reached, run_deploy};
 use raised::{
@@ -475,7 +475,8 @@ pub fn retire_definitions_refusal(
 /// deployment state before it plans (deployment-state 1.23, "On merge
 /// (fold)"), writing through *fs*: the disk for the deploy, a
 /// [`Scratch`](opentide_workspace::Scratch) for its dry run, which plans
-/// alike and writes nothing. Any other run folds nothing.
+/// alike and writes nothing, its log naming what the deploy would fold
+/// ([`fold::Events::WOULD`]). Any other run folds nothing.
 pub(crate) fn fold_before_planning(
     fs: &dyn opentide_workspace::WriteFs,
     workspace: &Workspace,
@@ -483,6 +484,7 @@ pub(crate) fn fold_before_planning(
     runs: &[StatusStrategy],
     states: &opentide_workspace::state::fold::ChangeStates,
     env: &Env,
+    events: fold::Events,
 ) -> fold::Folds {
     if !fold::folds(env, runs) {
         return fold::Folds::default();
@@ -515,6 +517,7 @@ pub(crate) fn fold_before_planning(
         &owned.config,
         &|change| states.ask(change),
         &production_derives,
+        events,
     )
 }
 
@@ -664,10 +667,13 @@ fn splunk_macros_pending(
 /// [`PERSIST_EXTERNALLY_ENV`] also sets) that cannot persist state. Such a delete is never
 /// sent, so the bulk guard does not count it, and a dry run shows it kept.
 /// The predicate planning, `--prune` and [`DeployRequest::keep_bound`]
-/// use ([`opentide_compile::state_plan::Settings::bound_kept`]).
+/// use ([`opentide_compile::state_plan::Settings::bound_kept`]), reading the
+/// shard through *fs*: the disk for the deploy, the folded scratch for its
+/// dry run.
 ///
 /// [`DeployRequest::keep_bound`]: opentide_connectors::connector::DeployRequest::keep_bound
 pub(crate) fn kept_delete(
+    fs: &dyn opentide_workspace::FileSystem,
     change: &plan::Change,
     root: &Path,
     runs: &[StatusStrategy],
@@ -687,13 +693,7 @@ pub(crate) fn kept_delete(
         return None;
     }
     with_settings(root, runs, persist, env, |settings| {
-        settings.bound_kept(
-            &OsFs,
-            &change.uuid,
-            &change.platform,
-            tenant,
-            release_tenant,
-        )
+        settings.bound_kept(fs, &change.uuid, &change.platform, tenant, release_tenant)
     })
 }
 
@@ -876,7 +876,15 @@ fn deploy(
         .map_err(|message| Box::new(refusal("change_states_invalid".to_owned(), &message, None)))?;
     // A RELEASE run on a push folds every inflight id record into the shards
     // before it plans (deployment-state 1.23, "On merge (fold)").
-    let folds = fold_before_planning(&OsFs, workspace, &owned, &runs, &states, cx.env);
+    let folds = fold_before_planning(
+        &OsFs,
+        workspace,
+        &owned,
+        &runs,
+        &states,
+        cx.env,
+        fold::Events::DONE,
+    );
     // Everything after the fold, whichever way it ends: a record the fold
     // could not fold fails the run then, even one that deploys nothing.
     let mut rest = || -> Result<CommandResult, Box<CommandResult>> {
@@ -941,6 +949,7 @@ fn deploy(
             .iter()
             .filter(|change| {
                 kept_delete(
+                    &OsFs,
                     change,
                     workspace.root(),
                     &runs,
