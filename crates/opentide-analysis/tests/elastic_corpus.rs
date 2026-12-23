@@ -102,9 +102,12 @@ fn query_codes(uri: &str, language: LanguageId, text: &str) -> Vec<String> {
     .into_iter()
     .filter(|d| {
         language != LanguageId::TideYaml
-            || d.field_path
-                .as_ref()
-                .is_some_and(|p| p.first().map(String::as_str) == Some("configurations"))
+            || d.field_path.as_ref().is_some_and(|p| {
+                matches!(
+                    p.first().map(String::as_str),
+                    Some("configurations" | "response")
+                )
+            })
     })
     .map(|d| d.code)
     .collect();

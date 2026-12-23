@@ -1189,17 +1189,28 @@ fn a_search_names_its_language_for_elastic_alone() {
         )
     };
     for language in super::response::ELASTIC_SEARCH_LANGUAGES {
-        let good: RuleV1_1 =
-            read(&rule("elastic", &format!("language: {language}, "))).unwrap();
+        let good: RuleV1_1 = read(&rule("elastic", &format!("language: {language}, "))).unwrap();
         assert!(good.validate_with(&Pins::default()).is_ok(), "{language}");
     }
     let mut unnamed: RuleV1_1 = read(&rule("elastic", "")).unwrap();
     assert!(unnamed.validate_with(&Pins::default()).is_ok());
 
     for (system, language, reason) in [
-        ("elastic", "kql", "\"kql\" is not a language of an Elastic search"),
-        ("elastic", "KUERY", "\"KUERY\" is not a language of an Elastic search"),
-        ("sentinel", "kuery", "this search's `system` is \"sentinel\""),
+        (
+            "elastic",
+            "kql",
+            "\"kql\" is not a language of an Elastic search",
+        ),
+        (
+            "elastic",
+            "KUERY",
+            "\"KUERY\" is not a language of an Elastic search",
+        ),
+        (
+            "sentinel",
+            "kuery",
+            "this search's `system` is \"sentinel\"",
+        ),
         ("jira", "esql", "this search's `system` is \"jira\""),
     ] {
         let errors =
