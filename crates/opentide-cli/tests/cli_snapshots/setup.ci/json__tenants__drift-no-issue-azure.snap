@@ -724,14 +724,14 @@ stages:
                     git config user.email "azure-pipelines@opentide.local"
                     git config user.name "azure-pipelines"
                     git fetch origin main
-                    for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
+                    for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
                       rm -rf -- "$state_dir"
                       git rm -r -q --cached --ignore-unmatch -- "$state_dir"
                       if git cat-file -e "FETCH_HEAD:$state_dir" 2>/dev/null; then
                         git checkout FETCH_HEAD -- "$state_dir"
                       fi
                     done
-                    if git diff --cached --quiet -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; then
+                    if git diff --cached --quiet -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; then
                       state_base=$(git rev-parse HEAD)
                     else
                       state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
@@ -774,6 +774,18 @@ stages:
                         git add -A -- "$state_dir"
                       fi
                     done
+                    for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+                      if [ -d "$record_dir" ] || [ -n "$(git ls-files -- "$record_dir")" ]; then
+                        if ! git add -A -- "$record_dir" 2>/dev/null; then
+                          # Git refuses -u on a folder where it tracks nothing.
+                          if [ -n "$(git ls-files -- "$record_dir")" ]; then
+                            git add -u -- "$record_dir"
+                          fi
+                          echo "inflight_record_ignored: Git ignores $record_dir, so the fold's changes to records not yet committed there are left out of the deployment state commit. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+                          writeback_status=1
+                        fi
+                      fi
+                    done
                     git diff -z --name-only -- objects/rules > "$(git rev-parse --git-path opentide-rule-files)"
                     set --
                     while IFS= read -r -d '' rule_file; do
@@ -800,7 +812,7 @@ stages:
                       exit_status=$?
                       if [ "$state_published" -ne 1 ]; then
                         echo "The deployment state did not reach the default branch. The vendor ids this run recorded are printed below and pushed to refs/opentide/deployment-state/<commit>; record them before the next deploy." >&2
-                        git --no-pager diff "$state_commit^" "$state_commit" -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros >&2 || true
+                        git --no-pager diff "$state_commit^" "$state_commit" -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
                         opentide_push "$state_commit:refs/opentide/deployment-state/$state_commit" >&2 || true
                       fi
                       exit "$exit_status"
@@ -816,8 +828,6 @@ stages:
                       git fetch origin main
                       if ! git rebase -q --onto FETCH_HEAD HEAD~1; then
                         git rebase --abort
-                        echo "The rule write-back conflicts with the default branch: pushing the deployment state alone so no vendor id is lost." >&2
-                        writeback_status=1
                         git reset -q --hard FETCH_HEAD
                         if ! opentide deploy replay-state "$state_commit"; then
                           echo "Could not replay the deployment state onto the default branch." >&2
@@ -828,6 +838,36 @@ stages:
                             git add -A -- "$state_dir"
                           fi
                         done
+                        for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+                          if [ -d "$record_dir" ] || [ -n "$(git ls-files -- "$record_dir")" ]; then
+                            if ! git add -A -- "$record_dir" 2>/dev/null; then
+                              # Git refuses -u on a folder where it tracks nothing.
+                              if [ -n "$(git ls-files -- "$record_dir")" ]; then
+                                git add -u -- "$record_dir"
+                              fi
+                              echo "inflight_record_ignored: Git ignores $record_dir, so the fold's changes to records not yet committed there are left out of the deployment state commit. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+                              writeback_status=1
+                            fi
+                          fi
+                        done
+                        # The rule write-back is kept when the default branch has not changed
+                        # one of its files since this run's base: the conflict was in the state
+                        # or a record a staging run published meanwhile, not in a rule.
+                        git diff -z --name-only "$state_commit^" "$state_commit" -- objects/rules > "$(git rev-parse --git-path opentide-rule-files)"
+                        rules_conflict=0
+                        while IFS= read -r -d '' rule_file; do
+                          if ! git diff --quiet "$state_commit^" HEAD -- ":(literal)$rule_file"; then
+                            rules_conflict=1
+                          fi
+                        done < "$(git rev-parse --git-path opentide-rule-files)"
+                        if [ "$rules_conflict" -eq 1 ]; then
+                          echo "The rule write-back conflicts with the default branch: pushing the deployment state alone so no vendor id is lost." >&2
+                          writeback_status=1
+                        else
+                          while IFS= read -r -d '' rule_file; do
+                            git checkout -q "$state_commit" -- ":(literal)$rule_file"
+                          done < "$(git rev-parse --git-path opentide-rule-files)"
+                        fi
                         if git diff --staged --quiet; then
                           echo "The default branch already holds this deployment state." >&2
                           state_published=1
@@ -996,11 +1036,18 @@ jobs:
 trigger: none
 pr: none
 
-# Every day: every id a record lists under displaced or duplicates, and the
-# staging copies of a change gone stale (no run recorded it for
-# inflight_max_age, 14 days by default, and its versions are not on the
-# default branch), are deleted. Azure runs no job when a pull request
-# closes, so a closed pull request's copies go once it is stale.
+# Every day: Azure DevOps is asked which recorded pull requests merged, are
+# open or closed (opentide deploy change-states, with System.AccessToken),
+# and the copies of those closed without merging are deleted, with every id
+# a record lists under displaced or duplicates. Azure runs no job when a
+# pull request closes, so this schedule is its cleanup. An open pull request
+# with no run for inflight_max_age (14 days by default), whose versions are
+# not on the default branch, counts as closed: its copies are deleted and
+# its next run deploys them again (raise inflight_max_age to wait longer).
+# Azure's answer comes first: a pull request it answers open is never
+# retired. A PREVIEW-only tenant's copies the default branch no longer holds
+# are pruned too. Records keyed by name (Falco definitions, Splunk macros)
+# are not read yet (#4383).
 schedules:
   - cron: "37 4 * * *"
     displayName: opentide staging cleanup
@@ -1045,11 +1092,18 @@ jobs:
                 git fetch origin "+refs/heads/main:refs/remotes/origin/main"
                 git checkout -q --detach "refs/remotes/origin/main"
                 git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
+                change_states="$(git rev-parse --git-path opentide-change-states.json)"
+                if ! opentide deploy change-states --output "$change_states"; then
+                  rm -f -- "$change_states"
+                  change_states=""
+                  echo "change_states_unanswered: the forge was not asked which recorded changes closed; retire-staging runs without --change-states, and a closed change's staging copies wait for the age rule (inflight_max_age)." >&2
+                fi
                 echo "##vso[task.setvariable variable=OPENTIDE_RETIRE_STARTED]true"
                 touch "$(git rev-parse --git-path opentide-deploy-started)"
-                opentide deploy retire-staging
+                opentide deploy retire-staging${change_states:+ --change-states "$change_states"}
               displayName: Delete the staging copies
               env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
                 AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
                 CBC_TOKEN: $(CBC_TOKEN)
                 CROWDSTRIKE_CLIENT_SECRET: $(CROWDSTRIKE_CLIENT_SECRET)

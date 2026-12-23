@@ -223,10 +223,18 @@ deploy_staging:
 
 # The staging cleanup (deployment-state CI requirement 10): GitLab runs no job
 # when a merge request closes, so a schedule with OPENTIDE_STAGING_CLEANUP=true
-# deletes every id a record lists under displaced or duplicates, and the
-# staging copies of a change gone stale (no run recorded it for
-# inflight_max_age, 14 days by default, and its versions are not on the
-# default branch), then publishes the records.
+# asks GitLab which recorded merge requests merged, are open or closed (with
+# CI_JOB_TOKEN, or a read_api OPENTIDE_FORGE_TOKEN when the job token may not
+# read merge requests), deletes the staging copies of those closed without
+# merging and every id a record lists under displaced or duplicates, then
+# publishes the records. An open merge request with no run for
+# inflight_max_age (14 days by default), whose versions are not on the
+# default branch, counts as closed: its copies are deleted and its next run
+# deploys them again (raise inflight_max_age to wait longer). GitLab's answer
+# comes first: a merge request it answers open is never retired. A
+# PREVIEW-only tenant's copies the default branch no longer holds are pruned
+# too. Records keyed by name (Falco definitions, Splunk macros) are not read
+# yet (#4383).
 staging_cleanup:
   stage: cleanup
   image: [[ image | scalar(4) ]]
@@ -242,7 +250,7 @@ staging_cleanup:
     action: prepare
 [[ install(git=true, reset=true) ]]
   script:
-[[ (preamble + [sh.cleanup_tip("$CI_DEFAULT_BRANCH") ~ "\n", sh.deploy_then_publish(staging_retire, push, fetch, record_side_push, "The staging cleanup", "ci: staging cleanup [skip ci]") ~ "\n"]) | items(4) ]]
+[[ (preamble + [sh.cleanup_tip("$CI_DEFAULT_BRANCH") ~ "\n", sh.ask_forge() ~ "\n", sh.deploy_then_publish(staging_retire, push, fetch, record_side_push, "The staging cleanup", "ci: staging cleanup [skip ci]") ~ "\n"]) | items(4) ]]
   after_script:
 [[ ([sh.publish_after_cancel(push, fetch, record_side_push, "the staging cleanup", "ci: staging cleanup [skip ci]") ~ "\n"]) | items(4) ]]
   needs: []
