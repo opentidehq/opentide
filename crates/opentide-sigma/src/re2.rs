@@ -438,7 +438,11 @@ mod tests {
                     ));
                 }
                 if !self.frame().operand {
-                    return Err(format!("no argument for repetition operator: {op}"));
+                    // This reader first quoted `op` alone; RE2 quotes the lazy `?` too (#4499).
+                    return Err(format!(
+                        "no argument for repetition operator: {}",
+                        text(&self.chars, start, self.at)
+                    ));
                 }
                 self.out.push(op);
                 if lazy {
@@ -948,6 +952,25 @@ mod tests {
         patterns.push(format!("({}", "a".repeat(5000)));
         patterns.push("(a{500}".repeat(3) + &")".repeat(3));
         patterns
+    }
+
+    /// RE2's words quote the operator whole, its lazy `?` too. Each message is google-re2's.
+    #[test]
+    fn a_repetition_of_nothing_is_quoted_with_its_lazy_mark() {
+        for (pattern, quoted) in [
+            ("*.exe", "*"),
+            (r"cmd\.exe|+x", "+"),
+            ("(*?a)", "*?"),
+            ("a|+?", "+?"),
+            ("??", "??"),
+            ("a|{2}?", "{2}?"),
+        ] {
+            assert_eq!(
+                translate(pattern),
+                Err(format!("no argument for repetition operator: {quoted}")),
+                "{pattern}"
+            );
+        }
     }
 
     #[test]
