@@ -874,7 +874,8 @@ impl Retiring<'_> {
 
     /// Whether the tip deploys the rule *uuid* to the Sysdig tenant under
     /// *name*, as a tuning of it when *tuning*. One to delete is not: its run
-    /// deletes the rule the shard binds.
+    /// deletes the rule the shard binds. One whose status maps to no strategy
+    /// cannot be told, whatever its name.
     fn routes_named(&self, uuid: &str, at: (&str, &str), (name, tuning): (&str, bool)) -> Answer {
         self.routes_as(uuid, at, |sent| {
             let status = sent
@@ -882,7 +883,9 @@ impl Retiring<'_> {
                 .and_then(opentide_compile::deploy::status)
                 .unwrap_or_default();
             let strategy = self.compile.statuses.strategy(&status);
-            if strategy.is_ok_and(|strategy| strategy == StatusStrategy::Deletion) {
+            let strategy = strategy
+                .map_err(|_| format!("the {} status {status:?} maps to no strategy", at.0))?;
+            if strategy == StatusStrategy::Deletion {
                 return Ok(false);
             }
             opentide_compile::sysdig::deployed_name(sent)

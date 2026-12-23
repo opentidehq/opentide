@@ -496,6 +496,11 @@ fn bound(call: &Call<'_>, was: &State, now: &State, answer: Option<&str>) -> Ver
             if platform == sysdig::PLATFORM {
                 bound_sysdig(call, was, now)?;
             }
+            // Those that listed the shard's own rule go by the shard.
+            let left = platform == sysdig::PLATFORM
+                && had.is_some_and(|had| had != call.id)
+                && had == was.shard.get(platform, tenant);
+            let shared = if left { others(now).is_empty() } else { shared };
             answer == Some(call.id) && has == answer && listed && shared
         }
         // The shard's binding is the one used.

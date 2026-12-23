@@ -379,6 +379,12 @@ pub fn inflight_sysdig(
             }
         }
         record.set_duplicates(super::sysdig::PLATFORM, tenant, list)?;
+        // The other changes that listed the shard's own rule go by the shard:
+        // the new rule is not theirs, and their merge must not move it there.
+        let shards_rule = |id: &str| shards.as_ref().is_some_and(|shards| shards.id == id);
+        if former.is_some_and(|former| former.id != taken_back.id && shards_rule(&former.id)) {
+            record.unbind(super::sysdig::PLATFORM, tenant);
+        }
         record.bind_sysdig(tenant, &taken_back, change.clone())
     })
     .map_err(|error| {

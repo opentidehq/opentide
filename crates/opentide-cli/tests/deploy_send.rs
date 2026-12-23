@@ -15456,6 +15456,60 @@ fn sysdig_an_older_record_binding_never_displaces_productions_rule() {
     }
 }
 
+/// 52 made 42's rule, which landed by another route: the shard and the record
+/// both bind it, and the record lists 52. 41 renames it: the new rule, 43, is
+/// 41's alone. 52 merges, and the shard keeps 42 (deployment-state 1.39).
+#[test]
+fn sysdig_a_rename_of_a_rule_the_record_binds_too_is_its_own_changes_alone() {
+    for tuning in [false, true] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000332", tuning);
+        let shard = shard_of(run.ws.path(), run.uuid);
+        let shard_path = run
+            .ws
+            .path()
+            .join(format!(".opentide/states/deployment/{}.json", run.uuid));
+        std::fs::remove_file(&shard_path).unwrap();
+        let mut held: serde_json::Value = serde_json::from_str(&shard).unwrap();
+        let platforms = held["platforms"].take();
+        let change = serde_json::json!({
+            "number": 52, "platform": "github", "recorded_at": "2026-12-21T10:15:00+00:00",
+            "url": "https://github.com/o/r/pull/52", "version": 1,
+        });
+        let record = serde_json::json!({
+            "changes": {"sysdig": {"lab": [change]}},
+            "object_uuid": run.uuid,
+            "platforms": platforms,
+            "schema": "inflight.deployment::1.0",
+        });
+        let records = run.ws.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&records).unwrap();
+        std::fs::write(
+            records.join(format!("{}.json", run.uuid)),
+            serde_json::to_string_pretty(&record).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(&shard_path, &shard).unwrap();
+        let (id, replaces, listed) = run.pull_request(41, "New name");
+        assert_eq!(
+            (id.as_str(), replaces.as_deref()),
+            ("43", Some("42")),
+            "{tuning}"
+        );
+        assert_eq!(listed, Vec::<String>::new(), "{tuning}");
+        let record = record_of(run.ws.path(), run.uuid);
+        assert!(record.contains("pull/41"), "{record}");
+        assert!(!record.contains("pull/52"), "{record}");
+        // 52 merges: production's rule stays 42, and 43 stays 41's.
+        run.production(
+            "Old name",
+            Some(r#"{"github": {"41": "open", "52": "merged"}}"#),
+        );
+        assert_eq!(run.left().0, "42", "{tuning}");
+        assert_eq!(run.stand.rules(), ["42", "43"], "{tuning}");
+        assert_eq!(recorded_ids(run.ws.path(), run.uuid).0, "43", "{tuning}");
+    }
+}
+
 /// Pull request 41 made 43, production moved on to a rule of its own, and 41
 /// closed. A cleanup whose tip does not say what it deploys deletes nothing
 /// and keeps the record; the next one, which reads it, deletes 43 alone.
