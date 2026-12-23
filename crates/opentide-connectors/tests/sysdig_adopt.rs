@@ -1234,7 +1234,7 @@ fn a_lost_rule_to_disable_with_no_copy_or_no_marker_retires_the_old_rule_only() 
     let unmarked =
         request(Operation::Disable, "43", NAME, false).with_recorded(disabling_pending().recorded);
     // Each run looks up the old rule's name before it leaves the policies
-    // (sysdig-1.23, Retire one rule); a marked request also looks up its own.
+    // (sysdig-1.24, Retire one rule); a marked request also looks up its own.
     for (request, lookups) in [(disabling_pending(), 2), (unmarked, 1)] {
         let stand = Stand::new();
         old_rule(&stand);

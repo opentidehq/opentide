@@ -155,7 +155,7 @@ fn sysdig_deploy_sends_the_documented_requests() {
     );
     assert!(read.request.url.ends_with("/api/secure/rules/43"));
     // Each retire looks up the rules of its name before it leaves the
-    // policies (sysdig-1.23, Retire one rule), which the recorded run did
+    // policies (sysdig-1.24, Retire one rule), which the recorded run did
     // not: the lookup answers the rule itself, as its read did (6 and 21),
     // before the delete's listing of rule 43 and before rule 42 leaves
     // policy 7 (17).

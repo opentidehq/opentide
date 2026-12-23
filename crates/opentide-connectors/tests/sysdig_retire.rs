@@ -112,7 +112,8 @@ impl Respond for Fake {
     }
 }
 
-/// A stand-in tenant holding [`ID`] as *rule*, policies 7 and 9 naming
+/// A stand-in tenant holding [`ID`] as *rule*, listed by the rule-name
+/// lookup, policies 7 and 9 naming
 /// [`NAME`] and policy 8 naming another rule.
 struct Stand {
     server: MockServer,
@@ -124,8 +125,10 @@ impl Stand {
         let fake = Fake::default();
         {
             let mut state = fake.0.lock().unwrap();
+            // The rule-name lookup lists the rule held, unless a test says
+            // otherwise.
+            state.lookup = json!(rule.iter().collect::<Vec<_>>());
             state.rule = rule;
-            state.lookup = json!([]);
             for (id, names) in [
                 (7, vec![NAME, "kept"]),
                 (8, vec!["Staged rule 2"]),
@@ -584,7 +587,7 @@ async fn a_policy_that_cannot_be_left_keeps_the_rule() {
     assert_eq!(stand.sent().await, [READ, LOOKUP, LIST, GET_7, PUT_7]);
 }
 
-/// Retire one rule, step 1 (sysdig-1.23): a rule of the same name that is
+/// Retire one rule, step 1 (sysdig-1.24): a rule of the same name that is
 /// not a tuning, custom or Sysdig's own, would lose its policies with the
 /// name, so nothing is written. Tunings of the name, the rule itself and a
 /// rule the lookup matched loosely do not hold it.
@@ -612,6 +615,7 @@ async fn a_rule_that_shares_its_name_with_another_is_kept_with_nothing_written()
     // Every other rule of the name is named.
     let stand = Stand::holding(Some(rule())).await;
     stand.look_up(json!([
+        rule(),
         {"id": 43, "name": NAME, "tags": [], "details": {"append": false}},
         {"id": 44, "name": NAME, "tags": [], "details": {"append": false}},
     ]));
@@ -622,7 +626,10 @@ async fn a_rule_that_shares_its_name_with_another_is_kept_with_nothing_written()
     );
     // The check holds for a displaced id too.
     let stand = Stand::holding(Some(rule())).await;
-    stand.look_up(json!([{"id": 43, "name": NAME, "tags": [], "details": {"append": false}}]));
+    stand.look_up(json!([
+        rule(),
+        {"id": 43, "name": NAME, "tags": [], "details": {"append": false}},
+    ]));
     let error = stand.retire(&displaced()).await.unwrap_err();
     assert_eq!(error.failure.code, "sysdig_rule_name_taken");
     assert_eq!(stand.sent().await, [READ, LOOKUP]);
@@ -636,15 +643,74 @@ async fn a_rule_that_shares_its_name_with_another_is_kept_with_nothing_written()
     assert_eq!(stand.retire(&binding()).await.unwrap(), Retired::Deleted);
 }
 
-/// A lookup that fails, or that is not a list of rules each with an id and
-/// tags, fails the rule with `sysdig_rule_lookup_failed`, nothing written.
+/// Retire one rule, step 1 (sysdig-1.24), asks each rule of the answer for
+/// an id, not for `tags` or `details`: a rule listed without them still holds
+/// its name, and the rule itself listed without them alone lets the retire go
+/// on.
+#[tokio::test]
+async fn a_lookup_of_rules_without_tags_is_read() {
+    let stand = Stand::holding(Some(rule())).await;
+    stand.look_up(json!([{"id": 42, "name": NAME}, {"id": 43, "name": NAME}]));
+    let error = stand.retire(&binding()).await.unwrap_err();
+    assert_rule_failure(
+        &error,
+        "sysdig_rule_name_taken",
+        None,
+        "rule 42 shares the name 'Staged rule' with rule(s) 43",
+    );
+    assert_eq!(stand.sent().await, [READ, LOOKUP]);
+    let stand = Stand::holding(Some(rule())).await;
+    stand.look_up(json!([{"id": 42, "name": NAME}]));
+    assert_eq!(stand.retire(&binding()).await.unwrap(), Retired::Deleted);
+}
+
+/// A rule listed without a `name` holds it: the lookup was by that name, so
+/// it is not read as absent (sysdig-1.24). One named otherwise does not.
+#[tokio::test]
+async fn a_rule_listed_without_a_name_holds_the_name() {
+    let stand = Stand::holding(Some(rule())).await;
+    stand.look_up(json!([rule(), {"id": 43}]));
+    let error = stand.retire(&binding()).await.unwrap_err();
+    assert_rule_failure(
+        &error,
+        "sysdig_rule_name_taken",
+        None,
+        "rule 42 shares the name 'Staged rule' with rule(s) 43",
+    );
+    assert_eq!(stand.sent().await, [READ, LOOKUP]);
+}
+
+/// Retire one rule, step 1 (sysdig-1.24): a lookup that lists no rule of the
+/// id finds the copy gone, whatever else holds the name: no policy is left
+/// and no `DELETE` is sent.
+#[tokio::test]
+async fn a_copy_the_name_lookup_no_longer_lists_is_gone_with_nothing_written() {
+    for listed in [
+        json!([]),
+        json!([{"id": 43, "name": NAME, "details": {"append": false}}]),
+    ] {
+        let stand = Stand::holding(Some(rule())).await;
+        stand.look_up(listed.clone());
+        assert_eq!(
+            stand.retire(&binding()).await.unwrap(),
+            Retired::Gone,
+            "{listed}"
+        );
+        assert_eq!(stand.sent().await, [READ, LOOKUP], "{listed}");
+        assert_eq!(stand.names(7), json!([NAME, "kept"]));
+    }
+}
+
+/// A lookup that fails, or that is not a list of rules each with an id (a
+/// `name`, where listed, being text), fails the rule with `sysdig_rule_lookup_failed`, nothing written.
 #[tokio::test]
 async fn a_lookup_that_fails_or_does_not_read_writes_nothing() {
     for answer in [
         json!({}),
         json!([{"name": NAME, "tags": []}]),
         json!([{"id": "  ", "name": NAME, "tags": []}]),
-        json!([{"id": 43, "name": NAME}]),
+        json!([rule(), {"id": 43, "name": null}]),
+        json!([rule(), {"id": 43, "name": 7}]),
         json!([rule(), "not a rule"]),
     ] {
         let stand = Stand::holding(Some(rule())).await;
@@ -654,7 +720,7 @@ async fn a_lookup_that_fails_or_does_not_read_writes_nothing() {
             &error,
             "sysdig_rule_lookup_failed",
             None,
-            "the response is not a list of rules, each with its id and tags",
+            "the response is not a list of rules, each with its id (and a name that is text)",
         );
         assert_eq!(stand.sent().await, [READ, LOOKUP], "{answer}");
     }

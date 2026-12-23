@@ -465,7 +465,7 @@ fn sysdig_a_rename_to_a_name_another_rule_has_fails_before_any_write() {
     assert_eq!(stand.names(7), json!([OLD]));
 }
 
-/// Retire one rule, step 1 (sysdig-1.23), in a replacement: another rule
+/// Retire one rule, step 1 (sysdig-1.24), in a replacement: another rule
 /// that holds the old name, not a tuning, would lose the policies with it.
 /// The new rule stays created and joined, the old one is neither taken out
 /// of a policy nor deleted, and `replaces` stays for the next deploy to
@@ -815,7 +815,7 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
         "GET /api/v2/policies".to_owned(),
         // The join already landed: the policy is read and not written.
         "GET /api/v2/policies/7".to_owned(),
-        // The old name is held by rule 42 alone (sysdig-1.23, Retire one
+        // The old name is held by rule 42 alone (sysdig-1.24, Retire one
         // rule).
         OLD_LOOKUP.to_owned(),
     ];
@@ -882,6 +882,69 @@ fn sysdig_a_pending_replacement_whose_old_rule_is_gone_is_finished() {
     assert_eq!(outcome.failure, None);
     assert_eq!(outcome.replaces, None);
     assert!(outcome.warnings.is_empty());
+}
+
+/// Retire one rule, step 1 (sysdig-1.24): a pending replacement whose old
+/// rule was deleted by hand, while another rule, not a tuning, now holds the
+/// old name. The lookup lists no rule 42, so it is gone already: the
+/// replacement completes, its `replaces` dropped, with the other rule left in
+/// its policies and no `DELETE` sent.
+#[test]
+fn sysdig_a_replacement_whose_old_rule_is_gone_and_name_retaken_is_finished() {
+    let stand = Stand::new(&[NEW, OLD], &[OLD]);
+    stand.hold(43, NEW, false).hold(60, OLD, false);
+    let (outcome, sent) = deploy(&stand, &replacing(update("43", NEW, &["7"]), &[7]));
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.replaces, None);
+    // The binding is written without `replaces`, its name and tuning.
+    assert_eq!(outcome.binding, bound(&[7]));
+    assert_eq!(outcome.landed, Vec::<String>::new());
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    assert_eq!(
+        sent,
+        [
+            "GET /api/secure/rules/43",
+            "GET /api/v2/policies",
+            "GET /api/v2/policies/7",
+            OLD_LOOKUP,
+            "GET /api/v2/policies/7",
+        ]
+    );
+    assert_eq!(stand.names(7), json!([NEW, OLD]));
+    assert_eq!(stand.names(9), json!([OLD]));
+    assert_eq!(stand.rules(), [43, 60]);
+}
+
+/// The same binding under a `DELETION` (sysdig-1.24): the old rule is gone,
+/// so only the bound rule leaves its policies and is deleted, and the other
+/// rule of the old name keeps its policies.
+#[test]
+fn sysdig_a_delete_of_a_binding_whose_old_rule_is_gone_retires_the_bound_rule_only() {
+    let stand = Stand::new(&[NEW, OLD], &[OLD]);
+    stand.hold(43, NEW, false).hold(60, OLD, false);
+    let mut rule = replacing(update("43", NEW, &["7"]), &[7]);
+    rule.action = Action::Delete("43".to_owned());
+    let (outcome, sent) = deploy(&stand, &rule);
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.state, IdChange::Forget);
+    assert_eq!(outcome.replaces, None);
+    assert!(!outcome.gone);
+    assert_eq!(
+        outcome.landed,
+        ["left policy 7 ('policy 7')", "rule 43 deleted"]
+    );
+    let written: Vec<&str> = sent
+        .iter()
+        .filter(|line| !line.starts_with("GET "))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        written,
+        ["PUT /api/v2/policies/7", "DELETE /api/secure/rules/43"]
+    );
+    assert_eq!(stand.names(7), json!([OLD]));
+    assert_eq!(stand.names(9), json!([OLD]));
+    assert_eq!(stand.rules(), [60]);
 }
 
 #[test]

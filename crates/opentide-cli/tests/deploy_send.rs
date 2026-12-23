@@ -14075,12 +14075,21 @@ fn sysdig_a_pruned_rule_leaves_every_policy_holding_it() {
 
 /// A prune leaves the policies holding the name the binding records, which
 /// comes first: the tenant's rule answers another name here, which no policy
-/// holds.
+/// holds, while the lookup of the recorded name lists it.
 #[test]
 fn sysdig_a_pruned_rule_leaves_the_policies_holding_its_recorded_name() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let stand = SysdigPolicies::new("Renamed on the tenant", &[(101, &["Recorded rule"])]);
     let server = stand.mount(&rt);
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::path("/api/secure/rules/groups"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"[{"id": 42, "name": "Recorded rule"}]"#),
+            )
+            .with_priority(1)
+            .mount(&server),
+    );
     let uuid = "00000000-0000-4000-8099-000000000306";
     let ws = sysdig_bound(
         &server,

@@ -277,6 +277,30 @@ pub(super) fn identified_rules(answer: &Json) -> Option<Vec<&Object>> {
         .collect()
 }
 
+/// The rules of a rule-name lookup's answer as a retire reads them
+/// (sysdig-1.24, Retire one rule): each one's id as text, its name when it
+/// has one, and the object; `None` unless the answer is a list of objects
+/// that each have an `id` ([`identifies`]) and no `name` but a string (a
+/// rule that cannot be matched is not read as "no other rule"). No `tags`
+/// are asked for.
+pub(super) fn named_rules(answer: &Json) -> Option<Vec<(String, Option<&str>, &Object)>> {
+    let Json::Array(items) = answer else {
+        return None;
+    };
+    items
+        .iter()
+        .map(|item| {
+            let rule = item.as_object()?;
+            let id = rule.get("id").filter(|id| identifies(Some(id)))?;
+            let name = match rule.get("name") {
+                Some(name) => Some(name.as_str()?),
+                None => None,
+            };
+            Some((id.to_text(), name, rule))
+        })
+        .collect()
+}
+
 /// Whether *id* names a rule: an integer, or a string that is not blank.
 fn identifies(id: Option<&Json>) -> bool {
     match id {

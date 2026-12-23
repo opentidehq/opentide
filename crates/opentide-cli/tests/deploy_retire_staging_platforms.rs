@@ -902,7 +902,7 @@ fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
 }
 
 /// A Sysdig copy whose name another rule also holds is read and looked up,
-/// and nothing is written (sysdig-1.23, Retire one rule, step 1): the run
+/// and nothing is written (sysdig-1.24, Retire one rule, step 1): the run
 /// fails with `staging_retire_failed`, and the record keeps the entry for
 /// the next run.
 #[test]

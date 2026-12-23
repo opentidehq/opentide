@@ -494,7 +494,7 @@ fn a_delete_leaves_every_holding_policy_first() {
 
 /// A tuning's name is its base rule's: its delete leaves no policy, whose
 /// rule names hold the rule it tunes, and looks up no other rule of the name
-/// (sysdig-1.23, Retire one rule).
+/// (sysdig-1.24, Retire one rule).
 #[test]
 fn a_tuning_delete_leaves_the_policies_of_the_rule_it_tunes_alone() {
     let stand = Stand::new(&[(101, &["Base rule"])]).with(|held| {
@@ -516,7 +516,7 @@ fn a_tuning_delete_leaves_the_policies_of_the_rule_it_tunes_alone() {
     );
 }
 
-/// Retire one rule, step 1 (sysdig-1.23): a delete whose name another rule
+/// Retire one rule, step 1 (sysdig-1.24): a delete whose name another rule
 /// that is not a tuning holds, custom or Sysdig's own, fails with
 /// `sysdig_rule_name_taken` naming it, writes nothing and keeps the binding:
 /// leaving the policies would take that rule out of them too.
@@ -552,6 +552,62 @@ fn a_delete_whose_name_another_rule_holds_fails_with_nothing_written() {
     }
 }
 
+/// The retire's lookup is sent afresh (sysdig-1.24, Retire one rule): the
+/// [`PolicyIndex`] outlives a run, so the lookup an earlier step kept, which
+/// listed the rule alone, is not what a delete decides from once a second
+/// rule of the name was made in Sysdig.
+#[test]
+fn a_delete_looks_the_name_up_again_whatever_the_run_kept() {
+    let stand = Stand::new(&[(101, &[NAME])]);
+    let (rt, server) = stand.serve();
+    let (tenant, http) = tenant(&server, "");
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let index = PolicyIndex::default();
+    let client = Client::new(cx, &index);
+    // A create of the name is refused: its lookup, rule 42 alone, is kept.
+    let created = block_on(client.deploy(&rule(Action::Create, &[101], None)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(created.failure.unwrap().code, "sysdig_rule_name_taken");
+    drop(stand.clone().with(|held| {
+        let mut other = rule_body(NAME, false);
+        other["id"] = 60.into();
+        held.rules.insert(60, other);
+    }));
+    let delete = rule(Action::Delete("42".to_owned()), &[], recorded(&[101]));
+    let deleted = block_on(client.deploy(&delete)).unwrap().unwrap();
+    let failure = deleted.failure.unwrap();
+    assert_eq!(failure.code, "sysdig_rule_name_taken");
+    assert!(
+        failure.message.contains("with rule(s) 60"),
+        "{}",
+        failure.message
+    );
+    assert_eq!(deleted.state, IdChange::Keep);
+    let requests: Vec<String> = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            "GET /api/v2/policies",
+            "GET /api/secure/rules/groups",
+            "GET /api/secure/rules/42",
+            "GET /api/secure/rules/groups",
+        ]
+    );
+    assert!(stand.has_rule(42));
+    assert_eq!(stand.holding(NAME), [101]);
+}
+
 /// A tuning of the name holds it with the rule it tunes, not against it: the
 /// delete goes on.
 #[test]
@@ -572,14 +628,14 @@ fn a_delete_whose_name_only_a_tuning_shares_retires_the_rule() {
 }
 
 /// A rule-name lookup that fails, or does not answer a list of rules each
-/// with an id and tags, fails the delete with `sysdig_rule_lookup_failed`:
+/// with an id (a `name`, where listed, being text), fails the delete with `sysdig_rule_lookup_failed`:
 /// nothing is written and the binding stays.
 #[test]
 fn a_delete_whose_name_lookup_fails_writes_nothing() {
     let answers = [
         wiremock::ResponseTemplate::new(500).set_body_string(r#"{"message":"boom"}"#),
         wiremock::ResponseTemplate::new(200).set_body_json(json!({"rules": []})),
-        wiremock::ResponseTemplate::new(200).set_body_json(json!([{"id": 60, "name": NAME}])),
+        wiremock::ResponseTemplate::new(200).set_body_json(json!([{"id": 42, "name": 7}])),
     ];
     for answer in answers {
         let stand = Stand::new(&[(101, &[NAME])]).with(|held| held.lookup = Some(answer));
@@ -691,7 +747,7 @@ fn a_run_decides_from_its_one_listing_and_its_own_writes() {
         .skip_while(|request| request.ends_with("/101"))
         .collect();
     // The delete reads the rule first, to tell it held from gone (#3849),
-    // then looks up the rules of its name (sysdig-1.23, Retire one rule).
+    // then looks up the rules of its name (sysdig-1.24, Retire one rule).
     assert_eq!(
         delete_part,
         [
@@ -762,7 +818,7 @@ fn a_delete_of_a_rule_sysdig_no_longer_has_writes_nothing_and_is_gone() {
 
 /// A delete of a rule Sysdig holds is no gone rule: its read answers it,
 /// and, once the rule-name lookup lists no other rule of its name
-/// (sysdig-1.23, Retire one rule), it leaves its policies and is deleted.
+/// (sysdig-1.24, Retire one rule), it leaves its policies and is deleted.
 #[test]
 fn a_delete_of_a_rule_the_read_answers_retires_it() {
     let stand = Stand::new(&[(101, &[NAME])]);
@@ -1048,12 +1104,16 @@ fn a_rule_in_no_known_policy_is_compared_with_the_run_s_listing() {
     );
 }
 
-/// A delete sent with a body takes the name from it, without reading the
-/// rule: the tenant's rule answers another name here, which no policy holds.
+/// A delete sent with a body takes the name from it, not from the rule read:
+/// the tenant's rule answers another name here, which no policy holds, while
+/// the lookup of the body's name lists it.
 #[test]
 fn a_delete_with_a_body_leaves_the_policies_holding_its_name() {
     let stand = Stand::new(&[(101, &[NAME])]).with(|held| {
         held.rules.get_mut(&42).unwrap()["name"] = "Renamed on the tenant".into();
+        held.lookup = Some(
+            wiremock::ResponseTemplate::new(200).set_body_json(json!([{"id": 42, "name": NAME}])),
+        );
     });
     let request = DeployRequest::new(
         "42",
@@ -1171,7 +1231,7 @@ fn a_prune_decides_from_the_binding_and_leaves_the_policies_holding_its_name() {
     done.unwrap();
     assert!(!stand.has_rule(42));
     assert_eq!(stand.holding(NAME), Vec::<i64>::new());
-    // The read of the rule (held), the lookup of its name (sysdig-1.23,
+    // The read of the rule (held), the lookup of its name (sysdig-1.24,
     // Retire one rule), the listing, the leave (read, write, read back),
     // then the delete.
     assert_eq!(
