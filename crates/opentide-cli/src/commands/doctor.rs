@@ -2533,7 +2533,7 @@ mod tests {
              sysdig_policy_missing)"
         );
         // A missing source is the tenant setup's to fix; one that could not be read, the
-        // token's or the console's (#4217, platform-harfanglab 1.33).
+        // token's or the console's (#4217, platform-harfanglab 1.37).
         assert_eq!(
             super::setup_fix(opentide_core::codes::HARFANGLAB_SOURCE_MISSING),
             "change the tenant setup to name what the tenant holds (opentide explain \
