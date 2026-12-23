@@ -1709,6 +1709,10 @@ exit: 0
       "meaning": "Lucene syntax inside a Kibana KQL (kuery) query."
     },
     {
+      "code": "kuery_mixed_operators",
+      "meaning": "and and or mixed without parentheses in ES|QL's KQL(), where Elasticsearch gives them the same precedence."
+    },
+    {
       "code": "kuery_parse_error",
       "meaning": "The Kibana KQL (kuery) query does not parse."
     },
@@ -3021,13 +3025,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "752 diagnostic codes",
+  "message": "753 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 752
+    "codes": 753
   }
 }
 

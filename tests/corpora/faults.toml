@@ -1784,6 +1784,16 @@ ops = [
 ]
 
 [[kind]]
+id = "kuery-mixed-operators"
+codes = ["kuery_mixed_operators"]
+severity = "warning"
+command = ["lint"]
+target = { family = "rule", platform = "elastic", tags = ["elastic:esql"] }
+ops = [
+    { op = "set", path = "configurations.elastic.query", value = "FROM logs-* METADATA _id | WHERE KQL(\"host.name:a and user.name:b or user.name:c\")\n" },
+]
+
+[[kind]]
 id = "esql-unknown-command"
 codes = ["esql_unknown_command"]
 severity = "error"
