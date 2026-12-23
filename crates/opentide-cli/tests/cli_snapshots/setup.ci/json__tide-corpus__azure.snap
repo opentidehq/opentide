@@ -435,20 +435,22 @@ stages:
                 - script: |
                     set -e
                     set -- AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID AZURE_WORKSPACE_ID CBC_ORG_KEY CBC_TOKEN CBC_URL CROWDSTRIKE_CLIENT_ID CROWDSTRIKE_CLIENT_SECRET ELASTIC_API_KEY HARFANGLAB_API_TOKEN MDE_CLIENT_ID MDE_CLIENT_SECRET MDE_TENANT_ID SENTINEL_ONE_API_TOKEN SPLUNK_APP SPLUNK_PORT SPLUNK_TOKEN SPLUNK_URL SYSDIG_SECURE_API_TOKEN; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                    rm -f "$(git rev-parse --git-path opentide-record-base)" "$(git rev-parse --git-path opentide-deploy-started)" "$(git rev-parse --git-path opentide-publish-done)" "$(git rev-parse --git-path opentide-writeback-done)"
                     commit="${SYSTEM_PULLREQUEST_SOURCECOMMITID:-${BUILD_SOURCEVERSION:-}}"; if [ -n "$commit" ] && git log -1 --format=%B "$commit" 2>/dev/null | grep -qF '[skip deploy]'; then echo "[skip deploy] or the skip-deploy label: no live query check, deploy or share in this pipeline."; exit 0; fi
                     rm -rf -- .opentide/configurations
                     if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --depth=1 origin development; else git fetch origin development; fi
                     if ! git cat-file -e FETCH_HEAD:.opentide/configurations 2>/dev/null; then echo "The default branch has no .opentide/configurations yet, so no tenant is reviewed. Skipped without using platform credentials."; exit 0; fi
                     git checkout FETCH_HEAD -- .opentide/configurations
-                    git rev-parse FETCH_HEAD > "$(git rev-parse --git-path opentide-record-base)"
                     for state_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
                       rm -rf -- "$state_dir"
                       if git cat-file -e "FETCH_HEAD:$state_dir" 2>/dev/null; then
                         git checkout FETCH_HEAD -- "$state_dir"
                       fi
                     done
+                    git rev-parse FETCH_HEAD > "$(git rev-parse --git-path opentide-record-base)"
                     opentide deploy --dry-run --strategy PREVIEW
                     echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"
+                    touch "$(git rev-parse --git-path opentide-deploy-started)"
                     opentide deploy --strategy PREVIEW --skip-unconfigured
                   env:
                     AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
@@ -488,26 +490,28 @@ stages:
                     }
                     git config user.email "azure-pipelines@opentide.local"
                     git config user.name "azure-pipelines"
-                    if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+                    if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
                       echo "The staging deploy did not start: no inflight record to publish."
                       exit 0
                     fi
                     records_repo="$PWD"
                     records_tree="$(mktemp -d)"
                     record_commit=
+                    records_copied=0
                     records_published=0
                     # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
                     opentide_records_exit() {
                       exit_status=$?
                       cd "$records_repo" || exit "$exit_status"
                       if [ "$records_published" -ne 1 ]; then
-                        echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the staging cleanup cannot find its staging copies. They are printed below; a rerun of the job publishes them." >&2
+                        echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the staging cleanup cannot find its staging copies; a rerun of the job publishes them." >&2
                         if [ -n "$record_commit" ]; then
+                          echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
                           git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
-                          echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
                           opentide_push "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
-                        else
-                          git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+                        elif [ "$records_copied" -eq 1 ]; then
+                          echo "What they change on the default branch:" >&2
+                          git -C "$records_tree" add -f -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
                           git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
                         fi
                       fi
@@ -523,6 +527,7 @@ stages:
                         cp -R "$record_dir" "$records_tree/$record_dir"
                       fi
                     done
+                    records_copied=1
                     cd "$records_tree" || exit
                     for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
                       if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then

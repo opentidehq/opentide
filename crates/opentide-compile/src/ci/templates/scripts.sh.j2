@@ -110,7 +110,7 @@ exit "$writeback_status"
     provider whose script stops at the first failing line. -#}
 {% macro deploy_then_writeback(deploy, rules, push, fetch, side_push) -%}
 deploy_status=0
-touch "$(git rev-parse --git-path opentide-deploy-started)"
+[[ deploy_started() ]]
 [[ deploy ]] || deploy_status=$?
 if [ "$deploy_status" -ne 0 ]; then
   echo "Deploy failed (exit $deploy_status); committing what it recorded before it stopped." >&2
@@ -150,13 +150,37 @@ fi
     from FETCH_HEAD, the default branch the configuration restore fetched.
     The commit is kept for `publish_records`. -#}
 {% macro staging_overlay() -%}
-git rev-parse FETCH_HEAD > "$(git rev-parse --git-path opentide-record-base)"
 for state_dir in [[ record_dirs ]] [[ state_dirs ]]; do
   rm -rf -- "$state_dir"
   if git cat-file -e "FETCH_HEAD:$state_dir" 2>/dev/null; then
     git checkout FETCH_HEAD -- "$state_dir"
   fi
 done
+git rev-parse FETCH_HEAD > "$(git rev-parse --git-path opentide-record-base)"
+{%- endmacro %}
+
+{#- The markers a job's publish or write-back reads, removed before anything
+    that can fail: a runner that keeps `.git/` between jobs (GitLab's fetch
+    strategy, a self-hosted runner) never hands one job's markers to the
+    next. `opentide-record-base` is the commit the overlay read, written once
+    it completed; `opentide-deploy-started` is touched immediately before the
+    deploy (`deploy_started`), and gates the publish; `-publish-done`
+    and `-writeback-done` say the job's own publish or write-back finished. -#}
+{% macro reset_markers() -%}
+rm -f "$(git rev-parse --git-path opentide-record-base)" "$(git rev-parse --git-path opentide-deploy-started)" "$(git rev-parse --git-path opentide-publish-done)" "$(git rev-parse --git-path opentide-writeback-done)"
+{%- endmacro %}
+
+{#- `reset_markers` before git is installed (GitLab's before_script): the
+    checkout's own `.git/`. -#}
+{% macro reset_markers_plain() -%}
+rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done
+{%- endmacro %}
+
+{#- Touched immediately before the deploy: what follows ran a deploy whose
+    records must be published (CI requirement 9, "whenever the deploy
+    started"). -#}
+{% macro deploy_started() -%}
+touch "$(git rev-parse --git-path opentide-deploy-started)"
 {%- endmacro %}
 
 {#- Stage the inflight records, deletions included, and nothing else. -#}
@@ -179,26 +203,28 @@ done
     recorded and pushes its commit to `refs/opentide/deployment-state/<commit>`
     (requirement 6); `side_push` is that push, of `$record_commit`. -#}
 {% macro publish_records(push, fetch, side_push) -%}
-if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
   echo "The staging deploy did not start: no inflight record to publish."
   exit 0
 fi
 records_repo="$PWD"
 records_tree="$(mktemp -d)"
 record_commit=
+records_copied=0
 records_published=0
 # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
 opentide_records_exit() {
   exit_status=$?
   cd "$records_repo" || exit "$exit_status"
   if [ "$records_published" -ne 1 ]; then
-    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the staging cleanup cannot find its staging copies. They are printed below; a rerun of the job publishes them." >&2
+    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the staging cleanup cannot find its staging copies; a rerun of the job publishes them." >&2
     if [ -n "$record_commit" ]; then
+      echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
       git --no-pager diff "$record_commit^" "$record_commit" -- [[ record_dirs ]] >&2 || true
-      echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
       [[ side_push ]] >&2 || true
-    else
-      git -C "$records_tree" add -A -- [[ record_dirs ]] 2>/dev/null || true
+    elif [ "$records_copied" -eq 1 ]; then
+      echo "What they change on the default branch:" >&2
+      git -C "$records_tree" add -f -A -- [[ record_dirs ]] 2>/dev/null || true
       git -C "$records_tree" --no-pager diff --staged -- [[ record_dirs ]] >&2 || true
     fi
   fi
@@ -214,6 +240,7 @@ for record_dir in [[ record_dirs ]]; do
     cp -R "$record_dir" "$records_tree/$record_dir"
   fi
 done
+records_copied=1
 cd "$records_tree" || exit
 for record_dir in [[ record_dirs ]]; do
   if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
@@ -278,7 +305,7 @@ exit "$record_conflict"
     publishes after a cancel, `publish_after_cancel`). -#}
 {% macro deploy_then_publish(deploy, push, fetch, side_push) -%}
 deploy_status=0
-touch "$(git rev-parse --git-path opentide-deploy-started)"
+[[ deploy_started() ]]
 [[ deploy ]] || deploy_status=$?
 if [ "$deploy_status" -ne 0 ]; then
   echo "Deploy failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
