@@ -17,7 +17,7 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_workspace::Workspace;
 use opentide_workspace::fs::{EntryKind, WriteFs};
 use opentide_workspace::state::fold::{
-    ChangeStates, Folded, Merged, Outcome, fold, with_displaced,
+    ChangeStates, Folded, Merged, Outcome, ProductionCopy, fold, with_displaced,
 };
 use opentide_workspace::state::inflight::{Change, DeploymentRecord, record_dir};
 use opentide_workspace::state::shard::{Shard, StateError};
@@ -48,7 +48,7 @@ pub(crate) fn fold_records(
     workspace: &Workspace,
     config: &opentide_compile::config::Config,
     ask: &dyn Fn(&Change) -> Merged,
-    production_derives: &dyn Fn(&str, &str, &str) -> bool,
+    production_deploys: ProductionDeploys<'_>,
     events: Events,
 ) -> Folds {
     let root = workspace.root();
@@ -74,7 +74,7 @@ pub(crate) fn fold_records(
             fs,
             root,
             &uuid,
-            (ask, &release_tenant, production_derives),
+            (ask, &release_tenant, production_deploys),
             tip_version,
         ) {
             Ok(folded) => log(&uuid, &folded, events),
@@ -273,12 +273,16 @@ fn record_uuids(fs: &dyn WriteFs, root: &Path) -> Vec<String> {
 }
 
 /// What [`fold_one`] asks: whether a change merged, whether a tenant
-/// accepts `RELEASE`, and whether production derives an address there.
+/// accepts `RELEASE`, and what production deploys there.
 type Deciders<'d> = (
     &'d dyn Fn(&Change) -> Merged,
     &'d dyn Fn(&str, &str) -> bool,
-    &'d dyn Fn(&str, &str, &str) -> bool,
+    ProductionDeploys<'d>,
 );
+
+/// Whether production deploys a copy of the rule *uuid*, `(uuid, platform,
+/// tenant, copy)`.
+pub(crate) type ProductionDeploys<'d> = &'d dyn Fn(&str, &str, &str, ProductionCopy<'_>) -> bool;
 
 /// Folds the record of *uuid* and writes back what changed: on a
 /// displacement the record with the displaced id listed first
@@ -288,7 +292,7 @@ fn fold_one(
     fs: &dyn WriteFs,
     root: &Path,
     uuid: &str,
-    (ask, release_tenant, production_derives): Deciders<'_>,
+    (ask, release_tenant, production_deploys): Deciders<'_>,
     tip_version: Option<u64>,
 ) -> Result<Folded, StateError> {
     let mut record = DeploymentRecord::load(fs, root, uuid)?;
@@ -302,7 +306,7 @@ fn fold_one(
         ask,
         release_tenant,
         tip_version,
-        production_derives,
+        &|platform, tenant, copy| production_deploys(uuid, platform, tenant, copy),
     )?;
     let io = |path: &Path, error: std::io::Error| {
         StateError::new(
@@ -503,7 +507,7 @@ mod tests {
             &fs,
             dir.path(),
             UUID,
-            (&merged, &release, &|_, _, _| true),
+            (&merged, &release, &|_, _, _, _| true),
             Some(1),
         )
         .unwrap_err();
@@ -522,7 +526,7 @@ mod tests {
             &fs,
             dir.path(),
             UUID,
-            (&merged, &release, &|_, _, _| true),
+            (&merged, &release, &|_, _, _, _| true),
             Some(1),
         )
         .unwrap_err();
@@ -535,7 +539,7 @@ mod tests {
             &OsFs,
             dir.path(),
             UUID,
-            (&merged, &release, &|_, _, _| true),
+            (&merged, &release, &|_, _, _, _| true),
             Some(1),
         )
         .unwrap();
