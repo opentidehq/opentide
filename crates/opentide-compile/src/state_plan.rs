@@ -414,6 +414,21 @@ impl Settings<'_> {
         shard.get(platform, tenant).map(str::to_owned)
     }
 
+    /// The id the inflight id record of *uuid* binds on *tenant* of
+    /// *platform*, read through *fs*, whatever the shard binds. `None`
+    /// without one, or when the record cannot be read.
+    #[must_use]
+    pub fn record_bound(
+        &self,
+        fs: &dyn FileSystem,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+    ) -> Option<String> {
+        let record = DeploymentRecord::load(fs, self.root, uuid).ok()?;
+        record.get(platform, tenant).map(str::to_owned)
+    }
+
     /// The changes the inflight id record of *uuid* lists for its binding of
     /// *tenant* on *platform*, read through *fs*: empty without one, or when
     /// the record cannot be read.
