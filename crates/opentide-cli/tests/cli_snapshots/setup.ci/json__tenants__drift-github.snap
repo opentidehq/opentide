@@ -255,8 +255,8 @@ name: opentide staging cleanup
 # deploys them again (raise inflight_max_age to wait longer). GitHub's answer
 # comes first: a pull request it answers open is never retired. A
 # PREVIEW-only tenant's copies the default branch no longer holds are pruned
-# too. Records keyed by name (Falco definitions, Splunk macros) are not read
-# yet (#4383).
+# too. Records keyed by name (Falco definitions, Splunk macros) are retired
+# the same way.
 on:
   pull_request:
     types:
