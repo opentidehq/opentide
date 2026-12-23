@@ -1702,7 +1702,10 @@ fn sysdig_a_kept_disable_renamed_again_disables_the_rule_the_change_made() {
         assert_eq!(stand.names(7), seven);
         assert_eq!(stand.names(9), json!([OLD]));
         assert_eq!(stand.rules(), [42, 43]);
-        let last = &done.warnings.last().unwrap().message;
+        // One warning: the pending replacement's own does not say the rule
+        // the run disables "stays beside" the kept one.
+        assert_eq!(done.warnings.len(), 1, "{:?}", done.warnings);
+        let last = &done.warnings[0].message;
         assert!(last.contains("creates no further rule"), "{last}");
     }
 }

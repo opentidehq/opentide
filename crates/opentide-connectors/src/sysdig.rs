@@ -2488,8 +2488,15 @@ impl Switch<'_> {
         // stays pending; production retires it.
         if let Some(event) = client.kept {
             let kept = outcome.replaces.as_ref();
-            // None is pending once the block is back under its name.
-            if let Some(kept) = kept.filter(|kept| kept.name != self.name) {
+            // None is pending once the block is back under its name. A pending
+            // replacement the block renames again is reported once, by that
+            // rename (`replace`), which keeps or disables this rule; a rename
+            // back to the kept rule's name reports nothing else, so it is
+            // reported here (sysdig-1.26).
+            let renamed_again = self.resuming && rule.name != self.name;
+            if let Some(kept) = kept
+                .filter(|kept| kept.name != self.name && !(renamed_again && rule.name != kept.name))
+            {
                 outcome.warnings.push(Warning {
                     event,
                     detail: format!(
