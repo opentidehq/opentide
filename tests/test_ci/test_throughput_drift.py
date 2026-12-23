@@ -194,10 +194,29 @@ def test_main_fails_on_drift_and_waits_for_enough_runs(
     assert throughput_drift.main([str(tmp_path / "three")], run_gh=three) == 1
     out = capsys.readouterr().out
     assert "| esql | parse_corpus | rising |" in out
-    assert "::error::throughput: 1 count(s) drifted past 1%" in out
+    assert "::error::throughput: 1 count(s) rose past 1%" in out
 
     ok = {str(n): counts(str(n), {ESQL: (1_001, 1_000)}) for n in (1, 2, 3)}
     assert throughput_drift.main([str(tmp_path / "ok")], run_gh=FakeGh(artifacts, ok)) == 0
+
+
+def test_main_warns_when_every_drifted_count_fell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A gain nobody recorded does not turn the nightly red; one rise among the falls does."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    artifacts = [artifact(n, f"2026-12-0{n}T00:00:00Z") for n in (1, 2, 3)]
+    fell = {str(n): counts(str(n), {ESQL: (970, 1_000)}) for n in (1, 2, 3)}
+    assert throughput_drift.main([str(tmp_path / "fell")], run_gh=FakeGh(artifacts, fell)) == 0
+    out = capsys.readouterr().out
+    assert "| esql | parse_corpus | falling |" in out
+    assert "::warning::throughput: 1 count(s) fell past 1%" in out and "::error::" not in out
+
+    rows = {ESQL: (970, 1_000), KQL: (1_020, 1_000)}
+    both = {str(n): counts(str(n), rows) for n in (1, 2, 3)}
+    assert throughput_drift.main([str(tmp_path / "both")], run_gh=FakeGh(artifacts, both)) == 1
+    assert "::error::throughput: 1 count(s) rose past 1%" in capsys.readouterr().out
 
 
 def test_a_counts_file_of_another_layout_is_refused(tmp_path: Path) -> None:

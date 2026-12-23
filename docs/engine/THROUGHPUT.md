@@ -187,8 +187,8 @@ gate's. So each push to
 `development` leaves the counts it measured, each beside the budget it was held to
 (`target/throughput/counts.json`, uploaded as the `throughput-counts` artifact for 30 days), and
 the nightly's `throughput-drift` job (`scripts/ci/throughput_drift.py`) fails when an instruction
-count stayed more than 1% off its budget, on the same side, in each of the last three counted
-pushes. The nightly report then files the issue. Allocator calls are held exactly, so they are not
+count stayed more than 1% over its budget in each of the last three counted pushes, and warns when
+the counts that stayed off it are all under. The nightly report then files the issue. Allocator calls are held exactly, so they are not
 read. A record between two pushes starts the drift over, since each file has its own budget. A
 rising count is traced with the Throughput job's table on each push (the count of every row, so the
 merge that moved it is the first push whose number stepped) and `cargo xtask throughput --language
