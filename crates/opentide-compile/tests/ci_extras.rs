@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use opentide_compile::Json;
 use opentide_compile::ci::{
     Options, Provider, RegionError, USER_BEGIN, USER_END, app_token, dropped_jobs, render,
-    render_cleanup, user_region,
+    render_cleanup, render_drift, user_region,
 };
 
 fn options(provider: Provider) -> Options {
@@ -817,6 +817,18 @@ fn the_github_staging_cleanup_runs_for_closed_unmerged_pull_requests() {
             .collect::<Vec<_>>(),
         ["closed"]
     );
+    // Only a pull request into the default branch: one closed into another
+    // branch (a stacked pull request) is left to the schedule's answers.
+    assert_eq!(
+        on.get("pull_request")
+            .and_then(|event| event.get("branches"))
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(Json::as_str)
+            .collect::<Vec<_>>(),
+        ["main"]
+    );
     assert!(on.get("schedule").is_some() && on.get("push").is_none());
     let permissions = root.get("permissions").unwrap();
     assert_eq!(
@@ -927,6 +939,20 @@ fn the_gitlab_and_azure_staging_cleanups_run_on_a_schedule() {
         "{}",
         scripts[retire + 1]
     );
+    // GitHub's read token, for a repository GitHub hosts, reaches the step
+    // that asks the forge alone, and only when the variable is set: Azure
+    // leaves the text of an unset one in its place.
+    let given: Vec<&str> = steps(job)
+        .iter()
+        .filter(|step| {
+            step.get("env")
+                .is_some_and(|env| env.get("OPENTIDE_FORGE_TOKEN").is_some())
+        })
+        .filter_map(|step| step.get("script").and_then(Json::as_str))
+        .collect();
+    assert_eq!(given, [scripts[retire]]);
+    let unset = given[0].find("set -- OPENTIDE_FORGE_TOKEN").unwrap();
+    assert!(unset < given[0].find("opentide deploy change-states").unwrap());
 
     for provider in [Provider::GitHub, Provider::Azure, Provider::GitLab] {
         let mut options = self::options(provider);
@@ -1305,4 +1331,153 @@ fn the_staging_cleanup_publishes_whenever_its_retire_started() {
             "rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done"
         )
     );
+}
+
+/// The GitHub staging cleanup maps the tenants' secrets into its retire step
+/// alone: the checkout, the install and the publish never see them, nor
+/// does the job's environment.
+#[test]
+fn the_github_staging_cleanup_gives_the_secrets_to_its_retire_alone() {
+    let mut options = options(Provider::GitHub);
+    options.credentials = IndexMap::from([(
+        "sentinel".to_owned(),
+        vec!["AZURE_CLIENT_SECRET".to_owned()],
+    )]);
+    let (_, text) = render_cleanup(&options).unwrap().unwrap();
+    assert!(text.contains("secrets.AZURE_CLIENT_SECRET"), "{text}");
+    let root = data(&text);
+    let job = root
+        .get("jobs")
+        .and_then(|jobs| jobs.get("staging_cleanup"))
+        .unwrap();
+    assert!(job.get("env").is_none(), "{text}");
+    let holds = |step: &Json| {
+        step.get("env")
+            .and_then(|env| env.get("AZURE_CLIENT_SECRET"))
+            .is_some()
+    };
+    let holding: Vec<_> = steps(job)
+        .iter()
+        .filter(|step| holds(step))
+        .map(|step| step.get("id").and_then(Json::as_str).unwrap_or_default())
+        .collect();
+    assert_eq!(holding, ["retire"], "{text}");
+    let retire = steps(job)
+        .iter()
+        .find(|step| step.get("id").and_then(Json::as_str) == Some("retire"))
+        .unwrap();
+    assert_eq!(
+        retire
+            .get("env")
+            .and_then(|env| env.get("GITHUB_TOKEN"))
+            .and_then(Json::as_str),
+        Some("${{ github.token }}")
+    );
+}
+
+/// Where a workflow's text names one of `secrets`: `job` for the job outside
+/// its steps, `job/step` for a step (its `run`'s first `opentide` command, or
+/// its name).
+fn secret_holders(workflow: &str, secrets: &[&str]) -> Vec<String> {
+    let names = |part: &Json| {
+        let text = format!("{part:?}");
+        secrets
+            .iter()
+            .any(|name| text.contains(&format!("secrets.{name}")))
+    };
+    let root = data(workflow);
+    let mut holders = Vec::new();
+    for (key, value) in root.as_object().unwrap() {
+        if key != "jobs" && names(value) {
+            holders.push(key.clone());
+        }
+    }
+    for (job_name, job) in root.get("jobs").and_then(Json::as_object).unwrap() {
+        for (key, value) in job.as_object().unwrap() {
+            if key != "steps" && names(value) {
+                holders.push(format!("{job_name}.{key}"));
+            }
+        }
+        for step in steps(job) {
+            if names(step) {
+                let label = step
+                    .get("name")
+                    .or_else(|| step.get("run"))
+                    .and_then(Json::as_str)
+                    .unwrap();
+                holders.push(format!("{job_name}/{label}"));
+            }
+        }
+    }
+    holders
+}
+
+/// No generated GitHub job holds a tenant's or a sharing platform's secret in
+/// its own environment (#4480): only the steps that reach one do, so the
+/// checkout, the install and the pushes never see it.
+#[test]
+fn github_secrets_reach_only_the_steps_that_use_them() {
+    let mut options = options(Provider::GitHub);
+    options.credentials = IndexMap::from([(
+        "sentinel".to_owned(),
+        vec!["AZURE_CLIENT_SECRET".to_owned()],
+    )]);
+    options.sharing_credentials = vec!["MISP_API_KEY".to_owned()];
+    options.drift = true;
+    options.drift_options.fix_pr = true;
+    let secrets = ["AZURE_CLIENT_SECRET", "MISP_API_KEY"];
+
+    let pipeline = render(&options).unwrap();
+    assert_eq!(
+        secret_holders(&pipeline, &secrets),
+        [
+            "validate/Validate sentinel queries on reviewed tenants",
+            "deploy_staging/Deploy staging to reviewed tenants",
+            "deploy_production/opentide deploy --dry-run --strategy RELEASE --prune",
+            "deploy_production/Deploy",
+            "share/opentide share push --changed",
+        ],
+        "{pipeline}"
+    );
+    // Each step holds its own kind of secret.
+    assert_eq!(
+        secret_holders(&pipeline, &["MISP_API_KEY"]),
+        ["share/opentide share push --changed"],
+        "{pipeline}"
+    );
+
+    let (_, cleanup) = render_cleanup(&options).unwrap().unwrap();
+    assert_eq!(
+        secret_holders(&cleanup, &secrets),
+        ["staging_cleanup/Delete closed pull requests' staging copies"],
+        "{cleanup}"
+    );
+    let (_, drift) = render_drift(&options).unwrap().unwrap();
+    assert_eq!(
+        secret_holders(&drift, &secrets),
+        [
+            "drift/Compare the tenants with the repository",
+            "drift/Write the repository findings back in a pull request",
+        ],
+        "{drift}"
+    );
+}
+
+/// A tenant variable with a name a generated step sets itself is not mapped:
+/// the step's `env` would hold the key twice, which GitHub refuses.
+#[test]
+fn a_tenant_variable_never_repeats_a_key_the_step_sets() {
+    let mut options = options(Provider::GitHub);
+    let own = ["GH_TOKEN", "RUN_URL", "CLOSED_UNMERGED"];
+    options.credentials =
+        IndexMap::from([("sentinel".to_owned(), own.map(str::to_owned).to_vec())]);
+    options.drift = true;
+    options.drift_options.fix_pr = true;
+    let (_, cleanup) = render_cleanup(&options).unwrap().unwrap();
+    let (_, drift) = render_drift(&options).unwrap().unwrap();
+    for text in [render(&options).unwrap(), cleanup, drift] {
+        for name in own {
+            assert!(!text.contains(&format!("secrets.{name}")), "{text}");
+        }
+    }
 }

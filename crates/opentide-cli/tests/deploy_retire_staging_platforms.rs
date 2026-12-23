@@ -1166,3 +1166,39 @@ fn sentinel_fails_the_tenant_on_a_refused_credential() {
     assert_eq!(run.calls, ["GET"]);
     assert_eq!(run.mismatches, 0);
 }
+
+/// A Sysdig copy whose name another rule also holds is read and looked up,
+/// and nothing is written (sysdig-1.25, Retire one rule, step 1): the run
+/// fails with `staging_retire_failed`, and the record keeps the entry for
+/// the next run.
+#[test]
+fn sysdig_keeps_a_copy_whose_name_another_rule_holds() {
+    let rule = json!({"id": 4200, "name": "Staged rule", "origin": "Secure UI",
+        "details": {"append": false}, "tags": [format!("opentide_uuid:{UUID}")]});
+    let other = json!({"id": 4300, "name": "Staged rule", "origin": "Sysdig",
+        "details": {"append": false}, "tags": []});
+    let tenant = Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", SYSDIG_RULE) => ok(&rule),
+            ("GET", SYSDIG_LOOKUP) => ok(&json!([rule, other])),
+            _ => ResponseTemplate::new(599),
+        },
+    );
+    let (report, record, _ws) = retire_sysdig(&tenant, &sysdig_binding());
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    let failed = entries(&report, "staging_retire_failed");
+    assert_eq!(failed.len(), 1, "{report:?}");
+    assert_eq!(field(&failed[0], "outcome"), "failed");
+    assert_eq!(field(&failed[0], "id"), SYSDIG_COPY);
+    let message = field(&failed[0], "message");
+    assert!(message.contains("with rule(s) 4300"), "{message}");
+    let kept = std::fs::read_to_string(&record).unwrap();
+    assert!(kept.contains(SYSDIG_COPY), "{kept}");
+    assert_eq!(
+        tenant.calls(),
+        [
+            format!("GET {SYSDIG_RULE}"),
+            format!("GET {SYSDIG_LOOKUP}?name=Staged+rule"),
+        ]
+    );
+}
