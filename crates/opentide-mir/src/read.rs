@@ -64,7 +64,7 @@ fn space(s: &[char], at: usize) -> usize {
         r ==> at < s@.len() && s@[at as int] == c,
         r <==> at < s@.len() && s@[at as int] == c,
 )]
-fn is(s: &[char], at: usize, c: char) -> bool {
+pub(crate) fn is(s: &[char], at: usize, c: char) -> bool {
     proof! {
         let rest = s@.skip(at as int);
         if rest.len() > 0 {
@@ -81,7 +81,7 @@ fn is(s: &[char], at: usize, c: char) -> bool {
         r is Some <==> hex_value(c) is Some,
         r matches Some(n) ==> n < 16 && Some(n as nat) == hex_value(c),
 )]
-fn hex(c: char) -> Option<u32> {
+pub(crate) fn hex(c: char) -> Option<u32> {
     match c {
         '0'..='9' => Some(c as u32 - 48),
         'a'..='f' => Some(c as u32 - 87),
@@ -553,7 +553,7 @@ fn string(s: &[char], at: usize) -> Result<(String, usize), usize> {
         leading(s@.skip(at as int)) == r - at,
         forall|i: int| at <= i < r ==> '0' <= #[trigger] s@[i] && s@[i] <= '9',
 )]
-fn digits(s: &[char], at: usize) -> usize {
+pub(crate) fn digits(s: &[char], at: usize) -> usize {
     let mut i = at;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -627,7 +627,7 @@ fn part(s: &[char], from: usize, to: usize) -> String {
             None => digits_value(s@.subrange(from as int, to as int)) > u64::MAX,
         },
 )]
-fn whole(s: &[char], from: usize, to: usize) -> Option<u64> {
+pub(crate) fn whole(s: &[char], from: usize, to: usize) -> Option<u64> {
     let mut n: Option<u64> = Some(0);
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1143,7 +1143,7 @@ pub fn read_text(text: &str) -> Result<Json, usize> {
     ensures
         r@ == text@,
 )]
-fn characters(text: &str) -> Vec<char> {
+pub(crate) fn characters(text: &str) -> Vec<char> {
     let mut out = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(it =>
         invariant

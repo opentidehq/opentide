@@ -476,7 +476,7 @@ pub open spec fn cast(v: Value, to: Kind, unit: Option<int>, how: Fraction) -> V
         },
         Kind::Ip => match v {
             Value::Ip(..) => v,
-            Value::Str(s) => match crate::text::read_network(s) {
+            Value::Str(s) => match crate::address::read_network(s) {
                 Some((six, n, None)) => Value::Ip(six, n),
                 _ => Value::Missing,
             },

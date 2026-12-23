@@ -8,13 +8,15 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::address::read_network;
+#[cfg(verus_keep_ghost)]
 use crate::canonical::{get, has_key};
 use crate::json::*;
 use crate::module::*;
 #[cfg(verus_keep_ghost)]
 use crate::number::nearest;
 #[cfg(verus_keep_ghost)]
-use crate::text::{fits, read_duration, read_network, read_time};
+use crate::text::{fits, read_duration, read_time};
 use crate::truth::Truth;
 use crate::value::{Record, Text, Value};
 use crate::words::*;

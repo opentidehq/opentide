@@ -2,6 +2,8 @@
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::address::read_network;
 use crate::env::Env;
 #[cfg(verus_keep_ghost)]
 use crate::env::{taken, taken_if};

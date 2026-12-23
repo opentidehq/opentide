@@ -20,6 +20,7 @@
 // The definitions read best with the words of the others at hand.
 #![allow(clippy::wildcard_imports)]
 
+pub mod address;
 pub mod aggregate;
 pub mod alert;
 pub mod canonical;

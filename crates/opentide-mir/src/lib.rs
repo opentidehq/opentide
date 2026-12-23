@@ -12,8 +12,12 @@
 //! Verus: out of scope (rule 1): the list of the modules; every function is in them, and proved
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod address;
 mod json;
+mod moment;
 mod read;
 
+pub use address::{Network, network};
 pub use json::{Json, Kind};
+pub use moment::{duration, time};
 pub use read::{DEEPEST, read_text};

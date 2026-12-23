@@ -420,9 +420,6 @@ pub uninterp spec fn real_text(bits: u64) -> Text;
 /// "An address its canonical form."
 pub uninterp spec fn ip_text(six: bool, n: nat) -> Text;
 
-/// The address a text writes; and with it the length of a network's prefix.
-pub uninterp spec fn read_network(s: Text) -> Option<(bool, nat, Option<nat>)>;
-
 /// Whether a number fits 64 bits with a sign.
 pub open spec fn fits(n: int) -> bool {
     -0x8000_0000_0000_0000 <= n <= 0x7fff_ffff_ffff_ffff
@@ -545,8 +542,108 @@ pub open spec fn time_text(at: int) -> Text {
     }) + "Z"@
 }
 
-/// The time an RFC 3339 text writes.
-pub uninterp spec fn read_time(s: Text) -> Option<int>;
+/// Whether `many` digits stand at a place of a text.
+pub open spec fn digits_at(s: Text, at: int, many: nat) -> bool {
+    at + many <= s.len() && forall|i: int|
+        at <= i < at + many ==> '0' <= #[trigger] s[i] && s[i] <= '9'
+}
+
+/// The number they write.
+pub open spec fn number_at(s: Text, at: int, many: nat) -> nat {
+    digits_value(s.subrange(at, at + many))
+}
+
+/// How many days a month has.
+pub open spec fn month_days(year: int, month: int) -> int {
+    if month == 2 {
+        if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
+            29
+        } else {
+            28
+        }
+    } else if month == 4 || month == 6 || month == 9 || month == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+/// How far ahead of UTC a time's zone is, in minutes: `Z`, or a sign, hours
+/// and minutes.
+pub open spec fn read_zone(s: Text) -> Option<int> {
+    if s.len() == 1 && (s[0] == 'Z' || s[0] == 'z') {
+        Some(0)
+    } else if s.len() == 6 && (s[0] == '+' || s[0] == '-') && digits_at(s, 1, 2) && s[3] == ':'
+        && digits_at(s, 4, 2) && number_at(s, 1, 2) < 24 && number_at(s, 4, 2) < 60 {
+        let ahead = 60 * number_at(s, 1, 2) + number_at(s, 4, 2);
+        Some(
+            if s[0] == '-' {
+                -ahead
+            } else {
+                ahead as int
+            },
+        )
+    } else {
+        None
+    }
+}
+
+/// The nanoseconds that one to nine digits after the point of a second write.
+pub open spec fn read_fraction(digits: Text) -> nat
+    decreases 9 - digits.len(),
+{
+    if digits.len() >= 9 {
+        digits_value(digits)
+    } else {
+        read_fraction(digits.push('0'))
+    }
+}
+
+/// The time an RFC 3339 text writes: a date, `T`, `t` or a space, a time of
+/// day, at most nine digits of its second, and a zone. "The 60th second of a
+/// leap second is no time."
+pub open spec fn read_time(s: Text) -> Option<int> {
+    let (year, month, day) = (number_at(s, 0, 4), number_at(s, 5, 2), number_at(s, 8, 2));
+    let (hour, minute, sec) = (number_at(s, 11, 2), number_at(s, 14, 2), number_at(s, 17, 2));
+    let many: nat = if s.len() > 19 && s[19] == '.' {
+        leading(s.skip(20))
+    } else {
+        0
+    };
+    let zone: int = if s.len() > 19 && s[19] == '.' {
+        20 + many as int
+    } else {
+        19
+    };
+    if s.len() < 20 || !digits_at(s, 0, 4) || s[4] != '-' || !digits_at(s, 5, 2) || s[7] != '-'
+        || !digits_at(s, 8, 2) || !(s[10] == 'T' || s[10] == 't' || s[10] == ' ') || !digits_at(
+        s,
+        11,
+        2,
+    ) || s[13] != ':' || !digits_at(s, 14, 2) || s[16] != ':' || !digits_at(s, 17, 2) {
+        None
+    } else if !(1 <= month <= 12 && 1 <= day <= month_days(year as int, month as int) && hour < 24
+        && minute < 60 && sec < 60) {
+        None
+    } else if s[19] == '.' && !(1 <= many <= 9) {
+        None
+    } else {
+        match read_zone(s.skip(zone)) {
+            None => None,
+            Some(ahead) => {
+                let nano = if many == 0 {
+                    0
+                } else {
+                    read_fraction(s.subrange(20, 20 + many as int))
+                };
+                Some(
+                    (day_number(year as int, month as int, day as int) * 86400 + hour * 3600 + (
+                    minute - ahead) * 60 + sec) * second() + nano,
+                )
+            },
+        }
+    }
+}
 
 /// The units a duration is written in, the longest first.
 pub open spec fn units() -> Seq<(Text, int)> {
