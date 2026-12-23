@@ -943,7 +943,7 @@ fn every_platform_deploys_to_staging_from_a_pull_request() {
         .into_iter()
         .map(|id| {
             format!(
-                "`{id}` keeps vendor ids but does not adopt by marker (`adopts_by_marker: false`), so a pull request's staging deploy refuses its creates: every platform stages from pull requests (AGENTS.md, Definition of done item 7; #4229; specifications' deployment-state, Pull-request staging)"
+                "`{id}` keeps vendor ids but does not adopt by marker (`adopts_by_marker: false`), so a pull request's staging deploy refuses its creates: every platform stages from pull requests (#4229; specifications' deployment-state, Pull-request staging)"
             )
         })
         .chain(name_keyed_refusals(
@@ -1036,7 +1036,7 @@ fn staging_retire_gaps(adopting: &[(&str, bool)], pending: &[(&str, &str)]) -> V
         .filter(|(id, retires)| !retires && !excepted(id))
         .map(|(id, _)| {
             format!(
-                "`{id}` adopts by marker, but its connector does not retire a closed pull request's staging copy (`Deployer::retires_staged` is false): `opentide deploy retire-staging` keeps its copies (AGENTS.md, Definition of done; #4229)"
+                "`{id}` adopts by marker, but its connector does not retire a closed pull request's staging copy (`Deployer::retires_staged` is false): `opentide deploy retire-staging` keeps its copies (#4229; specifications' deployment-state, Pull-request staging)"
             )
         });
     let stale = pending.iter().filter_map(|(id, why)| {
