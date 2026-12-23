@@ -270,6 +270,21 @@ impl Settings<'_> {
         self.shard_kept(uuid, platform, tenant, id, &shard.path, release_tenant)
     }
 
+    /// The id the shard of *uuid* binds on *tenant* of *platform*, read
+    /// through *fs*: the rule row 3c keeps. `None` without one, or when the
+    /// shard cannot be read.
+    #[must_use]
+    pub fn shard_bound(
+        &self,
+        fs: &dyn FileSystem,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+    ) -> Option<String> {
+        let shard = Shard::load(fs, self.root, uuid).ok()?;
+        shard.get(platform, tenant).map(str::to_owned)
+    }
+
     /// Create, update or delete the rule *uuid* on *tenant* of *platform*,
     /// from the shard alone (read through *fs*); *release_tenant* says
     /// whether the tenant accepts `RELEASE` (row 3c).

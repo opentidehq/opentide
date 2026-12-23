@@ -13487,6 +13487,47 @@ fn sysdig_a_pull_request_disable_of_a_renamed_rule_creates_nothing() {
     assert!(!shard.contains("replaces"), "{shard}");
 }
 
+/// #4341 review: the shard's own binding can carry a replacement (a production
+/// replacement not yet finished, here of 41). A pull request's run that renames
+/// and disables the rule still writes nothing: rule 42, which the shard binds,
+/// stays in policy 102.
+#[test]
+fn sysdig_a_pull_request_disable_of_a_shard_rule_replacing_another_writes_nothing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000344";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("DISABLED"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102], "replaces": "41", "replaces_name": "Older rule"}"#,
+    );
+    let committed = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["42"]);
+    assert_eq!(stand.holding("Old rule"), ["102"]);
+    assert_eq!(shard_of(ws.path(), uuid), committed);
+    assert_eq!(record_of(ws.path(), uuid), "");
+    let writes: Vec<String> = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    assert!(writes.is_empty(), "{writes:?}");
+}
+
 /// Row 3c, rerun (#4232): the pull request's run is repeated from the shard as
 /// committed, which still binds rule 42. It finds rule 43, which the first run
 /// created, by its marker: no second `POST`, no `sysdig_rule_name_taken`. The

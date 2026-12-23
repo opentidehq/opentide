@@ -595,6 +595,9 @@ pub struct Client<'a> {
     /// stays as it is, so a rename does not retire it; the warning's code.
     /// `None` otherwise.
     kept: Option<&'static str>,
+    /// With [`Client::kept`]: the id the shard binds on the tenant
+    /// ([`DeployRequest::shard_bound`]), `None` when not known.
+    shard_bound: Option<String>,
 }
 
 impl std::fmt::Debug for Client<'_> {
@@ -625,14 +628,17 @@ impl<'a> Client<'a> {
             owner: String::new(),
             unknown: None,
             kept: None,
+            shard_bound: None,
         }
     }
 
     /// The same client for a run that keeps the rule deployment state binds
-    /// (row 3c, the request's [`DeployRequest::keep_bound`]).
+    /// (row 3c, the request's [`DeployRequest::keep_bound`]), *shard_bound*
+    /// the id the shard binds there, when known.
     #[must_use]
-    fn keeping(mut self) -> Self {
+    fn keeping(mut self, shard_bound: Option<String>) -> Self {
         self.kept = Some(SHARD_KEPT);
+        self.shard_bound = shard_bound;
         self
     }
 
@@ -2426,11 +2432,14 @@ async fn replace(
 
 /// A rule to disable that row 3c would replace by creating a rule in no policy,
 /// which the run could not record (sysdig-1.26; deployment-state 1.35, row
-/// 3c): none is created, and the name has been checked free. With no
-/// replacement pending, *old* is the rule deployment state binds: nothing is
-/// written. With one pending, *old* is the rule an earlier run of this change
-/// made: it leaves its policies under the name it holds. A tuning leaves none:
-/// the policies that hold its name hold the rule it tunes.
+/// 3c): none is created, and the name has been checked free. When *old* is
+/// the rule the shard binds, or that is not known, nothing is written: a
+/// shard binding may carry a replacement of its own (a production replacement
+/// not yet finished), and the shard's rule stays in its policies. Otherwise,
+/// with a replacement pending, *old* is the rule an earlier run of this change
+/// made, recorded with the shard's rule as `replaces`: it leaves its policies
+/// under the name it holds. A tuning leaves none: the policies that hold its
+/// name hold the rule it tunes.
 async fn keep_disabled(
     client: &Client<'_>,
     event: &'static str,
@@ -2443,7 +2452,13 @@ async fn keep_disabled(
     } else {
         format!("renamed to '{}'", rule.name)
     };
-    let detail = match outcome.replaces.clone() {
+    // The change's own rule: a record binding, which a pending replacement of
+    // the shard's rule names; never the shard's rule itself.
+    let own = outcome
+        .replaces
+        .clone()
+        .filter(|_| client.shard_bound.as_deref().is_some_and(|id| id != old.id));
+    let detail = match own {
         None => format!(
             "the rule is disabled and {change}, and this run cannot persist state, so it keeps \
              rule {} ('{}'), which deployment state binds: nothing was written; the production \
@@ -3360,7 +3375,7 @@ impl Deployer for Sysdig {
                 );
             }
             if request.keep_bound.is_some() {
-                client = client.keeping();
+                client = client.keeping(request.shard_bound.clone());
             }
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
             let delete = request.operation == Operation::Delete;
