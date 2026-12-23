@@ -4,20 +4,15 @@
 //! workspace, `/`-separated; the host writes the files.
 
 use crate::configuration::lint::parse_lint_config;
-use crate::objects::objective::{ObjectiveV1_0, ObjectiveV1_1};
-use crate::objects::platform::{
-    BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
-    ExabeamConfig, GoogleSecopsConfig, GraylogConfig, HarfangLabConfig, PLATFORM_CONFIG_MODELS,
-    SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
-};
-use crate::objects::rule::{RuleV1_0, RuleV1_1};
-use crate::objects::threat::{ThreatVectorV1_0, ThreatVectorV1_1};
+use crate::objects::platform::PLATFORM_CONFIG_MODELS;
 use crate::platforms::PlatformId;
 use crate::revisions::{Kind, REVISIONS, SchemaId};
 use crate::tree::{Node, Value};
 
 use super::json::{Json, Object};
+use super::model_schemas::platform_schema;
 use super::router::{router, schema_artifact_name, template_artifact_name};
+use super::schema::revision_model_schema;
 use super::snippets::{core_snippet, platform_snippet};
 use super::template::{Options, TemplateError, render};
 
@@ -53,15 +48,9 @@ pub fn object_template(
     identifier: &str,
     options: &Options,
 ) -> Result<Option<String>, TemplateError> {
-    Ok(Some(match identifier {
-        "rule::1.0" => render::<RuleV1_0>(options)?,
-        "rule::1.1" => render::<RuleV1_1>(options)?,
-        "threat::1.0" => render::<ThreatVectorV1_0>(options)?,
-        "threat::1.1" => render::<ThreatVectorV1_1>(options)?,
-        "objective::1.0" => render::<ObjectiveV1_0>(options)?,
-        "objective::1.1" => render::<ObjectiveV1_1>(options)?,
-        _ => return Ok(None),
-    }))
+    revision_model_schema(identifier)
+        .map(|schema| render(&schema, options))
+        .transpose()
 }
 
 /// A platform block's template, at indent 2, or `None` for a key that is
@@ -74,22 +63,14 @@ pub fn platform_template(platform: &str) -> Result<Option<String>, TemplateError
     let Some(platform) = PlatformId::parse(platform) else {
         return Ok(None);
     };
-    Ok(Some(match platform {
-        PlatformId::Sentinel => render::<SentinelConfig>(&options)?,
-        PlatformId::MicrosoftDefender => crate::objects::platform::microsoft_defender::template(),
-        PlatformId::Splunk => render::<SplunkConfig>(&options)?,
-        PlatformId::SentinelOne => render::<SentinelOneConfig>(&options)?,
-        PlatformId::Crowdstrike => render::<CrowdstrikeConfig>(&options)?,
-        PlatformId::Harfanglab => render::<HarfangLabConfig>(&options)?,
-        PlatformId::CarbonBlackCloud => render::<CarbonBlackConfig>(&options)?,
-        PlatformId::Elastic => render::<ElasticConfig>(&options)?,
-        PlatformId::Sysdig => render::<SysdigConfig>(&options)?,
-        PlatformId::Bitdefender => render::<BitdefenderConfig>(&options)?,
-        PlatformId::Exabeam => render::<ExabeamConfig>(&options)?,
-        PlatformId::GoogleSecops => render::<GoogleSecopsConfig>(&options)?,
-        PlatformId::Graylog => render::<GraylogConfig>(&options)?,
-        PlatformId::Datadog => render::<DatadogConfig>(&options)?,
-    }))
+    if platform == PlatformId::MicrosoftDefender {
+        return Ok(Some(
+            crate::objects::platform::microsoft_defender::template(),
+        ));
+    }
+    platform_schema(platform.as_str())
+        .map(|schema| render(&schema, &options))
+        .transpose()
 }
 
 /// The file a platform's template is written to: `<platform>.template.yaml`.

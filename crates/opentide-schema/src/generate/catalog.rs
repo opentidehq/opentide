@@ -27,6 +27,7 @@ use super::json::{Json, Object};
 use super::schema::{Sources, revision_model_schema, unrecomposed_revision_schema};
 use super::workspace::{CORE_OBJECT_TYPES, identifiers_for_families};
 use crate::keys;
+use crate::objects::fields::model_schema;
 use crate::objects::platform::schema::all_root_extras;
 
 /// Where the catalogs go, relative to the workspace root.
@@ -136,13 +137,13 @@ pub fn fields_catalog(version: &str, sources: &Sources) -> Json {
     for id in &ids {
         let identifier = id.to_string();
         let (Some(model), Some(editor)) = (
-            revision_model_schema(&identifier),
+            model_schema(&identifier),
             unrecomposed_revision_schema(&identifier, sources),
         ) else {
             continue;
         };
         let editor = annotated(editor.as_value());
-        let facts = Facts::of(model.as_value());
+        let facts = Facts::of(model);
         let family = id.family().to_owned();
         rows.extend(flatten(&editor, &identifier, &facts));
         roots.push((
