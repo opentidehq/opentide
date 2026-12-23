@@ -15,7 +15,7 @@
 //! [`mirror`] is the workspace with those files in place of the originals and a symlink for
 //! everything else. [`missing`] then holds the built pages to every clause.
 
-use crate::migrate::source::Source;
+use super::source::Source;
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::ops::Range;

@@ -475,7 +475,7 @@ So, while writing the code, for each function you add or change:
   in progress because a hook reported uncommitted changes.
 - Reading `Found 0 mutants` (a filter that matched nothing) as a clean run.
 - Expecting mutants in proved code: cargo-mutants does not mutate inside `verus!` (a macro), and
-  the functions that moved out of it as `#[verus_spec]` (`cargo xtask verus-migrate`, #4116) are
+  the functions that moved out of it as `#[verus_spec]` (#4116) are
   excluded by name: the nightly's plan and shards pass `scripts/ci/nightly_mutants.py
   exclude-args`, one `--exclude-re` per file, generated from the `#[verus_spec]` and
   `#[verus_verify]` functions of the crates `xtask/verus.toml` lists (an `external_body` one is

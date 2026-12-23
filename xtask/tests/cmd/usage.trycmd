@@ -30,7 +30,6 @@ Commands:
   verify-scope       Check that every workspace crate and every module of a verified crate has answered the Verus scope question (#4115)
   verusfmt           Format what stays in `verus!` with the pinned verusfmt (#4122)
   verusdoc           Build the verified crates' rustdoc with each contract shown (#4122)
-  verus-migrate      Moves the exec code of a `verus!` block out, into plain Rust with `#[verus_spec]` attributes (#4116)
   help               Print this message or the help of the given subcommand(s)
 
 Options:
