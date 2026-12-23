@@ -204,8 +204,9 @@ impl<'a> P<'a> {
         self.p.nth_text(n)
     }
 
-    fn col(&self, n: usize) -> i64 {
-        self.lay.col.get(self.pos + n).map_or(0, |&c| i64::from(c))
+    /// The column of the current token.
+    fn col(&self) -> i64 {
+        self.lay.col.get(self.pos).map_or(0, |&c| i64::from(c))
     }
 
     fn line(&self, n: usize) -> u32 {
@@ -337,30 +338,17 @@ pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
     (SyntaxNode::new_root(parse.green.clone()), parse)
 }
 
-/// How many of `parse`'s lexings (the first, and `splice`'s when the parse cuts scalars) the
-/// gate had to replace: none, while the scans tile. What `tests/lexer_corpus.rs` holds at 0.
-pub(crate) fn gate_repairs(source: &str) -> usize {
-    repairs_of(source, lexer::lex, lexer::splice)
-}
-
-/// [`gate_repairs`] with the two scans as arguments, so a test can hand it scans that do not
-/// tile and see them counted.
-fn repairs_of(
-    source: &str,
-    lex: fn(&str) -> Vec<Lexeme>,
-    splice: fn(&str, &[Lexeme], &[Split]) -> Vec<Lexeme>,
-) -> usize {
-    let lexemes = lex(source);
+/// The lexings [`parse`] reads, as the scans make them, before the gate: the first, and
+/// `splice`'s when the parse cuts scalars. `tests/lexer_corpus.rs` holds that each tiles.
+pub(crate) fn lexings(source: &str) -> Vec<Vec<Lexeme>> {
+    let lexemes = lexer::lex(source);
     let first = lexer::input(source, lexemes.clone(), GRAMMAR);
-    let mut repairs = usize::from(first.lexemes() != lexemes.as_slice());
-    let lay = layout(&first);
-    let (_, splits) = run(&first, &lay);
+    let (_, splits) = run(&first, &layout(&first));
+    let mut out = vec![lexemes];
     if !splits.is_empty() {
-        let spliced = splice(source, first.lexemes(), &splits);
-        let second = lexer::input(source, spliced.clone(), GRAMMAR);
-        repairs += usize::from(second.lexemes() != spliced.as_slice());
+        out.push(lexer::splice(source, first.lexemes(), &splits));
     }
-    repairs
+    out
 }
 
 fn run<'a>(input: &'a Input<'a>, lay: &'a Layout) -> (Vec<Event>, Vec<Split>) {
@@ -498,7 +486,7 @@ fn properties_only(p: &P<'_>, parent: i64, how: How, props_line: u32) -> bool {
     if p.line(0) == props_line {
         return false;
     }
-    let col = p.col(0);
+    let col = p.col();
     !(col > parent || (p.at(K::DASH) && col == parent))
 }
 
@@ -587,7 +575,7 @@ fn block_mapping(p: &mut P<'_>, m: Marker, ctx: Ctx) {
         m.abandon(&mut p.p);
         return;
     }
-    let column = p.col(0);
+    let column = p.col();
     loop {
         entry(p, ctx, column);
         if !more_entries(p, ctx, column) {
@@ -609,7 +597,7 @@ fn more_entries(p: &mut P<'_>, ctx: Ctx, column: i64) -> bool {
             p.error_line(AFTER_VALUE);
             continue;
         }
-        let col = p.col(0);
+        let col = p.col();
         if col < column {
             return false;
         }
@@ -648,7 +636,7 @@ fn entry_value(p: &mut P<'_>, wrap: Option<K>, vctx: Ctx, column: i64, colon_lin
     }
     let (inline, own) = (
         p.line(0) == colon_line,
-        p.col(0) > column || (p.col(0) == column && p.at(K::DASH)),
+        p.col() > column || (p.col() == column && p.at(K::DASH)),
     );
     if !inline && !own {
         return;
@@ -671,7 +659,7 @@ fn block_sequence(p: &mut P<'_>, m: Marker, ctx: Ctx) {
         m.abandon(&mut p.p);
         return;
     }
-    let column = p.col(0);
+    let column = p.col();
     loop {
         sequence_entry(p, ctx, column);
         if !more_dashes(p, column) {
@@ -691,7 +679,7 @@ fn more_dashes(p: &mut P<'_>, column: i64) -> bool {
             p.error_line(AFTER_VALUE);
             continue;
         }
-        let col = p.col(0);
+        let col = p.col();
         if col < column || (col == column && !p.at(K::DASH)) {
             return false;
         }
@@ -710,7 +698,7 @@ fn sequence_entry(p: &mut P<'_>, ctx: Ctx, column: i64) {
         let item = item_ctx(ctx);
         if p.line(0) == dash_line {
             node(p, item, column, How::AfterDash);
-        } else if p.col(0) > column {
+        } else if p.col() > column {
             node(p, item, column, How::Own);
         }
     }
@@ -1072,8 +1060,7 @@ fn aggregation(p: &mut P<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lexeme, Split, gate_repairs, parse, repairs_of};
-    use crate::lexer;
+    use super::{K, parse};
     use crate::syntax::SyntaxNode;
     use std::fmt::Write as _;
 
@@ -1171,33 +1158,62 @@ mod tests {
         );
     }
 
-    /// A scan that does not tile: its last lexeme dropped.
-    fn short_lex(source: &str) -> Vec<Lexeme> {
-        let mut lexemes = lexer::lex(source);
-        lexemes.pop();
-        lexemes
-    }
-
-    /// A splice that does not tile: its last lexeme dropped.
-    fn short_splice(source: &str, lexemes: &[Lexeme], splits: &[Split]) -> Vec<Lexeme> {
-        let mut spliced = lexer::splice(source, lexemes, splits);
-        spliced.pop();
-        spliced
+    #[test]
+    fn the_lexings_are_yamls_tokens_and_then_the_cut_scalars() {
+        let source = "detection:\n  s:\n    a|re: x\n";
+        let whole = vec![
+            (K::PLAIN, 0..9),
+            (K::COLON, 9..10),
+            (K::NEWLINE, 10..11),
+            (K::WHITESPACE, 11..13),
+            (K::PLAIN, 13..14),
+            (K::COLON, 14..15),
+            (K::NEWLINE, 15..16),
+            (K::WHITESPACE, 16..20),
+            (K::PLAIN, 20..24),
+            (K::COLON, 24..25),
+            (K::WHITESPACE, 25..26),
+            (K::PLAIN, 26..27),
+            (K::NEWLINE, 27..28),
+        ];
+        let mut cut = whole.clone();
+        cut.splice(
+            8..9,
+            [
+                (K::FIELD_NAME, 20..21),
+                (K::PIPE, 21..22),
+                (K::MODIFIER, 22..24),
+            ],
+        );
+        assert_eq!(crate::debug_lexings(source), [whole, cut]);
+        // Without a scalar to cut there is one lexing.
+        assert_eq!(
+            crate::debug_lexings("a: b"),
+            [[
+                (K::PLAIN, 0..1),
+                (K::COLON, 1..2),
+                (K::WHITESPACE, 2..3),
+                (K::PLAIN, 3..4),
+            ]]
+        );
     }
 
     #[test]
-    fn the_gate_counts_each_lexing_it_replaces() {
-        const RULE: &str = "detection:\n  sel:\n    a|contains: x\n  condition: sel\n";
-        assert_eq!(gate_repairs(RULE), 0);
-        assert_eq!(repairs_of(RULE, lexer::lex, lexer::splice), 0);
-        // The first lexing replaced: the source is one error token, with no scalar to split.
-        assert_eq!(repairs_of(RULE, short_lex, lexer::splice), 1);
-        // The second replaced, after a first that tiled.
-        assert_eq!(repairs_of(RULE, lexer::lex, short_splice), 1);
-        // Both replaced: the first leaves nothing to split, so the second never runs.
-        assert_eq!(repairs_of(RULE, short_lex, short_splice), 1);
-        // Without a scalar to split there is no second lexing to count.
-        assert_eq!(repairs_of("a: b\n", lexer::lex, short_splice), 0);
+    fn a_line_in_error_takes_its_block_scalars_body_and_no_other_line() {
+        // The header after `b` has no body: the next line's key is an entry of its own.
+        assert_eq!(
+            shape("a: 'b' |\nc: d\n"),
+            "SOURCE_FILE(DOCUMENT(BLOCK_MAPPING(MAPPING_ENTRY(KEY SCALAR) ERROR MAPPING_ENTRY(KEY SCALAR))))"
+        );
+        // Here it has one, which is in the error too.
+        let (root, parse) = parse("a: 'b' |\n  x\nc: d\n");
+        let in_error: Vec<String> = root
+            .descendants()
+            .filter(|n| n.kind() == K::ERROR)
+            .map(|n| n.text().to_string())
+            .collect();
+        assert_eq!(in_error, ["|\n  x"]);
+        assert_eq!(parse.errors.len(), 1);
     }
 
     #[test]

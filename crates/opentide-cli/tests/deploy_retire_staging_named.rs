@@ -1,0 +1,754 @@
+//! `opentide deploy retire-staging` on the name-keyed records end to end
+//! (deployment-state "Name-keyed state in pull requests"): a git workspace
+//! at its default-branch tip, a Sysdig Falco record and a Splunk macros
+//! record, and one stand-in transport answering both tenants.
+
+#![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
+
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use opentide_cli::commands::Report;
+use opentide_cli::commands::deploy_retire_staging::{Args, Context, report};
+use opentide_cli::commands::result::ExitCode;
+use opentide_cli::env::Env;
+use opentide_cli::json::Json;
+use opentide_connectors::connector::BoxFuture;
+use opentide_connectors::transport::{
+    self, HeaderMap, Request, Response, StatusCode, Transport, TransportFactory, TransportFailure,
+    TransportSpec,
+};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+type Answer = dyn Fn(&str, &str) -> (u16, Value) + Send + Sync;
+
+/// A stand-in for both tenants: *answer* by method and path (query
+/// included), and what it was asked, as `METHOD path`.
+#[derive(Clone)]
+struct Stand {
+    answer: Arc<Answer>,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Stand {
+    fn new(answer: impl Fn(&str, &str) -> (u16, Value) + Send + Sync + 'static) -> Self {
+        Self {
+            answer: Arc::new(answer),
+            seen: Arc::default(),
+        }
+    }
+
+    fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl std::fmt::Debug for Stand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Stand")
+    }
+}
+
+impl Transport for Stand {
+    fn execute<'a>(
+        &'a self,
+        request: Request,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Response, TransportFailure>> {
+        let url = request.url().clone();
+        let path = match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_owned(),
+        };
+        let method = request.method().as_str().to_owned();
+        self.seen.lock().unwrap().push(format!("{method} {path}"));
+        let (status, body) = (self.answer)(&method, &path);
+        Box::pin(async move {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-type", "application/json".parse().unwrap());
+            Ok(Response::new(
+                StatusCode::from_u16(status).unwrap(),
+                headers,
+                url,
+                (Duration::ZERO, Duration::ZERO),
+                Ok(body.to_string().into_bytes()),
+            ))
+        })
+    }
+}
+
+impl TransportFactory for Stand {
+    fn make(&self, _spec: &TransportSpec<'_>) -> Result<Arc<dyn Transport>, transport::SetupError> {
+        Ok(Arc::new(self.clone()))
+    }
+}
+
+/// One installed stand-in at a time: the transport is the process's.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+const SYSDIG_MACRO: &str =
+    "\n[[macros]]\nname = \"m\"\ntenants = [\"eu3\"]\ncondition = \"proc.name = x\"\n";
+const SPLUNK_MACRO: &str = "\n[[macros]]\nname = \"corp\"\ndefinition = \"index=main\"\n\
+     description = \"Corp.\"\ntenants = [\"lab\"]\n";
+
+/// A workspace whose Sysdig tenant `eu3` and Splunk tenant `lab` take
+/// *strategies*, the tip's files defining *sysdig* and *splunk* entries,
+/// committed, its `origin/main` at `HEAD`, with *files* (path, text) written
+/// before the commit.
+fn workspace(
+    strategies: &str,
+    (sysdig, splunk): (&str, &str),
+    files: &[(&str, String)],
+) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let platforms = dir.path().join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("sysdig.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n[[tenants]]\nname = \"eu3\"\n\
+             strategies = {strategies}\n[tenants.setup]\nurl = \"https://sysdig.invalid\"\n\
+             api_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{sysdig}"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        platforms.join("splunk.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Splunk\"\n\n[[tenants]]\nname = \"lab\"\n\
+             strategies = {strategies}\n[tenants.setup]\nurl = \"splunk.invalid\"\n\
+             app = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n{splunk}"
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "tip"]);
+    git(
+        dir.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    dir
+}
+
+const FALCO_RECORD: &str = ".opentide/inflight/sysdig-falco/eu3.json";
+const MACROS_RECORD: &str = ".opentide/inflight/splunk-macros/lab.json";
+
+fn change(number: u64) -> Value {
+    json!({
+        "number": number,
+        "platform": "github",
+        "recorded_at": "2026-12-21T10:15:00+00:00",
+        "url": format!("https://github.com/o/r/pull/{number}"),
+    })
+}
+
+/// A Falco record of *entries* (kind, name, append, id, changes).
+fn falco_record(entries: &[(&str, &str, bool, &str, &[u64])]) -> String {
+    let entries: Vec<Value> = entries
+        .iter()
+        .map(|(kind, name, append, id, changes)| {
+            json!({
+                "append": append,
+                "changes": changes.iter().map(|number| change(*number)).collect::<Vec<_>>(),
+                "id": id,
+                "kind": kind,
+                "name": name,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&json!({
+        "entries": entries,
+        "schema": "sysdig.falco.inflight::1.0",
+        "tenant": "eu3",
+    }))
+    .unwrap()
+}
+
+/// A macros record of *entries* (name, changes), app `search`, no arguments.
+fn macros_record(entries: &[(&str, &[u64])]) -> String {
+    let entries: Vec<Value> = entries
+        .iter()
+        .map(|(name, changes)| {
+            json!({
+                "app": "search",
+                "arity": 0,
+                "changes": changes.iter().map(|number| change(*number)).collect::<Vec<_>>(),
+                "name": name,
+                "owner": "nobody",
+                "sharing": "app",
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&json!({
+        "entries": entries,
+        "schema": "splunk.macros.inflight::1.0",
+        "tenant": "lab",
+    }))
+    .unwrap()
+}
+
+fn retire(ws: &Path, stand: &Stand) -> Report {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _installed = transport::install(Arc::new(stand.clone()));
+    let env = Env::from_pairs([
+        (
+            "SYSDIG_SECURE_API_TOKEN".to_owned(),
+            "sysdig-stand-in-token".to_owned(),
+        ),
+        (
+            "SPLUNK_TOKEN".to_owned(),
+            "splunk-stand-in-token-0123".to_owned(),
+        ),
+        ("OPENTIDE_DEFAULT_BRANCH".to_owned(), "main".to_owned()),
+    ]);
+    let registry = opentide_connectors::builtin();
+    report(
+        &Args {
+            closed_unmerged: vec![41],
+            forge: Some("github".to_owned()),
+            change_states: None,
+        },
+        &Context {
+            repo: Some(ws.to_str().unwrap()),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            interrupted: &|| false,
+            registry: &registry,
+            now: "2026-12-22T12:00:00Z".parse().unwrap(),
+        },
+    )
+}
+
+fn entries<'r>(report: &'r Report, key: &str) -> &'r [Json] {
+    match report.outcome.data.get(key) {
+        Some(Json::Array(entries)) => entries,
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+fn field<'j>(entry: &'j Json, key: &str) -> &'j str {
+    match entry {
+        Json::Object(members) => match members.get(key) {
+            Some(Json::Str(text)) => text,
+            other => panic!("{key}: {other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `(id, outcome)` of each entry of *report*'s list *key*.
+fn outcomes(report: &Report, key: &str) -> Vec<(String, String)> {
+    entries(report, key)
+        .iter()
+        .map(|entry| {
+            (
+                field(entry, "id").to_owned(),
+                field(entry, "outcome").to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn pair(id: &str, outcome: &str) -> (String, String) {
+    (id.to_owned(), outcome.to_owned())
+}
+
+fn not_found() -> (u16, Value) {
+    (404, json!({"message": "not found"}))
+}
+
+/// A Sysdig entry as `GET` answers it.
+fn falco(id: u64, name: &str, append: bool) -> Value {
+    json!({"id": id, "name": name, "append": append, "condition": {"condition": "x"}})
+}
+
+#[test]
+fn a_closed_changes_falco_entries_are_deleted_appends_first() {
+    let record = falco_record(&[
+        ("list", "l", false, "9", &[41, 42]),
+        ("macro", "m", false, "7", &[41]),
+        ("macro", "m", true, "8", &[41]),
+    ]);
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record)]);
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/7") => (200, falco(7, "m", false)),
+        ("GET", "/api/secure/falco/macros/8") => (200, falco(8, "m", true)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => {
+            (200, json!([falco(7, "m", false), falco(8, "m", true)]))
+        }
+        ("DELETE", _) => (200, json!({})),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(
+        stand.seen(),
+        [
+            "GET /api/secure/falco/macros/8",
+            "DELETE /api/secure/falco/macros/8",
+            "GET /api/secure/falco/macros/7",
+            "GET /api/secure/falco/macros/groups?name=m",
+            "DELETE /api/secure/falco/macros/7",
+        ]
+    );
+    assert_eq!(
+        outcomes(&report, "staging_retired"),
+        [pair("8", "deleted"), pair("7", "deleted")]
+    );
+    let retired = &entries(&report, "staging_retired")[0];
+    let Json::Object(members) = retired else {
+        panic!()
+    };
+    assert!(!members.contains_key("object_uuid"));
+    assert_eq!(field(retired, "held"), "entry");
+    let Some(Json::Object(key)) = members.get("key") else {
+        panic!("{retired:?}")
+    };
+    assert_eq!(key.get("append"), Some(&Json::Bool(true)));
+    // Only the list an open change holds is left, held by that change.
+    let left: Value =
+        serde_json::from_str(&std::fs::read_to_string(ws.path().join(FALCO_RECORD)).unwrap())
+            .unwrap();
+    assert_eq!(left["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(left["entries"][0]["id"], "9");
+    assert_eq!(left["entries"][0]["changes"], json!([change(42)]));
+}
+
+#[test]
+fn a_falco_entry_that_fails_the_ownership_check_is_left_and_forgotten() {
+    // Another name under the id; then the tenant's state file names the key.
+    let record = falco_record(&[("macro", "m", false, "7", &[41])]);
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record.clone())]);
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/7") => (200, falco(7, "other", false)),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(stand.seen(), ["GET /api/secure/falco/macros/7"]);
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("7", "left")]);
+    assert!(!ws.path().join(FALCO_RECORD).exists());
+
+    // The state file names the key (under another id), or the id (under
+    // another key): either is the tenant's, and nothing is sent.
+    for (name, id) in [("m", "70"), ("other", "7")] {
+        let state = json!({
+            "entries": [{"append": false, "id": id, "kind": "macro", "name": name}],
+            "schema": "sysdig.falco.state::1.0",
+            "tenant": "eu3",
+        });
+        let ws = workspace(
+            "[\"PREVIEW\"]",
+            ("", ""),
+            &[
+                (FALCO_RECORD, record.clone()),
+                (".opentide/states/sysdig-falco/eu3.json", state.to_string()),
+            ],
+        );
+        let stand = Stand::new(|_, _| not_found());
+        let report = retire(ws.path(), &stand);
+        assert!(stand.seen().is_empty(), "{name}: {:?}", stand.seen());
+        let retired = &entries(&report, "staging_retired")[0];
+        assert_eq!(field(retired, "reason"), "bound elsewhere", "{name}");
+        assert!(!ws.path().join(FALCO_RECORD).exists(), "{name}");
+    }
+}
+
+/// A displaced id the state file binds again (production deployed it under
+/// its key since) is that state's live object: left, and nothing is sent.
+#[test]
+fn a_displaced_falco_id_the_state_file_binds_again_is_left() {
+    let record = serde_json::to_string_pretty(&json!({
+        "displaced": [{"append": false, "id": "5", "kind": "macro", "name": "m"}],
+        "entries": [],
+        "schema": "sysdig.falco.inflight::1.0",
+        "tenant": "eu3",
+    }))
+    .unwrap();
+    let state = json!({
+        "entries": [{"append": false, "id": "5", "kind": "macro", "name": "m"}],
+        "schema": "sysdig.falco.state::1.0",
+        "tenant": "eu3",
+    });
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[
+            (FALCO_RECORD, record),
+            (".opentide/states/sysdig-falco/eu3.json", state.to_string()),
+        ],
+    );
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/5") => (200, falco(5, "m", false)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => (200, json!([falco(5, "m", false)])),
+        ("DELETE", "/api/secure/falco/macros/5") => (200, json!({})),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("5", "left")]);
+}
+
+/// The fold displaced 5 because the state file holds its key under 9: the
+/// key in the state file is no ownership of 5, which is deleted.
+#[test]
+fn a_displaced_falco_id_is_deleted_though_the_state_file_holds_its_key() {
+    let record = serde_json::to_string_pretty(&json!({
+        "displaced": [{"append": false, "id": "5", "kind": "macro", "name": "m"}],
+        "entries": [],
+        "schema": "sysdig.falco.inflight::1.0",
+        "tenant": "eu3",
+    }))
+    .unwrap();
+    let state = json!({
+        "entries": [{"append": false, "id": "9", "kind": "macro", "name": "m"}],
+        "schema": "sysdig.falco.state::1.0",
+        "tenant": "eu3",
+    });
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[
+            (FALCO_RECORD, record),
+            (".opentide/states/sysdig-falco/eu3.json", state.to_string()),
+        ],
+    );
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/5") => (200, falco(5, "m", false)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => {
+            (200, json!([falco(5, "m", false), falco(9, "m", false)]))
+        }
+        ("DELETE", "/api/secure/falco/macros/5") => (200, json!({})),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(
+        stand
+            .seen()
+            .contains(&"DELETE /api/secure/falco/macros/5".to_owned()),
+        "{:?}",
+        stand.seen()
+    );
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("5", "deleted")]);
+    assert!(!ws.path().join(FALCO_RECORD).exists());
+}
+
+#[test]
+fn a_key_the_tip_defines_on_a_release_tenant_is_left_to_production() {
+    let record = falco_record(&[("macro", "m", false, "7", &[41])]);
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        (SYSDIG_MACRO, ""),
+        &[(FALCO_RECORD, record.clone())],
+    );
+    let stand = Stand::new(|_, _| not_found());
+    let report = retire(ws.path(), &stand);
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    let retired = &entries(&report, "staging_retired")[0];
+    assert_eq!(field(retired, "reason"), "deployed by the default branch");
+    assert!(!ws.path().join(FALCO_RECORD).exists());
+    // A `PREVIEW`-only tenant has no guard: it is deleted.
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        (SYSDIG_MACRO, ""),
+        &[(FALCO_RECORD, record)],
+    );
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/7") => (200, falco(7, "m", false)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => (200, json!([falco(7, "m", false)])),
+        ("DELETE", _) => (200, json!({})),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("7", "deleted")]);
+}
+
+#[test]
+fn a_refused_falco_delete_keeps_the_entry_and_fails_the_run() {
+    let record = falco_record(&[("macro", "m", false, "7", &[41])]);
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record.clone())]);
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/7") => (200, falco(7, "m", false)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => (200, json!([falco(7, "m", false)])),
+        ("DELETE", _) => (400, json!({"message": "Undefined macro 'm' used in rule"})),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert_eq!(
+        outcomes(&report, "staging_retire_failed"),
+        [pair("7", "failed")]
+    );
+    assert!(
+        field(&entries(&report, "staging_retire_failed")[0], "message")
+            .starts_with("sysdig_falco_in_use")
+    );
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(ws.path().join(FALCO_RECORD)).unwrap())
+            .unwrap();
+    let before: Value = serde_json::from_str(&record).unwrap();
+    assert_eq!(kept, before);
+}
+
+/// The Splunk stanza `corp` of `search`, `removable` as given.
+fn stanza(removable: &str) -> Value {
+    json!({"entry": [{
+        "name": "corp",
+        "updated": "2026-12-21T10:15:00+00:00",
+        "content": {"definition": "index=main", "args": "", "iseval": "0", "validation": "",
+                    "errormsg": "", "description": "Corp.", "disabled": "0"},
+        "acl": {"app": "search", "owner": "nobody", "sharing": "app", "removable": removable,
+                "perms": {"read": ["*"], "write": ["admin"]}},
+    }]})
+}
+
+const STANZA: &str = "/servicesNS/nobody/search/configs/conf-macros/corp";
+
+/// A Splunk stand-in holding `corp` (`removable` as given), whose saved
+/// searches are *searches*, deleting as *delete* answers.
+fn splunk(removable: &'static str, searches: Value, delete: u16) -> Stand {
+    Stand::new(move |method, path| {
+        let bare = path.split_once('?').map_or(path, |(bare, _)| bare);
+        match (method, bare) {
+            ("GET", STANZA) => (200, stanza(removable)),
+            ("GET", "/servicesNS/-/-/saved/searches") => (200, searches.clone()),
+            ("GET", "/servicesNS/-/-/configs/conf-macros") => (200, json!({"entry": []})),
+            ("DELETE", STANZA) => (delete, json!({"entry": []})),
+            _ => (
+                404,
+                json!({"messages": [{"type": "ERROR", "text": "Not Found"}]}),
+            ),
+        }
+    })
+}
+
+fn deletes(stand: &Stand) -> usize {
+    stand
+        .seen()
+        .iter()
+        .filter(|line| line.starts_with("DELETE"))
+        .count()
+}
+
+#[test]
+fn a_closed_changes_splunk_macro_is_deleted_and_its_record_removed() {
+    let record = macros_record(&[("corp", &[41]), ("kept", &[41, 42])]);
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(MACROS_RECORD, record)]);
+    let stand = splunk("1", json!({"entry": []}), 200);
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(deletes(&stand), 1, "{:?}", stand.seen());
+    assert_eq!(
+        outcomes(&report, "staging_retired"),
+        [pair("'corp' in app search", "deleted")]
+    );
+    let left: Value =
+        serde_json::from_str(&std::fs::read_to_string(ws.path().join(MACROS_RECORD)).unwrap())
+            .unwrap();
+    assert_eq!(left["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(left["entries"][0]["name"], "kept");
+    assert_eq!(left["entries"][0]["changes"], json!([change(42)]));
+}
+
+#[test]
+fn a_shipped_splunk_macro_is_left_and_a_called_one_kept() {
+    let record = macros_record(&[("corp", &[41])]);
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[(MACROS_RECORD, record.clone())],
+    );
+    let stand = splunk("0", json!({"entry": []}), 200);
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(deletes(&stand), 0);
+    assert_eq!(
+        outcomes(&report, "staging_retired"),
+        [pair("'corp' in app search", "left")]
+    );
+    assert!(!ws.path().join(MACROS_RECORD).exists());
+
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[(MACROS_RECORD, record.clone())],
+    );
+    let calls = json!({"entry": [{"name": "Use corp", "acl": {"app": "search"},
+                                   "content": {"search": "`corp` | stats count"}}]});
+    let stand = splunk("1", calls, 200);
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert_eq!(deletes(&stand), 0);
+    assert!(
+        field(&entries(&report, "staging_retire_failed")[0], "message")
+            .starts_with("splunk_macro_in_use")
+    );
+    assert!(ws.path().join(MACROS_RECORD).exists());
+}
+
+#[test]
+fn a_splunk_macro_the_tip_defines_on_a_release_tenant_is_left_and_sends_nothing() {
+    let record = macros_record(&[("corp", &[41])]);
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        ("", SPLUNK_MACRO),
+        &[(MACROS_RECORD, record)],
+    );
+    let stand = splunk("1", json!({"entry": []}), 200);
+    let report = retire(ws.path(), &stand);
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    let retired = &entries(&report, "staging_retired")[0];
+    assert_eq!(field(retired, "reason"), "deployed by the default branch");
+}
+
+#[test]
+fn a_preview_only_entry_merged_changes_hold_is_pruned_once_the_tip_drops_it() {
+    let mut record: Value = serde_json::from_str(&macros_record(&[("corp", &[40])])).unwrap();
+    record["entries"][0]["changes"][0]["merged"] = json!(true);
+    let record = serde_json::to_string_pretty(&record).unwrap();
+    // The tip still defines it there: kept, nothing sent.
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", SPLUNK_MACRO),
+        &[(MACROS_RECORD, record.clone())],
+    );
+    let stand = splunk("1", json!({"entry": []}), 200);
+    let report = retire(ws.path(), &stand);
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    assert!(entries(&report, "staging_retired").is_empty());
+    assert!(ws.path().join(MACROS_RECORD).exists());
+    // The tip no longer does: pruned.
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(MACROS_RECORD, record)]);
+    let stand = splunk("1", json!({"entry": []}), 200);
+    let report = retire(ws.path(), &stand);
+    assert_eq!(deletes(&stand), 1);
+    assert_eq!(
+        outcomes(&report, "staging_retired"),
+        [pair("'corp' in app search", "deleted")]
+    );
+    assert!(!ws.path().join(MACROS_RECORD).exists());
+}
+
+#[test]
+fn an_unreadable_name_keyed_record_fails_the_run_and_sends_nothing() {
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[(FALCO_RECORD, "{\"schema\": \"nope\"}".to_owned())],
+    );
+    let stand = Stand::new(|_, _| not_found());
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(stand.seen().is_empty());
+    let unread = entries(&report, "records_unread");
+    assert_eq!(field(&unread[0], "path"), FALCO_RECORD);
+}
+
+#[test]
+fn a_splunk_macro_already_gone_is_forgotten_and_an_unread_one_kept() {
+    let record = macros_record(&[("corp", &[41])]);
+    // Splunk's not-found: nothing to delete, the entry is forgotten.
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[(MACROS_RECORD, record.clone())],
+    );
+    let stand = Stand::new(|_, _| {
+        (
+            404,
+            json!({"messages": [{"type": "ERROR", "text": "Could not find object id=corp"}]}),
+        )
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(deletes(&stand), 0);
+    assert_eq!(
+        outcomes(&report, "staging_retired"),
+        [pair("'corp' in app search", "deleted")]
+    );
+    assert!(!ws.path().join(MACROS_RECORD).exists());
+    // A read that fails is not "missing": the entry is kept, nothing deleted.
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(MACROS_RECORD, record)]);
+    let stand = Stand::new(|_, _| {
+        (
+            500,
+            json!({"messages": [{"type": "ERROR", "text": "boom"}]}),
+        )
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert_eq!(deletes(&stand), 0);
+    assert_eq!(outcomes(&report, "staging_retire_failed").len(), 1);
+    assert!(ws.path().join(MACROS_RECORD).exists());
+}
+
+#[test]
+fn a_falco_entry_sysdig_no_longer_lists_is_forgotten_and_an_unread_one_kept() {
+    let record = falco_record(&[("macro", "m", false, "7", &[41])]);
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record.clone())]);
+    // A 404, and the name lookup no longer lists the id.
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/groups?name=m") => (200, json!([])),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(
+        stand.seen(),
+        [
+            "GET /api/secure/falco/macros/7",
+            "GET /api/secure/falco/macros/groups?name=m"
+        ]
+    );
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("7", "deleted")]);
+    assert!(!ws.path().join(FALCO_RECORD).exists());
+    // A 404 the lookup cannot confirm (it 404s too: a wrong base URL) keeps
+    // the entry.
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record.clone())]);
+    let stand = Stand::new(|_, _| not_found());
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(ws.path().join(FALCO_RECORD).exists());
+    // An answer that does not read is a failure, never gone or left.
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record)]);
+    let stand = Stand::new(|_, _| (200, json!("not an entry")));
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(!stand.seen().iter().any(|line| line.starts_with("DELETE")));
+    assert_eq!(
+        outcomes(&report, "staging_retire_failed"),
+        [pair("7", "failed")]
+    );
+    assert!(ws.path().join(FALCO_RECORD).exists());
+}

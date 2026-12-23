@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use opentide_schema::platforms::{BacktestSupport, PLATFORMS, Platform};
+use opentide_schema::platforms::{BacktestSupport, ExternalId, PLATFORMS, Platform};
 
 fn read(relative: &str) -> String {
     let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).join(relative);
@@ -883,4 +883,228 @@ fn every_registry_platform_has_prose_names() {
             assert_eq!(platform_named(name), Some(p.id), "{name}");
         }
     }
+}
+
+/// The platforms of `rows` that refuse a pull-request create: those that keep
+/// a vendor id (an [`ExternalId`] other than [`ExternalId::None`]) and do not
+/// adopt a rule by its opentide marker, so a staging run cannot find again a
+/// rule it created and refuses the create (`deployment_state_unpersisted`).
+fn refusing_pull_request_creates(rows: &[Platform]) -> Vec<&'static str> {
+    rows.iter()
+        .filter(|p| p.external_id != ExternalId::None && !p.adopts_by_marker)
+        .map(|p| p.id)
+        .collect()
+}
+
+/// The name-keyed states that do not adopt by name yet, by the constant that
+/// switches each in `crates/opentide-schema/src/platforms.rs`, with the issue
+/// that turns it on. Delete an entry when that issue's change merges, and this
+/// constant once it is empty: [`every_platform_deploys_to_staging_from_a_pull_request`]
+/// fails on an entry whose state adopts already, or that names no such state.
+const NAME_KEYED_ADOPTION_PENDING: &[(&str, &str)] = &[
+    ("SYSDIG_FALCO_ADOPTS_BY_NAME", "#4383"),
+    ("SPLUNK_MACROS_ADOPTS_BY_NAME", "#4383"),
+];
+
+/// What is wrong with each name-keyed state in `states` (its switch and
+/// whether it adopts by name) against `pending`, the exceptions: one that does
+/// not adopt refuses a pull-request create (`deployment_state_unpersisted`)
+/// unless it is an exception, and an exception that adopts already, or names
+/// no state, is stale.
+fn name_keyed_refusals(states: &[(&str, bool)], pending: &[(&str, &str)]) -> Vec<String> {
+    let excepted = |name: &str| pending.iter().any(|(pending, _)| *pending == name);
+    let missing = states
+        .iter()
+        .filter(|(name, adopts)| !adopts && !excepted(name))
+        .map(|(name, _)| {
+            format!(
+                "`{name}` is false: not adopted by name, so a pull request's staging deploy refuses its creates (#4229)"
+            )
+        });
+    let stale = pending.iter().filter_map(|(name, issue)| {
+        match states.iter().find(|(state, _)| state == name) {
+            Some((_, true)) => Some(format!(
+                "`{name}` adopts by name now: delete its entry ({issue}) from NAME_KEYED_ADOPTION_PENDING"
+            )),
+            Some((_, false)) => None,
+            None => Some(format!(
+                "`{name}` is in NAME_KEYED_ADOPTION_PENDING ({issue}) but names no name-keyed state: delete its entry"
+            )),
+        }
+    });
+    missing.chain(stale).collect()
+}
+
+#[test]
+fn every_platform_deploys_to_staging_from_a_pull_request() {
+    // #4229: every platform creates, updates, disables and deletes on a
+    // staging tenant from a pull or merge request, as from the production job.
+    let wrong: Vec<String> = refusing_pull_request_creates(PLATFORMS)
+        .into_iter()
+        .map(|id| {
+            format!(
+                "`{id}` keeps vendor ids but does not adopt by marker (`adopts_by_marker: false`), so a pull request's staging deploy refuses its creates: every platform stages from pull requests (#4229; specifications' deployment-state, Pull-request staging)"
+            )
+        })
+        .chain(name_keyed_refusals(
+            &[
+                // Sysdig's Falco macros and lists.
+                (
+                    "SYSDIG_FALCO_ADOPTS_BY_NAME",
+                    opentide_schema::platforms::SYSDIG_FALCO_ADOPTS_BY_NAME,
+                ),
+                // Splunk's search macros.
+                (
+                    "SPLUNK_MACROS_ADOPTS_BY_NAME",
+                    opentide_schema::platforms::SPLUNK_MACROS_ADOPTS_BY_NAME,
+                ),
+            ],
+            NAME_KEYED_ADOPTION_PENDING,
+        ))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "a platform of the registry (crates/opentide-schema/src/platforms.rs) cannot stage from a pull request:\n  {}",
+        wrong.join("\n  ")
+    );
+}
+
+#[test]
+fn a_platform_refuses_pull_request_creates_only_when_it_keeps_ids_and_does_not_adopt() {
+    let base = PLATFORMS[0];
+    let row = |id, external_id, adopts_by_marker| Platform {
+        id,
+        external_id,
+        adopts_by_marker,
+        ..base
+    };
+    let rows = [
+        row("derived", ExternalId::None, false),
+        row("derived_adopting", ExternalId::None, true),
+        row("int_refusing", ExternalId::Int, false),
+        row("int_adopting", ExternalId::Int, true),
+        row("text_refusing", ExternalId::Text { pattern: None }, false),
+        row("text_adopting", ExternalId::Text { pattern: None }, true),
+    ];
+    assert_eq!(
+        refusing_pull_request_creates(&rows),
+        vec!["int_refusing", "text_refusing"]
+    );
+    assert!(refusing_pull_request_creates(&[]).is_empty());
+}
+
+#[test]
+fn a_name_keyed_state_refuses_pull_request_creates_only_when_it_does_not_adopt() {
+    assert!(name_keyed_refusals(&[("A", true), ("B", true)], &[]).is_empty());
+    assert!(name_keyed_refusals(&[("A", true), ("B", false)], &[("B", "#1")]).is_empty());
+    assert!(name_keyed_refusals(&[], &[]).is_empty());
+    assert_eq!(
+        name_keyed_refusals(&[("A", true), ("B", false)], &[]),
+        vec![
+            "`B` is false: not adopted by name, so a pull request's staging deploy refuses its creates (#4229)"
+                .to_owned()
+        ]
+    );
+    let stale = name_keyed_refusals(&[("A", true)], &[("A", "#1")]);
+    assert_eq!(stale.len(), 1);
+    assert!(stale[0].starts_with("`A` adopts by name now"), "{stale:?}");
+    let unknown = name_keyed_refusals(&[("A", true)], &[("Z", "#2")]);
+    assert_eq!(unknown.len(), 1);
+    assert!(
+        unknown[0].starts_with("`Z` is in NAME_KEYED_ADOPTION_PENDING"),
+        "{unknown:?}"
+    );
+}
+
+/// The built-in platforms that deploy but whose connector cannot yet retire a
+/// closed pull request's staging copy ([`retires_staged`]), each with the
+/// issue that adds it. Delete an entry when that issue's change merges, and
+/// this constant once it is empty: [`every_platform_retires_its_staging_copies`]
+/// fails on an entry whose platform already retires, or that names no built-in
+/// platform that deploys.
+///
+/// [`retires_staged`]: opentide_connectors::connector::Deployer::retires_staged
+const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[
+    ("sentinel", "#4434"),
+    ("microsoft_defender", "#4434"),
+    ("splunk", "#4434"),
+    ("harfanglab", "#4423"),
+    ("carbon_black_cloud", "#4434"),
+    ("elastic", "#4434"),
+];
+
+/// What is wrong with `deploying` (each built-in platform that deploys, and
+/// whether its connector retires staging copies) against `pending`, the
+/// exceptions: a platform that does not retire and is not an exception, and an
+/// exception that retires already or names no such platform.
+fn staging_retire_gaps(deploying: &[(&str, bool)], pending: &[(&str, &str)]) -> Vec<String> {
+    let excepted = |id: &str| pending.iter().any(|(pending, _)| *pending == id);
+    let missing = deploying
+        .iter()
+        .filter(|(id, retires)| !retires && !excepted(id))
+        .map(|(id, _)| {
+            format!(
+                "`{id}` deploys, but its connector does not retire a closed pull request's staging copy (`Deployer::retires_staged` is false): `opentide deploy retire-staging` keeps its copies (#4229; specifications' deployment-state, Pull-request staging)"
+            )
+        });
+    let stale = pending.iter().filter_map(|(id, why)| {
+        match deploying.iter().find(|(platform, _)| platform == id) {
+            Some((_, true)) => Some(format!(
+                "`{id}` retires its staging copies now: delete its entry ({why}) from RETIRES_STAGED_PENDING"
+            )),
+            Some((_, false)) => None,
+            None => Some(format!(
+                "`{id}` is in RETIRES_STAGED_PENDING ({why}) but is not a built-in platform that deploys: delete its entry"
+            )),
+        }
+    });
+    missing.chain(stale).collect()
+}
+
+#[test]
+fn every_platform_retires_its_staging_copies() {
+    // #4229: every platform that stages from a pull request also deletes the
+    // copy when the change closes without merging. The
+    // connectors are read with an empty environment, as no tenant is opened.
+    let registry = opentide_connectors::builtin_with(
+        &opentide_connectors::Environment::from_pairs(Vec::<(String, String)>::new()),
+    );
+    let deploying: Vec<(&str, bool)> = PLATFORMS
+        .iter()
+        .filter(|p| p.deploys)
+        .map(|p| {
+            let retires = registry
+                .get(p.id)
+                .and_then(|platform| platform.deployer())
+                .is_some_and(|deployer| deployer.retires_staged());
+            (p.id, retires)
+        })
+        .collect();
+    let wrong = staging_retire_gaps(&deploying, RETIRES_STAGED_PENDING);
+    assert!(
+        wrong.is_empty(),
+        "a platform of the registry (crates/opentide-schema/src/platforms.rs) cannot retire its pull-request staging copies:\n  {}",
+        wrong.join("\n  ")
+    );
+}
+
+#[test]
+fn a_staging_retire_gap_is_a_deploying_platform_that_does_not_retire_and_is_not_excepted() {
+    assert!(staging_retire_gaps(&[("a", true), ("b", false)], &[("b", "#1")]).is_empty());
+    assert!(staging_retire_gaps(&[], &[]).is_empty());
+    let missing = staging_retire_gaps(&[("a", true), ("b", false)], &[]);
+    assert_eq!(missing.len(), 1);
+    assert!(missing[0].starts_with("`b` deploys, but"), "{missing:?}");
+    let stale = staging_retire_gaps(&[("a", true)], &[("a", "#1")]);
+    assert_eq!(stale.len(), 1);
+    assert!(
+        stale[0].starts_with("`a` retires its staging copies now"),
+        "{stale:?}"
+    );
+    let unknown = staging_retire_gaps(&[("a", true)], &[("z", "#2")]);
+    assert_eq!(unknown.len(), 1);
+    assert!(
+        unknown[0].starts_with("`z` is in RETIRES_STAGED_PENDING"),
+        "{unknown:?}"
+    );
 }
