@@ -43,6 +43,14 @@ pub open spec fn agree(r: Readers, q: Readers, deep: nat) -> bool {
     &&& carries::<Plan>(r.plan, q.plan, deep)
     &&& carries::<Predicate>(r.predicate, q.predicate, deep)
     &&& carries::<Term>(r.term, q.term, deep)
+    &&& forall|v: Json|
+        fits_in(v, deep) && (#[trigger] (r.term)(v)) is Some ==> !is_whole_row(v)
+}
+
+/// Whether a value says that it is the whole row, which only an argument of a
+/// box may.
+pub open spec fn is_whole_row(j: Json) -> bool {
+    get(j, "row"@) == Some(Json::Bool(true))
 }
 
 /// How deep the parts of a value's canonical form nest at most.

@@ -478,4 +478,103 @@ pub proof fn lemma_function(r: Readers, q: Readers, j: Json)
     }
 }
 
+/// No function has a key `row`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_call_is_no_row(r: Readers, j: Json)
+    requires
+        function_form(r, j) is Some,
+    ensures
+        !has_key(j, "row"@),
+{
+    reveal(function_form);
+    letters!["algorithm" "all" "args" "as" "at" "base" "call" "case" "chars" "charset" "count" "decimals" "dialect" "digits" "do" "empty" "first" "flags" "format" "fraction" "group" "half" "lists" "max" "missing" "negative" "no_match" "on_fail" "origin" "part" "past" "pattern" "plus" "result" "row" "separator" "side" "to" "unit" "via" "where" "width" "written" "zone"];
+    let name = get(j, "call"@)->0->Str_0;
+    if name == "lower"@ {
+        reveal(lower_form);
+        lemma_lacks(j, call_keys(seq!["case"@]), "row"@);
+    } else if name == "upper"@ {
+        reveal(upper_form);
+        lemma_lacks(j, call_keys(seq!["case"@]), "row"@);
+    } else if name == "length"@ {
+        reveal(length_form);
+        lemma_lacks(j, call_keys(seq!["unit"@]), "row"@);
+    } else if name == "substring"@ {
+        reveal(substring_form);
+        lemma_lacks(j, call_keys(seq!["unit"@]), "row"@);
+    } else if name == "concat"@ {
+        reveal(concat_form);
+        lemma_lacks(j, call_keys(seq!["missing"@]), "row"@);
+    } else if name == "trim"@ {
+        reveal(trim_form);
+        lemma_lacks(j, call_keys(seq!["chars"@, "side"@]), "row"@);
+    } else if name == "replace"@ {
+        reveal(replace_form);
+        lemma_lacks(j, call_keys(seq!["dialect"@, "flags"@, "case"@, "first"@]), "row"@);
+    } else if name == "capture"@ {
+        reveal(capture_form);
+        lemma_lacks(j, call_keys(seq!["pattern"@, "dialect"@, "case"@, "flags"@, "group"@, "no_match"@, "all"@, "max"@]), "row"@);
+    } else if name == "truncate"@ {
+        reveal(truncate_form);
+        lemma_lacks(j, call_keys(seq!["max"@, "unit"@, "past"@]), "row"@);
+    } else if name == "cast"@ {
+        reveal(cast_form);
+        lemma_lacks(j, call_keys(seq!["to"@, "on_fail"@, "unit"@, "fraction"@]), "row"@);
+    } else if name == "divide"@ {
+        reveal(divide_form);
+        lemma_lacks(j, call_keys(seq!["result"@]), "row"@);
+    } else if name == "modulo"@ {
+        reveal(modulo_form);
+        lemma_lacks(j, call_keys(seq!["result"@]), "row"@);
+    } else if name == "log"@ {
+        reveal(log_form);
+        lemma_lacks(j, call_keys(seq!["base"@]), "row"@);
+    } else if name == "round"@ {
+        reveal(round_form);
+        lemma_lacks(j, call_keys(seq!["half"@, "digits"@]), "row"@);
+    } else if name == "coalesce"@ {
+        reveal(coalesce_form);
+        lemma_lacks(j, call_keys(seq!["empty"@]), "row"@);
+    } else if name == "bin"@ {
+        reveal(bin_form);
+        lemma_lacks(j, call_keys(seq!["width"@, "origin"@]), "row"@);
+    } else if name == "date_diff"@ {
+        reveal(date_diff_form);
+        lemma_lacks(j, call_keys(seq!["unit"@, "count"@, "zone"@]), "row"@);
+    } else if name == "date_part"@ {
+        reveal(date_part_form);
+        lemma_lacks(j, call_keys(seq!["part"@, "zone"@]), "row"@);
+    } else if name == "format_time"@ {
+        reveal(format_time_form);
+        lemma_lacks(j, call_keys(seq!["format"@, "zone"@]), "row"@);
+    } else if name == "parse_time"@ {
+        reveal(parse_time_form);
+        lemma_lacks(j, call_keys(seq!["format"@, "zone"@, "on_fail"@]), "row"@);
+    } else if name == "format_number"@ {
+        reveal(format_number_form);
+        lemma_lacks(j, call_keys(seq!["base"@, "width"@, "decimals"@, "case"@, "separator"@, "negative"@]), "row"@);
+    } else if name == "parse_json"@ {
+        reveal(parse_json_form);
+        lemma_lacks(j, call_keys(seq!["on_fail"@]), "row"@);
+    } else if name == "list_map"@ {
+        reveal(list_map_form);
+        lemma_lacks(j, call_keys(seq!["as"@, "do"@]), "row"@);
+    } else if name == "list_filter"@ {
+        reveal(list_filter_form);
+        lemma_lacks(j, call_keys(seq!["as"@, "where"@]), "row"@);
+    } else if name == "url_decode"@ {
+        reveal(url_decode_form);
+        lemma_lacks(j, call_keys(seq!["plus"@, "on_fail"@, "charset"@]), "row"@);
+    } else if name == "base64_decode"@ {
+        lemma_lacks(j, call_keys(seq!["on_fail"@, "charset"@]), "row"@);
+    } else if name == "hex_decode"@ {
+        reveal(hex_decode_form);
+        lemma_lacks(j, call_keys(seq!["on_fail"@, "charset"@]), "row"@);
+    } else if name == "hash"@ {
+        reveal(hash_form);
+        lemma_lacks(j, call_keys(seq!["algorithm"@]), "row"@);
+    } else {
+        lemma_lacks(j, call_keys(Seq::empty()), "row"@);
+    }
+}
+
 } // verus!

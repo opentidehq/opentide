@@ -37,15 +37,17 @@ macro_rules! same {
             ensures
                 $($again)* == $($form)*,
         {
-            reveal(free_1);
-            reveal(free_2);
-            reveal(free_3);
-            reveal(free_4);
-            reveal(free_5);
-            reveal(free_6);
-            reveal(free_7);
-            reveal(free_8);
-            $( lemma_free($j, $key@); )*
+            $(
+                reveal(free_1);
+                reveal(free_2);
+                reveal(free_3);
+                reveal(free_4);
+                reveal(free_5);
+                reveal(free_6);
+                reveal(free_7);
+                reveal(free_8);
+                lemma_free($j, $key@);
+            )*
             $( lemma_words::<$word>(); )*
             lemma_simple();
             lemma_limits();
