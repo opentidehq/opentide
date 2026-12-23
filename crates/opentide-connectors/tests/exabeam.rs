@@ -3030,6 +3030,11 @@ async fn a_marked_copy_is_read_then_deleted() {
             format!("Finds X.\r\n\r\n  opentide: {MARK_UUID}  \r\n\r\n"),
             200,
         ),
+        // Two markers: the last line is the rule's.
+        (
+            format!("opentide: 11111111-2222-3333-4444-555555555555\nopentide: {MARK_UUID}"),
+            204,
+        ),
     ] {
         let stand = Stand::reading(answers(200, &read_as(&description))).await;
         stand.deleting(ResponseTemplate::new(status)).await;
@@ -3055,6 +3060,8 @@ async fn a_copy_without_its_rules_marker_is_left() {
         "Finds X.".to_owned(),
         "opentide: 11111111-2222-3333-4444-555555555555".to_owned(),
         format!("opentide: {MARK_UUID}\nEdited in the console."),
+        // Two markers: the last line is another rule's.
+        format!("opentide: {MARK_UUID}\nopentide: 11111111-2222-3333-4444-555555555555"),
         format!("Opentide: {MARK_UUID}"),
         format!("opentide: {upper}"),
         format!("opentide: {MARK_UUID} (copy)"),
