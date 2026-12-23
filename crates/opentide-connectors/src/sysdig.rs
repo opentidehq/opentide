@@ -3393,29 +3393,43 @@ async fn retire_checked(
     Ok(Retired::Deleted)
 }
 
-/// Before rule *rule_id* leaves the policies that hold its *name*: `Ok` when
-/// the rule-name lookup lists no other rule of that name but tunings. A
-/// policy holds a rule by name, so leaving it would also detach another
-/// rule of the name (a Sysdig library rule, or one a concurrent create
-/// made), which sysdig-1.1 does not rule out ("Not verified": one custom
-/// rule per name).
+/// Step 1 of Retire one rule (sysdig-1.23, Delete and prune), before rule
+/// *rule_id* leaves the policies that hold its *name*: `Ok` when the
+/// rule-name lookup lists no other rule of that name but tunings
+/// (`details.append` `true`). Policies hold rules by name, and that Sysdig
+/// refuses a second rule of one name is not verified, so leaving them would
+/// take that rule's detection out of them.
 ///
 /// # Errors
 ///
-/// The lookup's failure, an answer that is not a list of rules each with an
-/// `id`, and another rule of the name: the rule's failure, nothing written.
+/// [`RULE_LOOKUP_FAILED`] for a lookup that fails or is not a list of rules
+/// each with an `id`, [`RULE_NAME_TAKEN`] naming the ids of another rule of
+/// the name, Sysdig's own included: the rule's failure, nothing written. A
+/// refused token or an unreachable tenant is the tenant's.
 async fn name_held_alone(client: &Client<'_>, rule_id: &str, name: &str) -> Result<(), Failure> {
-    let looked_up = client.rules_named(name).await?;
-    let unreadable = || {
-        Failure::from(ApiError::request(
-            None,
-            format!(
-                "look up rule name '{name}' before rule {rule_id} leaves its policies: the \
-                 response is not a list of rules with their ids"
+    let lookup_failed = |status: Option<u16>, why: &str| -> Failure {
+        ApiError {
+            code: RULE_LOOKUP_FAILED,
+            status,
+            message: format!(
+                "look up rule name '{name}' before rule {rule_id} leaves its policies: {why}; \
+                 nothing was written"
             ),
-        ))
+        }
+        .into()
     };
-    let rules = preflight::rules_of(&looked_up).ok_or_else(unreadable)?;
+    let looked_up = match client.rules_named(name).await {
+        Ok(answer) => answer,
+        Err(Failure::Rule(error)) => return Err(lookup_failed(error.status, &error.message)),
+        Err(tenant) => return Err(tenant),
+    };
+    let unreadable = || {
+        lookup_failed(
+            None,
+            "the response is not a list of rules, each with its id and tags",
+        )
+    };
+    let rules = preflight::identified_rules(&looked_up).ok_or_else(unreadable)?;
     let mut others = Vec::new();
     for listed in rules {
         let id = listed.get("id").map(Json::to_text).ok_or_else(unreadable)?;
@@ -3429,14 +3443,17 @@ async fn name_held_alone(client: &Client<'_>, rule_id: &str, name: &str) -> Resu
     if others.is_empty() {
         return Ok(());
     }
-    Err(Failure::from(ApiError::request(
-        None,
-        format!(
+    Err(ApiError {
+        code: RULE_NAME_TAKEN,
+        status: None,
+        message: format!(
             "rule {rule_id} shares the name '{name}' with rule(s) {}, which the policies that \
-             hold the name hold too: nothing was written, so as not to detach them",
+             hold the name hold too: nothing was written, so as not to take them out. Delete or \
+             rename the other rule in Sysdig",
             others.join(", ")
         ),
-    )))
+    }
+    .into())
 }
 
 /// The rule's UUID, its marker: the request's own for a lookup, else the one

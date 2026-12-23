@@ -584,54 +584,85 @@ async fn a_policy_that_cannot_be_left_keeps_the_rule() {
     assert_eq!(stand.sent().await, [READ, LOOKUP, LIST, GET_7, PUT_7]);
 }
 
-/// A rule of the same name, Sysdig's or custom, that a policy would also lose
-/// with the name: nothing is written. Tunings of the name, the rule itself
-/// and a rule the lookup matched loosely do not hold it.
+/// Retire one rule, step 1 (sysdig-1.23): a rule of the same name that is
+/// not a tuning, custom or Sysdig's own, would lose its policies with the
+/// name, so nothing is written. Tunings of the name, the rule itself and a
+/// rule the lookup matched loosely do not hold it.
 #[tokio::test]
 async fn a_rule_that_shares_its_name_with_another_is_kept_with_nothing_written() {
     for other in [
-        json!({"id": 43, "name": NAME, "origin": "Secure UI", "details": {"append": false}}),
-        json!({"id": 43, "name": NAME, "origin": "Sysdig", "details": {"append": false}}),
-        json!({"id": 43, "name": NAME}),
+        json!({"id": 43, "name": NAME, "origin": "Secure UI", "tags": [],
+            "details": {"append": false}}),
+        json!({"id": 43, "name": NAME, "origin": "Sysdig", "tags": [],
+            "details": {"append": false}}),
+        json!({"id": "43", "name": NAME, "tags": []}),
     ] {
         let stand = Stand::holding(Some(rule())).await;
         stand.look_up(json!([rule(), other]));
         let error = stand.retire(&binding()).await.unwrap_err();
         assert_rule_failure(
             &error,
-            "sysdig_request_failed",
+            "sysdig_rule_name_taken",
             None,
             "rule 42 shares the name 'Staged rule' with rule(s) 43",
         );
         assert_eq!(stand.sent().await, [READ, LOOKUP]);
         assert_eq!(stand.names(7), json!([NAME, "kept"]));
     }
-    // The guard holds for a displaced id too.
+    // Every other rule of the name is named.
     let stand = Stand::holding(Some(rule())).await;
-    stand.look_up(json!([{"id": 43, "name": NAME, "details": {"append": false}}]));
-    assert!(stand.retire(&displaced()).await.is_err());
+    stand.look_up(json!([
+        {"id": 43, "name": NAME, "tags": [], "details": {"append": false}},
+        {"id": 44, "name": NAME, "tags": [], "details": {"append": false}},
+    ]));
+    let error = stand.retire(&binding()).await.unwrap_err();
+    assert!(
+        error.failure.message.contains("rule(s) 43, 44"),
+        "{error:?}"
+    );
+    // The check holds for a displaced id too.
+    let stand = Stand::holding(Some(rule())).await;
+    stand.look_up(json!([{"id": 43, "name": NAME, "tags": [], "details": {"append": false}}]));
+    let error = stand.retire(&displaced()).await.unwrap_err();
+    assert_eq!(error.failure.code, "sysdig_rule_name_taken");
     assert_eq!(stand.sent().await, [READ, LOOKUP]);
     // Only tunings of the name, the rule itself and another name besides.
     let stand = Stand::holding(Some(rule())).await;
     stand.look_up(json!([
         rule(),
-        {"id": 44, "name": NAME, "details": {"append": true}},
-        {"id": 45, "name": "Staged rule 2", "details": {"append": false}},
+        {"id": 44, "name": NAME, "tags": [], "details": {"append": true}},
+        {"id": 45, "name": "Staged rule 2", "tags": [], "details": {"append": false}},
     ]));
     assert_eq!(stand.retire(&binding()).await.unwrap(), Retired::Deleted);
-    // A lookup that does not read writes nothing.
-    for answer in [json!({}), json!([{"name": NAME}])] {
+}
+
+/// A lookup that fails, or that is not a list of rules each with an id and
+/// tags, fails the rule with `sysdig_rule_lookup_failed`, nothing written.
+#[tokio::test]
+async fn a_lookup_that_fails_or_does_not_read_writes_nothing() {
+    for answer in [
+        json!({}),
+        json!([{"name": NAME, "tags": []}]),
+        json!([{"id": "  ", "name": NAME, "tags": []}]),
+        json!([{"id": 43, "name": NAME}]),
+        json!([rule(), "not a rule"]),
+    ] {
         let stand = Stand::holding(Some(rule())).await;
-        stand.look_up(answer);
+        stand.look_up(answer.clone());
         let error = stand.retire(&binding()).await.unwrap_err();
         assert_rule_failure(
             &error,
-            "sysdig_request_failed",
+            "sysdig_rule_lookup_failed",
             None,
-            "the response is not a list of rules with their ids",
+            "the response is not a list of rules, each with its id and tags",
         );
-        assert_eq!(stand.sent().await, [READ, LOOKUP]);
+        assert_eq!(stand.sent().await, [READ, LOOKUP], "{answer}");
     }
+    let stand = Stand::holding(Some(rule())).await;
+    stand.fail("GET /api/secure/rules/groups", 500, r#"{"message":"boom"}"#);
+    let error = stand.retire(&binding()).await.unwrap_err();
+    assert_rule_failure(&error, "sysdig_rule_lookup_failed", Some(500), "boom");
+    assert_eq!(stand.sent().await, [READ, LOOKUP]);
 }
 
 /// The policies are listed once a tenant run (sysdig-1.1, Write safety):
