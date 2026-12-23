@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "testdata" / "conformance" / "external" / "yaral"
+OUT = ROOT / "crates" / "testdata" / "conformance" / "external" / "yaral"
 COMMIT = "a49c3752f3f013e9ead85c7430b8f39369efacbf"
 
 # Every sixth community rule in path order, plus one rule for each feature the

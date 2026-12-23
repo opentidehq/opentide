@@ -43,7 +43,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "catalogs" / "exabeam"
+OUT = ROOT / "data" / "catalogs" / "exabeam"
 REPOSITORY = "ExabeamLabs/CIMLibrary"
 PINNED_COMMIT = "e72bfa2c97578e267e9197493c382b4e9b956d1a"
 PINNED_DATE = "2026-10-20"

@@ -48,8 +48,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFORMANCE = ROOT / "testdata" / "conformance" / "exabeam"
-EXTERNAL = ROOT / "testdata" / "conformance" / "external" / "exabeam"
+CONFORMANCE = ROOT / "crates" / "testdata" / "conformance" / "exabeam"
+EXTERNAL = ROOT / "crates" / "testdata" / "conformance" / "external" / "exabeam"
 OUT = CONFORMANCE / "reference.json"
 
 

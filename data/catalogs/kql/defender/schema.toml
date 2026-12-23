@@ -298,7 +298,7 @@ revision = "f18484c8d5779ed91661338618f978588e292ee7"
 [[tables]]
 name = "DisruptionAndResponseEvents"
 page = "https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-disruptionandresponseevents-table"
-revision = "1c45c353367ecc07f1b2cbf202f461ccf7178563"
+revision = "80a8fae226d5d55d9ff0001c09b0f5b393fd83d1"
 
 [[tables]]
 name = "MessageEvents"
@@ -7810,6 +7810,11 @@ type = "string"
 [[columns]]
 table = "DisruptionAndResponseEvents"
 name = "AlertId"
+type = "string"
+
+[[columns]]
+table = "DisruptionAndResponseEvents"
+name = "ActionReason"
 type = "string"
 
 [[columns]]

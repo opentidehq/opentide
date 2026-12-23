@@ -19,6 +19,8 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+#[path = "common/output_schema.rs"]
+mod output_schema;
 
 use std::io::Write as _;
 use std::path::Path;
@@ -5917,7 +5919,41 @@ fn cli_into(
             .chain(env.iter().map(|(k, v)| ((*k).to_owned(), v.clone()))),
     );
     let code = run_cli(&argv, &env, &host, &mut out, &mut err);
-    (code, String::from_utf8(out).unwrap(), stderr.text())
+    (
+        code,
+        output_schema::checked_stdout(String::from_utf8(out).unwrap()),
+        stderr.text(),
+    )
+}
+
+/// A rule file that does not parse has no uuid or platform to name, only its
+/// place: the published schema takes that diagnostic beside the run's own keys
+/// (`scope`), which `cli` checks (#4639).
+#[test]
+fn a_named_rule_file_that_does_not_parse_prints_a_document_the_schema_takes() {
+    let ws = cbc_workspace();
+    let broken = "objects/rules/broken.yaml";
+    std::fs::write(ws.path().join(broken), "name: [\n").unwrap();
+    let argv = [
+        "--json",
+        "deploy",
+        "--strategy",
+        "RELEASE",
+        "--file",
+        broken,
+    ];
+    let (code, out, err) = cli(ws.path(), &argv, &[]);
+    assert_eq!(code, 1, "{out}{err}");
+    let document = Json::parse(&out).unwrap();
+    assert_eq!(
+        document.get("scope").and_then(Json::as_str),
+        Some("selected"),
+        "{out}"
+    );
+    let found = document.get("diagnostics").and_then(Json::as_array);
+    let first = found.and_then(|rows| rows.first()).unwrap();
+    assert_eq!(first.get("code").and_then(Json::as_str), Some("yaml_parse"));
+    assert!(first.get("platform").is_none(), "{out}");
 }
 
 /// In a GitHub Actions job, a deploy that failed writes each failure to the

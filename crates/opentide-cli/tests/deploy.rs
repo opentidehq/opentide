@@ -14,6 +14,8 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+#[path = "common/output_schema.rs"]
+mod output_schema;
 
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
@@ -113,7 +115,7 @@ fn deploy(ws: &Path, args: &[&str], env: &[(&str, String)]) -> Ran {
     let stderr = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
     Ran {
         exit_code,
-        stdout: String::from_utf8(out).unwrap(),
+        stdout: output_schema::checked_stdout(String::from_utf8(out).unwrap()),
         stderr,
     }
 }

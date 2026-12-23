@@ -47,7 +47,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "catalogs" / "bitdefender" / "criteria.toml"
+OUT = ROOT / "data" / "catalogs" / "bitdefender" / "criteria.toml"
 PAGE = "https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html"
 CACHE_NAME = "criteria.html"
 USER_AGENT = "opentide-language-server catalog sync (https://github.com/opentidehq/language-server)"
