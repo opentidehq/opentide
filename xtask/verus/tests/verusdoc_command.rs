@@ -127,8 +127,8 @@ impl Fake {
         std::fs::read_to_string(self.dir.join("target/verusdoc/doc/index.html")).ok()
     }
 
-    /// `verus-doc -p opentide-spec`, the workspace's one crate, with `PATH` the release, `tools/` when `verusdoc` is to be found, the
-    /// stand-in `cargo` and the system's shell tools.
+    /// `verus-doc -p opentide-spec`, the workspace's one crate, with `PATH` the release, `tools/`
+    /// when `verusdoc` is to be found, the stand-in `cargo` and the system's shell tools.
     fn run(&self, verusdoc: bool) -> Output {
         let mut dirs = vec![self.dir.join("release")];
         if verusdoc {

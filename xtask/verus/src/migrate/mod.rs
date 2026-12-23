@@ -450,7 +450,7 @@ struct Plan {
 }
 
 /// Every `verus!` invocation among the items of a module, however deep.
-pub(crate) fn collect<'a>(items: &'a [Item], found: &mut Vec<&'a ItemMacro>) {
+fn collect<'a>(items: &'a [Item], found: &mut Vec<&'a ItemMacro>) {
     collect_in(items, &mut Vec::new(), found, &mut Vec::new());
 }
 

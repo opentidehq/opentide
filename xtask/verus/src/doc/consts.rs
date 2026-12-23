@@ -1,69 +1,56 @@
 //! The consts of the proof docs (#4254): what Verus's macros and rustdoc cannot show of an
-//! `exec const … ensures` or a `spec const`.
+//! `exec const … ensures`.
 //!
 //! rustdoc evaluates every const it documents. In ghost mode the body of an `exec const` with an
-//! `ensures` calls `verus_builtin::ensures` and its `proof` blocks' lemmas, and that of a `spec
-//! const` of type `int` calls `verus_builtin`'s arithmetic: none of them is `const` (E0015). Nor
-//! do Verus's macros write a const's clauses into its docs, as they do a function's
-//! (`verus_builtin_macros/src/rustdoc.rs`).
+//! `ensures` calls `verus_builtin::ensures` and its `proof` blocks' lemmas, and none of them is
+//! `const` (E0015). Nor do Verus's macros write a const's clauses into its docs, as they do a
+//! function's (`verus_builtin_macros/src/rustdoc.rs`).
 //!
-//! So rustdoc, and nothing else, reads such a file through a rewritten copy: [`rewrite`] comments
-//! the `ensures` and the ghost statements out of the const, and gives it a doc attribute with
-//! each clause, in the form Verus's macros give a function's and its `verusdoc` post-processor
-//! reads. The clause is the source's text at the spans `verus_syn`, the syntax crate of Verus's
-//! macros, parses, so what is shown is what `cargo xtask verify` proves, and no line moves.
+//! So rustdoc, and nothing else, reads such a file through a rewritten copy: [`rewrite`] blanks
+//! the `ensures` and the ghost statements of the const, and gives it a doc attribute with each
+//! clause, in the form Verus's macros give a function's and its `verusdoc` post-processor reads.
+//! The clause is the source's text at the spans `verus_syn`, the syntax crate of Verus's macros,
+//! parses, so what is shown is what `cargo xtask verify` proves. No line moves, but the docs'
+//! Source page of the file is the copy: [`MARKER`] says so on each const.
 //! [`mirror`] is the workspace with those files in place of the originals and a symlink for
 //! everything else. [`missing`] then holds the built pages to every clause.
 
-use crate::migrate::{collect, source::Source};
-use anyhow::{Context, Result, bail};
+use crate::migrate::source::Source;
+use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use verus_syn::visit::{self, Visit};
-use verus_syn::{
-    Attribute, Block, Ensures, Expr, FnMode, ImplItemConst, ImplItemFn, ItemConst, ItemFn, Local,
-    Stmt, TraitItemFn, Type, UnOp,
-};
+use verus_syn::{Attribute, Expr, Ident, Item, ItemConst, Local, Stmt, UnOp};
 
-/// A const whose contract or definition [`rewrite`] wrote into its docs.
+/// What stands in the copy for a const's `ensures`.
+const MARKER: &str = "/* cut for rustdoc: the contract is on this const's page, and is proved in \
+                      the workspace's source */";
+
+/// A const whose contract [`rewrite`] wrote into its docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     /// The const's name.
     pub name: String,
-    /// Whether it is an associated const, documented on its type's page.
-    pub associated: bool,
-    /// The clauses of its `ensures`; empty for a `spec const`.
+    /// The clauses of its `ensures`.
     pub ensures: Vec<String>,
-    /// A `spec const`'s definition.
-    pub body: Option<String>,
 }
 
-/// The text of a source file with each const of its `verus!` blocks that rustdoc cannot evaluate
-/// rewritten so that it can, its clauses in its docs, and those consts. `None` when the file has
-/// none.
+/// The text of a source file with each `exec const … ensures` of its `verus!` blocks rewritten so
+/// that rustdoc can evaluate it, its clauses in its docs, and those consts. `None` when the file
+/// has none.
 pub fn rewrite(text: &str) -> Result<Option<(String, Vec<Shown>)>> {
     // A parse for the few files that can hold one.
     if !(text.contains("verus!") && text.contains("const ")) {
         return Ok(None);
     }
     let file = verus_syn::parse_file(text).context("parse the file")?;
-    let mut macros = Vec::new();
-    collect(&file.items, &mut macros);
     let mut consts = Consts {
         source: Source::new(text),
         edits: Vec::new(),
         shown: Vec::new(),
-        lost: None,
     };
-    for item in macros {
-        let block = verus_syn::parse2::<verus_syn::File>(item.mac.tokens.clone())
-            .context("parse a `verus!` block")?;
-        consts.visit_file(&block);
-    }
-    if let Some(name) = consts.lost {
-        bail!("the source text of the const {name} was not found");
-    }
+    consts.items(&file.items)?;
     if consts.shown.is_empty() {
         return Ok(None);
     }
@@ -72,101 +59,91 @@ pub fn rewrite(text: &str) -> Result<Option<(String, Vec<Shown>)>> {
     for (range, new) in consts.edits.iter().rev() {
         out.replace_range(range.clone(), new);
     }
+    // The copy parses, and has nothing left to rewrite.
+    rewrite(&out).with_context(|| {
+        let names: Vec<_> = consts.shown.iter().map(|shown| &*shown.name).collect();
+        format!("the file with {} rewritten", names.join(", "))
+    })?;
     Ok(Some((out, consts.shown)))
-}
-
-/// The parts of an [`ItemConst`] or an [`ImplItemConst`] that [`Consts::add`] reads.
-struct Parts<'a> {
-    name: String,
-    associated: bool,
-    /// The item from its visibility on, past its attributes.
-    item: Option<Range<usize>>,
-    mode: &'a FnMode,
-    ty: &'a Type,
-    ensures: Option<&'a Ensures>,
-    block: Option<&'a Block>,
-    expr: Option<&'a Expr>,
 }
 
 struct Consts<'a> {
     source: Source<'a>,
     edits: Vec<(Range<usize>, String)>,
     shown: Vec<Shown>,
-    /// A const whose spans name no text.
-    lost: Option<String>,
 }
 
 impl Consts<'_> {
-    fn add(&mut self, parts: &Parts<'_>) {
-        if self.edit(parts).is_none() {
-            self.lost = Some(parts.name.clone());
+    fn items(&mut self, items: &[Item]) -> Result<()> {
+        for item in items {
+            match item {
+                Item::Mod(module) if !is_test(&module.attrs) => {
+                    if let Some((_, inner)) = &module.content {
+                        self.items(inner)?;
+                    }
+                }
+                Item::Macro(item) if item.mac.path.is_ident("verus") => {
+                    let block = verus_syn::parse2::<verus_syn::File>(item.mac.tokens.clone())
+                        .context("parse a `verus!` block")?;
+                    self.items(&block.items)?;
+                }
+                Item::Const(item) if !is_test(&item.attrs) => {
+                    self.edit(item).with_context(|| {
+                        format!("the source text of the const {} was not found", item.ident)
+                    })?;
+                }
+                _ => {}
+            }
         }
+        Ok(())
     }
 
     /// `None` when a span names no text.
-    fn edit(&mut self, parts: &Parts<'_>) -> Option<()> {
-        let start = parts.item.as_ref()?.start;
-        let mut shown = Shown {
-            name: parts.name.clone(),
-            associated: parts.associated,
-            ensures: Vec::new(),
-            body: None,
-        };
-        let docs = if let (Some(ensures), Some(block)) = (parts.ensures, parts.block) {
-            for clause in &ensures.exprs.exprs {
-                shown.ensures.push(self.text(&self.source.range(clause)?));
-            }
-            // `const X: T ensures E { … }` is `const X: T = { … };`.
-            let clauses = self.source.range(ensures)?;
-            self.comment_out(&clauses, " =");
-            let end = self.source.range(block)?.end;
-            let mut ghost = Ghost {
-                source: &self.source,
-                found: Vec::new(),
-            };
-            ghost.visit_block(block);
-            for range in ghost.found {
-                self.comment_out(&range?, "");
-            }
-            self.edits.push((end..end, ";".to_owned()));
-            shown
-                .ensures
-                .iter()
-                .map(|clause| special_attr("ensures", &format!("{clause},")))
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else if matches!(parts.mode, FnMode::Spec(_) | FnMode::SpecChecked(_))
-            && !is_primitive(parts.ty)
-        {
-            // Verus's own stand-in for an erased `spec const`: a type of `verus_builtin` or
-            // `vstd`, whose value rustdoc does not print.
-            let definition = self.source.range(parts.expr?)?;
-            let body = self.text(&definition);
-            let docs = special_attr("body", &body);
-            self.edits
-                .push((definition.start..definition.start, "{ /* ".to_owned()));
-            self.edits.push((
-                definition.end..definition.end,
-                " */ unsafe { ::core::mem::zeroed() } }".to_owned(),
-            ));
-            shown.body = Some(body);
-            docs
-        } else {
+    fn edit(&mut self, item: &ItemConst) -> Option<()> {
+        let (Some(ensures), Some(block)) = (&item.ensures, &item.block) else {
             return Some(());
         };
-        // One line, so that the lines below keep their numbers.
+        let clauses = ensures
+            .exprs
+            .exprs
+            .iter()
+            .map(|clause| Some(self.text(&self.source.range(clause)?)))
+            .collect::<Option<Vec<_>>>()?;
+        // The item from its visibility on, past its attributes. One line, so that the lines below
+        // keep their numbers.
+        let bare = ItemConst {
+            attrs: Vec::new(),
+            ..item.clone()
+        };
+        let start = self.source.range(&bare)?.start;
+        let docs: String = clauses.iter().map(|clause| special_attr(clause)).collect();
         self.edits
             .push((start..start, format!("#[doc = {docs:?}] ")));
-        self.shown.push(shown);
+        // `const X: T ensures E { … }` is `const X: T = { … };`.
+        self.blank(self.source.range(ensures)?, &format!("{MARKER} ="));
+        let end = self.source.range(block)?.end;
+        self.edits.push((end..end, ";".to_owned()));
+        let mut ghost = Ghost {
+            source: &self.source,
+            found: Vec::new(),
+        };
+        ghost.visit_block(block);
+        for range in ghost.found {
+            self.blank(range?, "");
+        }
+        self.shown.push(Shown {
+            name: item.ident.to_string(),
+            ensures: clauses,
+        });
         Some(())
     }
 
-    /// Block comments nest, so one inside `range` is no matter.
-    fn comment_out(&mut self, range: &Range<usize>, after: &str) {
+    /// Puts `with` in place of `range`, whose line breaks stay. Not a comment around it: a `/*` or
+    /// `*/` in a literal or a line comment of the range would open or end one.
+    fn blank(&mut self, range: Range<usize>, with: &str) {
+        let breaks = self.source.slice(&range).matches('\n').count();
         self.edits
-            .push((range.start..range.start, "/* ".to_owned()));
-        self.edits
-            .push((range.end..range.end, format!(" */{after}")));
+            .push((range, format!("{with}{}", "\n".repeat(breaks))));
     }
 
     /// The text of `range`, its later lines without the indentation of its first.
@@ -181,65 +158,16 @@ impl Consts<'_> {
     }
 }
 
-/// `text` as Verus's macros write a clause into a function's docs (`encoded_str`).
-fn special_attr(kind: &str, text: &str) -> String {
-    format!("\n```rust\n// verusdoc_special_attr {kind}\n{text}\n```\n")
+/// `clause` as Verus's macros write one into a function's docs (`encoded_str`).
+fn special_attr(clause: &str) -> String {
+    format!("\n```rust\n// verusdoc_special_attr ensures\n{clause},\n```\n")
 }
 
-/// Whether rustdoc prints the value of a const of this type: a `spec const` of one keeps its body.
-fn is_primitive(ty: &Type) -> bool {
-    let Type::Path(path) = ty else {
-        return false;
-    };
-    path.path.get_ident().is_some_and(|name| {
-        [
-            "bool", "char", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
-            "i128", "isize",
-        ]
-        .iter()
-        .any(|primitive| name == primitive)
+/// Whether `attrs` has `#[cfg(test)]`: rustdoc documents no such item.
+fn is_test(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg") && attr.parse_args::<Ident>().is_ok_and(|name| name == "test")
     })
-}
-
-impl<'ast> Visit<'ast> for Consts<'_> {
-    fn visit_item_const(&mut self, item: &'ast ItemConst) {
-        let bare = ItemConst {
-            attrs: Vec::<Attribute>::new(),
-            ..item.clone()
-        };
-        self.add(&Parts {
-            name: item.ident.to_string(),
-            associated: false,
-            item: self.source.range(&bare),
-            mode: &item.mode,
-            ty: &item.ty,
-            ensures: item.ensures.as_ref(),
-            block: item.block.as_deref(),
-            expr: item.expr.as_deref(),
-        });
-    }
-
-    fn visit_impl_item_const(&mut self, item: &'ast ImplItemConst) {
-        let bare = ImplItemConst {
-            attrs: Vec::<Attribute>::new(),
-            ..item.clone()
-        };
-        self.add(&Parts {
-            name: item.ident.to_string(),
-            associated: true,
-            item: self.source.range(&bare),
-            mode: &item.mode,
-            ty: &item.ty,
-            ensures: item.ensures.as_ref(),
-            block: item.block.as_deref(),
-            expr: item.expr.as_deref(),
-        });
-    }
-
-    // rustdoc documents no const of a function's body.
-    fn visit_item_fn(&mut self, _: &'ast ItemFn) {}
-    fn visit_impl_item_fn(&mut self, _: &'ast ImplItemFn) {}
-    fn visit_trait_item_fn(&mut self, _: &'ast TraitItemFn) {}
 }
 
 /// The ghost statements of an exec const's body.
@@ -271,15 +199,15 @@ impl<'ast> Visit<'ast> for Ghost<'_> {
     }
 }
 
-/// The `.rs` files under `dir`, from `root`, sorted.
-fn rust_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+/// The files under `dir`, from `root`.
+fn files_under(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     let full = root.join(dir);
     for entry in std::fs::read_dir(&full).with_context(|| format!("list {}", full.display()))? {
         let entry = entry?;
         let path = dir.join(entry.file_name());
         if entry.file_type()?.is_dir() {
-            rust_files(root, &path, out)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files_under(root, &path, out)?;
+        } else {
             out.push(path);
         }
     }
@@ -301,7 +229,8 @@ impl Rewritten {
         let mut rewritten = Self::default();
         for (name, src) in crates {
             let mut files = Vec::new();
-            rust_files(root, src, &mut files)?;
+            files_under(root, src, &mut files)?;
+            files.retain(|file| file.extension().is_some_and(|extension| extension == "rs"));
             files.sort();
             for file in files {
                 let text = crate::read(&root.join(&file))?;
@@ -385,64 +314,39 @@ fn page_text(html: &str) -> String {
 
 /// Whether `html`, processed by `verusdoc`, documents `shown` with each of its clauses.
 fn shows(html: &str, shown: &Shown) -> bool {
-    let squeeze = |text: &str| text.split_whitespace().collect::<String>();
     let text = page_text(html);
-    let keyword = shown.ensures.is_empty()
-        || html.contains("<span class=\"verus-spec-keyword\">ensures</span>");
-    keyword
+    html.contains("<span class=\"verus-spec-keyword\">ensures</span>")
         && !html.contains("verusdoc_special_attr")
-        && shown
-            .ensures
-            .iter()
-            .map(|clause| format!("{clause},"))
-            .chain(shown.body.clone())
-            .all(|clause| text.contains(&squeeze(&clause)))
+        && shown.ensures.iter().all(|clause| {
+            let clause: String = clause.split_whitespace().collect();
+            text.contains(&format!("{clause},"))
+        })
 }
 
-/// The consts of `consts` that no page under `doc` shows with their contract, each as a line.
+/// The consts of `consts` that no page of theirs under `doc` shows with their contract, each as a
+/// line.
 pub fn missing(doc: &Path, consts: &[(String, Shown)]) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     for (name, shown) in consts {
         let mut pages = Vec::new();
-        html_files(&doc.join(name.replace('-', "_")), &mut pages)?;
+        let dir = name.replace('-', "_");
+        if doc.join(&dir).is_dir() {
+            files_under(doc, Path::new(&dir), &mut pages)?;
+        }
         let own = format!("constant.{}.html", shown.name);
-        let anchor = format!("id=\"associatedconstant.{}\"", shown.name);
+        pages.retain(|page| page.ends_with(&own));
         let mut found = false;
         for page in pages {
-            let its_own = page.file_name().is_some_and(|file| file == own.as_str());
-            if shown.associated || its_own {
-                let html = crate::read(&page)?;
-                found |= (its_own || html.contains(&anchor)) && shows(&html, shown);
-            }
+            found |= shows(&crate::read(&doc.join(page))?, shown);
         }
         if !found {
             problems.push(format!(
-                "{name}: no page shows the const {} with its {}",
-                shown.name,
-                if shown.body.is_some() {
-                    "definition"
-                } else {
-                    "`ensures`"
-                }
+                "{name}: no page shows the const {} with its `ensures`",
+                shown.name
             ));
         }
     }
     Ok(problems)
-}
-
-fn html_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    for entry in std::fs::read_dir(dir).with_context(|| format!("list {}", dir.display()))? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            html_files(&entry.path(), out)?;
-        } else if entry.path().extension().is_some_and(|e| e == "html") {
-            out.push(entry.path());
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -472,30 +376,26 @@ pub exec const ROWS: &[Row]
     rows
 }
 
-/// A bound.
 spec const BOUND: int = usize::MAX as int + 1;
 
-spec const SMALL: usize = 3;
-
 exec const FREE: usize = 4;
-
-impl Row {
-    pub exec const FIRST: usize ensures FIRST == 0 { 0 }
-}
 
 fn f() {
     proof { lemma_rows(); }
 }
 
+#[cfg(test)]
+mod tests {
+    exec const HIDDEN: usize ensures HIDDEN == 0 { 0 }
+}
+
 }
 "#;
 
-    fn shown(name: &str, associated: bool, ensures: &[&str], body: Option<&str>) -> Shown {
+    fn shown(name: &str, ensures: &[&str]) -> Shown {
         Shown {
             name: name.to_owned(),
-            associated,
             ensures: ensures.iter().map(|&clause| clause.to_owned()).collect(),
-            body: body.map(str::to_owned),
         }
     }
 
@@ -504,39 +404,58 @@ fn f() {
         let (text, consts) = rewrite(SOURCE).unwrap().unwrap();
         assert_eq!(
             consts,
-            [
-                shown(
-                    "ROWS",
-                    false,
-                    &[
-                        "ROWS@.len() == 2",
-                        "forall|i: int| // in order\n    \
-                         0 <= i < 2 ==> #[trigger] ROWS@[i].id@ == \"a\\\"b\"@",
-                    ],
-                    None
-                ),
-                shown("BOUND", false, &[], Some("usize::MAX as int + 1")),
-                shown("FIRST", true, &["FIRST == 0"], None),
-            ]
+            [shown(
+                "ROWS",
+                &[
+                    "ROWS@.len() == 2",
+                    "forall|i: int| // in order\n    \
+                     0 <= i < 2 ==> #[trigger] ROWS@[i].id@ == \"a\\\"b\"@",
+                ],
+            )]
         );
-        // The source view and its line numbers are the workspace's.
+        // The Source page shows this copy, not the workspace's text: the line numbers are the
+        // workspace's, and the marker says what is cut.
         assert_eq!(text.lines().count(), SOURCE.lines().count());
+        assert!(text.contains(&format!(
+            "    {MARKER} =\n\n\n\n{{\n    \n\n\n    \n    let rows"
+        )));
         assert!(
             text.contains("```rust\\n// verusdoc_special_attr ensures\\nROWS@.len() == 2,\\n```")
         );
-        assert!(text.contains("\n    /* proof {\n        lemma_rows();\n    } */\n"));
-        assert!(text.contains("    /* let ghost n = 2int; */\n    let rows = "));
-        assert!(text.contains("    /* assert(rows@.len() == n); */\n    rows\n};\n"));
-        assert!(text.contains("FIRST: usize /* ensures FIRST == 0 */ = { 0 };"));
-        assert!(text.contains(
-            "BOUND: int = { /* usize::MAX as int + 1 */ unsafe { ::core::mem::zeroed() } };"
-        ));
-        // What rustdoc evaluates as it is stays as it is, and so does a function.
-        assert!(text.contains("\nspec const SMALL: usize = 3;\n\nexec const FREE: usize = 4;\n"));
-        assert!(text.contains("fn f() {\n    proof { lemma_rows(); }\n}"));
-        // The result has nothing left to rewrite but the definitions rustdoc prints.
-        let block = text.split_once("verus! {").unwrap().1;
-        assert!(verus_syn::parse_file(&format!("verus! {{{block}")).is_ok());
+        assert!(text.contains("Row { id: \"b\" }];\n    \n    rows\n};\n"));
+        // Everything after the const stays as it is.
+        let rest = |text| {
+            str::split_once(text, "spec const BOUND")
+                .unwrap()
+                .1
+                .to_owned()
+        };
+        assert_eq!(rest(&text), rest(SOURCE));
+    }
+
+    #[test]
+    fn a_comment_marker_in_a_contract_or_a_proof_ends_no_comment() {
+        let source = r#"verus! {
+exec const GLOB: &str
+    ensures
+        GLOB@ != "a/*"@, // see */
+        GLOB@ == "**/*.rs"@,
+{
+    proof { reveal_strlit("*/"); /* a */ } // left /*
+    "**/*.rs"
+}
+}
+"#;
+        let (text, consts) = rewrite(source).unwrap().unwrap();
+        assert_eq!(
+            consts,
+            [shown(
+                "GLOB",
+                &["GLOB@ != \"a/*\"@", "GLOB@ == \"**/*.rs\"@"]
+            )]
+        );
+        assert_eq!(text.lines().count(), source.lines().count());
+        assert!(text.contains("{\n     // left /*\n    \"**/*.rs\"\n};\n}\n"));
     }
 
     #[test]
@@ -560,7 +479,7 @@ fn f() {
 
     #[test]
     fn a_page_shows_a_const_only_with_every_clause() {
-        let rows = shown("ROWS", false, &["ROWS@.len() <= 2", "ROWS@[0] == 1"], None);
+        let rows = shown("ROWS", &["ROWS@.len() <= 2", "ROWS@[0] == 1"]);
         let whole = page(
             "ROWS@.len() &lt;= <span class=\"number\">2</span>,\n\
              </code></pre><pre><code>ROWS@[<span>0</span>] == 1,",
@@ -575,13 +494,6 @@ fn f() {
             &format!("{whole}// verusdoc_special_attr ensures"),
             &rows
         ));
-
-        let bound = shown("BOUND", false, &[], Some("usize::MAX as int + 1"));
-        assert!(shows(
-            "<code>usize::MAX <span>as</span> int + 1</code>",
-            &bound
-        ));
-        assert!(!shows("<code>_</code>", &bound));
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -601,31 +513,14 @@ fn f() {
     #[test]
     fn missing_reads_the_consts_own_page() {
         let doc = scratch("missing");
-        let consts = [
-            (
-                "a-b".to_owned(),
-                shown("ROWS", false, &["ROWS@.len() == 2"], None),
-            ),
-            (
-                "a-b".to_owned(),
-                shown("FIRST", true, &["FIRST == 0"], None),
-            ),
-        ];
-        assert_eq!(missing(&doc, &consts).unwrap().len(), 2);
+        let consts = [("a-b".to_owned(), shown("ROWS", &["ROWS@.len() == 2"]))];
+        assert_eq!(missing(&doc, &consts).unwrap().len(), 1);
         // Another page with the text is not the const's.
         write(&doc.join("a_b/m/fn.f.html"), &page("ROWS@.len() == 2,"));
-        write(&doc.join("a_b/m/struct.Row.html"), &page("FIRST == 0,"));
-        assert_eq!(missing(&doc, &consts).unwrap().len(), 2);
+        assert_eq!(missing(&doc, &consts).unwrap().len(), 1);
         write(
             &doc.join("a_b/m/constant.ROWS.html"),
             &page("ROWS@.len() == 2,"),
-        );
-        write(
-            &doc.join("a_b/m/struct.Row.html"),
-            &format!(
-                "<section id=\"associatedconstant.FIRST\"></section>{}",
-                page("FIRST == 0,")
-            ),
         );
         assert_eq!(missing(&doc, &consts).unwrap(), Vec::<String>::new());
         std::fs::remove_dir_all(doc).unwrap();
@@ -641,7 +536,7 @@ fn f() {
         write(&root.join("crates/b/src/lib.rs"), "// b\n");
         let crates = [("a".to_owned(), PathBuf::from("crates/a/src"))];
         let rewritten = Rewritten::of(&root, &crates).unwrap();
-        assert_eq!(rewritten.consts.len(), 3);
+        assert_eq!(rewritten.consts.len(), 1);
         // Twice: a run replaces the tree of the last, and never what its links name.
         for _ in 0..2 {
             mirror(&root, &tree, &rewritten.files).unwrap();

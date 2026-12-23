@@ -21,7 +21,8 @@
 //! A const with a contract is the exception ([`consts`]): Verus's macros write no `ensures` of an
 //! `exec const` into its docs, and rustdoc cannot evaluate its ghost-mode body, so rustdoc reads
 //! the files that have one from a rewritten copy, `<target>/verusdoc/sources`, made from the
-//! proved source on each run. A page without the contract fails the run.
+//! proved source on each run. A page without the contract fails the run. The docs' Source pages of
+//! those files show the copy, where a comment on each such const says what is cut.
 //!
 //! The result is `<target>/verusdoc/doc`, with an `index.html` of its own that lists the crates.
 //! `docs/internal/proofs.md` points at it for the exact contracts.
