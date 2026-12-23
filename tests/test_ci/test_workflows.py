@@ -32,7 +32,10 @@ COMPOSITES = sorted((ROOT / ".github" / "actions").glob("*/action.yml"))
 #: permission is read, at the workflow or the job.
 WRITES = {
     ("ci.yml", "python"): {"checks", "code-quality"},  # test report, coverage upload
-    ("nightly.yml", "report"): {"issues"},  # the nightly-failure issue
+    # The one issue of each scheduled workflow (scripts/ci/run_report.py).
+    ("nightly.yml", "report"): {"issues"},
+    ("mutants.yml", "run-report"): {"issues"},
+    ("engine-fuzz.yml", "run-report"): {"issues"},
     ("mutants.yml", "survivors"): {"issues"},  # an issue per pull request with survivors
     # The cap on platform-e2e.yml's jobs: only its `report`, the one tracking issue's, uses it.
     ("nightly.yml", "platform-e2e"): {"issues"},
@@ -513,25 +516,40 @@ def test_the_platform_e2e_tier_runs_three_platforms_in_containers_with_no_secret
     assert set(workflow["jobs"]["report"]["needs"]) == {"plan", "build", "containers"}
 
 
-def test_the_nightly_report_waits_for_every_job_and_closes_its_issue_on_a_pass() -> None:
-    jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
-    report = jobs["report"]
-    # It reads the run's failed jobs: one still running when it starts is missed.
-    assert set(report["needs"]) == set(jobs) - {"report"}
+#: The scheduled workflows with one issue each: the job that keeps it, and the issue's title.
+RUN_REPORTS = {
+    "nightly.yml": ("report", "Nightly CI failure"),
+    "mutants.yml": ("run-report", "Mutants CI failure"),
+    "engine-fuzz.yml": ("run-report", "Fuzzing CI failure"),
+}
+
+
+@pytest.mark.parametrize("name", RUN_REPORTS)
+def test_a_scheduled_workflow_ends_with_one_report_that_waits_for_every_job(name: str) -> None:
+    """It reads the run's jobs: one still running when it starts is missed. The title is the
+    issue's identity (scripts/ci/run_report.py matches it), so no two workflows share one."""
+    job_id, title = RUN_REPORTS[name]
+    jobs = load(WORKFLOWS / name)["jobs"]
+    report = jobs[job_id]
+    assert set(report["needs"]) == set(jobs) - {job_id}
     assert report["if"] == "always()"
-    # The jobs that take the packages' artifacts run whatever else in them failed.
+    assert report["permissions"] == {"contents": "read", "actions": "read", "issues": "write"}
+    assert report["concurrency"]["cancel-in-progress"] is False
+    [run] = [str(s["run"]) for s in report["steps"] if "run" in s]
+    assert run.startswith(f'python3 scripts/ci/run_report.py --title "{title}"')
+    # Only the workflow whose inputs choose what runs may pass on a part of itself.
+    assert ("--partial-by-hand" in run) == bool(
+        (triggers(load(WORKFLOWS / name))["workflow_dispatch"] or {}).get("inputs")
+    )
+    assert len({title for _, title in RUN_REPORTS.values()}) == len(RUN_REPORTS)
+
+
+def test_the_nightlys_jobs_on_the_packages_run_whatever_else_failed() -> None:
+    jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
     assert jobs["cli-windows-smoke"]["needs"] == "packages"
     assert jobs["cli-windows-smoke"]["if"] == "${{ !cancelled() }}"
     assert jobs["packages"]["uses"] == "./.github/workflows/release-check.yml"
     assert jobs["packages"]["with"]["av-gate"] is False
-    # A passing nightly on the base branch closes the open failure issue; one on another
-    # branch (a Run workflow) never does (#2584 stayed open after its last failure).
-    script = "\n".join(str(s.get("run", "")) for s in report["steps"])
-    passed = script.index('echo "The nightly passed."')
-    closing = script.index('gh issue close "${issue}" --reason completed')
-    assert passed < closing < script.index("exit 0", passed)
-    assert script.index('if [[ "${REF}" == "development" ]]', passed) < closing
-    assert script.index('select(.title == "Nightly CI failure")', passed) < closing
     # The engine tests build with a push's features (changes.py), not an input to forget.
     steps = jobs["engine-test-os"]["steps"]
     assert any("scripts/ci/changes.py --features" in str(s.get("run", "")) for s in steps)
@@ -817,7 +835,7 @@ def test_the_fuzz_shard_keeps_its_scratch_folders_in_memory_on_linux() -> None:
 
 def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_job() -> None:
     """Every target runs through the plan (xtask/fuzz.toml, held to the harness by a Rust test),
-    only `report` writes, and nothing in it runs on a pull request or a push."""
+    only the reports write, and nothing in it runs on a pull request or a push."""
     workflow = load(WORKFLOWS / "engine-fuzz.yml")
     assert set(triggers(workflow)) == {"schedule", "workflow_dispatch"}
     assert {"minutes", "targets"} <= set(triggers(workflow)["workflow_dispatch"]["inputs"])
@@ -832,6 +850,7 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
         "report",
         "history",
         "history-report",
+        "run-report",
     }
     # The throughput table only warns: it reads the shards' figures and writes nothing.
     assert jobs["throughput"]["permissions"] == {"contents": "read"}
@@ -841,7 +860,7 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
         for job_id, job in jobs.items()
         if "write" in " ".join(map(str, (job.get("permissions") or {}).values()))
     }
-    assert writers == {"report", "history-report"}
+    assert writers == {"report", "history-report", "run-report"}
     assert jobs["report"]["permissions"] == {"contents": "read", "issues": "write"}
     assert jobs["history-report"]["permissions"] == {
         "contents": "read",
@@ -1144,14 +1163,6 @@ def test_the_wheel_is_built_from_the_commit_the_python_tests_check_out() -> None
     assert (
         ref("native") == ref("python") == "${{ github.event.pull_request.head.sha || github.sha }}"
     )
-
-
-def test_a_nightly_off_development_never_writes_to_the_issue() -> None:
-    """Run workflow from a feature branch reports in its summary; the issue is development's."""
-    report = load(WORKFLOWS / "nightly.yml")["jobs"]["report"]
-    script = report["steps"][0]["run"]
-    guard = script.index('if [[ "${REF}" != "development" ]]; then')
-    assert guard < script.index("gh issue comment") and guard < script.index("gh issue create")
 
 
 def test_every_release_build_runs_the_extension_browser_tests_on_its_assets() -> None:

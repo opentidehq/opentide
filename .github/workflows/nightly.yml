@@ -1,9 +1,8 @@
 # The nightly (.github/AGENTS.md, "What runs where"): everything a push to a
 # base branch does not check, once a night on development's copy, and on
 # Run workflow on any branch to test a change to it. It never gates: a pull
-# request or a push never runs it, and `report` opens or updates one issue
-# labelled `nightly-failure` for any failure here (and closes it when a
-# night on development passes).
+# request or a push never runs it, and `report` keeps one issue for any
+# failure here (scripts/ci/run_report.py).
 #
 # A push already ran ci.yml's every job on the commit; the nightly adds what
 # is too slow or too wide for that: the engine's tests on macOS and Windows,
@@ -580,11 +579,10 @@ jobs:
           uv run pytest tests/test_cli/e2e/test_launcher_signals_e2e.py
           -m cli_smoke -q --no-cov
 
-  # The nightly's one issue: on a failure, open (or comment on) the issue
-  # labelled `nightly-failure`, with the failing jobs (a called workflow's
-  # too). A nightly that passed on the base branch closes it, with the run
-  # that passed (#2584 stayed open for days after its last failure: only a
-  # person could close it). It reads the run's jobs, so it waits for every one.
+  # The nightly's one issue ("Nightly CI failure", label `nightly-failure`): opened or
+  # commented on with the failed jobs by family, new ones first, and closed by a nightly on
+  # development that passes (scripts/ci/run_report.py). It reads the run's jobs, so it waits
+  # for every one.
   report:
     name: Report
     needs:
@@ -605,47 +603,20 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Two reports at once (the schedule and a Run workflow) would both look for the open
+    # issue before either files: one at a time.
+    concurrency:
+      group: ${{ github.workflow }}-run-report-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
-      actions: read
-      issues: write
+      contents: read
+      actions: read # this run's jobs, and the last scheduled run's
+      issues: write # the workflow's one issue
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Open or update the nightly-failure issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          REF: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          failed="$(gh api --paginate "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | "- [\(.name)](\(.html_url)): \(.conclusion)"')"
-          if [[ -z "${failed}" ]]; then
-            echo "The nightly passed."
-            if [[ "${REF}" == "development" ]]; then
-              # Only the issue this job opened: one a person retitled to track
-              # something else stays open.
-              issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number,title \
-                --jq '.[0] | select(.title == "Nightly CI failure") | .number // empty')"
-              if [[ -n "${issue}" ]]; then
-                gh issue close "${issue}" --reason completed \
-                  --comment "$(printf 'The nightly on %s (%s) passed: %s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}")"
-              fi
-            fi
-            exit 0
-          fi
-          body="$(printf 'The nightly on %s (%s) failed: %s\n\n%s\n' "${REF}" "${SHA:0:12}" "${RUN_URL}" "${failed}")"
-          echo "${body}" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "${REF}" != "development" ]]; then
-            # A Run workflow from another branch reports in its summary only: the issue is
-            # development's.
-            exit 1
-          fi
-          gh label create nightly-failure --color B60205 --description "The nightly CI run failed" 2>/dev/null || true
-          issue="$(gh issue list --label nightly-failure --state open --limit 1 --json number --jq '.[0].number // empty')"
-          if [[ -n "${issue}" ]]; then
-            gh issue comment "${issue}" --body "${body}"
-          else
-            gh issue create --title "Nightly CI failure" --label nightly-failure --body "${body}"
-          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, update or close the workflow's issue
+        run: python3 scripts/ci/run_report.py --title "Nightly CI failure"

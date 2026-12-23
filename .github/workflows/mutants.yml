@@ -13,7 +13,8 @@ name: Mutants
 # `plan` lists the mutants of the whole files that fit the night and splits them into shards by
 # each package's measured cost; `shards` runs them, time-boxed; `survivors` files one issue
 # (label `mutants`) per pull request whose new code has a survivor no issue holds. Survivors
-# never fail the workflow: a shard's or the report's own error does. Only development's runs
+# never fail the workflow: a shard's or the report's own error does, and `run-report` keeps the
+# workflow's one issue for it (scripts/ci/run_report.py). Only development's runs
 # file issues and move the bases (the artifacts `mutants-state` and `spec-gaps-state`).
 on:
   schedule:
@@ -328,3 +329,28 @@ jobs:
           name: spec-gaps-state
           path: spec-state/state.json
           retention-days: 90
+
+  # A failure of the machinery, not a survivor: one issue, "Mutants CI failure".
+  run-report:
+    name: Report
+    needs: [plan, shards, survivors]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Two reports at once (the schedule and a Run workflow) would both look for the open
+    # issue before either files: one at a time.
+    concurrency:
+      group: ${{ github.workflow }}-run-report-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # this run's jobs, and the last scheduled run's
+      issues: write # the workflow's one issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, update or close the workflow's issue
+        run: python3 scripts/ci/run_report.py --title "Mutants CI failure"
