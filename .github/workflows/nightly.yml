@@ -485,8 +485,9 @@ jobs:
       - name: The base, the diff and the shards
         id: plan
         run: python3 scripts/ci/nightly_mutants.py plan --out mutants-plan
-      # The diff, the base each carried file was diffed from (the report's), the
-      # shards (each one's packages and part) and the costs per mutant they assumed.
+      # The diff of the files the night takes, the base each carried file was diffed from, the
+      # mutants planned, the files left to the next night (the report's), the shards (each
+      # one's packages and part) and the costs per mutant they assumed.
       - name: Upload the plan
         if: steps.plan.outputs.count != '0'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -495,6 +496,8 @@ jobs:
           path: |
             mutants-plan/mutants.diff
             mutants-plan/bases.json
+            mutants-plan/planned.json
+            mutants-plan/deferred.json
             mutants-plan/shards.json
             mutants-plan/costs.json
           retention-days: 14
@@ -607,9 +610,8 @@ jobs:
   # The shards' outcomes merged; on development, one issue per pull request
   # whose new code has survivors that no issue labelled `mutants` holds (open
   # or closed: closing one as equivalent keeps it closed). The next night's
-  # base, `mutants-state` (the head, and the files whose mutants the time box
-  # did not reach), only when every shard reported: a shard that failed
-  # leaves the base where it was, so its mutants come back the next night.
+  # base, `mutants-state` (the head, and the files the night did not finish, a
+  # failed shard's included), unless no shard reported.
   mutants-report:
     name: Mutants report
     needs: [mutants-plan, mutants]
@@ -723,6 +725,8 @@ jobs:
           path: |
             spec-plan/mutants.diff
             spec-plan/bases.json
+            spec-plan/planned.json
+            spec-plan/deferred.json
             spec-plan/shards.json
             spec-plan/costs.json
           retention-days: 14
@@ -823,7 +827,7 @@ jobs:
 
   # The shards merged; on development, one issue per pull request whose proved code has a
   # mutant that still verifies and passes the tests, no issue holding it yet (its own hidden
-  # marker, `spec-gap-keys`). Its next night's base, `spec-gaps-state`, only when every shard
+  # marker, `spec-gap-keys`). Its next night's base, `spec-gaps-state`, unless no shard
   # reported.
   spec-gaps-report:
     name: Spec gaps report

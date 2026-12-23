@@ -137,8 +137,9 @@ on the whole workspace and never on a pull request. Section "Every night" of `te
 the full contract. In short:
 
 1. **Plan.** `git diff -M <base> <head> -- '*.rs'` without the lines that only moved (a split file is
-   not new code), then `cargo mutants --list --in-diff`, cut into
-   shards by time: each package's seconds per mutant (measured by the last report, kept in
+   not new code), then `cargo mutants --list --in-diff`. The night takes whole files, as many as fit:
+   those that changed since the last night first, the cheapest first, then the carried ones. They are cut
+   into shards by time: each package's seconds per mutant (measured by the last report, kept in
    `mutants-state`'s `costs`) times its mutants, at most 72 minutes a shard. A slow package gets
    shards of its own (`--package P --shard k/n`), fast ones share (at most 16 shards, 12 at once).
    The plan's summary lists each shard's packages and estimate; `shard-args` turns `shards.json`
@@ -153,9 +154,9 @@ the full contract. In short:
    line (`git blame`). The report files one issue labelled `mutants` per PR, at most ten a night,
    plus one "N more changes" issue. A key that any issue already holds, open or closed, is never
    filed again.
-4. **The base moves only when every shard reported.** A shard that failed (a build error, or a
-   runner that died) leaves the base where it was, so the next night tests the whole window again.
-   Files the box did not reach are carried for 7 days.
+4. **A file is carried until a night finishes it**, for 7 days: one that did not fit, one the box did
+   not finish, or one whose shard failed (a build error, or a runner that died). The base moves on,
+   unless no shard reported: then the next night tests the whole window again.
 
 Only `development`'s nights file issues and move the base: a Run workflow of nightly.yml on another branch
 files nothing. A night with more than 300 new survivors files them as one issue.
@@ -173,7 +174,7 @@ is capped as well (`MUTANTS_RUSTC_AS_MB`, 6144, `scripts/ci/mutants-rustc-wrappe
 `const fn` can loop in the compiler, and its failed build makes it unviable. By hand, pass
 `--cap-lints false`, under which rustc's `long_running_const_eval` lint stops such a mutant. The shard
 log names every outcome (`--caught --unviable`) and prints memory and disk every five minutes, so a
-lost shard still shows how far it got. The report recovers either way, because the base stays put.
+lost shard still shows how far it got. The report recovers either way: the shard's files are carried.
 
 **A shard is red only for its own error, and the step is a script.** The step is
 `scripts/ci/mutants-shard.sh`, whose every exit `tests/test_ci/test_mutants_shard.py` runs against a
