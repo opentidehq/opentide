@@ -406,8 +406,20 @@ fn ocsf_value_hover(path: &str, kind: K, text: &str) -> Option<String> {
 
 /// The field that the literal at token `k` is compared to: the literal is the right side of an
 /// operator that takes values, alone or in parentheses, or a value of an `in` list, and the
-/// field is the operator's left side. A number with a sign is no literal here: `-4` is not `4`.
+/// field is the operator's left side. A number with a sign is no literal here (`-4` is not `4`),
+/// and neither is a part of a sum (`4 - 1`).
 fn compared_field<'a>(tokens: &[Tok<'a>], k: usize) -> Option<&'a str> {
+    let after = tokens
+        .iter()
+        .skip(k + 1)
+        .map(|token| token.0)
+        .find(|kind| !kind.is_trivia() && *kind != K::R_PAREN);
+    if matches!(
+        after,
+        Some(K::PLUS | K::MINUS | K::STAR | K::SLASH | K::PERCENT)
+    ) {
+        return None;
+    }
     let mut i = previous_significant(tokens, k)?;
     let mut listed = false;
     // Back over the values before it, a sign before each or not, to the list's parenthesis.
@@ -430,6 +442,9 @@ fn compared_field<'a>(tokens: &[Tok<'a>], k: usize) -> Option<&'a str> {
         if tokens[i].0 == K::MINUS {
             i = previous_significant(tokens, i)?;
         }
+    }
+    if listed && tokens[i].0 != K::L_PAREN {
+        return None;
     }
     while tokens[i].0 == K::L_PAREN {
         i = previous_significant(tokens, i)?;
@@ -973,6 +988,9 @@ mod tests {
             ("severity_id = -(4)", 16),
             ("if(severity_id == 5 - 1, 4, 2)", 25),
             ("if(severity_id == 5, 4, 2)", 21),
+            ("f(severity_id in 5, 4)", 20),
+            ("severity_id = 4 - 1", 14),
+            ("severity_id = (4) * 2", 15),
             ("4", 0),
         ] {
             assert_eq!(hover(source, offset), None, "{source}");

@@ -100,9 +100,10 @@ fn still(
     if value && !suggestion.bytes().all(|b| b.is_ascii_digit()) {
         return Some(format!("the suggestion `{suggestion}` is no number"));
     }
-    let start = range.start;
-    // A string ends itself and a number does not: `'High'and` would be `4and`.
-    let fixed = [text.get(..start)?, suggestion, " ", text.get(range.end..)?].concat();
+    // A string ends itself and a number does not: `in'High'and` would be `in4and`.
+    let before = text.get(..range.start)?;
+    let fixed = [before, " ", suggestion, " ", text.get(range.end..)?].concat();
+    let start = before.len() + 1;
     let lines = LineIndex::new(&fixed);
     if opentide_s1ql::analyze_with(&fixed, &ctx)
         .diagnostics
@@ -186,6 +187,7 @@ mod tests {
             ("severity_id = 4 or class_uid = 400000", 0),
             // A suggestion beside another word, a list with an error, and a root of SentinelOne's.
             ("severity_id = 'High'and a = 1", 1),
+            ("severity_id in'High'", 1),
             ("(severity_id not in ('High', 7))", 3),
             ("modul.file.name = 'x' or ur.path = 'y'", 2),
         ] {

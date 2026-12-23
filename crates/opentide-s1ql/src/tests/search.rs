@@ -135,6 +135,9 @@ fn a_hunt_that_does_not_parse_has_one_finding() {
         "a = 1 | transpose",
         "a = 1 | transpose b limit x",
         "a = 1 | compare",
+        // One assignment, as its grammar says.
+        "a = 1 | compare timeshift('-1d'), timeshift('-2d')",
+        "| compare a,",
         "a = 1 | top count() by a",
         "a = 1 | let f = func(x) ->",
         "a = 1 )",

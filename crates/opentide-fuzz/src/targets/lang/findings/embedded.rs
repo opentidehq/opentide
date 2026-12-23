@@ -183,14 +183,13 @@ fn outer(call: &Call, diagnostics: &[Diagnostic], lines: &LineIndex<'_>) -> BTre
 }
 
 /// What `options`, a call's text after its string, says of the query: whether it runs
-/// leniently, and whether it names a default field. One option written plainly is read;
-/// of any other text that names one, each answer it can mean is right.
+/// leniently, and whether it names a default field. One option as the generator writes it is
+/// read; of any other text that names one, each answer it can mean is right.
 fn modes(options: &str) -> Vec<(bool, bool)> {
-    let plain: String = options.split_ascii_whitespace().collect();
-    match plain.as_str() {
-        ",{\"default_field\":\"message\"})" => return vec![(true, true)],
-        ",{\"lenient\":false})" => return vec![(false, false)],
-        ",{\"lenient\":\"true\"})" | ",{\"lenient\":true})" => return vec![(true, false)],
+    match options {
+        ", {\"default_field\": \"message\"})" => return vec![(true, true)],
+        ", {\"lenient\": false})" => return vec![(false, false)],
+        ", {\"lenient\": \"true\"})" => return vec![(true, false)],
         _ => {}
     }
     let lenient: &[bool] = if options.contains("lenient") {
@@ -338,6 +337,14 @@ mod tests {
         ] {
             assert_eq!(fault(text, &found(text)), None, "{text}");
         }
+        // An option of another name, a blank apart.
+        for text in [
+            r#"FROM i | WHERE KQL("a b", {"default_fi eld": "message"})"#,
+            r#"FROM i | WHERE KQL("a b", {"default_field ": "message"})"#,
+            r#"FROM i | WHERE QSTR("a:/fo[o/ b", {"len ient": false})"#,
+        ] {
+            assert_eq!(fault(text, &found(text)), None, "{text}");
+        }
         // No query of a string: another function's, a parameter, a string a quote ends early.
         for text in [
             r#"FROM i | WHERE STARTS_WITH(a, "a:(")"#,
@@ -390,7 +397,7 @@ mod tests {
         let mixed = r#", {"lenient": true, "default_field": "x"})"#;
         assert_eq!(modes(mixed).len(), 4);
         assert_eq!(modes(")"), [(true, false)]);
-        assert_eq!(modes(r#", { "lenient": false })"#), [(false, false)]);
+        assert_eq!(modes(r#", {"lenient": false})"#), [(false, false)]);
     }
 
     /// The place of each byte: an escape's two bytes write one, and a raw string's are its own.

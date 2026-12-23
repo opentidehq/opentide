@@ -256,7 +256,8 @@ impl Body {
                 }
                 Next::Assigned => {
                     self.close_item(p, K::ASSIGNMENT);
-                    let next = if p.eat(K::COMMA.raw()) {
+                    // `compare` takes one.
+                    let next = if self.node != K::COMPARE_STAGE && p.eat(K::COMMA.raw()) {
                         Next::Assignment
                     } else if self.clause.is_some() {
                         self.close_clause(p, K::BY_CLAUSE);

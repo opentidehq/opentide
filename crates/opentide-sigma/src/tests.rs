@@ -591,6 +591,35 @@ fn properties_on_a_key_line_leave_the_collection_to_the_next_lines() {
     }
 }
 
+/// An alias takes no tag or anchor of its own, as a value or a key: YAML has none there, and
+/// PyYAML refuses the file, so pySigma cannot load it. Found by the fuzz target's check of the
+/// tree against its grammar.
+#[test]
+fn an_alias_has_no_properties() {
+    for source in [
+        "a: &x 1\nb: *x\n",
+        "a: &x 1\nb: [*x]\n",
+        "a: &x 1\n*x : 2\n",
+    ] {
+        assert!(parses(source), "{source:?}");
+    }
+    for source in [
+        "a: &x 1\nb: !!str *x\n",
+        "a: &x 1\nb: &y *x\n",
+        "a: &x 1\nb: &y\n  *x\n",
+        "a: &x 1\nb: [!foo *x]\n",
+        "a: &x 1\n&y *x : 2\n",
+        "a: &x f\ndetection:\n  s:\n    !!str *x : 2\n    c: !!str *x\n  condition: s\n",
+    ] {
+        let found = syntax_diagnostics(source);
+        assert_eq!(found.len(), 1, "{source:?}: {found:?}");
+        assert!(
+            format!("{found:?}").contains("an alias takes no tag"),
+            "{found:?}"
+        );
+    }
+}
+
 /// The glob the selectors use, against the plain recursive definition of `*`, on every pattern
 /// and name of up to five characters over `a`, `b` and `*` (names have no star).
 #[test]
