@@ -734,6 +734,11 @@ impl Sender<'_, '_> {
     ) -> Result<(), Raised> {
         let rendering = rendering_of(at.platform);
         let platform = at.platform;
+        // A rule adopted before the tenant failed: its id is recorded, so the
+        // log names it (#4323).
+        if let Some(done) = &error.partial {
+            Self::log_adopted(at, done);
+        }
         // An interrupt is the run's, whichever request it came on.
         let before_any =
             !interrupted && self.before_any_rule(at.connection, platform, at.tenant, log);

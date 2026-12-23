@@ -319,6 +319,9 @@ fn a_copy_outside_the_tenants_scope_is_left_and_nothing_is_deleted() {
         json!({"id": HELD, "siteId": "78", "accountId": "4242", "description": marker}),
         // The account's, not the site's.
         json!({"id": HELD, "siteId": null, "accountId": "4242", "description": marker}),
+        // A group's of the tenant's site (#4375).
+        json!({"id": HELD, "groupId": "5", "siteId": SITE, "accountId": "4242",
+               "description": marker}),
         // No scope at all.
         json!({"id": HELD, "description": marker}),
     ];
