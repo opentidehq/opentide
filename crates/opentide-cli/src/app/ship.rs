@@ -158,6 +158,8 @@ impl Run<'_> {
         err: &mut dyn Write,
     ) -> std::io::Result<i32> {
         if self.interrupted() {
+            // No answer of an earlier run is left for the cleanup to read.
+            let _ = crate::commands::deploy_change_states::discard(&self.cwd.join(&asked.output));
             return Ok(INTERRUPTED_EXIT_CODE);
         }
         let interrupt = &self.host.interrupt;
@@ -173,6 +175,7 @@ impl Run<'_> {
                 cwd: &self.cwd,
                 proxy: self.globals.proxy.as_deref(),
                 interrupted: &interrupted,
+                time_limit: crate::commands::deploy_change_states::TOTAL,
             },
         );
         self.emit_report(&report, out, err)

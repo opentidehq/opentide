@@ -9,6 +9,7 @@
 
 use std::path::Path;
 use std::process::{Command, Output};
+use std::time::Duration;
 
 use opentide_cli::commands::Report;
 use opentide_cli::commands::deploy_change_states::{Args, Context, report};
@@ -17,7 +18,7 @@ use opentide_cli::env::Env;
 use opentide_cli::json::{Json, Object};
 use opentide_workspace::state::fold::ChangeStates;
 use serde_json::{Value, json};
-use wiremock::matchers::{any, header, method, path, query_param};
+use wiremock::matchers::{any, header, header_regex, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const UUID: &str = "00000000-0000-4000-8099-000000000301";
@@ -122,6 +123,8 @@ impl Stand {
             Mock::given(method("GET"))
                 .and(path(at))
                 .and(header(auth.0, auth.1))
+                // GitHub refuses a request without one.
+                .and(header_regex("user-agent", r"^opentide/\S+$"))
                 .respond_with(ResponseTemplate::new(200).set_body_json(body))
                 .expect(1)
                 .named(at.to_owned()),
@@ -141,6 +144,19 @@ impl Stand {
 /// Runs `change-states --output OUTPUT` in *ws* with `--forge` *forge* and
 /// *env*.
 fn ask(ws: &Path, forge: Option<&str>, env: &[(&str, &str)]) -> Report {
+    ask_with(ws, forge, env, OUTPUT, &|| false, Duration::from_secs(300))
+}
+
+/// [`ask`], writing *output*, interrupted when *interrupted* says so, within
+/// *time_limit*.
+fn ask_with(
+    ws: &Path,
+    forge: Option<&str>,
+    env: &[(&str, &str)],
+    output: &str,
+    interrupted: &(dyn Fn() -> bool + Sync),
+    time_limit: Duration,
+) -> Report {
     let env = Env::from_pairs(
         env.iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
@@ -148,14 +164,15 @@ fn ask(ws: &Path, forge: Option<&str>, env: &[(&str, &str)]) -> Report {
     report(
         &Args {
             forge: forge.map(str::to_owned),
-            output: OUTPUT.to_owned(),
+            output: output.to_owned(),
         },
         &Context {
             repo: Some(ws.to_str().unwrap()),
             env: &env,
             cwd: ws,
             proxy: None,
-            interrupted: &|| false,
+            interrupted,
+            time_limit,
         },
     )
 }
@@ -380,6 +397,7 @@ fn azure_pull_requests_are_read_from_the_percent_encoded_project() {
                 .and(path(format!("{base}/{number}")))
                 .and(query_param("api-version", "7.1"))
                 .and(header("authorization", "Bearer az-tok"))
+                .and(header_regex("user-agent", r"^opentide/\S+$"))
                 .respond_with(ResponseTemplate::new(200).set_body_json(
                     json!({"pullRequestId": number, "status": status, "targetRefName": target}),
                 ))
@@ -711,4 +729,213 @@ fn a_merge_into_an_unknown_default_branch_writes_no_file() {
 
     let message = assert_no_file(&report, ws.path());
     assert!(message.contains("default branch is not known"), "{message}");
+}
+
+/// A 503, then a 429 that asks for a second's wait, are sent again: the
+/// third answer is read.
+#[test]
+fn a_busy_forge_is_asked_again() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    let forge = Stand::new();
+    let at = "/repos/acme/detections/pulls/41";
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .with_priority(1),
+    );
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "1"))
+            .up_to_n_times(1)
+            .with_priority(2),
+    );
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(github_pr(41, "closed", false, "main")),
+            )
+            .with_priority(3),
+    );
+
+    let api = forge.server.uri();
+    let report = ask(ws.path(), Some("github"), &github_env(&api));
+
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(forge.requests().len(), 3);
+    assert_eq!(written(ws.path()), json!({"github": {"41": "closed"}}));
+}
+
+/// The questions stop at the time limit, mid-request included, and no file
+/// is written.
+#[test]
+fn the_time_limit_stops_the_questions() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    write_stale(ws.path());
+    let forge = Stand::new();
+    forge.mount(
+        Mock::given(method("GET")).respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(github_pr(41, "closed", false, "main"))
+                .set_delay(Duration::from_secs(5)),
+        ),
+    );
+
+    let api = forge.server.uri();
+    let started = std::time::Instant::now();
+    let report = ask_with(
+        ws.path(),
+        Some("github"),
+        &github_env(&api),
+        OUTPUT,
+        &|| false,
+        Duration::from_secs(1),
+    );
+
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        started.elapsed()
+    );
+    let message = assert_no_file(&report, ws.path());
+    assert!(
+        message.contains("not done answering after 1 seconds"),
+        "{message}"
+    );
+}
+
+/// A change the forge does not know is left out, named with its record;
+/// the others are written.
+#[test]
+fn a_change_the_forge_does_not_know_is_left_out() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    write_record(ws.path(), OTHER, &[change("github", 42)]);
+    let forge = Stand::new();
+    forge.answer(
+        "/repos/acme/detections/pulls/41",
+        ("authorization", "Bearer gh-token"),
+        &github_pr(41, "closed", false, "main"),
+    );
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/detections/pulls/42"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1),
+    );
+
+    let api = forge.server.uri();
+    let report = ask(ws.path(), Some("github"), &github_env(&api));
+
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    forge.verify();
+    assert_eq!(written(ws.path()), json!({"github": {"41": "closed"}}));
+    let record = format!(".opentide/inflight/deployment/{OTHER}.json");
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("change_not_found:")
+                && warning.contains("change 42")
+                && warning.contains(&record)),
+        "{report:?}"
+    );
+}
+
+/// `--output` under `.opentide/` is refused before anything is asked, and
+/// the file it names is left as it is.
+#[test]
+fn an_output_under_opentide_is_refused_and_left() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    let record = format!(".opentide/inflight/deployment/{UUID}.json");
+    let before = std::fs::read_to_string(ws.path().join(&record)).unwrap();
+    let forge = Stand::new();
+    forge.mount(
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0),
+    );
+
+    let api = forge.server.uri();
+    for output in [record.clone(), format!("out/../{record}")] {
+        let report = ask_with(
+            ws.path(),
+            Some("github"),
+            &github_env(&api),
+            &output,
+            &|| false,
+            Duration::from_secs(300),
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+        let failure = format!("{:?}", report.outcome.failure);
+        assert!(
+            failure.contains("change_states_output_refused"),
+            "{failure}"
+        );
+    }
+    forge.verify();
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(&record)).unwrap(),
+        before
+    );
+}
+
+/// A run that fails removes only a change-states file: anything else at
+/// `--output` was never the command's.
+#[test]
+fn a_failed_run_leaves_a_file_that_is_not_change_states() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    std::fs::write(ws.path().join(OUTPUT), "keep me\n").unwrap();
+
+    let report = ask(
+        ws.path(),
+        Some("github"),
+        &[("GITHUB_REPOSITORY", "acme/detections")],
+    );
+
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(
+        report.outcome.message.contains("not a change-states file"),
+        "{report:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(OUTPUT)).unwrap(),
+        "keep me\n"
+    );
+}
+
+/// Ctrl-C before the forge is asked: no request, and the earlier answer is
+/// removed.
+#[test]
+fn an_interrupted_run_asks_nothing_and_removes_the_stale_file() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    write_stale(ws.path());
+    let forge = Stand::new();
+    forge.mount(
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0),
+    );
+
+    let api = forge.server.uri();
+    let report = ask_with(
+        ws.path(),
+        Some("github"),
+        &github_env(&api),
+        OUTPUT,
+        &|| true,
+        Duration::from_secs(300),
+    );
+
+    let message = assert_no_file(&report, ws.path());
+    assert!(message.contains("interrupted"), "{message}");
+    forge.verify();
 }
