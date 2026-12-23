@@ -191,7 +191,7 @@ pub struct Measured {
     pub sample: Sample,
     /// Its exit code; `None` when a signal ended it.
     pub exit_code: Option<i32>,
-    /// xtask's own peak RSS from just before the spawn to its return: the
+    /// xtask's own peak RSS from just before the spawn to the child's exec: the
     /// floor under the measured one ([`spawn`], [`distinct_from_own`]).
     pub own_peak_rss: Option<u64>,
 }
@@ -385,7 +385,7 @@ pub struct Spawned {
     pub child: Child,
     /// When the clock started: just before the spawn.
     pub start: Instant,
-    /// xtask's own peak RSS from the reset to the spawn's return: the floor
+    /// xtask's own peak RSS from the reset to the child's exec: the floor
     /// under the child's ([`own_peak_rss`], [`distinct_from_own`]).
     pub own_peak_rss: Option<u64>,
 }
@@ -394,7 +394,7 @@ pub struct Spawned {
 /// language server are started: resets xtask's high-water mark
 /// ([`reset_own_peak_rss`]), calls `before_spawn` (the tests fault memory
 /// there; nothing otherwise), starts the clock, spawns, waits for the child's
-/// exec to have recorded the floor ([`ExecBarrier`]), and reads xtask's own
+/// exec to have recorded the floor (`ExecBarrier`), and reads xtask's own
 /// peak RSS.
 ///
 /// That read bounds the floor the child inherited, and nothing more. It
@@ -431,8 +431,8 @@ pub fn spawn(command: &mut Command, before_spawn: impl FnOnce()) -> Result<Spawn
 /// reads that memory's high-water mark a few steps later. A child preempted
 /// between the two inherits what xtask touches meanwhile, and a floor read
 /// before it is too low. The exec closes the close-on-exec descriptors after
-/// both, so the end of a pipe whose other end only the child still holds is
-/// the first moment at which its floor is settled.
+/// both, so at the end of a pipe whose other end only the child still holds,
+/// its floor is settled.
 #[cfg(target_os = "linux")]
 struct ExecBarrier {
     reader: std::io::PipeReader,
