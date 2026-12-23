@@ -496,6 +496,10 @@ pub(super) fn replay(draw: &mut Draw<'_, '_>) {
         no_id_lost([&ids[0], &ids[1], &ids[2], &left]),
     );
     hold(
+        "inflight_replay_changes",
+        merges_changes([&base, &ours, &tip, &after]),
+    );
+    hold(
         "inflight_replay_unlisted",
         ensure(after == unlisted(after.clone()), || {
             format!("a list names the id its place binds: {after:?}")
@@ -509,6 +513,36 @@ pub(super) fn replay(draw: &mut Draw<'_, '_>) {
         "inflight_replay_unchanged",
         replayed_once(&with_extra(&tip, &base), run(&base, &base, &tip)),
     );
+}
+
+/// Where every side binds one id, the replay's changes are the tip's with the
+/// run's delta: what either side added is there, what either removed is not
+/// (a retire or a fold took it, and a replay never brings it back).
+fn merges_changes([base, ours, tip, after]: [&DeploymentRecord; 4]) -> Verdict {
+    for (platform, tenants) in &base.platforms {
+        for (tenant, id) in tenants {
+            let same = |record: &DeploymentRecord| record.get(platform, tenant) == Some(id);
+            if !(same(ours) && same(tip)) {
+                continue;
+            }
+            let [was, run, held, now] = [base, ours, tip, after].map(|record| {
+                let list = record.changes_of(platform, tenant).iter();
+                list.map(|change| (change.forge, change.number))
+                    .collect::<BTreeSet<_>>()
+            });
+            let either: BTreeSet<_> = run.union(&held).copied().collect();
+            let expected: BTreeSet<_> = either
+                .into_iter()
+                .filter(|change| {
+                    !was.contains(change) || (run.contains(change) && held.contains(change))
+                })
+                .collect();
+            ensure(now == expected, || {
+                format!("{platform} on {tenant} lists {now:?}, not {expected:?}")
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// The rules the Sysdig bindings of `record` replace. A replacement makes a
@@ -1047,6 +1081,32 @@ mod tests {
         assert!(replayed_once(&1, Ok((2, Vec::new()))).is_err());
         assert!(replayed_once(&1, Ok((1, vec!["conflict".into()]))).is_err());
         assert!(replayed_once(&1, Err(StateError::new("x", "y"))).is_err());
+    }
+
+    #[test]
+    fn a_change_that_comes_back_or_goes_is_seen() {
+        let of = |numbers: &[u64]| {
+            let mut out = record(&json!({S1: {"lab": "41"}}), 1, &json!({}));
+            let change = out.changes_of(S1, "lab")[0].clone();
+            out.changes[S1]["lab"] = numbers
+                .iter()
+                .map(|number| Change {
+                    number: *number,
+                    ..change.clone()
+                })
+                .collect();
+            out
+        };
+        let judged = |ours: &[u64], tip: &[u64], after: &[u64]| {
+            merges_changes([&of(&[1, 2]), &of(ours), &of(tip), &of(after)])
+        };
+        assert_eq!(judged(&[1, 2, 3], &[2, 4], &[2, 3, 4]), Ok(()));
+        // The change the tip removed, or the run removed, is back.
+        assert!(judged(&[1, 2], &[2], &[1, 2]).is_err());
+        assert!(judged(&[2], &[1, 2], &[1, 2]).is_err());
+        // An added one is gone.
+        assert!(judged(&[1, 2, 3], &[1, 2], &[1, 2]).is_err());
+        assert!(judged(&[1, 2], &[1, 2, 4], &[1, 2]).is_err());
     }
 
     #[test]
