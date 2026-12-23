@@ -48,7 +48,11 @@ pub(crate) fn replacement(
 /// The Falco rule name and whether it is a tuning, from the body *payloads*
 /// show for the rule *uuid* on *tenant* (`name`, `details.append`): `None`
 /// when they show none (a rule that does not compile, or sent nothing).
-fn compiled(payloads: Option<&Json>, uuid: &str, tenant: &str) -> Option<(String, bool)> {
+pub(crate) fn compiled(
+    payloads: Option<&Json>,
+    uuid: &str,
+    tenant: &str,
+) -> Option<(String, bool)> {
     let Some(Json::Array(entries)) = payloads?.get(PLATFORM) else {
         return None;
     };
@@ -147,6 +151,29 @@ fn replaced_rows(
         })
         .collect();
     touched.then_some(rows)
+}
+
+/// A real run's *changes* without the replacement of each rule row 3c kept
+/// (#4549), named by platform, tenant and UUID in *kept*: the run wrote
+/// nothing for it.
+pub(crate) fn without_kept<'k>(
+    changes: &mut [Json],
+    kept: impl Iterator<Item = (&'k str, Option<&'k str>, &'k str)>,
+) {
+    let canonical = opentide_compile::rule::canonical_uuid;
+    for (platform, tenant, uuid) in kept {
+        for row in &mut *changes {
+            let text = |key: &str| row.get(key).and_then(Json::as_str);
+            if text("platform") == Some(platform)
+                && text("tenant") == tenant
+                && text("uuid").is_some_and(|found| canonical(found) == canonical(uuid))
+                && let Json::Object(members) = row
+            {
+                members.shift_remove("replaces");
+                members.shift_remove("replaces_name");
+            }
+        }
+    }
 }
 
 /// The dry run's Sysdig replacements (#3509), in `changes`: a run that
