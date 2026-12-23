@@ -200,6 +200,18 @@ static ROWS: [Row; 8] = [
         deployer: |_, _| Box::new(opentide_connectors::graylog::Graylog::new()),
         setup: |url| format!("url = \"{url}\"\ntoken = \"$SECRET\"\nstreams = []\n"),
         answer: |request, ids, uuid| {
+            // The read of an id no definition has, which shows that the token
+            // reads them all (#4494): Graylog's own 404.
+            const NO_DEFINITION: &str = "000000000000000000000000";
+            if request.url.path() == format!("/api/events/definitions/{NO_DEFINITION}") {
+                return Answer::Other(
+                    404,
+                    json!({
+                        "type": "ApiError",
+                        "message": format!("Event definition <{NO_DEFINITION}> doesn't exist"),
+                    }),
+                );
+            }
             if request.url.path() != "/api/events/definitions/paginated" {
                 return Answer::Other(200, json!({"version": "7.2.0"}));
             }
