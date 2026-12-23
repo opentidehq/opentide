@@ -778,6 +778,7 @@ mod tests {
         for dir in [
             PLATFORM_TEMPLATES,
             EDITOR_TEMPLATES,
+            model_schemas::FOLDER,
             EDITOR_SCHEMAS,
             COMMITTED_CATALOGS,
             "docs/cli",
@@ -860,6 +861,7 @@ mod tests {
             "",
         )
         .unwrap();
+        std::fs::write(root.join(model_schemas::FOLDER).join("retired.json"), "{}").unwrap();
         assert_eq!(
             committed(root, true).unwrap(),
             [
@@ -868,6 +870,10 @@ mod tests {
                 format!("{DIAGNOSTICS_REFERENCE}: differs from what the model generates"),
                 format!(
                     "{PLATFORM_TEMPLATES}/retired.template.yaml: no platform model generates it"
+                ),
+                format!(
+                    "{}/retired.json: no model derives it; remove it",
+                    model_schemas::FOLDER
                 ),
             ]
         );
