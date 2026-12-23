@@ -58,9 +58,32 @@ lockfile says. Merge the specifications change first, then re-run the opentide
 PR's CI. A change made only in specifications reaches opentide through the
 weekly vocab-upstream workflow, which syncs from specifications `main` and opens
 the opentide PR. The lockfile's `specifications_git_sha` records which
-specifications commit was synced. It is provenance only and `--check` does not
-compare it, so the check still passes after specifications `main` moves on
-without a vocabulary or pin change.
+specifications commit was checked out for the sync, and `specifications_tag` the tag on
+it. They are provenance only and `--check` does not compare them with the checkout, so
+the check still passes after specifications `main` moves on without a vocabulary
+or pin change.
+
+### The specifications tag
+
+specifications tags the states of its `main` as `spec-YYYY.MM.DD.N`
+([its GOVERNANCE.md, "Tags"](https://github.com/opentidehq/specifications/blob/main/GOVERNANCE.md)).
+A tag names a state, not a version.
+
+| The checkout a sync reads | `specifications_tag` |
+|---|---|
+| HEAD has a tag, `vocabularies/` and `schemas/pins/` are unchanged | that tag |
+| HEAD has no tag, or the clone did not fetch it | `null` |
+| `vocabularies/` or `schemas/pins/` hold an edit or an untracked file | `null` |
+| No checkout (the baseline lockfile), or not a git one | `null` |
+
+It never records the nearest earlier tag: that names another state. To record a
+tag, sync from it (`git -C "$OPENTIDE_SPECIFICATIONS_ROOT" fetch --tags`, then
+check out the tag). `--check` fails on a tag that is not of this form, that has
+no commit beside it, or that the checkout has on another commit. A checkout
+without the tag proves nothing, so CI, whose clone is shallow, fetches the
+recorded tag first; without a checkout, `--check` stays offline. A lockfile
+without the key, from before the tags, reads as `null`. The key is optional
+provenance, so `lock_version` stays 2.
 
 ## Sentinel's ATT&CK v18 list
 

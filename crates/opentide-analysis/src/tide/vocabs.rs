@@ -229,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn the_scoped_key_of_a_file_beats_the_shape_of_its_stages() {
+    fn the_scoped_key_of_a_file_decides_never_the_shape_of_its_stages() {
         let source = |scoped: &str, field: &str| {
             format!(
                 "field = \"{field}\"\n{scoped}\n[[stages]]\nid = \"a\"\nname = \"A\"\n\n\
@@ -237,24 +237,19 @@ mod tests {
             )
         };
         let parse = |text: String| crate::tide::vocab_model::parse_vocab(&text).unwrap();
-        // The shape rule: stage tables scope the keys.
-        let shaped = parse(source("", "something"));
-        assert!(shaped.scoped);
-        assert_eq!(shaped.keys[0].name, "a::k");
-        // The key wins either way, including over the grouping exception.
-        let unscoped = parse(source("scoped = false", "something"));
-        assert!(!unscoped.scoped);
-        assert_eq!(unscoped.keys[0].name, "k");
-        let scoped = parse(source("scoped = true", "chaining_relations"));
-        assert!(scoped.scoped);
+        // Stage tables alone only classify: the value is the bare key (RFC 0009).
+        for scoped in ["", "scoped = false"] {
+            for field in ["something", "chaining_relations"] {
+                let bare = parse(source(scoped, field));
+                assert!(!bare.scoped && !bare.shorthand, "{field} {scoped:?}");
+                assert_eq!(bare.keys[0].name, "k");
+            }
+        }
+        let scoped = parse(source("scoped = true", "something"));
+        assert!(scoped.scoped && !scoped.shorthand);
         assert_eq!(scoped.keys[0].name, "a::k");
-        // `chaining_relations` is scoped by the shape of its stages, as every staged vocabulary
-        // is; `scoped = false` in its file would make it bare.
-        let shaped = parse(source("", "chaining_relations"));
-        assert!(shaped.scoped && shaped.shorthand);
-        assert_eq!(shaped.keys[0].name, "a::k");
-        let bare = parse(source("scoped = false", "chaining_relations"));
-        assert!(!bare.scoped && !bare.shorthand);
-        assert_eq!(bare.keys[0].name, "k");
+        let chaining = parse(source("scoped = true", "chaining_relations"));
+        assert!(chaining.scoped && chaining.shorthand);
+        assert_eq!(chaining.keys[0].name, "a::k");
     }
 }

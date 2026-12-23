@@ -46,7 +46,7 @@ use super::outcome::IdChange;
 use crate::connector::Operation;
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
-    DeployWarning,
+    DeployWarning, RULE_GONE,
 };
 
 /// The code of a disable or a delete that found no rule carrying the marker:
@@ -305,12 +305,14 @@ pub fn adopted(codes: &Codes, id: &str, mut done: DeployOutcome) -> DeployOutcom
 }
 
 /// *done* after *gone*, the answer for the rule the request named: *gone*'s
-/// warnings and events first.
+/// warnings and events first, but for its [`RULE_GONE`], which says nothing
+/// was deleted: *done* acted on another rule in its place.
 fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
     let mut warnings = gone.warnings;
     warnings.append(&mut done.warnings);
     done.warnings = warnings;
     let mut events = gone.events;
+    events.retain(|event| event.name != RULE_GONE);
     events.append(&mut done.events);
     done.events = events;
     done

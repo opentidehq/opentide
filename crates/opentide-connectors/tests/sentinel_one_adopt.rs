@@ -321,6 +321,29 @@ fn an_adoption_that_finds_no_marked_rule_creates_it() {
     assert_eq!(outcome.warnings, []);
 }
 
+/// #4375: SentinelOne lists a group's rule with its site's id, and it is not
+/// the site's: the site's own is created, or adopted beside it.
+#[test]
+fn a_marked_rule_in_a_group_of_the_site_is_never_adopted() {
+    let in_group = |run: &Run| {
+        run.console.hold(TWIN, UUID);
+        run.console.state().rules.get_mut(TWIN).unwrap()["groupId"] = json!("5");
+    };
+    let run = Run::new();
+    in_group(&run);
+    let outcome = run.send(&adoption(Operation::Create)).unwrap();
+    assert_eq!(calls(&run), strings(&["LIST", "POST"]));
+    assert_eq!(outcome.remote_id.as_deref(), Some(CREATED));
+    assert_eq!(outcome.events, []);
+
+    let run = Run::new();
+    in_group(&run);
+    run.console.hold(HELD, UUID);
+    let outcome = run.send(&adoption(Operation::Create)).unwrap();
+    assert_eq!(calls(&run), strings(&["LIST", &format!("PUT {HELD}")]));
+    assert_eq!(outcome.events, [adopted(HELD)]);
+}
+
 #[test]
 fn an_adoption_updates_or_disables_the_one_marked_rule_and_records_its_id() {
     for (operation, status) in [
@@ -943,7 +966,7 @@ fn the_delete_of_a_recorded_rule_the_console_lost_looks_it_up_when_it_names_its_
     );
     assert_eq!(outcome.events, [gone_event(STALE)]);
     assert!(outcome.gone());
-    // One carries it: it is deleted, and says so after the gone.
+    // One carries it: it is deleted, so no `rule_gone` (#4345).
     let run = Run::new();
     run.console.hold(HELD, UUID);
     run.console.hold(TWIN, OTHER_UUID);
@@ -959,7 +982,7 @@ fn the_delete_of_a_recorded_rule_the_console_lost_looks_it_up_when_it_names_its_
         ])
     );
     assert_eq!(outcome.remote_id, None);
-    assert_eq!(outcome.events, [gone_event(STALE), adopted(HELD)]);
+    assert_eq!(outcome.events, [adopted(HELD)]);
     assert_eq!(run.console.state().rules.keys().collect::<Vec<_>>(), [TWIN]);
 }
 
