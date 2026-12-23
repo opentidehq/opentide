@@ -19,7 +19,7 @@
 //!   surrogates are refused.
 //! - **Nested queries.** `field:{ … }` takes no value without a field.
 //!
-//! The tree has the kinds of Kibana's ([`crate::syntax`]), so the checks, the highlight and the
+//! The tree has the kinds of Kibana's (`syntax.rs`), so the checks, the highlight and the
 //! ECS checks read both.
 
 use crate::AnalyzeResult;
@@ -29,7 +29,7 @@ use crate::parser::{
     close,
 };
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
-use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
+use opentide_core::{ByteSpan, Diagnostic, LineIndex, Severity, codes};
 use opentide_parse::{
     Grammar, Input, LastParse, Lexeme, Marker, Parser, TokenSet, build, push_lexeme, tile,
 };
@@ -197,9 +197,10 @@ pub(crate) fn mixed_operators(
 }
 
 /// What Elasticsearch refuses in a quoted string, and whether it is a string that runs on past
-/// the end its author gave it.
+/// the end its author gave it. When the query `parses` all the same, such a string is a warning.
 pub(crate) fn quoted_string(
     token: &SyntaxToken,
+    parses: bool,
     lines: &LineIndex<'_>,
 ) -> Option<(Diagnostic, bool)> {
     let text = token.text();
@@ -217,15 +218,19 @@ pub(crate) fn quoted_string(
         // `"C:\\"` with a later quote: the pair is a backslash, and the `"` after it would
         // close the string for Kibana.
         if next == b'\\' && bytes.get(i + 2) == Some(&b'"') && i + 3 < bytes.len() {
-            return Some((
-                Diagnostic::error(
+            let severity = if parses {
+                Severity::Warning
+            } else {
+                Severity::Error
+            };
+            let mut d = Diagnostic::error(
                     codes::KUERY_PARSE_ERROR,
                     "Elasticsearch reads the `\"` after a backslash as part of the string, even after `\\\\`, so this string runs on to a later quote; write the last backslash as `\\u005C`",
                     range(lines, ByteSpan::new(start + i, start + i + 2)),
                 )
-                .with_suggestion("\\u005C"),
-                true,
-            ));
+                .with_suggestion("\\u005C");
+            d.severity = severity;
+            return Some((d, !parses));
         }
         // The string's own `"` is no escaped character's.
         if next == b'u' && i + 2 < bytes.len() {

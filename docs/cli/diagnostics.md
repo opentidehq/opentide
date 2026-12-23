@@ -437,7 +437,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`kuery_free_text`](#kuery_free_text) | A value with no field searches every field. |
 | [`kuery_looks_like_lucene`](#kuery_looks_like_lucene) | The query reads like Lucene; language: lucene may be meant. |
 | [`kuery_lucene_syntax`](#kuery_lucene_syntax) | Lucene syntax inside a Kibana KQL (kuery) query. |
-| [`kuery_mixed_operators`](#kuery_mixed_operators) | and and or mixed without parentheses in ES\|QL's KQL(), where Elasticsearch gives them the same precedence. |
+| [`kuery_mixed_operators`](#kuery_mixed_operators) | `and` and `or` are mixed without parentheses in the string of `KQL()`, and Elasticsearch groups them otherwise than Kibana. |
 | [`kuery_parse_error`](#kuery_parse_error) | The Kibana KQL (kuery) query does not parse. |
 | [`kuery_question_mark`](#kuery_question_mark) | ? is a literal in Kibana KQL (kuery), not a single-character wildcard. |
 | [`kuery_quoted_wildcard`](#kuery_quoted_wildcard) | A wildcard inside quotes is a literal * in Kibana KQL (kuery). |
@@ -8372,22 +8372,22 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## kuery_mixed_operators
 
-and and or mixed without parentheses in ES|QL's KQL(), where Elasticsearch gives them the same precedence.
+`and` and `or` are mixed without parentheses in the string of `KQL()`, and Elasticsearch groups them otherwise than Kibana.
 
-Elasticsearch reads the string of `KQL("…")` with a grammar of its own. There `and` and `or` bind equally and group to the right, so `a:1 and b:2 or c:3` is `a:1 and (b:2 or c:3)`. Kibana's search bar and a `language: kuery` rule read the same text as `(a:1 and b:2) or c:3`. In a list of values they group to the left: `a:(1 or 2 and 3)` is `a:((1 or 2) and 3)`. The finding is reported only where the two readings differ.
+Elasticsearch reads the string of `KQL("…")` with a grammar of its own. There `and` and `or` bind equally and group to the right, so `a:1 and b:2 or c:3` is `a:1 and (b:2 or c:3)`. Kibana's search bar and a `language: kuery` rule read the same text as `(a:1 and b:2) or c:3`. In a list of values they group to the left: `a:(1 or 2 and 3)` is `a:((1 or 2) and 3)`. Only a query the two read differently is reported.
 
-Reported as a warning by the analysis engine in an ES|QL query, at the operator, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows it too.
+Reported by the analysis engine in an ES|QL query, at the operator: as a warning, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows it too.
 
 ### Example
 
-```esql
+```text illustrative
 FROM logs-* METADATA _id
 | WHERE KQL("host.name:a and user.name:b or user.name:c")
 ```
 
 ### How to fix
 
-Add parentheses around the clauses that belong together: `KQL("host.name:a and (user.name:b or user.name:c)")`, or `KQL("(host.name:a and user.name:b) or user.name:c")`. Then run `opentide lint --check queries` again.
+Add parentheses around the clauses that belong together: `KQL("host.name:a and (user.name:b or user.name:c)")` or `KQL("(host.name:a and user.name:b) or user.name:c")`. Then run `opentide lint --check queries` again.
 
 ## kuery_parse_error
 

@@ -103,6 +103,21 @@ fn the_two_grammars_refuse_different_queries() {
     }
 }
 
+/// A string that runs on past `\\\\"` is an error where the query then fails, and a warning where
+/// it parses all the same.
+#[test]
+fn a_string_that_runs_on_is_an_error_when_the_query_fails() {
+    for (query, severity) in [
+        (r#"a:"x\\" and b:"1""#, Severity::Error),
+        (r#"a:"x\\" y\""#, Severity::Warning),
+        (r#"a:"\\"""#, Severity::Warning),
+    ] {
+        let d = found(query, codes::KUERY_PARSE_ERROR);
+        assert_eq!(d.len(), 1, "{query}: {d:?}");
+        assert_eq!(d[0].severity, severity, "{query}");
+    }
+}
+
 /// A long run of `and`s and `or`s, or of `not`s, is read in one pass and gives a tree.
 #[test]
 fn long_runs_of_keywords_end() {

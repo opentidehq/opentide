@@ -74,7 +74,7 @@ pub(crate) fn analyze(
     // One walk over the tree (ADR 0014 §5a): it gathers the highlight, the
     // characters no token takes and the elements the checks read, which
     // run after it, in the walk's order, as they need every error token.
-    let walked = walk(root);
+    let walked = walk(root, !reader.is_kibana());
     // The characters no token takes (a lone `\`), sorted: a node glued to
     // one (`process\-name`) is part of the same broken word.
     let error_tokens = ErrorSpans::new(walked.error_tokens);
@@ -132,7 +132,9 @@ pub(crate) fn analyze(
                 }
                 K::QuotedString => {
                     let refused = (!reader.is_kibana())
-                        .then(|| elasticsearch::quoted_string(&token, &lines))
+                        .then(|| {
+                            elasticsearch::quoted_string(&token, parse.errors.is_empty(), &lines)
+                        })
                         .flatten();
                     match refused {
                         Some((d, runs_on)) => {
@@ -1317,8 +1319,9 @@ thread_local! {
     pub(crate) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Visits each element of `root` once, in preorder.
-fn walk(root: &SyntaxNode) -> Walked {
+/// Visits each element of `root` once, in preorder. `chains` are gathered when asked for: only
+/// Elasticsearch's reading checks them.
+fn walk(root: &SyntaxNode, chains: bool) -> Walked {
     let mut walked = Walked {
         spans: Vec::new(),
         error_tokens: Vec::new(),
@@ -1334,7 +1337,7 @@ fn walk(root: &SyntaxNode) -> Walked {
                 K::UnquotedLiteral | K::NestedQuery | K::RangeExpression | K::ValueExpression => {
                     walked.checked.push(NodeOrToken::Node(node));
                 }
-                K::AndQuery | K::AndList => walked.chains.push(node),
+                K::AndQuery | K::AndList if chains => walked.chains.push(node),
                 K::Error => walked.error_nodes.push(node),
                 _ => {}
             },

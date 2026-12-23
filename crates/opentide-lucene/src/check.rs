@@ -1072,8 +1072,9 @@ fn regexp_body(
         // Without a field, `query_string` searches every field (`*`), which
         // Elasticsearch runs leniently: the term matches nothing instead of
         // failing the query. Graylog's validator compiles every regex, so
-        // there it fails either way.
-        let fielded = has_field(ancestors) || dialect == Dialect::Graylog;
+        // there it fails either way, as it does in `QSTR` with `"lenient": false`.
+        let fielded = has_field(ancestors)
+            || matches!(dialect, Dialect::Graylog | Dialect::Esql { lenient: false });
         let lenient = dialect == Dialect::Esql { lenient: true };
         let refused = problem.severity == Severity::Error;
         let message = if lenient && refused {
@@ -1091,12 +1092,10 @@ fn regexp_body(
         };
         let mut d = Diagnostic::error(codes::LUCENE_REGEXP, message, cx.range(span));
         d.severity = match dialect {
-            Dialect::Elastic | Dialect::Graylog if fielded => problem.severity,
-            _ if lenient && !refused => problem.severity,
-            Dialect::Esql { lenient: false } if fielded => problem.severity,
-            Dialect::Elastic | Dialect::Graylog | Dialect::CarbonBlack | Dialect::Esql { .. } => {
-                Severity::Warning
-            }
+            Dialect::CarbonBlack => Severity::Warning,
+            _ if lenient && refused => Severity::Warning,
+            _ if fielded || lenient => problem.severity,
+            _ => Severity::Warning,
         };
         out.push(d);
         if problem.syntax {

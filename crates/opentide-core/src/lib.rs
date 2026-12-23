@@ -4287,7 +4287,7 @@ pub mod codes {
         KUERY_LOOKS_LIKE_LUCENE = "kuery_looks_like_lucene"
             => "The query reads like Lucene; language: lucene may be meant.";
         KUERY_MIXED_OPERATORS = "kuery_mixed_operators"
-            => "and and or mixed without parentheses in ES|QL's KQL(), where Elasticsearch gives them the same precedence.";
+            => "and and or mixed without parentheses in an ES|QL KQL() string, where Elasticsearch gives them the same precedence.";
         KUERY_RANGE_TYPE = "kuery_range_type" => "A range compares a value of the wrong type.";
 
         // --- Lucene.

@@ -12,7 +12,7 @@ use crate::check::gates::{Gate, span_of, text_of};
 use crate::check::{body_places, body_value, range, string_value};
 use crate::syntax::SyntaxKind as K;
 use crate::version::{Availability, StackTarget};
-use opentide_core::{ByteSpan, Diagnostic, LanguageId, LineIndex, Severity, codes};
+use opentide_core::{ByteSpan, Diagnostic, LanguageId, LineIndex, Position, Severity, codes};
 use opentide_kuery::elasticsearch::{self, NewerForm};
 use opentide_lucene::Dialect;
 use std::collections::HashMap;
@@ -20,6 +20,14 @@ use std::collections::HashMap;
 /// The highlight of the strings that hold a query, by where each string starts: its quotes and
 /// the tokens of the query.
 pub(crate) type InnerTokens = HashMap<usize, Vec<(ByteSpan, String)>>;
+
+/// Whether `text` starts with the letters of `KQL` or `QSTR`: a call of either may.
+fn starts_a_call(text: &str) -> bool {
+    ["kql", "qstr"].iter().any(|name| {
+        text.get(..name.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(name))
+    })
+}
 
 /// Which of the two functions, and so how Elasticsearch reads the string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,13 +76,21 @@ pub(crate) struct Embedded {
 /// The query of a call of `KQL` or `QSTR` whose first argument is a string literal. `None` for
 /// any other node, and for a string with an invalid escape, which is reported as that.
 pub(crate) fn query(node: &SyntaxNode, source: &str) -> Option<Embedded> {
-    if node.kind() != K::FUNCTION_CALL {
+    // The name is read from the text: most calls are neither, and reading a child allocates.
+    if node.kind() != K::FUNCTION_CALL
+        || !starts_a_call(source.get(span_of(node).start..).unwrap_or(""))
+    {
         return None;
     }
     let mut children = node.children();
     let function = Function::named(text_of(&children.next()?, source))?;
     let argument = children.next().filter(|n| n.kind() == K::STRING)?;
     let literal = span_of(&argument);
+    // `KQL("a:"b"")`: a quote inside ended the string, so its text is not the query meant.
+    let after = source.get(literal.end..)?.trim_start().chars().next();
+    if !matches!(after, None | Some(',' | ')' | '/')) {
+        return None;
+    }
     let raw = text_of(&argument, source);
     let text = string_value(raw)?;
     let (body, places) = if raw.starts_with("\"\"\"") {
@@ -130,7 +146,10 @@ impl Embedded {
         found
             .into_iter()
             .map(|mut d| {
-                let inner = ByteSpan::new(lines.offset(d.range.start), lines.offset(d.range.end));
+                let inner = ByteSpan::new(
+                    offset_of(&lines, &self.text, d.range.start),
+                    offset_of(&lines, &self.text, d.range.end),
+                );
                 d.range = range(source, self.span(inner));
                 d.suggestion = d.suggestion.and_then(|fix| self.written(&fix));
                 d
@@ -262,6 +281,27 @@ impl Embedded {
     }
 }
 
+/// The byte offset of `position` in `text`, whose table `lines` is. `LineIndex::offset` scans a
+/// line that is not ASCII from its start, which is quadratic over the findings of a long line;
+/// the positions of the offsets are ordered, so a search finds it.
+fn offset_of(lines: &LineIndex<'_>, text: &str, position: Position) -> usize {
+    if text.is_ascii() {
+        return lines.offset(position);
+    }
+    let wanted = (position.line, position.character);
+    let (mut low, mut high) = (0, text.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let at = lines.position(middle);
+        if (at.line, at.character) < wanted {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
 /// The query inside `KQL("…")` or `QSTR("…")` that holds a cursor: what hover and completion
 /// read there instead of the ES|QL.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -348,16 +388,15 @@ fn open_string(before: &str) -> Option<(Function, usize)> {
 }
 
 /// Whether `string`, which ends at the cursor and whose first token is `token` bytes long,
-/// starts with a `"` or a `"""` nothing after it closes.
+/// starts with a `"` or a `"""` nothing after it closes. The text is read to its end only for a
+/// string that is open, so the calls before the cursor cost no more than their own strings.
 fn is_open(string: &str, token: usize) -> bool {
-    if string.contains(['\n', '\r']) {
-        return false;
-    }
-    if let Some(body) = string.strip_prefix("\"\"\"") {
-        return !body.contains("\"\"\"");
-    }
-    // One of two quotes just typed may be the start of `"""`, but reads as an empty string.
-    string.starts_with('"') && token == 1
+    let open = match string.strip_prefix("\"\"\"") {
+        Some(body) => !body.contains("\"\"\""),
+        // One of two quotes just typed may be the start of `"""`, but reads as an empty string.
+        None => string.starts_with('"') && token == 1,
+    };
+    open && !string.contains(['\n', '\r'])
 }
 
 #[cfg(test)]

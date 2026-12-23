@@ -94,6 +94,42 @@ fn a_qstr_string_is_checked_as_lucene() {
     assert!(found(r#"FROM i | WHERE QSTR("a:1 b", {"default_field": "c"})"#).is_empty());
 }
 
+/// A regexp with no field fails a strict query, and a range's operator is no part of its value.
+#[test]
+fn a_strict_qstr_fails_where_elasticsearch_does() {
+    assert_eq!(
+        one(r#"FROM i | WHERE QSTR("/cm[d/", {"lenient": false})"#).1,
+        Severity::Error
+    );
+    for options in ["", r#", {"lenient": false}"#] {
+        for text in ["event.duration:>=5", "source.ip:<10.0.0.9"] {
+            let query = format!(r#"FROM logs-* | WHERE QSTR("{text}"{options})"#);
+            assert!(found(&query).is_empty(), "{query}: {:?}", found(&query));
+        }
+    }
+}
+
+/// Quotes inside end the string early: the ES|QL error is the finding, not the half query's.
+#[test]
+fn a_string_a_quote_ends_early_is_not_read() {
+    let all = found(r#"FROM logs-* | WHERE KQL("source.ip:"10.0.0.0/8"")"#);
+    assert!(
+        all.iter().all(|d| d.0 == codes::ESQL_PARSE_ERROR),
+        "{all:?}"
+    );
+    assert!(!all.is_empty());
+}
+
+/// The offsets a search finds are the line table's, on every boundary of a text with lines.
+#[test]
+fn a_searched_offset_is_the_tables() {
+    let text = "a:é😀\nb:\"ü\" or 😀\n\n";
+    let lines = LineIndex::new(text);
+    for (at, _) in text.char_indices().chain([(text.len(), ' ')]) {
+        assert_eq!(offset_of(&lines, text, lines.position(at)), at);
+    }
+}
+
 /// A string with an invalid escape has no value: the escape is the one finding.
 #[test]
 fn an_invalid_escape_is_the_only_finding() {
