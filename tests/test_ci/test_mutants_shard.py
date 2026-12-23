@@ -18,6 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "ci" / "mutants-shard.sh"
 RUSTC_WRAPPER = ROOT / "scripts" / "ci" / "mutants-rustc-wrapper.sh"
+TEST_WRAPPER = ROOT / "scripts" / "ci" / "mutants-test-wrapper.sh"
 
 FAKE_CARGO = """#!/bin/sh
 # Stand-in for `cargo mutants`: records what it saw, then does what the case says.
@@ -208,6 +209,24 @@ def test_the_wrapper_keeps_a_lower_cap(tmp_path: Path) -> None:
             timeout=60,
         )
         assert done.stdout.strip() == str(expected), done.stderr
+
+
+@pytest.mark.skipif(shutil.which("prlimit") is None, reason="needs prlimit")
+@pytest.mark.parametrize("cap", [None, "1024"])
+@pytest.mark.parametrize("wrapper", [RUSTC_WRAPPER, TEST_WRAPPER], ids=lambda path: path.stem)
+def test_the_wrappers_keep_a_variable_named_after_a_binary_with_a_hyphen(
+    wrapper: Path, cap: str | None
+) -> None:
+    """Run 51216601945, seven shards: cargo gives rustc `CARGO_BIN_EXE_opentide-cli`, dash drops
+    a variable with such a name, and the baseline did not compile."""
+    name = "CARGO_BIN_EXE_opentide-cli"
+    caps = ("MUTANTS_RUSTC_AS_MB", "MUTANTS_TEST_AS_MB")
+    env = {key: value for key, value in os.environ.items() if key not in caps}
+    env |= {name: "/target/debug/opentide-cli"} | (dict.fromkeys(caps, cap) if cap else {})
+    done = subprocess.run(
+        [str(wrapper), "env"], env=env, capture_output=True, text=True, check=True, timeout=60
+    )
+    assert f"{name}=/target/debug/opentide-cli" in done.stdout.splitlines()
 
 
 def test_a_baseline_that_fails_once_and_passes_is_a_warning_naming_the_test(

@@ -186,6 +186,24 @@ fn names_args_tenants_duplicates_and_cycles() {
     assert!(one(split).is_empty());
 }
 
+/// The cycle is looked for in the tenant's own app: on `prod` (`search`), `a` has no `app` and
+/// calls `b` of `search`; on `es` (`ES`) it does not see that `b`.
+#[test]
+fn a_cycle_is_found_in_the_app_of_the_tenant_it_is_on() {
+    let on = |tenant: &str| {
+        format!(
+            "[[macros]]\nname = \"a\"\ndefinition = \"`b`\"\ntenants = [\"{tenant}\"]\n[[macros]]\nname = \"b\"\ndefinition = \"`a`\"\napp = \"search\"\ntenants = [\"{tenant}\"]\n"
+        )
+    };
+    let read = parse(&on("prod"), &tenants());
+    let messages: Vec<&str> = read.issues.iter().map(|i| i.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["the macros on tenant 'prod' call each other in a cycle: `a` → `b` → `a`"]
+    );
+    assert_eq!(codes(&parse(&on("es"), &tenants())), [] as [&str; 0]);
+}
+
 #[test]
 fn the_duplicate_is_reported_at_the_second_entry() {
     let text = "[[macros]]\nname = \"one\"\ndefinition = \"x\"\ntenants = [\"prod\"]\n[[macros]]\nname = \"one\"\ndefinition = \"y\"\ntenants = [\"prod\"]\n";

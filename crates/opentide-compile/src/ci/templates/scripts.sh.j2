@@ -2,18 +2,23 @@
     and the inflight shards: each macro is one script, its lines without a
     final newline. The provider templates place them with `indent`. -#}
 
-{#- Replace the checkout's deployment state with the default branch's, and
-    record it as a local commit the write-back builds on. -#}
+{% set record_dirs = ".opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros" %}
+{% set state_dirs = ".opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros" %}
+
+{#- Replace the checkout's deployment state and inflight records with the
+    default branch's (CI requirement 2: the fold reads the tip's records,
+    which the staging job published after this commit), and record it as a
+    local commit the write-back builds on. -#}
 {% macro overlay(fetch) -%}
 [[ fetch ]]
-for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
+for state_dir in [[ state_dirs ]] [[ record_dirs ]]; do
   rm -rf -- "$state_dir"
   git rm -r -q --cached --ignore-unmatch -- "$state_dir"
   if git cat-file -e "FETCH_HEAD:$state_dir" 2>/dev/null; then
     git checkout FETCH_HEAD -- "$state_dir"
   fi
 done
-if git diff --cached --quiet -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; then
+if git diff --cached --quiet -- [[ state_dirs ]] [[ record_dirs ]]; then
   state_base=$(git rev-parse HEAD)
 else
   state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
@@ -22,12 +27,27 @@ echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
 {%- endmacro %}
 
 {#- Stage the deployment state folders (the shards, the Sysdig Falco
-    definitions' state files and the Splunk search macros' state files),
-    deletions included. -#}
+    definitions' state files and the Splunk search macros' state files) and
+    the inflight records the fold edited (CI requirement 4), deletions
+    included. A record folder Git ignores never blocks the state commit:
+    the records it already tracks are staged, the job fails after the push
+    (`writeback_status`), and the log says what to change. -#}
 {% macro stage_states(pad="") -%}
-[[ pad ]]for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
+[[ pad ]]for state_dir in [[ state_dirs ]]; do
 [[ pad ]]  if [ -d "$state_dir" ] || [ -n "$(git ls-files -- "$state_dir")" ]; then
 [[ pad ]]    git add -A -- "$state_dir"
+[[ pad ]]  fi
+[[ pad ]]done
+[[ pad ]]for record_dir in [[ record_dirs ]]; do
+[[ pad ]]  if [ -d "$record_dir" ] || [ -n "$(git ls-files -- "$record_dir")" ]; then
+[[ pad ]]    if ! git add -A -- "$record_dir" 2>/dev/null; then
+[[ pad ]]      # Git refuses -u on a folder where it tracks nothing.
+[[ pad ]]      if [ -n "$(git ls-files -- "$record_dir")" ]; then
+[[ pad ]]        git add -u -- "$record_dir"
+[[ pad ]]      fi
+[[ pad ]]      echo "inflight_record_ignored: Git ignores $record_dir, so the fold's changes to records not yet committed there are left out of the deployment state commit. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+[[ pad ]]      writeback_status=1
+[[ pad ]]    fi
 [[ pad ]]  fi
 [[ pad ]]done
 {%- endmacro %}
@@ -69,7 +89,7 @@ opentide_state_exit() {
   exit_status=$?
   if [ "$state_published" -ne 1 ]; then
     echo "The deployment state did not reach the default branch. The vendor ids this run recorded are printed below and pushed to refs/opentide/deployment-state/<commit>; record them before the next deploy." >&2
-    git --no-pager diff "$state_commit^" "$state_commit" -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros >&2 || true
+    git --no-pager diff "$state_commit^" "$state_commit" -- [[ state_dirs ]] [[ record_dirs ]] >&2 || true
     [[ side_push ]] >&2 || true
   fi
   exit "$exit_status"
@@ -85,14 +105,30 @@ until [[ push ]]; do
   [[ fetch ]]
   if ! git rebase -q --onto FETCH_HEAD HEAD~1; then
     git rebase --abort
-    echo "The rule write-back conflicts with the default branch: pushing the deployment state alone so no vendor id is lost." >&2
-    writeback_status=1
     git reset -q --hard FETCH_HEAD
     if ! opentide deploy replay-state "$state_commit"; then
       echo "Could not replay the deployment state onto the default branch." >&2
       exit 1
     fi
 [[ stage_states("    ") ]]
+    # The rule write-back is kept when the default branch has not changed
+    # one of its files since this run's base: the conflict was in the state
+    # or a record a staging run published meanwhile, not in a rule.
+    git diff -z --name-only "$state_commit^" "$state_commit" -- [[ rules ]] > "$(git rev-parse --git-path opentide-rule-files)"
+    rules_conflict=0
+    while IFS= read -r -d '' rule_file; do
+      if ! git diff --quiet "$state_commit^" HEAD -- ":(literal)$rule_file"; then
+        rules_conflict=1
+      fi
+    done < "$(git rev-parse --git-path opentide-rule-files)"
+    if [ "$rules_conflict" -eq 1 ]; then
+      echo "The rule write-back conflicts with the default branch: pushing the deployment state alone so no vendor id is lost." >&2
+      writeback_status=1
+    else
+      while IFS= read -r -d '' rule_file; do
+        git checkout -q "$state_commit" -- ":(literal)$rule_file"
+      done < "$(git rev-parse --git-path opentide-rule-files)"
+    fi
     if git diff --staged --quiet; then
       echo "The default branch already holds this deployment state." >&2
       state_published=1
@@ -141,9 +177,6 @@ set -e
 )
 fi
 {%- endmacro %}
-
-{% set record_dirs = ".opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros" %}
-{% set state_dirs = ".opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros" %}
 
 {#- The staging deploy's view of the default branch (CI requirement 9): its
     deployment state, its name-keyed state and the inflight records, taken
@@ -201,10 +234,12 @@ touch "$(git rev-parse --git-path opentide-deploy-started)"
     Whatever stops it before the records are on the branch (a refusal, a
     failed fetch, commit or replay), the EXIT trap prints what the run
     recorded and pushes its commit to `refs/opentide/deployment-state/<commit>`
-    (requirement 6); `side_push` is that push, of `$record_commit`. -#}
-{% macro publish_records(push, fetch, side_push) -%}
+    (requirement 6); `side_push` is that push, of `$record_commit`, and
+    `message` the commit's message. It runs only once the deploy or retire
+    started (`deploy_started`). -#}
+{% macro publish_records(push, fetch, side_push, message="ci: record staging deployment [skip ci]") -%}
 if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
-  echo "The staging deploy did not start: no inflight record to publish."
+  echo "No deploy or retire started: no inflight record to publish."
   exit 0
 fi
 records_repo="$PWD"
@@ -217,14 +252,18 @@ opentide_records_exit() {
   exit_status=$?
   cd "$records_repo" || exit "$exit_status"
   if [ "$records_published" -ne 1 ]; then
-    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the staging cleanup cannot find its staging copies; a rerun of the job publishes them." >&2
+    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them; a rerun of the job publishes them." >&2
     if [ -n "$record_commit" ]; then
       echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
       git --no-pager diff "$record_commit^" "$record_commit" -- [[ record_dirs ]] >&2 || true
       [[ side_push ]] >&2 || true
     elif [ "$records_copied" -eq 1 ]; then
       echo "What they change on the default branch:" >&2
-      git -C "$records_tree" add -f -A -- [[ record_dirs ]] 2>/dev/null || true
+      for record_dir in [[ record_dirs ]]; do
+        if [ -d "$records_tree/$record_dir" ]; then
+          git -C "$records_tree" add -f -A -- "$record_dir" || true
+        fi
+      done
       git -C "$records_tree" --no-pager diff --staged -- [[ record_dirs ]] >&2 || true
     fi
   fi
@@ -244,7 +283,7 @@ records_copied=1
 cd "$records_tree" || exit
 for record_dir in [[ record_dirs ]]; do
   if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
-    echo "inflight_record_ignored: Git ignores $record_dir, so the staging run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+    echo "inflight_record_ignored: Git ignores $record_dir, so this run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
     exit 1
   fi
 done
@@ -254,7 +293,7 @@ if git diff --staged --quiet; then
   records_published=1
   exit 0
 fi
-git commit -q -m "ci: record staging deployment [skip ci]"
+git commit -q -m "[[ message ]]"
 record_commit=$(git rev-parse HEAD)
 record_conflict=0
 push_attempt=1
@@ -288,7 +327,7 @@ until [[ push ]]; do
       records_published=1
       exit "$record_conflict"
     fi
-    git commit -q -m "ci: record staging deployment [skip ci]"
+    git commit -q -m "[[ message ]]"
     record_commit=$(git rev-parse HEAD)
   fi
 done
@@ -299,21 +338,56 @@ fi
 exit "$record_conflict"
 {%- endmacro %}
 
-{#- Deploy to staging, then publish the inflight records whatever the
-    deploy's outcome, and keep the deploy's exit status, for a provider whose
-    script stops at the first failing line (GitLab; its `after_script`
-    publishes after a cancel, `publish_after_cancel`). -#}
-{% macro deploy_then_publish(deploy, push, fetch, side_push) -%}
+{#- The staging cleanup's checkout (CI requirement 10): the fetched tip of
+    the default branch, which `retire-staging` requires, kept as the commit
+    `publish_records` writes on. `branch` is a shell word. -#}
+{% macro cleanup_tip(branch) -%}
+git fetch origin "+refs/heads/[[ branch ]]:refs/remotes/origin/[[ branch ]]"
+git checkout -q --detach "refs/remotes/origin/[[ branch ]]"
+git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
+{%- endmacro %}
+
+{#- The staging cleanup's forge answers (CI requirement 10, deployment-state
+    "Forge answers"): `opentide deploy change-states` asks the forge, with the
+    job's read token, for the state of each change the inflight records name,
+    and writes them for `retire-staging --change-states`. When the forge
+    cannot be asked it writes no file, and the cleanup runs without one: a
+    closed change's staging copies then wait for the age rule. `when`, if
+    given, is the shell test under which the forge is asked. -#}
+{% macro forge_answers() -%}
+change_states="$(git rev-parse --git-path opentide-change-states.json)"
+if ! opentide deploy change-states --output "$change_states"; then
+  rm -f -- "$change_states"
+  change_states=""
+  echo "change_states_unanswered: the forge was not asked which recorded changes closed; retire-staging runs without --change-states, and a closed change's staging copies wait for the age rule (inflight_max_age)." >&2
+fi
+{%- endmacro %}
+{% macro ask_forge(when="") -%}
+{% if when -%}
+change_states=""
+if [[ when ]]; then
+  [[ forge_answers() | indent(2) ]]
+fi
+{%- else -%}
+[[ forge_answers() ]]
+{%- endif %}
+{%- endmacro %}
+
+{#- Run `deploy` (the staging deploy, or the cleanup's retire), then publish
+    the inflight records whatever its outcome, and keep its exit status, for
+    a provider whose script stops at the first failing line (GitLab; its
+    `after_script` publishes after a cancel, `publish_after_cancel`). -#}
+{% macro deploy_then_publish(deploy, push, fetch, side_push, what="Deploy", message="ci: record staging deployment [skip ci]") -%}
 deploy_status=0
 [[ deploy_started() ]]
 [[ deploy ]] || deploy_status=$?
 if [ "$deploy_status" -ne 0 ]; then
-  echo "Deploy failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
+  echo "[[ what ]] failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
 fi
 set +e
 (
 set -e
-[[ publish_records(push, fetch, side_push) ]]
+[[ publish_records(push, fetch, side_push, message) ]]
 )
 publish_exit=$?
 touch "$(git rev-parse --git-path opentide-publish-done)"
@@ -327,12 +401,12 @@ exit "$publish_exit"
 {#- GitLab's `after_script` of the staging job: the publish of a job
     cancelled or timed out once the deploy started, before its publish
     finished (CI requirement 9). -#}
-{% macro publish_after_cancel(push, fetch, side_push) -%}
+{% macro publish_after_cancel(push, fetch, side_push, what="the staging deploy", message="ci: record staging deployment [skip ci]") -%}
 if [ -f "$(git rev-parse --git-path opentide-deploy-started)" ] && [ ! -f "$(git rev-parse --git-path opentide-publish-done)" ]; then
-  echo "The job stopped after the staging deploy started and before its publish: publishing the inflight records it wrote." >&2
+  echo "The job stopped after [[ what ]] started and before its publish: publishing the inflight records it wrote." >&2
 (
 set -e
-[[ publish_records(push, fetch, side_push) ]]
+[[ publish_records(push, fetch, side_push, message) ]]
 )
 fi
 {%- endmacro %}

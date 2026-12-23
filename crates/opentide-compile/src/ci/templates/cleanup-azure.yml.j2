@@ -1,0 +1,97 @@
+{#- Azure Pipelines: `opentide-staging-cleanup.yml`, the staging cleanup
+    (deployment-state CI requirement 10), written with the staging job. A
+    pipeline of its own: create it from this file in Azure DevOps; its
+    schedule never starts the deploy pipeline. -#}
+{% import "scripts.sh.j2" as sh %}
+{% set identity = 'git config user.email "azure-pipelines@opentide.local"\ngit config user.name "azure-pipelines"' %}
+[[ cleanup_header ]]trigger: none
+pr: none
+
+# Every day: Azure DevOps is asked which recorded pull requests merged, are
+# open or closed (opentide deploy change-states, with System.AccessToken),
+# and the copies of those closed without merging are deleted, with every id
+# a record lists under displaced or duplicates. Azure runs no job when a
+# pull request closes, so this schedule is its cleanup. An open pull request
+# with no run for inflight_max_age (14 days by default), whose versions are
+# not on the default branch, counts as closed: its copies are deleted and
+# its next run deploys them again (raise inflight_max_age to wait longer).
+# Azure's answer comes first: a pull request it answers open is never
+# retired. A PREVIEW-only tenant's copies the default branch no longer holds
+# are pruned too. Records keyed by name (Falco definitions, Splunk macros)
+# are not read yet (#4383).
+schedules:
+  - cron: "[[ cleanup_cron ]]"
+    displayName: opentide staging cleanup
+    branches:
+      include:
+        - [[ branch | scalar(10) ]]
+    always: true
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+{% if variable_groups %}
+{% for group in variable_groups %}
+  - group: [[ group | scalar(4) ]]
+{% endfor %}
+  - name: OPENTIDE_REPO_ROOT
+    value: $(Build.SourcesDirectory)
+  - name: OPENTIDE_DEFAULT_BRANCH
+    value: [[ branch | scalar(10) ]]
+  - name: OPENTIDE_VERSION
+    value: [[ version_json ]]
+{% else %}
+  OPENTIDE_REPO_ROOT: $(Build.SourcesDirectory)
+  OPENTIDE_DEFAULT_BRANCH: [[ branch | scalar(4) ]]
+  OPENTIDE_VERSION: [[ version_json ]]
+{% endif %}
+
+# A deployment job on the staging environment, as the staging deploy is: an
+# Exclusive Lock check on `staging` (Pipelines, Environments, staging,
+# Approvals and checks) makes a cleanup and a staging deploy wait for each
+# other.
+jobs:
+  - deployment: staging_cleanup
+    displayName: Delete closed pull requests' staging copies
+    environment: staging
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - download: none
+            - checkout: self
+              persistCredentials: true
+              fetchDepth: 0
+            - task: UsePythonVersion@0
+              inputs:
+                versionSpec: '[[ python ]]'
+            - script: [[ pip ]]
+              displayName: Install opentide
+            - script: |
+                set -e
+                [[ sh.reset_markers() ]]
+                set -- [[ credentials | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                [[ sh.cleanup_tip(branch) | indent(16) ]]
+                [[ sh.ask_forge() | indent(16) ]]
+                echo "##vso[task.setvariable variable=OPENTIDE_RETIRE_STARTED]true"
+                [[ sh.deploy_started() ]]
+                [[ staging_retire ]]
+              displayName: Delete the staging copies
+              env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+{% for name in credentials %}
+                [[ name | scalar(16) ]]: $([[ name ]])
+{% endfor %}
+            # A retire that failed, was cancelled or timed out still
+            # publishes the records it changed (CI requirement 9).
+            - script: |
+                set -e
+                set -- OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                [[ identity | indent(16) ]]
+                [[ sh.azure_push_setup() | indent(16) ]]
+                [[ sh.publish_records("opentide_push HEAD:" ~ branch, "git fetch origin " ~ branch, 'opentide_push "$record_commit:refs/opentide/deployment-state/$record_commit"', "ci: staging cleanup [skip ci]") | indent(16) ]]
+              displayName: Publish the inflight records
+              condition: and(always(), eq(variables['OPENTIDE_RETIRE_STARTED'], 'true'))
+              env:
+                OPENTIDE_PUSH_URL: $(OPENTIDE_PUSH_URL)

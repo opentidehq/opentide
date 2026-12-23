@@ -1167,6 +1167,27 @@ fn put_displaced(record: &mut DeploymentRecord, platform: &str, list: Vec<serde_
         .insert("t".into(), list);
 }
 
+/// A list out of order and one that repeats a change are told apart, at the change after the
+/// one it is compared with.
+#[test]
+fn a_change_list_says_whether_it_repeats_or_is_out_of_order() {
+    let problem = |list: &[Change]| {
+        check_change_list(Path::new("/ws/r.json"), "changes.p.t", list, true)
+            .map_err(|error| error.message)
+    };
+    assert_eq!(problem(&[pr(1), pr(3), pr(4)]), Ok(()));
+    let unsorted = problem(&[pr(1), pr(3), pr(2)]).expect_err("out of order");
+    assert!(
+        unsorted.contains("changes.p.t[2] is out of order (sorted by platform, then number)"),
+        "{unsorted}"
+    );
+    let repeated = problem(&[pr(1), pr(3), pr(3)]).expect_err("repeated");
+    assert!(
+        repeated.contains("changes.p.t[2] repeats a change"),
+        "{repeated}"
+    );
+}
+
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of cases")]
 fn save_writes_what_load_reads_back_and_refuses_the_rest_before_writing() {

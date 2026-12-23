@@ -57,6 +57,7 @@ const PIPELINE_INLINE_LIMIT: usize = 128 * 1024;
 fn inline_limit(path: &str) -> usize {
     let pipeline = path.ends_with(".gitlab-ci.yml")
         || path.ends_with("azure-pipelines.yml")
+        || path.ends_with("opentide-staging-cleanup.yml")
         || path.contains(".github/workflows/");
     if pipeline {
         PIPELINE_INLINE_LIMIT

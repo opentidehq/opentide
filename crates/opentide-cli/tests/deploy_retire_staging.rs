@@ -541,6 +541,32 @@ fn a_change_without_a_forge_is_refused_outside_ci() {
     assert!(!record.exists());
 }
 
+/// On Azure Pipelines the number belongs to the repository's host: a record
+/// of a GitHub pull request is retired where the pipeline builds a GitHub
+/// repository, and kept where it builds one of Azure Repos.
+#[test]
+fn an_azure_pipelines_change_belongs_to_the_repositorys_host() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let args = Args {
+        forge: None,
+        ..closed_41()
+    };
+    let azure = |provider| {
+        [
+            ("TF_BUILD", "True"),
+            ("BUILD_REPOSITORY_PROVIDER", provider),
+        ]
+    };
+    let report = retire(ws.path(), &args, &azure("TfsGit"));
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(record.exists());
+    let report = retire(ws.path(), &args, &azure("GitHub"));
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(!record.exists());
+}
+
 /// A record that does not read is kept, fails the run, and makes every
 /// other record's ownership unknown: no copy is deleted on its strength.
 #[test]

@@ -17,13 +17,43 @@ use std::process::{Command, Output};
 
 use indexmap::IndexMap;
 use opentide_compile::Json;
-use opentide_compile::ci::{DriftOptions, Options, Provider, render};
+use opentide_compile::ci::{DriftOptions, Options, Provider, render, render_cleanup};
 use opentide_workspace::MemoryFs;
 use opentide_workspace::state::inflight::{Change, DeploymentRecord, Forge};
 use opentide_workspace::state::shard::ExternalId;
 
 const UUID: &str = "00000000-0000-4000-8003-000000000041";
 const RECORD: &str = ".opentide/inflight/deployment/00000000-0000-4000-8003-000000000041.json";
+
+/// The GitHub pipeline `setup ci` writes for a SentinelOne workspace.
+fn options() -> Options {
+    Options {
+        provider: Provider::GitHub,
+        platforms: vec!["sentinel_one".into()],
+        staging: true,
+        inflight: true,
+        sharing: false,
+        lint_changed: false,
+        explorer_pages: false,
+        python_version: "3.12".into(),
+        opentide_version: "1.0.0".into(),
+        default_branch: "main".into(),
+        docs_output: "docs".into(),
+        rules_folder: "objects/rules".into(),
+        credentials: IndexMap::new(),
+        sharing_credentials: Vec::new(),
+        variable_groups: Vec::new(),
+        app_token: false,
+        prune: true,
+        drift: false,
+        drift_options: DriftOptions::default(),
+        backtest: false,
+        backtest_platforms: Vec::new(),
+        backtest_credentials: IndexMap::new(),
+        shared_tenants: Vec::new(),
+        user_region: None,
+    }
+}
 
 /// The stand-in deploy's "exit" that kills the job's shell instead.
 const KILLED: i32 = -9;
@@ -59,70 +89,76 @@ fn gitlab_scripts() -> (String, String) {
     (script.join("\n"), items("after_script").join("\n"))
 }
 
-/// The deploy_staging job's two steps of the GitHub workflow `setup ci`
-/// writes: the deploy's script, then the publish's, which runs whatever the
-/// deploy's outcome (`always()`).
-fn scripts() -> (String, String) {
-    let text = render(&options()).unwrap();
-    let document = opentide_schema::node::load(&text).unwrap();
+/// The two steps of *job* in the GitHub workflow *text*: *first*'s script,
+/// then the publish's, which runs whatever *first*'s outcome (`always()`
+/// once the step whose id is *id* ran).
+fn steps_of(text: &str, job: &str, first: &str, id: &str) -> (String, String) {
+    let document = opentide_schema::node::load(text).unwrap();
     let root = Json::from_node(document.root_node().unwrap());
     let steps = root
         .get("jobs")
-        .and_then(|jobs| jobs.get("deploy_staging"))
+        .and_then(|jobs| jobs.get(job))
         .and_then(|job| job.get("steps"))
         .and_then(Json::as_array)
         .unwrap();
-    let run = |name: &str| {
-        let step = steps
+    let named = |name: &str| {
+        steps
             .iter()
             .find(|step| step.get("name").and_then(Json::as_str) == Some(name))
-            .unwrap();
-        step.get("run").and_then(Json::as_str).unwrap().to_owned()
+            .unwrap()
     };
-    let publish = steps
-        .iter()
-        .find(|step| {
-            step.get("name").and_then(Json::as_str) == Some("Publish the inflight records")
-        })
-        .unwrap();
+    let run = |name: &str| {
+        named(name)
+            .get("run")
+            .and_then(Json::as_str)
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(named(first).get("id").and_then(Json::as_str), Some(id));
     assert_eq!(
-        publish.get("if").and_then(Json::as_str),
-        Some("${{ always() && steps.deploy.outcome != 'skipped' }}")
+        named("Publish the inflight records")
+            .get("if")
+            .and_then(Json::as_str),
+        Some(format!("${{{{ always() && steps.{id}.outcome != 'skipped' }}}}").as_str())
     );
-    (
-        run("Deploy staging to reviewed tenants"),
-        run("Publish the inflight records"),
+    (run(first), run("Publish the inflight records"))
+}
+
+/// The deploy_staging job's two steps of the GitHub workflow `setup ci`
+/// writes: the deploy's script, then the publish's.
+fn scripts() -> (String, String) {
+    steps_of(
+        &render(&options()).unwrap(),
+        "deploy_staging",
+        "Deploy staging to reviewed tenants",
+        "deploy",
     )
 }
 
-/// The workspace's `setup ci` options: GitHub, a SentinelOne staging tenant.
-fn options() -> Options {
-    Options {
-        provider: Provider::GitHub,
-        platforms: vec!["sentinel_one".into()],
-        staging: true,
-        inflight: true,
-        sharing: false,
-        lint_changed: false,
-        explorer_pages: false,
-        python_version: "3.12".into(),
-        opentide_version: "1.0.0".into(),
-        default_branch: "main".into(),
-        docs_output: "docs".into(),
-        rules_folder: "objects/rules".into(),
-        credentials: IndexMap::new(),
-        sharing_credentials: Vec::new(),
-        variable_groups: Vec::new(),
-        app_token: false,
-        prune: true,
-        drift: false,
-        drift_options: DriftOptions::default(),
-        backtest: false,
-        backtest_platforms: Vec::new(),
-        backtest_credentials: IndexMap::new(),
-        shared_tenants: Vec::new(),
-        user_region: None,
-    }
+/// The staging_cleanup job's two steps of the GitHub staging cleanup
+/// workflow `setup ci` writes beside the pipeline: the retire's, then the
+/// publish's.
+fn cleanup_scripts() -> (String, String) {
+    let (_, text) = render_cleanup(&options()).unwrap().unwrap();
+    steps_of(
+        &text,
+        "staging_cleanup",
+        "Delete closed pull requests' staging copies",
+        "retire",
+    )
+}
+
+/// A job of two steps, as Actions runs it: the second runs whatever the
+/// first's outcome, and the job fails with the first step that failed.
+fn job(first: Output, publish: Output) -> Output {
+    let mut output = if first.status.success() {
+        publish.clone()
+    } else {
+        first.clone()
+    };
+    output.stdout = [first.stdout, publish.stdout].concat();
+    output.stderr = [first.stderr, publish.stderr].concat();
+    output
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -255,19 +291,105 @@ impl Scene {
                 .output()
                 .unwrap()
         };
-        // The job: the deploy step, then the publish step whatever the
-        // deploy's outcome; the job fails with the first step that failed.
         let (deploy, publish) = scripts();
-        let deployed = step(&deploy);
-        let published = step(&publish);
-        let mut output = if deployed.status.success() {
-            published.clone()
-        } else {
-            deployed.clone()
+        job(step(&deploy), step(&publish))
+    }
+
+    /// The staging cleanup's job on this checkout, with a retire that
+    /// deletes the record and exits *exit*; *closed* is the pull request
+    /// the `closed` event names.
+    fn cleanup(&self, closed: Option<&str>, exit: i32) -> Output {
+        self.cleanup_on(closed, exit, None)
+    }
+
+    /// [`Self::cleanup`] with *first* ahead of the stand-in on `PATH`.
+    fn cleanup_on(&self, closed: Option<&str>, exit: i32, first: Option<&Path>) -> Output {
+        self.cleanup_with(closed, exit, first, None)
+    }
+
+    /// [`Self::cleanup`], the forge answering *answers*: a stand-in
+    /// `opentide deploy change-states` logs its arguments and writes them to
+    /// its `--output`, or fails when there are none (#4412).
+    fn cleanup_asking(&self, closed: Option<&str>, exit: i32, answers: Option<&str>) -> Output {
+        self.cleanup_with(closed, exit, None, answers)
+    }
+
+    /// [`Self::cleanup_on`] and [`Self::cleanup_asking`] in one.
+    fn cleanup_with(
+        &self,
+        closed: Option<&str>,
+        exit: i32,
+        first: Option<&Path>,
+        answers: Option<&str>,
+    ) -> Output {
+        let bin = self.dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let stub = bin.join("opentide");
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/bash\n\
+                 if [ \"$1 $2\" = \"deploy change-states\" ]; then\n\
+                 echo \"$*\" > '{asked}'\n\
+                 {answer}\n\
+                 fi\n\
+                 if [ \"$1 $2\" = \"deploy retire-staging\" ]; then\n\
+                 echo \"$*\" > '{args}'\n\
+                 if [ \"$3\" = --change-states ]; then cp \"$4\" '{read}'; fi\n\
+                 git rev-parse HEAD > '{head}'\n\
+                 rm -f '{record}'\n\
+                 exit {exit}\n\
+                 fi\n\
+                 echo \"unexpected: opentide $*\" >&2\n\
+                 exit 99\n",
+                asked = self.dir.path().join("asked").display(),
+                answer = answers.map_or_else(
+                    || "exit 1".to_owned(),
+                    |answers| format!("printf '%s' '{answers}' > \"$4\"; exit 0")
+                ),
+                args = self.dir.path().join("args").display(),
+                read = self.dir.path().join("read").display(),
+                head = self.dir.path().join("head").display(),
+                record = RECORD,
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let step = |script: &str| {
+            let mut command = Command::new("bash");
+            command
+                .args(["-e", "-c", script])
+                .current_dir(&self.work)
+                .env(
+                    "PATH",
+                    format!(
+                        "{}{}:{}",
+                        first.map_or(String::new(), |first| format!("{}:", first.display())),
+                        bin.display(),
+                        std::env::var("PATH").unwrap()
+                    ),
+                )
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("OPENTIDE_REPO_ROOT", &self.work)
+                .env_remove("CLOSED_UNMERGED")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE");
+            if let Some(number) = closed {
+                command.env("CLOSED_UNMERGED", number);
+            }
+            command.output().unwrap()
         };
-        output.stdout = [deployed.stdout, published.stdout].concat();
-        output.stderr = [deployed.stderr, published.stderr].concat();
-        output
+        let (retire, publish) = cleanup_scripts();
+        job(step(&retire), step(&publish))
+    }
+
+    fn logged(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.path().join(name))
+            .unwrap()
+            .trim()
+            .to_owned()
     }
 
     /// GitLab's `deploy_staging` on this checkout: its `before_script`'s
@@ -529,11 +651,16 @@ fn an_ignored_record_folder_fails_and_publishes_nothing() {
     let before = git(&scene.origin, &["rev-parse", "main"]);
     let output = scene.run(&[(RECORD, &record("100", &[41]))], None, 0);
     assert_eq!(code(&output), 1, "{output:?}");
+    let said = stderr(&output);
+    assert!(said.contains("inflight_record_ignored"), "{said}");
+    // The records it could not publish are printed, the other two folders
+    // being absent.
     assert!(
-        stderr(&output).contains("inflight_record_ignored"),
-        "{}",
-        stderr(&output)
+        said.contains("What they change on the default branch:"),
+        "{said}"
     );
+    assert!(said.contains(&format!("+++ b/{RECORD}")), "{said}");
+    assert!(said.contains("\"sentinel_one\""), "{said}");
     assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
 }
 
@@ -662,9 +789,41 @@ fn a_record_that_does_not_replay_is_unpublished_and_kept() {
     assert_eq!(side_refs(&scene).len(), 1, "{said}");
 }
 
-/// A `git` on *bin* that fails `checkout FETCH_HEAD -- <dir>` (the overlay's
-/// restore of the default branch's records) and runs every other command.
-fn failing_overlay(scene: &Scene, dir: &str) -> std::path::PathBuf {
+#[test]
+fn the_cleanup_retires_on_the_tip_and_publishes_the_records_it_changed() {
+    let theirs = record("200", &[42]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &theirs)]);
+    // The checkout is a pull request's, behind a tip that moved on.
+    scene.advance(&[("README.md", "later\n")]);
+    let tip = git(&scene.origin, &["rev-parse", "main"]);
+    let output = scene.cleanup(Some("42"), 0);
+    assert_eq!(code(&output), 0, "{output:?}");
+    assert_eq!(
+        scene.logged("args"),
+        "deploy retire-staging --closed-unmerged 42"
+    );
+    assert_eq!(scene.logged("head"), tip);
+    let (files, message) = scene.last_commit();
+    assert_eq!(files, [RECORD]);
+    assert_eq!(message, "ci: staging cleanup [skip ci]");
+    assert!(scene.main(RECORD).is_none());
+    assert_eq!(scene.main("README.md").unwrap(), "later\n");
+}
+
+#[test]
+fn the_scheduled_cleanup_names_no_change_and_keeps_a_failed_retires_status() {
+    let theirs = record("200", &[42]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &theirs)]);
+    let output = scene.cleanup(None, 1);
+    assert_eq!(code(&output), 1, "{output:?}");
+    assert_eq!(scene.logged("args"), "deploy retire-staging");
+    // What the retire changed before it failed is still published.
+    assert!(scene.main(RECORD).is_none());
+}
+
+/// A `git` on the returned directory that fails `git <args>` exactly and
+/// runs every other command.
+fn failing_git(scene: &Scene, args: &str) -> std::path::PathBuf {
     let bin = scene.dir.path().join("broken-overlay");
     std::fs::create_dir_all(&bin).unwrap();
     let real = Command::new("sh")
@@ -677,7 +836,7 @@ fn failing_overlay(scene: &Scene, dir: &str) -> std::path::PathBuf {
         bin.join("git"),
         format!(
             "#!/bin/sh\n\
-             if [ \"$*\" = 'checkout FETCH_HEAD -- {dir}' ]; then echo 'checkout failed' >&2; exit 1; fi\n\
+             if [ \"$*\" = '{args}' ]; then echo 'git failed' >&2; exit 1; fi\n\
              exec {real} \"$@\"\n"
         ),
     )
@@ -700,11 +859,14 @@ fn a_deploy_step_that_dies_in_the_overlay_publishes_nothing() {
     assert_eq!(code(&output), 0, "{output:?}");
     let published = scene.main(RECORD).unwrap();
     let before = git(&scene.origin, &["rev-parse", "main"]);
-    let bin = failing_overlay(&scene, ".opentide/inflight/deployment");
+    let bin = failing_git(
+        &scene,
+        "checkout FETCH_HEAD -- .opentide/inflight/deployment",
+    );
     let output = scene.run_on(&[], None, 0, Some(&bin));
     assert_ne!(code(&output), 0, "{output:?}");
     let said = String::from_utf8_lossy(&output.stdout);
-    assert!(said.contains("The staging deploy did not start"), "{said}");
+    assert!(said.contains("No deploy or retire started"), "{said}");
     assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
     assert_eq!(scene.main(RECORD).unwrap(), published);
     assert!(side_refs(&scene).is_empty());
@@ -736,4 +898,64 @@ fn gitlab_publishes_from_after_script_only_when_the_deploy_was_cancelled() {
         "{after:?}"
     );
     assert_eq!(scene.main(RECORD).as_deref(), Some(second.as_str()));
+}
+
+/// A cleanup that stops before its retire started (here, its checkout of
+/// the tip) publishes nothing, whatever markers an earlier cleanup left in
+/// the same checkout.
+#[test]
+fn a_cleanup_that_stops_before_its_retire_publishes_nothing() {
+    let theirs = record("200", &[42]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &theirs)]);
+    let output = scene.cleanup(Some("42"), 0);
+    assert_eq!(code(&output), 0, "{output:?}");
+    scene.advance(&[(RECORD, &record("300", &[43]))]);
+    let before = git(&scene.origin, &["rev-parse", "main"]);
+    let bin = failing_git(&scene, "checkout -q --detach refs/remotes/origin/main");
+    let output = scene.cleanup_on(Some("43"), 0, Some(&bin));
+    assert_ne!(code(&output), 0, "{output:?}");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("No deploy or retire started"), "{said}");
+    assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
+    assert!(side_refs(&scene).is_empty());
+}
+
+/// The schedule asks the forge (#4412) and hands its answers to the retire,
+/// from a file outside the working tree.
+#[test]
+fn the_scheduled_cleanup_passes_the_forges_answers_to_the_retire() {
+    let theirs = record("200", &[42]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &theirs)]);
+    let answers = r#"{"github":{"42":"closed"}}"#;
+    let output = scene.cleanup_asking(None, 0, Some(answers));
+    assert_eq!(code(&output), 0, "{output:?}");
+    let asked = scene.logged("asked");
+    let file = asked
+        .strip_prefix("deploy change-states --output ")
+        .unwrap();
+    assert!(file.contains(".git/"), "{file}");
+    assert_eq!(
+        scene.logged("args"),
+        format!("deploy retire-staging --change-states {file}")
+    );
+    assert_eq!(scene.logged("read"), answers);
+    assert!(
+        !stderr(&output).contains("change_states_unanswered"),
+        "{output:?}"
+    );
+}
+
+/// A pull request's `closed` event names its own number: the forge is not
+/// asked, so an answer that lags the event cannot refuse the retire.
+#[test]
+fn the_closed_event_does_not_ask_the_forge() {
+    let theirs = record("200", &[42]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &theirs)]);
+    let output = scene.cleanup_asking(Some("42"), 0, Some(r#"{"github":{"42":"open"}}"#));
+    assert_eq!(code(&output), 0, "{output:?}");
+    assert!(!scene.dir.path().join("asked").exists());
+    assert_eq!(
+        scene.logged("args"),
+        "deploy retire-staging --closed-unmerged 42"
+    );
 }

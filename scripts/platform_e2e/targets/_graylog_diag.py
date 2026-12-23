@@ -275,8 +275,9 @@ def immutable(run: Any, action: str) -> None:
 def create_unconfirmed(run: Any) -> None:
     """A create whose answer is lost (a proxy that executes ``POST /api/events/definitions`` and
     drops the connection): deploy says ``graylog_create_unconfirmed`` and does not retry, so there
-    is exactly one definition, the shard binds nothing, and the documented recovery works: record
-    the id under ``platforms.graylog.<tenant>`` and commit, after which deploy updates it."""
+    is exactly one definition and the shard binds nothing; the next deploy finds it by its marker
+    and adopts it, creating none. Recording an id by hand works too: put it under
+    ``platforms.graylog.<tenant>`` and commit, after which deploy updates it."""
     version = server_version(run)
     ex = run.session.exports
 
@@ -303,12 +304,13 @@ def create_unconfirmed(run: Any) -> None:
                 "on 7.2 it carries the tag the message tells a person to search",
             )
         again = sp.deploy("--all")
-        run.expect(
-            sp.titled() >= 1 and again.exit_code in (0, 1),
-            "another deploy does not crash",
-        )
+        run.expect(again.exit_code == 0, "the next deploy exits 0", message=again.get("message"))
+        run.expect(sp.titled() == 1, "and creates no second definition", seen=sp.titled())
+        run.expect(sp.row(again, rule).get("adopted") is True, "it adopts the one it finds")
         if held is not None:
-            # the documented recovery: delete it and deploy again
+            run.expect(
+                sp.bound(rule) == held["vendor_id"], "and binds its id", bound=sp.bound(rule)
+            )
             for item in graylog.list_rules(ex, sp.own_prefix):
                 graylog.delete_rule(ex, item["vendor_id"])
     with space(run, "recovered") as sp:
