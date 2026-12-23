@@ -460,9 +460,12 @@ pub(super) fn bound_on(
         }
         match bound.owner {
             RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
-            // Only a run that writes the records takes an id back.
+            // A run that persists state takes an id back only when another
+            // change's run took the binding from it, not when the fold set it
+            // aside: a merge it could not confirm.
             RecordOwner::Retiring => {
-                retiring.push((bound.id, bound.duplicate_of.filter(|_| staging)));
+                let back = staging || bound.beside_binding;
+                retiring.push((bound.id, bound.duplicate_of.filter(|_| back)));
             }
         }
     }
@@ -501,8 +504,8 @@ pub(super) struct Bound {
     pub ids: Vec<(String, String)>,
     /// The ids under a record's `displaced` or `duplicates`, which no rule
     /// adopts, each with the one rule that may: a Sysdig rule takes back an
-    /// id under its own record's `duplicates` in a run that writes the
-    /// records (deployment-state 1.38).
+    /// id under its own record's `duplicates`, in a run that persists state
+    /// only when the record binds another there (deployment-state 1.38).
     pub retiring: Vec<(String, Option<String>)>,
     /// The ids a shard's or a record's binding names as a Sysdig tuning,
     /// every rule's (this one's included): a binding names its tuning
@@ -568,8 +571,9 @@ mod tests {
     use super::{Bound, bound_on, echoed};
 
     /// A Sysdig rule takes back an id only its own record lists under
-    /// `duplicates`, in a run that writes the records: one another record
-    /// lists too, and any `displaced` one, stays excluded.
+    /// `duplicates`: one another record lists too, any `displaced` one, and
+    /// one named as the rule the record binds stay excluded. A run that
+    /// persists state takes it only from a record that binds another rule.
     #[test]
     fn only_the_rule_whose_record_lists_a_duplicate_takes_it_back() {
         const ONE: &str = "00000000-0000-4000-8099-000000000001";
@@ -578,17 +582,24 @@ mod tests {
         let records = ws.path().join(".opentide/inflight/deployment");
         std::fs::create_dir_all(&records).unwrap();
         let entry = |id: &str| format!(r#"{{"id": "{id}", "name": "N{id}", "policies": []}}"#);
-        let record = |uuid: &str, duplicates: &[&str], displaced: &str| {
+        let record = |uuid: &str, bound: Option<&str>, duplicates: &[&str], displaced: &str| {
             let duplicates: Vec<String> = duplicates.iter().map(|id| entry(id)).collect();
+            let change = r#"{"number": 7, "platform": "github", "recorded_at": "2026-12-21T10:15:00+00:00", "url": "https://github.com/o/r/pull/7", "version": 1}"#;
+            let (platforms, changes) = bound.map_or_else(Default::default, |id| {
+                (
+                    format!(r#""sysdig": {{"lab": {}}}"#, entry(id)),
+                    format!(r#""sysdig": {{"lab": [{change}]}}"#),
+                )
+            });
             let text = format!(
-                r#"{{"object_uuid": "{uuid}", "platforms": {{}}, "changes": {{}}, "duplicates": {{"sysdig": {{"lab": [{}]}}}}, "displaced": {{"sysdig": {{"lab": [{}]}}}}, "schema": "inflight.deployment::1.0"}}"#,
+                r#"{{"object_uuid": "{uuid}", "platforms": {{{platforms}}}, "changes": {{{changes}}}, "duplicates": {{"sysdig": {{"lab": [{}]}}}}, "displaced": {{"sysdig": {{"lab": [{}]}}}}, "schema": "inflight.deployment::1.0"}}"#,
                 duplicates.join(", "),
                 entry(displaced)
             );
             std::fs::write(records.join(format!("{uuid}.json")), text).unwrap();
         };
-        record(ONE, &["43", "44"], "45");
-        record(TWO, &["44", "46"], "47");
+        record(ONE, None, &["43", "44"], "45");
+        record(TWO, None, &["44", "46"], "47");
         let others = |bound: &Bound, uuid: &str| -> Vec<String> {
             let mut ids: Vec<String> = bound.retired_elsewhere(uuid).collect();
             ids.dedup();
@@ -602,6 +613,19 @@ mod tests {
         let production = bound_on(ws.path(), "sysdig", "lab", false);
         assert_eq!(production.retiring_ids(), staging.retiring_ids());
         assert_eq!(others(&production, ONE), production.retiring_ids());
+        // The record binds 48, which another change's run made.
+        record(ONE, Some("48"), &["43", "44"], "45");
+        let production = bound_on(ws.path(), "sysdig", "lab", false);
+        assert_eq!(production.unknown, None);
+        assert_eq!(others(&production, ONE), ["44", "45", "46", "47"]);
+        // 43 and the bound rule of one name: two runs created it at once.
+        let path = records.join(format!("{ONE}.json"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("N48", "N43")).unwrap();
+        for staging in [true, false] {
+            let bound = bound_on(ws.path(), "sysdig", "lab", staging);
+            assert_eq!(others(&bound, ONE), bound.retiring_ids());
+        }
     }
 
     fn asked(operation: Operation) -> DeployRequest {

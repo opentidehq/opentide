@@ -312,8 +312,6 @@ fn old() -> Replaced {
     Replaced::new("42", OLD)
 }
 
-/// What deploying *rule* on *stand* came to, and the requests sent, as
-/// `METHOD path?query`.
 /// What a run that retired rule *id* reports it ended.
 fn retired(id: &str) -> OffTenant {
     OffTenant {
@@ -322,6 +320,8 @@ fn retired(id: &str) -> OffTenant {
     }
 }
 
+/// What deploying *rule* on *stand* came to, and the requests sent, as
+/// `METHOD path?query`.
 fn deploy(stand: &Stand, rule: &RuleDeploy) -> (RuleOutcome, Vec<String>) {
     let (outcome, requests) = deploy_with(stand, |cx| {
         block_on(async { deploy_rule(cx, rule).await })

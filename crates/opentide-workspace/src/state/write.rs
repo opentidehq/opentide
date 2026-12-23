@@ -339,12 +339,27 @@ pub fn inflight_sysdig(
                 .and_then(|tenants| tenants.get(tenant.trim()))
                 .is_some_and(|listed| listed.iter().any(|listed| id_of(listed) == id))
         };
-        let mut list: Vec<Value> = record
+        let held = record
             .duplicates
             .get(super::sysdig::PLATFORM)
             .and_then(|tenants| tenants.get(tenant.trim()))
-            .into_iter()
-            .flatten()
+            .cloned()
+            .unwrap_or_default();
+        // A rule taken back is still in the policies its entry lists, which
+        // this run did not know: the binding keeps them, for the next run to
+        // take it out of those the block does not name.
+        let mut taken_back = binding.clone();
+        for (_, listed) in held
+            .iter()
+            .filter_map(|listed| super::sysdig::read(listed).ok())
+            .filter(|(id, _)| *id == binding.id)
+        {
+            taken_back.recorded.policies.extend(listed.policies);
+            taken_back.recorded.policies.sort_unstable();
+            taken_back.recorded.policies.dedup();
+        }
+        let mut list: Vec<Value> = held
+            .iter()
             .filter(|listed| !named(id_of(listed)))
             .cloned()
             .collect();
@@ -358,7 +373,7 @@ pub fn inflight_sysdig(
             }
         }
         record.set_duplicates(super::sysdig::PLATFORM, tenant, list)?;
-        record.bind_sysdig(tenant, &binding, change.clone())
+        record.bind_sysdig(tenant, &taken_back, change.clone())
     })
     .map_err(|error| {
         StateError::new(
@@ -398,8 +413,9 @@ fn each_named(binding: &SysdigBinding) -> Vec<SysdigBinding> {
 /// the run could not write, and the rule it was still to retire when the
 /// shard's takes that place. The record wins over the shard only while it
 /// says its rule replaces the shard's, so it goes on saying so once the
-/// shard's rule is gone from the tenant: when this run retired it, or when
-/// the *former* binding already replaced it.
+/// shard's rule is gone from the tenant: when this run retired it, when the
+/// *former* binding already replaced it, or when this run found a tuning
+/// gone: a tuning has no marker, so only the record finds the new one.
 fn over_shard(
     binding: &SysdigBinding,
     former: Option<&SysdigBinding>,
@@ -413,8 +429,10 @@ fn over_shard(
     let held = former
         .and_then(|former| former.recorded.replaces.clone())
         .filter(|old| old.id == shards.id);
+    let tuning_gone =
+        binding.recorded.tuning && shards.recorded.tuning && ended.gone.contains(&shards.id);
     let retired = || {
-        ended.retired.contains(&shards.id).then(|| {
+        (tuning_gone || ended.retired.contains(&shards.id)).then(|| {
             Replaced::new(shards.id.clone(), shards.recorded.name.clone())
                 .with_tuning(shards.recorded.tuning)
         })
@@ -1358,6 +1376,7 @@ mod inflight_tests {
     /// The writes of deployment-state 1.38, one row each: the shard's
     /// binding, the record's, what the run bound and ended, then the record's
     /// binding and its `duplicates` (the ids, in order).
+    #[expect(clippy::too_many_lines, reason = "one table, a case a row")]
     #[test]
     fn a_sysdig_rule_the_record_stops_naming_is_listed_unless_it_is_gone_or_in_use() {
         type Bound<'b> = (&'b str, &'b str, Option<(&'b str, &'b str)>);
@@ -1489,6 +1508,34 @@ mod inflight_tests {
         }
     }
 
+    /// A tuning has no marker: once the shard's is found gone, only the
+    /// record's `replaces` leads the next run to the new one. A rule that is
+    /// no tuning, or replaces one, is found by its marker.
+    #[test]
+    fn a_tuning_found_gone_is_still_replaced_in_the_record() {
+        for (shards, binds) in [(true, true), (true, false), (false, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let of = |id: &str, tuning: bool| {
+                SysdigBinding::new(id, Recorded::new("Base", vec![]).with_tuning(tuning))
+            };
+            let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+            shard.set_sysdig("lab", &of("42", shards)).unwrap();
+            shard.save(&OsFs).unwrap();
+            let ended = OffTenant {
+                retired: vec![],
+                gone: vec!["42".to_owned()],
+            };
+            let bound = of("43", binds);
+            inflight_sysdig(&OsFs, ws, UUID, "lab", &bound, &ended, &change(7)).unwrap();
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            let mut expected = bound;
+            expected.recorded.replaces =
+                (shards && binds).then(|| Replaced::new("42", "Base").with_tuning(true));
+            assert_eq!(record.sysdig_binding("lab"), Some(expected));
+        }
+    }
+
     /// What the other readers make of a record a rule renamed twice left (44
     /// bound for the shard's 42, 43 listed), a tuning's the same. Closed: 44
     /// and 43 are deleted, 42 never. Merged: the shard takes 44 with its
@@ -1570,8 +1617,9 @@ mod inflight_tests {
         tuning.recorded.replaces = Some(Replaced::new("40", "Older").with_tuning(true));
         record.bind_sysdig("lab", &tuning, change(7)).unwrap();
         let entry = |id: &str| serde_json::json!({"id": id, "name": "Kept", "policies": []});
+        let in_seven = serde_json::json!({"id": "44", "name": "Kept", "policies": [7]});
         record
-            .set_duplicates("sysdig", "lab", vec![entry("41"), entry("44")])
+            .set_duplicates("sysdig", "lab", vec![entry("41"), in_seven])
             .unwrap();
         record.save(&OsFs).unwrap();
         let write = |id: &str| {
@@ -1595,21 +1643,22 @@ mod inflight_tests {
         let older =
             serde_json::json!({"id": "40", "name": "Older", "policies": [], "tuning": true});
         let new = serde_json::json!({"id": "43", "name": "New", "policies": [], "tuning": true});
-        let next = |id: &str| serde_json::json!({"id": id, "name": "Next", "policies": [101]});
+        // 44 is still in policy 7, which its entry listed, beside the run's.
+        let next = serde_json::json!({"id": "44", "name": "Next", "policies": [7, 101]});
         assert_eq!(
             write("44"),
             Some(vec![older.clone(), entry("41"), new.clone()])
         );
         assert_eq!(
             write("41"),
-            Some(vec![older.clone(), new.clone(), next("44")])
+            Some(vec![older.clone(), new.clone(), next.clone()])
         );
         let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
         record
             .set_displaced("sysdig", "lab", vec![entry("41")])
             .unwrap();
         record.save(&OsFs).unwrap();
-        assert_eq!(write("45"), Some(vec![older, new, next("44")]));
+        assert_eq!(write("45"), Some(vec![older, new, next]));
     }
 
     /// A record that replaces another rule than the shard's does not win: the

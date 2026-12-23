@@ -118,6 +118,7 @@ fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&st
         gone: false,
         marked: Vec::new(),
         lost: false,
+        ended: opentide_workspace::state::sysdig::OffTenant::default(),
     }
 }
 
@@ -223,19 +224,21 @@ fn sysdig_deploy_sends_the_documented_requests() {
     // Renamed: Sysdig keeps a rule's name on update, so the rule is
     // replaced (#3449): the new name checked free, rule 43 created and added
     // to the policy, then rule 42 taken out of it and deleted.
+    let mut replaced = ok_named(
+        renamed_name,
+        IdChange::Record("43".to_owned()),
+        Some(&[7]),
+        &[
+            "rule 43 created",
+            "joined policy 7 ('opentide managed detections')",
+            "left policy 7 ('opentide managed detections')",
+            "rule 42 deleted",
+        ],
+    );
+    replaced.ended.retired = vec!["42".to_owned()];
     assert_eq!(
         deploy(step(update("42"), "STAGING", renamed, &[POLICY])).unwrap(),
-        ok_named(
-            renamed_name,
-            IdChange::Record("43".to_owned()),
-            Some(&[7]),
-            &[
-                "rule 43 created",
-                "joined policy 7 ('opentide managed detections')",
-                "left policy 7 ('opentide managed detections')",
-                "rule 42 deleted"
-            ]
-        )
+        replaced
     );
     // Disabled: out of the policy.
     assert_eq!(

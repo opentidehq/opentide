@@ -522,7 +522,8 @@ impl DeployOutcome {
     }
 
     /// The Sysdig rules this deploy deleted or found gone, beside its
-    /// binding ([`Self::sysdig`]).
+    /// binding ([`Self::sysdig`]): what the crate's own tests read.
+    #[doc(hidden)]
     #[must_use]
     pub fn sysdig_ended(&self) -> Option<&opentide_workspace::state::sysdig::OffTenant> {
         self.sysdig.as_ref().map(|(_, ended)| ended)

@@ -14753,6 +14753,115 @@ fn sysdig_a_renamed_tuning_on_a_preview_only_tenant_is_created_once() {
     }
 }
 
+/// Pull request 7 renamed the rule the shard binds (43), then 41, with
+/// another name, took the record's binding (44) and 43 went to `duplicates`.
+/// The production run of 7's merge still takes 43 by its marker and retires
+/// 42: a listed rule whose name production deploys is not refused its name.
+#[test]
+fn sysdig_production_takes_a_rename_another_pull_requests_run_set_aside() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000321";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let rule_file = ws.path().join("objects/rules/a.yaml");
+    let renamed = std::fs::read_to_string(&rule_file).unwrap();
+    let other = renamed.replace("name: Recorded rule", "name: Third rule");
+    let record = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{uuid}.json"));
+    for (text, recorded) in [
+        (&renamed, ("43", vec![])),
+        (&other, ("44", vec!["43".to_owned()])),
+    ] {
+        std::fs::write(&rule_file, text).unwrap();
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        let (id, _, duplicates) = recorded_ids(ws.path(), uuid);
+        assert_eq!((id.as_str(), duplicates), recorded);
+        // The first of the two runs was pull request 7's.
+        if id == "43" {
+            let first = record_of(ws.path(), uuid)
+                .replace("\"number\": 41", "\"number\": 7")
+                .replace("/pull/41", "/pull/7");
+            std::fs::write(&record, first).unwrap();
+        }
+    }
+    std::fs::write(&rule_file, &renamed).unwrap();
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["43", "44"]);
+    let shard = shard_of(ws.path(), uuid);
+    assert!(shard.contains("\"id\": \"43\""), "{shard}");
+    assert!(!shard.contains("replaces"), "{shard}");
+}
+
+/// A tuning the shard binds, deleted by hand: the pull request's run creates
+/// it again, and reruns go by the new one rather than create another.
+#[test]
+fn sysdig_a_tuning_deleted_by_hand_is_created_again_once() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    // The tenant's one rule, 42, is not the tuning the shard binds, 40.
+    let stand = SysdigPolicies::new("Unrelated", &[]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000322";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "40", "name": "New base", "policies": [], "tuning": true}"#,
+    );
+    std::fs::write(
+        ws.path().join("objects/rules/a.yaml"),
+        rule(
+            "Recorded rule",
+            uuid,
+            "Recorded.",
+            "  sysdig:\n    schema: platform::sysdig::1.0\n    status: STAGING\n    \
+             append_to_rule: New base\n    condition: and not proc.name in (sh)\n",
+        ),
+    )
+    .unwrap();
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    for _ in 0..3 {
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(stand.rules(), ["42", "43"], "{err}");
+        assert_eq!(
+            recorded_ids(ws.path(), uuid),
+            ("43".to_owned(), Some("40".to_owned()), vec![])
+        );
+    }
+}
+
 /// A pull request rerun of a rule whose `from: signals` query names another
 /// rule: both bound in their inflight id records by an earlier run of the
 /// pull request, not the shard. The rule naming the other filters on the id

@@ -1391,8 +1391,13 @@ pub struct RecordBinding {
     pub tuning: bool,
     /// The rule whose record lists a Sysdig id under `duplicates`: a pull or
     /// merge request run of that rule may take the id back by its marker
-    /// (deployment-state 1.38). `None` for any other id.
+    /// (deployment-state 1.38). `None` for any other id, and for one whose
+    /// name the record's binding there has: that one is the rule's own.
     pub duplicate_of: Option<String>,
+    /// Whether the record of [`Self::duplicate_of`] binds another rule on
+    /// the tenant: a later run took the binding, so a run that persists
+    /// state may take this id back too, as one no record names.
+    pub beside_binding: bool,
 }
 
 /// Every id the inflight id records of *workspace* bind, in file then
@@ -1432,6 +1437,7 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                     owner: RecordOwner::Rule(record.object_uuid.clone()),
                     tuning,
                     duplicate_of: None,
+                    beside_binding: false,
                 });
             }
         }
@@ -1444,14 +1450,19 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                             .or_else(|| binding.get("id").and_then(Value::as_str))
                             .unwrap_or_default();
                         if !id.is_empty() {
+                            let own = record.sysdig.get(tenant);
+                            let name = |of: &Value| of.get("name").cloned();
+                            let back = duplicates
+                                && platform == sysdig::PLATFORM
+                                && own.is_none_or(|own| name(own) != name(binding));
                             ids.push(RecordBinding {
                                 platform: platform.clone(),
                                 tenant: tenant.clone(),
                                 id: id.to_owned(),
                                 owner: RecordOwner::Retiring,
                                 tuning: false,
-                                duplicate_of: (duplicates && platform == sysdig::PLATFORM)
-                                    .then(|| record.object_uuid.clone()),
+                                duplicate_of: back.then(|| record.object_uuid.clone()),
+                                beside_binding: back && own.is_some(),
                             });
                         }
                     }
