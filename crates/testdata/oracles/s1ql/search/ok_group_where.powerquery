@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | group web = estimate_distinct(dst.ip.address where dst.port.number in (80, 443)), high = pct(90, dst.port.number where dst.port.number > 1024) by hour = timebucket('1h')

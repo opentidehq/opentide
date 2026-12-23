@@ -1,0 +1,5 @@
+// prod:join_stage valid
+| sql left join a = (event.type = 'IP Connect' | group n = count() by endpoint.name),
+    b = (event.type = 'DNS Resolved' | group m = count() by endpoint.name)
+  on a.endpoint.name = b.endpoint.name
+| join (x = 1 | group 1 by k), (x = 2 | group 1 by k) on k

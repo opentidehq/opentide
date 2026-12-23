@@ -101,7 +101,7 @@ exclude_globs = [
 #   token that touches a reference without overlapping it would be one run with it. No token
 #   starts where a reference ends or ends where one starts. A quoted reference (`datamodel="X"`)
 #   sits between quotes, whose text field tokens skip.
-# - `within` (opentide-s1ql, check.rs:1145), `> BOUNDED_MAX` -> `>=`: at exactly 48 bytes
+# - `within` (opentide-s1ql, check.rs:1533), `> BOUNDED_MAX` -> `>=`: at exactly 48 bytes
 #   `bounded_osa` and `strsim::osa_distance` measure the same distance; the bound only says which
 #   one runs (the stack table holds 48 + 1 columns).
 # - `Schema::report` (opentide-cql, cps.rs:462), `> MAX_LISTED` -> `>=`: at exactly 8 names the
@@ -124,7 +124,7 @@ exclude_re = [
     "^bindings/node/src/backtest\\.rs:\\d+:\\d+: replace stringify -> ",
     "opentide-compile/src/backtest/schedule/cron\\.rs:\\d+:\\d+: replace [-+] with [-+*/] in days_around$",
     "opentide-spl/src/cim\\.rs:314:\\d+: replace < with <= in stage$",
-    "opentide-s1ql/src/check\\.rs:1145:\\d+: replace > with >= in within$",
+    "opentide-s1ql/src/check\\.rs:1533:\\d+: replace > with >= in within$",
     "opentide-cql/src/cps\\.rs:462:\\d+: replace > with >= in Schema<'s>::report$",
     "opentide-workspace/src/state/fold\\.rs:\\d+:\\d+: replace <impl serde::de::Visitor<'de> for UniqueVisitor>::visit_unit -> Result<Value, E> with Ok\\(Default::default\\(\\)\\)$",
     "opentide-connectors/src/tls\\.rs:277:\\d+: replace \\| with \\^ in der_element$",

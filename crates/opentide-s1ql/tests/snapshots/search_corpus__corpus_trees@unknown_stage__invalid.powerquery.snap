@@ -1,0 +1,22 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/unknown_stage__invalid.powerquery
+---
+QUERY@0..37
+  COMPARISON@0..25
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..25
+      STRING@13..25 "'IP Connect'"
+  WHITESPACE@25..26 "\n"
+  UNKNOWN_STAGE@26..37
+    PIPE@26..27 "|"
+    WHITESPACE@27..28 " "
+    SKIPPED@28..35 "'limit'"
+    WHITESPACE@35..36 " "
+    SKIPPED@36..37 "5"
+27..28: expected a command after `|`

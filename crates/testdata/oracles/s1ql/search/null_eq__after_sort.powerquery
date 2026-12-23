@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | sort timestamp | let host = endpoint.name | filter host = null

@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | union (event.type = 'IP Connect' | group n = count())

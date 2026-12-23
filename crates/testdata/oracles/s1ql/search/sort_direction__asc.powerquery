@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | group n = count() by endpoint.name | sort n asc | limit 3

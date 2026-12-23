@@ -1,0 +1,1 @@
+| sql join (| top 3 busiest = count() by endpoint.name), (| group n = count() by endpoint.name) on endpoint.name | columns endpoint.name, n

@@ -1,0 +1,3 @@
+// prod:sort_stage invalid
+| group n = count() by endpoint.name
+| sort

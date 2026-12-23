@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | inner join (event.type = 'IP Connect' | group n = count() by endpoint.name) on endpoint.name

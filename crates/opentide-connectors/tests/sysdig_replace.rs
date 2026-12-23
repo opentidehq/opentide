@@ -1653,3 +1653,115 @@ fn sysdig_a_kept_rename_renamed_again_or_taken_back_still_names_the_bound_rule()
         );
     }
 }
+
+/// sysdig-1.26 (deployment-state 1.35, row 3c): the rule this change made, renamed again while disabled,
+/// leaves its policies under the name it holds, and no third rule is made.
+/// Where this change made a tuning, its name is the tuned rule's: nothing is
+/// written.
+#[test]
+fn sysdig_a_kept_disable_renamed_again_disables_the_rule_the_change_made() {
+    const NEWER: &str = "opentide-scratch rule renamed twice";
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for tuning in [false, true] {
+        let stand = Stand::new(&[OLD, NEW], &[OLD]);
+        stand.hold(42, OLD, false).hold(43, NEW, tuning);
+        let request = DeployRequest::new(
+            "43",
+            Operation::Disable,
+            serde_json::to_vec(&body(NEWER, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["7".to_owned()]))
+        .with_recorded(Some(pending(&[7]).with_tuning(tuning)))
+        .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+            "deployment_state_shard_kept",
+            "this run cannot persist state: the bound rule is kept",
+        ))
+        .with_shard_bound("42");
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        let writes: Vec<&String> = sent
+            .iter()
+            .filter(|line| !line.starts_with("GET"))
+            .collect();
+        let seven = if tuning {
+            assert!(writes.is_empty(), "{sent:?}");
+            json!([OLD, NEW])
+        } else {
+            assert_eq!(writes, ["PUT /api/v2/policies/7"], "{sent:?}");
+            let binding = done.sysdig().unwrap();
+            assert_eq!(
+                (binding.id.as_str(), binding.recorded.name.as_str()),
+                ("43", NEW)
+            );
+            assert!(binding.recorded.policies.is_empty());
+            assert_eq!(binding.recorded.replaces, Some(old()));
+            json!([OLD])
+        };
+        assert_eq!(stand.names(7), seven);
+        assert_eq!(stand.names(9), json!([OLD]));
+        assert_eq!(stand.rules(), [42, 43]);
+        // One warning: the pending replacement's own does not say the rule
+        // the run disables "stays beside" the kept one.
+        assert_eq!(done.warnings.len(), 1, "{:?}", done.warnings);
+        let last = &done.warnings[0].message;
+        assert!(last.contains("creates no further rule"), "{last}");
+    }
+}
+
+/// #4341 review: a shard binding can carry a replacement of its own, a
+/// production replacement not yet finished (43 replacing 42). A run that keeps
+/// the shard's rule, renaming it again while disabled, writes nothing: 43
+/// stays in its policies, as it does when the shard's id is not known.
+#[test]
+fn sysdig_a_kept_disable_of_the_shards_rule_with_its_replacement_pending_writes_nothing() {
+    const NEWER: &str = "opentide-scratch rule renamed twice";
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for shard in [Some("43"), None] {
+        let stand = Stand::new(&[OLD, NEW], &[OLD]);
+        stand.hold(42, OLD, false).hold(43, NEW, false);
+        let request = DeployRequest::new(
+            "43",
+            Operation::Disable,
+            serde_json::to_vec(&body(NEWER, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["7".to_owned()]))
+        .with_recorded(Some(pending(&[7])))
+        .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+            "deployment_state_shard_kept",
+            "this run cannot persist state: the bound rule is kept",
+        ));
+        let request = match shard {
+            Some(id) => request.with_shard_bound(id),
+            None => request,
+        };
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        let writes: Vec<&String> = sent
+            .iter()
+            .filter(|line| !line.starts_with("GET"))
+            .collect();
+        assert!(writes.is_empty(), "{shard:?}: {sent:?}");
+        assert_eq!(stand.names(7), json!([OLD, NEW]), "{shard:?}");
+        assert_eq!(stand.rules(), [42, 43], "{shard:?}");
+        assert!(done.sysdig().is_none(), "{shard:?}");
+        let notes: Vec<&str> = done
+            .warnings
+            .iter()
+            .filter(|w| w.code == "deployment_state_shard_kept")
+            .map(|w| w.message.as_str())
+            .collect();
+        assert_eq!(notes.len(), 1, "{shard:?}: {:?}", done.warnings);
+        assert!(
+            notes[0].contains(&format!(
+                "keeps rule 43 ('{NEW}'), which deployment state binds: nothing was written"
+            )),
+            "{shard:?}: {notes:?}"
+        );
+    }
+}

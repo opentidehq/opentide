@@ -1,0 +1,3 @@
+// prod:transpose_stage valid
+| group n = count() by event.type, day = timebucket('1d')
+| transpose event.type on day with_totals limit 12

@@ -226,7 +226,7 @@ fn expected_exabeam(
 }
 
 /// The bodies of SentinelOne's block: the single-event query and each correlation sub-query
-/// (S1QL). A hunt of `system: sentinel_one` is PowerQuery and no query here.
+/// (S1QL). A hunt of `system: sentinel_one` is read with every other hunt.
 fn expected_sentinel_one(
     configurations: Option<Config<'_>>,
     add: &mut impl FnMut(String, LanguageId, &str, &str),
