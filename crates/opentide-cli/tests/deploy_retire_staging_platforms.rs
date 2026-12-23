@@ -914,17 +914,24 @@ const DEFENDER_RULES: &str = "https://graph.microsoft.com/beta/security/rules/de
 /// The Defender client secret of the replay, redacted in its requests.
 const DEFENDER_SECRET: &str = "replayed-defender-secret";
 
+/// Graph's not-found answer to the `DELETE` of [`DEFENDER_COPY`].
+fn defender_not_found() -> String {
+    json!({"error": {"code": "NotFound", "message": format!("Rule {DEFENDER_COPY} was not found")}})
+        .to_string()
+}
+
 /// Runs the command on a Defender record of *binding* against a replay of
-/// the Entra ID sign-in of `defender/query` and, when *delete* is some, the
-/// `DELETE` of [`DEFENDER_COPY`] answered with that status.
-fn retire_defender(binding: &str, delete: Option<u16>) -> Replayed {
+/// the Entra ID sign-in of `defender/query`, then one `DELETE` of
+/// [`DEFENDER_COPY`] for each of *deletes*, answered with its status and
+/// body.
+fn retire_defender(binding: &str, deletes: &[(u16, String)]) -> Replayed {
     let cassette =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/defender/query.json");
     let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
     let token = cassette.interactions[0].clone();
     let mut interactions = vec![token.clone()];
-    if let Some(status) = delete {
-        let mut deleted = token;
+    for (status, body) in deletes {
+        let mut deleted = token.clone();
         deleted.request.method = "DELETE".into();
         deleted.request.url = format!("{DEFENDER_RULES}/{DEFENDER_COPY}");
         deleted.request.headers = vec![
@@ -932,14 +939,8 @@ fn retire_defender(binding: &str, delete: Option<u16>) -> Replayed {
             ("content-type".to_owned(), "application/json".to_owned()),
         ];
         deleted.request.body = Body::Text(String::new());
-        deleted.response.status = status;
-        deleted.response.body = Body::Text(if status == 404 {
-            json!({"error": {"code": "NotFound",
-                "message": format!("Rule {DEFENDER_COPY} was not found")}})
-            .to_string()
-        } else {
-            String::new()
-        });
+        deleted.response.status = *status;
+        deleted.response.body = Body::Text(body.clone());
         interactions.push(deleted);
     }
     cassette.interactions = interactions;
@@ -976,7 +977,7 @@ fn retire_defender(binding: &str, delete: Option<u16>) -> Replayed {
 /// (`204`), and its record removed.
 #[test]
 fn microsoft_defender_deletes_a_closed_changes_copy_by_its_own_id() {
-    let run = retire_defender(DEFENDER_COPY, Some(204));
+    let run = retire_defender(DEFENDER_COPY, &[(204, String::new())]);
     assert_deleted(&run.report, DEFENDER_COPY, &run.record);
     assert_eq!(
         run.calls,
@@ -988,19 +989,19 @@ fn microsoft_defender_deletes_a_closed_changes_copy_by_its_own_id() {
     assert_eq!(run.mismatches, 0);
 }
 
-/// A `404` to the `DELETE` is a copy already gone: counted as deleted.
+/// A `404` to the `DELETE` is a copy already gone: counted as deleted,
+/// whether or not its body names the rule (the spec reads any `404` so).
 #[test]
 fn microsoft_defender_counts_a_404_as_gone() {
-    let run = retire_defender(DEFENDER_COPY, Some(404));
-    assert_deleted(&run.report, DEFENDER_COPY, &run.record);
-    assert_eq!(run.mismatches, 0);
+    for body in [defender_not_found(), String::new()] {
+        let run = retire_defender(DEFENDER_COPY, &[(404, body)]);
+        assert_deleted(&run.report, DEFENDER_COPY, &run.record);
+        assert_eq!(run.mismatches, 0);
+    }
 }
 
-/// Any other answer fails the copy, and the record keeps it for the next
-/// run.
-#[test]
-fn microsoft_defender_keeps_a_copy_graph_refuses_to_delete() {
-    let run = retire_defender(DEFENDER_COPY, Some(403));
+/// Defender's failure entry, the one the run reports.
+fn defender_failure(run: &Replayed) -> String {
     assert_eq!(
         run.report.outcome.exit_code,
         ExitCode::Failure,
@@ -1010,6 +1011,38 @@ fn microsoft_defender_keeps_a_copy_graph_refuses_to_delete() {
     assert!(run.record.exists());
     let failed = entries(&run.report, "staging_retire_failed");
     assert_eq!(failed.len(), 1, "{:?}", run.report);
+    field(&failed[0], "message").to_owned()
+}
+
+/// Any other answer fails the copy, and the record keeps it for the next
+/// run: the `DELETE` was sent, and Graph's refusal is the reason.
+#[test]
+fn microsoft_defender_keeps_a_copy_graph_refuses_to_delete() {
+    let run = retire_defender(DEFENDER_COPY, &[(403, String::new())]);
+    let message = defender_failure(&run);
+    assert!(message.contains("HTTP 403"), "{message}");
+    assert_eq!(
+        run.calls.last(),
+        Some(&format!("DELETE {DEFENDER_RULES}/{DEFENDER_COPY}"))
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A `503` is sent again, three times, as every Graph request is; still
+/// refused, the copy is kept.
+#[test]
+fn microsoft_defender_retries_a_busy_delete_then_keeps_the_copy() {
+    let busy = vec![(503, String::new()); 4];
+    let run = retire_defender(DEFENDER_COPY, &busy);
+    let message = defender_failure(&run);
+    assert!(message.contains("503"), "{message}");
+    let deletes = run
+        .calls
+        .iter()
+        .filter(|call| call.starts_with("DELETE"))
+        .count();
+    assert_eq!(deletes, 4, "{:?}", run.calls);
+    assert_eq!(run.mismatches, 0);
 }
 
 /// A binding that is not the rule's own id is never sent a request: left,
@@ -1017,7 +1050,7 @@ fn microsoft_defender_keeps_a_copy_graph_refuses_to_delete() {
 #[test]
 fn microsoft_defender_leaves_a_binding_that_is_not_the_rules_own_id() {
     let other = "opentide-00000000-0000-4000-8099-000000000202";
-    let run = retire_defender(other, None);
+    let run = retire_defender(other, &[]);
     assert_left_because(&run.report, other, &run.record, "not proven opentide's");
     assert!(
         !run.calls.iter().any(|call| call.starts_with("DELETE")),
