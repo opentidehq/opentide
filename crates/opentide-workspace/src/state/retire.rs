@@ -205,6 +205,13 @@ pub struct Facts<'f> {
     /// configuration cannot be read is an error, never "no", which would
     /// turn the guard off.
     pub release_tenant: &'f dyn Fn(&str, &str) -> Answer,
+    /// Whether the `RELEASE` guard reaches a copy on `(platform, tenant)`:
+    /// the tenant accepts `RELEASE`, or, on a platform whose retire searches
+    /// the whole organization (Carbon Black Cloud), a tenant of one
+    /// organization with it does (platform-carbon-black-cloud 1.10). Only the
+    /// guard asks it; a `PREVIEW`-only tenant's own prune asks
+    /// [`Facts::release_tenant`].
+    pub release_in_org: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
     /// holds the rule with a block whose status a `RELEASE` run deploys
     /// there, and the block is of the copy's kind.
@@ -407,7 +414,7 @@ fn guarded(
     (platform, tenant, id): (&str, &str, &str),
     held: Held,
 ) -> Answer {
-    if !(facts.release_tenant)(platform, tenant)? {
+    if !(facts.release_in_org)(platform, tenant)? {
         return Ok(false);
     }
     if derived(record, platform, id) {

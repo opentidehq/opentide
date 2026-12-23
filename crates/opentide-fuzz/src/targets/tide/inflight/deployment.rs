@@ -120,6 +120,7 @@ impl Answers {
             &retire::Facts {
                 closed: &|change| self.closed(change),
                 release_tenant: &|p, t| answer(self.release(p, t)),
+                release_in_org: &|p, t| answer(self.release(p, t)),
                 tip_deploys: &|p, t, copy| answer(self.deploys(p, t, copy)),
                 tip_targets: &|p, t| answer(self.targets(p, t)),
                 tip_derives: &|p, t, id| answer(self.derives(p, t, id)),

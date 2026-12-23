@@ -52,6 +52,7 @@ use opentide_schema::platforms::{PlatformId, PlatformKey};
 
 mod bitdefender;
 mod by_uuid;
+pub(crate) mod carbon_black;
 mod datadog;
 mod definitions;
 mod derived;

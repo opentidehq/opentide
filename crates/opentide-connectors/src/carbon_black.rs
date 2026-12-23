@@ -29,6 +29,8 @@ use crate::reply::{Member, lenient};
 use crate::retry::RetryPolicy;
 use crate::{HttpSettings, Secret};
 
+mod retire;
+
 /// The platform's identifier.
 pub const PLATFORM: &str = "carbon_black_cloud";
 
@@ -1472,6 +1474,33 @@ impl Prober for CarbonBlack {
 }
 
 impl Deployer for CarbonBlack {
+    /// A closed change's staging copy (platform-carbon-black-cloud 1.9,
+    /// retiring a closed pull request): every watchlist of the org is
+    /// listed, each distinct report id a watchlist without a `classifier`
+    /// lists is read once, and the one report whose `iocs_v2` holds the
+    /// binding's IOC id (the rule's uuid) alone is deleted. None, every
+    /// listed report read, is gone; one holding other IOCs too is left;
+    /// a report's own not-found (a JSON `404` naming its id) holds nothing.
+    ///
+    /// # Errors
+    ///
+    /// A listing or report that does not read as its shape, a failed read,
+    /// every listed report answering `404`, two or more reports holding the
+    /// IOC, or a `DELETE` Carbon Black Cloud refuses (the rule's failure:
+    /// the caller keeps the binding); a refused token or a connection that
+    /// fails (the tenant's).
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::StagedDelete,
+    ) -> BoxFuture<'a, Result<crate::connector::Retired, crate::connector::DeployError>> {
+        Box::pin(Self::retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+
     /// The organisation's `url`, `org_key` and `token`: nothing is sent.
     fn open<'a>(
         &'a self,

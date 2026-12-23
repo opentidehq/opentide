@@ -326,3 +326,239 @@ pub fn collision_message(title: &str, collisions: &[Collision]) -> (String, Stri
         "Rename one of the rules, or move it to another watchlist".to_owned(),
     )
 }
+
+/// `carbon_black_tenant_watchlist_shared`: a block that resolves to one
+/// watchlist on two tenants of one organization
+/// ([`ReportTarget::shared_watchlists`], an error of `validate`'s `schema`
+/// check, and of deploy on both tenants).
+pub const TENANT_WATCHLIST_SHARED: &str = "carbon_black_tenant_watchlist_shared";
+
+/// The Carbon Black Cloud organization a configured tenant reaches: its
+/// console `url` and its `org_key` (platform-carbon-black-cloud 1.10,
+/// "Tenants of one organization"), as written (`validate`) or as resolved
+/// (deploy, retire).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Organization {
+    /// The console `url`.
+    pub url: String,
+    /// The `org_key`.
+    pub org_key: String,
+}
+
+impl Organization {
+    /// Whether *self* and *other* are one organization: equal console URLs
+    /// as [`console_key`] reads them, and equal `org_key`s, surrounding white
+    /// space ignored. Two forms of one console must never read as two
+    /// organizations, which would turn retire's guard off and delete
+    /// production's report, so the comparison errs toward one organization.
+    #[must_use]
+    pub fn same(&self, other: &Self) -> bool {
+        self.org_key.trim() == other.org_key.trim()
+            && console_key(&self.url) == console_key(&other.url)
+    }
+}
+
+/// A console URL as two tenants are compared by it
+/// (platform-carbon-black-cloud 1.10): surrounding white space and every
+/// carriage return, line feed and tab removed (a secret's trailing newline,
+/// which the HTTP client ignores too), its trailing `/`s removed, its scheme
+/// and authority lower-cased, an empty userinfo, the scheme's default port
+/// (`443` for `https`, `80` for `http`) and the host's trailing `.` dropped,
+/// the rest as written.
+#[must_use]
+pub fn console_key(url: &str) -> String {
+    let url: String = url
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '\t'))
+        .collect();
+    let url = url.trim_end_matches('/');
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let authority = authority.to_ascii_lowercase();
+    let (userinfo, host_port) = match authority.rsplit_once('@') {
+        Some((userinfo, host_port)) => (Some(userinfo).filter(|u| !u.is_empty()), host_port),
+        None => (None, authority.as_str()),
+    };
+    // An IPv6 literal keeps its brackets, and its colons are not a port's.
+    let (host, port) = match host_port
+        .strip_prefix('[')
+        .and_then(|_| host_port.find(']'))
+    {
+        Some(end) => {
+            let (host, after) = host_port.split_at(end + 1);
+            (host, after.strip_prefix(':'))
+        }
+        None => match host_port.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (host_port, None),
+        },
+    };
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let default = match scheme.as_str() {
+        "https" => Some("443"),
+        "http" => Some("80"),
+        _ => None,
+    };
+    let port = port.filter(|port| !port.is_empty() && Some(*port) != default);
+    let mut key = format!("{scheme}://");
+    if let Some(userinfo) = userinfo {
+        key.push_str(userinfo);
+        key.push('@');
+    }
+    key.push_str(host);
+    if let Some(port) = port {
+        key.push(':');
+        key.push_str(port);
+    }
+    key.push_str(path);
+    key
+}
+
+/// A setup value as written, a variable reference in one form: `${NAME}`
+/// is `$NAME`, as the run resolves both.
+fn reference(written: &str) -> String {
+    match written
+        .strip_prefix("${")
+        .and_then(|inner| inner.strip_suffix('}'))
+    {
+        Some(name) => format!("${name}"),
+        None => written.to_owned(),
+    }
+}
+
+/// The organization of each `[[tenants]]` entry of the resolved
+/// `platforms/carbon_black_cloud.toml` that sets both `setup.url` and
+/// `setup.org_key` as text, by tenant name, as written: a variable
+/// reference (`$CBC_URL`, or `${CBC_URL}`, read as `$CBC_URL`) is its text.
+/// `platforms` is the resolved
+/// configuration's `platforms` table.
+pub fn organizations(
+    platforms: Option<Node<'_>>,
+) -> std::collections::HashMap<String, Organization> {
+    let Some(Value::Seq(tenants)) = platforms
+        .and_then(|platforms| platforms.get("carbon_black_cloud"))
+        .and_then(|platform| platform.get("tenants"))
+        .map(Node::value)
+    else {
+        return std::collections::HashMap::new();
+    };
+    tenants
+        .iter()
+        .filter_map(|tenant| {
+            let setup = tenant.get("setup")?;
+            Some((
+                tenant.get("name")?.as_str()?.to_owned(),
+                Organization {
+                    url: reference(setup.get("url")?.as_str()?),
+                    org_key: reference(setup.get("org_key")?.as_str()?),
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Two tenants of one organization on which a block resolves to one
+/// watchlist (`carbon_black_tenant_watchlist_shared`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedWatchlist {
+    /// The first of the two tenants, in the configuration's order.
+    pub tenant: String,
+    /// The second.
+    pub other: String,
+    /// The watchlist the block resolves to on both.
+    pub watchlist: String,
+}
+
+impl SharedWatchlist {
+    /// Whether *tenant* is one of the two.
+    #[must_use]
+    pub fn names(&self, tenant: &str) -> bool {
+        self.tenant == tenant || self.other == tenant
+    }
+}
+
+impl ReportTarget {
+    /// `carbon_black_tenant_watchlist_shared`: every two tenants the block
+    /// reaches (as [`ReportTarget::landings`] reads them, after the
+    /// *modifiers*) that are one organization (*one_org*, by tenant name)
+    /// and on which it resolves to the same watchlist, in the
+    /// configuration's order. Two such tenants would write one report: a
+    /// pull-request run on the staging tenant would overwrite production's
+    /// report, and retiring its copy would delete it
+    /// (platform-carbon-black-cloud 1.10).
+    pub fn shared_watchlists(
+        &self,
+        tenants: &[ConfiguredTenant],
+        modifiers: &[Modifier],
+        one_org: impl Fn(&str, &str) -> bool,
+    ) -> Vec<SharedWatchlist> {
+        let landings: Vec<(&str, String)> = self
+            .landings(tenants, modifiers)
+            .into_iter()
+            .filter_map(|(tenant, watchlist)| Some((tenant?, watchlist?)))
+            .collect();
+        let mut shared = Vec::new();
+        for (at, (tenant, watchlist)) in landings.iter().enumerate() {
+            for (other, theirs) in landings.iter().skip(at + 1) {
+                if watchlist == theirs && one_org(tenant, other) {
+                    shared.push(SharedWatchlist {
+                        tenant: (*tenant).to_owned(),
+                        other: (*other).to_owned(),
+                        watchlist: watchlist.clone(),
+                    });
+                }
+            }
+        }
+        shared
+    }
+}
+
+/// What `carbon_black_tenant_watchlist_shared` says of *shared*, and what to
+/// do.
+#[must_use]
+pub fn shared_watchlist_message(shared: &SharedWatchlist) -> (String, String) {
+    (
+        format!(
+            "the Carbon Black Cloud block deploys to the watchlist {} on the tenants {} and {}, \
+             which are one organization (the same console url and org_key): both would write \
+             one report, so a pull-request run on one would overwrite the other's report, and \
+             retiring its copy would delete it",
+            crate::vocab::quote(&shared.watchlist),
+            crate::vocab::quote(&shared.tenant),
+            crate::vocab::quote(&shared.other),
+        ),
+        "Give one of the tenants its own watchlist (its setup.watchlist, or a modifier that sets \
+         the block's watchlist there), or limit the block's tenants to one of them"
+            .to_owned(),
+    )
+}
+
+/// The `[[modifiers]]` of the resolved `platforms/carbon_black_cloud.toml`
+/// that load (`platforms` the resolved configuration's table), for the
+/// tenants *tenants*: a modifier may set the block's `watchlist` per tenant.
+pub fn configured_modifiers(
+    platforms: Option<Node<'_>>,
+    tenants: &[ConfiguredTenant],
+) -> Vec<Modifier> {
+    use crate::configuration::modifiers::{Scope, read};
+    let Some(listed) = platforms
+        .and_then(|platforms| platforms.get("carbon_black_cloud"))
+        .and_then(|platform| platform.get("modifiers"))
+    else {
+        return Vec::new();
+    };
+    let names: Vec<String> = tenants.iter().map(|tenant| tenant.name.clone()).collect();
+    read(
+        &Json::from_node(listed),
+        Scope {
+            platform: Some(crate::platforms::PlatformId::CarbonBlackCloud),
+            statuses: None,
+            tenants: Some(&names),
+        },
+    )
+    .0
+}

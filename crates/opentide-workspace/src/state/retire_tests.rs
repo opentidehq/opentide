@@ -58,6 +58,9 @@ fn bound(platform: &str, id: &str, changes: &[Change]) -> DeploymentRecord {
 )]
 struct Given {
     release: bool,
+    /// Another tenant of the organization accepts `RELEASE`: the guard
+    /// reaches this tenant, its own prune does not change.
+    org: bool,
     tip_deploys: bool,
     /// The tip no longer routes the rule to a `PREVIEW`-only tenant.
     tip_misses: bool,
@@ -69,6 +72,7 @@ fn planned(record: &DeploymentRecord, shard: &Shard, given: &Given) -> Plan {
     let facts = Facts {
         closed: &|change| change.number == 7,
         release_tenant: &|_, _| Ok(given.release),
+        release_in_org: &|_, _| Ok(given.release || given.org),
         tip_deploys: &|_, _, _| Ok(given.tip_deploys),
         tip_targets: &|_, _| Ok(!given.tip_misses),
         tip_derives: &|_, _, _| Ok(given.tip_derives),
@@ -1023,6 +1027,7 @@ fn a_harfanglab_yara_file_is_guarded_only_by_a_yara_block() {
             let facts = Facts {
                 closed: &|change| change.number == 7,
                 release_tenant: &|_, _| Ok(true),
+                release_in_org: &|_, _| Ok(true),
                 tip_deploys: &|_, _, copy| Ok(copy == TipCopy::Any || tip_is_yara),
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(!tip_is_yara),
@@ -1041,6 +1046,7 @@ fn a_harfanglab_yara_file_is_guarded_only_by_a_yara_block() {
     let facts = Facts {
         closed: &|change| change.number == 7,
         release_tenant: &|_, _| Ok(true),
+        release_in_org: &|_, _| Ok(true),
         tip_deploys: &|_, _, copy| {
             asked_any.set(copy == TipCopy::Any);
             Ok(true)
@@ -1133,6 +1139,7 @@ fn another_rules_shard_is_refused() {
     let facts = Facts {
         closed: &|_| true,
         release_tenant: &|_, _| Ok(false),
+        release_in_org: &|_, _| Ok(false),
         tip_deploys: &|_, _, _| Ok(false),
         tip_targets: &|_, _| Ok(true),
         tip_derives: &|_, _, _| Ok(false),
@@ -1165,6 +1172,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             Facts {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(false),
+                release_in_org: &|_, _| Ok(false),
                 tip_deploys: no_copy,
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: none3,
@@ -1177,6 +1185,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             Facts {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(true),
+                release_in_org: &|_, _| Ok(true),
                 tip_deploys: unread_copy,
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: none3,
@@ -1189,6 +1198,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             Facts {
                 closed: &|_| true,
                 release_tenant: unread,
+                release_in_org: unread,
                 tip_deploys: no_copy,
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: none3,
@@ -1201,6 +1211,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             Facts {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(true),
+                release_in_org: &|_, _| Ok(true),
                 tip_deploys: no_copy,
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: unread3,
@@ -1215,6 +1226,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
     let preview_only = Facts {
         closed: &|_| true,
         release_tenant: &|_, _| Ok(false),
+        release_in_org: &|_, _| Ok(false),
         tip_deploys: unread_copy,
         tip_targets: &|_, _| Ok(true),
         tip_derives: unread3,
@@ -1276,6 +1288,36 @@ fn a_preview_only_binding_the_tip_no_longer_routes_there_is_pruned() {
     assert_eq!(plan.retirements[0].closed, [change(7), merged]);
 }
 
+/// A `PREVIEW`-only tenant's own prune reads that tenant alone: a `RELEASE`
+/// tenant of one organization with it (Carbon Black Cloud) does not make the
+/// fold its, so the binding is still pruned; the guard reads the
+/// organization, so a copy production still deploys there is left
+/// (platform-carbon-black-cloud 1.10).
+#[test]
+fn a_preview_only_prune_runs_when_another_tenant_of_its_organization_takes_release() {
+    let merged = Change {
+        merged: true,
+        ..change(8)
+    };
+    let record = bound(S1, "41", std::slice::from_ref(&merged));
+    let gone = Given {
+        org: true,
+        tip_misses: true,
+        ..Given::default()
+    };
+    let plan = planned(&record, &shard(), &gone);
+    assert_eq!(actions(&plan), [(Held::Binding, "41", Action::Delete)]);
+    let deployed = Given {
+        tip_deploys: true,
+        ..gone
+    };
+    let plan = planned(&record, &shard(), &deployed);
+    assert_eq!(
+        actions(&plan),
+        [(Held::Binding, "41", Action::Leave(Left::Production))]
+    );
+}
+
 /// The prune's facts that cannot be read fail the record: a tenant whose
 /// configuration is unread, or a tip that cannot be routed.
 #[test]
@@ -1292,6 +1334,7 @@ fn the_prune_fails_the_record_when_its_facts_cannot_be_read() {
         let facts = Facts {
             closed: &|_| false,
             release_tenant,
+            release_in_org: no,
             tip_deploys: no_copy,
             tip_targets,
             tip_derives: &|_, _, _| Ok(false),
@@ -1600,6 +1643,7 @@ mod properties {
             let facts = Facts {
                 closed: &|change| change.number == 7,
                 release_tenant: &|_, tenant| answer(answers.release[tenant_at(tenant)]),
+                release_in_org: &|_, tenant| answer(answers.release[tenant_at(tenant)]),
                 tip_deploys: &|platform, tenant, copy| {
                     let named = platform == sysdig::PLATFORM
                         && matches!(copy, TipCopy::SysdigRule { tuning: false, .. });
