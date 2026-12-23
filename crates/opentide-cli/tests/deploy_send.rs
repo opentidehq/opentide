@@ -453,6 +453,141 @@ fn carbon_black_updates_the_report_with_the_documented_requests() {
     assert_eq!(sent.result.status, Status::Completed);
 }
 
+const CBC_SHARED_UUID: &str = "00000000-0000-4000-8003-000000000006";
+
+/// A Carbon Black Cloud workspace of the tenants `lab` ([`CBC_SETUP`]) and
+/// `prod` (its setup lines *prod*), and one rule whose block adds *block*.
+fn cbc_two_tenants(prod: &str, block: &str) -> tempfile::TempDir {
+    let ws = workspace(
+        "carbon_black_cloud",
+        "lab",
+        CBC_SETUP,
+        &[(
+            "shared.yaml",
+            rule(
+                "Shared watchlist rule",
+                CBC_SHARED_UUID,
+                "A rule.",
+                &format!(
+                    "  carbon_black_cloud:\n    status: STAGING\n    query: process_name:cmd.exe\n{block}"
+                ),
+            ),
+        )],
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/carbon_black_cloud.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[[tenants]]\nname = \"prod\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\
+         [tenants.setup]\nssl = true\ntoken = \"$CBC_TOKEN\"\n{prod}"
+    ));
+    std::fs::write(&config, text).unwrap();
+    ws
+}
+
+/// A block that resolves to one watchlist on two tenants of one organization
+/// (an equal console `url`, scheme and host compared case-insensitively and
+/// a trailing `/` ignored, and an equal `org_key`) is refused on both with
+/// `carbon_black_tenant_watchlist_shared`, before any write
+/// (platform-carbon-black-cloud 1.10): the message names both tenants and
+/// the watchlist, and the run fails.
+#[test]
+fn carbon_black_refuses_a_watchlist_two_tenants_of_one_organization_share() {
+    let env = Env::from_pairs([
+        ("CBC_TOKEN".to_owned(), "token".to_owned()),
+        ("CBC_PROD_URL".to_owned(), "https://cbc.invalid".to_owned()),
+    ]);
+    for (prod, block, watchlist) in [
+        (
+            "url = \"https://cbc.invalid\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+            "",
+            "opentide",
+        ),
+        (
+            "url = \"HTTPS://CBC.Invalid//\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+            "",
+            "opentide",
+        ),
+        // Each tenant's own watchlist, but the block's on both.
+        (
+            "url = \"https://cbc.invalid/\"\norg_key = \"ORGKEY01\"\nwatchlist = \"prod\"\n",
+            "    watchlist: shared\n",
+            "shared",
+        ),
+        // A url only this run resolves, to the same console.
+        (
+            "url = \"$CBC_PROD_URL\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+            "",
+            "opentide",
+        ),
+    ] {
+        let ws = cbc_two_tenants(prod, block);
+        let (registry, seen) = scripted("carbon_black_cloud", Vec::new());
+        let (sent, _) = deploy(ws.path(), "carbon_black_cloud", &env, &registry, CBC_NOW);
+        assert!(seen.seen.lock().unwrap().is_empty(), "{prod}");
+        let rows = rows(&sent);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for (status, error) in &rows {
+            assert_eq!(status, "failed");
+            let error = error.as_deref().unwrap();
+            assert!(
+                error.starts_with("carbon_black_tenant_watchlist_shared: "),
+                "{error}"
+            );
+            for part in [
+                format!("the watchlist \"{watchlist}\""),
+                "the tenants \"lab\" and \"prod\"".to_owned(),
+            ] {
+                assert!(error.contains(&part), "{part}: {error}");
+            }
+        }
+        assert_eq!(sent.result.status, Status::Failed);
+    }
+}
+
+/// Two tenants of one organization with their own watchlists, or one
+/// watchlist name on two organizations (another `org_key`, another console
+/// host or path), deploy the rule on both.
+#[test]
+fn carbon_black_deploys_a_watchlist_name_no_two_tenants_of_one_organization_share() {
+    let env = Env::from_pairs([("CBC_TOKEN".to_owned(), "token".to_owned())]);
+    for prod in [
+        "url = \"https://cbc.invalid\"\norg_key = \"ORGKEY01\"\nwatchlist = \"prod\"\n",
+        "url = \"https://cbc.invalid\"\norg_key = \"ORGKEY02\"\nwatchlist = \"opentide\"\n",
+        "url = \"https://prod.cbc.invalid\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+        "url = \"https://cbc.invalid/eu\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+    ] {
+        let ws = cbc_two_tenants(prod, "");
+        let (registry, seen) = scripted("carbon_black_cloud", Vec::new());
+        let (sent, _) = deploy(ws.path(), "carbon_black_cloud", &env, &registry, CBC_NOW);
+        assert_eq!(seen.seen.lock().unwrap().len(), 2, "{prod}");
+        assert_eq!(
+            rows(&sent),
+            [("deployed".to_owned(), None), ("deployed".to_owned(), None)],
+            "{prod}"
+        );
+    }
+    // A url this run cannot resolve, written unlike `lab`'s, is compared as
+    // written, as `validate` compares it: `lab` deploys, and `prod` fails
+    // only for its unset variable.
+    let ws = cbc_two_tenants(
+        "url = \"$CBC_PROD_URL\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+        "",
+    );
+    let (registry, seen) = scripted("carbon_black_cloud", Vec::new());
+    let (sent, _) = deploy(ws.path(), "carbon_black_cloud", &env, &registry, CBC_NOW);
+    assert_eq!(seen.seen.lock().unwrap().len(), 1);
+    let rows = rows(&sent);
+    assert!(rows.contains(&("deployed".to_owned(), None)), "{rows:?}");
+    assert!(
+        !rows.iter().any(|(_, error)| error
+            .as_deref()
+            .is_some_and(|error| error.contains("carbon_black_tenant_watchlist_shared"))),
+        "{rows:?}"
+    );
+}
+
 /// A HarfangLab write's answer that says it stored the rule: its `status` list's first entry
 /// is `true` (#4193). An answer without one is a refusal, not a deploy.
 const HARFANGLAB_STORED: &str = r#"{"status": [{"status": true}]}"#;
@@ -9537,9 +9672,17 @@ fn first_request_cases_of_the_middle_platforms() -> Vec<Case> {
         (
             "carbon_black_cloud",
             |credential, address| {
+                // The two tenants are one organization: each takes its own
+                // watchlist, or the rule is refused on both before either
+                // fails (`carbon_black_tenant_watchlist_shared`).
+                let watchlist = if credential.contains("UNSET") {
+                    "opentide-unset"
+                } else {
+                    "opentide"
+                };
                 format!(
                     "url = \"{address}\"\norg_key = \"ORG\"\ntoken = \"{credential}\"\nwatchlist \
-                     = \"opentide\"\n"
+                     = \"{watchlist}\"\n"
                 )
             },
             own(

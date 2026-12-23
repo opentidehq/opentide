@@ -2691,6 +2691,11 @@ fn retire_lab(ws: &Path, env: &[(&str, &str)]) -> (Report, PathBuf) {
     (retire(ws, &pairs), record)
 }
 
+/// Why a copy production deploys on `prod`, of one organization with `lab`,
+/// is left: the production tenant named.
+const CBC_PRODUCTION_NAMED: &str =
+    "deployed by the default branch on the tenant \"prod\", of one organization with \"lab\"";
+
 /// Retire searches every watchlist of the org, so a staging tenant of the
 /// org a `RELEASE` tenant shares (the same `url`, its trailing `/` aside,
 /// and `org_key`) is guarded by what the tip deploys to that tenant too
@@ -2719,13 +2724,16 @@ fn carbon_black_leaves_a_copy_on_an_org_the_tip_deploys_to_through_another_tenan
     );
     for org in [&prod_only, &both, &both_reports] {
         let uri = org.server.uri();
-        for prod_url in [uri.clone(), format!("{uri}/")] {
+        // The scheme and host are compared case-insensitively, a trailing
+        // `/` ignored.
+        let shouted = uri.replacen("http://", "HTTP://", 1);
+        for prod_url in [uri.clone(), format!("{uri}/"), format!("{shouted}//")] {
             let ws = cbc_org_workspace(&uri, &cbc_prod(&prod_url, "ORGKEY01"), "");
             let (report, record) = retire_lab(ws.path(), &[]);
             assert_left_because(&report, UUID, &record, "deployed by the default branch");
             assert_eq!(
                 field(&entries(&report, "staging_retired")[0], "reason"),
-                "deployed by the default branch"
+                CBC_PRODUCTION_NAMED
             );
             assert!(org.calls().is_empty(), "{:?}", org.calls());
         }
@@ -2746,6 +2754,10 @@ fn carbon_black_leaves_a_report_a_block_watchlist_shares_with_production() {
     let ws = cbc_org_workspace(&uri, &cbc_prod(&uri, "ORGKEY01"), "    watchlist: shared\n");
     let (report, record) = retire_lab(ws.path(), &[]);
     assert_left_because(&report, UUID, &record, "deployed by the default branch");
+    assert_eq!(
+        field(&entries(&report, "staging_retired")[0], "reason"),
+        CBC_PRODUCTION_NAMED
+    );
     assert!(org.calls().is_empty(), "{:?}", org.calls());
 }
 
@@ -2775,7 +2787,7 @@ fn carbon_black_counts_an_unresolved_release_tenant_as_the_same_org() {
 }
 
 /// A `RELEASE` tenant of another org (another `org_key`, or another `url`)
-/// is not the staging tenant's: the tip deploying the rule there does not
+/// (or a console path) is not the staging tenant's: the tip deploying the rule there does not
 /// guard the copy, which is deleted.
 #[test]
 fn carbon_black_deletes_a_copy_whose_org_no_release_tenant_shares() {
@@ -2784,6 +2796,7 @@ fn carbon_black_deletes_a_copy_whose_org_no_release_tenant_shares() {
     for prod in [
         cbc_prod(&uri, "ORGKEY02"),
         cbc_prod("https://prod.cbc.invalid", "ORGKEY01"),
+        cbc_prod(&format!("{uri}/other"), "ORGKEY01"),
     ] {
         let ws = cbc_org_workspace(&uri, &prod, "");
         let before = org.calls().len();
@@ -2792,5 +2805,38 @@ fn carbon_black_deletes_a_copy_whose_org_no_release_tenant_shares() {
         let mut calls = cbc_reads();
         calls.push(cbc_call("DELETE", CBC_COPY));
         assert_eq!(org.calls()[before..], calls);
+    }
+}
+
+/// A tip that cannot be read leaves what production deploys in the
+/// organization unknown: no IOC id is deleted on its tenants, `lab` only
+/// PREVIEW included, and the record is kept (platform-carbon-black-cloud
+/// 1.10). With another organization's `RELEASE` tenant, `lab`'s copy does
+/// not depend on the tip and is deleted.
+#[test]
+fn carbon_black_deletes_nothing_in_an_organization_whose_tip_cannot_be_read() {
+    let org = carbon_black_holding(&[UUID], ResponseTemplate::new(204));
+    let uri = org.server.uri();
+    for (org_key, deleted) in [("ORGKEY01", false), ("ORGKEY02", true)] {
+        let ws = cbc_org_workspace(&uri, &cbc_prod(&uri, org_key), "");
+        std::fs::write(ws.path().join("objects/rules/broken.yaml"), "name: [\n").unwrap();
+        git(ws.path(), &["add", "-A"]);
+        git(ws.path(), &["commit", "-q", "-m", "broken"]);
+        git(
+            ws.path(),
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        let before = org.calls().len();
+        let (report, record) = retire_lab(ws.path(), &[]);
+        if deleted {
+            assert_deleted(&report, UUID, &record);
+            let mut calls = cbc_reads();
+            calls.push(cbc_call("DELETE", CBC_COPY));
+            assert_eq!(org.calls()[before..], calls);
+        } else {
+            assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+            assert!(record.exists());
+            assert_eq!(org.calls().len(), before, "{:?}", org.calls());
+        }
     }
 }

@@ -213,6 +213,10 @@ exit: 0
       "meaning": "A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name."
     },
     {
+      "code": "carbon_black_tenant_watchlist_shared",
+      "meaning": "A Carbon Black Cloud block deploys to one watchlist on two tenants of one organization, so both would write one report."
+    },
+    {
       "code": "cbc_unknown_field",
       "meaning": "A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field."
     },
@@ -3037,13 +3041,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "756 diagnostic codes",
+  "message": "757 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 756
+    "codes": 757
   }
 }
 

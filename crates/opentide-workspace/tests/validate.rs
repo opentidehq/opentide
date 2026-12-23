@@ -3700,6 +3700,151 @@ mod validate {
         );
     }
 
+    const SHARED: &str = "carbon_black_tenant_watchlist_shared";
+    const CONSOLE: &str = "https://defense.example";
+
+    /// `platforms/carbon_black_cloud.toml` with a tenant per `(name, url,
+    /// org_key, watchlist)`.
+    fn carbon_black_tenants(fs: &Arc<MemoryFs>, tenants: &[(&str, &str, &str, &str)]) {
+        let tenants: Vec<String> = tenants
+            .iter()
+            .map(|(name, url, org_key, watchlist)| {
+                format!(
+                    "\n[[tenants]]\nname = \"{name}\"\n\n[tenants.setup]\nurl = \"{url}\"\n\
+                     org_key = \"{org_key}\"\nwatchlist = \"{watchlist}\"\n"
+                )
+            })
+            .collect();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/carbon_black_cloud.toml",
+            format!("[platform]\nenabled = true\n{}", tenants.concat()),
+        );
+    }
+
+    /// A workspace with rule `a` (its block ending in `extra`), which reaches
+    /// every tenant, and rule `b`, limited to `prod`, so it reaches no pair.
+    fn two_carbon_black_rules(extra: &str) -> Arc<MemoryFs> {
+        let fs = workspace();
+        for (uuid, file, name, extra) in [
+            (U1, "a", "A", extra),
+            (U2, "b", "B", "    tenants: [prod]\n"),
+        ] {
+            let block = format!("    status: STAGING\n    query: process_name:cmd.exe\n{extra}");
+            fs.write(
+                format!("/ws/objects/rules/{file}.yaml"),
+                rule_with(uuid, name, "carbon_black_cloud", &block),
+            );
+        }
+        fs
+    }
+
+    /// `carbon_black_tenant_watchlist_shared`: two tenants of one organization
+    /// (one console `url`, scheme and host in any case, and one `org_key`)
+    /// on which a block resolves to one watchlist fail the rule, once.
+    #[test]
+    fn a_carbon_black_block_on_one_watchlist_of_two_tenants_of_one_organization_fails() {
+        let fs = two_carbon_black_rules("");
+        carbon_black_tenants(
+            &fs,
+            &[
+                ("prod", CONSOLE, "K", "opentide"),
+                ("stage", "HTTPS://Defense.Example/", "K", "opentide"),
+                ("test", CONSOLE, "K", "opentide"),
+            ],
+        );
+        let validation = run(&fs, &Options::default());
+        // Three pairs, one finding: the first pair.
+        assert_eq!(on(&validation, SHARED), [U1]);
+        in_own_file(&validation, SHARED, &FILES);
+        let finding = with_code(&validation, SHARED)[0];
+        assert_eq!(finding.severity, Severity::Error);
+        assert_eq!(finding.field_path, ["configurations", "carbon_black_cloud"]);
+        assert!(finding.yaml_line.is_some());
+        assert!(
+            finding.message.starts_with(
+                "the Carbon Black Cloud block deploys to the watchlist \"opentide\" on the \
+                 tenants \"prod\" and \"stage\", which are one organization"
+            ),
+            "{}",
+            finding.message
+        );
+        assert!(finding.suggestion.is_some());
+        assert_eq!(
+            finding.context.get("value").and_then(|v| v.as_str()),
+            Some("opentide")
+        );
+        assert_eq!(status(&validation, Check::Schema), "failed");
+        assert!(validation.failed);
+    }
+
+    /// Two tenants `validate` cannot tell are one organization, or whose
+    /// watchlists differ, share no report; the block's `watchlist` makes one.
+    #[test]
+    fn a_carbon_black_block_is_refused_only_for_one_organization_and_one_watchlist() {
+        let fs = two_carbon_black_rules("");
+        let found = || on(&run(&fs, &Options::default()), SHARED);
+
+        // Another organization, another console, or another watchlist.
+        for (url, org_key, watchlist) in [
+            (CONSOLE, "L", "opentide"),
+            ("https://other.example", "K", "opentide"),
+            (CONSOLE, "K", "staging"),
+        ] {
+            carbon_black_tenants(
+                &fs,
+                &[
+                    ("prod", CONSOLE, "K", "opentide"),
+                    ("stage", url, org_key, watchlist),
+                ],
+            );
+            assert!(found().is_empty(), "{url} {org_key} {watchlist}");
+        }
+
+        // A variable is its text: one name is one value, two names may differ.
+        carbon_black_tenants(
+            &fs,
+            &[
+                ("prod", "$CBC_URL", "$CBC_ORG", "opentide"),
+                ("stage", "$CBC_URL", "$CBC_ORG", "opentide"),
+            ],
+        );
+        assert_eq!(found(), [U1]);
+        carbon_black_tenants(
+            &fs,
+            &[
+                ("prod", "$CBC_URL", "$CBC_ORG", "opentide"),
+                ("stage", "$CBC_STAGING_URL", "$CBC_ORG", "opentide"),
+            ],
+        );
+        assert!(found().is_empty());
+
+        // Without a `url` and an `org_key` as text, a tenant is of no
+        // organization validate can tell.
+        fs.write(
+            "/ws/.opentide/configurations/platforms/carbon_black_cloud.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n\n[tenants.setup]\n\
+             watchlist = \"opentide\"\n\n[[tenants]]\nname = \"stage\"\n\n[tenants.setup]\n\
+             watchlist = \"opentide\"\n",
+        );
+        assert!(found().is_empty());
+
+        // The block's watchlist is both tenants'.
+        let fs = two_carbon_black_rules("    watchlist: one\n");
+        carbon_black_tenants(
+            &fs,
+            &[
+                ("prod", CONSOLE, "K", "opentide"),
+                ("stage", CONSOLE, "K", "staging"),
+            ],
+        );
+        let validation = run(&fs, &Options::default());
+        assert_eq!(on(&validation, SHARED), [U1]);
+        let message = &with_code(&validation, SHARED)[0].message;
+        for named in ["\"one\"", "\"prod\"", "\"stage\""] {
+            assert!(message.contains(named), "{named}: {message}");
+        }
+    }
+
     #[test]
     fn two_google_secops_blocks_with_one_rule_name_are_a_duplicate() {
         let fs = workspace();
