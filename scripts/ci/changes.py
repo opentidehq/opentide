@@ -1,4 +1,4 @@
-"""What a CI run must check: ci.yml's `changes` job (.github/AGENTS.md, "The PR gate").
+"""What a CI run must check: ci.yml's `changes` job (.github/AGENTS.md, "What runs where").
 
 A pull request is checked where it changed: the files it touches map to the
 jobs that test them, and a change in a workspace crate to that crate and every

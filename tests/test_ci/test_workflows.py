@@ -115,7 +115,8 @@ def test_the_labels_ci_reads_are_the_ones_a_label_event_runs_for() -> None:
         "ci.yml reads pull request labels somewhere new: add its label to LABELS_CI_READS here "
         "and in the workflow's expressions, or a bot adding it would not run CI"
     )
-    read = set(re.findall(r'index\("([\w-]+)"\)', text))
+    script = (ROOT / "scripts" / "ci" / "semver-label.sh").read_text(encoding="utf-8")
+    read = set(re.findall(r'index\("([\w-]+)"\)', text + script))
     changes = (ROOT / "scripts" / "ci" / "changes.py").read_text(encoding="utf-8")
     read |= set(re.findall(r'"([\w-]+)" in labels', changes))
     floors = (ROOT / "xtask" / "src" / "fuzz_floors.rs").read_text(encoding="utf-8")
@@ -471,28 +472,63 @@ def test_the_pr_gate_runs_on_the_merge_queue_without_a_run_never_cancelled_or_sk
             assert "merge_group" not in triggers(load(path)), path.name
 
 
-def test_the_semver_label_declares_a_break_for_a_pull_request_and_its_merge() -> None:
-    """A pull request labelled `semver-breaking` runs both semver jobs as a major release, and
-    so does the push of its squash merge (the label of the pull request that made the commit);
-    without the label nothing is passed."""
+def test_both_semver_jobs_read_the_label_before_their_check() -> None:
     for job_id in ("facade-semver", "facade-reexports"):
         job = ci_jobs()[job_id]
         assert "SEMVER_BREAKING" not in job.get("env", {}), job_id
         assert job["permissions"]["pull-requests"] == "read", job_id
-        step = next(s for s in job["steps"] if "semver-breaking" in str(s.get("run", "")))
-        script = str(step["run"])
-        assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
-        assert "github.event.pull_request.labels" in step["env"]["LABELS"]
-        assert "commits/${GITHUB_SHA}/pulls" in script, job_id
-        assert 'index("semver-breaking")' in script and "$GITHUB_ENV" in script.replace("{", "")
-        # The step precedes the checks that read it.
-        text = "\n".join(str(s.get("run", "")) for s in job["steps"])
-        assert text.index("SEMVER_BREAKING=true") < text.index('"${SEMVER_BREAKING:-}"'), job_id
+        steps = [str(s.get("run", "")) for s in job["steps"]]
+        label = steps.index("scripts/ci/semver-label.sh")
+        assert job["steps"][label]["env"] == {
+            "GH_TOKEN": "${{ github.token }}",
+            "LABELS": "${{ toJSON(github.event.pull_request.labels.*.name) }}",
+        }
+        reads = [i for i, run in enumerate(steps) if '"${SEMVER_BREAKING:-}"' in run]
+        assert reads and min(reads) > label, job_id
+        text = "\n".join(steps)
         assert "args+=(--release-type major)" in text and "::notice::" in text, job_id
-        # Unlabelled, the release type is never named: the commands run as before.
+        # Unlabelled, the release type is never named.
         assert "--release-type minor" not in text, job_id
     # `labeled` re-runs the pull request, so adding the label re-evaluates the gate.
     assert "labeled" in triggers(load(CI))["pull_request"]["types"]
+
+
+@pytest.mark.parametrize(
+    ("event", "labels", "merged", "declared"),
+    [
+        ("pull_request", '["bug","semver-breaking"]', "exit 1", True),
+        ("pull_request", '["bug"]', """echo '["semver-breaking"]'""", False),
+        # The push of a squash merge reads the labels of the pull request that made the commit.
+        ("push", "null", """echo '["semver-breaking"]'""", True),
+        ("push", "null", "echo '[]'", False),
+        ("push", "null", "exit 1", False),
+        ("merge_group", "null", """echo '["semver-breaking"]'""", False),
+    ],
+)
+def test_the_semver_label_declares_a_break_for_a_pull_request_and_its_merge(
+    tmp_path: Path, event: str, labels: str, merged: str, declared: bool
+) -> None:
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(
+        f'#!/bin/bash\n[[ "$2" == "repos/o/r/commits/abc/pulls" ]] || exit 9\n{merged}\n',
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    env = tmp_path / "env"
+    env.write_text("", encoding="utf-8")
+    done = run_bash(
+        str(ROOT / "scripts" / "ci" / "semver-label.sh"),
+        tmp_path,
+        PATH=f"{gh.parent}:{os.environ['PATH']}",
+        GITHUB_EVENT_NAME=event,
+        GITHUB_REPOSITORY="o/r",
+        GITHUB_SHA="abc",
+        GITHUB_ENV=str(env),
+        LABELS=labels,
+    )
+    assert done.returncode == 0, done.stderr
+    assert env.read_text(encoding="utf-8") == ("SEMVER_BREAKING=true\n" if declared else "")
 
 
 def called_workflows(name: str) -> set[str]:

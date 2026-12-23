@@ -51,87 +51,126 @@ so a failure on a base branch names the pull request that brought it.
 
 | Tier | Trigger | What runs |
 |------|---------|-----------|
-| **PR gate** | `pull_request` into `development`, `train/*`, or the branch below a stacked pull request; `merge_group` (the merge queue, once enabled: below) | Linux only; only the jobs the change needs (below). Budget: 10 minutes; jobs that cannot fit report beside it (`fuzz-pr-select`, `fuzz-pr`, `throughput`) |
-| **Full** | `push` to `main`, `development`, `train/*`; Run workflow on ci.yml | The gate's jobs with every path filter on, Linux only. Target: 10 min |
+| **PR gate** | `pull_request` into `development`, `train/*`, or the branch below a stacked pull request; `merge_group` (the merge queue, once enabled: below) | Linux only; only the jobs the change needs |
+| **Full** | `push` to `main`, `development`, `train/*`; Run workflow on ci.yml | Every job of ci.yml with every path filter on, Linux only |
 | **Release** | A pull request into `development` from `release/*`, or labelled `release`: ci.yml with every path filter on, and **release-check.yml**; Run workflow on release-check.yml | Every package on every target, an install smoke test of each on its OS, the antivirus gate, the publish dry run; Python 3.11-3.15 and the full E2E set. The only pull requests that run macOS and Windows. Not in `PR gate` (below) |
 | **Scheduled** | nightly.yml, mutants.yml, engine-fuzz.yml, engine-fuzz-weekly.yml: `schedule`, Run workflow | What a push does not: [the scheduled workflows](#the-scheduled-workflows). Never gates |
 
-**What a pull request's change affects.** The files it changes (`git diff base...head`) map to
-areas, first match wins; a file in a workspace crate marks that crate, and the **affected crates**
-are the marked ones and every crate that depends on them, by any kind of dependency (`cargo
-metadata --no-deps`). A change to `Cargo.lock`, `Cargo.toml`, `rust-toolchain.toml`, `.cargo/`,
-`.config/`, `clippy.toml`, `rustfmt.toml`, a workflow, `.github/actionlint.yaml` or
-`scripts/ci/` marks everything, and so does a path no rule knows (the filter fails open, never
-closed). Then:
+**The rules of the gate:**
 
-- the Rust jobs (`engine-lint`, `engine-lint-variants`, `rust-tests`) run when a crate is affected, and test only
-  the affected crates;
-- the Python job (`python`: the opentide wheel built by `native`, then one pytest run of the
-  package and the E2E suite) runs when the Python surface changes (`src/opentide/`,
-  `pyproject.toml`, `uv.lock`, `tests/`, but not `tests/test_ci` nor the docs tests that need no
-  wheel) **and when a change can alter the binary**. The PyPI package is the command line
-  (`opentide` compiled into `opentide._native`), and this job's console-script, MCP and LSP E2E
-  tests are what prove the shipped package works (owner's decision, #1715). So a change to
-  `crates/opentide-cli/`, `bindings/python/` or any crate they depend on (the forward closure,
-  `shipped_crates` in `scripts/ci/changes.py`: the engine, schema, compile, connectors, language
-  server and facade crates), or to `data/` or `highlights/`, runs it. Not a crate the command line
-  does not depend on (`opentide-wasm`, `opentide-node`, `xtask`), not Markdown, `tests/`,
-  `benches/` or `examples/` inside a crate, and not docs-only or CI-only changes. It reuses the
-  wheel `native` builds (`native` runs whenever `python` does), so it never compiles. Every push
-  runs it; release-check.yml (a release pull request and the nightly) runs Python 3.11 to 3.15 and
-  the `full_set` E2E tests;
-- `lint`'s steps run on their own inputs: ruff and ty when a Python file
-  changes; actionlint and `tests/test_ci` when a workflow, `scripts/ci/` or those tests change;
-  the skills' validation; the engine's invariant scripts when a crate changes. `docs` validates
-  the pages and runs the docs tests that need no wheel;
-- each specialised job runs only when its own paths change: `node` (`bindings/node/`), `wasm`
-  (`crates/opentide-wasm/`, the WASI shims: `crates/*wasi*`, `vendor/`, `packages/`,
-  `build-wasm.sh`; the parser layer, where a C dependency and a parse's stack show only in
-  WebAssembly: `crates/opentide-parse/`, the eleven query-language crates (`PARSER_CRATES` in
-  `scripts/ci/changes.py`), `highlights/`; its native TypeScript-client tests only when
-  `packages/` or `crates/opentide-wasm/` changes, `ts_packages`), `textmate` (`highlights/`,
-  `editors/`),
-  `gitlab-ci-lint` (opentide-cli's CI renderer and `setup` commands, the linters' installer, its
-  test), `facade` (`crates/opentide/` and the sources, `Cargo.toml` and `build.rs` of the crates it re-exports from: the public API), `deny` (`Cargo.lock`, `deny.toml`, a
-  manifest, `vendor/`, `publishing/`), `docs` (`docs/`, the root guides), `website` (`docs/`, `crates/*/Cargo.toml`),
-  `throughput` (any crate opentide-analysis or opentide-compile is built from, their benches,
-  `tests/bench/instructions.toml`, `xtask throughput`),
-  `verify` (a file of a crate `xtask/verus.toml` lists or of a workspace crate it depends on, the
-  pin, `xtask/verus/`, `tests/bench/verus.toml`, `scripts/verus-install.sh`),
-  `fuzz` (`crates/opentide-fuzz-engine/`, `xtask/src/fuzz/`, `rust-toolchain.toml`: the fuzzing engine and what builds it),
-  `licence` (`NOTICE` and `LICENSE`, which `release.py vendor` copies into every crate's package: `engine-lint` runs its licence scan alone, none of its lints);
-- a docs-only pull request runs `docs` and `website` alone; a skills-only one, `lint`'s skills step alone.
+1. **A pull request runs what it changed; a push runs everything.** What a filter leaves out is
+   checked by the push, before the next pull request builds on it.
+2. **The filter fails open.** A file marks its crate and every crate that depends on it, by any
+   kind of dependency. A path no rule knows marks everything, and so do `Cargo.lock`, `Cargo.toml`,
+   `rust-toolchain.toml`, `.cargo/`, `.config/`, `clippy.toml`, `rustfmt.toml`, a workflow,
+   `.github/actionlint.yaml` and `scripts/ci/`.
+3. **One place decides.** Every path filter is `changes.py`'s (`CHECKS`): no job diffs the tree.
+4. **`PR gate` needs every job but `throughput`**, and is the one required check (below).
+5. **No mutation testing and no fuzzing on a pull request**: both are the nightly's, and no
+   description needs a line about them.
+6. **A job is named for its group** (`Lint / …`, `Tests / …`, `API / …`, `Packages / …`) and stands
+   in it in the file, so that a person reads the list by kind. A small check joins the job whose
+   set-up it shares, as a step with its own filter that runs when an earlier one failed.
+7. **Compile once.** The tests are built in `rust-tests` and the extension in `native`; the Python
+   job never compiles. A job that needs the tests' crates builds with their settings and features
+   and reads their cache, as `stubs` does. No test archives and no nextest partitions: measured
+   twice, both cost more than they saved.
+8. **A test never writes into the checkout**, and CI never writes a snapshot (`INSTA_UPDATE=no`).
+9. **A result depends on this repository.** `rust-tests` compares with the specifications commit
+   `data/specifications.lock.json` records, never another repository's `main`; vocab-upstream.yml
+   compares with `main` every day and files an issue. Three checks do follow the outside, on
+   purpose: new advisories (`deny`), the website's own check (`docs`) and the antivirus signatures
+   (release-check.yml).
 
-The push to the base branch runs everything, so what a pull request's filter leaves out is still
-checked before the next pull request builds on it.
+**Target:** 10 minutes, from the first job's start to the last one's end, for the gate and for the
+full tier. Split a job that grows past it, narrow its filter, or move it to the nightly.
 
-**The PR gate's jobs** (the full tier runs all of them):
+**The jobs** (the full tier runs all of them):
 
-| Job | What it checks |
-|-----|----------------|
-| `changes` | The plan: the tier, the affected crates, `rust-tests`' jobs (`shards`, a JSON list: each shard's crates, what it compiles, `-p` per crate of the shard and for the anchor, with the facade's test features and the query engines, and the tests it runs, a nextest filterset of its crates; a push is one shard, `--workspace`) and their nextest profile (`profile`: `pr` on a pull request, `ci` on a push), the areas. Seconds: the runner's stable cargo reads the manifests |
-| `lint` | ruff, ty over `src/opentide` on the checked-in stubs of `_native` (`src/opentide/_native/*.pyi`: nothing compiles), actionlint 1.7.7 with shellcheck (`.github/actionlint.yaml`), `uv build --sdist` and `twine check`, the engine's invariant scripts (`check-io-free.sh`, `check-names.sh`, `validate-skills.sh`), the engine release script's tests and the CI contracts (`tests/test_ci`). About a minute |
-| `engine-lint` | rustfmt, then **verusfmt** (`cargo run -p xtask-verus --bin verusfmt -- --check`, #4122: what stays in `verus!`, in every file with such a block; the release pinned in `xtask/verus.toml`'s `[verusfmt]` is installed by `scripts/verusfmt-install.sh`, checked against its SHA-256 and kept by actions/cache), clippy `-D warnings` and `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings`, **workspace-wide** whatever changed (a warm cache re-checks only what changed); then the **licence scan** (`scripts/engine/license-scan.sh`, #2343; the only step a change to `NOTICE` or `LICENSE` runs, #2350): `release.py vendor`, `cargo package --no-verify` of the publishable crates (it packs and compiles nothing), the scan of the packages (`opentide-cli`'s as a product) and of the unpublished members' sources, as `release-pipeline.yml`'s `crate-packages` job runs it, so a forbidden oracle name fails the pull request that adds it, not the next release |
-| `engine-lint-variants` | Beside `engine-lint`, sccache family `engine-variants`: opentide-cli's clippy and its `no_terminal_prompts` test without the `terminal` feature. One job with `engine-lint` until 2026-11 (10 to 13.5 min, the gate's longest), and with `engine-lint-wasm` until 2026-12 (median 7.9 min, p90 12.2) |
-| `engine-lint-wasm` | Beside `engine-lint-variants`, sccache family `engine-wasm`: clippy on the WebAssembly targets (`build-wasm.sh clippy`) when `wasm` runs (alone when only `wasm` is on, e.g. a `build-wasm.sh`-only change); when opentide-schema or the binding is affected, clippy on opentide-schema for `wasm32-unknown-unknown` (UC-1.1), and on the binding with its `stubs` feature (opentide-schema carries no PyO3, ADR 0018) |
-| `engine-lint-cross` | Beside `build` (it waits for `changes` alone), no compiler cache (sccache cannot wrap the C stand-ins), when Rust changes: `scripts/ci/cross-check.sh`, clippy `-D warnings` over every target of the workspace for `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` from Linux, the nightly's Engine-test OSes. Nothing links or runs: the C build scripts (ring) get stand-in compiler, assembler and archiver that write empty files. Catches what compiles on Linux only (dead code behind a `cfg`, a harness-less test with no `main`), which the nightly would find a day late (#3296). One job a target; the crates built for the host are not optimised |
-| `native` | From the commit `python` checks out (a pull request's head, for its coverage), opentide's wheel as a release builds it (`maturin build --locked --profile dev --compatibility linux`: a `linux` tag, installed on this runner image only), linked with mold, its own sccache family, uploaded for the Python jobs: when the Python job or GitLab CI lint's inputs change, and every push. A job of its own so that the Python jobs start after it, not after the tests (#1141: a push's `python` waited 8.4 min for the build). |
-| `stubs` | `cargo xtask stubs --check` on Python 3.11 (the abi3 floor): the committed `src/opentide/_native/models.pyi` and `sdk.pyi`, which `lint`'s ty reads, against the extension built with PyO3's introspection (UC-1.9, UC-5.2b). When the binding, opentide-schema, the facade, the stubs or `xtask stubs` change (`stubs`) and on every push. Its own job, so that the Python jobs do not wait for it; built in the dev profile with the tests' settings, features and compiler cache (`build`, which it only reads), so all but PyO3 is already compiled |
-| `rust-tests` (`Rust tests (<k>/<n>)`) | **The Rust tests, in shards** (with `native`, the only gate jobs that compile the workspace): up to five jobs side by side (`SHARDS` in `changes.py`), each building and testing its share of the affected crates; on a push, every crate, and a first job beside them that builds the whole workspace, saves the `build` compiler cache the shards restore, and tests nothing. `changes.py` packs the affected crates by their weight in [`scripts/ci/shard-weights.json`](../scripts/ci/shard-weights.json) (the minutes a crate's test targets take to compile on four cores and its tests on eight threads, from a push's JUnit report and cargo timings: `python scripts/ci/shard_weights.py <junit.xml>... <cargo-timing.html>` regenerates it, with a second table for a push, which runs the slow tests too; a crate it does not name weighs half a minute), heaviest first into the lightest shard, about a minute of work a shard at least, `opentide-cli` and xtask in one (xtask writes the CLI snapshots' generated workspaces). Until 2026-12 one job built and tested them all: a pull request's gate took a median 24 min (p90 36) from 2026-12-09, `build` the last job in 398 of 514 runs; the replay of that week gives six shards about 6.5 min for the whole workspace with a warm cache. A pull request runs nextest's **`pr` profile** (`.config/nextest.toml`): `ci` without the 46 tests of 30 s or more (0.5% of the tests, 43% of the test time; the CLI snapshots' generated cases stay, they caught three of the five failures those tests caught in that week), which a push and the nightly run. Each shard builds its crates' tests, the binaries their tests run, xtask and the language server where its crates include them, linked with mold; the shard with xtask then runs `xtask check-layers`, `xtask check-toml-values`, `xtask verify-scope`, `xtask check-languages`, `xtask cassettes check`, `xtask codegen --check`, `opentide-lsp generate-highlights --check`; then the tests, `cargo nextest run --profile <pr|ci> -E <filter>`, where they were built, on eight threads (`NEXTEST_TEST_THREADS`: many wait on the processes they start); and the doctests (nextest runs none); then `xtask vocab sync --check` and `xtask spec-fields` against `opentidehq/specifications`' `main` when their inputs change (`changes`' `vocab` and `fields` outputs; on every push), after the tests, so that a drift there does not hide their results. Every path filter is `changes.py`'s (`CHECKS`, tested in `test_changes.py`): no job diffs the tree itself. Fails when a test leaves a file in the checkout (#931). On a pull request each shard also builds the **anchor**, [`opentide-ci-anchor`](../crates/opentide-ci-anchor/AGENTS.md) (`ANCHOR` in `changes.py`), a crate with no code whose dependencies turn on the features the push's `--workspace` build resolves with: a library with other features is another entry of the cache. `engine-lint` checks it (`scripts/ci/anchor_drift.py`): each library a shard builds is one the push built, but for the facade and the command line, which each host builds with features of its own. Its `RUSTC_WRAPPER` is [`scripts/ci/rustc-wrapper/sccache`](../scripts/ci/rustc-wrapper/sccache), sccache without `CARGO_PRIMARY_PACKAGE`: sccache keys a compile on every `CARGO_*` variable, and cargo sets that one only for the packages a command names, so a pull request missed the cache for every unaffected crate it compiled (opentide-schema, 48 s). Named `sccache`, so that the cc crate sends the build scripts' C compiles through it too; Python, not `sh`: a shell drops the variables whose names are no identifiers (`CARGO_BIN_EXE_opentide-lsp`). No test archive and no test partitions: shipping the archive (1.5 GB, 18 s to pack, 15-33 s to download and 41 s to extract per partition) cost more than the partitions saved (#1141). Measured again in 2026-12, the whole workspace's archive is 4.1 GB (492 binaries, 55 s to pack), about 5 to 6 minutes per partition with the transfer and the extraction. Replayed on a week of pull requests, four partitions saved under a minute of the gate's median and slowed every partial run. Shards by crate need no archive: each compiles only its own crates' test targets (60% of a warm build), and the anchors' (about half a minute). `--timings`: the `cargo-timings` artifact shows where the build went |
-| `python` | Python is the packaging layer: **one** job, one pytest run (`-n 4`) of the package's surface (the SDK, the models, the plugin API, the console script) and the E2E suite (CLI, MCP and LSP over stdio), Python **3.14** with the coverage gate, on `native`'s wheel (`uv sync --no-install-project`, then `uv pip install` of the wheel, its `_native` module copied into `src/opentide/` for the tests, which import from `src/`; `UV_NO_SYNC=1`: nothing compiles). No shards; the tests marked `full_set` run nightly; `tests/test_ci` runs in `lint` |
-| `gitlab-ci-lint` | The pipeline `opentide setup ci gitlab` renders, linted (glint, gitlab-ci-verify), installed by `scripts/install-gitlab-ci-linters.sh` at pinned SHA-256s. Not vendored (gitlab-ci-verify is GPL-3.0, both are tens of MB): without network, `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR` (a URL or `file:///folder` of the release files) supplies them, and `ci-local.sh --full` skips the lint with a notice when neither does. A checksum mismatch always fails (#2301) |
-| `docs` | `scripts/validate-docs.sh` (the site builds in opentidehq/website) and the docs tests that need no wheel (`tests/test_docs` but `test_docs_commands_golden.py` and `test_sdk_snippets.py`, the Python job's) |
-| `website` | **The website sync guard**: opentidehq/website's `main` with this run's whole tree at `vendor/opentide` (a git checkout, whose `HEAD` the site stamps; not sparse: the site reads `docs/` and every `crates/*/Cargo.toml`, the crates a release publishes, and a docs-only checkout let 1.2.0's crate changes pass this guard and stop the site's sync for a week; this tree, not the branch the website's `.gitmodules` names, so the check holds on any branch) and opentidehq/specifications' `main` at `vendor/specifications`; then the site's `pnpm install --frozen-lockfile` (pnpm by `pnpm/action-setup` from the website's `packageManager`, its store cached by `setup-node` on the website's lockfile) and **`pnpm check:upstream`**, the one command the site's hourly "Sync docs and deploy" uses to decide whether it takes a tree. The checks it runs are listed in the website's `AGENTS.md` ("Upstream checks") and nowhere here: the job follows when the website changes them, and `tests/test_ci` holds that it lists none. A tree the site would hold back fails the pull request instead of stopping the site's sync. When `docs/` or a crate's `Cargo.toml` changes (`website` in `changes.py`'s `CHECKS`) and on every push. Run it locally: check out the website, put this checkout (a git checkout, the whole tree) at `vendor/opentide` and the specifications at `vendor/specifications`, then `pnpm install` and `pnpm check:upstream` (`--report <file.json>` names the check that failed). opentidehq/specifications has the same guard (`website-sync.yml`) |
-| `facade-docs`, `facade-features`, `facade-tests`, `facade-semver`, `facade-reexports` | The `opentide` facade when its public API changes (`facade`), as five parallel jobs on the `full-set-Linux` compiler cache (one job ran them back to back for 20+ minutes): `cargo doc` with every feature as docs.rs builds it; the `cli` and `queries` features on their own; the default features' doctests and the build without the query engines; `cargo semver-checks` (0.51.0) on the facade against the first parent; and, through `scripts/ci/facade_semver.py`, on what it re-exports from the crates that define it (#1911), and on an item that moved between them at its facade path (#1985). The two semver jobs build the base and the change at once, each rustdoc JSON once, and keep the baseline's rustdoc JSON in `actions/cache` (`facade-semver-rustdoc-…` and `facade-reexports-rustdoc-…`, keyed on the toolchain and the base commit): a push to a base branch saves its own commit's, a pull request restores its base's and builds only on a miss (cargo-semver-checks runs on the two documents, built with its own flags). **A deliberate break** (the `semver-breaking` label): a pull request carrying the label runs `facade-semver` and `facade-reexports` as a major release (`cargo semver-checks --release-type major`; `facade_semver.py --release-type major`). Both still run and build, and each prints a `::notice::` saying the label is in force, but a break of the public API no longer fails them. Without the label nothing is passed and nothing changes. A step reads the label (`SEMVER_BREAKING`, through `$GITHUB_ENV`): a pull request's own, from its event (`labeled` is a trigger, so adding it re-runs the gate); a push's, from the pull request that made the commit (`gh api repos/<repo>/commits/<sha>/pulls`, `pull-requests: read`), so the squash merge of a labelled pull request stays green on the base branch; `merge_group` reads none. The owner accepts such breaks while the facade has no external users (the 1.2.0 release); a breaking pull request also adds a `changelog.d/<issue>-<slug>.breaking.md` fragment. The gate needs each of the five |
-| `node` | `@opentide/opentide` (`bindings/node`): the napi-rs addon for linux-x64-gnu, the generated `index.js` and `index.d.ts` against the committed ones, and `npm test`; it compiles its own addon, so it starts beside `rust-tests`. Node's parity with the Python and Rust SDKs, byte for byte, is the conformance suite's (nightly and release pull requests) |
-| `wasm` | The browser module and the WASI language server (`build-wasm.sh browser wasi`: pure Rust, smoke-tested) and the npm packs, sccache family `wasm`. With `wasm-cli` and `ts-packages` beside it: one job built all of it one after another until 2026-12 (median 12.0 min, p90 17.4). The WebAssembly targets' clippy is `engine-lint-wasm`'s |
-| `wasm-cli` | The WASI command line the VS Code extension runs (`build-wasm.sh cli`; wasi-sdk only for the command line's C, `ring`), its size held to the .vsix's 15 MiB, and `serve`, `mcp start` and `lsp start` through `@opentide/wasi-host` in that module. When `wasm` runs; sccache family `wasm-cli` |
-| `ts-packages` | When `packages/` or the browser module change (`ts_packages`) and on every push: the native language server and command line (in `target/native`, built at the same time as the two modules) and the TypeScript client against the native, worker and WASI servers. Sccache family `ts-packages` |
-| `throughput` | `cargo xtask throughput --check`: each language's parse and full analysis, counted with callgrind (valgrind from apt) on the bench profile in the bench binary's own instructions (within 3%) and its allocator calls (within 2), held to `tests/bench/instructions.toml` (#1571, ADR 0014, `docs/engine/THROUGHPUT.md`), and the tables beside them: the datasets' first use and a deploy plan's modifiers (#3401). When a crate the analysis or opentide-compile is built from is affected, or a bench, the budgets or the command change; every push. Uploads the callgrind profiles when it fails, and on a push to `development` the counts beside their budgets (`throughput-counts`, which the nightly's `throughput-drift` reads). Sccache family `throughput`. Counts the bench binary's own code (glibc and the loader left out). Pinned to `ubuntu-24.04`, the image its budgets are recorded on. **Beside `PR gate`, not in it** since 2026-12 (median 9.3 min, p90 12.8; 15.1 on the sharded layout's second run, every other job done by 8.9): it still fails visibly on the pull request |
-| `textmate` | The TextMate grammars as VS Code reads them |
-| `verify` | `cargo xtask verify`: the Verus proofs of the crates `xtask/verus.toml` lists (#2588, [`verus`](../.agents/skills/verus/SKILL.md), [`docs/internal/proofs.md`](../docs/internal/proofs.md)), with the Verus release it pins, installed from its prebuilt zip by `scripts/verus-install.sh` (checked against the pinned SHA-256) and kept by actions/cache under `verus-<release>-<sha256 prefix>`. It builds only the driver, the package `xtask-verus` (`cargo run -p xtask-verus`, #2716), never xtask and the workspace, and restores its target directory (the third-party crates compiled under Verus's Rust) from actions/cache under the pin and `Cargo.lock`, saved by a push with the workspace's own crates pruned (`scripts/ci/prune-proof-target.sh`, #2717). When a verified crate, a workspace crate below one, the pin, the command or the budgets change; every push. A pull request proves only the verified crates its change reaches (`verify_packages`, the `-p` list `changes.py` writes, in one `cargo verus focus` run that compiles their dependencies without proving them again); a change to the pin, the command or the budgets, and a push, prove every one, and the pin check runs every time. Each crate's proving time is printed, slowest first, and held to `tests/bench/verus.toml` (#2718): past twice its budget plus 30 s, the job fails |
-| `deny` | `cargo deny check` against [`deny.toml`](../deny.toml) for the workspace and the `publishing/` placeholder crate ([`docs/internal/supply-chain.md`](../docs/internal/supply-chain.md)) |
-| `gate` (**`PR gate`**) | The one required check (below). It reads no description: a pull request runs no mutation testing and no fuzzing, and needs no mutants counts line (both are the nightly's since 2026-12-12: the PR tier of the fuzzing, `fuzz-smoke` and the counts line held merges back for hours; `tests/test_ci/test_workflows.py` holds ci.yml to it) |
+| Job | Shown as | What it checks |
+|-----|----------|----------------|
+| `changes` | Plan | The tier, the affected crates, the areas, and what each shard builds and tests. It compiles nothing |
+| `lint` | Lint / Python, workflows, skills | ruff and ty, actionlint with shellcheck, `tests/test_ci`, the skills, the engine's invariant scripts, the TextMate grammars, each when its files change. Nothing compiles: ty reads the checked-in stubs of `_native` |
+| `engine-lint` | Lint / Rust | rustfmt, verusfmt, clippy and rustdoc over the whole workspace; the shards' anchor; the licence scan of the packages, which `NOTICE` or `LICENSE` alone also start |
+| `engine-lint-variants` | Lint / Rust features | clippy on opentide-cli without its `terminal` feature, and that build's test at a terminal |
+| `engine-lint-wasm` | Lint / Rust for WebAssembly | clippy on the wasm32 targets when `wasm` runs; on opentide-schema for wasm32 and on the binding with `stubs` when either is affected |
+| `engine-lint-cross` | Lint / Rust for other systems | clippy over every target for Windows and macOS, from Linux, one job each ([`cross-check.sh`](../scripts/ci/cross-check.sh)): code only Linux compiles. Nothing links, and nothing is cached |
+| `rust-tests` | Tests / Rust | The affected crates' tests and doctests, in shards ("The Rust shards"). The shard that built xtask runs its checks, `codegen --check` among them, the fuzz floors and the comparison with the specifications |
+| `python` | Tests / Python | One pytest run on Python 3.14 with the coverage gate: the SDK, the plugin API and the E2E suite, on `native`'s wheel. Then the pipeline `setup ci gitlab` renders, linted |
+| `verify` | Tests / Proofs | The Verus proofs the change reaches ("The proofs") |
+| `facade` | API / Facade builds | The `opentide` crate's docs with every feature, `cli` and `queries` on their own, the default features' doctests, and the build without the query engines |
+| `facade-semver` | API / Breaking changes | `cargo semver-checks` on the facade against its base |
+| `facade-reexports` | API / Breaking changes in re-exports | The same for what the facade re-exports, in the crates that define it, and for an item that moved between them ([`facade_semver.py`](../scripts/ci/facade_semver.py)) |
+| `stubs` | API / Python stubs | `xtask stubs --check` on Python 3.11, the abi3 floor: the committed `.pyi` files against the extension |
+| `native` | Packages / Python wheel | opentide's wheel, built by maturin as a release's is, from the commit `python` checks out (a pull request's head, for its coverage) |
+| `node` | Packages / Node | The npm addon for linux-x64-gnu, its generated `index.js` and `index.d.ts` against the committed ones, `npm test`. Parity with the other SDKs is the conformance suite's, in the nightly |
+| `wasm` | Packages / WebAssembly | The browser module and the WASI language server, smoke-tested, and the npm packs. When the parser layer changes too: a C dependency and a deep parse's stack show only there |
+| `wasm-cli` | Packages / WebAssembly command line | The module the VS Code extension runs: its size, and `serve`, `mcp start` and `lsp start` through `@opentide/wasi-host` |
+| `ts-packages` | Packages / TypeScript clients | The clients against the native, worker and WASI servers, when `packages/` or the browser module change |
+| `docs` | Docs | `validate-docs.sh` and the docs tests that need no wheel; then the website's own check of this tree ("The website sync guard") |
+| `deny` | Supply chain | `cargo deny` against [`deny.toml`](../deny.toml) ([`supply-chain.md`](../docs/internal/supply-chain.md)) |
+| `throughput` | Throughput (not required) | Instruction and allocation counts against their budgets ([`THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)), on the pinned `ubuntu-24.04`. Outside the gate, because it takes longer than the rest; it still fails visibly |
+| `gate` | **PR gate** | Every job above but `throughput` succeeded or was not needed |
+
+**What starts the Python job.** The PyPI package is the command line (`opentide` compiled into
+`opentide._native`), and this job's console-script, MCP and LSP tests are what prove the shipped
+package works (owner's decision, #1715). So `python`, and `native` before it, run when the Python
+surface changes (`src/opentide/`, `pyproject.toml`, `uv.lock`, `tests/` but `tests/test_ci` and the
+docs tests that need no wheel) **and when a change can alter the binary**: a crate the command line
+depends on (`shipped_crates` in `changes.py`), `data/` or `highlights/`. Not a crate it does not
+depend on (`opentide-wasm`, `opentide-node`, `xtask`), nor Markdown, `tests/`, `benches/` or
+`examples/` inside a crate. The tests marked `full_set`, and the other Pythons, are the release
+check's.
+
+**The Rust shards.** `changes.py` packs the affected crates by the minutes their tests take
+([`shard-weights.json`](../scripts/ci/shard-weights.json)) into at most `SHARDS` jobs of a minute
+or more, opentide-cli and xtask together: xtask writes the workspaces of the CLI's snapshots.
+
+- *What a shard compiles.* Each also builds
+  [`opentide-ci-anchor`](../crates/opentide-ci-anchor/AGENTS.md), a crate with no code whose
+  dependencies turn on the features the whole workspace resolves with: a library with other
+  features is another cache entry, and a cold compile. `engine-lint` checks it
+  (`scripts/ci/anchor_drift.py`), and names the line to add when a dependency's features moved.
+- *What a pull request leaves out.* nextest's `pr` profile
+  ([`.config/nextest.toml`](../.config/nextest.toml)) is `ci` without the tests of 30 s or more,
+  which a push and the nightly run. A few that caught real failures stay.
+- *A push* runs every crate's tests under `ci`, in shards, beside one more job that builds the
+  workspace, saves the compiler cache and tests nothing.
+- *New timings:* `python scripts/ci/shard_weights.py <junit.xml>... <cargo-timing.html>` on a push's
+  artifacts writes the weights again, and prints each slow test the `pr` profile still runs.
+- *The compiler wrapper* is [`scripts/ci/rustc-wrapper/sccache`](../scripts/ci/rustc-wrapper/sccache):
+  sccache without `CARGO_PRIMARY_PACKAGE`, which cargo sets for the packages a command names alone,
+  and which would give each shard keys of its own.
+
+**The proofs.** `verify` runs when a verified crate, a workspace crate below one, the pin
+(`xtask/verus.toml`), the command or the budgets change. A pull request proves the verified crates
+its change reaches; a change to the pin, the command or the budgets, and a push, prove every one.
+The Verus release is checked against its pinned SHA-256, and only third-party crates are cached: a
+proof runs every time. A crate past twice its budget plus 30 s (`tests/bench/verus.toml`) fails.
+The [`verus`](../.agents/skills/verus/SKILL.md) skill has the rest.
+
+**A deliberate break of the facade's API** carries the label `semver-breaking`. `facade-semver` and
+`facade-reexports` still run, as for a major release, each printing a `::notice::`; without the
+label a break fails the gate. A pull request reads its own label (adding it starts the run again),
+the push of its merge reads that pull request's, and the merge queue reads none
+([`semver-label.sh`](../scripts/ci/semver-label.sh)). The owner accepts such breaks while the
+facade has no external users; the pull request also adds a
+`changelog.d/<issue>-<slug>.breaking.md` fragment.
+
+**The website sync guard** (`docs`) runs `pnpm check:upstream` of opentidehq/website's `main`, the
+one command the site's hourly sync uses to decide whether it takes a tree, on this run's whole tree
+at `vendor/opentide` and the specifications' `main` at `vendor/specifications`. A tree the site
+would hold back fails here instead of stopping the sync. It runs when `docs/` or a crate's
+`Cargo.toml` changes: the site lists the crates a release publishes, so the tree is never sparse.
+What it checks is listed in the website's `AGENTS.md` ("Upstream checks") and nowhere here. To run
+it locally, lay out the same two folders in a checkout of the website, then `pnpm install` and
+`pnpm check:upstream` (`--report <file.json>` names the check that failed).
+
+**The GitLab CI linters** (`python`) are installed by `scripts/install-gitlab-ci-linters.sh` at
+pinned SHA-256s, and a mismatch always fails. They are not vendored (gitlab-ci-verify is GPL-3.0).
+Without network, `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR` (a URL or
+`file:///folder` of the release files) supplies them; `ci-local.sh --full` skips the lint with a
+notice when neither does.
 
 **The release check** ([`release-check.yml`](workflows/release-check.yml): a release pull
 request, Run workflow, and the nightly's `packages` job): one job, `release`, which calls **the
@@ -180,90 +219,82 @@ deleted (#1139, #1142). The command line's behaviour is held by Rust-owned snaps
 ([`tests/golden/README.md`](../tests/golden/README.md)); `cargo xtask corpus` runs by hand. The vendor-parser oracles (Kusto.Language,
 Splunk, Elasticsearch, Lucene, Falco) are real products' parsers: they run nightly.
 
-Every Rust job in `ci.yml` sets Rust up with one composite action,
+**The toolchain.** Every Rust job in `ci.yml` sets Rust up with one composite action,
 [`actions/rust-setup`](actions/rust-setup/action.yml): the release `rust-toolchain.toml` pins
 (`rustup toolchain install` with no name, never floating `stable`), then its `targets` with
 `rustup target add` (that install drops `--target` and `--component` silently), its prebuilt
-`tools` (taiki-e/install-action) and, given a `cache` family, the compiler cache restored (below). `changes` alone
-uses the runner's stable cargo, for `cargo metadata --no-deps`. No job names another toolchain: the fuzzing engine builds on the pinned stable too. The npm addons are stricter
-(`release-pipeline.yml`'s `native`): `scripts/build/install-rust.sh` installs the pinned release by name with
-the minimal profile and names it in `RUSTUP_TOOLCHAIN`; the wheels' maturin-action installs
-`rust-toolchain.toml`'s release (in the manylinux container on Linux) and sets it as the
+`tools` (taiki-e/install-action) and, given a `cache` family, the compiler cache restored (below).
+`changes` alone uses the runner's stable cargo, for `cargo metadata --no-deps`. No job names another
+toolchain: the fuzzing engine builds on the pinned stable too. The npm addons are stricter
+(`release-pipeline.yml`'s `native`): `scripts/build/install-rust.sh` installs the pinned release by
+name with the minimal profile and names it in `RUSTUP_TOOLCHAIN`; the wheels' maturin-action
+installs `rust-toolchain.toml`'s release (in the manylinux container on Linux) and sets it as the
 directory's override, so rustup installs nothing mid-build either. Every job that runs cargo sets
-`RUSTFLAGS=-Dwarnings` (the nightly fuzz build aside); the test jobs also set
-`CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `INSTA_UPDATE=no` (CI never writes a snapshot).
+`RUSTFLAGS=-Dwarnings` (the nightly fuzz build aside).
 
-**Compiler caches** (#841, #1047): sccache (`RUSTC_WRAPPER`,
-0.19.0) in `.sccache/`, kept by actions/cache under
-`sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>-<time>-<run>`, restored with the family and
-toolchain as `restore-keys` (by `rust-setup`, whose step has the id `sccache`): this week's newest
-copy, else the family's newest. Exactly one job saves each family, and a push saves only when it
-restored no copy of this week or a stale one: its Rust compiles hit the cache less than 60% of the
-time over at least 100 misses (a Cargo.lock change), or the misses took 300 s or more of compiling
-and the copy is four hours old or more (a change low in the workspace, which every pull request
-would compile again). A save for every push would crowd out the other families: GitHub keeps
-10 GB. `SCCACHE_CACHE_SIZE` bounds what a copy grows to. The save is
-[`actions/sccache-save`](actions/sccache-save/action.yml) (the statistics, then the save), called
-with `if: ${{ !cancelled() }}` and the job's policy in `save`, `job.status == 'success'` first (a
-composite cannot see whether the job's steps passed); `rust-tests` saves right after its build instead (a
-plain step, so it runs only when the build passed): a push's tests take 24 minutes more, and a
-failed test or specifications check kept the push after #3486 from refreshing a 36% copy; `rust-setup`'s `save` output is the base-branch
-policy below. sccache is
-content-addressed, so a copy a few days old still serves every crate that did not change; a key
-on the sources or `Cargo.lock` saved every family on each merge and evicted what pull requests
-restore. The families: `build` (the tests' build: a push's one job saves it, a pull request's first shard only when its base has none), `native` (the extension), `throughput` (the `throughput` job), `engine-check` (`engine-lint`), `engine-variants` (`engine-lint-variants`), `engine-wasm` (`engine-lint-wasm`), `wasm-cli` (the `wasm-cli` job) and `ts-packages` (the `ts-packages` job), saved
-from a push to each base branch and from Run workflow (a pull request reads its base branch's
-caches and `development`'s), and from a pull request only when it restored no copy of the family
-at all (`cache-matched-key` empty: its base has none yet, after a new family or a toolchain bump),
-so its next push is warm; `wasm` (the `wasm` job's wasm32 compiles) under the same rule; `facade-semver-Linux` and `facade-reexports-Linux` (the two jobs that build rustdoc JSON: `cargo rustdoc --all-features` builds each package's dependencies as metadata, 5 of the 9-11 minutes, and the jobs print the statistics so that a miss shows; `SCCACHE_BASEDIRS` names the change's and the baseline's directories); `full-set-Linux` (`conformance` saves it, by the nightly; `node`,
-the other `facade-*` jobs and the nightly's Linux Rust jobs restore it). The release pipeline restores none: it
-builds as a release does, and its critical path is macOS and Windows anyway. **Linux only**: macOS and Windows build cold (their
-caches crowded the Linux families out of the 10 GB GitHub keeps). **A pull request saves no
-cache** but that bootstrap copy. The only rust-caches left are coverage.yml's and
+## Compiler caches
+
+sccache (`RUSTC_WRAPPER`, 0.19.0) in `.sccache/`, kept by actions/cache under
+`sccache-<family>-<hash of rust-toolchain.toml>-<ISO week>-<time>-<run>`. GitHub keeps 10 GB for the
+repository and drops what was read longest ago, so every save costs another family its copy.
+
+- **Restore** (`rust-setup`, whose step has the id `sccache`): this week's newest copy, else the
+  family's newest. sccache is content-addressed: an old copy still serves every crate that did not
+  change, so no key holds the sources or `Cargo.lock`.
+- **One job saves each family**, from a push to a base branch or Run workflow, and only when it
+  restored no copy of this week or a stale one: its Rust compiles hit less than 60 % of the time
+  over at least 100 misses (a `Cargo.lock` change), or the misses took 300 s or more to compile and
+  the copy is four hours old or more (a change low in the workspace, which every pull request
+  would compile again).
+- **A pull request saves nothing**, but a first copy of a family its base has none of (a new family,
+  a toolchain bump). It reads its base branch's caches and `development`'s.
+- **The save** is [`actions/sccache-save`](actions/sccache-save/action.yml) (the statistics, then the
+  save), called with `if: ${{ !cancelled() }}` and the job's policy in `save`, `job.status ==
+  'success'` first: a composite cannot see whether the job's steps passed. `rust-tests` saves right
+  after its build instead, so that a failed test does not hold a fresh copy back.
+- **`SCCACHE_CACHE_SIZE`** bounds what a copy grows to.
+- **The family's version** (`build-v6`, `native-v3`) changes with the build's settings: `RUSTFLAGS`,
+  the profile and the `CARGO_PROFILE_*` variables are in every key.
+- **The families** and the job that saves each are listed at the top of `ci.yml`. `full-set-Linux`
+  is the nightly's (`conformance` saves it); `node` and the nightly's Linux Rust jobs read it. The
+  release pipeline restores none: it builds as a release does.
+- **Linux only.** macOS and Windows build cold: their copies crowded the others out of the 10 GB.
+
+The two jobs that compare the facade with its base also keep the baseline's rustdoc JSON in
+actions/cache, by toolchain and base commit: a push saves its own commit's, and a pull request
+builds its base's only when that is missing. The only rust-caches are coverage.yml's and
 oracle.yml's own. uv's cache (setup-uv) is keyed on `uv.lock`.
 
 **Coverage:** gate on Python **3.14** only (`COVERAGE_PYTHON`); the Code Quality upload is
 best-effort, the HTML report an artifact.
 
-**Budget:** the PR gate, first job start to last job end, under 5 minutes warm and 8 cold; the
-full tier under 10; no gate job over about 3 minutes after the build. Split what grows past it,
-narrow its filter, or move it to the nightly.
-
 ## Required checks
 
-A pull request that deliberately breaks the facade's public API is labelled `semver-breaking`
-(the facade jobs above then check against a major release and the gate no longer fails on the
-break); without the label a break fails `PR gate`. `tests/test_ci/test_workflows.py` pins it.
+**One** check is to be required on `development`, the `gate` job. A repository admin sets it (below);
+while no rule names it, as on 2026-12-23, whoever merges reads it. It passes when `changes`
+succeeded and every job it needs succeeded or was skipped (a job is skipped exactly when the change
+does not need it), and fails on any failure or cancellation of a need. Its `if` is
+`!cancelled()`: a failed job must not skip it, since a skipped required check passes, and a run
+that concurrency cancelled cancels it too, rather than reporting `failure` beside the live run's
+result. `tests/test_ci/test_workflows.py` fails when this list and the workflows differ.
 
-Branch protection on `development` requires **one** check, the
-`gate` job: it passes when `changes` succeeded and every job it needs succeeded or was skipped
-(a job is skipped exactly when the change does not need it), and fails on any failure or
-cancellation of a need (`if: ${{ !cancelled() }}`: a failed job must not skip it, since a skipped
-required check passes; a run that concurrency cancelled cancels the gate too, rather than reporting
-`failure` beside the live run's result). `tests/test_ci/test_workflows.py` fails when this list and the workflows differ. CodeQL is
-path-scoped on pull requests, so it is not a required check: a path-filtered workflow does not
-report when it does not run, and a required check that never starts blocks the merge. The release
-check (release-check.yml) is not one either, for the same reason: it runs on release pull requests
-only; whoever merges a release pull request reads it.
+CodeQL is not a required check: it is path-scoped on pull requests, a path-filtered workflow does
+not report when it does not run, and a required check that never starts blocks the merge. Nor is the
+release check (release-check.yml), for the same reason: it runs on release pull requests only, and
+whoever merges one reads it.
 
 <!-- required-checks -->
 ```text
 PR gate
 ```
 
-Every check the earlier lists named (`Lint`, `Engine lint (fmt, clippy, doc, layers)`, `Engine
-tests (ubuntu-latest)`, `Supply chain (cargo deny)`, `Test (3.14)`, `E2E (3.14, shard N/4)`,
-`Analyze (python)`, `Analyze (actions)`, and before them `CI paths`, `Golden compare`, `Golden
-check (python)`, the corpus and the macOS and Windows engine tests) must leave both rules in the
-same change that adds `PR gate`, or every pull request waits on them.
-
 To set it (a repository admin): **Settings → Rules → Rulesets → New ruleset → New branch
 ruleset**; name it `development`, Enforcement status **Active**; **Target branches → Add target →
 Include by pattern** `development`; tick **Require status checks to pass**, then **Add checks**
 and add `PR gate` (it appears once it has run on a pull request; choose the GitHub Actions
-source); **Create**. For another base, such as a `train/*`, the same with that pattern. With classic
-branch protection: **Settings → Branches** → the rule → **Require status checks to pass before
-merging** → add `PR gate`, remove the others → **Save changes**.
+source); **Create**. Name no other check: a pull request waits for ever on one that no job reports.
+For another base, such as a `train/*`, the same with that pattern. With classic branch
+protection: **Settings → Branches** → the rule → **Require status checks to pass before merging** → add `PR gate`, remove the others → **Save changes**.
 
 ## The merge queue
 
@@ -284,7 +315,7 @@ with classic branch protection, Settings → Branches → the rule):
 3. **Build concurrency**: 1 to start (each group builds alone), more when the queue is long;
    **Minimum group size** 1 and **Maximum group size** 5, **Wait time to meet minimum size**
    5 minutes.
-4. **Status check timeout**: 30 minutes, above the gate's 8 minutes cold. **Merge requirements**:
+4. **Status check timeout**: 30 minutes, above a gate that starts with cold caches. **Merge requirements**:
    GitHub's default (**Only merge non-failing pull requests**) is enough; **Require all queue
    entries to pass required checks** is stricter.
 5. Leave **Require status checks to pass** as it is: `PR gate`, from GitHub Actions. The queue
@@ -567,6 +598,8 @@ also run dynamic Python on push. Local Python: `scripts/codeql-local.sh`. Skill:
   workflow (and its resume dispatch) only.
 - A step that must fail when its tool is missing must not sit in an `if` that reads "missing"
   as "no match" (the drift gate once used `rg`, which runners lack).
+- A comment in a workflow says what holds now, in a few lines, and points here for the rest: no
+  history, and an issue number only where the reader needs the issue.
 - actionlint (in `lint`) checks the workflows' syntax, expressions and shell. `tests/test_ci/`
   holds only what it cannot, in about 25 tests (the maintainer's rule: no test restates a
   workflow's YAML): `test_workflows.py` (every job feeds `PR gate`, no workflow runs a Python
