@@ -725,7 +725,11 @@ pub fn failures(error: &DeployError) -> impl Iterator<Item = &DeployFailure> {
 #[must_use]
 pub fn settle(deployed: Result<DeployOutcome, DeployError>, plan: &Plan<'_>) -> RuleOutcome {
     match deployed {
-        Err(error) if plan.absent_on_not_found && error.failure.status == Some(404) => {
+        Err(error)
+            if plan.absent_on_not_found
+                && error.failure.status == Some(404)
+                && error.failure.code != crate::microsoft_defender::ROUTE_NOT_FOUND =>
+        {
             RuleOutcome::Absent(error)
         }
         Ok(done) => RuleOutcome::Done {
@@ -1255,6 +1259,16 @@ mod tests {
         ));
         plan.absent_on_not_found = true;
         assert!(matches!(settle(missing(), &plan), RuleOutcome::Absent(_)));
+        // A `404` that is the route's is never the rule gone (#4435).
+        let route = || {
+            let mut failure = DeployFailure::new(crate::microsoft_defender::ROUTE_NOT_FOUND, "m");
+            failure.status = Some(404);
+            Err(DeployError::rule(failure))
+        };
+        assert!(matches!(
+            settle(route(), &plan),
+            RuleOutcome::RuleFailed { .. }
+        ));
     }
 
     #[test]
