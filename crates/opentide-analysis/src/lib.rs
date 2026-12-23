@@ -1006,10 +1006,25 @@ pub fn splunk_macro_entry(host: &dyn WorkspaceHost, text: &str, offset: usize) -
 fn query_hover(language: LanguageId, text: &str, offset: usize, platform: &str) -> Option<String> {
     // Configuration hover needs the file's path (configuration_hover), and
     // Tide YAML is not a query language: neither has an engine.
+    if let Some(inner) = inner_query(language, text, offset) {
+        return query_hover(inner.language, &inner.text, inner.offset, platform);
+    }
     let engine = engines::engine(language)?;
     engine
         .hover(text, offset, &editor_setting(platform))
         .or_else(|| ecs_applies(language, platform).then(|| ecs::hover(text, offset))?)
+}
+
+/// The query the cursor is in inside ES|QL's `KQL("…")` or `QSTR("…")` (#4475): its own
+/// language answers there, ECS fields included.
+fn inner_query(
+    language: LanguageId,
+    text: &str,
+    offset: usize,
+) -> Option<opentide_esql::InnerQuery> {
+    (language == LanguageId::Esql)
+        .then(|| opentide_esql::query_at(text, offset))
+        .flatten()
 }
 
 /// What the editor hooks read: the platform, which picks the dialect.
@@ -1104,6 +1119,9 @@ fn query_completions(
 ) -> Vec<CompletionItem> {
     // Configuration completion needs the file's path
     // (configuration_completions): no engine, as for Tide YAML.
+    if let Some(inner) = inner_query(language, text, offset) {
+        return query_completions(inner.language, &inner.text, inner.offset, platform);
+    }
     let Some(engine) = engines::engine(language) else {
         return Vec::new();
     };

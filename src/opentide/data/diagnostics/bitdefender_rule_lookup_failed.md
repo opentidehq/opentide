@@ -6,6 +6,8 @@ Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefe
 
 When GravityZone refused a create for its name, or a retried create may have landed, and the listing then fails, the rule keeps that failure (`bitdefender_name_conflict`, `bitdefender_create_unconfirmed`) and this code is a warning before it.
 
+The same code is reported when GravityZone answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ## Example
 
 ```text
@@ -15,3 +17,5 @@ bitdefender_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-00000
 ## How to fix
 
 Run the deploy again. If it keeps failing, check that the API key may call `getCustomRulesList` (the Incidents API).
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.

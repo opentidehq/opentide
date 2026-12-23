@@ -1,0 +1,1 @@
+- **A Lucene range operator on a number or IP field is no longer an `ecs_type_mismatch` error** ([#4475](https://github.com/opentidehq/opentide/issues/4475)). `event.duration:>=5` and `source.ip:<10.0.0.9` failed `validate` although Elasticsearch runs them; the value after the operator is now what is checked.

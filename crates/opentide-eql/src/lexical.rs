@@ -189,6 +189,25 @@ mod tests {
         );
     }
 
+    /// A comment is followed with 96 paths open (47 comments nested in it), and with one more
+    /// level, whose opener makes 97, it is left to the grammar: the first `*/`.
+    #[test]
+    fn a_comment_is_elasticsearch_s_up_to_the_most_paths_followed() {
+        for (nested, followed) in [(47, true), (48, false)] {
+            let text = format!("/* {}a{}", "/* ".repeat(nested), " */".repeat(nested + 1));
+            let end = if followed {
+                text.len()
+            } else {
+                text.find("*/").unwrap() + 2
+            };
+            assert_eq!(
+                crate::lexer::es_comment_end(text.as_bytes(), 0, &mut 1_000_000),
+                (Some(end), followed),
+                "{nested} nested"
+            );
+        }
+    }
+
     #[test]
     fn nested_comments_are_found_with_their_elasticsearch_extent() {
         let src = "process where /* a /* b */ c */ true";
