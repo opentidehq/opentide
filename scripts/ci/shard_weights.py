@@ -1,11 +1,12 @@
 """The Rust test shards' weights: what each crate costs a shard of ci.yml's `rust-tests`.
 
-    python scripts/ci/shard_weights.py JUNIT CARGO_TIMING_HTML > scripts/ci/shard-weights.json
+    python scripts/ci/shard_weights.py JUNIT... CARGO_TIMING_HTML > scripts/ci/shard-weights.json
 
-JUNIT is nextest's report of a full run (a push's `nextest-junit-0` artifact, profile `ci`), and
-CARGO_TIMING_HTML the build's `cargo-timings-0` artifact from that run. A crate's weight, in
-minutes, is the compile of its test targets on the runner's four cores (sccache caches no test
-binary, so every shard pays for its own) plus the tests a pull request runs, on eight threads.
+JUNIT is each of nextest's reports of a push (its `nextest-junit-*` artifacts, profile `ci`), and
+CARGO_TIMING_HTML its whole build (`cargo-timings-0`). A crate's weight, in minutes, is the compile
+of its test targets on the runner's four cores (sccache caches no test binary, so every shard pays
+for its own) plus its tests on eight threads: those a pull request runs (`minutes`), or all
+(`push`).
 `scripts/ci/changes.py` packs the affected crates into shards by these weights. A stale weight only
 unbalances the shards; a crate missing from the file weighs DEFAULT.
 
@@ -21,7 +22,7 @@ import sys
 import tomllib
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from fnmatch import translate
 from pathlib import Path
 
@@ -112,21 +113,26 @@ def pull_request_filter() -> Filter:
     return parse_filter(config["profile"]["pr"]["default-filter"])
 
 
-def test_times(junit: str) -> Iterator[tuple[str, str, float]]:
-    """(binary id, name, seconds) of each test a pull request runs."""
-    kept = pull_request_filter()
-    for case in ET.fromstring(junit).iter("testcase"):
-        binary, name = case.get("classname") or "", case.get("name") or ""
-        if kept(binary, name):
-            yield binary, name, float(case.get("time") or 0)
+def every_test(binary: str, name: str) -> bool:
+    """What a push runs."""
+    return True
 
 
-def test_seconds(junit: str) -> dict[str, float]:
+def test_times(junits: Iterable[str], kept: Filter) -> Iterator[tuple[str, str, float]]:
+    """(binary id, name, seconds) of each test in the reports that *kept* holds."""
+    for junit in junits:
+        for case in ET.fromstring(junit).iter("testcase"):
+            binary, name = case.get("classname") or "", case.get("name") or ""
+            if kept(binary, name):
+                yield binary, name, float(case.get("time") or 0)
+
+
+def test_seconds(junits: Iterable[str], kept: Filter) -> dict[str, float]:
     """Each crate's tests on THREADS threads, in seconds: their total over THREADS, or the
     longest one when that is longer."""
     total: dict[str, float] = defaultdict(float)
     longest: dict[str, float] = defaultdict(float)
-    for binary, _, seconds in test_times(junit):
+    for binary, _, seconds in test_times(junits, kept):
         crate = binary.split("::")[0]
         total[crate] += seconds
         longest[crate] = max(longest[crate], seconds)
@@ -145,20 +151,25 @@ def compile_seconds(timing_html: str) -> dict[str, float]:
     return dict(seconds)
 
 
-def weights(junit: str, timing_html: str) -> dict[str, float]:
+def weights(junits: Iterable[str], timing_html: str, kept: Filter) -> dict[str, float]:
     """Minutes per crate, rounded to a hundredth."""
-    tests, compiles = test_seconds(junit), compile_seconds(timing_html)
+    tests, compiles = test_seconds(junits, kept), compile_seconds(timing_html)
     crates = sorted(set(tests) | set(compiles))
     return {c: round((tests.get(c, 0.0) + compiles.get(c, 0.0)) / 60, 2) for c in crates}
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
+    if len(argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
-    junit, timing = (Path(a).read_text(encoding="utf-8") for a in argv)
-    print(json.dumps({"minutes": weights(junit, timing)}, indent=2, sort_keys=True))
-    for binary, name, seconds in sorted(test_times(junit), key=lambda test: -test[2]):
+    *junits, timing = (Path(a).read_text(encoding="utf-8") for a in argv)
+    kept = pull_request_filter()
+    tables = {
+        "minutes": weights(junits, timing, kept),
+        "push": weights(junits, timing, every_test),
+    }
+    print(json.dumps(tables, indent=2, sort_keys=True))
+    for binary, name, seconds in sorted(test_times(junits, kept), key=lambda test: -test[2]):
         if seconds >= SLOW:
             print(
                 f"slow, and a pull request runs it: {seconds:.0f} s {binary} {name}",

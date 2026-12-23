@@ -152,7 +152,7 @@ uv sync --group dev                             # this worktree's .venv; _native
 | Before a push | `scripts/ci-local.sh --full` (adds nextest `ci`, doctests, rustdoc, the crates' package and licence scan, pytest with the coverage gate, the E2E suite, GitLab CI lint; WebAssembly and fuzz smoke when their tools are installed) |
 
 CI (`ci.yml`, [`.github/AGENTS.md`](.github/AGENTS.md)) runs, on a pull request, only what the
-change affects, on Linux: the changed crates and their reverse dependencies, tested in up to six
+change affects, on Linux: the changed crates and their reverse dependencies, tested in up to five
 shards side by side under nextest's `pr` profile (the `ci` profile without the tests of 30 s or
 more, which a push and the nightly run), the `_native` extension, the Python suite and E2E
 when the command line or Python changed, each specialised job (Node, WASI, GitLab CI

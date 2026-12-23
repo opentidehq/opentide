@@ -1132,8 +1132,8 @@ def test_compiler_caches_are_saved_per_run_and_restored_newest_first() -> None:
 
 def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
     """One job per shard of `changes`' plan (scripts/ci/changes.py `shard_crates`): each builds
-    its crates with the anchors and runs its crates' tests under the plan's profile (`pr` on a
-    pull request, without the slow tests; `ci` on a push). One shard saves the compiler cache."""
+    its crates with the anchor and runs its crates' tests under the plan's profile (`pr` on a
+    pull request, without the slow tests; `ci` on a push). The first saves the compiler cache."""
     jobs = ci_jobs()
     job = jobs["rust-tests"]
     assert "rust-tests" in jobs["gate"]["needs"]
@@ -1152,6 +1152,13 @@ def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
     names = [s.get("name") for s in job["steps"]]
     assert names.index("Save the compiler cache") == names.index("Build the Rust tests") + 1
     assert "if" not in save
+    # A push's first job has no filter: it builds, saves and uploads its timings, and runs no
+    # check or test, whatever steps are added.
+    before = names.index("Save the compiler cache") + 1
+    for step in job["steps"][before:]:
+        guard = str(step.get("if", ""))
+        if step.get("name") != "Upload the build's timings":
+            assert "env.FILTER != ''" in guard or "steps.bins.outputs." in guard, step
     outputs = jobs["changes"]["outputs"]
     assert {"shards", "profile"} <= set(outputs)
     assert not {"packages", "features", "filter"} & set(outputs)

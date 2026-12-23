@@ -730,27 +730,17 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The Rust tests, built and run where they were built, in up to six jobs
-  # on a pull request (`shards`: scripts/ci/changes.py packs the affected
-  # crates by weight, scripts/ci/shard-weights.json) and one on a push (the
-  # whole workspace, every test: profile `ci`, which saves the compiler cache
-  # the shards restore). Each job builds its crates' tests with the anchor and
-  # runs them under the `pr` profile (.config/nextest.toml: the slow tests are
-  # the push's and the nightly's), then the checks of the binaries it built
-  # (xtask, the language server) and its crates' doctests. Sharding the build,
-  # not only the tests: sccache caches no test binary, and the test targets'
-  # compiles were 60% of a warm build. One job took a median of 24 minutes
-  # (2026-12-09 to 11: 9.6 to build, 17 to test); six take about seven
-  # minutes on the whole workspace, replayed from that week's timings. No test
-  # archive: the whole workspace's is 4.1 GB, about five minutes per job to
-  # move and extract (#1141 measured 1.5 GB in 2026-11).
+  # The affected crates' tests, in up to five jobs (`shards`: scripts/ci/changes.py), each of which
+  # builds its share, runs the checks of the binaries it built (xtask, the language server), the
+  # tests and the doctests. A pull request runs them under the `pr` profile (.config/nextest.toml),
+  # without the slowest; a push runs every crate's, all of them, and a first job beside the shards
+  # (no `filter`) that builds the whole workspace to save the compiler cache, and tests nothing.
   rust-tests:
     name: Rust tests (${{ matrix.shard.name }})
     needs: changes
     if: needs.changes.outputs.shards != '[]'
     runs-on: ubuntu-latest
-    # A push's one job runs every test of the workspace.
-    timeout-minutes: 60
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
@@ -812,13 +802,9 @@ jobs:
           read -ra feature_args <<< "${FEATURES}"
           cargo nextest run --no-run --locked "${pkg_args[@]}" "${feature_args[@]}" --timings
 
-      # Right after the build, which is the job's every compile: a push's tests
-      # take 24 minutes more (2026-12), and a save at the job's end also waited
-      # for them to pass, so a failed test or specifications check (development's
-      # vocabulary drift, 2026-12) kept a stale copy for the next pull requests.
-      # sccache's entries are content-addressed: a build that passed is worth
-      # keeping whatever its tests say. One job saves: a push's only one, or a
-      # pull request's first when its base has no copy of the family.
+      # Right after the build, so that no failed test holds a fresh cache back. One job saves: a
+      # push's first, which built the whole workspace, or a pull request's first when its base has
+      # no copy of the family.
       - name: Save the compiler cache
         uses: ./.github/actions/sccache-save
         with:
@@ -830,6 +816,7 @@ jobs:
       # affected (a change that reaches neither changes nothing they check).
       # Building them again without those features recompiled for minutes.
       - name: Which checks the build can run
+        if: env.FILTER != ''
         id: bins
         run: |
           for bin in xtask opentide-lsp; do
@@ -901,8 +888,10 @@ jobs:
         run: target/debug/opentide-lsp generate-highlights --check
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: env.FILTER != ''
 
       - name: Set up Python
+        if: env.FILTER != ''
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -911,6 +900,7 @@ jobs:
       # temporary folder, never in the checkout (#931); noted after the
       # specifications' checkout.
       - name: Note the checkout's state
+        if: env.FILTER != ''
         # The specifications clone (below, after the tests) is not the tests' writing.
         run: git status --porcelain --untracked-files=all -- . ':(exclude)specifications' > "$RUNNER_TEMP/tree-before"
 
@@ -923,6 +913,7 @@ jobs:
       # of debug-build CPU per OS for output the snapshots (Linux's) already
       # hold.
       - name: Generated workspaces for the CLI snapshots
+        if: env.FILTER != ''
         run: |
           # xtask is built with opentide-cli (changes.py, TOGETHER).
           if [[ " ${CRATES} " == *" opentide-cli "* ]]; then
@@ -935,6 +926,7 @@ jobs:
 
       # The compile-fail cases run below, when their inputs change.
       - name: cargo nextest
+        if: env.FILTER != ''
         env:
           OPENTIDE_PYTHON: python
           # Twice the runner's four cores: many tests wait on the processes and
@@ -952,6 +944,7 @@ jobs:
 
       # nextest runs no doctests.
       - name: Doctests
+        if: env.FILTER != ''
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
@@ -997,6 +990,7 @@ jobs:
       # and the Python the test that compares with difflib runs
       # (OPENTIDE_PYTHON): after the build, which reads PYO3_PYTHON only.
       - name: The checks and tests left the checkout as they found it
+        if: env.FILTER != ''
         run: |
           git status --porcelain --untracked-files=all -- . ':(exclude)specifications' > "$RUNNER_TEMP/tree-after"
           if ! diff -u "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after"; then
@@ -1004,9 +998,9 @@ jobs:
             exit 1
           fi
 
-      # On a push too: scripts/ci/shard_weights.py reads it, with the timings.
+      # On a push too: scripts/ci/shard_weights.py reads each shard's, with the first job's timings.
       - name: Upload the JUnit report
-        if: failure() || github.event_name == 'push'
+        if: env.FILTER != '' && (failure() || github.event_name == 'push')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # A report for reading, not a gate.
         continue-on-error: true
