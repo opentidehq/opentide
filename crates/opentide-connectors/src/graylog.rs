@@ -814,6 +814,11 @@ impl<'a> Client<'a> {
 /// The path of the definitions listing.
 const DEFINITIONS_PATH: &str = "/api/events/definitions/paginated";
 
+/// The member of the listing's answer that holds the page's definitions
+/// (recorded from Graylog 6.3.5 and 7.2.2). `event_definitions` is the member
+/// of another call, `GET /api/events/definitions` without `/paginated`.
+const LISTING_MEMBER: &str = "elements";
+
 /// Definitions asked for in one page of the listing (`per_page`).
 pub const LISTING_PAGE_SIZE: usize = 100;
 
@@ -1035,19 +1040,20 @@ impl Listings {
     }
 }
 
-/// The paging of a page of the listing: the total the answer counts, at the
-/// top of the answer or under `pagination`.
+/// The definitions the tenant holds, as a page of the listing counts them:
+/// `pagination.total`. The `total` at the top of the answer is not read:
+/// Graylog 6.3.5 answers `0` there whatever it holds (7.2.2 repeats
+/// `pagination.total`), and a listing ended on it would miss every marker
+/// past the first page.
 fn total_of(body: &Json) -> Option<u64> {
-    body.get("total")
-        .or_else(|| body.get("pagination").and_then(|p| p.get("total")))
-        .and_then(Json::as_u64)
+    body.get("pagination")?.get("total")?.as_u64()
 }
 
 /// Every definition of the tenant, page by page (`page` from 1,
 /// `per_page=100`, no filter), until the definitions read reach the
-/// answer's `total`. A page that leaves the count below the total while
+/// answer's `pagination.total`. A page that leaves the count below the total while
 /// short of [`LISTING_PAGE_SIZE`] (or empty) is a shortfall, not an end; an
-/// answer that is not a page of definitions, or has no `total`, fails; and
+/// answer that is not a page of definitions, or has no such total, fails; and
 /// the [`LISTING_MAX_PAGES`]th page read short of the total is the cap.
 async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> {
     let method = crate::transport::Method::GET;
@@ -1064,11 +1070,11 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
         let path = format!("{DEFINITIONS_PATH}?page={page}&per_page={LISTING_PAGE_SIZE}");
         let answer = client.send(method.clone(), &path, None, None).await??;
         let body = Client::json(&answer, &method, &path)?;
-        let Some(Json::Array(items)) = body.get("event_definitions") else {
+        let Some(Json::Array(items)) = body.get(LISTING_MEMBER) else {
             return Err(failed(
                 &path,
                 answer.status,
-                "not a page of event definitions (no `event_definitions` list)",
+                "not a page of event definitions (no `elements` list)",
             )
             .into());
         };
@@ -1076,7 +1082,7 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
             return Err(failed(
                 &path,
                 answer.status,
-                "the answer has no `total` to end the listing on",
+                "the answer has no `pagination.total` to end the listing on",
             )
             .into());
         };
@@ -3408,18 +3414,20 @@ mod tests {
         assert!(!listed(&["opentide."], "").marked("", Version(7, 2, 0)));
     }
 
-    /// The page's total, at the top of the answer or under `pagination`.
+    /// The page's total is `pagination.total`: 6.3.5's `0` at the top is not
+    /// the total, and an answer with only that one has none.
     #[test]
-    fn the_total_is_read_at_the_top_or_under_pagination() {
+    fn the_total_is_the_paginations() {
         let body = |text: &str| serde_json::from_str::<Json>(text).unwrap();
-        assert_eq!(total_of(&body(r#"{"total": 7}"#)), Some(7));
         assert_eq!(total_of(&body(r#"{"pagination": {"total": 9}}"#)), Some(9));
         assert_eq!(
-            total_of(&body(r#"{"total": 7, "pagination": {"total": 9}}"#)),
-            Some(7)
+            total_of(&body(r#"{"total": 0, "pagination": {"total": 106}}"#)),
+            Some(106)
         );
-        assert_eq!(total_of(&body(r#"{"total": "7"}"#)), None);
-        assert_eq!(total_of(&body(r#"{"count": 7}"#)), None);
+        assert_eq!(total_of(&body(r#"{"total": 7}"#)), None);
+        assert_eq!(total_of(&body(r#"{"total": 7, "pagination": {}}"#)), None);
+        assert_eq!(total_of(&body(r#"{"pagination": {"total": "7"}}"#)), None);
+        assert_eq!(total_of(&body(r#"{"pagination": {"count": 7}}"#)), None);
     }
 
     fn json_of(text: &str) -> Json {

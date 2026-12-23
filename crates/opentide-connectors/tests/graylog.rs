@@ -2313,20 +2313,37 @@ fn lined(id: &str) -> serde_json::Value {
     )
 }
 
-/// A page of the listing answering `total`.
+/// A page of the listing of a tenant of `total` definitions, with the members
+/// Graylog answers ([`recorded_listing`]). The `total` at the top is `0`, as
+/// 6.3.5 answers whatever it holds: only `pagination.total` counts them.
 fn page_of(definitions: &[serde_json::Value], total: u64) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(serde_json::json!({
-        "total": total,
-        "count": definitions.len(),
-        "page": 1,
-        "per_page": 100,
-        "event_definitions": definitions,
+        "query": "",
+        "pagination": {
+            "total": total, "count": definitions.len(), "page": 1, "per_page": 100,
+        },
+        "total": 0,
+        "sort": "title",
+        "order": "asc",
+        "elements": definitions,
+        "attributes": [],
+        "defaults": {"sort": {"id": "title", "direction": "ASC"}},
     }))
 }
 
 /// A listing of one page holding `definitions`.
 fn listing(definitions: &[serde_json::Value]) -> ResponseTemplate {
     page_of(definitions, definitions.len() as u64)
+}
+
+/// What a Graylog of *release* answered to
+/// `GET /api/events/definitions/paginated?page=1&per_page=100`, whole: the
+/// definition that carries [`UUID`]'s marker, and Graylog's own.
+fn recorded_listing(release: &str) -> serde_json::Value {
+    let file = repo().join(format!(
+        "crates/opentide-connectors/tests/fixtures/graylog/definitions-paginated-{release}.json"
+    ));
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
 /// Definitions that carry no marker, `from..from + count`.
@@ -2801,6 +2818,49 @@ fn a_trimmed_marker_matches_and_an_entry_without_an_id_does_not() {
     assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(CREATED));
 }
 
+/// The answers recorded from real servers are read as a whole listing: a rule
+/// whose marker a definition carries adopts that definition, and a rule whose
+/// marker none carries is created, never adopted (#4417: the listing was read
+/// under another call's member, so every deploy to a real Graylog failed).
+#[test]
+fn the_listing_graylog_answers_is_read() {
+    for (release, version) in [("6.3.5", Version(6, 3, 5)), ("7.2.2", Version(7, 2, 2))] {
+        let answer = recorded_listing(release);
+        let held = answer["elements"][0]["id"].as_str().unwrap().to_owned();
+        for (uuid, id, last) in [
+            (
+                UUID,
+                held.as_str(),
+                format!("PUT /api/events/definitions/{held}"),
+            ),
+            (OTHER, CREATED, "POST /api/events/definitions".to_owned()),
+        ] {
+            let request = adopting(uuid, Operation::Create, version);
+            let (outcome, requests) = deployed(
+                |server, runtime| {
+                    runtime.block_on(async {
+                        mount_listing(
+                            server,
+                            ResponseTemplate::new(200).set_body_json(answer.clone()),
+                        )
+                        .await;
+                        mount_writes(server, &held).await;
+                    });
+                },
+                &request,
+            );
+            let outcome = outcome.unwrap();
+            assert_eq!(
+                outcome.remote_id.as_deref(),
+                Some(id),
+                "{release} {uuid}: {outcome:?}"
+            );
+            assert_eq!(listings_read(&requests), 1, "{release} {uuid}");
+            assert_eq!(seen(&requests).last(), Some(&last), "{release} {uuid}");
+        }
+    }
+}
+
 /// Every way the listing can fail is the rule's `graylog_rule_lookup_failed`,
 /// and nothing is written.
 #[test]
@@ -2825,23 +2885,40 @@ fn a_listing_that_fails_fails_the_rule_and_creates_nothing() {
         ),
         (
             "not a page",
-            ResponseTemplate::new(200).set_body_json(serde_json::json!({"total": 0})),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": 0, "pagination": {"total": 0}
+            })),
         ),
         (
             "definitions not a list",
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"total": 0, "event_definitions": {}})),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": 0, "pagination": {"total": 0}, "elements": {}
+            })),
         ),
         (
             "no total",
             ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "count": 1, "event_definitions": [tagged(FIRST)]
+                "pagination": {"count": 1}, "elements": [tagged(FIRST)]
+            })),
+        ),
+        (
+            "only the total at the top",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": 0, "elements": [tagged(FIRST)]
             })),
         ),
         (
             "a total that is not a number",
             ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "total": "1", "event_definitions": [tagged(FIRST)]
+                "pagination": {"total": "1"}, "elements": [tagged(FIRST)]
+            })),
+        ),
+        (
+            "the page of the call without /paginated",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": 1, "count": 1, "page": 1, "per_page": 100,
+                "pagination": {"total": 1},
+                "event_definitions": [tagged(FIRST)]
             })),
         ),
         // Short of the total: the page has fewer than a page, and fewer
