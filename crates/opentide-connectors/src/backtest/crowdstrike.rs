@@ -82,9 +82,12 @@
 //!
 //! # Least privilege
 //!
-//! The API client needs the Next-Gen SIEM read scope `opentide query` already
-//! uses (`NGSIEM: Read`, **unverified** whether starting a job also needs the
-//! write scope), and no scope of the rules, detections or incidents.
+//! The API client needs the Next-Gen SIEM scopes `opentide query` already uses,
+//! `NGSIEM: Read` and `NGSIEM: Write`, and no scope of the rules, detections or
+//! incidents. CrowdStrike's API reference lists Write for `StartSearchV1` and
+//! `StopSearchV1` and Read for `GetSearchStatusV1`
+//! (<https://developer.crowdstrike.com/api-reference/collections/ngsiem/>, read
+//! 2026-12-23); a client with Read alone is **untested** on a tenant (#4488).
 //!
 //! Read-only: `FORBIDDEN` lists what this file must never name and
 //! `tests/backtest_read_only.rs` holds it to that.

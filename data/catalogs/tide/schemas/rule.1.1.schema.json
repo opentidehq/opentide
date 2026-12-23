@@ -5248,6 +5248,42 @@
     "ResponseSearch": {
       "additionalProperties": false,
       "properties": {
+        "language": {
+          "anyOf": [
+            {
+              "enum": [
+                "kuery",
+                "lucene",
+                "eql",
+                "esql"
+              ],
+              "enumDescriptions": [
+                "Kibana KQL.",
+                "The Lucene query string syntax.",
+                "Event Query Language.",
+                "ES|QL."
+              ],
+              "markdownEnumDescriptions": [
+                "Kibana KQL.",
+                "The Lucene query string syntax.",
+                "Event Query Language.",
+                "ES|QL."
+              ],
+              "type": "string",
+              "x-enumDescriptions": [
+                "Kibana KQL.",
+                "The Lucene query string syntax.",
+                "Event Query Language.",
+                "ES|QL."
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Query language, for a system with more than one. Omitted with system: elastic: unknown.",
+          "markdownDescription": "Query language, for a `system` with more than one. Omitted with `system: elastic`: unknown."
+        },
         "purpose": {
           "description": "Why this search is run.",
           "type": "string"
@@ -9642,8 +9678,8 @@
           ]
         },
         "frequency": {
-          "description": "Nm, Nh, or Nd (5m, 1h, 1d). Expected ranges are 1–59 minutes, 1–23 hours, 1–30 days. Values outside the range still convert, with a warning.",
-          "markdownDescription": "`Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30\ndays. Values outside the range still convert, with a warning.",
+          "description": "Nm, Nh, or Nd (5m, 1h, 1d). Expected ranges are 1–59 minutes, 1–23 hours, 1–30 days. A whole number of 1 or more outside the range still converts, with no warning.",
+          "markdownDescription": "`Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30\ndays. A whole number of 1 or more outside the range still converts, with no warning.",
           "type": [
             "string",
             "null"

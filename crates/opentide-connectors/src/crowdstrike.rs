@@ -1519,7 +1519,7 @@ impl<'a> Session<'a> {
         // A 3xx is a refusal too: a redirect the client could not follow.
         if !(200..300).contains(&answer.status) {
             let detail = if answer.status == 403 {
-                Some("the API client needs the NGSIEM: Read scope".to_owned())
+                Some("the API client needs the NGSIEM: Read and Write scopes".to_owned())
             } else {
                 answer
                     .not_json_detail()
