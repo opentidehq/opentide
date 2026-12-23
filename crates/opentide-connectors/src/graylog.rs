@@ -4262,4 +4262,60 @@ mod tests {
             );
         }
     }
+
+    /// A definition recorded under another id than the one sent to is added
+    /// to the kept listing; one recorded under the id sent to is there
+    /// already, and is not listed twice.
+    #[test]
+    fn the_kept_listing_takes_a_definition_recorded_under_a_new_id_once() {
+        let env = crate::Environment::from_pairs(Vec::<(String, String)>::new());
+        let tenant = crate::Tenant::from_setup(
+            PLATFORM,
+            "lab",
+            &Object::new(),
+            &env,
+            crate::credentials::Mode::Counting,
+            &HttpSettings::default(),
+        )
+        .unwrap();
+        let http = crate::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let compiled = CompiledDefinition {
+            uuid: "u1".into(),
+            title: "t".into(),
+            version: Version(7, 2, 0),
+            definition: Object::from_iter([("description".into(), "new".into())]),
+            warnings: Vec::new(),
+            unresolved: Vec::new(),
+        };
+        let listed = |id: &str, description: &str| Listed {
+            id: id.into(),
+            tags: Vec::new(),
+            description: description.into(),
+        };
+        let kept_after = |target: &str, state: &IdChange| {
+            let listings = Listings::default();
+            let kept = std::sync::Arc::new(vec![listed("d1", "held")]);
+            listings.taken.lock().unwrap().insert(
+                "lab".into(),
+                std::sync::Arc::new(tokio::sync::OnceCell::new_with(Some(kept))),
+            );
+            listings.created(cx, target, (state, false), &compiled);
+            let taken = listings.taken.lock().unwrap();
+            Vec::clone(taken["lab"].get().unwrap())
+        };
+        assert_eq!(
+            kept_after("d1", &IdChange::Record("d1".into())),
+            [listed("d1", "held")]
+        );
+        assert_eq!(
+            kept_after("d1", &IdChange::Record("d2".into())),
+            [listed("d1", "held"), listed("d2", "new")]
+        );
+    }
 }

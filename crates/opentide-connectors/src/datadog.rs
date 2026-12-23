@@ -4079,4 +4079,42 @@ mod tests {
             "{no_site:?}"
         );
     }
+
+    /// A failure that is the request's recreate refusal, its code and its
+    /// message both, is the refusal as it was given (its status and fields);
+    /// one that shares only the code or only the message is its own.
+    #[test]
+    fn only_the_refusal_itself_is_reported_as_the_refusal() {
+        let refusal = DeployFailure::new("deployment_state_unpersisted", "state is read-only")
+            .with_status(409)
+            .with_field("shard", "r.json");
+        let failed = |code, message: &str| {
+            let mut outcome = RuleOutcome::new();
+            outcome.failure = Some(Event::new(code, message).with("detail", "d"));
+            reported(outcome, "r1", Operation::Update, Some(&refusal), "lab")
+                .unwrap_err()
+                .failure
+        };
+        let located = |failure: DeployFailure| {
+            failure
+                .with_field("platform", PLATFORM)
+                .with_field("tenant", "lab")
+                .with_field("detail", "d")
+        };
+        assert_eq!(
+            failed("deployment_state_unpersisted", "state is read-only"),
+            located(refusal.clone())
+        );
+        for (code, message) in [
+            ("deployment_state_unpersisted", "another reason"),
+            ("datadog_rule_invalid", "state is read-only"),
+            ("datadog_rule_invalid", "another reason"),
+        ] {
+            assert_eq!(
+                failed(code, message),
+                located(DeployFailure::new(code, message)),
+                "{code}: {message}"
+            );
+        }
+    }
 }

@@ -1529,7 +1529,7 @@ mod held_port;
 
 /// The held port the "goes away" stand-ins rely on: once the listener
 /// closes, a connection is refused and no other socket can take the port.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_held_port_refuses_once_its_listener_closes_and_no_one_else_binds_it() {
     let (listener, held) = held_port::listener();

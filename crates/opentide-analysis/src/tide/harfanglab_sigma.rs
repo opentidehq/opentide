@@ -332,22 +332,10 @@ impl Assembly<'_> {
         let Value::Seq(seq) = value_at(self.node(), &base)?.value() else {
             return None;
         };
-        // Every entry is a block mapping the keys read: a flow mapping has none.
         let mut at = 0;
         let mut entries = Vec::new();
         while at < seq.len() {
             let index = at.to_string();
-            let has = |name: &str| {
-                self.keys.iter().any(|k| {
-                    k.path.len() == 6
-                        && k.path[..4].iter().map(String::as_str).eq(base)
-                        && k.path[4] == index
-                        && k.path[5] == name
-                })
-            };
-            if !has("name") {
-                return None;
-            }
             let entry = [base[0], base[1], base[2], base[3], index.as_str()];
             let at_key = |name: &'static str| {
                 let mut p = entry.to_vec();
@@ -358,6 +346,7 @@ impl Assembly<'_> {
             let field_path = at_key("field");
             let value_path = at_key("value");
             let modifiers_path = at_key("modifiers");
+            // Every entry is a block mapping the keys read: a flow mapping has none, so no name.
             let name = self.scalar(&at_key("name"), true)?;
             let field = self.scalar(&field_path, true)?;
             let value = match value_at(self.node(), &value_path)?.value() {
@@ -1239,6 +1228,8 @@ mod tests {
     fn a_block_deploy_cannot_read_is_not_assembled() {
         let missing_field = "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: a\n          value: x\n      condition: a\n";
         assert!(assemble(&rule(missing_field)).is_none());
+        let missing_name = "      logsource:\n        category: c\n        product: p\n      selections:\n        - field: F\n          value: x\n      condition: a\n";
+        assert!(assemble(&rule(missing_name)).is_none());
         let flow = "      logsource:\n        category: c\n        product: p\n      selections:\n        - {name: a, field: F, value: x}\n      condition: a\n";
         assert!(assemble(&rule(flow)).is_none());
         let no_logsource = "      selections:\n        - name: a\n          field: F\n          value: x\n      condition: a\n";
@@ -1316,6 +1307,51 @@ mod tests {
         let source = rule(BASIC).replace("High", "Weird");
         let inj = assemble(&source).unwrap();
         assert!(inj.inner.ends_with("level: medium\n"), "{}", inj.inner);
+    }
+
+    #[test]
+    fn each_alert_severity_is_its_sigma_level() {
+        for (severity, level) in [
+            ("Informational", "informational"),
+            ("Low", "low"),
+            ("Medium", "medium"),
+            ("High", "high"),
+            ("Critical", "critical"),
+        ] {
+            let source = rule(BASIC).replace("High", severity);
+            let inj = assemble(&source).unwrap();
+            assert!(
+                inj.inner.ends_with(&format!(
+                    "\nfalsepositives:\n    - admins\nlevel: {level}\n"
+                )),
+                "{severity}: {}",
+                inj.inner
+            );
+        }
+    }
+
+    /// A name's entries are one map only when none has a `group`: with one group they are a list
+    /// of one map, and with an entry outside every group, a list of that entry's map and the
+    /// group's.
+    #[test]
+    fn a_grouped_name_is_a_list_of_one_map_per_group() {
+        let detection = |first: &str| {
+            let source = rule(&format!(
+                "      logsource:\n        category: c\n        product: p\n      selections:\n        - name: s\n{first}          field: F\n          value: v\n        - name: s\n          group: g\n          field: G\n          value: w\n      condition: s\n"
+            ));
+            let inner = assemble(&source).unwrap().inner;
+            let from = inner.find("detection:\n").unwrap();
+            let to = inner.find("level:").unwrap();
+            inner[from..to].to_owned()
+        };
+        assert_eq!(
+            detection("          group: g\n"),
+            "detection:\n    s:\n        - F: v\n          G: w\n    condition: s\n"
+        );
+        assert_eq!(
+            detection(""),
+            "detection:\n    s:\n        - F: v\n        - G: w\n    condition: s\n"
+        );
     }
 
     /// #4286's review: a datetime `created` or `modified` is sent as its day, which maps onto the

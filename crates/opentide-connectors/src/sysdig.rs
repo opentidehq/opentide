@@ -70,7 +70,7 @@ pub use definitions::{
     DefinitionAction, DefinitionDeploy, DefinitionFinish, DefinitionOutcome,
     FAILED as FALCO_FAILED, IN_USE as FALCO_IN_USE, MANAGED as FALCO_MANAGED,
     NAME_TAKEN as FALCO_NAME_TAKEN, OVERWRITTEN as FALCO_OVERWRITTEN, RECREATED as FALCO_RECREATED,
-    RETIRABLE as FALCO_RETIRABLE, RETIRE_SKIPPED as FALCO_RETIRE_SKIPPED, Retire,
+    RETIRABLE as FALCO_RETIRABLE, RETIRE_SKIPPED as FALCO_RETIRE_SKIPPED, Retire, StagedRetire,
     UNVERIFIED as FALCO_UNVERIFIED, held_content as falco_held_content,
     unchanged as falco_unchanged,
 };

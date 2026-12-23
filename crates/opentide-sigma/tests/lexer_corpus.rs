@@ -7,7 +7,7 @@
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
 
-use opentide_sigma::{SyntaxKind as K, debug_lex};
+use opentide_sigma::{SyntaxKind as K, debug_lex, debug_lexings};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../testdata");
 
@@ -23,17 +23,26 @@ fn fixtures() -> Vec<(String, String)> {
     out
 }
 
-/// Asserts that the lexemes of `source` tile it: each starts where the last ended, and together
-/// they are its text. The number of error tokens.
+/// Asserts that the lexemes of `source` tile it ([`tiled`]). The number of error tokens.
 fn tiles(source: &str, what: &str) -> usize {
-    let lexemes = debug_lex(source);
+    tiled(source, &debug_lex(source), what)
+}
+
+/// Asserts that `lexemes` tile `source`: each is not empty, starts where the last ended and ends
+/// on a character boundary, and together they are its text. The number of error tokens.
+fn tiled(source: &str, lexemes: &[(K, std::ops::Range<usize>)], what: &str) -> usize {
     let mut at = 0;
     let mut errors = 0;
-    for (kind, range) in &lexemes {
+    for (kind, range) in lexemes {
         assert_eq!(range.start, at, "{what}: a gap or an overlap at byte {at}");
         assert!(
             range.end > range.start,
             "{what}: an empty lexeme at byte {at}"
+        );
+        assert!(
+            source.is_char_boundary(range.end),
+            "{what}: byte {} is inside a character",
+            range.end
         );
         at = range.end;
         if *kind == K::ERROR_TOKEN {
@@ -192,18 +201,16 @@ fn lexer_texts() -> Vec<String> {
     out
 }
 
-/// The parser's input is a gate: the lexemes `tile` returns are the scans' own, for the first
-/// lexing and for `splice`'s, so a flaw in a scan is this test failing and not a tree that misses
-/// bytes.
+/// The parser's input is a gate: lexemes that tile come back unchanged, any others are replaced.
+/// The scans' own must tile, in the first lexing and in `splice`'s, so a flaw in a scan is this
+/// test failing and not a tree that misses bytes.
 #[test]
 fn the_scans_tile_without_the_gate() {
     for text in lexer_texts() {
         let parsed = opentide_sigma::parse(&text);
         assert_eq!(parsed.root.to_string(), text, "{text:?}");
-        assert_eq!(
-            opentide_sigma::debug_gate_repairs(&text),
-            0,
-            "the gate changed the lexemes of {text:?}"
-        );
+        for lexemes in debug_lexings(&text) {
+            tiled(&text, &lexemes, &format!("{text:?}"));
+        }
     }
 }
