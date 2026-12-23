@@ -876,7 +876,7 @@ fn counts_toward_bulk(row: &Json) -> bool {
     }
     // A kept disable counts, as in the real run: it may find a rule to disable
     // on the tenant.
-    if row.get("kept") == Some(&Json::Bool(true)) && action == Some("delete") {
+    if row.get("kept") == Some(&Json::Bool(true)) && matches!(action, Some("delete" | "retire")) {
         return false;
     }
     !(row.get("retired") == Some(&Json::Bool(true)) && row.get("reason").is_some())
@@ -1161,6 +1161,7 @@ fn with_definitions(
         selecting: args.selecting(),
         keys: &[],
         rules: &rules,
+        env: cx.env,
         ownership: super::deploy_send::Ownership::of(
             states.is_some(),
             &ask,
@@ -2069,6 +2070,9 @@ mod tests {
         )));
         assert!(counts_toward_bulk(&row(
             r#"{"action":"delete","kept":false}"#
+        )));
+        assert!(!counts_toward_bulk(&row(
+            r#"{"kind":"macro","action":"retire","kept":true}"#
         )));
         // A disable it keeps may still find a rule to disable.
         assert!(counts_toward_bulk(&row(

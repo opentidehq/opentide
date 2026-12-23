@@ -70,6 +70,12 @@ pub(crate) struct Item {
     /// writes it into the state file even when the macro is unchanged
     /// ([`owned_by_record`]).
     pub from_record: bool,
+    /// Whether another tenant of the backend binds it, not this one: drift
+    /// compares it on that tenant.
+    pub elsewhere: bool,
+    /// Why the run leaves an entry it would delete to the production run
+    /// ([`Ownership::keeps_removed`](crate::commands::deploy_send::Ownership::keeps_removed)).
+    pub kept: Option<String>,
 }
 
 impl Item {
@@ -101,6 +107,9 @@ impl Item {
 
     /// The plan's change row, for a plan that counts what it writes.
     pub(crate) fn change(&self, retire: bool) -> Option<Change> {
+        if self.kept.is_some() {
+            return None;
+        }
         let action = match self.action(retire)? {
             "create" => "create",
             "update" => "update",
@@ -138,6 +147,10 @@ impl Item {
                 "callers",
                 Json::Array(callers.iter().map(Json::str).collect()),
             ));
+        }
+        if let Some(why) = &self.kept {
+            members.push(("kept", Json::Bool(true)));
+            members.push(("reason", Json::str(why)));
         }
         Json::object(members)
     }
@@ -314,6 +327,11 @@ fn refused_on<T>(
 ///   it records what it creates, and how a rerun finds it (splunk-macros 1.2,
 ///   "Pull-request staging").
 /// - Drift reads a `PREVIEW`-only tenant's, whose state it is.
+/// - A macro carries no marker, so what binds it on another tenant of the
+///   backend is read too (deployment-state 1.46, "Tenants of one backend"):
+///   through a `PREVIEW`-only tenant, production's state file, after the
+///   record; in a production run, for the identities *mine* defines, the
+///   `PREVIEW`-only tenants' records, after the tenant's own.
 ///
 /// # Errors
 ///
@@ -323,42 +341,100 @@ fn owned_by_record(
     search: &Search<'_>,
     tenant: &str,
     mine: &[wire::Macro],
-) -> Result<BTreeMap<Identity, StateEntry>, opentide_workspace::state::shard::StateError> {
-    let tables = plan::tenants(&search.owned.config, &PlatformKey::new(PLATFORM));
+) -> Result<BTreeMap<Identity, Bound>, opentide_workspace::state::shard::StateError> {
     let ownership = search.ownership;
-    if !ownership.reads(crate::commands::deploy_send::accepts_release(
-        tables, tenant,
-    )) {
-        return Ok(BTreeMap::new());
+    let release = releases(search, tenant);
+    let mut owned: BTreeMap<Identity, Bound> = BTreeMap::new();
+    if !ownership.reads(release) {
+        return Ok(owned);
     }
     let workspace = search.workspace;
-    let root = workspace.root();
-    let record = MacrosRecord::load(workspace.fs().as_ref(), root, tenant).map_err(|error| {
-        let dir = opentide_workspace::state::inflight::macros_record_dir(root);
-        crate::commands::deploy_send::slashed_record(error, root, &dir, tenant)
-    })?;
-    Ok(record
-        .entries
-        .iter()
-        .map(|entry| {
+    let (fs, root) = (workspace.fs(), workspace.root());
+    let load = |tenant: &str| {
+        let record = MacrosRecord::load(fs.as_ref(), root, tenant).map_err(|error| {
+            let dir = opentide_workspace::state::inflight::macros_record_dir(root);
+            crate::commands::deploy_send::slashed_record(error, root, &dir, tenant)
+        })?;
+        Ok(record.entries.into_iter().map(|entry| {
             let identity = Identity::new(
                 entry.key.app.clone(),
                 entry.key.name.clone(),
                 usize::try_from(entry.key.arity).unwrap_or(usize::MAX),
             );
-            (entry, identity)
-        })
-        .filter(|(entry, identity)| {
-            let defined = mine.iter().any(|want| want.identity() == *identity);
-            ownership.binds(&entry.changes, defined)
-        })
-        .map(|(entry, identity)| {
             // The two crates name the same two words.
             let sharing = wire::Sharing::parse(entry.sharing.as_str()).unwrap_or_default();
             let recorded = StateEntry::new(&identity, sharing, entry.updated.clone());
-            (identity, recorded)
-        })
-        .collect())
+            let defined = mine.iter().any(|want| want.identity() == identity);
+            (identity, recorded, entry.changes, defined)
+        }))
+    };
+    let across = ownership.across(
+        release,
+        (&search.owned.config, search.env),
+        (PLATFORM, tenant),
+    );
+    for (identity, recorded, changes, defined) in load(tenant)? {
+        if ownership.binds(&changes, defined) {
+            owned.entry(identity).or_insert(Bound {
+                recorded,
+                elsewhere: false,
+            });
+        }
+    }
+    for peer in &across.states {
+        for entry in wire::load_state(fs.as_ref(), root, peer)?.entries {
+            let bound = Bound {
+                recorded: entry,
+                elsewhere: true,
+            };
+            owned.entry(bound.recorded.identity()).or_insert(bound);
+        }
+    }
+    for peer in &across.records {
+        for (identity, recorded, _, defined) in load(peer)? {
+            if defined {
+                owned.entry(identity).or_insert(Bound {
+                    recorded,
+                    elsewhere: true,
+                });
+            }
+        }
+    }
+    Ok(owned)
+}
+
+/// What binds a macro beside the tenant's state file.
+struct Bound {
+    recorded: StateEntry,
+    /// Whether another tenant's file says so.
+    elsewhere: bool,
+}
+
+/// Whether *tenant* accepts `RELEASE`.
+fn releases(search: &Search<'_>, tenant: &str) -> bool {
+    let tables = plan::tenants(&search.owned.config, &PlatformKey::new(PLATFORM));
+    crate::commands::deploy_send::accepts_release(tables, tenant)
+}
+
+/// Why the run leaves the macro *item*, which left the file, to the
+/// production run (deployment-state 1.46); `None` when it retires it, or only
+/// reports it.
+fn kept(search: &Search<'_>, item: &Item) -> Option<String> {
+    if item.action(search.retire)? != "retire" {
+        return None;
+    }
+    let tenant = item.tenant.as_str();
+    let why = search.ownership.keeps_removed(
+        releases(search, tenant),
+        (&search.owned.config, search.env),
+        (PLATFORM, tenant),
+        true,
+    )?;
+    Some(format!(
+        "the macro {} left {}, and the state file of tenant {tenant:?} names it; {why}",
+        item.identity,
+        file::FILE,
+    ))
 }
 
 /// *app* as deploy reads it: a `$NAME` placeholder from *env* (left as
@@ -587,17 +663,21 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             // The state file wins over the record for the same identity.
             let held = state.get(&identity);
             let from_record = held.is_none() && owned.contains_key(&identity);
-            let recorded = held.or_else(|| owned.get(&identity)).cloned();
+            let bound = owned.get(&identity).filter(|_| from_record);
+            let elsewhere = bound.is_some_and(|bound| bound.elsewhere);
+            let recorded = held.or(bound.map(|bound| &bound.recorded)).cloned();
             items.push(Item {
                 tenant: tenant.name.clone(),
                 recorded,
                 from_record,
+                elsewhere,
+                kept: None,
                 identity,
                 want: Some(want),
             });
         }
         if full {
-            left_the_file(&mut items, &tenant.name, &state);
+            left_the_file(search, &mut items, &tenant.name, &state);
         }
     }
     let snapshots = snapshot_calls(workspace, &items);
@@ -607,7 +687,7 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
 
 /// A full run's items for the macros the state file records on *tenant* and
 /// the file no longer holds for it: to retire, or to report retirable.
-fn left_the_file(items: &mut Vec<Item>, tenant: &str, state: &MacroState) {
+fn left_the_file(search: &Search<'_>, items: &mut Vec<Item>, tenant: &str, state: &MacroState) {
     for recorded in &state.entries {
         let identity = recorded.identity();
         if items
@@ -616,13 +696,17 @@ fn left_the_file(items: &mut Vec<Item>, tenant: &str, state: &MacroState) {
         {
             continue;
         }
-        items.push(Item {
+        let mut item = Item {
             tenant: tenant.to_owned(),
             identity,
             want: None,
             recorded: Some(recorded.clone()),
             from_record: false,
-        });
+            elsewhere: false,
+            kept: None,
+        };
+        item.kept = kept(search, &item);
+        items.push(item);
     }
 }
 

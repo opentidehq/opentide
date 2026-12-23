@@ -219,6 +219,21 @@ fn holds<K: Ord>(
     }
 }
 
+/// Whether *tips* holds *key* for one of *peers* that certainly is of the
+/// backend: production takes the entry there (deployment-state 1.46).
+fn holds_any<K: Ord, S>(
+    tips: &Result<BTreeMap<String, BTreeSet<K>>, String>,
+    peers: &[(Peer, S)],
+    key: &K,
+) -> Answer {
+    for (peer, _) in peers.iter().filter(|(peer, _)| peer.certain) {
+        if holds(tips, &peer.tenant, key)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn falco_key_json(key: &Key) -> Json {
     Json::Object(Object::from([
         ("kind".to_owned(), Json::str(key.kind.as_str())),
@@ -321,9 +336,9 @@ impl Retiring<'_> {
             .and_then(|state| {
                 // What production's state file names through another tenant
                 // of the backend is its own to keep or delete, never this
-                // record's. An entry only the tip defines there is this
-                // record's still: production fails `*_name_taken` on it
-                // until it is deleted.
+                // record's. An entry only the tip defines there is handed to
+                // it when the backend certainly is the same; else it is this
+                // record's still, since production does not take it.
                 let mut others = Vec::new();
                 for peer in self.named_peers(SYSDIG, tenant) {
                     let state = sysdig_falco::load_state(&OsFs, self.root, &peer.tenant)
@@ -333,6 +348,7 @@ impl Retiring<'_> {
                 let is_closed = |change: &Change| self.closed(change, None);
                 let release = || self.release_tenant(SYSDIG, tenant);
                 let tip = |key: &Key| holds(&tips.falco, tenant, key);
+                let taken = |key: &Key| holds_any(&tips.falco, &others, key);
                 let owned = |key: &Key, id: Option<&str>| -> Answer {
                     if state.get(key).is_some()
                         || id.is_some_and(|id| state.entries.iter().any(|held| held.id == id))
@@ -365,6 +381,7 @@ impl Retiring<'_> {
                         closed: &is_closed,
                         release_tenant: &release,
                         tip_holds: &tip,
+                        production_takes: &taken,
                         owned_elsewhere: &owned,
                         id_bound: &bound,
                     },
@@ -476,18 +493,19 @@ impl Retiring<'_> {
                 for peer in self.named_peers(SPLUNK, tenant) {
                     let state = load_state(&OsFs, self.root, &peer.tenant)
                         .map_err(|error| error.to_string())?;
-                    others.push(state);
+                    others.push((peer, state));
                 }
                 let is_closed = |change: &Change| self.closed(change, None);
                 let release = || self.release_tenant(SPLUNK, tenant);
                 let tip = |key: &MacroKey| holds(&tips.macros, tenant, key);
+                let taken = |key: &MacroKey| holds_any(&tips.macros, &others, key);
                 let owned = |key: &MacroKey, _: Option<&str>| -> Answer {
                     if state.get(&identity(key)).is_some() {
                         return Ok(true);
                     }
                     Ok(others
                         .iter()
-                        .any(|state| state.get(&identity(key)).is_some()))
+                        .any(|(_, state)| state.get(&identity(key)).is_some()))
                 };
                 retire_named::plan_macros(
                     record,
@@ -495,6 +513,7 @@ impl Retiring<'_> {
                         closed: &is_closed,
                         release_tenant: &release,
                         tip_holds: &tip,
+                        production_takes: &taken,
                         owned_elsewhere: &owned,
                         id_bound: &|_| Ok(false),
                     },

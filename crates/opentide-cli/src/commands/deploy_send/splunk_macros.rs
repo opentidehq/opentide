@@ -31,6 +31,7 @@ impl Sender<'_, '_> {
             .tenants()
             .into_iter()
             .filter(|tenant| !batches.iter().any(|batch| batch.tenant.name == *tenant))
+            .filter(|tenant| self.macros.of(tenant).any(|item| item.kept.is_none()))
             .filter(|tenant| tables.iter().any(|table| table.name == *tenant))
             .map(|tenant| super::tenant_batch(tables, tenant))
             .collect()
@@ -119,8 +120,17 @@ impl Sender<'_, '_> {
         )
         .to_vec();
         for tenant in macros.tenants() {
-            if super::sysdig::is_stopped(&self.stopped_tenants, PLATFORM, tenant)
-                || !macros.of(tenant).any(|item| !item.writes())
+            if super::sysdig::is_stopped(&self.stopped_tenants, PLATFORM, tenant) {
+                continue;
+            }
+            for item in macros.of(tenant) {
+                if let Some(why) = &item.kept {
+                    self.leave_named(PLATFORM, row(item), why, log);
+                }
+            }
+            if !macros
+                .of(tenant)
+                .any(|item| !item.writes() && item.kept.is_none())
             {
                 continue;
             }
@@ -149,7 +159,10 @@ impl Sender<'_, '_> {
         // which the connector raises).
         let run_failed = search_failed_on(&log.results, tenant);
         let snapshot = deploy_macros::has_snapshot(self.workspace, tenant);
-        for item in macros.of(tenant).filter(|item| !item.writes()) {
+        for item in macros
+            .of(tenant)
+            .filter(|item| !item.writes() && item.kept.is_none())
+        {
             if self.interrupted() {
                 return Err(Raised::new("interrupted").stopping(Stops::Run));
             }

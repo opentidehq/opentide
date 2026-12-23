@@ -172,6 +172,32 @@ pub fn release_peers(
     peers
 }
 
+/// The tenants of *platform* that do not accept `RELEASE` and certainly are
+/// of one backend with *tenant*, which does: what their inflight records hold
+/// that has no marker, a production run on *tenant* takes (deployment-state
+/// 1.46, "Tenants of one backend"). Empty for a tenant that does not accept
+/// `RELEASE`. In the configuration's order.
+#[must_use]
+pub fn staging_peers(
+    config: &Config,
+    platform: &str,
+    tenant: &str,
+    holds: Holds,
+    env: Env<'_>,
+) -> Vec<String> {
+    let tenant = tenant.trim();
+    plan::tenants(config, &PlatformKey::new(platform))
+        .iter()
+        .filter(|table| table.name.trim() != tenant && !accepts_release(table))
+        .filter(|table| {
+            release_peers(config, platform, &table.name, holds, env)
+                .iter()
+                .any(|peer| peer.certain && peer.tenant.trim() == tenant)
+        })
+        .map(|table| table.name.clone())
+        .collect()
+}
+
 /// Whether *shard* binds *id* on *tenant* of *platform*, or holds a Sysdig
 /// binding there that still replaces it.
 #[must_use]

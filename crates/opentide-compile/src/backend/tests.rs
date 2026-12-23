@@ -561,3 +561,28 @@ fn a_sysdig_replacement_reaches_productions_rule() {
         held.sysdig_binding("production")
     );
 }
+
+/// The staging tenants of a production tenant: those that do not accept
+/// `RELEASE` and certainly are of its backend, in the configuration's order.
+#[test]
+fn the_staging_peers_are_the_certain_preview_tenants_of_a_release_tenant() {
+    let one = "url = \"https://one.example\"\ntoken = \"$PROD_TOKEN\"\napp = \"a\"";
+    let two = "url = \"https://two.example\"\ntoken = \"$PROD_TOKEN\"\napp = \"a\"";
+    let unset = "url = \"$UNSET_URL\"\ntoken = \"$PROD_TOKEN\"\napp = \"a\"";
+    let config = config(
+        "splunk",
+        &[
+            ("last", "\"PREVIEW\"", one),
+            ("production", "\"RELEASE\"", one),
+            ("second", "\"RELEASE\"", one),
+            ("apart", "\"PREVIEW\"", two),
+            ("unknown", "\"PREVIEW\"", unset),
+            ("first", "\"PREVIEW\"", one),
+        ],
+    );
+    let peers = |tenant: &str| staging_peers(&config, "splunk", tenant, Holds::Named, &env);
+    assert_eq!(peers("production"), ["last", "first"]);
+    assert_eq!(peers("second"), ["last", "first"]);
+    assert!(peers("last").is_empty());
+    assert!(peers("apart").is_empty());
+}
