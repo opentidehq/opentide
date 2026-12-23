@@ -4099,6 +4099,9 @@ fn a_refused_staging_delete_is_the_rules_failure_unless_the_copy_is_gone() {
         (404, "HTTP 404 Not Found", "graylog_request_failed"),
         (500, "Internal error", "graylog_request_failed"),
         (400, "the definition is in use", "graylog_definition_in_use"),
+        // A refusal of one definition (a stream permission): never gone,
+        // and the entry is kept.
+        (403, "Not authorized to delete", "graylog_forbidden"),
     ] {
         let (retired, sent) = retire(
             "7.2.0",
@@ -4212,9 +4215,11 @@ fn a_refused_token_on_a_staging_retire_stops_the_tenant() {
     assert_eq!(error.failure.code, "graylog_version_unsupported");
 }
 
+/// A definition deleted, or found gone, leaves the run's listing; one whose
+/// `DELETE` was refused stays in it, so a later adoption still counts it.
 #[test]
 fn a_retired_definition_is_not_adopted_later_in_the_run() {
-    for read_is_gone in [false, true] {
+    for (read_is_gone, delete) in [(false, 204), (true, 204), (false, 500)] {
         let (runtime, server) = server();
         runtime.block_on(async {
             Mock::given(method("GET"))
@@ -4231,7 +4236,7 @@ fn a_retired_definition_is_not_adopted_later_in_the_run() {
             mount_read(&server, read).await;
             Mock::given(method("DELETE"))
                 .and(path(definition_path()))
-                .respond_with(no_content())
+                .respond_with(ResponseTemplate::new(delete))
                 .mount(&server)
                 .await;
             mount_writes(&server, FIRST).await;
@@ -4249,17 +4254,21 @@ fn a_retired_definition_is_not_adopted_later_in_the_run() {
         // Two marked definitions fill the run's listing.
         let duplicated = runtime.block_on(platform.deploy(cx, &adopt)).unwrap_err();
         assert_eq!(duplicated.failure.code, "graylog_rule_duplicated");
-        let retired = runtime
-            .block_on(platform.retire_staged(cx, &staged()))
-            .unwrap();
-        let expected = if read_is_gone {
-            Retired::Gone
+        let retired = runtime.block_on(platform.retire_staged(cx, &staged()));
+        if delete == 500 {
+            assert_eq!(retired.unwrap_err().scope, DeployScope::Rule);
+            let still = runtime.block_on(platform.deploy(cx, &adopt)).unwrap_err();
+            assert_eq!(still.failure.code, "graylog_rule_duplicated");
         } else {
-            Retired::Deleted
-        };
-        assert_eq!(retired, expected);
-        let adopted = runtime.block_on(platform.deploy(cx, &adopt)).unwrap();
-        assert_eq!(adopted.remote_id.as_deref(), Some(FIRST));
+            let expected = if read_is_gone {
+                Retired::Gone
+            } else {
+                Retired::Deleted
+            };
+            assert_eq!(retired.unwrap(), expected);
+            let adopted = runtime.block_on(platform.deploy(cx, &adopt)).unwrap();
+            assert_eq!(adopted.remote_id.as_deref(), Some(FIRST));
+        }
         let requests = runtime.block_on(server.received_requests()).unwrap();
         assert_eq!(listings_read(&requests), 1);
     }
