@@ -1403,7 +1403,7 @@ Use a GravityZone cloud or partner console URL, ending in `/api`.
 
 An update was refused because the block's kind differs from the GravityZone rule's.
 
-Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). GravityZone cannot turn a YARA rule into a Basic rule or back, and `updateCustomRule` takes no `subtype`.
+Severity: error. Reported by `opentide deploy` on a `bitdefender` block (bitdefender-1.0). GravityZone cannot turn a YARA rule into a Basic rule or back, and `updateCustomRule` takes no `subtype`. A rule found by its opentide marker (`bitdefender_rule_adopted`) whose listing already says it is of the other kind is refused before any update is sent; its id is recorded, so the `DELETION` finds it.
 
 ### Example
 
