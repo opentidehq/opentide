@@ -597,7 +597,10 @@ jobs:
           for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
             if [ -d "$record_dir" ] || [ -n "$(git ls-files -- "$record_dir")" ]; then
               if ! git add -A -- "$record_dir" 2>/dev/null; then
-                git add -u -- "$record_dir"
+                # Git refuses -u on a folder where it tracks nothing.
+                if [ -n "$(git ls-files -- "$record_dir")" ]; then
+                  git add -u -- "$record_dir"
+                fi
                 echo "inflight_record_ignored: Git ignores $record_dir, so the fold's changes to records not yet committed there are left out of the deployment state commit. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
                 writeback_status=1
               fi
@@ -658,7 +661,10 @@ jobs:
               for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
                 if [ -d "$record_dir" ] || [ -n "$(git ls-files -- "$record_dir")" ]; then
                   if ! git add -A -- "$record_dir" 2>/dev/null; then
-                    git add -u -- "$record_dir"
+                    # Git refuses -u on a folder where it tracks nothing.
+                    if [ -n "$(git ls-files -- "$record_dir")" ]; then
+                      git add -u -- "$record_dir"
+                    fi
                     echo "inflight_record_ignored: Git ignores $record_dir, so the fold's changes to records not yet committed there are left out of the deployment state commit. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
                     writeback_status=1
                   fi
