@@ -2825,7 +2825,9 @@ fn an_integer_past_a_float_is_no_value_to_compare() {
         ),
         []
     );
-    // A short one is named.
+    // A short one is named, up to 40 characters.
+    let long = format!("1.0e+{}", "9".repeat(35));
+    assert!(one_type_error(&search_rule(&format!("\n    a: {long}")), &long).contains(&long));
     assert_eq!(
         one_type_error(&search_rule("\n    a: 1.0e+999"), "1.0e+999"),
         "`1.0e+999` is not a value Sigma compares: write a finite number, or quote it to match the text"
@@ -3079,6 +3081,10 @@ fn a_block_or_an_escaped_text_is_typed_as_yaml_loads_it() {
         "! |-\n      2024-01-31",
         "! |\n      2024-01-31",
         "! |+\n      2024-01-31",
+        // One break is kept, whatever follows it.
+        "! |\n      2024-01-31\n\n",
+        // A plain scalar's is a blank.
+        "! 2024-01-31\n      10:00:00",
         "! >-\n      2024-01-31\n      10:00:00",
         "!!timestamp >\n      2024-01-31\n      10:00:00",
         "!!timestamp |2\n        2024-01-31",
@@ -3106,6 +3112,11 @@ fn a_block_or_an_escaped_text_is_typed_as_yaml_loads_it() {
         let source = search_rule(&format!("\n    a|gt: {value}"));
         found_at(&source, Dialect::Standard).len()
     };
+    // An empty block scalar is the empty string, no null.
+    for value in ["|", ">-", "!!str |"] {
+        let source = search_rule(&format!("\n    a|contains: {value}"));
+        assert_eq!(found_at(&source, Dialect::Standard), [], "{source}");
+    }
     assert_eq!(compared("! |\n      5"), 0);
     assert_eq!(compared("! |-\n\n      5"), 1);
 }
@@ -3156,6 +3167,9 @@ fn a_tag_that_stops_the_load_is_the_one_finding_of_its_value() {
             (codes::SIGMA_UNKNOWN_IDENTIFIER, "nope")
         ]
     );
+    // An anchor hides nothing, and of two tags the last is the value's.
+    one_type_error(&field("&x 2024-13-45"), "2024-13-45");
+    one_type_error(&field("!foo !bar b"), "!bar");
     // An empty `!!omap` is an empty list.
     assert_eq!(found_at(&field("!!omap []"), Dialect::Standard), []);
 }

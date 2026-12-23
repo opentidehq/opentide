@@ -384,10 +384,8 @@ fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
         K::SQUOTED | K::DQUOTED | K::UNCLOSED_QUOTED | K::BLOCK_BODY
     );
     // PyYAML's patterns let one line break end a text, and its table of booleans does not.
-    let line = match text.strip_suffix('\n') {
-        Some(line) if !raw => line,
-        _ => text,
-    };
+    // (No plain scalar ends in one.)
+    let line = text.strip_suffix('\n').unwrap_or(text);
     let kind = match tag {
         None => kind,
         Some(Tag::NonSpecific) if raw => resolve::resolve(text),
@@ -405,8 +403,6 @@ fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
         K::NULL => Some(Type::Null),
         K::BOOL => (line.len() == text.len()).then_some(Type::Bool),
         K::INT => number(resolve::int(text), Type::Int),
-        // A plain one loads, but for a base 60 of over 170 groups, which `is_not_finite` answers.
-        K::FLOAT if tag.is_none() => Some(Type::Float),
         K::FLOAT => number(resolve::float(text), Type::Float),
         K::TIMESTAMP if !raw && line.contains(['\n', '\r']) => None,
         K::TIMESTAMP => resolve::timestamp(line.as_bytes())
@@ -684,7 +680,7 @@ pub(crate) struct Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::{Type, key_text, unquote};
+    use super::{Type, key_text, typed, unquote};
     use crate::syntax::SyntaxKind as K;
 
     #[test]
@@ -703,6 +699,12 @@ mod tests {
         assert_eq!(key_text("\"a\\x41\""), "aA");
         assert_eq!(key_text("a'b"), "a'b");
         assert_eq!(key_text(""), "");
+    }
+
+    #[test]
+    fn a_timespan_is_a_duration() {
+        assert_eq!(typed(None, K::DURATION, "5m"), Some(Type::Duration));
+        assert_eq!(typed(None, K::PLAIN, "5m"), Some(Type::Str));
     }
 
     #[test]
