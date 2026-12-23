@@ -67,6 +67,14 @@ pub(super) async fn retire(
     if let Some(reason) = copy.not_the_copy(kind, &held)? {
         return Ok(Retired::Left(reason));
     }
+    // A marked YARA file at the UUID's address, where the tip deploys the rule to the tenant as
+    // a YARA file, is production's (harfanglab-1.0 1.28).
+    if kind == Kind::Yara && request.marker_required() && request.is_production_yara() {
+        return Ok(Retired::Left(format!(
+            "the YARA file {id} carries the rule's marker, and the default branch deploys the \
+             rule there as a YARA file, so it is production's"
+        )));
+    }
     let url = copy.url(kind)?;
     let answer = copy.send(Method::DELETE, &url).await?;
     if (200..300).contains(&answer.status) {
@@ -171,9 +179,9 @@ impl Copy<'_> {
 
     /// After both reads of a value that is the rule's UUID answered not found: gone only when
     /// no file of the YARA source carries the rule's marker (a tenant with no YARA source needs
-    /// no listing). A marked file is production's, left and forgotten, when the tip deploys the
-    /// rule to the tenant as a YARA file (harfanglab-1.0 1.27); otherwise nothing proves which
-    /// copy it is, and the entry is kept.
+    /// no listing). A single marked file is production's, left and forgotten, when the tip
+    /// deploys the rule to the tenant as a YARA file (harfanglab-1.0 1.27); otherwise, or with
+    /// more than one, nothing proves which copy it is, and the entry is kept (1.28).
     async fn both_gone(&self) -> Result<Retired, DeployError> {
         let source = yara::yara_source(self.client.cx)?;
         // A listing of its own: nothing earlier in the run is trusted.
@@ -182,12 +190,14 @@ impl Copy<'_> {
         match yara::marked_files(self.client, &cache, source.as_deref(), uuid).await? {
             Marked::None => Ok(Retired::Gone),
             Marked::Unread(why) => Err(self.unread(Some(404), why)),
-            Marked::Files(ids) if self.request.is_production_yara() => Ok(Retired::Left(format!(
-                "the Sigma rule and the YARA file {uuid} answered 404, and the tenant's YARA \
+            Marked::Files(ids) if ids.len() == 1 && self.request.is_production_yara() => {
+                Ok(Retired::Left(format!(
+                    "the Sigma rule and the YARA file {uuid} answered 404, and the tenant's YARA \
                  source holds {}, which carries the rule's marker: the default branch deploys \
                  the rule there as a YARA file, so it is production's",
-                ids.join(", ")
-            ))),
+                    ids.join(", ")
+                )))
+            }
             Marked::Files(ids) => Err(self.unread(
                 Some(404),
                 format!(

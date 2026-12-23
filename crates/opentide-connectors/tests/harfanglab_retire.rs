@@ -337,6 +337,28 @@ fn a_uuid_value_not_found_with_productions_marked_file_is_left() {
     assert_eq!(error.scope, DeployScope::Rule);
 }
 
+/// More than one marked file in the YARA source proves none of them production's: the entry is
+/// kept, even where the tip deploys the rule there as a YARA file (harfanglab-1.0 1.28).
+#[test]
+fn a_uuid_value_not_found_with_several_marked_files_is_a_failure() {
+    let stand = unfound(
+        SOURCES,
+        200,
+        page_of(&[("17", "yara-src", UUID), ("19", "yara-src", UUID)]),
+    );
+    let error = stand
+        .retire(&sigma_binding().production_yara(true))
+        .unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, "harfanglab_rule_lookup_failed");
+    assert!(
+        error.failure.message.contains(": 17, 19."),
+        "{}",
+        error.failure.message
+    );
+    assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST]);
+}
+
 /// Only the YARA source counts: a marked file of another source, or none, is not the rule's.
 #[test]
 fn a_uuid_value_not_found_with_a_marked_file_elsewhere_is_gone() {
@@ -390,6 +412,29 @@ fn a_uuid_value_falls_back_from_the_sigma_rule_to_the_yara_file() {
             format!("DELETE {BASE}/YaraFile/{UUID}/"),
         ]
     );
+}
+
+/// Where the tip deploys the rule to the tenant as a YARA file, a marked file found at the
+/// UUID's own address is production's: left, nothing deleted (harfanglab-1.0 1.28). A displaced
+/// value is not asked for the marker, so it is still deleted.
+#[test]
+fn a_productions_yara_file_at_the_uuid_address_is_left() {
+    let body = file_with(&json!(UUID), &json!("yara-src"), &yara(UUID));
+    let stand = holding(GET_UUID_FILE, body.clone());
+    assert_eq!(
+        stand
+            .retire(&sigma_binding().production_yara(true))
+            .unwrap(),
+        Retired::Left(format!(
+            "the YARA file {UUID} carries the rule's marker, and the default branch deploys the \
+             rule there as a YARA file, so it is production's"
+        ))
+    );
+    assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE]);
+
+    let stand = holding(GET_UUID_FILE, body);
+    let displaced = StagedDelete::displaced(UUID, UUID).production_yara(true);
+    assert_eq!(stand.retire(&displaced).unwrap(), Retired::Deleted);
 }
 
 #[test]

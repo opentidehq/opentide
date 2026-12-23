@@ -849,18 +849,15 @@ impl Retiring<'_> {
 
     /// Whether *retirement*, a copy of the rule *uuid*, is a HarfangLab value
     /// that is the rule's UUID on a tenant that accepts `RELEASE`, where the
-    /// tip deploys the rule as a YARA file (harfanglab-1.0 1.27): a file the
+    /// tip deploys the rule as a YARA file (harfanglab-1.0 1.28): a file the
     /// listing finds with the rule's marker is then production's. A tip that
     /// cannot be read counts as not deploying it, so such a file keeps the
     /// entry rather than be forgotten.
     fn production_yara(&self, retirement: &retire::Retirement, uuid: &str) -> bool {
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
+        // A `RELEASE` run reaches only a tenant that accepts `RELEASE`.
         platform == "harfanglab"
             && retirement.id == uuid
-            && super::deploy_send::accepts_release(
-                opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform)),
-                tenant,
-            )
             && self.routes_yara(uuid, (platform, tenant)).unwrap_or(false)
     }
 
