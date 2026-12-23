@@ -409,16 +409,18 @@ fn ocsf_value_hover(path: &str, kind: K, text: &str) -> Option<String> {
 /// field is the operator's left side. A number with a sign is no literal here (`-4` is not `4`),
 /// and neither is a part of a sum (`4 - 1`).
 fn compared_field<'a>(tokens: &[Tok<'a>], k: usize) -> Option<&'a str> {
-    let after = tokens
+    let mut after = tokens
         .iter()
         .skip(k + 1)
         .map(|token| token.0)
-        .find(|kind| !kind.is_trivia() && *kind != K::R_PAREN);
-    if matches!(
-        after,
-        Some(K::PLUS | K::MINUS | K::STAR | K::SLASH | K::PERCENT)
-    ) {
-        return None;
+        .filter(|kind| !kind.is_trivia() && *kind != K::R_PAREN);
+    match after.next() {
+        Some(K::PLUS | K::MINUS | K::SLASH | K::PERCENT) => return None,
+        // `* contains 'x'` is a term of its own.
+        Some(K::STAR) if !matches!(after.next(), Some(K::CONTAINS_KW | K::MATCHES_KW)) => {
+            return None;
+        }
+        _ => {}
     }
     let mut i = previous_significant(tokens, k)?;
     let mut listed = false;
@@ -946,6 +948,8 @@ mod tests {
             ("severity_id in (-1, 4)", 20),
             ("severity_id in (r'5', \"\"\"5\"\"\", 4)", 31),
             ("severity_id in (true, false, null, 4)", 35),
+            ("severity_id = 4 * contains 'x'", 14),
+            ("severity_id = 4 * matches 'x'", 14),
             ("severity_id = (4)", 15),
         ] {
             assert_eq!(hover(source, offset).as_deref(), Some(high), "{source}");
