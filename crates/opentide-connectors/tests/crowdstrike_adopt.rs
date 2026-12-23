@@ -1173,7 +1173,7 @@ async fn the_delete_of_a_lost_recorded_rule_looks_it_up_when_it_names_its_marker
     assert_eq!(outcome.warnings, []);
     assert!(outcome.gone());
 
-    // One carries it: it is deleted, and says so after the gone.
+    // One carries it: it is deleted, so no `rule_gone` (#4345).
     let run = Run::new().await;
     run.hold(HELD, &described(UUID));
     run.hold(TWIN, &described(OTHER_UUID));
@@ -1189,7 +1189,7 @@ async fn the_delete_of_a_lost_recorded_rule_looks_it_up_when_it_names_its_marker
         ]
     );
     assert_eq!(outcome.remote_id, None);
-    assert_eq!(outcome.events, [gone_event(STALE), adopted(HELD)]);
+    assert_eq!(outcome.events, [adopted(HELD)]);
     assert_eq!(
         run.state.lock().unwrap().rules,
         [(TWIN.to_owned(), described(OTHER_UUID))]

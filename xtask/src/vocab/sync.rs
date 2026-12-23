@@ -9,6 +9,12 @@
 //! does not record them; without `--check` it copies the sources over the
 //! bundle and rewrites the lockfile. Without a checkout, `--check` compares the
 //! lockfile with the bundle alone, and a sync writes a baseline lockfile.
+//!
+//! The lockfile also names where the bundle came from: the checkout's commit
+//! and the specifications tag (`spec-YYYY.MM.DD.N`, their GOVERNANCE.md,
+//! "Tags") on it, or `null` when that state has none. `--check` does not
+//! compare them with the checkout, which moves on without the bundle, but
+//! refuses a tag that cannot be right (`tag_problem`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -26,7 +32,11 @@ pub const SPECIFICATIONS_ENV: &str = "OPENTIDE_SPECIFICATIONS_ROOT";
 /// The `specifications_git_sha` of a lockfile written without a checkout.
 pub const BASELINE_SHA: &str = "baseline-bundled-state";
 /// Lockfile keys that record provenance only: `--check` ignores them.
-const PROVENANCE_KEYS: [&str; 1] = ["specifications_git_sha"];
+const PROVENANCE_KEYS: [&str; 2] = [SHA_KEY, TAG_KEY];
+const SHA_KEY: &str = "specifications_git_sha";
+/// The specifications tag on that commit, or `null`. A lockfile written before
+/// the specifications had tags has no such key, which reads as `null`.
+const TAG_KEY: &str = "specifications_tag";
 
 /// The specifications' vocabularies opentide does not bundle: a sync neither
 /// copies them nor reports them missing. `malapi` was removed (#1753): no
@@ -205,6 +215,7 @@ fn write_string(text: &str, out: &mut String) {
 /// The lockfile's content.
 pub fn lock_payload(
     sha: &str,
+    tag: Option<&str>,
     vocabulary_digest: &str,
     vocabularies: &BTreeMap<String, PathBuf>,
     pins_digest: &str,
@@ -213,7 +224,8 @@ pub fn lock_payload(
     json!({
         "lock_version": 2,
         "specifications_repo": "opentidehq/specifications",
-        "specifications_git_sha": sha,
+        SHA_KEY: sha,
+        TAG_KEY: tag,
         "source_glob": "vocabularies/*.vocab.toml",
         "bundled_vocabulary_sha256": vocabulary_digest,
         "managed_files": vocabularies.keys().collect::<Vec<_>>(),
@@ -378,16 +390,95 @@ fn pin_drift(
     Ok(drift)
 }
 
-/// The git commit of the checkout at `root`, if it is one.
-fn git_sha(root: &Path) -> Option<String> {
+/// What `git ARGS` prints in the checkout at `root`, trimmed; `None` when it
+/// fails.
+fn git(root: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["rev-parse", "HEAD"])
+        .args(args)
         .output()
         .ok()?;
-    let sha = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-    (output.status.success() && !sha.is_empty()).then_some(sha)
+    let text = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    output.status.success().then_some(text)
+}
+
+/// The git commit of the checkout at `root`, if it is one.
+fn git_sha(root: &Path) -> Option<String> {
+    git(root, &["rev-parse", "HEAD"]).filter(|sha| !sha.is_empty())
+}
+
+/// The order of a specifications tag, `spec-YYYY.MM.DD.N` with `N` from 1;
+/// `None` for any other name.
+fn tag_key(tag: &str) -> Option<[u32; 4]> {
+    let mut key = [0; 4];
+    let mut parts = tag.strip_prefix("spec-")?.split('.');
+    for (n, width) in [4, 2, 2, 0].into_iter().enumerate() {
+        let part = parts.next()?;
+        let shaped = if width == 0 {
+            !part.starts_with('0')
+        } else {
+            part.len() == width
+        };
+        if !shaped || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        key[n] = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(key)
+}
+
+/// The specifications tag that names what a sync from the checkout at `root`
+/// copies: the one on HEAD, while the copied directories hold nothing HEAD
+/// does not. The nearest earlier tag is not it: that names another state.
+fn git_tag(root: &Path) -> Option<String> {
+    let changes = git(
+        root,
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            "vocabularies",
+            "schemas/pins",
+        ],
+    )?;
+    if !changes.is_empty() {
+        return None;
+    }
+    git(root, &["tag", "--points-at", "HEAD"])?
+        .lines()
+        .filter_map(|tag| Some((tag_key(tag)?, tag)))
+        .max()
+        .map(|(_, tag)| tag.to_owned())
+}
+
+/// Why the tag a lockfile records cannot be right, if it cannot: it is not a
+/// specifications tag, there is no commit beside it, or the checkout has the
+/// tag on another commit. A checkout without the tag (a shallow clone) proves
+/// nothing, so CI fetches the recorded tag first.
+fn tag_problem(lock: &Value, specifications: &Path) -> Option<String> {
+    let recorded = lock.get(TAG_KEY).filter(|tag| !tag.is_null())?;
+    let Some(tag) = recorded.as_str().filter(|tag| tag_key(tag).is_some()) else {
+        return Some(format!(
+            "{TAG_KEY} is {recorded}, not a specifications tag (spec-YYYY.MM.DD.N) or null"
+        ));
+    };
+    let sha = lock.get(SHA_KEY).and_then(Value::as_str).unwrap_or("");
+    if sha.is_empty() || sha == BASELINE_SHA {
+        return Some(format!("{TAG_KEY} is {tag}, with no commit in {SHA_KEY}"));
+    }
+    let commit = git(
+        specifications,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/tags/{tag}^{{commit}}"),
+        ],
+    )?;
+    (commit != sha)
+        .then(|| format!("{TAG_KEY} is {tag}, which is {commit}, but {SHA_KEY} is {sha}"))
 }
 
 fn read_lock(path: &Path) -> Result<Option<Value>> {
@@ -408,6 +499,18 @@ pub fn run(paths: &Paths, check: bool, out: &mut String) -> Result<bool> {
     let target = list(&paths.target_vocabularies, ".vocab.toml")?;
     let target_pins = list(&paths.target_pins, ".toml")?;
     let current = read_lock(&paths.lockfile)?;
+    if check
+        && let Some(problem) = current
+            .as_ref()
+            .and_then(|lock| tag_problem(lock, &paths.specifications))
+    {
+        let _ = writeln!(
+            out,
+            "Wrong provenance in {}: {problem}\nhelp: cargo xtask vocab sync",
+            paths.lockfile.display()
+        );
+        return Ok(false);
+    }
 
     if source.is_empty() {
         let _ = writeln!(
@@ -415,35 +518,7 @@ pub fn run(paths: &Paths, check: bool, out: &mut String) -> Result<bool> {
             "Specifications source not found at {} (set {SPECIFICATIONS_ENV} to override).",
             paths.source_vocabularies.display()
         );
-        let payload = lock_payload(
-            BASELINE_SHA,
-            &vocabulary_digest(&target)?,
-            &target,
-            &pins_digest(&target_pins)?,
-            &target_pins,
-        );
-        if check {
-            if lock_matches(current.as_ref(), &payload) {
-                let _ = writeln!(
-                    out,
-                    "Vocabulary lockfile matches bundled vocabularies and pins."
-                );
-                return Ok(true);
-            }
-            let _ = writeln!(
-                out,
-                "Bundled vocabulary or pin lockfile drift detected.\nExpected lockfile at: {}",
-                paths.lockfile.display()
-            );
-            return Ok(false);
-        }
-        write_lock(&paths.lockfile, &payload)?;
-        let _ = writeln!(
-            out,
-            "Wrote baseline lockfile from bundled state: {}",
-            paths.lockfile.display()
-        );
-        return Ok(true);
+        return run_baseline(paths, check, current.as_ref(), &target, &target_pins, out);
     }
 
     let source_pins = list(&paths.source_pins, ".toml")?;
@@ -457,8 +532,10 @@ pub fn run(paths: &Paths, check: bool, out: &mut String) -> Result<bool> {
     let vocabularies = vocabulary_drift(&source, &target)?;
     let pins = pin_drift(&source_pins, &target_pins)?;
     let sha = git_sha(&paths.specifications).unwrap_or_else(|| BASELINE_SHA.to_owned());
+    let tag = git_tag(&paths.specifications);
     let payload = lock_payload(
         &sha,
+        tag.as_deref(),
         &vocabulary_digest(&source)?,
         &source,
         &pins_digest(&source_pins)?,
@@ -490,6 +567,55 @@ pub fn run(paths: &Paths, check: bool, out: &mut String) -> Result<bool> {
     copy_over(&source_pins, &paths.target_pins, &pins, out)?;
     write_lock(&paths.lockfile, &payload)?;
     let _ = writeln!(out, "Wrote lockfile: {}", paths.lockfile.display());
+    let _ = match tag {
+        Some(tag) => writeln!(out, "Specifications: {tag} ({sha})"),
+        None => writeln!(
+            out,
+            "Specifications: {sha}, which no tag names: {TAG_KEY} is null. To record a tag, sync \
+             from an unchanged checkout of one, with its tags fetched."
+        ),
+    };
+    Ok(true)
+}
+
+/// [`run`] without a checkout: the lockfile against the bundle alone.
+fn run_baseline(
+    paths: &Paths,
+    check: bool,
+    current: Option<&Value>,
+    target: &BTreeMap<String, PathBuf>,
+    target_pins: &BTreeMap<String, PathBuf>,
+    out: &mut String,
+) -> Result<bool> {
+    let payload = lock_payload(
+        BASELINE_SHA,
+        None,
+        &vocabulary_digest(target)?,
+        target,
+        &pins_digest(target_pins)?,
+        target_pins,
+    );
+    if check {
+        if lock_matches(current, &payload) {
+            let _ = writeln!(
+                out,
+                "Vocabulary lockfile matches bundled vocabularies and pins."
+            );
+            return Ok(true);
+        }
+        let _ = writeln!(
+            out,
+            "Bundled vocabulary or pin lockfile drift detected.\nExpected lockfile at: {}",
+            paths.lockfile.display()
+        );
+        return Ok(false);
+    }
+    write_lock(&paths.lockfile, &payload)?;
+    let _ = writeln!(
+        out,
+        "Wrote baseline lockfile from bundled state: {}",
+        paths.lockfile.display()
+    );
     Ok(true)
 }
 
@@ -651,6 +777,165 @@ mod tests {
         write(&spec.join("vocabularies/tlp.vocab.toml"), "x\n");
         let paths = Paths::new(&dir.path().join("repo"), &spec);
         assert!(run(&paths, false, &mut String::new()).is_err());
+    }
+
+    #[test]
+    fn a_tag_is_a_date_and_a_number_from_one() {
+        assert_eq!(tag_key("spec-2026.12.23.1"), Some([2026, 12, 23, 1]));
+        assert!(tag_key("spec-2026.12.23.10") > tag_key("spec-2026.12.23.9"));
+        for other in [
+            "",
+            "v1",
+            "2026.12.23.1",
+            "spec-2026.12.23",
+            "spec-2026.12.23.",
+            "spec-2026.12.23.0",
+            "spec-2026.12.23.01",
+            "spec-2026.12.23.+1",
+            "spec-2026.12.23.1.1",
+            "spec-2026.12.23.1-draft",
+            "spec-2026.1.23.1",
+            "spec-26.12.23.1",
+            "spec-2026.+1.23.1",
+        ] {
+            assert_eq!(tag_key(other), None, "{other}");
+        }
+    }
+
+    /// Runs git in `root`, whatever the machine's own configuration says.
+    fn run_git(root: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+
+    /// A repository and a specifications checkout of one commit.
+    fn checkout(dir: &Path) -> Paths {
+        let spec = dir.join("specifications");
+        write(&spec.join("vocabularies/tlp.vocab.toml"), "a = 1\n");
+        write(&spec.join("schemas/pins/rule.toml"), "[\"rule::1.0\"]\n");
+        run_git(&spec, &["init", "-q"]);
+        run_git(&spec, &["add", "-A"]);
+        run_git(&spec, &["commit", "-q", "-m", "one"]);
+        Paths::new(&dir.join("repo"), &spec)
+    }
+
+    /// The tag a sync records.
+    fn synced_tag(paths: &Paths) -> Value {
+        let mut out = String::new();
+        assert!(run(paths, false, &mut out).unwrap(), "{out}");
+        let lock = read_lock(&paths.lockfile).unwrap().unwrap();
+        assert_eq!(
+            lock[SHA_KEY].as_str(),
+            git_sha(&paths.specifications).as_deref()
+        );
+        match lock[TAG_KEY].as_str() {
+            Some(tag) => assert!(out.contains(&format!("Specifications: {tag} (")), "{out}"),
+            None => assert!(out.contains("specifications_tag is null"), "{out}"),
+        }
+        lock.get(TAG_KEY)
+            .expect("the key is always written")
+            .clone()
+    }
+
+    #[test]
+    fn a_sync_records_the_tag_on_the_checked_out_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = checkout(dir.path());
+        let spec = &paths.specifications;
+        assert_eq!(synced_tag(&paths), Value::Null, "no tag yet");
+
+        run_git(spec, &["tag", "v9"]);
+        run_git(spec, &["tag", "spec-2026.12.23.9"]);
+        run_git(spec, &["tag", "-a", "-m", "x", "spec-2026.12.23.10"]);
+        assert_eq!(synced_tag(&paths), json!("spec-2026.12.23.10"));
+
+        // A change outside what the sync copies leaves the tag right.
+        write(&spec.join("notes.md"), "x\n");
+        assert_eq!(synced_tag(&paths), json!("spec-2026.12.23.10"));
+
+        // The bundle then holds what the tag does not.
+        let vocabulary = spec.join("vocabularies/tlp.vocab.toml");
+        write(&vocabulary, "a = 2\n");
+        assert_eq!(synced_tag(&paths), Value::Null, "an edited vocabulary");
+        write(&vocabulary, "a = 1\n");
+        let untracked = spec.join("schemas/pins/threat.toml");
+        write(&untracked, "[\"threat::1.0\"]\n");
+        assert_eq!(synced_tag(&paths), Value::Null, "an untracked pin file");
+
+        // A later commit is another state than the tag's.
+        run_git(spec, &["add", "-A"]);
+        run_git(spec, &["commit", "-q", "-m", "two"]);
+        assert_eq!(synced_tag(&paths), Value::Null, "past the tag");
+    }
+
+    #[test]
+    fn a_check_refuses_a_tag_that_cannot_be_right() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = checkout(dir.path());
+        let spec = &paths.specifications;
+        run_git(spec, &["tag", "-a", "-m", "x", "spec-2026.12.23.1"]);
+        assert_eq!(synced_tag(&paths), json!("spec-2026.12.23.1"));
+        let synced = read_lock(&paths.lockfile).unwrap().unwrap();
+        let check = |edit: &dyn Fn(&mut Value), specifications: &Path| {
+            let mut lock = synced.clone();
+            edit(&mut lock);
+            write_lock(&paths.lockfile, &lock).unwrap();
+            let paths = Paths {
+                lockfile: paths.lockfile.clone(),
+                ..Paths::new(&dir.path().join("repo"), specifications)
+            };
+            let mut out = String::new();
+            (run(&paths, true, &mut out).unwrap(), out)
+        };
+        let nowhere = dir.path().join("nowhere");
+        for root in [spec.as_path(), nowhere.as_path()] {
+            let (passed, out) = check(&|_| (), root);
+            assert!(passed, "{out}");
+            // A lockfile from before the tags.
+            let (passed, out) = check(
+                &|lock| {
+                    lock.as_object_mut().unwrap().remove(TAG_KEY);
+                },
+                root,
+            );
+            assert!(passed, "{out}");
+            // A tag this checkout does not have proves nothing.
+            let (passed, out) = check(&|lock| lock[TAG_KEY] = json!("spec-2026.12.22.1"), root);
+            assert!(passed, "{out}");
+            for wrong in [json!("v1"), json!(""), json!(1)] {
+                let (passed, out) = check(&|lock| lock[TAG_KEY] = wrong.clone(), root);
+                assert!(!passed && out.contains("not a specifications tag"), "{out}");
+            }
+            let (passed, out) = check(&|lock| lock[SHA_KEY] = json!(BASELINE_SHA), root);
+            assert!(!passed && out.contains("no commit"), "{out}");
+        }
+        // Main moves on without a vocabulary or pin change.
+        write(&spec.join("notes.md"), "x\n");
+        run_git(spec, &["add", "-A"]);
+        run_git(spec, &["commit", "-q", "-m", "two"]);
+        let (passed, out) = check(&|_| (), spec);
+        assert!(passed, "{out}");
+        // The tag is on the first commit, not on this one.
+        let head = git_sha(spec).unwrap();
+        let (passed, out) = check(&|lock| lock[SHA_KEY] = json!(head), spec);
+        assert!(!passed && out.contains(&format!("is {head}")), "{out}");
+    }
+
+    #[test]
+    fn a_baseline_lockfile_names_no_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(&dir.path().join("repo"), &dir.path().join("nowhere"));
+        assert!(run(&paths, false, &mut String::new()).unwrap());
+        let lock = read_lock(&paths.lockfile).unwrap().unwrap();
+        assert_eq!(lock[SHA_KEY], json!(BASELINE_SHA));
+        assert_eq!(lock.get(TAG_KEY), Some(&Value::Null));
     }
 
     #[test]

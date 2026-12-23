@@ -9,6 +9,7 @@
 //! Verus: out of scope (rule 5): PyYAML's reading of a scalar, which the loader pySigma uses defines
 
 use crate::ast;
+use crate::lexer::EscapeFault;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode as _;
@@ -21,8 +22,8 @@ pub(crate) fn span(range: TextRange) -> ByteSpan {
 }
 
 /// The text of a quoted scalar token without its quotes, escapes read: `''` is a quote in a
-/// single-quoted string; a double-quoted one reads `\\`, `\"`, `\n`, `\t`, `\xNN` and `\uNNNN`
-/// (any other escape is kept as written). An unquoted token is its own text.
+/// single-quoted string; a double-quoted one reads every escape of YAML 1.1's (one YAML refuses, a
+/// syntax error, is kept as written). An unquoted token is its own text.
 pub(crate) fn unquote(kind: K, text: &str) -> Cow<'_, str> {
     match kind {
         K::SQUOTED | K::UNCLOSED_QUOTED if text.starts_with('\'') => {
@@ -70,6 +71,14 @@ pub(crate) fn word(raw: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(raw)
     }
+}
+
+/// The first escape YAML refuses in the double-quoted scalar `text`, its quotes included: where it
+/// is in `text`, and why.
+pub(crate) fn bad_escape(text: &str) -> Option<(std::ops::Range<usize>, EscapeFault)> {
+    let body = text.strip_prefix('"')?.strip_suffix('"')?;
+    let (at, fault) = crate::lexer::bad_escape(body)?;
+    Some((at.start + 1..at.end + 1, fault))
 }
 
 /// A key's text with its quotes removed: what two keys are compared by.
@@ -254,10 +263,23 @@ pub(crate) fn entries(node: &SyntaxNode) -> Vec<ast::MappingEntry> {
 
 /// The items of a sequence node, each as its shape.
 pub(crate) fn items(node: &SyntaxNode) -> Vec<Shape> {
+    items_at(node, |item, _| item)
+}
+
+/// What `with` makes of each item of a sequence node: its shape, and the node of all of it, its
+/// dash included.
+pub(crate) fn items_at<T>(node: &SyntaxNode, with: impl Fn(Shape, &SyntaxNode) -> T) -> Vec<T> {
     if let Some(s) = ast::BlockSequence::cast(node.clone()) {
-        s.sequence_entries().map(|e| Shape::of(e.value())).collect()
+        s.sequence_entries()
+            .map(|e| with(Shape::of(e.value()), e.syntax()))
+            .collect()
     } else if let Some(s) = ast::FlowSequence::cast(node.clone()) {
-        s.flow_items().map(Shape::of_item).collect()
+        s.flow_items()
+            .map(|item| {
+                let node = item.syntax().clone();
+                with(Shape::of_item(item), &node)
+            })
+            .collect()
     } else {
         Vec::new()
     }
