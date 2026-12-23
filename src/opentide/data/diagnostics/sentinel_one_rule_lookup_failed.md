@@ -20,6 +20,8 @@ The same code is reported when:
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. A refused API token (`401`) stops the tenant instead (`sentinel_one_unauthorized`), as does a tenant that does not answer (`tenant_unreachable`, `tenant_timeout`). A listing that failed is not kept: the tenant's next rule lists again.
 
+The same code is reported when SentinelOne answers that the recorded rule does not exist, yet still lists it (in any scope or group the token reads). A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ## Example
 
 ```text
@@ -29,3 +31,5 @@ sentinel_one_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-0000
 ## How to fix
 
 Run the deploy again. If it keeps failing, check that the API token may list the STAR rules of the site or account.
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.

@@ -52,7 +52,7 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
-use crate::deploy::adopt::{Listing, Sent, Target};
+use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
@@ -1184,7 +1184,11 @@ fn noted(
 ) {
     let tenant = listing_key(session);
     match state {
-        IdChange::Record(id) if id != target => listings.record(&tenant, id, listed(id, body)),
+        IdChange::Record(id) if id != target => {
+            // Empty for a create; else the rule gone, created again.
+            listings.forget(&tenant, target);
+            listings.record(&tenant, id, listed(id, body));
+        }
         _ if forgotten || matches!(state, IdChange::Forget) => listings.forget(&tenant, target),
         _ => {}
     }
@@ -1229,7 +1233,9 @@ fn listing_key(session: &Session<'_>) -> String {
 
 /// The ids of the tenant's rules marked with `uuid` ([`marked_ids`] over the
 /// run's listing, [`Listings`]), in listing order. An empty listing is no
-/// match.
+/// match. [`Listing::StillListed`] when the tenant still lists *gone*, the
+/// recorded id it answered not found
+/// ([`proving`](crate::deploy::listing::Listings::proving)).
 ///
 /// # Errors
 ///
@@ -1240,10 +1246,14 @@ pub async fn rules_marked(
     session: &Session<'_>,
     listings: &Listings,
     uuid: &str,
-) -> Result<Vec<String>, Failure> {
-    let rules = listings
-        .get(&listing_key(session), || session.all_rules())
-        .await?;
+    gone: Option<&str>,
+) -> Result<Listing, Failure> {
+    let Some(rules) = listings
+        .proving(&listing_key(session), gone, || session.all_rules())
+        .await?
+    else {
+        return Ok(Listing::StillListed);
+    };
     let readable = rules
         .iter()
         .any(|rule| matches!(rule.get("description"), Some(Json::Str(_))));
@@ -1255,7 +1265,7 @@ pub async fn rules_marked(
         )
         .into());
     }
-    Ok(marked_ids(&rules, uuid))
+    Ok(Listing::Complete(marked_ids(&rules, uuid)))
 }
 
 /// `str.casefold()` (Unicode full case folding), for the names Exabeam
@@ -2348,16 +2358,19 @@ impl Deployer for Exabeam {
                 .map_err(DeployError::from)?;
             let tenant_failed = |failure: TenantFailure| tenant_error(tenant, failure);
             let uuid = marker_uuid(request);
-            let find = || async {
-                match rules_marked(&session, &self.listings, uuid).await {
-                    Ok(ids) => Ok(Listing::Complete(ids)),
-                    Err(failure) => match lookup_failed(failure, uuid) {
-                        Ok(event) => Err(DeployError::rule(located(DeployFailure::new(
-                            event.code,
-                            event.message,
-                        )))),
-                        Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
-                    },
+            let find = |gone: Option<String>| {
+                let (session, located, tenant_failed) = (&session, &located, &tenant_failed);
+                async move {
+                    match rules_marked(session, &self.listings, uuid, gone.as_deref()).await {
+                        Ok(listing) => Ok(listing),
+                        Err(failure) => match lookup_failed(failure, uuid) {
+                            Ok(event) => Err(DeployError::rule(located(DeployFailure::new(
+                                event.code,
+                                event.message,
+                            )))),
+                            Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
+                        },
+                    }
                 }
             };
             // A create after the recorded rule was found gone creates it again.
@@ -2390,13 +2403,17 @@ impl Deployer for Exabeam {
                         marked: request.adopt || request.uuid.is_some(),
                     };
                     let mut outcome = deploy_rule(session, &rule).await.map_err(tenant_failed)?;
-                    noted(
-                        &self.listings,
-                        session,
-                        &target,
-                        (&outcome.state, outcome.gone),
-                        &rule.body,
-                    );
+                    // One the seam is about to look up is left for that
+                    // lookup to judge (#4507).
+                    if !(outcome.gone && looks_up_gone(request, &target)) {
+                        noted(
+                            &self.listings,
+                            session,
+                            &target,
+                            (&outcome.state, outcome.gone),
+                            &rule.body,
+                        );
+                    }
                     if creating && was_gone.load(std::sync::atomic::Ordering::Relaxed) {
                         outcome.warnings.insert(0, recreated());
                     }
