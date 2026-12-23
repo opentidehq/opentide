@@ -1251,6 +1251,66 @@ impl Deployer for MicrosoftDefender {
             })
         })
     }
+
+    /// A closed change's staging copy (microsoft-defender 1.9, retiring a
+    /// closed pull request): `DELETE {base}/{id}`, with no read first, and
+    /// only when *id* is opentide's own, `opentide-` and the lower-case uuid
+    /// of the rule: the id is the proof, as Graph holds no other opentide
+    /// object under it. A `404` is gone, as a `DELETION`'s is.
+    ///
+    /// # Errors
+    ///
+    /// Any other answer to the `DELETE` (the rule's failure: the caller
+    /// keeps the binding), or a sign-in or send that fails (the tenant's).
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::StagedDelete,
+    ) -> BoxFuture<'a, Result<crate::connector::Retired, crate::connector::DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+}
+
+impl MicrosoftDefender {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &crate::connector::StagedDelete,
+    ) -> Result<crate::connector::Retired, crate::connector::DeployError> {
+        use crate::connector::Retired;
+        let id = request.id();
+        let own = format!(
+            "{}{}",
+            opentide_compile::microsoft_defender::RULE_ID_PREFIX,
+            request.uuid().to_ascii_lowercase()
+        );
+        if id != own {
+            return Ok(Retired::Left(format!(
+                "Defender rule {id:?} is not proven opentide's: retire deletes only {own}, \
+                 the id deploy writes for the rule"
+            )));
+        }
+        let tenant = cx.tenant.label.tenant.clone();
+        self.token(cx).await.map_err(|error| {
+            let mut failed = crate::connector::DeployError::from(error.into_connector(&tenant));
+            failed.scope = crate::connector::DeployScope::Tenant;
+            failed
+        })?;
+        let url = opentide_compile::microsoft_defender::rule_url(id);
+        let answer = self
+            .send(cx, crate::transport::Method::DELETE, &url, None)
+            .await?;
+        match answer.status {
+            status if succeeded(status) => Ok(Retired::Deleted),
+            404 => Ok(Retired::Gone),
+            _ => Err(Self::refused(cx, "delete", id, &answer)),
+        }
+    }
 }
 
 /// What Graph does to a custom detection rule between the `PATCH` and the

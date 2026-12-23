@@ -1,11 +1,12 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog, Datadog, Exabeam and Sysdig (#4228, #4232, #4233):
+//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Microsoft Defender
+//! (#4228, #4232, #4233, #4434):
 //! a git workspace at its default-branch tip, an inflight id record, and a
 //! stand-in tenant of the platform that makes the ownership check.
 //! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam and Sysdig are
 //! wiremock servers;
-//! CrowdStrike talks only to its region's URL, so it is replayed through the
-//! cassette proxy. Every answer is synthetic.
+//! CrowdStrike talks only to its region's URL, and Microsoft Defender only to
+//! Entra ID and Graph, so they are replayed through the cassette proxy. Every answer is synthetic.
 
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
@@ -167,13 +168,19 @@ fn assert_deleted(report: &Report, id: &str, record: &Path) {
 
 /// The run succeeded, reports `id` left for its marker and removed the record.
 fn assert_left(report: &Report, id: &str, record: &Path) {
+    assert_left_because(report, id, record, "marker");
+}
+
+/// The run succeeded, reports `id` left with a reason that says *why*, and
+/// removed the record.
+fn assert_left_because(report: &Report, id: &str, record: &Path, why: &str) {
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     let retired = entries(report, "staging_retired");
     assert_eq!(retired.len(), 1, "{report:?}");
     assert_eq!(field(&retired[0], "outcome"), "left");
     assert_eq!(field(&retired[0], "id"), id);
     let reason = field(&retired[0], "reason");
-    assert!(reason.contains("marker"), "{reason}");
+    assert!(reason.contains(why), "{reason}");
     assert!(!record.exists());
 }
 
@@ -899,4 +906,122 @@ fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
         ]);
         assert_eq!(tenant.calls(), [old, new].concat(), "{old_tuning}");
     }
+}
+
+/// The Defender staging copy: `opentide-` and the rule's uuid.
+const DEFENDER_COPY: &str = "opentide-00000000-0000-4000-8099-000000000201";
+const DEFENDER_RULES: &str = "https://graph.microsoft.com/beta/security/rules/detectionRules";
+/// The Defender client secret of the replay, redacted in its requests.
+const DEFENDER_SECRET: &str = "replayed-defender-secret";
+
+/// Runs the command on a Defender record of *binding* against a replay of
+/// the Entra ID sign-in of `defender/query` and, when *delete* is some, the
+/// `DELETE` of [`DEFENDER_COPY`] answered with that status.
+fn retire_defender(binding: &str, delete: Option<u16>) -> Replayed {
+    let cassette =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/defender/query.json");
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let token = cassette.interactions[0].clone();
+    let mut interactions = vec![token.clone()];
+    if let Some(status) = delete {
+        let mut deleted = token;
+        deleted.request.method = "DELETE".into();
+        deleted.request.url = format!("{DEFENDER_RULES}/{DEFENDER_COPY}");
+        deleted.request.headers = vec![
+            ("authorization".to_owned(), "Bearer REDACTED".to_owned()),
+            ("content-type".to_owned(), "application/json".to_owned()),
+        ];
+        deleted.request.body = Body::Text(String::new());
+        deleted.response.status = status;
+        deleted.response.body = Body::Text(if status == 404 {
+            json!({"error": {"code": "NotFound",
+                "message": format!("Rule {DEFENDER_COPY} was not found")}})
+            .to_string()
+        } else {
+            String::new()
+        });
+        interactions.push(deleted);
+    }
+    cassette.interactions = interactions;
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([DEFENDER_SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let mut env = proxy.client_env(ca.path().to_str().unwrap());
+    env.push(("DEFENDER_SECRET".to_owned(), DEFENDER_SECRET.to_owned()));
+    let ws = workspace(
+        "microsoft_defender",
+        "tenant_id = \"contoso-tenant-id\"\nclient_id = \"opentide-app-id\"\nclient_secret = \
+         \"$DEFENDER_SECRET\"\n",
+    );
+    let record = write_record(ws.path(), "microsoft_defender", binding);
+    let report = retire(ws.path(), &env);
+    Replayed {
+        report,
+        record,
+        calls: proxy
+            .requests()
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url))
+            .collect(),
+        mismatches: proxy.verify().len(),
+        _ws: ws,
+    }
+}
+
+/// A Defender copy under the rule's own id is deleted with no read first
+/// (`204`), and its record removed.
+#[test]
+fn microsoft_defender_deletes_a_closed_changes_copy_by_its_own_id() {
+    let run = retire_defender(DEFENDER_COPY, Some(204));
+    assert_deleted(&run.report, DEFENDER_COPY, &run.record);
+    assert_eq!(
+        run.calls,
+        [
+            "POST https://login.microsoftonline.com/contoso-tenant-id/oauth2/v2.0/token".to_owned(),
+            format!("DELETE {DEFENDER_RULES}/{DEFENDER_COPY}"),
+        ]
+    );
+    assert_eq!(run.mismatches, 0);
+}
+
+/// A `404` to the `DELETE` is a copy already gone: counted as deleted.
+#[test]
+fn microsoft_defender_counts_a_404_as_gone() {
+    let run = retire_defender(DEFENDER_COPY, Some(404));
+    assert_deleted(&run.report, DEFENDER_COPY, &run.record);
+    assert_eq!(run.mismatches, 0);
+}
+
+/// Any other answer fails the copy, and the record keeps it for the next
+/// run.
+#[test]
+fn microsoft_defender_keeps_a_copy_graph_refuses_to_delete() {
+    let run = retire_defender(DEFENDER_COPY, Some(403));
+    assert_eq!(
+        run.report.outcome.exit_code,
+        ExitCode::Failure,
+        "{:?}",
+        run.report
+    );
+    assert!(run.record.exists());
+    let failed = entries(&run.report, "staging_retire_failed");
+    assert_eq!(failed.len(), 1, "{:?}", run.report);
+}
+
+/// A binding that is not the rule's own id is never sent a request: left,
+/// and the record forgets it.
+#[test]
+fn microsoft_defender_leaves_a_binding_that_is_not_the_rules_own_id() {
+    let other = "opentide-00000000-0000-4000-8099-000000000202";
+    let run = retire_defender(other, None);
+    assert_left_because(&run.report, other, &run.record, "not proven opentide's");
+    assert!(
+        !run.calls.iter().any(|call| call.starts_with("DELETE")),
+        "{:?}",
+        run.calls
+    );
 }
