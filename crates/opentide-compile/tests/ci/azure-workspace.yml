@@ -219,7 +219,7 @@ stages:
                     git config user.email "azure-pipelines@opentide.local"
                     git config user.name "azure-pipelines"
                     if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
-                      echo "The staging deploy did not start: no inflight record to publish."
+                      echo "No deploy or retire started: no inflight record to publish."
                       exit 0
                     fi
                     records_repo="$PWD"
@@ -232,14 +232,18 @@ stages:
                       exit_status=$?
                       cd "$records_repo" || exit "$exit_status"
                       if [ "$records_published" -ne 1 ]; then
-                        echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the staging cleanup cannot find its staging copies; a rerun of the job publishes them." >&2
+                        echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them; a rerun of the job publishes them." >&2
                         if [ -n "$record_commit" ]; then
                           echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
                           git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
                           opentide_push "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
                         elif [ "$records_copied" -eq 1 ]; then
                           echo "What they change on the default branch:" >&2
-                          git -C "$records_tree" add -f -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+                          for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+                            if [ -d "$records_tree/$record_dir" ]; then
+                              git -C "$records_tree" add -f -A -- "$record_dir" || true
+                            fi
+                          done
                           git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
                         fi
                       fi
@@ -259,7 +263,7 @@ stages:
                     cd "$records_tree" || exit
                     for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
                       if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
-                        echo "inflight_record_ignored: Git ignores $record_dir, so the staging run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+                        echo "inflight_record_ignored: Git ignores $record_dir, so this run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
                         exit 1
                       fi
                     done

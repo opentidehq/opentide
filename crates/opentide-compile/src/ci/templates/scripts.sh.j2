@@ -205,10 +205,12 @@ touch "$(git rev-parse --git-path opentide-deploy-started)"
     Whatever stops it before the records are on the branch (a refusal, a
     failed fetch, commit or replay), the EXIT trap prints what the run
     recorded and pushes its commit to `refs/opentide/deployment-state/<commit>`
-    (requirement 6); `side_push` is that push, of `$record_commit`. -#}
-{% macro publish_records(push, fetch, side_push) -%}
+    (requirement 6); `side_push` is that push, of `$record_commit`, and
+    `message` the commit's message. It runs only once the deploy or retire
+    started (`deploy_started`). -#}
+{% macro publish_records(push, fetch, side_push, message="ci: record staging deployment [skip ci]") -%}
 if [ ! -f "$(git rev-parse --git-path opentide-deploy-started)" ]; then
-  echo "The staging deploy did not start: no inflight record to publish."
+  echo "No deploy or retire started: no inflight record to publish."
   exit 0
 fi
 records_repo="$PWD"
@@ -221,14 +223,18 @@ opentide_records_exit() {
   exit_status=$?
   cd "$records_repo" || exit "$exit_status"
   if [ "$records_published" -ne 1 ]; then
-    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the staging cleanup cannot find its staging copies; a rerun of the job publishes them." >&2
+    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them; a rerun of the job publishes them." >&2
     if [ -n "$record_commit" ]; then
       echo "Their commit, pushed to refs/opentide/deployment-state/$record_commit:" >&2
       git --no-pager diff "$record_commit^" "$record_commit" -- [[ record_dirs ]] >&2 || true
       [[ side_push ]] >&2 || true
     elif [ "$records_copied" -eq 1 ]; then
       echo "What they change on the default branch:" >&2
-      git -C "$records_tree" add -f -A -- [[ record_dirs ]] 2>/dev/null || true
+      for record_dir in [[ record_dirs ]]; do
+        if [ -d "$records_tree/$record_dir" ]; then
+          git -C "$records_tree" add -f -A -- "$record_dir" || true
+        fi
+      done
       git -C "$records_tree" --no-pager diff --staged -- [[ record_dirs ]] >&2 || true
     fi
   fi
@@ -248,7 +254,7 @@ records_copied=1
 cd "$records_tree" || exit
 for record_dir in [[ record_dirs ]]; do
   if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
-    echo "inflight_record_ignored: Git ignores $record_dir, so the staging run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+    echo "inflight_record_ignored: Git ignores $record_dir, so this run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
     exit 1
   fi
 done
@@ -258,7 +264,7 @@ if git diff --staged --quiet; then
   records_published=1
   exit 0
 fi
-git commit -q -m "ci: record staging deployment [skip ci]"
+git commit -q -m "[[ message ]]"
 record_commit=$(git rev-parse HEAD)
 record_conflict=0
 push_attempt=1
@@ -292,7 +298,7 @@ until [[ push ]]; do
       records_published=1
       exit "$record_conflict"
     fi
-    git commit -q -m "ci: record staging deployment [skip ci]"
+    git commit -q -m "[[ message ]]"
     record_commit=$(git rev-parse HEAD)
   fi
 done
@@ -303,21 +309,30 @@ fi
 exit "$record_conflict"
 {%- endmacro %}
 
-{#- Deploy to staging, then publish the inflight records whatever the
-    deploy's outcome, and keep the deploy's exit status, for a provider whose
-    script stops at the first failing line (GitLab; its `after_script`
-    publishes after a cancel, `publish_after_cancel`). -#}
-{% macro deploy_then_publish(deploy, push, fetch, side_push) -%}
+{#- The staging cleanup's checkout (CI requirement 10): the fetched tip of
+    the default branch, which `retire-staging` requires, kept as the commit
+    `publish_records` writes on. `branch` is a shell word. -#}
+{% macro cleanup_tip(branch) -%}
+git fetch origin "+refs/heads/[[ branch ]]:refs/remotes/origin/[[ branch ]]"
+git checkout -q --detach "refs/remotes/origin/[[ branch ]]"
+git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
+{%- endmacro %}
+
+{#- Run `deploy` (the staging deploy, or the cleanup's retire), then publish
+    the inflight records whatever its outcome, and keep its exit status, for
+    a provider whose script stops at the first failing line (GitLab; its
+    `after_script` publishes after a cancel, `publish_after_cancel`). -#}
+{% macro deploy_then_publish(deploy, push, fetch, side_push, what="Deploy", message="ci: record staging deployment [skip ci]") -%}
 deploy_status=0
 [[ deploy_started() ]]
 [[ deploy ]] || deploy_status=$?
 if [ "$deploy_status" -ne 0 ]; then
-  echo "Deploy failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
+  echo "[[ what ]] failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
 fi
 set +e
 (
 set -e
-[[ publish_records(push, fetch, side_push) ]]
+[[ publish_records(push, fetch, side_push, message) ]]
 )
 publish_exit=$?
 touch "$(git rev-parse --git-path opentide-publish-done)"
@@ -331,12 +346,12 @@ exit "$publish_exit"
 {#- GitLab's `after_script` of the staging job: the publish of a job
     cancelled or timed out once the deploy started, before its publish
     finished (CI requirement 9). -#}
-{% macro publish_after_cancel(push, fetch, side_push) -%}
+{% macro publish_after_cancel(push, fetch, side_push, what="the staging deploy", message="ci: record staging deployment [skip ci]") -%}
 if [ -f "$(git rev-parse --git-path opentide-deploy-started)" ] && [ ! -f "$(git rev-parse --git-path opentide-publish-done)" ]; then
-  echo "The job stopped after the staging deploy started and before its publish: publishing the inflight records it wrote." >&2
+  echo "The job stopped after [[ what ]] started and before its publish: publishing the inflight records it wrote." >&2
 (
 set -e
-[[ publish_records(push, fetch, side_push) ]]
+[[ publish_records(push, fetch, side_push, message) ]]
 )
 fi
 {%- endmacro %}

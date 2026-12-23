@@ -3119,4 +3119,40 @@ mod tests {
         assert!(unchanged(&parse("{}"), &parse("{}")));
         assert!(!unchanged(&base_held(), &bare));
     }
+
+    /// A refusal that is the request's recreate refusal is the refusal as it
+    /// was given (its code, status and fields); one that says anything else
+    /// is the tenant's.
+    #[test]
+    fn only_the_refusal_itself_is_reported_as_the_refusal() {
+        let refusal = DeployFailure::new("deployment_state_unpersisted", "state is read-only")
+            .with_status(409)
+            .with_field("shard", "r.json");
+        let located = |failure: DeployFailure| failure.with_field("tenant", "lab");
+        let failed = |message: &str| {
+            reported(
+                &DeployRequest::new("r1", Operation::Update, Vec::new()),
+                "r1",
+                RuleOutcome {
+                    state: IdChange::Keep,
+                    warnings: Vec::new(),
+                    failure: Some(Failure::Refused(message.to_owned())),
+                    gone: false,
+                    adopted: None,
+                    missing: false,
+                },
+                Vec::new(),
+                Some(&refusal),
+                None,
+                located,
+            )
+            .unwrap_err()
+            .failure
+        };
+        assert_eq!(failed("state is read-only"), located(refusal.clone()));
+        assert_eq!(
+            failed("another reason"),
+            located(DeployFailure::new("tenant_refused", "another reason"))
+        );
+    }
 }

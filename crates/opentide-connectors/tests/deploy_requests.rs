@@ -12,7 +12,8 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Json, Owned, Rule};
 use opentide_connectors::connector::Operation;
 use opentide_connectors::deploy::{
-    bitdefender_request, datadog_request, elastic_suppression, exabeam_request, splunk_request,
+    bitdefender_request, datadog_request, elastic_suppression, exabeam_request, graylog_request,
+    splunk_request,
 };
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
@@ -299,4 +300,71 @@ fn a_splunk_send_carries_its_dry_run_body_and_a_deletion_none() {
     );
     assert_eq!(deletion.dry_body, None);
     assert_eq!(request(plain, false).rule_id, "Splunk SPL Rule");
+}
+
+/// A Graylog adoption is addressed to the rule's UUID. Its deletion compiles
+/// nothing; any other operation carries the definition a create sends.
+#[test]
+fn a_graylog_adoption_carries_the_definition_unless_it_deletes() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/graylog");
+    let fs = Arc::new(MemoryFs::new());
+    fs.create_dir("/ws/.opentide/configurations/platforms");
+    fs.create_dir("/ws/objects/rules");
+    fs.write(
+        "/ws/objects/rules/r.yaml",
+        std::fs::read_to_string(fixtures.join("rule-graylog-aggregation-1.0.yaml")).unwrap(),
+    );
+    let workspace = Workspace::open(
+        fs as Arc<dyn FileSystem>,
+        Options {
+            roots: RootOptions {
+                repo: Some(PathBuf::from("/ws")),
+                cwd: PathBuf::from("/ws"),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let uuid = "00000000-0000-4000-8003-000000000060";
+    let rule = Rule::new(index.get("rule", uuid).unwrap().root().unwrap(), None);
+    let tenant: toml::Value =
+        toml::from_str(&std::fs::read_to_string(fixtures.join("tenant.toml")).unwrap()).unwrap();
+    let table: Json =
+        serde_json::from_value(serde_json::to_value(&tenant["tenants"][0]).unwrap()).unwrap();
+    let table = opentide_compile::config::Tenant::from_json(&table).unwrap();
+    let built = |action: &Planned, operation| {
+        let version = opentide_compile::graylog::Version(7, 2, 0);
+        graylog_request(&cx, &rule, &table, version, action, operation, None)
+            .unwrap()
+            .request
+    };
+    let created = built(&Planned::Create, Operation::Create);
+    assert!(!created.adopt);
+    let sent: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(fixtures.join("rule-graylog-aggregation-1.0.7.2.create.api.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body(&created), sent["body"]);
+    for operation in [Operation::Create, Operation::Disable, Operation::Delete] {
+        let adoption = built(&Planned::Adopt, operation);
+        assert!(adoption.adopt, "{operation:?}");
+        assert_eq!(
+            (adoption.operation, adoption.rule_id.as_str()),
+            (operation, uuid)
+        );
+        let carried: &[u8] = if operation == Operation::Delete {
+            b""
+        } else {
+            &created.body
+        };
+        assert_eq!(adoption.body, carried, "{operation:?}");
+    }
 }
