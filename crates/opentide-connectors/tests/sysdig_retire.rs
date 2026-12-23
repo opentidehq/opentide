@@ -167,6 +167,43 @@ impl Stand {
     }
 
     async fn retire(&self, request: &StagedDelete) -> Result<Retired, DeployError> {
+        self.retire_on(&Sysdig::new(), request).await
+    }
+
+    /// [`retire`](Self::retire) through *platform*, which a run's retires
+    /// share.
+    async fn retire_on(
+        &self,
+        platform: &Sysdig,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let (tenant, http) = self.tenant();
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        platform
+            .deployer()
+            .unwrap()
+            .retire_staged(cx, request)
+            .await
+    }
+
+    /// Opens the tenant for a new run of *platform* (`Deployer::begin`).
+    async fn begin_on(&self, platform: &Sysdig) {
+        let (tenant, http) = self.tenant();
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        platform.deployer().unwrap().begin(cx).await.unwrap();
+    }
+
+    fn tenant(&self) -> (opentide_connectors::Tenant, opentide_connectors::HttpClient) {
         let env = opentide_connectors::Environment::from_pairs([(TOKEN.0, TOKEN.1)]);
         let setup: opentide_core::json::Object = toml::from_str(&format!(
             "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
@@ -184,18 +221,7 @@ impl Stand {
         .unwrap();
         let http =
             opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
-        let cancel = CancellationToken::new();
-        let platform = Sysdig::new();
-        let cx = TenantContext {
-            tenant: &tenant,
-            http: &http,
-            cancel: &cancel,
-        };
-        platform
-            .deployer()
-            .unwrap()
-            .retire_staged(cx, request)
-            .await
+        (tenant, http)
     }
 
     /// The requests received, as `METHOD path[?query]`.
@@ -245,7 +271,9 @@ async fn a_marked_rule_leaves_every_policy_that_names_it_then_is_deleted() {
         assert_eq!(stand.retire(&binding()).await.unwrap(), Retired::Deleted);
         assert_eq!(
             stand.sent().await,
-            [READ, LIST, GET_7, PUT_7, GET_7, GET_9, PUT_9, GET_9, DELETE]
+            [
+                READ, LOOKUP, LIST, GET_7, PUT_7, GET_7, GET_9, PUT_9, GET_9, DELETE
+            ]
         );
         assert_eq!(stand.names(7), json!(["kept"]));
         assert_eq!(stand.names(8), json!(["Staged rule 2"]));
@@ -270,7 +298,9 @@ async fn a_displaced_rule_needs_no_marker() {
     assert_eq!(stand.retire(&displaced()).await.unwrap(), Retired::Deleted);
     assert_eq!(
         stand.sent().await,
-        [READ, LIST, GET_7, PUT_7, GET_7, GET_9, PUT_9, GET_9, DELETE]
+        [
+            READ, LOOKUP, LIST, GET_7, PUT_7, GET_7, GET_9, PUT_9, GET_9, DELETE
+        ]
     );
 }
 
@@ -454,6 +484,14 @@ async fn a_read_that_is_not_the_rule_asked_for_fails_and_writes_nothing() {
         json!([]),
         with("id", json!(420)),
         with("name", Value::Null),
+        // Partly readable: every Sysdig rule is read with a name, `details`
+        // and `tags` (a tuning's `tags: []`).
+        with("name", json!("")),
+        with("details", Value::Null),
+        with("details", json!([])),
+        with("tags", Value::Null),
+        with("tags", json!("opentide")),
+        json!({"id": 42, "name": NAME}),
     ] {
         let stand = Stand::holding(Some(held.clone())).await;
         let error = stand.retire(&displaced()).await.unwrap_err();
@@ -484,12 +522,18 @@ async fn a_refused_token_stops_the_tenant_at_whichever_request_it_is() {
     let cases: [(&str, bool, &[&str]); 5] = [
         ("GET /api/secure/rules/42", true, &[READ]),
         ("GET /api/secure/rules/groups", false, &[READ, LOOKUP]),
-        ("GET /api/v2/policies", true, &[READ, LIST]),
-        ("PUT /api/v2/policies/7", true, &[READ, LIST, GET_7, PUT_7]),
+        ("GET /api/v2/policies", true, &[READ, LOOKUP, LIST]),
+        (
+            "PUT /api/v2/policies/7",
+            true,
+            &[READ, LOOKUP, LIST, GET_7, PUT_7],
+        ),
         (
             "DELETE /api/secure/rules/42",
             true,
-            &[READ, LIST, GET_7, PUT_7, GET_7, GET_9, PUT_9, GET_9, DELETE],
+            &[
+                READ, LOOKUP, LIST, GET_7, PUT_7, GET_7, GET_9, PUT_9, GET_9, DELETE,
+            ],
         ),
     ];
     for status in [401, 403] {
@@ -537,5 +581,86 @@ async fn a_policy_that_cannot_be_left_keeps_the_rule() {
     stand.fail("PUT /api/v2/policies/7", 500, r#"{"message":"boom"}"#);
     let error = stand.retire(&binding()).await.unwrap_err();
     assert_rule_failure(&error, "sysdig_request_failed", Some(500), "boom");
-    assert_eq!(stand.sent().await, [READ, LIST, GET_7, PUT_7]);
+    assert_eq!(stand.sent().await, [READ, LOOKUP, LIST, GET_7, PUT_7]);
+}
+
+/// A rule of the same name, Sysdig's or custom, that a policy would also lose
+/// with the name: nothing is written. Tunings of the name, the rule itself
+/// and a rule the lookup matched loosely do not hold it.
+#[tokio::test]
+async fn a_rule_that_shares_its_name_with_another_is_kept_with_nothing_written() {
+    for other in [
+        json!({"id": 43, "name": NAME, "origin": "Secure UI", "details": {"append": false}}),
+        json!({"id": 43, "name": NAME, "origin": "Sysdig", "details": {"append": false}}),
+        json!({"id": 43, "name": NAME}),
+    ] {
+        let stand = Stand::holding(Some(rule())).await;
+        stand.look_up(json!([rule(), other]));
+        let error = stand.retire(&binding()).await.unwrap_err();
+        assert_rule_failure(
+            &error,
+            "sysdig_request_failed",
+            None,
+            "rule 42 shares the name 'Staged rule' with rule(s) 43",
+        );
+        assert_eq!(stand.sent().await, [READ, LOOKUP]);
+        assert_eq!(stand.names(7), json!([NAME, "kept"]));
+    }
+    // The guard holds for a displaced id too.
+    let stand = Stand::holding(Some(rule())).await;
+    stand.look_up(json!([{"id": 43, "name": NAME, "details": {"append": false}}]));
+    assert!(stand.retire(&displaced()).await.is_err());
+    assert_eq!(stand.sent().await, [READ, LOOKUP]);
+    // Only tunings of the name, the rule itself and another name besides.
+    let stand = Stand::holding(Some(rule())).await;
+    stand.look_up(json!([
+        rule(),
+        {"id": 44, "name": NAME, "details": {"append": true}},
+        {"id": 45, "name": "Staged rule 2", "details": {"append": false}},
+    ]));
+    assert_eq!(stand.retire(&binding()).await.unwrap(), Retired::Deleted);
+    // A lookup that does not read writes nothing.
+    for answer in [json!({}), json!([{"name": NAME}])] {
+        let stand = Stand::holding(Some(rule())).await;
+        stand.look_up(answer);
+        let error = stand.retire(&binding()).await.unwrap_err();
+        assert_rule_failure(
+            &error,
+            "sysdig_request_failed",
+            None,
+            "the response is not a list of rules with their ids",
+        );
+        assert_eq!(stand.sent().await, [READ, LOOKUP]);
+    }
+}
+
+/// The policies are listed once a tenant run (sysdig-1.1, Write safety):
+/// a second retire reads the listing as the first one's writes left it, and
+/// a new run of the tenant lists them again.
+#[tokio::test]
+async fn the_retires_of_a_run_share_one_policy_listing() {
+    let stand = Stand::holding(Some(rule())).await;
+    let platform = Sysdig::new();
+    for _ in 0..2 {
+        assert_eq!(
+            stand.retire_on(&platform, &binding()).await.unwrap(),
+            Retired::Deleted
+        );
+    }
+    assert_eq!(
+        stand.sent().await,
+        [
+            READ, LOOKUP, LIST, GET_7, PUT_7, GET_7, GET_9, PUT_9, GET_9, DELETE, READ, LOOKUP,
+            DELETE
+        ]
+    );
+    let before = stand.sent().await.len();
+    stand.begin_on(&platform).await;
+    let opened = stand.sent().await.len();
+    stand.retire_on(&platform, &binding()).await.unwrap();
+    assert_eq!(
+        stand.sent().await[opened..],
+        [READ, LOOKUP, LIST, DELETE],
+        "{before}"
+    );
 }

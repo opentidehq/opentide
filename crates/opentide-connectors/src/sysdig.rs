@@ -2961,6 +2961,11 @@ pub struct Sysdig {
     /// ([`PolicyIndex`]), by tenant name: a drift run asks for them once a
     /// tenant, never once a rule. A deploy has its own ([`tenant_state`]).
     audited: Mutex<std::collections::BTreeMap<String, Arc<PolicyIndex>>>,
+    /// The policies each tenant lists for `retire-staging`, by tenant name:
+    /// listed once a tenant run (sysdig-1.1, Write safety), kept in step
+    /// with the run's own policy writes, and dropped when
+    /// [`begin`](Deployer::begin) opens the tenant again.
+    retiring: Mutex<std::collections::BTreeMap<String, Arc<PolicyIndex>>>,
 }
 
 impl std::fmt::Debug for Sysdig {
@@ -2986,7 +2991,14 @@ impl Sysdig {
         Self {
             clock,
             audited: Mutex::default(),
+            retiring: Mutex::default(),
         }
+    }
+
+    /// The policy index the staging retires of *tenant* share in this run.
+    fn retire_index(&self, tenant: &str) -> Arc<PolicyIndex> {
+        let mut held = self.retiring.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(held.entry(tenant.to_owned()).or_default())
     }
 
     /// The policy listing the read-backs of *tenant* share.
@@ -3076,6 +3088,11 @@ impl Deployer for Sysdig {
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<TenantState, DeployError>> {
         Box::pin(async move {
+            // A new tenant run lists the policies afresh for its retires.
+            self.retiring
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&cx.tenant.label.tenant);
             self.open(cx).await?;
             let index = PolicyIndex::default();
             // sysdig-1.1, Tenant policy checks: before the first rule write,
@@ -3316,9 +3333,8 @@ impl Sysdig {
                 "the record names no rule for Sysdig rule {id}, so it is not known to be the copy"
             )));
         };
-        // A listing of this delete's own: the policies an earlier delete
-        // left are read as the tenant holds them now.
-        let policies = PolicyIndex::default();
+        // The tenant run's one listing, kept in step with its writes.
+        let policies = self.retire_index(tenant);
         let client = Client::new(cx, &policies).with_clock(Arc::clone(&self.clock));
         match retire_checked(&client, name, request).await {
             Ok(retired) => Ok(retired),
@@ -3346,13 +3362,20 @@ async fn retire_checked(
         confirm_unlisted(client, id, name).await?;
         return Ok(Retired::Gone);
     };
-    // A `2xx` that is not this rule (a proxy's `{}`) proves nothing:
-    // nothing is written on it.
+    // A `2xx` that is not this rule, or not all of it (a proxy's `{}`, a
+    // rule without the `details` and `tags` every Sysdig rule is read with,
+    // a tuning's `tags: []` included), proves nothing: nothing is written
+    // on it.
     let rule = answer
         .as_object()
         .filter(|rule| {
             rule.get("id").map(Json::to_text).as_deref() == Some(id)
-                && rule.get("name").and_then(Json::as_str).is_some()
+                && rule
+                    .get("name")
+                    .and_then(Json::as_str)
+                    .is_some_and(|name| !name.is_empty())
+                && matches!(rule.get("details"), Some(Json::Object(_)))
+                && matches!(rule.get("tags"), Some(Json::Array(_)))
         })
         .ok_or_else(|| {
             ApiError::request(
@@ -3363,8 +3386,57 @@ async fn retire_checked(
     if let Some(reason) = not_the_copy(rule, name, request) {
         return Ok(Retired::Left(reason));
     }
+    if !request.is_tuning() {
+        name_held_alone(client, id, name).await?;
+    }
     retire(client, id, name, request.is_tuning()).await?;
     Ok(Retired::Deleted)
+}
+
+/// Before rule *rule_id* leaves the policies that hold its *name*: `Ok` when
+/// the rule-name lookup lists no other rule of that name but tunings. A
+/// policy holds a rule by name, so leaving it would also detach another
+/// rule of the name (a Sysdig library rule, or one a concurrent create
+/// made), which sysdig-1.1 does not rule out ("Not verified": one custom
+/// rule per name).
+///
+/// # Errors
+///
+/// The lookup's failure, an answer that is not a list of rules each with an
+/// `id`, and another rule of the name: the rule's failure, nothing written.
+async fn name_held_alone(client: &Client<'_>, rule_id: &str, name: &str) -> Result<(), Failure> {
+    let looked_up = client.rules_named(name).await?;
+    let unreadable = || {
+        Failure::from(ApiError::request(
+            None,
+            format!(
+                "look up rule name '{name}' before rule {rule_id} leaves its policies: the \
+                 response is not a list of rules with their ids"
+            ),
+        ))
+    };
+    let rules = preflight::rules_of(&looked_up).ok_or_else(unreadable)?;
+    let mut others = Vec::new();
+    for listed in rules {
+        let id = listed.get("id").map(Json::to_text).ok_or_else(unreadable)?;
+        if id != rule_id
+            && listed.get("name").and_then(Json::as_str) == Some(name)
+            && !preflight::appends(listed)
+        {
+            others.push(id);
+        }
+    }
+    if others.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::from(ApiError::request(
+        None,
+        format!(
+            "rule {rule_id} shares the name '{name}' with rule(s) {}, which the policies that \
+             hold the name hold too: nothing was written, so as not to detach them",
+            others.join(", ")
+        ),
+    )))
 }
 
 /// The rule's UUID, its marker: the request's own for a lookup, else the one

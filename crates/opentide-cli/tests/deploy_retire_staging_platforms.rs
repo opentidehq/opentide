@@ -686,10 +686,11 @@ const SYSDIG_COPY: &str = "4200";
 const SYSDIG_RULE: &str = "/api/secure/rules/4200";
 const SYSDIG_POLICIES: &str = "/api/v2/policies";
 const SYSDIG_POLICY: &str = "/api/v2/policies/7";
+const SYSDIG_LOOKUP: &str = "/api/secure/rules/groups";
 
 /// A Sysdig tenant holding the custom rule [`SYSDIG_COPY`], its marker the
-/// tag `opentide_uuid:<marker>`, and the policy 7 that names it until the
-/// name is taken out.
+/// tag `opentide_uuid:<marker>`, alone of its name, and the policy 7 that
+/// names it until the name is taken out.
 fn sysdig(marker: &str) -> Tenant {
     let rule = json!({"id": 4200, "name": "Staged rule", "origin": "Secure UI",
         "details": {"append": false}, "tags": [format!("opentide_uuid:{marker}")]});
@@ -700,6 +701,7 @@ fn sysdig(marker: &str) -> Tenant {
         let mut policy = policy.lock().unwrap();
         match (request.method.as_str(), request.url.path()) {
             ("GET", SYSDIG_RULE) => ok(&rule),
+            ("GET", SYSDIG_LOOKUP) => ok(&json!([rule])),
             ("GET", SYSDIG_POLICIES) => ok(&json!([*policy])),
             ("GET", SYSDIG_POLICY) => ok(&policy),
             ("PUT", SYSDIG_POLICY) => {
@@ -746,6 +748,7 @@ fn sysdig_deletes_a_closed_changes_marked_copy() {
         tenant.calls(),
         [
             format!("GET {SYSDIG_RULE}"),
+            format!("GET {SYSDIG_LOOKUP}?name=Staged+rule"),
             format!("GET {SYSDIG_POLICIES}"),
             format!("GET {SYSDIG_POLICY}"),
             format!("PUT {SYSDIG_POLICY}"),
@@ -789,4 +792,110 @@ fn sysdig_deletes_a_closed_changes_tuning() {
             format!("DELETE {SYSDIG_RULE}")
         ]
     );
+}
+
+const SYSDIG_OLD: &str = "/api/secure/rules/4100";
+
+/// A Sysdig tenant after a rename: the staging copy [`SYSDIG_COPY`] and the
+/// rule 4100 it replaces, named `Old rule` and a tuning when *old_tuning*,
+/// both marked as [`UUID`]'s, and policy 7 naming both.
+fn sysdig_renamed(old_tuning: bool) -> Tenant {
+    let marker = vec![format!("opentide_uuid:{UUID}")];
+    let new = json!({"id": 4200, "name": "Staged rule", "origin": "Secure UI",
+        "details": {"append": false}, "tags": marker});
+    let old_tags = if old_tuning { Vec::new() } else { marker };
+    let old = json!({"id": 4100, "name": "Old rule", "origin": "Secure UI",
+        "details": {"append": old_tuning}, "tags": old_tags});
+    let policy = std::sync::Mutex::new(json!({"id": 7, "name": "lab policy", "type": "falco",
+        "version": 1, "ruleNames": ["Old rule", "Staged rule"],
+        "rules": [{"ruleName": "Old rule", "enabled": true},
+            {"ruleName": "Staged rule", "enabled": true}]}));
+    Tenant::new(move |request| {
+        let mut policy = policy.lock().unwrap();
+        let named = request
+            .url
+            .query_pairs()
+            .find(|(key, _)| key == "name")
+            .map(|(_, name)| name.into_owned());
+        match (request.method.as_str(), request.url.path()) {
+            ("GET", SYSDIG_RULE) => ok(&new),
+            ("GET", SYSDIG_OLD) => ok(&old),
+            ("GET", SYSDIG_LOOKUP) => match named.as_deref() {
+                Some("Staged rule") => ok(&json!([new])),
+                Some("Old rule") => ok(&json!([old])),
+                _ => ResponseTemplate::new(599),
+            },
+            ("GET", SYSDIG_POLICIES) => ok(&json!([*policy])),
+            ("GET", SYSDIG_POLICY) => ok(&policy),
+            ("PUT", SYSDIG_POLICY) => {
+                *policy = request.body_json().unwrap();
+                ok(&policy)
+            }
+            ("DELETE", SYSDIG_RULE | SYSDIG_OLD) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        }
+    })
+}
+
+/// A renamed Sysdig copy whose binding `replaces` a rule no shard binds:
+/// the replaced rule is retired first under `replaces_name`, as a tuning
+/// when `replaces_tuning` says so, then the copy, and the record removed.
+#[test]
+fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
+    for old_tuning in [false, true] {
+        let tenant = sysdig_renamed(old_tuning);
+        let mut binding = json!({"id": SYSDIG_COPY, "name": "Staged rule", "policies": [7],
+            "replaces": "4100", "replaces_name": "Old rule"});
+        if old_tuning {
+            binding["replaces_tuning"] = json!(true);
+        }
+        let (report, record, _ws) = retire_sysdig(&tenant, &binding);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        let retired: Vec<(&str, &str, &str)> = entries(&report, "staging_retired")
+            .iter()
+            .map(|entry| {
+                (
+                    field(entry, "id"),
+                    field(entry, "held"),
+                    field(entry, "outcome"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            retired,
+            [
+                ("4100", "replaced", "deleted"),
+                (SYSDIG_COPY, "binding", "deleted"),
+            ],
+            "{old_tuning}"
+        );
+        assert!(!record.exists());
+        // The old rule leaves policy 7 under its own name, unless it is a
+        // tuning; the policies are listed once for the run.
+        let mut old = vec![format!("GET {SYSDIG_OLD}")];
+        if !old_tuning {
+            old.extend([
+                format!("GET {SYSDIG_LOOKUP}?name=Old+rule"),
+                format!("GET {SYSDIG_POLICIES}"),
+                format!("GET {SYSDIG_POLICY}"),
+                format!("PUT {SYSDIG_POLICY}"),
+                format!("GET {SYSDIG_POLICY}"),
+            ]);
+        }
+        old.push(format!("DELETE {SYSDIG_OLD}"));
+        let mut new = vec![
+            format!("GET {SYSDIG_RULE}"),
+            format!("GET {SYSDIG_LOOKUP}?name=Staged+rule"),
+        ];
+        if old_tuning {
+            new.push(format!("GET {SYSDIG_POLICIES}"));
+        }
+        new.extend([
+            format!("GET {SYSDIG_POLICY}"),
+            format!("PUT {SYSDIG_POLICY}"),
+            format!("GET {SYSDIG_POLICY}"),
+            format!("DELETE {SYSDIG_RULE}"),
+        ]);
+        assert_eq!(tenant.calls(), [old, new].concat(), "{old_tuning}");
+    }
 }
