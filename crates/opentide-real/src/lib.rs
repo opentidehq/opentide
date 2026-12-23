@@ -9,7 +9,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number;
+use opentide_semantics::json::{reads_back, shortest_digits, shortest_point};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{self, is_finite};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::read_real;
 
@@ -33,6 +35,31 @@ pub fn nearest(n: i64) -> (bits: u64)
         number::nearest(n as int, 1) == Some(bits),
 {
     (n as f64).to_bits()
+}
+
+/// The digits of the shortest decimal number that reads back as a double,
+/// without its sign, and where its point stands; for an infinity or none at
+/// all, digits nothing is said of.
+#[verifier::external_body]
+pub fn shortest(bits: u64) -> (r: (String, i32))
+    ensures
+        is_finite(bits) ==> r.0@ == shortest_digits(bits) && r.1 == shortest_point(bits),
+        0 < r.0@.len() <= 800,
+        -800 <= r.1 <= 800,
+{
+    let text = format!("{:e}", f64::from_bits(bits).abs());
+    let (digits, power) = text.split_once('e').unwrap_or(("0", "0"));
+    (digits.replace('.', ""), power.parse::<i32>().unwrap_or(0) + 1)
+}
+
+/// Those digits read back as the double they are of.
+#[verifier::external_body]
+pub proof fn axiom_reads_back(bits: u64)
+    requires
+        is_finite(bits),
+    ensures
+        reads_back(bits),
+{
 }
 
 } // verus!

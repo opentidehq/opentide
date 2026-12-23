@@ -71,6 +71,7 @@ mod walk;
 mod well;
 mod whole;
 mod words;
+mod write;
 
 pub use address::{Network, network};
 pub use check::{Fault, Where, check};

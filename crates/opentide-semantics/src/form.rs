@@ -108,6 +108,21 @@ pub open spec fn is_plain(j: Json) -> bool
     }
 }
 
+/// Whether every `real` in a value is a number: every one that a text writes
+/// is.
+#[verifier::opaque]
+pub open spec fn is_finite(j: Json) -> bool
+    decreases j,
+{
+    match j {
+        Json::Real(bits) => crate::number::is_finite(bits),
+        Json::List(of) => forall|i: int| 0 <= i < of.len() ==> is_finite(#[trigger] of[i]),
+        Json::Object(of) => forall|i: int|
+            0 <= i < of.len() ==> is_finite((#[trigger] of[i]).1),
+        _ => true,
+    }
+}
+
 /// Whether a value is an object with no key but these.
 #[verifier::opaque]
 pub open spec fn exactly(j: Json, keys: Seq<Text>) -> bool {

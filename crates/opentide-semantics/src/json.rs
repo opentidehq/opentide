@@ -27,9 +27,71 @@ pub ghost enum Json {
     Object(Seq<(Text, Json)>),
 }
 
-/// A `real` in the canonical form: always with a fraction or an exponent, so
-/// that it "keeps its type".
-pub uninterp spec fn real_json(bits: u64) -> Text;
+/// The digits of the shortest decimal number that is nearest to a double
+/// above 0 and to no other, without a 0 at either end; `0` for 0.
+pub uninterp spec fn shortest_digits(bits: u64) -> Text;
+
+/// Where its decimal point stands, counted from the start of those digits: 1
+/// for `1.5`, -2 for `0.0015`; 1 for 0.
+pub uninterp spec fn shortest_point(bits: u64) -> int;
+
+/// So many zeros.
+pub open spec fn zeros(many: int) -> Text {
+    Seq::new(many as nat, |i: int| '0')
+}
+
+/// Some digits with a point among them, as RFC 8785 lays them out: "a `real`
+/// always with a fraction or an exponent (`1.0`)".
+pub open spec fn laid_out(digits: Text, point: int) -> Text {
+    let many = digits.len() as int;
+    if many <= point <= 21 {
+        digits + zeros(point - many) + seq!['.', '0']
+    } else if 0 < point <= 21 {
+        digits.take(point) + seq!['.'] + digits.skip(point)
+    } else if -6 < point <= 0 {
+        seq!['0', '.'] + zeros(-point) + digits
+    } else {
+        let first = if many > 1 {
+            digits.take(1) + seq!['.'] + digits.skip(1)
+        } else {
+            digits
+        };
+        let sign = if point > 0 {
+            '+'
+        } else {
+            '-'
+        };
+        let power = if point > 0 {
+            point - 1
+        } else {
+            1 - point
+        };
+        first + seq!['e', sign] + crate::text::decimal(power as nat)
+    }
+}
+
+/// A `real` in the canonical form. It "keeps its type and its value", so 0
+/// keeps its sign too.
+pub open spec fn real_json(bits: u64) -> Text {
+    let digits = laid_out(shortest_digits(bits), shortest_point(bits));
+    if bits >= 0x8000_0000_0000_0000 {
+        seq!['-'] + digits
+    } else {
+        digits
+    }
+}
+
+/// What makes the text of a double read back as that double: the digits are
+/// digits, and the nearest double to the number is the one they are of.
+pub open spec fn reads_back(bits: u64) -> bool {
+    &&& shortest_digits(bits).len() > 0
+    &&& forall|i: int|
+        0 <= i < shortest_digits(bits).len() ==> '0' <= #[trigger] shortest_digits(bits)[i]
+            && shortest_digits(bits)[i] <= '9'
+    &&& shortest_digits(bits)[0] == '0' ==> shortest_digits(bits).len() == 1 && shortest_point(bits)
+        == 1
+    &&& crate::text::read_real(real_json(bits)) == bits
+}
 
 /// The hexadecimal digit of a number below 16.
 pub open spec fn hex(n: int) -> char {
@@ -82,31 +144,42 @@ pub open spec fn json_text(j: Json) -> Text
         Json::Int(n) => int_text(n),
         Json::Real(r) => real_json(r),
         Json::Str(s) => quoted(s),
-        Json::List(items) => seq!['['] + crate::text::joined(
-            Seq::new(
-                items.len(),
-                |i: int|
-                    if 0 <= i < items.len() {
-                        json_text(items[i])
-                    } else {
-                        Seq::empty()
-                    },
-            ),
-            seq![','],
-        ) + seq![']'],
-        Json::Object(items) => seq!['{'] + crate::text::joined(
-            Seq::new(
-                items.len(),
-                |i: int|
-                    if 0 <= i < items.len() {
-                        quoted(items[i].0) + seq![':'] + json_text(items[i].1)
-                    } else {
-                        Seq::empty()
-                    },
-            ),
-            seq![','],
-        ) + seq!['}'],
+        Json::List(items) => seq!['['] + crate::text::joined(item_texts(items), seq![',']) + seq![
+            ']',
+        ],
+        Json::Object(items) => seq!['{'] + crate::text::joined(member_texts(items), seq![','])
+            + seq!['}'],
     }
+}
+
+/// The texts of some values.
+pub open spec fn item_texts(items: Seq<Json>) -> Seq<Text>
+    decreases items,
+{
+    Seq::new(
+        items.len(),
+        |i: int|
+            if 0 <= i < items.len() {
+                json_text(items[i])
+            } else {
+                Seq::empty()
+            },
+    )
+}
+
+/// The texts of some members, each a name, a `:` and a value.
+pub open spec fn member_texts(items: Seq<(Text, Json)>) -> Seq<Text>
+    decreases items,
+{
+    Seq::new(
+        items.len(),
+        |i: int|
+            if 0 <= i < items.len() {
+                quoted(items[i].0) + seq![':'] + json_text(items[i].1)
+            } else {
+                Seq::empty()
+            },
+    )
 }
 
 /// A value as JSON: a time, a duration and an address as their text.
