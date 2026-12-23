@@ -658,6 +658,11 @@ fn with_kept(
                         cx.env,
                         &owned.config,
                     )
+                    // A Splunk rename another open change's copy holds back
+                    // (splunk-1.0 1.10, #4587).
+                    .or_else(|| {
+                        super::deploy_send::kept_rename(workspace, owned, &change, &runs, cx.env)
+                    })
                 });
             match (kept, row) {
                 (Some(kept), Json::Object(members)) => {

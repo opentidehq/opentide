@@ -80,7 +80,7 @@ struct Orphan {
 
 /// The pull or merge request a run that records runs for, from its CI
 /// metadata: the change whose own record bindings its `--prune` retires.
-type ChangeId = (Forge, u64);
+pub(crate) type ChangeId = (Forge, u64);
 
 /// Where the id a retirement deletes comes from, and so which file forgets
 /// it once the rule is deleted.
@@ -564,7 +564,12 @@ fn recorded_orphans(
 /// `--prune` retires. One that another change lists too, open or merged,
 /// stays for that change, and `opentide deploy retire-staging` removes it
 /// once no open change lists it.
-fn held_by(record: &DeploymentRecord, platform: &str, tenant: &str, change: ChangeId) -> bool {
+pub(crate) fn held_by(
+    record: &DeploymentRecord,
+    platform: &str,
+    tenant: &str,
+    change: ChangeId,
+) -> bool {
     matches!(
         record.changes_of(platform, tenant),
         [only] if (only.forge, only.number) == change
@@ -574,7 +579,7 @@ fn held_by(record: &DeploymentRecord, platform: &str, tenant: &str, change: Chan
 /// The pull or merge request the run's CI metadata names, as the inflight
 /// id record lists it; `None` when it names none (such a run records
 /// nothing either).
-fn this_change(env: &Env) -> Option<ChangeId> {
+pub(crate) fn this_change(env: &Env) -> Option<ChangeId> {
     use opentide_compile::generate::inflight;
     let text = |name: &str| env.get(name).map(str::to_owned);
     let ci = opentide_compile::git::ci(&text);

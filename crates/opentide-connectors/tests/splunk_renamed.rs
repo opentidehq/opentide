@@ -16,7 +16,7 @@ use opentide_compile::json::{Json, Object};
 use opentide_compile::splunk as splunk_rule;
 use opentide_connectors::connector::{
     Audit, AuditRequest, AuditState, Auditor, BoxFuture, DeployRequest, Deployer, Expect,
-    Operation, TenantContext,
+    Operation, RenameCleanup, TenantContext,
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::runtime::block_on;
@@ -476,6 +476,98 @@ fn a_renamed_rules_old_saved_search_is_deleted() {
     let again = deploy(&fake, &[("New name", A, "index=main")]);
     assert_eq!(again, [Ok(Vec::new())]);
     assert_eq!(names(&fake), ["New name", "Other rule"]);
+}
+
+/// A write of *name* for the rule *uuid*, its rename cleanup as *cleanup*
+/// says.
+fn cleaning(name: &str, uuid: &str, cleanup: RenameCleanup) -> DeployRequest {
+    DeployRequest::new(
+        name,
+        Operation::Update,
+        body(Operation::Update, uuid, "index=main"),
+    )
+    .with_rename_cleanup(cleanup)
+}
+
+/// Each warning of *outcome*: its code, whether it is raised, and whether
+/// its message names *in* (each in turn).
+fn said(outcome: &Outcome, names: &[&str]) -> Vec<(String, bool, bool)> {
+    let done = outcome.as_ref().unwrap();
+    done.warnings
+        .iter()
+        .zip(names)
+        .map(|(warning, name)| {
+            (
+                warning.code.clone(),
+                warning.raised,
+                warning.message.contains(&format!("{name:?}")),
+            )
+        })
+        .collect()
+}
+
+/// #4587, a run that cannot persist state on a tenant that accepts
+/// `RELEASE` (deployment 1.21): the cleanup deletes no earlier name. The one
+/// this change alone recorded is said (the record moves it to its
+/// `duplicates`); any other is production's, raised as
+/// `deployment_state_shard_kept`.
+#[test]
+fn a_run_that_leaves_production_deletes_no_earlier_name() {
+    let fake = holding(&[("Interim", A), ("Old name", A), ("Other rule", B)]);
+    let cleanup = RenameCleanup::Nothing {
+        own: Some("Interim".to_owned()),
+    };
+    let done = send_outcomes(&fake, &[cleaning("New name", A, cleanup)]);
+    assert_eq!(
+        said(&done[0], &["Interim", "Old name"]),
+        [
+            ("splunk_renamed_search_kept".to_owned(), false, true),
+            ("deployment_state_shard_kept".to_owned(), true, true),
+        ]
+    );
+    assert_eq!(done[0].as_ref().unwrap().warnings.len(), 2);
+    assert_eq!(
+        names(&fake),
+        ["Interim", "New name", "Old name", "Other rule"]
+    );
+    let seen = fake.0.lock().unwrap().seen.clone();
+    assert!(
+        !seen.iter().any(|line| line.starts_with("DELETE")),
+        "{seen:?}"
+    );
+}
+
+/// #4587 on a `PREVIEW`-only tenant (splunk-1.0 1.10): only the earlier
+/// name the record binds for this change alone is deleted; any other is
+/// raised as `splunk_renamed_search_kept`. With none named, none is deleted.
+#[test]
+fn a_preview_tenants_cleanup_deletes_only_the_name_it_is_given() {
+    let fake = holding(&[("Old name", A), ("Stray", A)]);
+    let only = RenameCleanup::Only {
+        name: Some("Old name".to_owned()),
+    };
+    let done = send_outcomes(&fake, &[cleaning("New name", A, only)]);
+    assert_eq!(
+        said(&done[0], &["Old name", "Stray"]),
+        [
+            (RENAMED_DELETED.to_owned(), false, false),
+            ("splunk_renamed_search_kept".to_owned(), true, true),
+        ]
+    );
+    assert_eq!(done[0].as_ref().unwrap().warnings[0].message, "Old name");
+    assert_eq!(names(&fake), ["New name", "Stray"]);
+    let none = RenameCleanup::Only { name: None };
+    let done = send_outcomes(&fake, &[cleaning("Newer name", A, none)]);
+    assert_eq!(done[0].as_ref().unwrap().warnings.len(), 2);
+    assert!(
+        done[0]
+            .as_ref()
+            .unwrap()
+            .warnings
+            .iter()
+            .all(|warning| warning.code == "splunk_renamed_search_kept" && warning.raised)
+    );
+    assert_eq!(names(&fake), ["New name", "Newer name", "Stray"]);
 }
 
 /// Two rules that swap names in one run keep both saved searches: the

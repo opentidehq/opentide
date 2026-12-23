@@ -108,6 +108,35 @@ impl PartialEq for TenantState {
     }
 }
 
+/// Which of a renamed rule's earlier names a deployer may delete once it has
+/// written the rule under its name now ([`DeployRequest::rename_cleanup`]):
+/// a Splunk rename's cleanup (#1657), in a run that cannot persist state
+/// (deployment 1.21, splunk-1.0 1.10, "Pull-request staging", #4587).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RenameCleanup {
+    /// Every earlier name the cleanup finds: a run that persists state.
+    #[default]
+    All,
+    /// None, on a tenant that accepts `RELEASE` in a run that cannot
+    /// persist state: an earlier name is production's, left with
+    /// `deployment_state_shard_kept`, except *own*, the name the inflight id
+    /// record binds for this change alone, which the record moves to its
+    /// `duplicates` for the staging cleanup.
+    Nothing {
+        /// The earlier name this change alone recorded, if any.
+        own: Option<String>,
+    },
+    /// Only *name*, on a `PREVIEW`-only tenant in a pull or merge request
+    /// run: the name the inflight id record binds for this change alone, if
+    /// any. Every other earlier name is left with
+    /// `splunk_renamed_search_kept`.
+    Only {
+        /// The earlier name this change alone recorded, if any.
+        name: Option<String>,
+    },
+}
+
 /// One compiled rule to deploy (the body `opentide-compile` built).
 ///
 /// `#[non_exhaustive]`: build one with [`DeployRequest::new`],
@@ -216,6 +245,11 @@ pub struct DeployRequest {
     /// A binding the run read from the shard is that rule; one it read from
     /// the inflight id record is the change's own. `None` when not known.
     pub shard_bound: Option<String>,
+    /// Which of a renamed rule's earlier names the deployer may delete after
+    /// it writes the rule under its name now (a Splunk rename's cleanup,
+    /// #1657): every one, unless the run cannot persist state
+    /// (deployment 1.21, #4587).
+    pub rename_cleanup: RenameCleanup,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -245,6 +279,7 @@ impl DeployRequest {
             tunings_bound: Vec::new(),
             keep_bound: None,
             shard_bound: None,
+            rename_cleanup: RenameCleanup::All,
             state: TenantState::none(),
         }
     }
@@ -296,6 +331,14 @@ impl DeployRequest {
     #[must_use]
     pub fn keeping_bound(mut self, warning: DeployWarning) -> Self {
         self.keep_bound = Some(warning);
+        self
+    }
+
+    /// The same request, its rename cleanup limited as *cleanup* says
+    /// ([`DeployRequest::rename_cleanup`]).
+    #[must_use]
+    pub fn with_rename_cleanup(mut self, cleanup: RenameCleanup) -> Self {
+        self.rename_cleanup = cleanup;
         self
     }
 

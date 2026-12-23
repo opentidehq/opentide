@@ -37,6 +37,9 @@ const UUID: &str = "00000000-0000-4000-8099-000000004587";
 /// The rule's name in the change, and the name production deployed.
 const NEW: &str = "Renamed rule";
 const OLD: &str = "Original rule";
+/// A name the rule had earlier in the pull request, which production never
+/// deployed.
+const MIDDLE: &str = "Interim rule";
 
 #[derive(Clone, Default)]
 struct Buffer(Arc<Mutex<Vec<u8>>>);
@@ -307,6 +310,12 @@ fn bound_in_shard(ws: &Path) {
 /// The rule bound to its old name on `lab` by its inflight id record, held
 /// by the pull requests *numbers*.
 fn bound_in_record(ws: &Path, numbers: &[u64]) {
+    recorded_as(ws, OLD, numbers);
+}
+
+/// The rule bound to *name* on `lab` by its inflight id record, held by the
+/// pull requests *numbers*.
+fn recorded_as(ws: &Path, name: &str, numbers: &[u64]) {
     let changes: Vec<String> = numbers
         .iter()
         .map(|number| {
@@ -323,12 +332,27 @@ fn bound_in_record(ws: &Path, numbers: &[u64]) {
         record,
         format!(
             "{{\"changes\": {{\"splunk\": {{\"lab\": [{}]}}}}, \"object_uuid\": \"{UUID}\", \
-             \"platforms\": {{\"splunk\": {{\"lab\": \"{OLD}\"}}}}, \"schema\": \
+             \"platforms\": {{\"splunk\": {{\"lab\": \"{name}\"}}}}, \"schema\": \
              \"inflight.deployment::1.0\"}}\n",
             changes.join(", ")
         ),
     )
     .unwrap();
+}
+
+/// The rule's inflight id record, as text (empty when there is none).
+fn record(ws: &Path) -> String {
+    std::fs::read_to_string(ws.join(format!(".opentide/inflight/deployment/{UUID}.json")))
+        .unwrap_or_default()
+}
+
+/// The calls that write: every one but a read.
+fn writes(stand: &Stand) -> Vec<String> {
+    stand
+        .seen()
+        .into_iter()
+        .filter(|line| !line.starts_with("GET "))
+        .collect()
 }
 
 /// `opentide --json deploy --platform splunk --all` with *strategies* in
@@ -339,6 +363,17 @@ fn deploy(
     ws: &Path,
     strategies: &[&str],
     place: &[(&str, &str)],
+) -> (i32, Json, String) {
+    run(stand, ws, strategies, place, false)
+}
+
+/// [`deploy`] with `--dry-run` when *dry*.
+fn run(
+    stand: &Stand,
+    ws: &Path,
+    strategies: &[&str],
+    place: &[(&str, &str)],
+    dry: bool,
 ) -> (i32, Json, String) {
     use opentide_cli::logging::Sink;
     use opentide_cli::{Host, run as run_cli};
@@ -360,6 +395,9 @@ fn deploy(
         argv.extend(["--strategy", strategy]);
     }
     argv.push("--all");
+    if dry {
+        argv.push("--dry-run");
+    }
     let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
     let env = Env::from_pairs(
         isolate::env()
@@ -414,21 +452,41 @@ fn a_pull_request_rename_leaves_productions_old_saved_search_on_a_release_tenant
         stand.seen()
     );
     assert_eq!(stand.names(), [OLD, NEW], "{err}");
+    assert!(err.contains("deployment_state_shard_kept"), "{err}");
+    assert!(!err.contains("splunk_renamed_search_deleted"), "{err}");
 }
 
-/// #4587 on a `PREVIEW`-only tenant: the old name is another open change's
-/// staging copy (pull request 7's record binds it). Pull request 41's run
-/// stages its own copy and must leave pull request 7's while that change is
-/// open.
+/// #4587 on a `PREVIEW`-only tenant: the record binds the old name for
+/// another open change (pull request 7), whose staging copy it is. A write
+/// under the new name would take the binding from it, so pull request 41's
+/// run renames nothing: it sends no write and no delete, and leaves the
+/// record as it was (splunk-1.0 1.10, "Pull-request staging").
 #[test]
 fn a_pull_request_rename_leaves_another_changes_staging_copy_on_a_preview_tenant() {
     let ws = workspace("[\"PREVIEW\"]");
     bound_in_record(ws.path(), &[7]);
+    let before = record(ws.path());
     let stand = Stand::holding(&[(OLD, marked())]);
     let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW"], PR_41);
     assert_eq!(code, 0, "{}\n{err}", document.to_compact());
-    let status = row(&document);
-    assert_eq!(status, "deployed", "{}", document.to_compact());
+    assert_eq!(row(&document), "skipped", "{}", document.to_compact());
+    assert_eq!(writes(&stand), Vec::<String>::new(), "{err}");
+    assert_eq!(stand.names(), [OLD], "{err}");
+    assert!(err.contains("splunk_renamed_search_kept"), "{err}");
+    assert_eq!(record(ws.path()), before);
+}
+
+/// #4587 on a `PREVIEW`-only tenant: a saved search of the rule under an
+/// earlier name that no record holds (an orphan of a lost record) is not
+/// this change's to delete. The new name is staged and the orphan left with
+/// `splunk_renamed_search_kept`.
+#[test]
+fn a_pull_request_rename_leaves_an_unrecorded_copy_on_a_preview_tenant() {
+    let ws = workspace("[\"PREVIEW\"]");
+    let stand = Stand::holding(&[(OLD, marked())]);
+    let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW"], PR_41);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(row(&document), "deployed", "{}", document.to_compact());
     assert_eq!(
         stand.deletes(),
         Vec::<String>::new(),
@@ -436,6 +494,7 @@ fn a_pull_request_rename_leaves_another_changes_staging_copy_on_a_preview_tenant
         stand.seen()
     );
     assert_eq!(stand.names(), [OLD, NEW], "{err}");
+    assert!(err.contains("splunk_renamed_search_kept"), "{err}");
 }
 
 /// The cleanup a pull request keeps doing on a `PREVIEW`-only tenant: the
@@ -477,4 +536,113 @@ fn a_push_rename_deletes_the_old_saved_search() {
         err.contains("\"event\":\"splunk_renamed_search_deleted\""),
         "{err}"
     );
+}
+
+/// Runs git with *args* in *dir*, kept below the scratch folders.
+fn git(dir: &Path, args: &[&str]) {
+    let status = isolate::command(&mut std::process::Command::new("git"))
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// #4587 on a tenant that accepts `RELEASE`: a pull request renamed the rule
+/// twice. Its first run staged the interim name, which only its record
+/// binds; production still deploys the original name. The second run
+/// deletes neither: the original is production's
+/// (`deployment_state_shard_kept`), and the interim name moves to the
+/// record's `duplicates`, which the staging cleanup deletes (splunk-1.0 1.10).
+#[test]
+fn a_pull_request_renaming_twice_moves_its_interim_name_to_duplicates() {
+    let ws = workspace("[\"PREVIEW\", \"RELEASE\"]");
+    bound_in_shard(ws.path());
+    git(ws.path(), &["init", "-q"]);
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "tip"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    recorded_as(ws.path(), MIDDLE, &[41]);
+    let stand = Stand::holding(&[(OLD, marked()), (MIDDLE, marked())]);
+    let place: Vec<(&str, &str)> = PR_41
+        .iter()
+        .copied()
+        .chain([("GITHUB_BASE_REF", "main")])
+        .collect();
+    let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW", "RELEASE"], &place);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(row(&document), "deployed", "{}", document.to_compact());
+    assert_eq!(
+        stand.deletes(),
+        Vec::<String>::new(),
+        "{:?}\n{err}",
+        stand.seen()
+    );
+    assert_eq!(stand.names(), [MIDDLE, OLD, NEW], "{err}");
+    assert!(err.contains("deployment_state_shard_kept"), "{err}");
+    let record: serde_json::Value = serde_json::from_str(&record(ws.path())).unwrap();
+    assert_eq!(record["platforms"]["splunk"]["lab"], NEW, "{record}");
+    assert_eq!(
+        record["duplicates"]["splunk"]["lab"],
+        serde_json::json!([MIDDLE]),
+        "{record}"
+    );
+}
+
+/// The dry run's planned row of the rule on `lab`.
+fn planned(document: &Json) -> Json {
+    let Some(Json::Array(rows)) = document.get("changes") else {
+        panic!("no changes: {}", document.to_compact())
+    };
+    rows.iter()
+        .find(|row| {
+            row.get("uuid").and_then(Json::as_str) == Some(UUID)
+                && row.get("platform").and_then(Json::as_str) == Some("splunk")
+        })
+        .unwrap_or_else(|| panic!("no planned row: {}", document.to_compact()))
+        .clone()
+}
+
+/// The dry run plans what the run does: a rename another open change's
+/// record binding holds back is planned kept, with the reason, and sends
+/// nothing; a rename this change may stage is not.
+#[test]
+fn a_dry_run_plans_a_held_back_rename_kept() {
+    let ws = workspace("[\"PREVIEW\"]");
+    bound_in_record(ws.path(), &[7]);
+    let stand = Stand::holding(&[(OLD, marked())]);
+    let (code, document, err) = run(&stand, ws.path(), &["PREVIEW"], PR_41, true);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let row = planned(&document);
+    assert_eq!(
+        row.get("kept"),
+        Some(&Json::Bool(true)),
+        "{}",
+        row.to_compact()
+    );
+    assert!(
+        row.get("reason")
+            .and_then(Json::as_str)
+            .is_some_and(|reason| reason.contains("another open pull or merge request")),
+        "{}",
+        row.to_compact()
+    );
+    assert_eq!(stand.seen(), Vec::<String>::new());
+
+    let ws = workspace("[\"PREVIEW\"]");
+    bound_in_record(ws.path(), &[41]);
+    let (code, document, err) = run(&stand, ws.path(), &["PREVIEW"], PR_41, true);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let row = planned(&document);
+    assert_eq!(row.get("kept"), None, "{}", row.to_compact());
 }

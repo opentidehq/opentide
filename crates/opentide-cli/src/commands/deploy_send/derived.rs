@@ -221,7 +221,7 @@ fn tip_owned(
 /// # Errors
 ///
 /// A modifier that does not apply to the rule, in its words.
-fn address_of(
+pub(super) fn address_of(
     compile: &opentide_compile::Context<'_>,
     platform: &str,
     rule: &Rule,
