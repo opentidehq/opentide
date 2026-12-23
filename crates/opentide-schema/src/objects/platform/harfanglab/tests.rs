@@ -397,7 +397,7 @@ fn a_logsource_takes_a_service_with_or_without_a_category() {
             .unwrap_err()
             .contains(super::SIGMA_EMPTY)
     );
-    // A blank service is not empty: which services HarfangLab knows is the dialect's warning.
+    // A blank service is not empty: which services HarfangLab takes is the dialect's check.
     assert_eq!(super::logsource_problem(&source(None, Some(" "))), None);
 }
 

@@ -2340,7 +2340,7 @@ fn an_infinite_or_not_a_number_value_is_one_error() {
 fn harfanglab_reports_an_infinite_comparison_as_a_decimal() {
     let rule = |key: &str| {
         format!(
-            "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:\n    {key}: .inf\n  condition: s\n"
+            "title: t\nlogsource:\n  product: windows\n  category: file_written_executable\n  service: security\ndetection:\n  s:\n    {key}: .inf\n  condition: s\n"
         )
     };
     for (key, code) in [
@@ -2695,10 +2695,13 @@ fn refused(source: &str, dialect: Dialect) -> Vec<(&'static str, &str)> {
     found
 }
 
-/// A rule with the search identifier `s` written as `search`.
+/// A rule with the search identifier `s` written as `search`. Its log source checks no field
+/// under either dialect: HarfangLab lists no fields for `file_written_executable` yet, and the
+/// taxonomy's `security` service, which the standard dialect reads, lists none (#4205: a
+/// HarfangLab service alone has the fields of `eventlog`).
 fn search_rule(search: &str) -> String {
     format!(
-        "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:{search}\n  condition: s\n"
+        "title: t\nlogsource:\n  product: windows\n  category: file_written_executable\n  service: security\ndetection:\n  s:{search}\n  condition: s\n"
     )
 }
 
