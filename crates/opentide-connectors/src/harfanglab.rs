@@ -53,6 +53,11 @@ pub const PLATFORM: &str = "harfanglab";
 const SIGMA: &str = "/api/data/threat_intelligence/SigmaRule/";
 /// The YARA files endpoint.
 const YARA: &str = "/api/data/threat_intelligence/YaraFile/";
+/// The endpoint of the Sigma rule sources: one is read at `<endpoint><id>/` (platform-harfanglab
+/// 1.36, Doctor; #4217).
+const SIGMA_SOURCE: &str = "/api/data/threat_intelligence/SigmaSource/";
+/// The endpoint of the YARA file sources, read as [`SIGMA_SOURCE`] is.
+const YARA_SOURCE: &str = "/api/data/threat_intelligence/YaraSource/";
 
 /// Telemetry sources a query may name, and the API path that serves each
 /// (`TELEMETRY_SOURCES`).
@@ -226,8 +231,14 @@ pub fn leftover(status: u16, body: &[u8], sigma_source: Option<&str>) -> Option<
 /// for both kinds (harfanglab-1.0, Tenant setup), a blank value unset; `None` when it sets
 /// neither.
 fn sigma_source(cx: TenantContext<'_>) -> Option<String> {
-    // A blank key is unset (#4258): `source_id` then stands for the Sigma source.
-    ["sigma_source_id", "source_id"]
+    source_key(cx, Kind::Sigma).map(|(_, id)| id)
+}
+
+/// The setup key that names the tenant's source of *kind* and its value: the kind's own key
+/// (`sigma_source_id`, `yara_source_id`), else the deprecated `source_id` that stands for both
+/// (harfanglab-1.0, Tenant setup); a blank value is unset (#4258). `None` when neither is set.
+fn source_key(cx: TenantContext<'_>, kind: Kind) -> Option<(&'static str, String)> {
+    [own_source_key(kind), "source_id"]
         .into_iter()
         .find_map(|key| {
             cx.tenant
@@ -235,7 +246,38 @@ fn sigma_source(cx: TenantContext<'_>) -> Option<String> {
                 .into_iter()
                 .next()
                 .filter(|value| !value.trim().is_empty())
+                .map(|value| (key, value))
         })
+}
+
+/// The setup key of the source of *kind* alone.
+const fn own_source_key(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Sigma => "sigma_source_id",
+        Kind::Yara => "yara_source_id",
+    }
+}
+
+/// What a tenant's answer to a read of a source shows (platform-harfanglab 1.36, Doctor; #4217).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceRead {
+    /// A `2xx` whose body is a JSON object: the source is there, of the kind read.
+    Found,
+    /// A `404` whose body is a JSON object with a string `detail`: no source of the kind read
+    /// has the id. The tenant answers so for a source of the other kind too.
+    Missing,
+    /// Any other answer (a refusal, a `404` that is not JSON, a server error): the source is
+    /// neither shown nor said to be missing, so it is not checked. Never a pass.
+    Unchecked,
+}
+
+/// What *answer*, to a read of a source, shows ([`SourceRead`]).
+pub fn source_read(answer: &Answer) -> SourceRead {
+    match answer.status {
+        200..=299 if matches!(answer.json(), Some(Json::Object(_))) => SourceRead::Found,
+        404 if is_rule_not_found(answer) => SourceRead::Missing,
+        _ => SourceRead::Unchecked,
+    }
 }
 
 /// The path, after the tenant's URL, of the rule *rule_id* (its UUID) of *kind*: the one address a
@@ -888,6 +930,56 @@ impl<'a> Client<'a> {
         Ok((!write_confirmed(&answer)).then(|| write_unconfirmed(kind, &answer)))
     }
 
+    /// A read of the source *id* of *kind*, at `SigmaSource/{id}/` or `YaraSource/{id}/`. Nothing
+    /// is written.
+    async fn read_source(&self, kind: Kind, id: &str) -> Result<Answer, ConnectorError> {
+        let segment = opentide_compile::path::seg(id).map_err(|error| ConnectorError::Refused {
+            platform: self.cx.tenant.label.platform.clone(),
+            tenant: self.cx.tenant.label.tenant.clone(),
+            message: error.to_string(),
+            detail: None,
+            // Never sent: the tenant answered nothing.
+            status: None,
+        })?;
+        let endpoint = match kind {
+            Kind::Sigma => SIGMA_SOURCE,
+            Kind::Yara => YARA_SOURCE,
+        };
+        let url = format!("{}{endpoint}{segment}/", self.base()?);
+        self.send(self.request(crate::transport::Method::GET, &url)?)
+            .await
+    }
+
+    /// Whether the source of *kind* the tenant setup names is a source of that kind on the
+    /// tenant (platform-harfanglab 1.36, Doctor; #4217). A kind with no source is not checked:
+    /// validation reports it. A missing source is the error `harfanglab_source_missing`, and the
+    /// same id is then read at the other kind's endpoint to name a source of the other kind;
+    /// any answer that neither shows the source nor says it is missing is the warning
+    /// `harfanglab_source_unchecked`.
+    async fn source_access(&self, kind: Kind) -> Result<Option<SetupFinding>, ConnectorError> {
+        let Some((key, id)) = source_key(self.cx, kind) else {
+            return Ok(None);
+        };
+        let answer = self.read_source(kind, &id).await?;
+        Ok(match source_read(&answer) {
+            SourceRead::Found => None,
+            SourceRead::Unchecked => Some(source_unchecked(kind, key, &id, answer.status)),
+            SourceRead::Missing => {
+                let other = match kind {
+                    Kind::Sigma => Kind::Yara,
+                    Kind::Yara => Kind::Sigma,
+                };
+                // Only a source found there names the mistake: no answer of this read fails
+                // the check, which has its finding already.
+                let of_other = self
+                    .read_source(other, &id)
+                    .await
+                    .is_ok_and(|answer| source_read(&answer) == SourceRead::Found);
+                Some(source_missing(kind, key, &id, of_other))
+            }
+        })
+    }
+
     /// The `OPTIONS` answer of the endpoint of *kind*: a read, which lists the methods the
     /// token may use there (#4217). Nothing is written.
     pub async fn options(&self, kind: Kind) -> Result<Answer, ConnectorError> {
@@ -1061,6 +1153,54 @@ fn write_unconfirmed(kind: Kind, answer: &Answer) -> SetupFinding {
         code: opentide_core::codes::HARFANGLAB_WRITE_UNCONFIRMED,
         error: false,
         message: format!("the API token's permission to write {rules} is not confirmed: {why}"),
+    }
+}
+
+/// The source kind as a sentence names it.
+const fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Sigma => "Sigma",
+        Kind::Yara => "YARA",
+    }
+}
+
+/// The finding of a source key *key* = *id* that names no source of *kind* on the tenant: an
+/// error, since a deploy of that kind to it is refused. *of_other* when the id is a source of
+/// the other kind, which the finding names with the key to set it as.
+fn source_missing(kind: Kind, key: &str, id: &str, of_other: bool) -> SetupFinding {
+    let (name, rules) = (kind_name(kind), kind_rules(kind));
+    let mut message = format!(
+        "{key} = \"{id}\" names no {name} source on the tenant: a deploy of {rules} to it would \
+         be refused"
+    );
+    if of_other {
+        let other = match kind {
+            Kind::Sigma => Kind::Yara,
+            Kind::Yara => Kind::Sigma,
+        };
+        message.push_str(&format!(
+            "; it is a {} source, which {} names",
+            kind_name(other),
+            own_source_key(other)
+        ));
+    }
+    SetupFinding {
+        code: opentide_core::codes::HARFANGLAB_SOURCE_MISSING,
+        error: true,
+        message,
+    }
+}
+
+/// The finding of a source of *kind*, *key* = *id*, whose read answered *status*, which neither
+/// shows it nor says it is missing: a warning, never a pass.
+fn source_unchecked(kind: Kind, key: &str, id: &str, status: u16) -> SetupFinding {
+    SetupFinding {
+        code: opentide_core::codes::HARFANGLAB_SOURCE_UNCHECKED,
+        error: false,
+        message: format!(
+            "the {} source {key} = \"{id}\" could not be checked: reading it answered HTTP {status}",
+            kind_name(kind)
+        ),
     }
 }
 
@@ -1253,9 +1393,16 @@ impl Prober for HarfangLab {
                 .map_err(fail)?
                 .into_iter()
                 .collect();
+            let yara_readable = unreadable.is_none();
             match unreadable {
                 Some(finding) => found.push(finding),
                 None => found.extend(client.write_access(Kind::Yara).await.map_err(fail)?),
+            }
+            // Then each source the tenant setup names (#4217); not the YARA source when the
+            // token may not read YARA files.
+            found.extend(client.source_access(Kind::Sigma).await.map_err(fail)?);
+            if yara_readable {
+                found.extend(client.source_access(Kind::Yara).await.map_err(fail)?);
             }
             Ok(Some(found))
         })

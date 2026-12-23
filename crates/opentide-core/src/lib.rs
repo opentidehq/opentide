@@ -4482,6 +4482,10 @@ pub mod codes {
             => "`doctor --live` could not confirm the HarfangLab API token may write Sigma rules or YARA files: the endpoint's OPTIONS answer lists no POST action, or answered another status.";
         HARFANGLAB_YARA_UNREADABLE = "harfanglab_yara_unreadable"
             => "`doctor --live` found the HarfangLab API token may not read YARA files: a deploy of YARA rules with it is refused.";
+        HARFANGLAB_SOURCE_MISSING = "harfanglab_source_missing"
+            => "`doctor --live` found a HarfangLab source key (`sigma_source_id`, `yara_source_id` or `source_id`) that names no source of its kind on the tenant: a deploy of that kind is refused.";
+        HARFANGLAB_SOURCE_UNCHECKED = "harfanglab_source_unchecked"
+            => "`doctor --live` could not check a HarfangLab source the tenant setup names: the tenant's answer neither showed it nor said it is missing.";
         SYSDIG_POLICY_MISSING = "sysdig_policy_missing"
             => "A desired Sysdig policy id is not on the tenant: deploy's preflight and `doctor --live` read the tenant, the editor a snapshot (`opentide sync sysdig`), which may predate the policy.";
         SYSDIG_POLICY_TYPE_MISMATCH = "sysdig_policy_type_mismatch"

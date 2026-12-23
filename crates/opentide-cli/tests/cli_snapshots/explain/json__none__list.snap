@@ -1541,6 +1541,14 @@ exit: 0
       "meaning": "A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace."
     },
     {
+      "code": "harfanglab_source_missing",
+      "meaning": "`opentide doctor --live` found that a HarfangLab tenant setup names a source that is not on the tenant, or is a source of the other kind."
+    },
+    {
+      "code": "harfanglab_source_unchecked",
+      "meaning": "`opentide doctor --live` could not check a source a HarfangLab tenant setup names."
+    },
+    {
       "code": "harfanglab_write_unconfirmed",
       "meaning": "`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files."
     },
@@ -3109,13 +3117,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "774 diagnostic codes",
+  "message": "776 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 774
+    "codes": 776
   }
 }
 
