@@ -69,7 +69,7 @@ def definitions(sp: Space) -> int:
 def lost_definition(run: Any) -> None:
     """A definition deleted by hand in Graylog's console: drift says ``missing``; ``drift fix``
     and a plain deploy of a changed rule create it again (``graylog_definition_recreated``) and bind
-    the new id; disabling it warns ``graylog_definition_missing`` and creates nothing; deleting it
+    the new id; disabling it warns ``external_id_missing`` and creates nothing; deleting it
     is not a failure and forgets the binding."""
     version = server_version(run)
     ex = run.session.exports
@@ -131,9 +131,7 @@ def lost_definition(run: Any) -> None:
         sp.put(off, message="e2e: disable a lost rule")
         command = sp.deploy()
         run.expect(command.exit_code == 0, "disabling a lost definition exits 0")
-        run.expect(
-            warned(command, "graylog_definition_missing"), "it says graylog_definition_missing"
-        )
+        run.expect(warned(command, "external_id_missing"), "it says external_id_missing")
         run.expect(definitions(sp) == before, "and creates nothing")
         run.expect(sp.bound(off) is None, "the binding is forgotten", bound=sp.bound(off))
         # deleting a lost definition
