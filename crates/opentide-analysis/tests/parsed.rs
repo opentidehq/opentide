@@ -143,3 +143,32 @@ fn analyze_blocks_parsed_resolves_names_against_the_snapshots() {
         "the parsed entry point reports what the text one does"
     );
 }
+
+/// An objective: no platform block and no hunt, so no query.
+const OBJECTIVE: &str = "name: O\nmetadata:\n  uuid: 22222222-2222-4222-8222-222222222222\n  \
+                         schema: objective::1.0\nobjective:\n  priority: High\n  signals: []\n";
+
+/// A rule with one query, in `platform`'s block.
+fn rule(platform: &str) -> String {
+    format!(
+        "name: A\nmetadata:\n  uuid: 11111111-1111-4111-8111-111111111111\n  \
+         schema: rule::1.1\nconfigurations:\n  {platform}:\n    query: 'process.name: \"a\"'\n"
+    )
+}
+
+/// Most objects of a workspace carry no query: for `validate`'s queries check
+/// such an object is neither parsed nor given a line table (a work count,
+/// ADR 0014 §1).
+#[test]
+fn an_object_without_a_query_costs_no_line_table() {
+    let host = opentide_analysis::MemoryWorkspace::default();
+    let tables = |text: &str| {
+        let before = opentide_core::line_tables_built();
+        let queries = opentide_analysis::analyze_queries(&host, text);
+        (queries.len(), opentide_core::line_tables_built() - before)
+    };
+    assert_eq!(tables(OBJECTIVE), (0, 0));
+    let (queries, validate) = tables(&rule("graylog"));
+    assert_eq!(queries, 1);
+    assert!(validate > 0, "{validate}");
+}
