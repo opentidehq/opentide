@@ -49,6 +49,9 @@ pub(super) struct RuleResult {
     /// The id a HarfangLab request addressed the rule's YARA file by, where
     /// the tenant took it: verification reads it there, state or not.
     pub(super) addressed: Option<String>,
+    /// Whether row 3c kept the rule, so that nothing was written for a
+    /// disable: the row is `skipped`, and `changes` names no replacement.
+    pub(super) kept: bool,
     /// What a `[[macros]]` or `[[lists]]` entry's row adds (#3457): `macro` or `list`,
     /// whether it appends, and the names a retirable base still has.
     pub(super) definition: Option<Definition>,
@@ -98,6 +101,7 @@ impl RuleResult {
             external_id: None,
             adopted: false,
             addressed: None,
+            kept: false,
             definition: None,
             splunk_macro: None,
             verification: None,

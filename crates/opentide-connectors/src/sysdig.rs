@@ -1523,6 +1523,9 @@ pub struct RuleOutcome {
     /// rule's marker: the one it took instead of creating a rule
     /// ([`RULE_ADOPTED`]), or the several it failed on ([`RULE_DUPLICATED`]).
     pub marked: Vec<String>,
+    /// Row 3c kept a rule to disable that a replacement would have created:
+    /// nothing was written ([`RULE_KEPT`]).
+    pub kept: bool,
     /// The rule the shard binds, taken back from a rule of this change whose
     /// record binding is released (sysdig-1.1 1.28, a take back).
     pub released: Option<String>,
@@ -1593,6 +1596,7 @@ impl Client<'_> {
             gone: false,
             lost: false,
             marked: Vec::new(),
+            kept: false,
             released: None,
         };
         self.take_landed();
@@ -1830,6 +1834,8 @@ async fn run(
         // Row 3c: the rule bound stays, with its binding.
         if let Some(event) = client.kept {
             outcome.warnings.push(shard_kept(event, rule_id, &held));
+            // Nothing written: reported kept, not disabled (#4549).
+            outcome.kept = true;
             return Ok(());
         }
         retire(client, rule_id, &held, held_tuning, Read::Found).await?;
@@ -2592,6 +2598,9 @@ async fn keep_disabled(
         .replaces
         .clone()
         .filter(|_| client.shard_bound.as_deref().is_some_and(|id| id != old.id));
+    // A tuning the change made leaves no policy: nothing is written for it
+    // either.
+    outcome.kept = own.is_none() || old.tuning;
     let detail = match own {
         None => format!(
             "the rule is disabled and {change}, and this run cannot persist state, so it keeps \
@@ -4036,6 +4045,7 @@ fn events(
                 .map(|id| DeployEvent::new(RULE_CREATED).with_field("rule_id", id)),
         )
         .chain(held_as_requested(request, outcome).then(|| DeployEvent::new(RULE_UNCHANGED)))
+        .chain(outcome.kept.then(|| DeployEvent::new(RULE_KEPT)))
         .chain(
             outcome.gone.then(|| {
                 DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", rule_id)
@@ -4084,6 +4094,11 @@ fn requested_policies(
 
 /// The event a created rule's id is logged with.
 pub const RULE_CREATED: &str = "sysdig_rule_created";
+
+/// The event of a rule to disable that row 3c kept, nothing written for it
+/// (deployment-state, Deploy decisions): `opentide deploy` reports its row
+/// as kept, not disabled.
+pub const RULE_KEPT: &str = "sysdig_rule_kept";
 
 /// The code of a rule Sysdig refused, or answered without what it needs.
 pub const REQUEST_FAILED: &str = crate::tenant_codes::SYSDIG.request_failed;
@@ -4826,6 +4841,7 @@ mod tests {
             landed: Vec::new(),
             gone: false,
             marked: Vec::new(),
+            kept: false,
             lost: false,
             released: None,
         };

@@ -846,6 +846,30 @@ pub(crate) fn kept_delete(
     })
 }
 
+/// [`kept_delete`]'s row 3c check of the shard's binding alone, for the rule
+/// of *change* whatever its action: why the run keeps that binding on the
+/// tenant, or `None`.
+pub(crate) fn kept_binding(
+    fs: &dyn opentide_workspace::FileSystem,
+    change: &plan::Change,
+    root: &Path,
+    (runs, persist): (&[StatusStrategy], bool),
+    env: &Env,
+    config: &opentide_compile::config::Config,
+) -> Option<StateError> {
+    let tenant = change.tenant.as_deref()?;
+    let release_tenant = retire::accepts_release(
+        plan::tenants(config, &PlatformKey::new(&change.platform)),
+        tenant,
+    );
+    if !release_tenant {
+        return None;
+    }
+    with_settings(root, runs, persist, env, |settings| {
+        settings.bound_kept(fs, &change.uuid, &change.platform, tenant, release_tenant)
+    })
+}
+
 /// deployment 1.20, "In a run that cannot persist state", for a `--prune`
 /// retirement's *change* that deletes *address*, one the default branch may
 /// deploy on its tenant
@@ -1209,6 +1233,16 @@ fn deploy(
         );
         let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
         let mut results = log.results.clone();
+        super::deploy_replace::without_kept(
+            &mut replacing,
+            results.iter().filter(|result| result.kept).map(|result| {
+                (
+                    result.platform.as_str(),
+                    result.tenant.as_deref(),
+                    result.id.as_str(),
+                )
+            }),
+        );
         // Every platform was sent to: each rule the run wrote is read back (an
         // interrupted run reads nothing more).
         let verification = (args.verify && !sender.interrupted()).then(|| {
