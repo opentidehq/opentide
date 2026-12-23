@@ -16,7 +16,7 @@ use crate::ast;
 use crate::attributes::{Ctx, Top};
 use crate::catalog::Document;
 use crate::check::Sink;
-use crate::model::{self, Doc, Shape};
+use crate::model::{self, Doc, Shape, Type};
 use crate::search::{Id, identifiers, section_of};
 use crate::syntax::SyntaxKind as K;
 use foldhash::HashMap;
@@ -122,13 +122,19 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
                     if !matches!(item, Shape::Condition(_) | Shape::Alias(_)) {
                         sink.error(
                             codes::SIGMA_ATTRIBUTE_TYPE,
-                            item.span().unwrap_or_else(|| ByteSpan::new(0, 0)),
+                            // An item of nothing (`-`) has no text of its own: the list has.
+                            item.span().unwrap_or_else(|| model::span(seq.text_range())),
                             "a condition is a string".to_owned(),
                         );
                     }
                 }
             }
             Shape::Missing => {}
+            Shape::Scalar(s) if s.ty == Type::Null => sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                s.span,
+                "`condition` is a string, or a list of strings, not null".to_owned(),
+            ),
             other => sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 other.span().unwrap_or_else(|| ByteSpan::new(0, 0)),
@@ -509,7 +515,7 @@ mod tests {
         assert_eq!(condition_type(" !!null"), []);
         assert_eq!(condition_type(""), []);
         // A key spelt with an escape is the condition, to the parser as to the checks
-        // (opentide#4312): its `~` is no value, and its `5` a condition naming `5`.
+        // (opentide#4312): its `~` is a null, and its `5` a condition naming `5`.
         let rule = |key: &str, value: &str| {
             let source = format!(
                 "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: 1\n  {key}: {value}\n"
@@ -519,7 +525,13 @@ mod tests {
                 .map(|f| (f.code, f.message))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(rule("\"\\x63ondition\"", "~"), []);
+        assert_eq!(
+            rule("\"\\x63ondition\"", "~"),
+            [(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                "`condition` is a string, or a list of strings, not null".to_owned()
+            )]
+        );
         assert_eq!(
             rule("\"\\x63ondition\"", "5"),
             [

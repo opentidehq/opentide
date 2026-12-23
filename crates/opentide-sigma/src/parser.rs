@@ -13,7 +13,7 @@
 //! `logsource` are read the same way. The pieces of a field key and of a condition are
 //! tokens of a second lexing: the first parse records which scalars are in those positions
 //! ([`Split`]), `lexer::splice` cuts them, and the grammar runs again over the result; a scalar
-//! that stays whole (a quoted condition with an escape) is one token of its node.
+//! that stays whole (one with an escape YAML refuses) is one token of its node.
 //!
 //! Verus: out of scope (rule 5): grammar productions of Sigma's YAML subset; the parser's `Input` is built at the lexer's verified `input`
 
@@ -291,21 +291,42 @@ impl<'a> P<'a> {
         m.complete(&mut self.p, K::ERROR.raw());
     }
 
+    /// Records the current scalar to be cut, unless it holds an escape YAML refuses: that is a
+    /// syntax error, and the scalar stays whole.
     fn record(&mut self, kind: SplitKind) {
+        if self.bad_escape() {
+            return;
+        }
         if let Some(range) = self.p.current_range() {
             self.splits.push(Split { range, kind });
         }
     }
 
-    /// Consumes the anchors and tags before a value; defines the anchors.
-    fn properties(&mut self) {
+    /// The error of a double-quoted scalar at the current token that holds an escape YAML refuses
+    /// (the first one's, which `errors::describe` places); whether there was one.
+    fn bad_escape(&mut self) -> bool {
+        if !self.at(K::DQUOTED) {
+            return false;
+        }
+        let Some((_, fault)) = model::bad_escape(self.text(0)) else {
+            return false;
+        };
+        self.error(fault.message());
+        true
+    }
+
+    /// Consumes the anchors and tags before a value; defines the anchors. Whether there was a tag.
+    fn properties(&mut self) -> bool {
+        let mut tagged = false;
         while matches!(self.k(0), K::ANCHOR | K::TAG) {
+            tagged |= self.at(K::TAG);
             if self.at(K::ANCHOR) {
                 let name = self.text(0).get(1..).unwrap_or("");
                 self.anchors.insert(name);
             }
             self.bump();
         }
+        tagged
     }
 
     /// Consumes an alias, an error when no anchor of the document has its name.
@@ -432,7 +453,7 @@ fn node(p: &mut P<'_>, ctx: Ctx, parent: i64, how: How) {
     }
     let props = matches!(p.k(0), K::ANCHOR | K::TAG);
     let props_line = p.line(0);
-    p.properties();
+    let tagged = p.properties();
     if props && properties_only(p, parent, how, props_line) {
         p.complete(m, K::SCALAR);
         return;
@@ -441,7 +462,10 @@ fn node(p: &mut P<'_>, ctx: Ctx, parent: i64, how: How) {
         block_mapping(p, m, ctx);
         return;
     }
-    if ctx == Ctx::Condition && is_condition_start(p) {
+    // A null is no condition but a null scalar, as in any other value (`~`, `null`); a tag may make
+    // it a string (`!!str null`), so a tagged one is read as a condition.
+    let null = !tagged && p.at(K::PLAIN) && resolve::resolve(p.text(0)) == K::NULL;
+    if ctx == Ctx::Condition && !null && is_condition_start(p) {
         condition(p, m);
         return;
     }
@@ -505,7 +529,10 @@ fn scalar(p: &mut P<'_>, m: Marker, ctx: Ctx) {
             };
             p.bump_as(kind);
         }
-        _ => p.bump(),
+        _ => {
+            p.bad_escape();
+            p.bump();
+        }
     }
     p.complete(m, K::SCALAR);
 }
@@ -552,6 +579,7 @@ fn key(p: &mut P<'_>, ctx: Ctx) -> (Option<K>, Ctx) {
         }
         K::PLAIN | K::SQUOTED | K::DQUOTED => {
             value = key_ctx(ctx, p.k(0), p.text(0));
+            p.bad_escape();
             p.bump();
         }
         K::ALIAS => p.alias(),
