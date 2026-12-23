@@ -373,7 +373,7 @@ mod tests {
     use opentide_workspace::fs::{DirEntry, EntryKind, FileSystem, WriteError, WriteFs};
     use opentide_workspace::state::fold::{Merged, Outcome};
 
-    use super::{fold_one, record_uuids};
+    use super::fold_one;
 
     const UUID: &str = "00000000-0000-4000-8099-000000000501";
 
@@ -542,6 +542,8 @@ mod tests {
     #[test]
     fn a_link_or_a_name_that_is_not_utf8_is_no_record() {
         use std::os::unix::ffi::OsStrExt;
+
+        use super::record_uuids;
         let dir = tempfile::tempdir().unwrap();
         let records = opentide_workspace::state::inflight::record_dir(dir.path());
         std::fs::create_dir_all(&records).unwrap();

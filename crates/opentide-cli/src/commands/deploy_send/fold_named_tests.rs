@@ -16,7 +16,7 @@ use opentide_workspace::state::inflight::{
 use opentide_workspace::sysdig_falco::{self, Key, Kind, State, StateEntry};
 
 use super::super::fold::Events;
-use super::{fold_falco_one, fold_macros_one, fold_named_records, tenants};
+use super::{fold_falco_one, fold_macros_one, fold_named_records};
 
 /// A filesystem on disk whose writes to *failing* fail from the *from*-th
 /// on (counting from 1).
@@ -340,6 +340,8 @@ fn a_macro_the_state_file_holds_is_confirmed_and_the_state_left_alone() {
 #[test]
 fn a_link_or_a_name_that_is_not_utf8_is_no_tenants_record() {
     use std::os::unix::ffi::OsStrExt;
+
+    use super::tenants;
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("records");
     std::fs::create_dir_all(&folder).unwrap();
