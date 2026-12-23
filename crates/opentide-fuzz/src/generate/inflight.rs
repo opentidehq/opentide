@@ -106,7 +106,7 @@ pub struct Change {
     pub number: u64,
     /// The rule's version it deployed.
     pub version: u64,
-    /// When, of [`TIMES`].
+    /// When, of a small pool of times.
     pub at: &'static str,
     /// Whether an earlier fold saw it merged.
     pub merged: bool,

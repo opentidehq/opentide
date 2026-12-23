@@ -8,14 +8,14 @@
 //!
 //! | mode | the rest | what runs |
 //! |------|----------|-----------|
-//! | 0 | the text of a record or a states file | the four readers ([`raw`]) |
-//! | 1 | a rule's record, shard and facts | the fold and its saves ([`deployment::fold`]) |
-//! | 2 | the same | the retire's plan and settling ([`deployment::retire`]) |
-//! | 3 | a rule's record as three runs hold it | the replay ([`deployment::replay`]) |
-//! | 4 | a tenant's Falco record, its state file, two more runs and facts | all three ([`named::falco`]) |
-//! | 5 | a tenant's macros record, two more runs and facts | all three ([`named::macros`]) |
-//! | 6 | a record, a shard and up to six writes | the writers ([`writes`]) |
-//! | 7 | facts | the states file ([`states`]) |
+//! | 0 | the text of a record or a states file | the four readers (`raw`) |
+//! | 1 | a rule's record, shard and facts | the fold and its saves (`deployment::fold`) |
+//! | 2 | the same | the retire's plan and settling (`deployment::retire`) |
+//! | 3 | a rule's record as three runs hold it | the replay (`deployment::replay`) |
+//! | 4 | a tenant's Falco record, its state file, two more runs and facts | all three (`named::falco`) |
+//! | 5 | a tenant's macros record, two more runs and facts | all three (`named::macros`) |
+//! | 6 | a record, a shard and up to six writes | the writers (`writes`) |
+//! | 7 | facts | the states file (`states`) |
 //!
 //! `generate::inflight` draws the files of modes 1 to 7: most as the writer
 //! writes them, some with one constraint broken, some with one value changed.
