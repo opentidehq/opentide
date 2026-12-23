@@ -437,6 +437,30 @@ fn a_sysdig_duplicate_the_shard_binds_stays_listed_beside_a_binding() {
     }
 }
 
+/// The binding retired beside it must be that tenant's: another tenant's
+/// binding, retired by the same plan, leaves the entry listed.
+#[test]
+fn a_sysdig_duplicate_the_shard_binds_stays_listed_when_another_tenants_binding_goes() {
+    let of = |id: &str| SysdigBinding::new(id, Recorded::new(id, []));
+    let mut record = record();
+    record.bind_sysdig(T, &of("42"), change(8)).expect("binds");
+    record
+        .bind_sysdig("elsewhere", &of("52"), change(7))
+        .expect("binds");
+    let entry = serde_json::json!({"id": "43", "name": "43", "policies": []});
+    record
+        .set_duplicates(sysdig::PLATFORM, T, vec![entry])
+        .expect("lists");
+    let mut shard = shard();
+    shard.set_sysdig(T, &of("43")).expect("sets");
+    let given = Given {
+        release: true,
+        ..Given::default()
+    };
+    let plan = planned(&record, &shard, &given);
+    assert_eq!(actions(&plan), [(Held::Binding, "52", Action::Delete)]);
+}
+
 /// The rule a retirement names as replaced is a Sysdig binding the
 /// connector can read: the state's own reader takes it.
 #[test]

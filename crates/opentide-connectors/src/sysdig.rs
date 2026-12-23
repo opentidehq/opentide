@@ -1734,6 +1734,13 @@ async fn run(
         }
         .into());
     }
+    if let (Action::Create, Stance::Again(lost)) = (&rule.action, stance)
+        && displaces_shared(client, lost, None)
+    {
+        outcome.binding.clone_from(&rule.recorded);
+        outcome.warnings.push(record_shared(client, rule, lost));
+        return Ok(());
+    }
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
             // Row 3c: neither the bound rule nor one it replaces is deleted
@@ -1763,16 +1770,6 @@ async fn run(
                 outcome.gone = !client.has_landed();
             }
             outcome.state = IdChange::Forget;
-            return Ok(());
-        }
-        Action::Create if matches!(stance, Stance::Again(lost) if displaces_shared(client, lost, None)) =>
-        {
-            let lost = match stance {
-                Stance::Again(lost) => lost.as_str(),
-                _ => "",
-            };
-            outcome.binding.clone_from(&rule.recorded);
-            outcome.warnings.push(record_shared(client, rule, lost));
             return Ok(());
         }
         Action::Create if matches!(stance, Stance::Again(_)) => {
@@ -2153,7 +2150,7 @@ async fn marked_ids(client: &Client<'_>, name: &str, marker: &str) -> Result<Vec
 
 /// The tuning of the rule *name* that the rule being deployed takes back: one
 /// its own record lists under `duplicates` by that name (deployment-state
-/// 1.38), which no other rule holds and which the tenant holds as a custom
+/// 1.39), which no other rule holds and which the tenant holds as a custom
 /// tuning of the name. The first when the record lists several: the rest stay
 /// listed. Nothing is sent when it lists none.
 ///

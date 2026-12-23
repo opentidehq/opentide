@@ -1898,6 +1898,99 @@ mod inflight_tests {
         }
     }
 
+    /// Whose binding a new rule is: another change that listed the shard's own
+    /// rule goes by the shard, so the new rule is the run's change alone; one
+    /// that listed the change's rule, or the same one, follows it.
+    #[test]
+    fn a_new_rule_beside_the_shards_is_the_runs_change_alone() {
+        for (held, bound, alone) in [("42", "43", true), ("42", "42", false), ("43", "44", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+            shard.set_sysdig("lab", &sysdig("42", vec![])).unwrap();
+            shard.save(&OsFs).unwrap();
+            let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            record
+                .bind_sysdig("lab", &sysdig(held, vec![]), change(7))
+                .unwrap();
+            record.save(&OsFs).unwrap();
+            let (bound, none) = (sysdig(bound, vec![]), OffTenant::default());
+            inflight_sysdig(&OsFs, ws, UUID, "lab", &bound, &none, &change(41)).unwrap();
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            let expected = if alone {
+                vec![change(41)]
+            } else {
+                vec![change(7), change(41)]
+            };
+            assert_eq!(record.changes_of("sysdig", "lab"), expected, "{held}");
+        }
+    }
+
+    /// Change 41 went by the shard's rule 50, which replaces 49, while the
+    /// record binds an older one, 40, replacing 49 too: 41 leaves 40's list,
+    /// and the last change to leave it puts 40 under `duplicates`, unless it
+    /// is off the tenant or `displaced` lists it. An id the shard names is
+    /// never listed, and leaves the list.
+    #[test]
+    fn a_change_that_used_the_shards_rule_leaves_an_older_one() {
+        let entry = |id: &str| serde_json::json!({"id": id, "name": id, "policies": []});
+        for (by, listed, displaced, ended, left, expected) in [
+            (vec![41], vec![], None, false, vec![], vec!["40"]),
+            (vec![7, 41], vec!["45"], None, false, vec![7], vec!["45"]),
+            (vec![7], vec!["45"], None, false, vec![7], vec!["45"]),
+            (
+                vec![41],
+                vec!["45", "50"],
+                None,
+                false,
+                vec![],
+                vec!["40", "45"],
+            ),
+            (vec![41], vec!["45"], None, true, vec![], vec!["45"]),
+            (vec![41], vec!["45"], Some("40"), false, vec![], vec!["45"]),
+        ] {
+            let case = format!("{by:?} {listed:?} {displaced:?} {ended}");
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+            let bound = renamed("50", "50", Some(("49", "49")));
+            shard.set_sysdig("lab", &bound).unwrap();
+            shard.save(&OsFs).unwrap();
+            let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            for number in by {
+                let older = renamed("40", "40", Some(("49", "49")));
+                record.bind_sysdig("lab", &older, change(number)).unwrap();
+            }
+            let listed = listed.into_iter().map(entry).collect();
+            record.set_duplicates("sysdig", "lab", listed).unwrap();
+            if let Some(id) = displaced {
+                record
+                    .set_displaced("sysdig", "lab", vec![entry(id)])
+                    .unwrap();
+            }
+            record.save(&OsFs).unwrap();
+            let off = OffTenant {
+                retired: vec![],
+                gone: ended.then(|| "40".to_owned()).into_iter().collect(),
+            };
+            super::inflight_sysdig_used(&OsFs, ws, UUID, " lab ", &bound, &off, &change(41))
+                .unwrap();
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            let left: Vec<_> = left.into_iter().map(change).collect();
+            assert_eq!(record.changes_of("sysdig", "lab"), left, "{case}");
+            assert_eq!(
+                record.get("sysdig", "lab").is_some(),
+                !left.is_empty(),
+                "{case}"
+            );
+            let listed: Vec<&str> = super::sysdig_duplicates(&record, "lab")
+                .iter()
+                .map(super::id_of)
+                .collect();
+            assert_eq!(listed, expected, "{case}");
+        }
+    }
+
     /// A tuning has no marker: once the shard's is found gone, only the
     /// record's `replaces` leads the next run to the new one. A rule that is
     /// no tuning, or replaces one, is found by its marker.
