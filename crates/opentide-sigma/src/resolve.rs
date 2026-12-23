@@ -265,7 +265,11 @@ const SAFE_DIGITS: usize = 308;
 pub(crate) fn int(text: &str) -> Number {
     // Nearly every number; and digits outside ASCII, which Python reads, are left unjudged.
     let short = text.len() <= SAFE_DIGITS
-        && matches!(text.as_bytes(), [b'1'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit));
+        && match text.as_bytes() {
+            [b'0'] => true,
+            [b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
+            _ => false,
+        };
     if short || !text.is_ascii() {
         return Number::Finite;
     }

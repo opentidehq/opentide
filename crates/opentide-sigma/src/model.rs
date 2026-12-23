@@ -342,6 +342,11 @@ fn block_text(token: &SyntaxToken, tag: Option<Tag>) -> String {
 /// Whether YAML cannot load a collection or a condition for the tag on it ([`load_fault`]
 /// reports it).
 pub(crate) fn is_unloadable(node: &SyntaxNode) -> bool {
+    // Nearly none has a tag or an anchor, which come first: the green tree says so without a cursor.
+    let first = node.green().children().next().map(|child| child.kind());
+    if !first.is_some_and(|raw| raw == K::TAG.raw() || raw == K::ANCHOR.raw()) {
+        return false;
+    }
     let tag = node
         .children_with_tokens()
         .map_while(rowan::NodeOrToken::into_token)
@@ -418,13 +423,15 @@ fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
 /// for or that does not fit what follows it, a date the calendar does not have. pySigma stops at
 /// the first.
 pub(crate) fn load_fault(token: &SyntaxToken) -> Option<String> {
-    let node = token.parent()?;
     if token.kind() != K::TAG {
+        if typed(None, token.kind(), token.text()).is_some() {
+            return None;
+        }
         let tagged =
             std::iter::successors(token.prev_sibling_or_token(), |e| e.prev_sibling_or_token())
                 .any(|e| e.kind() == K::TAG);
         // The tag's own token answers for a tagged value.
-        if tagged || typed(None, token.kind(), token.text()).is_some() {
+        if tagged {
             return None;
         }
         return Some(if token.kind() == K::TIMESTAMP {
@@ -439,6 +446,7 @@ pub(crate) fn load_fault(token: &SyntaxToken) -> Option<String> {
             )
         });
     }
+    let node = token.parent()?;
     // What the tag is on: nothing (an empty value), or a scalar's body.
     let mut body = None;
     for next in std::iter::successors(token.next_sibling_or_token(), |e| e.next_sibling_or_token())

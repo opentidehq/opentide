@@ -201,6 +201,9 @@ fn is_incomparable(value: &Scalar) -> bool {
 
 /// Reports a value Sigma has no type for, or a date.
 fn incomparable(value: &Scalar, sink: &mut Sink) {
+    if value.ty != Type::Timestamp && !is_incomparable(value) {
+        return;
+    }
     let text = model::one_line(value.text.trim());
     let fix = if value.tagged {
         "remove the tag"
@@ -215,7 +218,6 @@ fn incomparable(value: &Scalar, sink: &mut Sink) {
             "`!!binary` data is not a value Sigma compares: write the text itself, without the tag"
                 .to_owned()
         }
-        _ if !value.is_not_finite() => return,
         // Hundreds of digits: the number is not worth repeating.
         _ if text.len() > 40 => {
             format!(
