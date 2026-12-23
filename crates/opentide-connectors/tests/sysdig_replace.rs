@@ -29,6 +29,7 @@ const OLD: &str = "opentide-scratch rule";
 /// policies.
 const OLD_LOOKUP: &str = "GET /api/secure/rules/groups?name=opentide-scratch+rule";
 const NEW: &str = "opentide-scratch rule (renamed)";
+const NEWER: &str = "opentide-scratch rule renamed twice";
 
 /// A failure armed on the stand-in: the method and path it answers (the
 /// path and query, as sent), its status and body, and how many times.
@@ -1686,7 +1687,6 @@ fn taken_back_writes(sent: &[String]) {
 /// deleted.
 #[test]
 fn sysdig_a_kept_rename_renamed_again_or_taken_back_still_names_the_bound_rule() {
-    const NEWER: &str = "opentide-scratch rule renamed twice";
     let platform = sysdig::Sysdig::default();
     let deployer = platform.deployer().unwrap();
     for (name, id, replaces, posts, deletes) in
@@ -2048,7 +2048,6 @@ fn sysdig_a_kept_rename_taken_back_never_retires_the_shards_rule() {
 /// never written, and neither is 43 but for its update.
 #[test]
 fn sysdig_a_take_back_from_a_shard_mid_replacement_retires_only_the_changes_rule() {
-    const NEWER: &str = "opentide-scratch rule renamed twice";
     let platform = sysdig::Sysdig::default();
     let deployer = platform.deployer().unwrap();
     let stand = Stand::new(&[OLD, NEW, NEWER], &[OLD]);
@@ -2277,7 +2276,6 @@ fn sysdig_a_kept_rename_taken_back_after_its_rule_is_gone_leaves_a_shared_rule()
 /// rename is made.
 #[test]
 fn sysdig_a_kept_rename_renamed_again_leaves_a_rule_another_change_holds() {
-    const NEWER: &str = "opentide-scratch rule renamed twice";
     let platform = sysdig::Sysdig::default();
     let deployer = platform.deployer().unwrap();
     for (operation, tuning) in [
@@ -2360,7 +2358,6 @@ fn sysdig_a_kept_rename_renamed_again_leaves_a_rule_another_change_holds() {
 /// written.
 #[test]
 fn sysdig_a_kept_disable_renamed_again_disables_the_rule_the_change_made() {
-    const NEWER: &str = "opentide-scratch rule renamed twice";
     let platform = sysdig::Sysdig::default();
     let deployer = platform.deployer().unwrap();
     for tuning in [false, true] {
@@ -2426,7 +2423,6 @@ fn sysdig_a_kept_disable_renamed_again_disables_the_rule_the_change_made() {
 /// stays in its policies, as it does when the shard's id is not known.
 #[test]
 fn sysdig_a_kept_disable_of_the_shards_rule_with_its_replacement_pending_writes_nothing() {
-    const NEWER: &str = "opentide-scratch rule renamed twice";
     let platform = sysdig::Sysdig::default();
     let deployer = platform.deployer().unwrap();
     for shard in [Some("43"), None] {
@@ -2473,4 +2469,103 @@ fn sysdig_a_kept_disable_of_the_shards_rule_with_its_replacement_pending_writes_
             "{shard:?}: {notes:?}"
         );
     }
+}
+
+/// #4535: a kept run of a block renamed to [`NEWER`], which a marked rule 44
+/// has already: the record binds 43 (`NEW`) in policies 7 and 9 with `replaces`
+/// 42, and the block names policy 9 alone. Policy 7 holds 42 and 43, policy 9
+/// holds 43 and 44.
+fn renamed_to_a_marked_rule(operation: Operation) -> (Stand, DeployRequest) {
+    let uuid = "00000000-0000-4000-8003-0000000000aa";
+    let stand = Stand::new(&[OLD, NEW], &[NEW, NEWER]);
+    stand
+        .hold(42, OLD, false)
+        .hold(43, NEW, false)
+        .hold(44, NEWER, false);
+    let mut sent = body(NEWER, false);
+    sent["tags"] = json!(["opentide", format!("opentide_uuid:{uuid}")]);
+    let mut marked = sent.clone();
+    marked["id"] = 44.into();
+    marked["version"] = 1.into();
+    stand.0.lock().unwrap().rules.insert(44, marked);
+    let request = DeployRequest::new("43", operation, serde_json::to_vec(&sent).unwrap())
+        .with_policies(Some(vec!["9".to_owned()]))
+        .with_recorded(Some(pending(&[7, 9])))
+        .marked(uuid, Vec::new())
+        .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+            "deployment_state_shard_kept",
+            "this run cannot persist state: the bound rule is kept",
+        ))
+        .with_shard_bound("42");
+    (stand, request)
+}
+
+/// #4535: when 43 left policy 7 and not policy 9, the binding recorded stays,
+/// with both policies, and nothing says 44 was adopted. The rerun takes 43 and
+/// 44 out of both.
+#[test]
+fn sysdig_a_kept_disable_cut_short_keeps_every_recorded_policy() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let (stand, request) = renamed_to_a_marked_rule(Operation::Disable);
+    stand.fail("PUT", "/api/v2/policies/9", 400, r#"{"message":"boom"}"#, 1);
+    let (failed, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let error = failed.unwrap_err();
+    assert_eq!(error.failure.code, "sysdig_deploy_partial", "{sent:?}");
+    assert!(
+        error.failure.message.contains(&format!(
+            "the replacement still has to remove '{NEW}' from the policies that hold it, then \
+             remove '{NEWER}' from the policies that hold it"
+        )),
+        "{}",
+        error.failure.message
+    );
+    assert_eq!(stand.names(7), json!([OLD]));
+    // No binding to record, and no event.
+    assert!(error.partial.is_none(), "{:?}", error.partial);
+
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    assert_eq!(done.unwrap().remote_id.as_deref(), Some("44"));
+    assert_eq!(stand.names(7), json!([OLD]), "{sent:?}");
+    assert_eq!(stand.names(9), json!([]), "{sent:?}");
+    assert_eq!(stand.rules(), [42, 43, 44]);
+}
+
+/// #4535: a tenant that refuses the first write has written nothing, so the
+/// failure is the tenant's, not the rule's.
+#[test]
+fn sysdig_a_kept_disable_refused_before_any_write_is_the_tenants_failure() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let (stand, request) = renamed_to_a_marked_rule(Operation::Disable);
+    stand.fail("PUT", "/api/v2/policies/7", 401, "", 1);
+    let (failed, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let error = failed.unwrap_err();
+    assert_eq!(
+        error.scope,
+        opentide_connectors::connector::DeployScope::Tenant,
+        "{sent:?}"
+    );
+    assert_eq!(stand.names(7), json!([OLD, NEW]));
+}
+
+/// #4535: an enabled rule leaves the change's earlier rule (43) where it is:
+/// only a disable takes it out of its policies.
+#[test]
+fn sysdig_a_kept_rename_to_a_marked_rule_leaves_the_earlier_rule_in_its_policies() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let (stand, request) = renamed_to_a_marked_rule(Operation::Update);
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    assert_eq!(done.unwrap().remote_id.as_deref(), Some("44"));
+    assert_eq!(stand.names(7), json!([OLD, NEW]), "{sent:?}");
+    assert_eq!(stand.names(9), json!([NEW, NEWER]), "{sent:?}");
 }

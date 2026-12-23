@@ -456,7 +456,7 @@ fn a_disable_leaves_every_recorded_and_desired_policy() {
     assert!(
         outcome.warnings[0]
             .detail
-            .starts_with("the rule is still active in policies"),
+            .starts_with(&format!("the rule '{NAME}' is still active in policies")),
         "{}",
         outcome.warnings[0].detail
     );
