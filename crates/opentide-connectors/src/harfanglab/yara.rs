@@ -637,7 +637,13 @@ pub(super) async fn deploy(
             }
         }
     };
-    adopt::deploy(&CODES, request, || find(client, cache, source, uuid), apply).await
+    adopt::deploy(
+        &CODES,
+        request,
+        |_| find(client, cache, source, uuid),
+        apply,
+    )
+    .await
 }
 
 #[cfg(test)]

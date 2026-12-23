@@ -17,6 +17,8 @@ workspace = true
 opentide-dataset.workspace = true
 opentide-core.workspace = true
 opentide-ecs.workspace = true
+# The queries inside `KQL()` and `QSTR()`; Lucene's regular expressions are `RLIKE`'s too.
+opentide-kuery.workspace = true
 opentide-lucene.workspace = true
 opentide-highlight.workspace = true
 opentide-parse.workspace = true

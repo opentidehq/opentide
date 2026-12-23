@@ -44,7 +44,7 @@ use crate::{Environment, TenantLabel};
 
 use self::auth::{Authorizer, Clock};
 use self::client::{Client, Failure};
-use crate::deploy::adopt::{Listing, Sent, Target};
+use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
 use crate::deploy::listing::Listings;
 
 /// The platform's identifier.
@@ -567,19 +567,18 @@ impl Deployer for GoogleSecops {
                     .with_field("platform", PLATFORM)
                     .with_field("tenant", tenant)
             };
-            let find = || async {
-                let Some(lookup) = &lookup else {
-                    return unmarked(request)
-                        .map_err(|failure| DeployError::rule(located(failure)));
-                };
-                let client = Client::new(cx, &authorizer, &instance.endpoint, &instance.resource);
-                match lookup.ids(&client).await {
-                    Ok(Ok(ids)) => Ok(Listing::Complete(ids)),
-                    Ok(Err(message)) => Err(DeployError::rule(located(DeployFailure::new(
-                        deploy::RULE_LOOKUP_FAILED,
-                        message,
-                    )))),
-                    Err(error) => Err(tenant_failure(error)),
+            let find = |gone: Option<String>| {
+                let (lookup, authorizer, instance) = (&lookup, &authorizer, &instance);
+                async move {
+                    let Some(lookup) = lookup else {
+                        return unmarked(request)
+                            .map_err(|failure| DeployError::rule(located(failure)));
+                    };
+                    let client =
+                        Client::new(cx, authorizer, &instance.endpoint, &instance.resource);
+                    let read = lookup.listing(&client, gone.as_deref()).await;
+                    read.map_err(tenant_failure)?
+                        .map_err(|message| unread(message, located))
                 }
             };
             let lost = AtomicBool::new(false);
@@ -882,7 +881,8 @@ impl GoogleSecops {
 /// failed after the rule was made (its run state could not be set) is noted
 /// too: the instance holds the rule all the same, and a retry in the run must
 /// adopt it, never make a second. When the rule *addressed* was deleted, or
-/// found gone, its id is dropped, so the rest of the run never addresses it.
+/// found gone, its id is dropped, so the rest of the run never addresses it;
+/// one the seam is about to look up is left for that lookup to judge (#4507).
 async fn noted(
     sent: impl Future<Output = Result<Sent, DeployError>>,
     request: &DeployRequest,
@@ -893,9 +893,28 @@ async fn noted(
     let sent = sent.await;
     if let Some(id) = &addressed {
         let removed = match &sent {
-            Ok(Sent::Gone(_)) => true,
-            Ok(Sent::Done(_)) => request.operation == Operation::Delete,
-            Err(_) => false,
+            Ok(Sent::Gone(_)) => lookup.is_none() || !looks_up_gone(request, id),
+            Ok(Sent::Done(done)) => {
+                // Gone, and created again under a new id by a request the
+                // seam does not look up.
+                let again = done.remote_id.as_deref().filter(|new| new != id);
+                if let (Some(new), Some(lookup)) = (again, lookup) {
+                    lookup.created(new);
+                }
+                again.is_some() || request.operation == Operation::Delete
+            }
+            // The same, when the rule created again then failed (its run
+            // state could not be set).
+            Err(error) => {
+                let partial = error.partial.as_deref();
+                let again = partial
+                    .and_then(|partial| partial.remote_id.as_deref())
+                    .filter(|new| new != id);
+                if let (Some(new), Some(lookup)) = (again, lookup) {
+                    lookup.created(new);
+                }
+                again.is_some()
+            }
         };
         if removed {
             marked.forget(tenant, id);
@@ -914,6 +933,15 @@ async fn noted(
         lookup.created(id);
     }
     sent
+}
+
+/// A lookup by marker that did not read (*message*), as a rule's failure:
+/// nothing is written.
+fn unread(message: String, located: impl Fn(DeployFailure) -> DeployFailure) -> DeployError {
+    DeployError::rule(located(DeployFailure::new(
+        deploy::RULE_LOOKUP_FAILED,
+        message,
+    )))
 }
 
 /// The listing of a request whose UUID names no marker: an adoption must

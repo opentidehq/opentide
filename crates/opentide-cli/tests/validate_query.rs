@@ -136,6 +136,42 @@ fn a_query_file_is_checked_in_the_language_of_its_extension() {
     assert!(ran.stderr.is_empty(), "{}", ran.stderr);
 }
 
+/// The query inside ES|QL's `KQL("…")` and `QSTR("…")` is checked too (#4475): an error of either
+/// fails the file at its place in the string.
+#[test]
+fn the_query_inside_kql_and_qstr_is_checked() {
+    let (_scratch, ws) = corpus();
+    let path = ws.join("inner.esql");
+    for (query, code) in [
+        ("KQL(\"a:1 and (b:2 or c:3)\")", None),
+        ("KQL(\"a:1 and (b:2 or c:3\")", Some("kuery_parse_error")),
+        ("QSTR(\"a:1 AND (b:2 OR c:3)\")", None),
+        ("QSTR(\"a:1 AND (b:2 OR c:3\")", Some("lucene_parse_error")),
+    ] {
+        std::fs::write(&path, format!("FROM i METADATA _id\n| WHERE {query}\n")).unwrap();
+        let ran = opentide(
+            &ws,
+            &["validate", "query", "--file", "inner.esql", "--json"],
+            &[],
+        );
+        assert_eq!(
+            ran.code,
+            i32::from(code.is_some()),
+            "{query}: {}",
+            ran.stdout
+        );
+        if let Some(code) = code {
+            let document = ran.json();
+            let found = document["diagnostics"].as_array().unwrap();
+            assert!(
+                found.iter().any(|d| d["code"] == code && d["line"] == 2),
+                "{query}: {}",
+                ran.stdout
+            );
+        }
+    }
+}
+
 #[test]
 fn a_platform_s_profile_applies_to_its_query_files_and_others_are_refused() {
     let (_scratch, ws) = corpus();

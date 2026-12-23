@@ -1027,7 +1027,6 @@ fn a_name_keyed_state_refuses_pull_request_creates_only_when_it_does_not_adopt()
 const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[
     ("sentinel", "#4434"),
     ("microsoft_defender", "#4434"),
-    ("splunk", "#4434"),
     ("carbon_black_cloud", "#4434"),
 ];
 

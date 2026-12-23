@@ -14,7 +14,7 @@
 
 use std::time::{Duration, Instant};
 
-use opentide_esql::analyze;
+use opentide_esql::{analyze, query_at};
 
 const N: usize = 2_000;
 
@@ -27,10 +27,11 @@ const MEASUREMENTS: usize = 3;
 /// A case: its name, and the query of size `n`.
 type Case = (&'static str, fn(usize) -> String);
 
-/// One analysis of `source`, timed.
+/// One analysis of `source`, and the search for the inner query at its end, timed.
 fn time(source: &str) -> Duration {
     let start = Instant::now();
     std::hint::black_box(analyze(source));
+    std::hint::black_box(query_at(source, source.len()));
     start.elapsed()
 }
 
@@ -125,7 +126,7 @@ fn broken_inputs_are_linear() {
 
 #[test]
 fn long_valid_inputs_are_linear() {
-    let cases: [Case; 7] = [
+    let cases: [Case; 10] = [
         ("a long pipeline", |n| {
             format!("FROM a METADATA _id{}", " | WHERE a == 1".repeat(n))
         }),
@@ -149,6 +150,22 @@ fn long_valid_inputs_are_linear() {
         }),
         ("many indices", |n| {
             format!("FROM {}", vec!["logs-*"; n].join(", "))
+        }),
+        ("many inner queries", |n| {
+            format!(
+                "FROM a | WHERE {}",
+                vec!["KQL(\"a:1 and b:2\")"; n].join(" OR ")
+            )
+        }),
+        ("a long inner query", |n| {
+            format!("FROM a | WHERE KQL(\"{}\")", vec!["a:1"; n].join(" or "))
+        }),
+        // Each finding was placed by a scan of its line, which is not ASCII.
+        ("findings in a long inner query", |n| {
+            format!(
+                "FROM logs-* | WHERE KQL(\"{}\")",
+                vec!["source.ip:é😀"; n].join(" or ")
+            )
         }),
     ];
     for (name, build) in cases {
