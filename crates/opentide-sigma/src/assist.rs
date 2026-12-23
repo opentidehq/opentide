@@ -1091,6 +1091,35 @@ mod tests {
         assert!(!offered.iter().any(|c| c.label == "sysmon"));
     }
 
+    #[test]
+    fn harfanglab_offers_the_event_log_fields_under_a_service_alone() {
+        let source =
+            "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:\n    ";
+        let offered = completions(source, source.len(), Dialect::HarfangLab);
+        let names: Vec<&str> = offered.iter().map(|c| c.label.as_str()).collect();
+        // The `eventlog` family the tenant accepts (#4197), with none it refuses (#4199).
+        for field in [
+            "EventID",
+            "LogName",
+            "TargetUserName",
+            "LogonType",
+            "Channel",
+        ] {
+            assert!(names.contains(&field), "{field}: {names:?}");
+        }
+        for field in ["Computer", "Message", "Provider", "CommandLine"] {
+            assert!(!names.contains(&field), "{field}");
+        }
+        let logon = offered.iter().find(|c| c.label == "LogonType");
+        assert_eq!(
+            logon.and_then(|c| c.detail.as_deref()),
+            Some("field of windows security")
+        );
+        // Under another product, a listed service offers no field.
+        let linux = source.replace("windows", "linux");
+        assert!(completions(&linux, linux.len(), Dialect::HarfangLab).is_empty());
+    }
+
     const PROCESS: &str =
         "title: t\nlogsource:\n  category: process_creation\n  product: windows\n";
 

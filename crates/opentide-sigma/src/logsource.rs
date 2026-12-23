@@ -167,7 +167,9 @@ pub(crate) fn fields(
         Dialect::HarfangLab => {
             // An empty service names no event log (`harfanglab_sigma_empty`).
             let service = service.filter(|s| !s.is_empty());
-            let event_log = service.is_some() || category == Some(HARFANGLAB_EVENT_LOG);
+            // Event log members are Windows fields: a service's or `eventlog`'s, on `windows`.
+            let event_log = product == Some(HARFANGLAB_SERVICE_PRODUCT)
+                && (service.is_some() || category == Some(HARFANGLAB_EVENT_LOG));
             match (product, category, service) {
                 (Some(p), Some(c), _) => Logsource {
                     fields: ctx.catalog.fields(Some(p), Some(c), None),
@@ -175,14 +177,12 @@ pub(crate) fn fields(
                     event_log,
                     closed: false,
                 },
-                // A Windows service has the fields of `eventlog`, and the tenant refuses another.
+                // A Windows service has the `eventlog` family, and the tenant refuses another field.
                 (Some(p), None, Some(s))
                     if p == HARFANGLAB_SERVICE_PRODUCT && HARFANGLAB_SERVICES.contains(&s) =>
                 {
                     Logsource {
-                        fields: ctx
-                            .catalog
-                            .fields(Some(p), Some(HARFANGLAB_EVENT_LOG), None),
+                        fields: ctx.catalog.harfanglab_service_fields(),
                         name: name(Some(p), None, Some(s)),
                         event_log,
                         closed: true,
@@ -259,7 +259,7 @@ fn standard(
     }
 }
 
-/// A `service` with no `category` is a log source of its own, with the fields of `eventlog`
+/// A `service` with no `category` is a log source of its own, with the `eventlog` field family
 /// ([`fields`]).
 fn harfanglab(
     ctx: &Ctx,
@@ -597,8 +597,8 @@ mod tests {
     }
 
     /// #4205, the fields of a HarfangLab rule. `event_data.` and `user_data.` members are fields
-    /// of a service or of `eventlog`, and an error elsewhere (refused on linux and on
-    /// `process_creation`). A service with no `category` has the fields of `eventlog`, and the
+    /// of a Windows service or of `eventlog`, and an error elsewhere (refused on linux and on
+    /// `process_creation`). A service with no `category` has the `eventlog` family, and the
     /// tenant refuses another (an error).
     #[test]
     fn harfanglab_scopes_event_log_members_to_a_service_or_eventlog() {
@@ -635,21 +635,6 @@ mod tests {
                 );
             }
         }
-        // Under a service alone: the fields of `eventlog` and its families, and no other.
-        for field in ["EventID", "LogName", "ProcessImage", "AgentVersion"] {
-            assert_eq!(
-                unknown_fields(service, field, Dialect::HarfangLab),
-                [],
-                "{field}"
-            );
-        }
-        for field in ["NoSuchField", "CommandLine", "event_dataTargetUserName"] {
-            assert_eq!(
-                unknown_fields(service, field, Dialect::HarfangLab),
-                [Severity::Error],
-                "{field}"
-            );
-        }
         // Under a category the catalogue's departures stay warnings, and only the prefix with
         // its dot is a member.
         for field in [
@@ -668,12 +653,80 @@ mod tests {
         for at in [
             "{product: windows, service: windefend}",
             "{product: linux, service: security}",
+            "{product: linux, service: auditd}",
         ] {
             assert_eq!(unknown_fields(at, "NoSuchField", Dialect::HarfangLab), []);
+        }
+        // Event log members are Windows fields: a service under another product does not make
+        // them fields of a category it lists.
+        for at in [
+            "{product: linux, category: process_creation, service: auditd}",
+            "{product: linux, category: process_creation, service: security}",
+        ] {
+            assert_eq!(
+                unknown_fields(at, "event_data.TargetUserName", Dialect::HarfangLab),
+                [Severity::Error],
+                "{at}"
+            );
         }
         assert_eq!(
             unknown_fields(pair, "event_data.TargetUserName", Dialect::Standard),
             [Severity::Hint]
         );
+    }
+
+    /// #4205, #4197, #4199: a Windows service with no `category` has the `eventlog` family the
+    /// tenant accepts and the shared families; the tenant refuses any other field (an error).
+    #[test]
+    fn harfanglab_gives_a_service_alone_the_eventlog_family() {
+        let unknown_fields = |logsource: &str, field: &str, dialect: Dialect| {
+            let source = format!(
+                "title: t\nlogsource: {logsource}\ndetection:\n  s:\n    {field}: a\n  condition: s\n"
+            );
+            findings(&source, dialect)
+                .into_iter()
+                .filter(|f| f.code == codes::SIGMA_UNKNOWN_FIELD)
+                .map(|f| f.severity)
+                .collect::<Vec<_>>()
+        };
+        let service = "{product: windows, service: security}";
+        // Under a service alone: the `eventlog` family the tenant accepts (#4197's recording),
+        // the families of `windows/eventlog`, and no other.
+        for field in [
+            "EventID",
+            "LogName",
+            "TargetUserName",
+            "LogonType",
+            "Channel",
+            "SubjectUserName",
+            "ServiceName",
+            "ProcessImage",
+            "AgentVersion",
+        ] {
+            assert_eq!(
+                unknown_fields(service, field, Dialect::HarfangLab),
+                [],
+                "{field}"
+            );
+        }
+        // The seven the tenant refuses on `eventlog` (#4199) are not members.
+        for field in [
+            "NoSuchField",
+            "CommandLine",
+            "event_dataTargetUserName",
+            "Computer",
+            "Keywords",
+            "Level",
+            "Message",
+            "Opcode",
+            "Provider",
+            "Task",
+        ] {
+            assert_eq!(
+                unknown_fields(service, field, Dialect::HarfangLab),
+                [Severity::Error],
+                "{field}"
+            );
+        }
     }
 }
