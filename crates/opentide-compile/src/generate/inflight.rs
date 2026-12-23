@@ -1512,6 +1512,14 @@ mod pull_request_tests {
             assert_eq!(pull.url, "https://github.com/owner/repo.x/pull/17");
             assert_eq!(unnamed(&described, Ci::Azure, false), None);
         }
+        // Blanks around a value are not part of it.
+        let mut padded = on_github_with("BUILD_REPOSITORY_NAME", " owner/repo.x ");
+        padded[2].1 = " 17 ";
+        let described = change(&env_of(&padded), Ci::Azure, "p", None, "t");
+        assert_eq!(
+            pull_request(&described).map(|pull| (pull.number, pull.url)),
+            Some((17, "https://github.com/owner/repo.x/pull/17".to_owned()))
+        );
         // Azure Repos' pull request stays under the `azure` forge.
         let tfs = on_github_with("BUILD_REPOSITORY_PROVIDER", "TfsGit");
         let pull = pull_request(&change(&env_of(&tfs), Ci::Azure, "p", None, "t")).unwrap();
