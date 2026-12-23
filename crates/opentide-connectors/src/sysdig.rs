@@ -2512,23 +2512,21 @@ async fn replace(
     // The rule this change made under an earlier name is not retired here (row
     // 3c): under a marked rule that takes its place in the binding, it leaves
     // its policies (#4535).
-    let leaves = client.kept.is_some()
-        && rule.disable
-        && !old.tuning
-        && own_replacement(client, &old, outcome).is_some();
+    let leaves = rule.disable && !old.tuning && own_replacement(client, &old, outcome).is_some();
     let targets = replacement_targets(client, rule).await?;
     let mut todo: Vec<String> = targets
         .iter()
         .map(|(id, name)| format!("add the new rule to policy '{name}' ({id})"))
         .collect();
+    let left = leaves.then_some(&old.name);
+    let copied = (copy.is_some() && rule.disable).then_some(&rule.name);
+    todo.extend(
+        left.into_iter()
+            .chain(copied)
+            .map(|name| format!("remove '{name}' from the policies that hold it")),
+    );
     if client.kept.is_none() {
         todo.extend(retire_steps(&old));
-    }
-    if leaves {
-        todo.push(format!(
-            "remove '{}' from the policies that hold it",
-            old.name
-        ));
     }
     let mut steps = Steps::new(todo);
     let new_id = match &copy {
@@ -2543,7 +2541,11 @@ async fn replace(
         // The binding stays as recorded until the marked rule takes it: a
         // failure leaves the rerun every policy either rule has to leave.
         outcome.binding = None;
-        left.map_err(|failure| steps.unfinished(failure, true))?;
+        if let Err(failure) = left {
+            // Not adopted yet: no event says it is.
+            outcome.marked.clear();
+            return Err(steps.unfinished(failure, client.has_landed()));
+        }
         steps.next();
     }
     // Recorded at once, in no policy, the old rule pending: a step that
@@ -2570,6 +2572,7 @@ async fn replace(
         reconcile(client, rule, recorded, outcome)
             .await
             .map_err(|failure| steps.unfinished(failure, true))?;
+        steps.next();
     }
     let switched = Switch {
         name: &rule.name,
@@ -2582,7 +2585,18 @@ async fn replace(
     switched
         .run(client, rule, &mut steps, outcome)
         .await
-        .map_err(|failure| steps.unfinished(failure, true))
+        .map_err(|failure| steps.unfinished(failure, true))?;
+    if leaves
+        && let Some(warning) = (outcome.warnings.iter_mut())
+            .rev()
+            .find(|warning| Some(warning.event) == client.kept)
+    {
+        warning.detail = format!(
+            "{}; rule {} ('{}'), which this change made before, is disabled",
+            warning.detail, old.id, old.name
+        );
+    }
+    Ok(())
 }
 
 /// The rule the shard binds, when a run that keeps it takes it back
@@ -3185,8 +3199,9 @@ async fn unrecorded(
     }
     let detail = if rule.disable {
         format!(
-            "the rule is still active in policies deployment state does not record, which \
+            "the rule '{}' is still active in policies deployment state does not record, which \
              deploy leaves alone: {}; remove it there by hand to stop it",
+            rule.name,
             others.join(", ")
         )
     } else {

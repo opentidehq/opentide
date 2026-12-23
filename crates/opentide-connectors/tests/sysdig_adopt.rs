@@ -1434,6 +1434,14 @@ fn a_kept_disable_that_adopts_a_third_name_disables_the_rule_the_change_made() {
         if shard == "42" {
             assert_eq!(binding.recorded.replaces.as_ref().unwrap().id, "42");
             assert_eq!(ran.warnings(), ["deployment_state_shard_kept"]);
+            let warning = &ran.done().warnings[0].message;
+            assert!(warning.contains("rule 42 ('Rule before')"), "{warning}");
+            assert!(
+                warning.ends_with(
+                    "rule 43 ('Rule between'), which this change made before, is disabled"
+                ),
+                "{warning}"
+            );
         }
     }
 }
@@ -1467,7 +1475,8 @@ fn a_kept_disable_of_a_third_name_cut_short_is_finished_by_the_rerun() {
             "{}",
             failure.message
         );
-        let next = match ran.partial().sysdig() {
+        let partial = ran.result.as_ref().unwrap_err().partial.as_deref();
+        let next = match partial.and_then(DeployOutcome::sysdig) {
             None => disabling_third_name("42"),
             Some(binding) => bound(Operation::Disable, &binding.id)
                 .with_recorded(Some(binding.recorded.clone()))
