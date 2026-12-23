@@ -132,7 +132,7 @@ proof fn lemma_more(of: Seq<Name<'_>>, one: Name<'_>)
 }
 
 /// What a plan's own list holds is what its name leads to.
-proof fn lemma_by_name(plans: Vec<(String, Plan)>, free: Seq<Vec<Name<'_>>>, j: int)
+pub(crate) proof fn lemma_by_name(plans: Vec<(String, Plan)>, free: Seq<Vec<Name<'_>>>, j: int)
     requires
         each_once(first_names(named_plans_of(plans))),
         0 <= j < plans@.len(),

@@ -23,6 +23,7 @@
 
 mod address;
 mod alert;
+mod check;
 mod constant;
 mod form;
 mod free;
@@ -49,6 +50,7 @@ mod whole;
 mod words;
 
 pub use address::{Network, network};
+pub use check::{Fault, Where, check};
 pub use json::{Json, Kind};
 pub use module::*;
 pub use moment::{duration, time};
