@@ -1,149 +1,100 @@
 //! Verus: out of scope (rule 3): caching and coalescing glue over an async load, no arithmetic or invariant a proof would state
 //!
-//! One marker listing per tenant per run, shared by every rule an adopting
-//! connector deploys (#4228).
+//! One listing per tenant per run, shared by every rule an adopting connector
+//! deploys (#4228, #4305; deployment-state, "The listing").
 //!
 //! [`adopt::deploy`](super::adopt::deploy) asks its `find` for the ids of the
-//! rules carrying *one* rule's marker, once per rule. A platform that can only
-//! list the whole tenant would then read the tenant once per rule. A connector
-//! holds a [`Listings`] for the run instead: its `find` calls [`Listings::get`]
-//! with the tenant's name and a `load` that reads the tenant once and returns
-//! every marker found ([`Marked`]); [`Marked::for_marker`] then answers for the
-//! rule's [`Listing`].
+//! rules carrying *one* rule's marker, once per rule, on platforms that can
+//! only list the whole tenant. A connector holds a [`Listings`] for the run:
+//! `find` calls [`Listings::get`] with a `load` that reads the tenant, and
+//! looks its marker up in what it returns. `T` is what the connector keeps of
+//! a tenant, usually a `Vec` of its rules ([`ListedRule`]).
 //!
-//! - Callers for one tenant coalesce on one load: the first runs `load`, the
-//!   others wait for its answer (a caller dropped mid-load hands the load to the
-//!   next waiter). Tenants load independently and concurrently.
-//! - A failed load is cached for the run, as the failure it was: every later
-//!   rule of the tenant fails the same way without reading the tenant again.
-//!   [`DeployError`] is not `Clone` (it can hold the connector's error), so the
-//!   cache keeps its scope, failure and further failures, and rebuilds an
-//!   equivalent [`DeployError`] for each caller; an interrupt is kept as an
-//!   interrupt, but the connector's own error and the partial outcome are
-//!   not kept (a listing has none to keep). [`Listings::invalidate`] forgets a
-//!   failure too.
-//! - [`Listings::record`] adds a rule the run created, so a later rule with
-//!   the same marker finds it, and [`Listings::invalidate`] drops a tenant's
-//!   listing so that the next [`Listings::get`] reads it afresh, a read that
-//!   begins after the call (a create whose outcome is unknown, then looked up).
+//! - **One load at a time per tenant.** Callers wait for the one running and
+//!   read what it kept; a caller dropped mid-load hands the turn to the next.
+//!   Tenants load at once.
+//! - **A failed load keeps nothing**: its caller gets the error as `load`
+//!   gave it, the listing kept before it (if any) stays, and the next caller,
+//!   one that waited included, loads again: a rule must not inherit another's
+//!   transient failure. A connector that keeps a failure for the run says so.
+//!   Either it is part of what a listing is (`T` is a `Result`: `HarfangLab`'s
+//!   capped and short listings, which every caller of the run reads), or
+//!   [`Listings::keep_failure`] holds it beside the listing (Datadog's
+//!   refusals and rate limits: they fail the later lookups by marker, while a
+//!   listing that settles a create or a `404` is still tried).
+//! - **What the run writes is noted**: [`Listings::record`] adds a rule it
+//!   created, [`Listings::forget`] drops one it deleted or found gone. A note
+//!   made while a load runs is applied to its answer too, which may have been
+//!   read before the write. With no listing kept and none running there is
+//!   nothing to note: the next load reads the tenant after the write.
+//! - **[`Listings::after`]** is [`Listings::get`] for a caller that needs a
+//!   listing begun after a [`Moment`] (a create sent, a `404` answered): the
+//!   kept one when it was, else a new one, which replaces it.
+//! - **[`Listings::invalidate`]** starts a run afresh. A load still running
+//!   answers its own callers and is not kept.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tokio::sync::OnceCell;
-
-use super::adopt::Listing;
-use crate::ConnectorError;
-use crate::connector::{DeployError, DeployFailure, DeployScope};
-
-/// What one read of a tenant found: the rules carrying an opentide marker,
-/// by marker, or why the read cannot say. The tenant-wide counterpart of
-/// [`Listing`], which is one rule's slice of it ([`Marked::for_marker`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Marked {
-    /// The whole listing was read: the ids of the rules that carry each
-    /// marker (the rule's UUID), in the order the tenant listed them. A
-    /// marker no rule carries is absent.
-    Complete(HashMap<String, Vec<String>>),
-    /// The listing reached the platform's page cap with more to read, after
-    /// `read` rules (as [`Listing::Capped`]).
-    Capped {
-        /// The rules read before the cap.
-        read: usize,
-    },
-    /// The listing ended with fewer rules read than the tenant reported (as
-    /// [`Listing::Short`]).
-    Short {
-        /// The rules read.
-        read: usize,
-        /// The rules the tenant reported.
-        total: usize,
-    },
+/// A rule of a listing, told by its id on the tenant.
+pub trait ListedRule: Clone + Send + Sync + 'static {
+    /// Whether this is the rule *id*.
+    fn is(&self, id: &str) -> bool;
 }
 
-impl Marked {
-    /// The slice of this listing for the rule whose marker is `uuid`: the ids
-    /// carrying it (none: an empty [`Listing::Complete`]), or the capped and
-    /// short shapes as they are, which say nothing of any marker.
-    #[must_use]
-    pub fn for_marker(&self, uuid: &str) -> Listing {
-        match self {
-            Self::Complete(by_marker) => {
-                Listing::Complete(by_marker.get(uuid).cloned().unwrap_or_default())
-            }
-            Self::Capped { read } => Listing::Capped { read: *read },
-            Self::Short { read, total } => Listing::Short {
-                read: *read,
-                total: *total,
-            },
-        }
-    }
-
-    /// `id` as a rule carrying `uuid`, once: only on a complete listing.
-    fn add(&mut self, uuid: &str, id: &str) {
-        if let Self::Complete(by_marker) = self {
-            let ids = by_marker.entry(uuid.to_owned()).or_default();
-            if !ids.iter().any(|seen| seen == id) {
-                ids.push(id.to_owned());
-            }
-        }
+impl ListedRule for opentide_compile::marker::Marked {
+    fn is(&self, id: &str) -> bool {
+        self.id == id
     }
 }
 
-/// A failed load, as much of it as can be reproduced for every caller.
-#[derive(Debug)]
-struct Failed {
-    scope: DeployScope,
-    failure: DeployFailure,
-    more: Vec<DeployFailure>,
-    interrupted: bool,
+/// A point of the run, in loads begun before it ([`Listings::now`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment(u64);
+
+/// A change to a tenant's listing, applied to the kept one and again to the
+/// answer of a load it was made during.
+type Note<T> = Box<dyn Fn(&mut T) + Send>;
+
+/// One tenant's listing for the run.
+struct Slot<T> {
+    /// Held by the caller that loads.
+    turn: tokio::sync::Mutex<()>,
+    state: Mutex<State<T>>,
 }
 
-impl Failed {
-    fn of(error: &DeployError) -> Self {
-        Self {
-            scope: error.scope,
-            failure: error.failure.clone(),
-            more: error.more.clone(),
-            interrupted: error.is_interrupted(),
-        }
-    }
-
-    fn rebuild(&self) -> DeployError {
-        let mut error = match self.scope {
-            DeployScope::Tenant => DeployError::tenant(self.failure.clone()),
-            _ => DeployError::rule(self.failure.clone()),
-        }
-        .with_more(self.more.clone());
-        if self.interrupted {
-            error.connector = Some(Box::new(ConnectorError::Cancelled));
-        }
-        error
-    }
+struct State<T> {
+    /// The listing, and which load it is ([`Listings::begun`]).
+    kept: Option<(u64, Arc<T>)>,
+    /// What was noted since the last load began.
+    notes: Vec<Note<T>>,
+    failure: Option<String>,
 }
 
-/// One tenant's slot: the load, run once, and what it holds now.
-#[derive(Default)]
-struct Slot {
-    /// Set when the load finished: `Ok` when `state.marked` holds the listing.
-    loaded: OnceCell<Result<(), Failed>>,
-    state: Mutex<State>,
-}
-
-#[derive(Default)]
-struct State {
-    marked: Option<Arc<Marked>>,
-    /// Rules recorded before the load finished, applied to it when it does:
-    /// the load may have read the tenant before the create.
-    pending: Vec<(String, String)>,
-}
-
-/// The listings of one run, by tenant name. Held by a connector and shared by
+/// The listings of one run, by tenant key. Held by a connector and shared by
 /// reference between its concurrent deploys; see the module.
-#[derive(Default)]
-pub struct Listings {
-    tenants: Mutex<HashMap<String, Arc<Slot>>>,
+pub struct Listings<T> {
+    /// How many loads have begun, whatever the tenant.
+    begun: AtomicU64,
+    tenants: Mutex<BTreeMap<String, Arc<Slot<T>>>>,
+}
+
+impl<T> Default for Listings<T> {
+    fn default() -> Self {
+        Self {
+            begun: AtomicU64::new(0),
+            tenants: Mutex::default(),
+        }
+    }
+}
+
+/// Names no tenant and none of its rules.
+impl<T> std::fmt::Debug for Listings<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Listings").finish_non_exhaustive()
+    }
 }
 
 /// `mutex`'s data, whether or not a holder panicked: the guarded values are
@@ -152,96 +103,142 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl Listings {
-    /// No tenant read yet.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+impl<T: Clone> Listings<T> {
+    /// The slot of *tenant*, when anything asked for its listing this run.
+    fn known(&self, tenant: &str) -> Option<Arc<Slot<T>>> {
+        locked(&self.tenants).get(tenant).cloned()
     }
 
-    fn slot(&self, tenant: &str) -> Arc<Slot> {
-        Arc::clone(locked(&self.tenants).entry(tenant.to_owned()).or_default())
+    fn slot(&self, tenant: &str) -> Arc<Slot<T>> {
+        let new = || {
+            Arc::new(Slot {
+                turn: tokio::sync::Mutex::new(()),
+                state: Mutex::new(State {
+                    kept: None,
+                    notes: Vec::new(),
+                    failure: None,
+                }),
+            })
+        };
+        Arc::clone(
+            locked(&self.tenants)
+                .entry(tenant.to_owned())
+                .or_insert_with(new),
+        )
     }
 
-    /// The listing of `tenant`, read by `load` if no caller has read it yet
-    /// this run (callers meanwhile wait for that read rather than start their
-    /// own): the listing the tenant held when the read ran, plus the rules
-    /// [`Listings::record`]ed since.
+    /// This moment: a listing begun [`after`](Self::after) it reads whatever
+    /// the tenant did before it.
+    pub fn now(&self) -> Moment {
+        Moment(self.begun.load(Ordering::SeqCst))
+    }
+
+    /// *tenant*'s listing of the run: the kept one, else *load*'s.
     ///
     /// # Errors
     ///
-    /// What `load` failed with, for this caller and for every later one this
-    /// run, until [`Listings::invalidate`] (see the module for what of the
-    /// error is kept).
-    pub async fn get<Load, Loaded>(
+    /// *load*'s, which is not kept.
+    pub async fn get<E, Loaded>(
         &self,
         tenant: &str,
-        load: Load,
-    ) -> Result<Arc<Marked>, DeployError>
+        load: impl FnOnce() -> Loaded,
+    ) -> Result<Arc<T>, E>
     where
-        Load: FnOnce() -> Loaded,
-        Loaded: Future<Output = Result<Marked, DeployError>>,
+        Loaded: Future<Output = Result<T, E>>,
+    {
+        self.after(tenant, Moment(0), load).await
+    }
+
+    /// *tenant*'s listing begun after *moment*: the kept one when it was,
+    /// else *load*'s, which replaces it.
+    ///
+    /// # Errors
+    ///
+    /// *load*'s, which is not kept; the listing kept before it stays.
+    pub async fn after<E, Loaded>(
+        &self,
+        tenant: &str,
+        moment: Moment,
+        load: impl FnOnce() -> Loaded,
+    ) -> Result<Arc<T>, E>
+    where
+        Loaded: Future<Output = Result<T, E>>,
     {
         let slot = self.slot(tenant);
-        let loaded = slot
-            .loaded
-            .get_or_init(|| async {
-                match load().await {
-                    Ok(mut marked) => {
-                        let mut state = locked(&slot.state);
-                        for (uuid, id) in state.pending.drain(..) {
-                            marked.add(&uuid, &id);
-                        }
-                        state.marked = Some(Arc::new(marked));
-                        Ok(())
-                    }
-                    Err(error) => Err(Failed::of(&error)),
-                }
-            })
-            .await;
-        match loaded {
-            Ok(()) => locked(&slot.state)
-                .marked
-                .clone()
-                .ok_or_else(|| unreachable_state(tenant)),
-            Err(failed) => Err(failed.rebuild()),
-        }
-    }
-
-    /// `id` as a rule of `tenant` carrying the marker `uuid`, a rule this run
-    /// created: later [`Listings::get`]s include it, so the same marker looked
-    /// up again this run finds the rule instead of creating it twice. A
-    /// listing not read yet gets it when it is; one that is capped, short or
-    /// failed is unchanged (it says nothing of any marker). Recording the same
-    /// id twice is one record.
-    pub fn record(&self, tenant: &str, uuid: &str, id: &str) {
-        let slot = self.slot(tenant);
+        let _turn = slot.turn.lock().await;
+        let begun = {
+            let mut state = locked(&slot.state);
+            if let Some((begun, listing)) = &state.kept
+                && *begun > moment.0
+            {
+                return Ok(Arc::clone(listing));
+            }
+            // Those of an earlier load, which failed or was dropped, or
+            // were made since it ended, are on the tenant by now.
+            state.notes.clear();
+            self.begun.fetch_add(1, Ordering::SeqCst) + 1
+        };
+        let mut listing = load().await?;
         let mut state = locked(&slot.state);
-        if let Some(marked) = state.marked.as_mut() {
-            Arc::make_mut(marked).add(uuid, id);
-        } else if slot.loaded.get().is_none() {
-            state.pending.push((uuid.to_owned(), id.to_owned()));
+        for note in state.notes.drain(..) {
+            note(&mut listing);
         }
+        let listing = Arc::new(listing);
+        state.kept = Some((begun, Arc::clone(&listing)));
+        Ok(listing)
     }
 
-    /// Forget `tenant`'s listing, and its failure if it failed: the next
-    /// [`Listings::get`] runs its `load` afresh. A caller that created a rule
-    /// and needs a listing that includes it calls this after the create, then
-    /// gets. A load already running is not interrupted and its waiters get its
-    /// answer, which may predate the create: only a [`Listings::get`] begun
-    /// after this call is promised a read begun after it.
+    /// Applies *note* to *tenant*'s listing: the kept one, and that of a
+    /// load now running.
+    fn note(&self, tenant: &str, note: impl Fn(&mut T) + Send + 'static) {
+        let Some(slot) = self.known(tenant) else {
+            return;
+        };
+        let mut state = locked(&slot.state);
+        if let Some((_, listing)) = &mut state.kept {
+            note(Arc::make_mut(listing));
+        }
+        state.notes.push(Box::new(note));
+    }
+
+    /// Keeps *why* the tenant's rules could not be listed until
+    /// [`Listings::invalidate`], for the connector to read
+    /// ([`Listings::failure`]) before it asks for the listing: neither
+    /// [`Listings::get`] nor [`Listings::after`] reads it (see the module).
+    pub fn keep_failure(&self, tenant: &str, why: String) {
+        locked(&self.slot(tenant).state).failure = Some(why);
+    }
+
+    /// The failure [`Listings::keep_failure`] kept for *tenant*.
+    pub fn failure(&self, tenant: &str) -> Option<String> {
+        locked(&self.known(tenant)?.state).failure.clone()
+    }
+
+    /// Forgets *tenant*'s listing and its kept failure: a run reads the
+    /// tenant as this run finds it
+    /// ([`Deployer::begin`](crate::connector::Deployer::begin)).
     pub fn invalidate(&self, tenant: &str) {
         locked(&self.tenants).remove(tenant);
     }
 }
 
-/// The error for a loaded slot with no listing, which `get` cannot reach:
-/// a failure of the tenant's lookup rather than a panic.
-fn unreachable_state(tenant: &str) -> DeployError {
-    DeployError::rule(DeployFailure::new(
-        "lookup_failed",
-        format!("the marker listing of tenant {tenant} is not available"),
-    ))
+impl<R: ListedRule> Listings<Vec<R>> {
+    /// *rule*, created on *tenant* by this run under *id*: a later lookup of
+    /// its marker finds it, once, rather than create a second.
+    pub fn record(&self, tenant: &str, id: &str, rule: R) {
+        let id = id.to_owned();
+        self.note(tenant, move |rules| {
+            rules.retain(|listed| !listed.is(&id));
+            rules.push(rule.clone());
+        });
+    }
+
+    /// The rule *id*, deleted on *tenant* or found gone by this run: a later
+    /// lookup does not find what is no longer there.
+    pub fn forget(&self, tenant: &str, id: &str) {
+        let id = id.to_owned();
+        self.note(tenant, move |rules| rules.retain(|listed| !listed.is(&id)));
+    }
 }
 
 #[cfg(test)]
