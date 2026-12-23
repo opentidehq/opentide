@@ -682,8 +682,10 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         newest: newest_runs(&records, cx.now),
         // A change named on the command line is the event run's: no other
         // change goes stale in it (staleness stands in for the forge on the
-        // schedule). An unread record already stops every delete.
-        stale_before: if args.closed_unmerged.is_empty() {
+        // schedule). An unread record already stops every delete, and may
+        // hold a newer run of a change: while one is, nothing is stale, so
+        // no change list is edited on staleness's strength either.
+        stale_before: if args.closed_unmerged.is_empty() && unread.is_empty() {
             stale_before(cx.now, policy.inflight_max_age())
         } else {
             jiff::Timestamp::MIN
