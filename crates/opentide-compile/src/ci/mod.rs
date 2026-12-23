@@ -78,6 +78,26 @@ impl Provider {
         }
     }
 
+    /// The file of the staging cleanup (`staging_cleanup`, deployment-state
+    /// CI requirement 10), when it is a file of its own: its triggers (a
+    /// closed pull request, a schedule) never start the deploy pipeline's
+    /// jobs. GitLab's job is in `.gitlab-ci.yml`, behind its own schedule.
+    pub fn cleanup_path(self) -> Option<&'static str> {
+        match self {
+            Self::GitHub => Some(".github/workflows/opentide-staging-cleanup.yml"),
+            Self::GitLab => None,
+            Self::Azure => Some("opentide-staging-cleanup.yml"),
+        }
+    }
+
+    fn cleanup_template(self) -> Option<&'static str> {
+        match self {
+            Self::GitHub => Some("cleanup-github.yml.j2"),
+            Self::GitLab => None,
+            Self::Azure => Some("cleanup-azure.yml.j2"),
+        }
+    }
+
     fn drift_template(self) -> Option<&'static str> {
         match self {
             Self::GitHub => Some("drift-github.yml.j2"),
@@ -112,6 +132,16 @@ const STAGING_DRY_RUN: &str = "opentide deploy --dry-run --strategy PREVIEW";
 /// The staging job's deploy; its inflight records are then published to the
 /// default branch (deployment-state CI requirement 9).
 const STAGING_DEPLOY: &str = "opentide deploy --strategy PREVIEW --skip-unconfigured";
+
+/// The staging cleanup's schedule (UTC): once a day, outside the hours most
+/// pipelines start at.
+pub const STAGING_CLEANUP_CRON: &str = "37 4 * * *";
+
+/// The staging cleanup's retire (deployment-state CI requirement 10): on a
+/// schedule it takes no change, and deletes every `displaced` and
+/// `duplicates` id and the copies of a change gone stale
+/// (`inflight_max_age`).
+const STAGING_RETIRE: &str = "opentide deploy retire-staging";
 
 /// The production job's preview of its deploy: a RELEASE plan that shows
 /// the rules whose file the push deleted retired (`--prune`, #1713).
@@ -779,6 +809,37 @@ pub fn render_drift(options: &Options) -> Result<Option<(&'static str, String)>,
     Ok(Some((path, format!("{}\n", text.trim_end_matches('\n')))))
 }
 
+/// The staging cleanup's file, when the pipeline has the staging job and
+/// the provider keeps the cleanup in a file of its own: its path and its
+/// text. `None` without `--staging`, and on GitLab, whose `staging_cleanup`
+/// job is in the pipeline [`render`] writes.
+///
+/// # Errors
+///
+/// A template that does not render.
+pub fn render_cleanup(options: &Options) -> Result<Option<(&'static str, String)>, RenderError> {
+    let (Some(path), Some(template)) = (
+        options.provider.cleanup_path(),
+        options.provider.cleanup_template(),
+    ) else {
+        return Ok(None);
+    };
+    if !options.staging {
+        return Ok(None);
+    }
+    let env = environment_from(&SOURCES);
+    let fail = |source| RenderError {
+        provider: options.provider.name(),
+        source,
+    };
+    let text = env
+        .get_template(template)
+        .map_err(fail)?
+        .render(values(options))
+        .map_err(fail)?;
+    Ok(Some((path, format!("{}\n", text.trim_end_matches('\n')))))
+}
+
 /// The pipeline `options` describe, as its file holds it.
 ///
 /// # Errors
@@ -846,7 +907,15 @@ fn environment_from(sources: &'static [(&'static str, String)]) -> Environment<'
     env
 }
 
-const TEMPLATES: [(&str, &str); 6] = [
+const TEMPLATES: [(&str, &str); 8] = [
+    (
+        "cleanup-github.yml.j2",
+        include_str!("templates/cleanup-github.yml.j2"),
+    ),
+    (
+        "cleanup-azure.yml.j2",
+        include_str!("templates/cleanup-azure.yml.j2"),
+    ),
     (
         "drift-github.yml.j2",
         include_str!("templates/drift-github.yml.j2"),
@@ -1846,6 +1915,27 @@ fn drift_header(options: &Options, names: &[String]) -> String {
     header
 }
 
+/// The first lines of the staging cleanup's own file: how to regenerate it,
+/// what it does, and the variables it maps.
+fn cleanup_header(options: &Options, names: &[String]) -> String {
+    // The cleanup maps the staging deploy's credentials only, never the
+    // share job's.
+    let without_sharing = Options {
+        sharing_credentials: Vec::new(),
+        ..options.clone()
+    };
+    let mut header = header(&without_sharing, names);
+    header.push_str(
+        "# The staging cleanup: opentide deploy retire-staging deletes the staging copies of a pull request that closed without merging (on a schedule, once the change is stale: inflight_max_age, 14 days by default), then publishes the inflight records it changed to the default branch. Regenerated with the pipeline; --no-staging removes it.\n",
+    );
+    if options.provider == Provider::Azure {
+        header.push_str(&format!(
+            "# Create a pipeline from this file in Azure DevOps. It runs on the schedule {STAGING_CLEANUP_CRON} (UTC).\n"
+        ));
+    }
+    header
+}
+
 /// Whether the header's `regenerate with` line of `text` holds `flag`.
 fn records(text: &str, flag: &str) -> bool {
     text.trim_start_matches('\u{feff}')
@@ -1918,8 +2008,9 @@ fn header(options: &Options, names: &[String]) -> String {
     if options.drift && options.provider == Provider::GitLab {
         let drift = &options.drift_options;
         header.push_str(&format!(
-            "# --drift: create a pipeline schedule on the default branch (CI/CD > Schedules) with the cron {} (UTC) and the variable OPENTIDE_DRIFT=true; any other schedule starts nothing.\n",
-            shell_word(&drift.schedule)
+            "# --drift: create a pipeline schedule on the default branch (CI/CD > Schedules) with the cron {} (UTC) and the variable OPENTIDE_DRIFT=true; any other schedule{} starts nothing.\n",
+            shell_word(&drift.schedule),
+            if options.staging { " but the staging cleanup's" } else { "" }
         ));
         if drift.issue || drift.fix_pr {
             header.push_str(&format!(
@@ -1938,6 +2029,11 @@ fn header(options: &Options, names: &[String]) -> String {
                 }
             ));
         }
+    }
+    if options.staging && options.provider == Provider::GitLab {
+        header.push_str(&format!(
+            "# Staging cleanup: create a pipeline schedule on the default branch (CI/CD > Schedules), for example with the cron '{STAGING_CLEANUP_CRON}' (UTC), and the variable OPENTIDE_STAGING_CLEANUP=true; it deletes the staging copies of merge requests that closed without merging once they are stale (inflight_max_age, 14 days by default).\n"
+        ));
     }
     if backtests && options.provider == Provider::GitLab {
         header.push_str(
@@ -1990,6 +2086,7 @@ fn values(options: &Options) -> Value {
     let header_names = header_secret_names(options);
     let deploy_names = secret_names(options);
     let drift_names = drift_secret_names(options);
+    let cleanup_header = cleanup_header(options, &deploy_names);
     let header = header(options, &header_names);
     let restore = match options.provider {
         Provider::GitLab => trusted_config("\"$CI_DEFAULT_BRANCH\""),
@@ -2027,6 +2124,9 @@ fn values(options: &Options) -> Value {
         app_token => options.app_token,
         drift => options.drift,
         drift_header => drift_header(options, &drift_names),
+        cleanup_header => cleanup_header,
+        cleanup_cron => STAGING_CLEANUP_CRON,
+        staging_retire => STAGING_RETIRE,
         drift_run => drift_run(options),
         drift_credentials => drift_names,
         drift_strategy => options.drift_options.strategy.name(),

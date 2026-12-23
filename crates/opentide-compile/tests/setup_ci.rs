@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use opentide_compile::Json;
-use opentide_compile::ci::{Options, Provider, render};
+use opentide_compile::ci::{Options, Provider, render, render_cleanup};
 
 fn cases() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ci");
@@ -149,6 +149,40 @@ fn pipelines_match_the_recording() {
             ));
         } else if let Some(difference) = first_difference(&recorded, &rendered) {
             problems.push(format!("{name}: {difference}"));
+        }
+        // The staging cleanup's own file (GitHub, Azure), recorded beside
+        // the pipeline as `<case>.cleanup.yml`; none for GitLab or without
+        // the staging job.
+        let cleanup = case.with_extension("cleanup.yml");
+        let recorded = std::fs::read_to_string(&cleanup).ok();
+        let rendered = render_cleanup(&options).unwrap().map(|(_, text)| text);
+        if let (Some(dir), Some(rendered)) = (std::env::var_os("OPENTIDE_CI_RENDERED"), &rendered) {
+            std::fs::write(
+                Path::new(&dir).join(format!("{name}.cleanup.yml")),
+                rendered,
+            )
+            .unwrap();
+        }
+        match (recorded, rendered) {
+            (None, None) => {}
+            (Some(recorded), Some(rendered)) => {
+                if let Some(difference) = first_difference(&recorded, &rendered) {
+                    problems.push(format!("{name} (cleanup): {difference}"));
+                }
+            }
+            (recorded, rendered) => problems.push(format!(
+                "{name}: a cleanup file is {} but {}",
+                if recorded.is_some() {
+                    "recorded"
+                } else {
+                    "not recorded"
+                },
+                if rendered.is_some() {
+                    "rendered"
+                } else {
+                    "not rendered"
+                }
+            )),
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n\n"));
