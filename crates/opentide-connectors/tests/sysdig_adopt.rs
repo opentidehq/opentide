@@ -35,6 +35,8 @@ struct Held {
     create: Option<u16>,
     /// A rule held whose read answers `404` all the same.
     unread: Option<i64>,
+    /// The policy updates taken before one is answered `400`.
+    policy_fails_after: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -178,6 +180,14 @@ impl wiremock::Respond for Stand {
                 ResponseTemplate::new(200).set_body_json(policy(&held))
             }
             ("PUT", "/api/v2/policies/7", _) => {
+                match held.policy_fails_after {
+                    Some(0) => {
+                        held.policy_fails_after = None;
+                        return ResponseTemplate::new(400).set_body_string("boom");
+                    }
+                    Some(left) => held.policy_fails_after = Some(left - 1),
+                    None => {}
+                }
                 let sent = body();
                 held.policy_names = sent["ruleNames"]
                     .as_array()
@@ -1375,6 +1385,99 @@ fn a_kept_disable_with_a_replacement_pending_keeps_the_old_rule_beside_the_copy(
     assert_eq!(ran.count("DELETE"), 0, "{:?}", ran.calls);
     assert_eq!(stand.policy_names(), [OLD]);
     assert!(stand.rule(42).is_some());
+}
+
+const BETWEEN: &str = "Rule between";
+
+/// A disable that renames the rule a third time in a run that keeps the
+/// shard's rule: 43, which the run goes by, is recorded as [`BETWEEN`] in
+/// policy 7 with the shard's 42 as `replaces`.
+fn disabling_third_name(shard: &str) -> DeployRequest {
+    let pending = recorded(BETWEEN).replacing(Some(
+        opentide_workspace::state::sysdig::Replaced::new("42", OLD),
+    ));
+    bound(Operation::Disable, "43")
+        .with_recorded(Some(pending))
+        .keeping_bound(kept())
+        .with_shard_bound(shard)
+}
+
+/// The shard's 42, 43 of [`BETWEEN`], and the marked rule 9 of the third name,
+/// all three in policy 7.
+fn third_name_stand() -> Stand {
+    let stand = Stand::new();
+    old_rule_and_copy(&stand);
+    stand.hold(43, BETWEEN, &[MARK], json!({}));
+    stand.arm(|held| held.policy_names.push(BETWEEN.to_owned()));
+    stand
+}
+
+/// #4535: 43 is the rule this change made under an earlier name. Under a marked
+/// rule of the third name it leaves its policies too: nothing else would stop
+/// it before the change closes. The shard's rule stays where it is.
+#[test]
+fn a_kept_disable_that_adopts_a_third_name_disables_the_rule_the_change_made() {
+    for (shard, running) in [
+        ("42", &[OLD][..]),
+        // The shard binds 43 itself: it is production's and keeps running.
+        ("43", &[OLD, BETWEEN][..]),
+    ] {
+        let stand = third_name_stand();
+        let ran = run(&stand, disabling_third_name(shard));
+        assert_eq!(ran.done().remote_id.as_deref(), Some("9"), "{shard}");
+        assert_eq!(ran.count("DELETE"), 0, "{:?}", ran.calls);
+        assert!(stand.rule(42).is_some() && stand.rule(43).is_some());
+        assert_eq!(stand.policy_names(), running, "{shard}: {:?}", ran.calls);
+        let binding = ran.done().sysdig().unwrap();
+        assert_eq!(binding.recorded.name, NAME, "{shard}");
+        assert!(binding.recorded.policies.is_empty(), "{shard}");
+        if shard == "42" {
+            assert_eq!(binding.recorded.replaces.as_ref().unwrap().id, "42");
+            assert_eq!(ran.warnings(), ["deployment_state_shard_kept"]);
+        }
+    }
+}
+
+/// #4535: a tuning this change made leaves no policy: its name there is the
+/// tuned rule's.
+#[test]
+fn a_kept_disable_that_adopts_a_third_name_leaves_a_tunings_base_rule_running() {
+    let stand = third_name_stand();
+    stand.hold_tuning(43, BETWEEN, &[]);
+    let mut request = disabling_third_name("42");
+    request.recorded = request.recorded.map(|recorded| recorded.with_tuning(true));
+    let ran = run(&stand, request);
+    assert_eq!(ran.done().remote_id.as_deref(), Some("9"));
+    assert_eq!(stand.policy_names(), [OLD, BETWEEN], "{:?}", ran.calls);
+}
+
+/// #4535: whichever policy update fails, the rerun from what the run recorded
+/// still takes both rules out of the policy.
+#[test]
+fn a_kept_disable_of_a_third_name_cut_short_is_finished_by_the_rerun() {
+    for taken in [0, 1] {
+        let stand = third_name_stand();
+        stand.arm(|held| held.policy_fails_after = Some(taken));
+        let ran = run(&stand, disabling_third_name("42"));
+        let failure = &ran.result.as_ref().unwrap_err().failure;
+        assert_eq!(failure.code, "sysdig_deploy_partial", "{taken}");
+        assert_eq!(
+            failure.message.contains("remove 'Rule between' from"),
+            taken == 0,
+            "{}",
+            failure.message
+        );
+        let next = match ran.partial().sysdig() {
+            None => disabling_third_name("42"),
+            Some(binding) => bound(Operation::Disable, &binding.id)
+                .with_recorded(Some(binding.recorded.clone()))
+                .keeping_bound(kept())
+                .with_shard_bound("42"),
+        };
+        let ran = run(&stand, next);
+        assert_eq!(ran.done().remote_id.as_deref(), Some("9"), "{taken}");
+        assert_eq!(stand.policy_names(), [OLD], "{taken}: {:?}", ran.calls);
+    }
 }
 
 /// #4507: with a replacement pending too, a new rule the tenant still lists is
