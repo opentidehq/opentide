@@ -2283,6 +2283,119 @@ impl Deployer for Elastic {
             Ok(done)
         })
     }
+
+    /// A closed change's staging copy (elastic 1.9, retiring a closed pull
+    /// request): `GET <base>?rule_id=<id>`, then `DELETE` on the same URL,
+    /// only for the rule whose `rule_id` is the rule's uuid, that carries
+    /// the whole tag `opentide` and that is not an Elastic prebuilt rule.
+    /// Kibana's own rule-not-found, to the read or the delete, is gone.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or is not that rule, or a `DELETE` Kibana refuses
+    /// (the rule's failure: the caller keeps the binding); a refused key, a
+    /// gateway or a connection that fails (the tenant's).
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::StagedDelete,
+    ) -> BoxFuture<'a, Result<crate::connector::Retired, DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+}
+
+/// The marker tag deploy writes first in every rule's `tags`, exactly.
+const RETIRE_MARKER_TAG: &str = "opentide";
+
+impl Elastic {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &crate::connector::StagedDelete,
+    ) -> Result<crate::connector::Retired, DeployError> {
+        use crate::connector::Retired;
+        let tenant = cx.tenant.label.tenant.as_str();
+        let id = request.id();
+        if id != request.uuid() {
+            return Ok(Retired::Left(format!(
+                "Elastic rule_id {id:?} is not proven opentide's: retire deletes only the \
+                 rule_id {:?}, the rule's own uuid",
+                request.uuid()
+            )));
+        }
+        let tenant_failure = |error: ElasticError| elastic_tenant_failure(error, tenant);
+        let failed = |status: u16, message: String| {
+            DeployError::rule(
+                DeployFailure::new(
+                    "tenant_refused",
+                    format!("{message}; rule {id} of tenant {tenant:?} is left for the next run"),
+                )
+                .with_status(status)
+                .with_field("platform", PLATFORM)
+                .with_field("tenant", tenant),
+            )
+        };
+        let client = client(cx).map_err(|error| tenant_failure(error.into()))?;
+        let url = client.rule_query(id);
+        let get = client
+            .get_rule(cx, id)
+            .await
+            .map_err(|error| tenant_failure(error.into()))?;
+        tenant_refused_lookup(cx, &get).map_err(tenant_failure)?;
+        let remote = match get.status {
+            404 if is_rule_not_found(&get) => return Ok(Retired::Gone),
+            200 => get.json(),
+            status => return Err(failed(status, http_error_text(&get, &url))),
+        };
+        // A `200` that is not this rule (a proxy's `{}`) proves nothing:
+        // nothing is deleted on it.
+        let Some((remote, tags)) = remote.and_then(|remote| {
+            let tags = match remote.get("rule_id").and_then(Json::as_str) {
+                Some(rule_id) if rule_id == id => match remote.get("tags") {
+                    Some(Json::Array(tags)) => tags.clone(),
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            Some((remote, tags))
+        }) else {
+            return Err(failed(
+                200,
+                format!("Kibana's answer for rule_id {id} is not that rule"),
+            ));
+        };
+        if !tags
+            .iter()
+            .any(|tag| tag.as_str() == Some(RETIRE_MARKER_TAG))
+        {
+            return Ok(Retired::Left(format!(
+                "Elastic rule {id} does not carry the marker tag {RETIRE_MARKER_TAG:?}: not \
+                 proven opentide's"
+            )));
+        }
+        if is_prebuilt_rule(&remote) {
+            return Ok(Retired::Left(format!(
+                "Elastic rule {id} is an Elastic prebuilt rule: not proven opentide's"
+            )));
+        }
+        let deleted = client
+            .delete_rule(cx, id)
+            .await
+            .map_err(|error| tenant_failure(error.into()))?;
+        match deleted.status {
+            200..=299 => Ok(Retired::Deleted),
+            404 if is_rule_not_found(&deleted) => Ok(Retired::Gone),
+            status => {
+                tenant_refused_lookup(cx, &deleted).map_err(tenant_failure)?;
+                Err(failed(status, http_error_text(&deleted, &url)))
+            }
+        }
+    }
 }
 
 /// A deploy's failure that is not a rule's answer: the tenant's. A refused
