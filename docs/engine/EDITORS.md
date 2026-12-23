@@ -72,6 +72,22 @@ const clientOptions: LanguageClientOptions = {
 
 TextMate scopes ([#195](https://github.com/opentidehq/language-server/issues/195)): `highlights/generated/esql.tmLanguage.json` is `source.opentide.esql`. VS Code keeps one grammar per scope, so a second `source.esql` would replace Elastic's grammar or be replaced by it. `highlights/generated/cql.tmLanguage.json` is `source.opentide.cql` for the same reason: Cassandra CQL extensions already contribute `source.cql`, so CrowdStrike's CQL starts in the opentide namespace, and `yara.tmLanguage.json` is `source.opentide.yara` because the YARA extensions contribute `source.yara`. The other grammars keep `source.<id>` (`source.kql`, `source.spl`, `source.eql`, `source.kuery`, `source.lucene`, `source.falco`, `source.exabeam`, and `source.yaral`, which yara-l-1.0 names so it differs from Google's own `source.yara-l`) and Tide objects `source.opentide-yaml`. No published extension we know of contributes those scopes. Renaming them would break every editor that already includes them, for no collision. A grammar moves to `source.opentide.<id>` when one is found to collide, as ES|QL did, in the same change as its CHANGELOG entry. The scope is not a HighlightSpec capture: renaming it leaves `highlights/spec.toml` at its version, and every capture keeps its TextMate scope. `opentide_highlight::tm_scope_name` gives each grammar's scope.
 
+## WASI hosts
+
+Each release carries the language server as a WASI module, `opentide-lsp-wasm32-wasip1.wasm`. Under wasmtime, compile it once when you install it and start the compiled file:
+
+```bash
+wasmtime compile opentide-lsp-wasm32-wasip1.wasm -o opentide-lsp.cwasm
+wasmtime run --allow-precompiled --dir / -S inherit-env opentide-lsp.cwasm --stdio
+```
+
+A start from the compiled file maps it into memory. `wasmtime run` on the `.wasm` finds the compiled module in wasmtime's own cache, but hashes the module and decompresses the cached copy on every start: first diagnostics took 192 ms that way and 59 ms from the compiled file ([the measurements](../internal/perf-wasi-cold-start-2026-11-22.md#the-models-schemas-are-data-not-code-4263)).
+
+- Compile again after you update the module or wasmtime: wasmtime refuses a file that another version compiled.
+- `--allow-precompiled` runs the file as native code without checking it, so use it only on a file you compiled yourself.
+
+A Node host compiles the module once per process with `WebAssembly.compile` and starts each server from it.
+
 ## Structure providers
 
 `initialize` advertises these providers. The behavior below is

@@ -1,6 +1,6 @@
 //! The JSON Schema of each configuration TOML file and the router keyed by
 //! file name (UC-1.8b, #900), from the
-//! configuration models' derived [`JsonSchema`] (schemars), never from a
+//! configuration models' derived schemas ([`super::model_schemas`]), never from a
 //! hand-written schema.
 //!
 //! Each schema is the model's schemars schema (draft 2020-12) with every
@@ -12,22 +12,13 @@
 //! The documents accept and refuse what the models' derived schemas do, and
 //! their text is schemars'.
 
-use schemars::generate::SchemaSettings;
 use schemars::transform::Transform;
-use schemars::{JsonSchema, Schema};
 use serde_json::{Map, Value, json};
 
-use crate::configuration::backtest::BacktestConfiguration;
 use crate::configuration::checks::{FILE_MODELS, GENERIC_PLATFORM_FILE};
-use crate::configuration::models::{
-    BitdefenderConfiguration, CarbonBlackCloudConfiguration, CrowdstrikeConfiguration,
-    DatadogConfiguration, DeploymentConfiguration, DocumentationConfiguration,
-    ElasticConfiguration, ExabeamConfiguration, GoogleSecopsConfiguration, GraylogConfiguration,
-    HarfangLabConfiguration, MicrosoftDefenderConfiguration, PLATFORMS, PathsConfiguration,
-    PlatformConfiguration, SentinelConfiguration, SentinelOneConfiguration, SharingConfiguration,
-    SplunkConfiguration, SysdigConfiguration, VisibilityConfig,
-};
+use crate::configuration::models::PLATFORMS;
 
+use super::model_schemas;
 use super::schema::StripFrameworkKeywords;
 
 /// The dialect every configuration schema declares.
@@ -66,46 +57,13 @@ pub fn configuration_schema_name(file_key: &str) -> String {
     format!("{}.schema.json", stem.replace('/', "."))
 }
 
-/// The schemars schema of `T`, draft 2020-12.
-pub fn model_schema<T: JsonSchema>() -> Schema {
-    SchemaSettings::draft2020_12()
-        .into_generator()
-        .into_root_schema_for::<T>()
-}
-
-/// The derived schema of the model behind `file_key`, or `None` for a key
-/// that names none.
-fn raw(file_key: &str) -> Option<Schema> {
-    Some(match file_key {
-        "paths.toml" => model_schema::<PathsConfiguration>(),
-        "deployment.toml" => model_schema::<DeploymentConfiguration>(),
-        "visibility.toml" => model_schema::<VisibilityConfig>(),
-        "documentation.toml" => model_schema::<DocumentationConfiguration>(),
-        "sharing.toml" => model_schema::<SharingConfiguration>(),
-        "backtest.toml" => model_schema::<BacktestConfiguration>(),
-        "platforms/sentinel.toml" => model_schema::<SentinelConfiguration>(),
-        "platforms/splunk.toml" => model_schema::<SplunkConfiguration>(),
-        "platforms/carbon_black_cloud.toml" => model_schema::<CarbonBlackCloudConfiguration>(),
-        "platforms/sentinel_one.toml" => model_schema::<SentinelOneConfiguration>(),
-        "platforms/microsoft_defender.toml" => model_schema::<MicrosoftDefenderConfiguration>(),
-        "platforms/crowdstrike.toml" => model_schema::<CrowdstrikeConfiguration>(),
-        "platforms/harfanglab.toml" => model_schema::<HarfangLabConfiguration>(),
-        "platforms/elastic.toml" => model_schema::<ElasticConfiguration>(),
-        "platforms/sysdig.toml" => model_schema::<SysdigConfiguration>(),
-        "platforms/bitdefender.toml" => model_schema::<BitdefenderConfiguration>(),
-        "platforms/exabeam.toml" => model_schema::<ExabeamConfiguration>(),
-        "platforms/google_secops.toml" => model_schema::<GoogleSecopsConfiguration>(),
-        "platforms/graylog.toml" => model_schema::<GraylogConfiguration>(),
-        "platforms/datadog.toml" => model_schema::<DatadogConfiguration>(),
-        GENERIC_PLATFORM_FILE => model_schema::<PlatformConfiguration>(),
-        _ => return None,
-    })
-}
-
 /// The JSON Schema of one configuration file,
 /// or `None` for a key that names no model.
 pub fn configuration_schema(file_key: &str) -> Option<Value> {
-    let mut schema = raw(file_key)?;
+    if !file_key.ends_with(".toml") {
+        return None;
+    }
+    let mut schema = model_schemas::schema(file_key)?;
     StripFrameworkKeywords.transform(&mut schema);
     let title = if file_key == GENERIC_PLATFORM_FILE {
         "platforms/<id>.toml"

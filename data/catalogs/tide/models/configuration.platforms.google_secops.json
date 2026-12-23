@@ -1,0 +1,367 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GoogleSecopsConfiguration",
+  "description": "Merged `platforms/google_secops.toml`.",
+  "type": "object",
+  "properties": {
+    "modifiers": {
+      "description": "Deploy-time rule modifiers.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Modifier"
+      }
+    },
+    "platform": {
+      "description": "Platform identity.",
+      "$ref": "#/$defs/PlatformIdentity",
+      "default": {
+        "description": "",
+        "enabled": false,
+        "name": null
+      }
+    },
+    "tenants": {
+      "description": "The platform's `[[tenants]]`: one per tenant a rule can be deployed to.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/GoogleSecopsTenant"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "GoogleSecopsBacktest": {
+      "description": "`[tenants.backtest]` for Google Security Operations.",
+      "type": "object",
+      "properties": {
+        "credentials": {
+          "description": "Replaces `setup`'s `credentials` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "GoogleSecopsDeletion": {
+      "description": "`deletion`: what DELETION does to a Google SecOps rule.",
+      "oneOf": [
+        {
+          "description": "`archive`.",
+          "type": "string",
+          "const": "archive"
+        },
+        {
+          "description": "`delete`.",
+          "type": "string",
+          "const": "delete"
+        }
+      ]
+    },
+    "GoogleSecopsSetup": {
+      "description": "`[tenants.setup]` for Google Security Operations.",
+      "type": "object",
+      "properties": {
+        "credentials": {
+          "description": "A $NAME placeholder for a service-account key, as a JSON document or a path to one.\nWithout it, Application Default Credentials (workload identity, gcloud auth).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "pattern": "^\\$"
+        },
+        "data_access_scope": {
+          "description": "A data access scope id, sent as scope on create and update.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "deletion": {
+          "description": "DELETION: archive the rule (keeps its detections and the binding), or delete it without\nforce.",
+          "$ref": "#/$defs/GoogleSecopsDeletion",
+          "default": "archive"
+        },
+        "endpoint": {
+          "description": "The regional service endpoint. Default: https://<location>-chronicle.googleapis.com.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "instance": {
+          "description": "The SecOps customer id (a UUID).",
+          "type": "string",
+          "minLength": 1
+        },
+        "location": {
+          "description": "The instance's region: us, eu, europe, or a Google Cloud region such as europe-west2.",
+          "type": "string",
+          "minLength": 1
+        },
+        "project": {
+          "description": "The Google Cloud project bound to the SecOps instance, id or number.",
+          "type": "string",
+          "minLength": 1
+        },
+        "ssl": {
+          "description": "Verify the tenant's TLS certificate.",
+          "$ref": "#/$defs/SslValue",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "location",
+        "instance"
+      ]
+    },
+    "GoogleSecopsTenant": {
+      "description": "`[[tenants]]` for Google Security Operations.",
+      "type": "object",
+      "properties": {
+        "backtest": {
+          "description": "`[tenants.backtest]`: the credentials a backtest reads in place of\n`setup`'s, and, for Datadog, `native_jobs`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GoogleSecopsBacktest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "description": "What the tenant is.",
+          "type": "string",
+          "default": ""
+        },
+        "manual": {
+          "description": "Only rules whose platform block lists this tenant reach it.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Tenant name a rule's platform block may list.",
+          "type": "string",
+          "minLength": 1
+        },
+        "setup": {
+          "description": "Connection settings.",
+          "$ref": "#/$defs/GoogleSecopsSetup"
+        },
+        "strategies": {
+          "description": "Status strategies the tenant accepts; `None` for both.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Strategies"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "setup"
+      ]
+    },
+    "Modifier": {
+      "description": "`[[modifiers]]`: edits of a rule's platform block, made as the rule is\nsent to a tenant, when the conditions hold. Each operation is a table of\nthe block's fields, nested as the block nests them\n([`super::modifiers`]).",
+      "type": "object",
+      "properties": {
+        "conditions": {
+          "description": "When the modifier applies.",
+          "$ref": "#/$defs/ModifierConditions"
+        },
+        "description": {
+          "description": "What the modifier is for.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "Fields to set to these values where the rule leaves them unset.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "name": {
+          "description": "Modifier name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "Text fields to write this text before.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "set": {
+          "description": "Fields to set to these values.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "suffix": {
+          "description": "Text fields to write this text after.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "unset": {
+          "description": "Fields to remove: `<field> = true`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conditions"
+      ]
+    },
+    "ModifierConditions": {
+      "description": "`[modifiers.conditions]`: every condition set must hold. The checks the\nmodel cannot state (an empty list, `default` beside another condition, a\nstatus or tenant that does not exist) are\n[`super::modifiers::read`]'s.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "`true` alone: apply to every rule.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "flags": {
+          "description": "Flags it applies to: the rule's platform block has one of them in its `flags`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "description": "Statuses it applies to: the `status` of the rule's platform block is one of them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "tenants": {
+          "description": "Names of the tenants it applies to.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlatformIdentity": {
+      "description": "`[platform]`: whether the platform is loaded and deployed to, and what it is\ncalled.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What the platform is.",
+          "type": "string",
+          "default": ""
+        },
+        "enabled": {
+          "description": "Load and deploy to this platform.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Display name of the platform.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "SslValue": {
+      "description": "A tenant `ssl`: a boolean, a `$NAME` placeholder, or a boolean word.",
+      "anyOf": [
+        {
+          "description": "A boolean.",
+          "type": "boolean"
+        },
+        {
+          "description": "A placeholder.",
+          "type": "string",
+          "pattern": "^\\$"
+        },
+        {
+          "description": "A word.",
+          "type": "string",
+          "pattern": "^\\s*([tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]|1|[fF][aA][lL][sS][eE]|[nN][oO]|[oO][fF][fF]|0)\\s*$"
+        }
+      ]
+    },
+    "Strategies": {
+      "description": "A tenant's `strategies`: a list of at least one, or one strategy.",
+      "anyOf": [
+        {
+          "description": "A list.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        {
+          "description": "One strategy.",
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

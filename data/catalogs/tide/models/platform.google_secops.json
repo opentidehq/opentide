@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GoogleSecopsConfig",
+  "type": "object",
+  "properties": {
+    "alerting": {
+      "description": "Whether detections become alerts. Default: `false` under\n`PREVIEW`, `true` under `RELEASE` and `UNIVERSAL`.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "condition": {
+      "description": "YARA-L `condition` section text.",
+      "type": "string",
+      "tide.template.multiline": true,
+      "tide.template.required": true
+    },
+    "contributors": {
+      "description": "Platform contributors.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "enabled": {
+      "description": "Whether this platform block is active.",
+      "type": "boolean",
+      "default": false
+    },
+    "events": {
+      "description": "YARA-L `events` section text.",
+      "type": "string",
+      "tide.template.multiline": true,
+      "tide.template.required": true
+    },
+    "export": {
+      "description": "YARA-L `export` section text.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.multiline": true
+    },
+    "flags": {
+      "description": "Platform flags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "match": {
+      "description": "`group_by`, `window`, and `type` (`hop`, `tumbling`, `sliding` with `pivot` and\n`direction`). Required with two or more event variables.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GoogleSecopsMatch"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "meta": {
+      "description": "Extra meta keys, written after the derived meta in the order given.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "name": {
+      "description": "Platform-specific rule name.",
+      "type": "string",
+      "default": ""
+    },
+    "options": {
+      "description": "`allow_zero_values`, `suppression_window`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GoogleSecopsOptions"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "description": "YARA-L `outcome` section text.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.multiline": true
+    },
+    "priority": {
+      "description": "Same values. Written as meta `priority`. Default: the severity.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "Info",
+            "Low",
+            "Medium",
+            "High",
+            "Critical"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "run_frequency": {
+      "description": "`LIVE`, `LIVE_CUSTOMIZABLE`, `HOURLY_CUSTOMIZABLE`, or `DAILY`. Not sent when omitted: a new\nrule gets Google's default, and an existing rule keeps its own.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "LIVE",
+            "LIVE_CUSTOMIZABLE",
+            "HOURLY_CUSTOMIZABLE",
+            "DAILY"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schedule": {
+      "description": "Schedule customizations, for `LIVE_CUSTOMIZABLE` and `HOURLY_CUSTOMIZABLE` only.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GoogleSecopsSchedule"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema": {
+      "description": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.required": true
+    },
+    "setup": {
+      "description": "YARA-L `setup` section text.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.multiline": true
+    },
+    "severity": {
+      "description": "`Info`, `Low`, `Medium`, `High`, or `Critical`. Written as meta `severity`. Derived from\n`response.alert_severity` when omitted.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "Info",
+            "Low",
+            "Medium",
+            "High",
+            "Critical"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "description": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+      "type": "string"
+    },
+    "tenants": {
+      "description": "Target tenant identifiers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "events",
+    "condition"
+  ],
+  "$defs": {
+    "GoogleSecopsMatch": {
+      "type": "object",
+      "properties": {
+        "direction": {
+          "description": "With `sliding`: `before` or `after`.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "before",
+                "after"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "group_by": {
+          "description": "The placeholders the rule groups by, each `$name`, non-empty, no repeats. Rendered joined\nwith `, `.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "pivot": {
+          "description": "With `sliding`: the event variable the window is anchored on, `$name`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "description": "`hop` (the default) renders `over`, `tumbling` renders `by`, `sliding` renders\n`over … before|after $pivot`.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "hop",
+                "tumbling",
+                "sliding"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "window": {
+          "description": "The match window: `<n>m`, `<n>h`, or `<n>d`. A hop or sliding window is at most `14d`, a\ntumbling window at most `72h`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "group_by",
+        "window"
+      ]
+    },
+    "GoogleSecopsOptions": {
+      "type": "object",
+      "properties": {
+        "allow_zero_values": {
+          "description": "Keep zero values of match placeholders (`false` by default). Rendered\n`allow_zero_values = true`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "suppression_window": {
+          "description": "Suppress repeated detections for this duration (`m`, `h`, `d`). Rendered\n`suppression_window = 1h`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "GoogleSecopsSchedule": {
+      "type": "object",
+      "properties": {
+        "ensure_enrichment_completeness": {
+          "description": "Sent as `scheduleCustomizations.ensureEnrichmentCompleteness`. Google's default when\nomitted.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "late_arriving_data_adjustment": {
+          "description": "A duration (`30m`, `2h`), sent as `scheduleCustomizations.lateArrivingDataAdjustment` in\nseconds (`\"1800s\"`). Google's default when omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

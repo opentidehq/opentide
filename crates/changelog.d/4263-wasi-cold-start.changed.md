@@ -1,0 +1,2 @@
+#### `opentide-lsp`
+- **The WASI language server starts sooner.** The module is 7% smaller (14.8 to 13.8 MB), and under wasmtime a rule's first diagnostics arrive about 10% earlier. If you run it under wasmtime, compile it once with `wasmtime compile` and start the result with `--allow-precompiled`: first diagnostics then take about a third of the time ([Editor hosts](https://github.com/opentidehq/opentide/blob/development/docs/engine/EDITORS.md#wasi-hosts), [#4263](https://github.com/opentidehq/opentide/issues/4263)).

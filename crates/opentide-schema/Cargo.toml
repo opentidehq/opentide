@@ -38,7 +38,9 @@ assets = ["src/opentide/data/vocabulary"]
 [features]
 # What a generator reads of each model that the engine does not: the field types as
 # written and the doc comments (`from_node::Model::FIELD_TYPES`, `DOC`, `FIELD_DOCS`).
-# Only `cargo xtask codegen` turns it on (the Python classes' generator, ADR 0018).
+# It also has `generate::model_schemas` derive each model's schema rather than read the committed
+# file, which codegen writes. Only `cargo xtask codegen` turns it on (the Python classes' generator,
+# ADR 0018).
 reflect = []
 
 [dependencies]

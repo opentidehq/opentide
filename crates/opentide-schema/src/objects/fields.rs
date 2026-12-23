@@ -1,40 +1,32 @@
 //! What the object models say about their fields, read from their JSON
 //! Schemas: the fields that play a catalogue role ([`role_paths`]) and a
-//! field's own `tide.*` keys. The schemas are generated once, on first use.
+//! field's own `tide.*` keys. The schemas are read once, on first use.
 
 use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use crate::generate::model_schemas::schema;
 use crate::objects::role::{FieldRole, fields_with_roles};
-use crate::objects::{
-    ObjectiveV1_0, ObjectiveV1_1, RuleV1_0, RuleV1_1, ThreatVectorV1_0, ThreatVectorV1_1,
-};
+
+/// The object revisions with a model.
+pub const OBJECT_REVISIONS: [&str; 6] = [
+    "rule::1.0",
+    "rule::1.1",
+    "threat::1.0",
+    "threat::1.1",
+    "objective::1.0",
+    "objective::1.1",
+];
 
 /// The object revisions with a model, by identifier, each with its schema.
 fn models() -> &'static [(&'static str, Value)] {
     static MODELS: OnceLock<Vec<(&'static str, Value)>> = OnceLock::new();
     MODELS.get_or_init(|| {
-        vec![
-            ("rule::1.0", schemars::schema_for!(RuleV1_0).to_value()),
-            ("rule::1.1", schemars::schema_for!(RuleV1_1).to_value()),
-            (
-                "threat::1.0",
-                schemars::schema_for!(ThreatVectorV1_0).to_value(),
-            ),
-            (
-                "threat::1.1",
-                schemars::schema_for!(ThreatVectorV1_1).to_value(),
-            ),
-            (
-                "objective::1.0",
-                schemars::schema_for!(ObjectiveV1_0).to_value(),
-            ),
-            (
-                "objective::1.1",
-                schemars::schema_for!(ObjectiveV1_1).to_value(),
-            ),
-        ]
+        OBJECT_REVISIONS
+            .into_iter()
+            .filter_map(|id| Some((id, schema(id)?.to_value())))
+            .collect()
     })
 }
 

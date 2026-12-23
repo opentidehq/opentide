@@ -1,0 +1,408 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PathsConfiguration",
+  "description": "Merged `paths.toml`.",
+  "type": "object",
+  "properties": {
+    "artifacts": {
+      "description": "Generated file names.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Artifacts"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "metaschemas": {
+      "description": "Model family of each object family.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": null
+    },
+    "objects": {
+      "description": "Object families the workspace holds.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "default": null,
+      "items": {
+        "$ref": "#/$defs/ObjectFamily"
+      }
+    },
+    "paths": {
+      "description": "Workspace directories.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WorkspacePaths"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Artifacts": {
+      "description": "`[artifacts]`: the names of the files opentide generates.",
+      "type": "object",
+      "properties": {
+        "exports": {
+          "description": "Export files.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportArtifacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "schemas": {
+          "description": "JSON Schema files.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SchemaArtifacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "templates": {
+          "description": "Template files.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TemplateArtifacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "DocsPaths": {
+      "description": "`[paths.docs]`: the folders `opentide generate docs` writes pages to.",
+      "type": "object",
+      "properties": {
+        "objectives": {
+          "description": "Objective pages.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "root": {
+          "description": "Documentation root.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "rules": {
+          "description": "Rule pages.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "threats": {
+          "description": "Threat pages.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExportArtifacts": {
+      "description": "`[artifacts.exports]`.",
+      "type": "object",
+      "properties": {
+        "attack_layer": {
+          "description": "ATT&CK Navigator layer file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "objects": {
+          "description": "Objects export file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "revisions": {
+          "description": "Revisions export file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExportPaths": {
+      "description": "`[paths.exports]`: the folder the exports are written to.",
+      "type": "object",
+      "properties": {
+        "root": {
+          "description": "Exports folder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "ObjectFamily": {
+      "description": "The object families a configuration can scope (`ObjectFamily`).",
+      "oneOf": [
+        {
+          "description": "`threat`.",
+          "type": "string",
+          "const": "threat"
+        },
+        {
+          "description": "`objective`.",
+          "type": "string",
+          "const": "objective"
+        },
+        {
+          "description": "`rule`.",
+          "type": "string",
+          "const": "rule"
+        }
+      ]
+    },
+    "ObjectPaths": {
+      "description": "`[paths.objects]`: the folder of each object family's YAML files, and the\ngenerated VS Code snippet file.",
+      "type": "object",
+      "properties": {
+        "objective": {
+          "description": "Detection objective folder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "rule": {
+          "description": "Detection rule folder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "snippet_file": {
+          "description": "Generated VS Code snippet file.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "threat": {
+          "description": "Threat vector folder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "OpentidePaths": {
+      "description": "`[paths.opentide]`: where opentide keeps its own files, the generated schemas\nand templates.",
+      "type": "object",
+      "properties": {
+        "root": {
+          "description": "The `.opentide` folder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "schemas": {
+          "description": "Generated JSON Schemas.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "templates": {
+          "description": "Generated templates.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "SchemaArtifacts": {
+      "description": "`[artifacts.schemas]`.",
+      "type": "object",
+      "properties": {
+        "objective": {
+          "description": "Detection objective schema file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "router": {
+          "description": "Object router schema file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "rule": {
+          "description": "Detection rule schema file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "threat": {
+          "description": "Threat vector schema file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "visibility": {
+          "description": "`visibility.toml` schema file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "TemplateArtifacts": {
+      "description": "`[artifacts.templates]`.",
+      "type": "object",
+      "properties": {
+        "objective": {
+          "description": "Detection objective template file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "rule": {
+          "description": "Detection rule template file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "threat": {
+          "description": "Threat vector template file name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "WorkspacePaths": {
+      "description": "`[paths]`: the folders opentide reads objects from and writes files to.",
+      "type": "object",
+      "properties": {
+        "docs": {
+          "description": "Documentation folders.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocsPaths"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exports": {
+          "description": "Exports folder.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportPaths"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "objects": {
+          "description": "Object folders.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectPaths"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "opentide": {
+          "description": "The `.opentide` folder.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpentidePaths"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
