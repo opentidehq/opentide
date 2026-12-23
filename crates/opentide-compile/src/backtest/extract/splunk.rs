@@ -274,7 +274,7 @@ fn span(
         .checked_sub(delay.span)
         .filter(|read| !read.is_zero());
     let Some(read) = read else {
-        if lookback.snapped {
+        if lookback.snapped && fields.latest != Some(earliest.as_str()) {
             return Err(Unsupported::Kind(format!(
                 "scheduling.timerange.earliest {earliest:?} snaps to a boundary, so how much a run \
                  reads up to scheduling.timerange.latest {:?} differs from run to run",
@@ -950,6 +950,7 @@ mod tests {
             ("-1h", "-1h"),
             ("now", "now"),
             ("-0m", "now"),
+            ("@d", "@d"),
         ] {
             let got = run(&block(
                 &format!(
