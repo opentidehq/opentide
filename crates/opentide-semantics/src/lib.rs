@@ -43,3 +43,4 @@ pub mod text;
 pub mod truth;
 pub mod value;
 pub mod words;
+pub mod written;
