@@ -15,7 +15,7 @@ use opentide_connectors::connector::TenantContext;
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{
     self, BindingChange, Client, Content, DefinitionAction, DefinitionDeploy, DefinitionFinish,
-    DefinitionOutcome, PolicyIndex, Retire,
+    DefinitionOutcome, FalcoStaging, PolicyIndex, Retire,
 };
 use opentide_workspace::sysdig_falco::{Key, Kind, StateEntry};
 use serde_json::{Value, json};
@@ -1543,4 +1543,166 @@ fn a_held_port_refuses_once_its_listener_closes_and_no_one_else_binds_it() {
     assert!(tokio_style.is_err());
     drop(held);
     assert!(std::net::TcpListener::bind(address).is_ok());
+}
+
+/// A pull-request run's deploy of *def*, with *recorded_ids* bound by the
+/// state file or the inflight record.
+fn staged(def: DefinitionDeploy, recorded_ids: &[&str]) -> DefinitionDeploy {
+    def.with_staging(Some(FalcoStaging::new(
+        recorded_ids.iter().map(|id| (*id).to_owned()).collect(),
+    )))
+}
+
+const GROUPS_HOOK: &str = "GET /api/secure/falco/macros/groups?name=user_hook";
+
+fn failure_message(outcome: &DefinitionOutcome) -> String {
+    outcome.failure.as_ref().unwrap().message.clone()
+}
+
+/// sysdig-falco 1.3, "Outcomes": two bases of a name are more than a staging
+/// run can tell apart; every id is named and nothing is written. Any other
+/// run keeps `sysdig_falco_name_taken`.
+#[test]
+fn a_staging_create_over_two_bases_of_its_name_is_duplicated_and_writes_nothing() {
+    let stand = Stand::new();
+    for id in [11, 12] {
+        stand.hold(
+            "list",
+            id,
+            "ci_runners",
+            false,
+            json!({"items": ["x"]}),
+            "Secure UI",
+            1,
+        );
+    }
+    let (outcome, sent) = apply(&stand, &staged(list("ci_runners", &["a"]), &[]));
+    assert_eq!(sent, [GROUPS_RUNNERS]);
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_ENTRY_DUPLICATED);
+    let message = failure_message(&outcome);
+    assert!(message.contains("ids 11, 12"), "{message}");
+    assert!(message.contains("tenant 'staging'"), "{message}");
+    assert_eq!(outcome.state, BindingChange::Keep);
+    let (outcome, _) = apply(&stand, &list("ci_runners", &["a"]));
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_NAME_TAKEN);
+    assert_eq!(stand.ids("list"), [11, 12]);
+}
+
+/// One unrecorded base of the name is still `sysdig_falco_name_taken`; in a
+/// staging run the message names the key and the tenant and says what to do
+/// (sysdig-falco 1.3, "A fork, or a run that cannot publish the record").
+#[test]
+fn a_staging_create_over_an_unrecorded_base_is_name_taken_with_what_to_do() {
+    let stand = Stand::new();
+    stand.hold(
+        "list",
+        11,
+        "ci_runners",
+        false,
+        json!({"items": ["x"]}),
+        "Secure UI",
+        1,
+    );
+    let (outcome, sent) = apply(&stand, &staged(list("ci_runners", &["a"]), &[]));
+    assert_eq!(sent, [GROUPS_RUNNERS]);
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_NAME_TAKEN);
+    let message = failure_message(&outcome);
+    for words in [
+        "list 'ci_runners'",
+        "tenant 'staging'",
+        "id 11",
+        "earlier run of this change",
+        "Rerun from a branch of the repository",
+        "delete the list 'ci_runners' in Sysdig on the staging tenant",
+    ] {
+        assert!(message.contains(words), "{words:?} not in {message}");
+    }
+    let (outcome, _) = apply(&stand, &list("ci_runners", &["a"]));
+    assert!(!failure_message(&outcome).contains("Rerun"));
+}
+
+/// An unrecorded append of the name with the entry's text is the copy a lost
+/// record left: a staging run refuses to add a second. One that a file binds,
+/// or one of other text (another team's), does not stop the create; nor does
+/// any of them outside a staging run.
+#[test]
+fn a_staging_append_over_an_unrecorded_one_of_the_same_text_is_duplicated() {
+    let stand = Stand::new();
+    stand.hold(
+        "macro",
+        5,
+        "user_hook",
+        false,
+        json!({"condition": "(never_true)"}),
+        "Secure UI",
+        1,
+    );
+    stand.hold(
+        "macro",
+        6,
+        "user_hook",
+        true,
+        json!({"condition": "or proc.name = ci"}),
+        "Secure UI",
+        1,
+    );
+    let hook = macro_of("user_hook", true, "or proc.name = ci");
+    let (outcome, sent) = apply(&stand, &staged(hook.clone(), &["5"]));
+    assert_eq!(sent, [GROUPS_HOOK]);
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_ENTRY_DUPLICATED);
+    assert!(failure_message(&outcome).contains("ids 6"));
+    assert_eq!(stand.ids("macro"), [5, 6]);
+    // The same append, bound by a file: recorded, so not a duplicate.
+    let (outcome, _) = apply(&stand, &staged(hook.clone(), &["6"]));
+    assert_eq!(outcome.failure, None);
+    assert_eq!(outcome.action, Some(DefinitionAction::Create));
+    // Another team's append (other text) does not stop it.
+    let other = macro_of("user_hook", true, "or proc.name = other");
+    let (outcome, _) = apply(&stand, &staged(other, &[]));
+    assert_eq!(outcome.failure, None);
+    // Outside a staging run, nothing is looked for.
+    let (outcome, _) = apply(&stand, &hook);
+    assert_eq!(outcome.failure, None);
+}
+
+/// A staging lookup that fails writes nothing and is
+/// `sysdig_falco_entry_lookup_failed`, never a create; outside a staging run
+/// the failure keeps its own code.
+#[test]
+fn a_staging_lookup_that_fails_is_lookup_failed_and_never_a_create() {
+    for (body, staging) in [
+        (r#"{"message":"bad"}"#, true),
+        (r#"{"message":"bad"}"#, false),
+    ] {
+        let stand = Stand::new();
+        stand.fail(
+            "GET",
+            "/api/secure/falco/lists/groups?name=ci_runners",
+            400,
+            body,
+            1,
+        );
+        let def = list("ci_runners", &["a"]);
+        let def = if staging { staged(def, &[]) } else { def };
+        let (outcome, sent) = apply(&stand, &def);
+        assert_eq!(sent, [GROUPS_RUNNERS], "{staging}");
+        assert_eq!(
+            failure_code(&outcome) == sysdig::FALCO_ENTRY_LOOKUP_FAILED,
+            staging
+        );
+        assert_eq!(outcome.state, BindingChange::Keep);
+        assert_eq!(stand.ids("list"), Vec::<i64>::new());
+    }
+    // An answer that is not a list of entries fails it too.
+    let stand = Stand::new();
+    stand.fail(
+        "GET",
+        "/api/secure/falco/lists/groups?name=ci_runners",
+        200,
+        r#"{"not":"a list"}"#,
+        1,
+    );
+    let (outcome, _) = apply(&stand, &staged(list("ci_runners", &["a"]), &[]));
+    assert_eq!(failure_code(&outcome), sysdig::FALCO_ENTRY_LOOKUP_FAILED);
+    assert_eq!(stand.ids("list"), Vec::<i64>::new());
 }

@@ -13,3 +13,5 @@ splunk_macro_name_taken: the macro 'corp_hosts' in app search is on tenant prod 
 ## How to fix
 
 Rename the entry, or adopt the macro: record it by hand in `.opentide/states/splunk-macros/<tenant>.json` as `{app, name, arity, owner, sharing}`. The next deploy then updates it like any macro it wrote.
+
+In a pull or merge request run, a macro the tenant's inflight record lists is the workspace's, not this code (`splunk_macro_adopted`). A stanza neither file names is still this code, and the message names the tenant and says what to do: it may be one an earlier run of this change created without publishing its record, from a fork's pipeline for example. Rerun from a branch of the repository instead of a fork, or delete the macro on the staging tenant and rerun.

@@ -494,6 +494,63 @@ pub(crate) fn slashed_record(
 pub(crate) type Owning<'a> = dyn Fn(&opentide_workspace::state::inflight::Change) -> opentide_workspace::state::fold::Merged
     + 'a;
 
+/// Which tenants' name-keyed inflight records a plan reads, and which of
+/// their entries bind (deployment-state "Name-keyed state in pull
+/// requests"). The state file wins over the record for the same key in each.
+#[derive(Clone, Copy)]
+pub(crate) enum Ownership<'a> {
+    /// The state file alone: a push run without `RELEASE`, which records
+    /// nowhere, and a check that plans without the records.
+    StateFile,
+    /// A run that can persist state reads each `RELEASE` tenant's record for
+    /// ownership only: an entry binds while a change not known to be closed
+    /// holds it, as the forge (*ask*) says (deployment-state 1.33).
+    Production(&'a Owning<'a>),
+    /// A pull or merge request run: every tenant's record is its state, and
+    /// each entry it names binds, whatever its changes.
+    PullRequest,
+    /// Drift: a `PREVIEW`-only tenant's record is that tenant's state, read
+    /// as a pull-request run reads it; never another tenant's.
+    PreviewOnly,
+}
+
+impl<'a> Ownership<'a> {
+    /// A run's: [`Ownership::Production`] when it can persist state
+    /// (*persists*, asking *ask*), [`Ownership::PullRequest`] when it records
+    /// in the inflight records (*records*), else the state file alone.
+    pub(crate) fn of(persists: bool, ask: &'a Owning<'a>, records: bool) -> Self {
+        if persists {
+            Self::Production(ask)
+        } else if records {
+            Self::PullRequest
+        } else {
+            Self::StateFile
+        }
+    }
+
+    /// Whether the record of a tenant is read, by whether the tenant accepts
+    /// `RELEASE` (*release*).
+    pub(crate) fn reads(self, release: bool) -> bool {
+        match self {
+            Self::StateFile => false,
+            Self::Production(_) => release,
+            Self::PullRequest => true,
+            Self::PreviewOnly => !release,
+        }
+    }
+
+    /// Whether a record's entry held by *changes* binds.
+    pub(crate) fn binds(self, changes: &[opentide_workspace::state::inflight::Change]) -> bool {
+        match self {
+            Self::Production(ask) => {
+                opentide_workspace::state::fold_named::production_owns(changes, ask)
+            }
+            Self::StateFile => false,
+            Self::PullRequest | Self::PreviewOnly => true,
+        }
+    }
+}
+
 /// The `[[macros]]` and `[[lists]]` of `sysdig.toml` this run deploys to Sysdig
 /// ([`deploy_definitions::plan`]), with the plan's warnings added to
 /// *plan_warnings*. A run narrowed by `--uuid` or `--file` writes only the
@@ -506,7 +563,7 @@ fn falco_definitions(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
     rules: &IndexMap<String, Vec<String>>,
-    owning: Option<&Owning<'_>>,
+    ownership: Ownership<'_>,
 ) -> Result<deploy_definitions::Run, Box<CommandResult>> {
     let run = deploy_definitions::plan(&deploy_definitions::Search {
         workspace,
@@ -517,7 +574,7 @@ fn falco_definitions(
         selecting: args.narrowed(),
         keys: &args.definitions,
         rules,
-        owning,
+        ownership,
     });
     if let Some(issue) = run.issues.first() {
         let message = run
@@ -546,8 +603,15 @@ fn falco_pending(
         || (runs.contains(&StatusStrategy::Release)
             && args.uuids.is_empty()
             && args.files.is_empty()))
-        && falco_definitions(args, workspace, owned, runs, &IndexMap::new(), None)
-            .map_or(true, |run| !run.is_empty())
+        && falco_definitions(
+            args,
+            workspace,
+            owned,
+            runs,
+            &IndexMap::new(),
+            Ownership::StateFile,
+        )
+        .map_or(true, |run| !run.is_empty())
 }
 
 /// The `[[macros]]` of `splunk.toml` this run deploys to Splunk
@@ -563,7 +627,7 @@ fn splunk_macros(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
     rules: &IndexMap<String, Vec<String>>,
-    owning: Option<&Owning<'_>>,
+    ownership: Ownership<'_>,
 ) -> Result<deploy_macros::Run, Box<CommandResult>> {
     let run = deploy_macros::plan(&deploy_macros::Search {
         workspace,
@@ -575,7 +639,7 @@ fn splunk_macros(
         keys: &args.splunk_macros,
         rules,
         env: cx.env,
-        owning,
+        ownership,
     });
     let mut issues = run.issues.clone();
     if issues.is_empty() {
@@ -606,8 +670,16 @@ fn splunk_macros_pending(
         || (runs.contains(&StatusStrategy::Release)
             && args.uuids.is_empty()
             && args.files.is_empty()))
-        && splunk_macros(args, cx, workspace, owned, runs, &IndexMap::new(), None)
-            .map_or(true, |run| !run.is_empty())
+        && splunk_macros(
+            args,
+            cx,
+            workspace,
+            owned,
+            runs,
+            &IndexMap::new(),
+            Ownership::StateFile,
+        )
+        .map_or(true, |run| !run.is_empty())
 }
 
 /// Row 3c (deployment-state 1.22) for a planned *change*: the
@@ -757,20 +829,20 @@ fn definitions_and_macros(
 ) -> Result<(deploy_definitions::Run, deploy_macros::Run), Box<CommandResult>> {
     let rules_of = |platform: &str| targets.get(platform).cloned().unwrap_or_default();
     let ask = |change: &opentide_workspace::state::inflight::Change| states.ask(change);
-    let owning: Option<&Owning<'_>> = persists(
-        workspace.root(),
-        runs,
-        args.persist_state_externally,
-        cx.env,
-    )
-    .then_some(&ask as &Owning<'_>);
+    let root = workspace.root();
+    let persist = args.persist_state_externally;
+    let ownership = Ownership::of(
+        persists(root, runs, persist, cx.env),
+        &ask,
+        records_inflight(root, runs, persist, cx.env),
+    );
     let definitions = falco_definitions(
         args,
         workspace,
         owned,
         runs,
         &rules_of(deploy_definitions::PLATFORM),
-        owning,
+        ownership,
     )?;
     let macros = splunk_macros(
         args,
@@ -779,7 +851,7 @@ fn definitions_and_macros(
         owned,
         runs,
         &rules_of(deploy_macros::PLATFORM),
-        owning,
+        ownership,
     )?;
     Ok((definitions, macros))
 }
@@ -1798,6 +1870,34 @@ impl<'c> Sender<'_, 'c> {
         })
     }
 
+    /// Why a pull or merge request run must not create a name-keyed entry
+    /// (*what*, recorded under `.opentide/inflight/<dir>/`) on *tenant*: its
+    /// CI metadata names no change, so the entry could not be recorded, and
+    /// with no marker to find it by, its next run would refuse it as taken
+    /// (`deployment_state_unpersisted`). `None` in any other run.
+    pub(super) fn unrecordable(
+        &self,
+        tenant: &str,
+        what: &str,
+        dir: &str,
+    ) -> Option<(&'static str, String)> {
+        (self.with_planning(|planning| planning.records_inflight())
+            && self.named_change().is_none())
+        .then(|| {
+            (
+                "deployment_state_unpersisted",
+                format!(
+                    "a create of a {what} on tenant {tenant:?} in this pull or merge request run \
+                     cannot be recorded: the run's CI metadata names no change, so nothing can \
+                     be written to .opentide/inflight/{dir}/{tenant}.json, and the next run \
+                     could not tell the entry from one a person made. The create was refused \
+                     before any vendor call. Run the job on the pull or merge request event, \
+                     or set INFLIGHT_CHANGE_JSON."
+                ),
+            )
+        })
+    }
+
     /// The pull or merge request whose inflight id record *rule*'s bindings
     /// go to (deployment-state 1.23, "Where a binding is recorded"): set on a
     /// pull or merge request run that does not persist state and whose CI
@@ -1807,6 +1907,21 @@ impl<'c> Sender<'_, 'c> {
         &self,
         rule: &opentide_compile::Rule,
     ) -> Option<opentide_workspace::state::inflight::Change> {
+        use opentide_compile::generate::inflight;
+        self.change_at(inflight::object_version(rule.node.node()))
+    }
+
+    /// This pull or merge request run's change for a name-keyed inflight
+    /// record: no `version`, as an entry has no opentide
+    /// `metadata.version` (deployment-state "Name-keyed state in pull
+    /// requests"). `None` in a run that records no inflight state.
+    pub(super) fn named_change(&self) -> Option<opentide_workspace::state::inflight::Change> {
+        self.change_at(0)
+    }
+
+    /// The change of this run at *version* (none below 1), when it records
+    /// inflight state.
+    fn change_at(&self, version: i64) -> Option<opentide_workspace::state::inflight::Change> {
         use opentide_compile::generate::inflight;
         if !self.with_planning(|planning| planning.records_inflight()) {
             return None;
@@ -1824,7 +1939,6 @@ impl<'c> Sender<'_, 'c> {
             .strftime("%Y-%m-%dT%H:%M:%S+00:00")
             .to_string();
         let meta = inflight::change(&text, ci, "", event.as_deref(), &recorded_at);
-        let version = inflight::object_version(rule.node.node());
         inflight::pull_request(&meta).map(|pull| pull.change(version, &recorded_at))
     }
 

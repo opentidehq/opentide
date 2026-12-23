@@ -839,3 +839,122 @@ fn a_404_that_is_not_the_stanzas_not_found_is_the_route_and_not_reached() {
     // The route's failure ends the reads of the tenant: one read only.
     assert_eq!(stand.lines().len(), 1, "{:?}", stand.lines());
 }
+
+/// deployment-state "Drift": on a tenant that only pull requests reach, the
+/// macros inflight record is the tenant's state, read as a pull-request run
+/// reads it: a macro it records is compared, not `not_deployed`. A tenant
+/// that accepts `RELEASE` keeps its state in the state file alone.
+#[test]
+fn on_a_preview_only_tenant_drift_reads_the_macros_the_inflight_record_holds() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let record = fresh_record();
+    for (strategies, read) in [
+        ("[\"PREVIEW\"]", true),
+        ("[\"PREVIEW\", \"RELEASE\"]", false),
+    ] {
+        let stand = Stand::default();
+        stand.put("search", "fresh", "index=x");
+        let (ws, path) = with_record(strategies, &record);
+        let (code, document, err) = drift(&stand, ws.path(), &KIND);
+        if read {
+            assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+            assert!(findings(&document).is_empty(), "{}", document.to_compact());
+            assert_eq!(
+                stand.lines(),
+                ["GET /servicesNS/nobody/search/configs/conf-macros/fresh"]
+            );
+        } else {
+            assert_eq!(
+                findings(&document),
+                [("fresh/0".into(), "not_deployed".into(), vec![], vec![])],
+                "{strategies}"
+            );
+            assert!(stand.lines().is_empty(), "{:?}", stand.lines());
+        }
+        assert!(state(ws.path()).is_none());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            record,
+            "never written"
+        );
+    }
+}
+
+/// `fresh`, defined as `index=x` on `prod`.
+const FRESH: &str = "[[macros]]\nname = \"fresh\"\ndefinition = 'index=x'\ntenants = [\"prod\"]\n";
+
+/// A workspace holding [`FRESH`] on `prod` with *strategies*, and *record* as
+/// the tenant's macros inflight record; the record's path.
+fn with_record(strategies: &str, record: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let ws = workspace(FRESH);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/splunk.toml");
+    let toml = std::fs::read_to_string(&config).unwrap().replace(
+        "strategies = [\"PREVIEW\", \"RELEASE\"]",
+        &format!("strategies = {strategies}"),
+    );
+    std::fs::write(&config, toml).unwrap();
+    let path = ws.path().join(".opentide/inflight/splunk-macros/prod.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, record).unwrap();
+    (ws, path)
+}
+
+/// The macros inflight record that lists `fresh`, staged by change 41.
+fn fresh_record() -> String {
+    serde_json::to_string_pretty(&json!({
+        "entries": [{
+            "app": "search",
+            "arity": 0,
+            "changes": [{
+                "number": 41,
+                "platform": "github",
+                "recorded_at": "2026-12-21T10:15:00+00:00",
+                "url": "https://github.com/o/r/pull/41",
+            }],
+            "name": "fresh",
+            "owner": "nobody",
+            "sharing": "app",
+            "updated": "2026-12-01T00:00:00+00:00",
+        }],
+        "schema": "splunk.macros.inflight::1.0",
+        "tenant": "prod",
+    }))
+    .unwrap()
+}
+
+/// #4571's review, S1: a macro only the inflight record binds on a
+/// `PREVIEW`-only tenant is a pull request's staging copy: `drift fix --to
+/// tenant` reports it, and writes nothing.
+#[test]
+fn drift_fix_only_reports_a_macro_the_inflight_record_alone_binds() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    stand.put("search", "fresh", "index=changed");
+    let record = fresh_record();
+    let (ws, path) = with_record("[\"PREVIEW\"]", &record);
+    let (code, document, err) = drift(&stand, ws.path(), &KIND);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let found = findings(&document);
+    assert_eq!(found.len(), 1, "{}", document.to_compact());
+    assert_eq!(found[0].1, "drifted");
+    assert_eq!(found[0].3, ["inflight_record_staged"]);
+    let mut argv = vec!["fix", "--to", "tenant", "--yes"];
+    argv.extend(KIND);
+    let (code, document, err) = drift(&stand, ws.path(), &argv);
+    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
+    let fixes = document.get("fixes").and_then(Json::as_array).unwrap();
+    assert_eq!(fixes.len(), 1, "{}", document.to_compact());
+    assert_eq!(
+        fixes[0].get("result").and_then(Json::as_str),
+        Some("reported")
+    );
+    assert_eq!(
+        fixes[0].get("reason_code").and_then(Json::as_str),
+        Some("held_by_inflight_record")
+    );
+    assert!(stand.writes().is_empty(), "{:?}", stand.writes());
+    assert!(state(ws.path()).is_none());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), record);
+}

@@ -37,7 +37,6 @@ use opentide_core::splunk_macros::{
 };
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::splunk_macros::{self as file, Entry};
-use opentide_workspace::state::fold_named::production_owns;
 use opentide_workspace::state::inflight::MacrosRecord;
 use opentide_workspace::{OsFs, Workspace};
 
@@ -280,10 +279,9 @@ pub(crate) struct Search<'a> {
     pub rules: &'a IndexMap<String, Vec<String>>,
     /// The environment: a tenant's `setup.app` placeholder.
     pub env: &'a Env,
-    /// What the forge says of a change, when the run can persist state: it
-    /// then reads each `RELEASE` tenant's macros record for ownership
-    /// ([`owned_by_record`]). `None` in a run that cannot.
-    pub owning: Option<&'a crate::commands::deploy_send::Owning<'a>>,
+    /// Which tenants' macros records the plan reads, and which of their
+    /// entries bind ([`owned_by_record`]).
+    pub ownership: crate::commands::deploy_send::Ownership<'a>,
 }
 
 /// *read*'s value, or `None` with its error added to *issues*: the run is
@@ -301,13 +299,19 @@ fn refused_on<T>(
     .ok()
 }
 
-/// What *tenant*'s macros record makes the workspace's in a production run
-/// (deployment-state 1.33, "Production reads the records for ownership";
-/// splunk-macros 1.2): each macro the record lists for a change not known to
-/// be closed, bound by its identity (app, name, arity). Only on a tenant that
-/// accepts `RELEASE`, in a run that can persist state; nothing otherwise. The
-/// deploy then updates the macro, with the checks of a recorded one, and
-/// writes it into the state file; the record is never written.
+/// What *tenant*'s macros record binds, by the run's
+/// [`Ownership`](crate::commands::deploy_send::Ownership): each macro it
+/// binds, by its identity (app, name, arity), with the checks of a recorded
+/// one.
+///
+/// - A production run (deployment-state 1.33, "Production reads the records
+///   for ownership"; splunk-macros 1.2) reads a tenant that accepts
+///   `RELEASE`, for the macros a change not known to be closed holds; it
+///   updates them and writes them into the state file, never the record.
+/// - A pull-request run reads every tenant, every macro: the record is where
+///   it records what it creates, and how a rerun finds it (splunk-macros 1.2,
+///   "Pull-request staging").
+/// - Drift reads a `PREVIEW`-only tenant's, whose state it is.
 ///
 /// # Errors
 ///
@@ -317,11 +321,11 @@ fn owned_by_record(
     search: &Search<'_>,
     tenant: &str,
 ) -> Result<BTreeMap<Identity, StateEntry>, opentide_workspace::state::shard::StateError> {
-    let Some(ask) = search.owning else {
-        return Ok(BTreeMap::new());
-    };
     let tables = plan::tenants(&search.owned.config, &PlatformKey::new(PLATFORM));
-    if !crate::commands::deploy_send::accepts_release(tables, tenant) {
+    let ownership = search.ownership;
+    if !ownership.reads(crate::commands::deploy_send::accepts_release(
+        tables, tenant,
+    )) {
         return Ok(BTreeMap::new());
     }
     let workspace = search.workspace;
@@ -333,7 +337,7 @@ fn owned_by_record(
     Ok(record
         .entries
         .iter()
-        .filter(|entry| production_owns(&entry.changes, ask))
+        .filter(|entry| ownership.binds(&entry.changes))
         .map(|entry| {
             let identity = Identity::new(
                 entry.key.app.clone(),
