@@ -4,6 +4,7 @@
 
 use crate::catalog::Catalog;
 use crate::check::gates::{SyntaxElement, element_span};
+use crate::embedded::InnerTokens;
 use crate::syntax::SyntaxKind as K;
 use crate::tree::{node_name, parent_of, token_name};
 #[cfg(test)]
@@ -13,17 +14,23 @@ use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans};
 use rowan::NodeOrToken;
 use std::sync::OnceLock;
 
-/// The highlight of the tree-sitter leaves `leaves` ([`walk`](crate::check::walk)).
+/// The highlight of the tree-sitter leaves `leaves` ([`walk`](crate::check::walk)): a string
+/// that holds a query has the tokens of `inner`, the query's.
 pub(crate) fn highlight_leaves(
     spec: &HighlightSpec,
     leaves: Vec<SyntaxElement>,
     source: &str,
     catalog: &Catalog,
+    inner: &InnerTokens,
 ) -> Vec<HighlightToken> {
     let mut spans: Vec<(ByteSpan, String)> = Vec::new();
     for element in leaves {
         let span = element_span(&element);
         if span.end <= span.start {
+            continue;
+        }
+        if let Some(tokens) = inner.get(&span.start) {
+            spans.extend_from_slice(tokens);
             continue;
         }
         let Some(capture) = capture(&element) else {

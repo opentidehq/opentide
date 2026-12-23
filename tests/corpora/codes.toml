@@ -450,6 +450,7 @@ query = [
     "kuery_free_text",
     "kuery_looks_like_lucene",
     "kuery_lucene_syntax",
+    "kuery_mixed_operators",
     "kuery_parse_error",
     "kuery_question_mark",
     "kuery_quoted_wildcard",

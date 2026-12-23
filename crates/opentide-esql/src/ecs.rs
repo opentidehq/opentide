@@ -534,6 +534,10 @@ impl<'s> Walker<'s> {
     }
 
     fn function(&mut self, node: &SyntaxNode) {
+        // The fields of the query inside `KQL("…")` or `QSTR("…")` are the indices'.
+        if let Some(query) = crate::embedded::query(node, self.source) {
+            self.out.extend(query.ecs_diagnostics(self.source));
+        }
         let own = parts(node);
         // The name, then the arguments (and an options map).
         let mut kids = nodes(&own).map(|(_, n)| n);

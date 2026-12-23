@@ -26,6 +26,13 @@
 //! (`logs-*`), columns read straight from them are checked against ECS
 //! ([`ecs_diagnostics`]) and the columns `visibility.toml` declares for them.
 //!
+//! # The queries inside `KQL()` and `QSTR()`
+//!
+//! The string of `KQL("…")` is parsed and checked as KQL the way Elasticsearch reads it
+//! ([`opentide_kuery::elasticsearch`]), and the string of `QSTR("…")` as Lucene; the findings
+//! and the highlight are at their place in the string. [`query_at`] gives the query the cursor
+//! is in, for hover and completion.
+//!
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 
@@ -40,6 +47,7 @@ mod catalog_model;
 mod check;
 mod columns;
 mod ecs;
+mod embedded;
 mod highlight;
 // The lexer, the parser and the kinds: public but hidden, as the typed AST, for the crate's
 // corpus, tree and conformance tests (`tests/`). Not an API.
@@ -64,6 +72,7 @@ pub mod version;
 pub use catalog::{Catalog, CommandRow, FunctionRow, Lifecycle, StackVersion, TypeRow};
 pub use columns::{output_columns, removes_column};
 pub use ecs::{ecs_diagnostics, source_indices};
+pub use embedded::{InnerQuery, query_at};
 pub use version::{Availability, RELEASES, StackTarget};
 
 pub use assist::{completions, hover, signature_help};
