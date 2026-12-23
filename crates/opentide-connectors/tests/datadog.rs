@@ -4025,6 +4025,8 @@ async fn an_answer_that_is_not_the_rule_asked_for_fails_and_deletes_nothing() {
     let cases = [
         serde_json::json!({}),
         held(serde_json::json!({"id": "k2p-8vn-4cx"})),
+        // Another rule read deleted is not this one gone.
+        held(serde_json::json!({"id": "k2p-8vn-4cx", "isDeleted": true})),
         held(serde_json::json!({"id": format!("{ID} ")})),
         held(serde_json::json!({"id": ID.to_uppercase()})),
     ];

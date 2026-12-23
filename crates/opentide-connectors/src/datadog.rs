@@ -872,6 +872,15 @@ impl<'a> Session<'a> {
     /// or an [`ApiError`] (drift: Datadog's `404` body does not name the id,
     /// so it cannot be told from a route's).
     async fn read_rule(&self, rule_id: &str, gone_on_404: bool) -> Result<Option<Object>, Failure> {
+        Ok(self
+            .read_held(rule_id, gone_on_404)
+            .await?
+            .filter(|rule| rule.get("isDeleted") != Some(&Json::Bool(true))))
+    }
+
+    /// [`Self::read_rule`], with a rule read `isDeleted: true` returned as
+    /// Datadog holds it, so its `id` can be compared first.
+    async fn read_held(&self, rule_id: &str, gone_on_404: bool) -> Result<Option<Object>, Failure> {
         let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, rule_id)?);
         let action = format!("GET {path}");
         let reply = self
@@ -884,9 +893,7 @@ impl<'a> Session<'a> {
             return Err(api_error(&action, &reply.answer).into());
         }
         match reply.answer.json() {
-            Some(Json::Object(rule)) => {
-                Ok((rule.get("isDeleted") != Some(&Json::Bool(true))).then_some(rule))
-            }
+            Some(Json::Object(rule)) => Ok(Some(rule)),
             _ => Err(ApiError::new(action, reply.answer.status, "the answer is not a rule").into()),
         }
     }
@@ -2876,12 +2883,13 @@ impl Datadog {
                 .into(),
             )
         };
-        let rule = match session.read_rule(id, false).await {
+        let rule = match session.read_held(id, false).await {
             Ok(Some(rule)) => rule,
-            // Read `isDeleted: true`: Datadog's own word that it is gone.
+            // Not read, with no 404 to read as gone.
             Ok(None) => {
-                forget();
-                return Ok(Retired::Gone);
+                return Err(failed(
+                    ApiError::new(format!("GET {RULES_PATH}/{id}"), 404, "no rule").into(),
+                ));
             }
             Err(Failure::Api(error)) if error.status == 404 => {
                 let action = format!("GET {RULES_PATH}/{id}");
@@ -2907,6 +2915,12 @@ impl Datadog {
                 )
                 .into(),
             ));
+        }
+        // Read `isDeleted: true`, once it is this rule: Datadog's own word
+        // that it is gone.
+        if rule.get("isDeleted") == Some(&Json::Bool(true)) {
+            forget();
+            return Ok(Retired::Gone);
         }
         if rule.get("isDefault") == Some(&Json::Bool(true)) {
             return Ok(Retired::Left(format!(
