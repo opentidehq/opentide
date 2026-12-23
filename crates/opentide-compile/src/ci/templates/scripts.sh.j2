@@ -173,12 +173,41 @@ done
     A push rejected while the branch moved is rebased, at most five tries in
     all; a rebase that conflicts is replayed per binding and change
     (`opentide deploy replay-state`). A push refused while the branch did not
-    move is refused for another reason: `staging_record_unpublished`. -#}
-{% macro publish_records(push, fetch, message) -%}
+    move is refused for another reason: `staging_record_unpublished`.
+    Whatever stops it before the records are on the branch (a refusal, a
+    failed fetch, commit or replay), the EXIT trap prints what the run
+    recorded and pushes its commit to `refs/opentide/deployment-state/<commit>`
+    (requirement 6); `side_push` is that push, of `$record_commit`, and
+    `message` the commit's message. -#}
+{% macro publish_records(push, fetch, side_push, message="ci: record staging deployment [skip ci]") -%}
+if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+  echo "No deploy or retire started: no inflight record to publish."
+  exit 0
+fi
 records_repo="$PWD"
 records_tree="$(mktemp -d)"
+record_commit=
+records_published=0
+# shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
+opentide_records_exit() {
+  exit_status=$?
+  cd "$records_repo" || exit "$exit_status"
+  if [ "$records_published" -ne 1 ]; then
+    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+    if [ -n "$record_commit" ]; then
+      git --no-pager diff "$record_commit^" "$record_commit" -- [[ record_dirs ]] >&2 || true
+      echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
+      [[ side_push ]] >&2 || true
+    else
+      git -C "$records_tree" add -A -- [[ record_dirs ]] 2>/dev/null || true
+      git -C "$records_tree" --no-pager diff --staged -- [[ record_dirs ]] >&2 || true
+    fi
+  fi
+  git worktree remove --force "$records_tree" 2>/dev/null || true
+  exit "$exit_status"
+}
+trap opentide_records_exit EXIT
 git worktree add -q --detach "$records_tree" "$(cat "$(git rev-parse --git-path opentide-record-base)")"
-trap 'cd "$records_repo" && git worktree remove --force "$records_tree"' EXIT
 for record_dir in [[ record_dirs ]]; do
   rm -rf -- "${records_tree:?}/$record_dir"
   if [ -d "$record_dir" ]; then
@@ -189,13 +218,14 @@ done
 cd "$records_tree" || exit
 for record_dir in [[ record_dirs ]]; do
   if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
-    echo "inflight_record_ignored: Git ignores $record_dir, so the staging run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+    echo "inflight_record_ignored: Git ignores $record_dir, so this run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
     exit 1
   fi
 done
 [[ stage_records() ]]
 if git diff --staged --quiet; then
   echo "No inflight record changes"
+  records_published=1
   exit 0
 fi
 git commit -q -m "[[ message ]]"
@@ -205,11 +235,11 @@ push_attempt=1
 until [[ push ]]; do
   [[ fetch ]]
   if [ "$(git rev-parse FETCH_HEAD)" = "$(git rev-parse HEAD~1)" ]; then
-    echo "staging_record_unpublished: the push of [[ record_dirs ]] to the default branch was refused, and the branch had not moved. Allow the workflow's token to push [skip ci] commits to the default branch, as the inflight_shards job needs. Until then the staging cleanup cannot remove this run's staging copies." >&2
+    echo "staging_record_unpublished: the push of [[ record_dirs ]] to the default branch was refused, and the branch had not moved: the push's message above says why. On a protected default branch, allow the credential this job pushes with to push [skip ci] commits of .opentide/inflight/ to it." >&2
     exit 1
   fi
   if [ "$push_attempt" -ge 5 ]; then
-    echo "staging_record_unpublished: the push of [[ record_dirs ]] was rejected $push_attempt times as the default branch kept moving; giving up. A rerun publishes the records." >&2
+    echo "staging_record_unpublished: the push of [[ record_dirs ]] was rejected $push_attempt times, and the default branch had moved before each retry; giving up." >&2
     exit 1
   fi
   push_attempt=$((push_attempt + 1))
@@ -229,12 +259,14 @@ until [[ push ]]; do
 [[ stage_records("    ") ]]
     if git diff --staged --quiet; then
       echo "The default branch already holds these inflight records."
+      records_published=1
       exit "$record_conflict"
     fi
     git commit -q -m "[[ message ]]"
     record_commit=$(git rev-parse HEAD)
   fi
 done
+records_published=1
 if [ "$record_conflict" -ne 0 ]; then
   echo "deployment_state_conflict: the records are published with this run's ids; another run's id moved to duplicates, where the staging cleanup deletes it." >&2
 fi
@@ -251,9 +283,12 @@ git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
 {%- endmacro %}
 
 {#- Run `deploy` (the staging deploy, or the cleanup's retire), then publish
-    the inflight records whatever its outcome, and keep its exit status. -#}
-{% macro deploy_then_publish(deploy, push, fetch, what="Deploy", message="ci: record staging deployment [skip ci]") -%}
+    the inflight records whatever its outcome, and keep its exit status, for
+    a provider whose script stops at the first failing line (GitLab; its
+    `after_script` publishes after a cancel, `publish_after_cancel`). -#}
+{% macro deploy_then_publish(deploy, push, fetch, side_push, what="Deploy", message="ci: record staging deployment [skip ci]") -%}
 deploy_status=0
+touch "$(git rev-parse --git-path opentide-deploy-started)"
 [[ deploy ]] || deploy_status=$?
 if [ "$deploy_status" -ne 0 ]; then
   echo "[[ what ]] failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
@@ -261,14 +296,28 @@ fi
 set +e
 (
 set -e
-[[ publish_records(push, fetch, message) ]]
+[[ publish_records(push, fetch, side_push, message) ]]
 )
 publish_exit=$?
+touch "$(git rev-parse --git-path opentide-publish-done)"
 set -e
 if [ "$deploy_status" -ne 0 ]; then
   exit "$deploy_status"
 fi
 exit "$publish_exit"
+{%- endmacro %}
+
+{#- GitLab's `after_script` of the staging job: the publish of a job
+    cancelled or timed out once the deploy started, before its publish
+    finished (CI requirement 9). -#}
+{% macro publish_after_cancel(push, fetch, side_push, what="the staging deploy", message="ci: record staging deployment [skip ci]") -%}
+if [ -f "$(git rev-parse --git-path opentide-deploy-started)" ] && [ ! -f "$(git rev-parse --git-path opentide-publish-done)" ]; then
+  echo "The job stopped after [[ what ]] started and before its publish: publishing the inflight records it wrote." >&2
+(
+set -e
+[[ publish_records(push, fetch, side_push, message) ]]
+)
+fi
 {%- endmacro %}
 
 {#- Stage the inflight shards, commit when something changed, and push onto

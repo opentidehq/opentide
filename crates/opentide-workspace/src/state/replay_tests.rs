@@ -554,10 +554,132 @@ fn a_macro_the_run_changed_takes_its_fields_and_the_others_keep_the_tips() {
     let base = macros(&[("a", Sharing::App, &[1]), ("b", Sharing::App, &[1])]);
     let ours = macros(&[("a", Sharing::Global, &[1]), ("b", Sharing::App, &[1])]);
     let mut tip = macros(&[("a", Sharing::App, &[1, 2]), ("b", Sharing::Global, &[1])]);
-    replay_macros(&base, &ours, &mut tip).unwrap();
+    replay_macros(&base, &ours, &mut tip, "m.json").unwrap();
     assert_eq!(tip.get(&mkey("a")).unwrap().sharing, Sharing::Global);
     assert_eq!(numbers(&tip.get(&mkey("a")).unwrap().changes), [1, 2]);
     assert_eq!(tip.get(&mkey("b")).unwrap().sharing, Sharing::Global);
+}
+
+#[test]
+fn a_set_aside_sysdig_rename_lists_the_rule_it_was_replacing() {
+    use crate::state::sysdig::{Recorded, Replaced, SysdigBinding};
+    let sysdig = |id: &str, replaces: Option<&str>, number: u64| {
+        let mut record = record();
+        let mut recorded = Recorded::new("rule", vec![1_i64]);
+        if let Some(replaced) = replaces {
+            recorded.replaces = Some(Replaced::new(replaced, "former"));
+        }
+        record
+            .bind_sysdig(
+                T,
+                &SysdigBinding::new(id.to_owned(), recorded),
+                change(number),
+            )
+            .unwrap();
+        record
+    };
+    // A PREVIEW-only tenant: the tip's rename 200 of 50 (whose retire
+    // failed, and no shard holds 50) is set aside for this run's 300.
+    let mut tip = sysdig("200", Some("50"), 2);
+    replay_deployment(&record(), &sysdig("300", None, 1), &mut tip, PATH).unwrap();
+    assert_eq!(tip.get(S1_SYSDIG, T), Some("300"));
+    let listed = &tip.duplicates[S1_SYSDIG][T];
+    assert_eq!(
+        listed.iter().map(id_of).collect::<Vec<_>>(),
+        ["200", "50"],
+        "{listed:?}"
+    );
+    assert_eq!(
+        listed[1],
+        json!({"id": "50", "policies": [], "name": "former"})
+    );
+    assert!(listed[0].get("replaces").is_none(), "{listed:?}");
+    // Not when the kept binding still replaces it, nor when it is the kept
+    // binding.
+    for ours in [sysdig("300", Some("50"), 1), sysdig("50", None, 1)] {
+        let mut tip = sysdig("200", Some("50"), 2);
+        replay_deployment(&record(), &ours, &mut tip, PATH).unwrap();
+        let listed = &tip.duplicates[S1_SYSDIG][T];
+        assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["200"]);
+    }
+    // This run deleted 200 itself: 50 is still listed.
+    let mut base = record();
+    base.set_duplicates(
+        S1_SYSDIG,
+        T,
+        vec![json!({"id": "200", "name": "rule", "policies": []})],
+    )
+    .unwrap();
+    let mut tip = sysdig("200", Some("50"), 2);
+    replay_deployment(&base, &sysdig("300", None, 1), &mut tip, PATH).unwrap();
+    let listed = &tip.duplicates[S1_SYSDIG][T];
+    assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["50"]);
+    // Nor when this run retired it.
+    let mut base = record();
+    base.set_duplicates(
+        S1_SYSDIG,
+        T,
+        vec![json!({"id": "50", "name": "former", "policies": []})],
+    )
+    .unwrap();
+    let mut tip = sysdig("200", Some("50"), 2);
+    replay_deployment(&base, &sysdig("300", None, 1), &mut tip, PATH).unwrap();
+    let listed = &tip.duplicates[S1_SYSDIG][T];
+    assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["200"]);
+}
+
+#[test]
+fn a_binding_the_tips_run_rebound_keeps_the_changes_it_renewed() {
+    // Change 1 open and 3 merged on 100; this run is production's fold (it
+    // took the binding), while change 1's own run rebound to 200.
+    let mut merged = change(3);
+    merged.merged = true;
+    let base = bound(S1, "100", &[change(1), merged.clone()]);
+    let ours = record();
+    let renewed = at(1, 2, 5);
+    let mut tip = bound(S1, "200", &[renewed.clone(), merged.clone()]);
+    let conflicts = replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+    assert_eq!(tip.get(S1, T), Some("200"));
+    assert_eq!(tip.changes_of(S1, T), std::slice::from_ref(&renewed));
+    assert!(tip.duplicates.is_empty(), "{:?}", tip.duplicates);
+    // Both rebound: this run's id wins, the tip's is a conflict.
+    let ours = bound(S1, "300", &[change(4)]);
+    let mut tip = bound(S1, "200", &[renewed, merged]);
+    let conflicts = replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+    assert_eq!(tip.get(S1, T), Some("300"));
+    assert_eq!(tip.duplicates[S1][T], [json!("200")]);
+}
+
+#[test]
+fn a_falco_entry_both_sides_emptied_is_set_aside() {
+    let base = falco(&[("m", "7", &[2, 3, 4])]);
+    let ours = falco(&[("m", "7", &[3])]);
+    let mut tip = falco(&[("m", "7", &[4])]);
+    let conflicts = replay_falco(&base, &ours, &mut tip, "f.json").unwrap();
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+    assert!(tip.entries.is_empty());
+    assert_eq!(tip.duplicates, [FalcoId::new(key("m"), "7")]);
+}
+
+#[test]
+fn a_macro_both_sides_emptied_is_a_conflict_and_one_the_run_retired_is_not() {
+    let base = macros(&[("a", Sharing::App, &[2, 3, 4])]);
+    let ours = macros(&[("a", Sharing::App, &[3])]);
+    let mut tip = macros(&[("a", Sharing::App, &[4])]);
+    let conflicts = replay_macros(&base, &ours, &mut tip, "m.json").unwrap();
+    assert!(tip.entries.is_empty());
+    assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+    assert!(
+        conflicts[0].starts_with("deployment_state_conflict m.json search/a(0): "),
+        "{conflicts:?}"
+    );
+    let base = macros(&[("a", Sharing::App, &[1])]);
+    let mut tip = base.clone();
+    let conflicts = replay_macros(&base, &macros(&[]), &mut tip, "m.json").unwrap();
+    assert!(tip.entries.is_empty());
+    assert!(conflicts.is_empty(), "{conflicts:?}");
 }
 
 // --- properties ---
@@ -645,6 +767,256 @@ fn held_ids(record: &DeploymentRecord) -> BTreeSet<String> {
     out
 }
 
+/// One side's slot as the model generators draw it: a binding (an index
+/// into the ids, with its changes), and the `displaced` and `duplicates`
+/// indexes.
+#[derive(Clone, Debug)]
+struct Model {
+    binding: Option<(usize, Vec<Change>)>,
+    displaced: BTreeSet<usize>,
+    duplicates: BTreeSet<usize>,
+}
+
+fn model() -> impl Strategy<Value = Model> {
+    (
+        proptest::option::of((0..3_usize, list())),
+        proptest::collection::btree_set(0..3_usize, 0..=2),
+        proptest::collection::btree_set(0..3_usize, 0..=2),
+    )
+        .prop_map(|(binding, displaced, duplicates)| Model {
+            binding,
+            displaced,
+            duplicates,
+        })
+}
+
+/// A side drawn from *base*, as a run makes one: unchanged, the same id with
+/// changes kept, dropped (a retire, a fold) or added, the id rebound with
+/// them, or an unrelated side. Sharing changes with *base* reaches the merge's
+/// rare branches (a fold race, an emptied slot set aside).
+fn from(base: Model) -> impl Strategy<Value = Model> {
+    (
+        0..6_u8,
+        0..3_usize,
+        list(),
+        proptest::collection::vec(any::<bool>(), 4),
+        model(),
+    )
+        .prop_map(move |(how, id, extra, keep, fresh)| {
+            let kept = |changes: &[Change]| -> Vec<Change> {
+                changes
+                    .iter()
+                    .zip(keep.iter().chain(std::iter::repeat(&true)))
+                    .filter(|(_, kept)| **kept)
+                    .map(|(change, _)| change.clone())
+                    .collect()
+            };
+            let mut out = base.clone();
+            match how {
+                0 => {}
+                1 => {
+                    if let Some((_, changes)) = &mut out.binding {
+                        *changes = union(&kept(changes), &extra);
+                    }
+                }
+                2 => {
+                    let changes = out.binding.as_ref().map_or(Vec::new(), |(_, c)| kept(c));
+                    out.binding = Some((id, union(&changes, &extra)));
+                }
+                3 => out.binding = out.binding.map(|(id, changes)| (id, kept(&changes))),
+                4 => {
+                    out.binding = None;
+                    out.duplicates.insert(id);
+                }
+                _ => out = fresh,
+            }
+            out
+        })
+}
+
+/// Three sides: a base and two runs from it.
+fn sides() -> impl Strategy<Value = (Model, Model, Model)> {
+    model().prop_flat_map(|base| (Just(base.clone()), from(base.clone()), from(base)))
+}
+
+/// The platforms a deployment slot is drawn on.
+#[derive(Clone, Copy, Debug)]
+enum Drawn {
+    /// Vendor ids (SentinelOne).
+    Ids,
+    /// Sysdig objects; `200` is a rename that replaces `50`.
+    Sysdig,
+    /// Derived addresses (Splunk's names): no `displaced`.
+    Derived,
+}
+
+impl Drawn {
+    fn platform(self) -> &'static str {
+        match self {
+            Self::Ids => S1,
+            Self::Sysdig => S1_SYSDIG,
+            Self::Derived => SPLUNK,
+        }
+    }
+
+    fn id(self, at: usize) -> String {
+        match self {
+            Self::Derived => format!("opentide {}", ["a", "b", "c"][at]),
+            _ => IDS[at].to_owned(),
+        }
+    }
+
+    fn listed(self, at: usize) -> Value {
+        match self {
+            Self::Sysdig => json!({"id": IDS[at], "name": "rule", "policies": []}),
+            _ => json!(self.id(at)),
+        }
+    }
+
+    fn render(self, model: &Model) -> DeploymentRecord {
+        use crate::state::sysdig::{Recorded, Replaced, SysdigBinding};
+        let platform = self.platform();
+        let mut record = record();
+        let mut bound_at = None;
+        if let Some((at, changes)) = &model.binding
+            && !changes.is_empty()
+        {
+            bound_at = Some(*at);
+            for change in changes {
+                if let Self::Sysdig = self {
+                    let mut recorded = Recorded::new("rule", vec![1_i64]);
+                    if *at == 1 {
+                        recorded.replaces = Some(Replaced::new("50", "former"));
+                    }
+                    record
+                        .bind_sysdig(
+                            T,
+                            &SysdigBinding::new(self.id(*at), recorded),
+                            change.clone(),
+                        )
+                        .unwrap();
+                } else {
+                    record
+                        .bind(platform, T, &ExternalId::Text(self.id(*at)), change.clone())
+                        .unwrap();
+                }
+            }
+        }
+        let others = |set: &BTreeSet<usize>, skip: &BTreeSet<usize>| -> Vec<Value> {
+            set.iter()
+                .filter(|at| Some(**at) != bound_at && !skip.contains(at))
+                .map(|at| self.listed(*at))
+                .collect()
+        };
+        let displaced = match self {
+            Self::Derived => BTreeSet::new(),
+            _ => model.displaced.clone(),
+        };
+        let displaced_ids = others(&displaced, &BTreeSet::new());
+        let duplicate_ids = others(&model.duplicates, &displaced);
+        if !displaced_ids.is_empty() {
+            record.set_displaced(platform, T, displaced_ids).unwrap();
+        }
+        if !duplicate_ids.is_empty() {
+            record.set_duplicates(platform, T, duplicate_ids).unwrap();
+        }
+        record
+    }
+
+    /// Every id the record holds on the drawn platform: its binding, the
+    /// rule a Sysdig binding replaces, `displaced` and `duplicates`.
+    fn held(self, record: &DeploymentRecord) -> BTreeSet<String> {
+        let platform = self.platform();
+        let mut out: BTreeSet<String> = record
+            .get(platform, T)
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        if let Some(object) = record.sysdig.get(T)
+            && let Some((replaces, _)) = replaced(object)
+        {
+            out.insert(replaces);
+        }
+        for held in [&record.displaced, &record.duplicates] {
+            out.extend(
+                ids(held, platform, T)
+                    .iter()
+                    .map(|item| id_of(item).to_owned()),
+            );
+        }
+        out
+    }
+}
+
+fn drawn() -> impl Strategy<Value = Drawn> {
+    prop_oneof![Just(Drawn::Ids), Just(Drawn::Sysdig), Just(Drawn::Derived)]
+}
+
+/// No id forgotten (an id *ours* or the tip holds is held after the replay,
+/// unless one side dropped what *base* held: a retire deleted it, or the fold
+/// moved it into the shard), none listed twice or beside the binding, and
+/// a second replay is a no-op.
+fn replays_soundly(
+    before: &BTreeSet<String>,
+    mine: &BTreeSet<String>,
+    theirs: &BTreeSet<String>,
+    after: &BTreeSet<String>,
+) -> Result<(), TestCaseError> {
+    for id in mine.union(theirs) {
+        let dropped = before.contains(id) && !(mine.contains(id) && theirs.contains(id));
+        prop_assert!(
+            dropped || after.contains(id),
+            "{id} lost: base {before:?}, ours {mine:?}, tip {theirs:?}, merged {after:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A Falco side on one key: entry `m` bound to an id, `displaced` and
+/// `duplicates` of the same key.
+fn falco_of(model: &Model) -> FalcoRecord {
+    let mut record = falco(&[]);
+    let mut bound_at = None;
+    if let Some((at, changes)) = &model.binding
+        && !changes.is_empty()
+    {
+        bound_at = Some(*at);
+        for change in changes {
+            let change = Change {
+                version: None,
+                ..change.clone()
+            };
+            record.bind(&key("m"), IDS[*at], None, change).unwrap();
+        }
+    }
+    let others = |set: &BTreeSet<usize>, skip: &BTreeSet<usize>| -> Vec<FalcoId> {
+        set.iter()
+            .filter(|at| Some(**at) != bound_at && !skip.contains(at))
+            .map(|at| FalcoId::new(key("m"), IDS[*at]))
+            .collect()
+    };
+    let displaced = others(&model.displaced, &BTreeSet::new());
+    let duplicates = others(&model.duplicates, &model.displaced);
+    record.set_displaced(displaced).unwrap();
+    record.set_duplicates(duplicates).unwrap();
+    record
+}
+
+fn falco_held(record: &FalcoRecord) -> BTreeSet<String> {
+    record
+        .entries
+        .iter()
+        .map(|entry| entry.id.clone())
+        .chain(
+            record
+                .displaced
+                .iter()
+                .chain(&record.duplicates)
+                .map(|item| item.id.clone()),
+        )
+        .collect()
+}
+
 proptest! {
     /// Two runs from one base, replayed in either order, give one tip.
     #[test]
@@ -704,6 +1076,44 @@ proptest! {
         replay_deployment(&base, &ours, &mut once, PATH).unwrap();
         let mut twice = once.clone();
         let conflicts = replay_deployment(&base, &ours, &mut twice, PATH).unwrap();
+        prop_assert!(conflicts.is_empty(), "{conflicts:?}");
+        prop_assert_eq!(twice, once);
+    }
+
+    /// The deployment record's merge over ids, Sysdig objects and derived
+    /// addresses, with sides drawn from one base.
+    #[test]
+    fn a_replay_of_related_sides_forgets_no_id_and_is_replayed_once(
+        on in drawn(),
+        (base, ours, tip) in sides(),
+    ) {
+        let (base, ours, tip) = (on.render(&base), on.render(&ours), on.render(&tip));
+        let mut once = tip.clone();
+        replay_deployment(&base, &ours, &mut once, PATH).unwrap();
+        replays_soundly(&on.held(&base), &on.held(&ours), &on.held(&tip), &on.held(&once))?;
+        let bound_id = once.get(on.platform(), T);
+        for list in [ids(&once.displaced, on.platform(), T), ids(&once.duplicates, on.platform(), T)] {
+            prop_assert!(list.iter().all(|item| Some(id_of(item)) != bound_id));
+            let distinct: BTreeSet<&str> = list.iter().map(id_of).collect();
+            prop_assert_eq!(distinct.len(), list.len());
+        }
+        let mut twice = once.clone();
+        let conflicts = replay_deployment(&base, &ours, &mut twice, PATH).unwrap();
+        prop_assert!(conflicts.is_empty(), "{conflicts:?}");
+        prop_assert_eq!(twice, once);
+    }
+
+    /// The same for a Falco entry.
+    #[test]
+    fn a_falco_replay_of_related_sides_forgets_no_id_and_is_replayed_once(
+        (base, ours, tip) in sides(),
+    ) {
+        let (base, ours, tip) = (falco_of(&base), falco_of(&ours), falco_of(&tip));
+        let mut once = tip.clone();
+        replay_falco(&base, &ours, &mut once, "f.json").unwrap();
+        replays_soundly(&falco_held(&base), &falco_held(&ours), &falco_held(&tip), &falco_held(&once))?;
+        let mut twice = once.clone();
+        let conflicts = replay_falco(&base, &ours, &mut twice, "f.json").unwrap();
         prop_assert!(conflicts.is_empty(), "{conflicts:?}");
         prop_assert_eq!(twice, once);
     }

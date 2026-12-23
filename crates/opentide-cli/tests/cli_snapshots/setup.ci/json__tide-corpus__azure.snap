@@ -435,7 +435,7 @@ stages:
                   displayName: Install opentide
                 - script: |
                     set -e
-                    set -- AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID AZURE_WORKSPACE_ID CBC_ORG_KEY CBC_TOKEN CBC_URL CROWDSTRIKE_CLIENT_ID CROWDSTRIKE_CLIENT_SECRET ELASTIC_API_KEY HARFANGLAB_API_TOKEN MDE_CLIENT_ID MDE_CLIENT_SECRET MDE_TENANT_ID SENTINEL_ONE_API_TOKEN SPLUNK_APP SPLUNK_PORT SPLUNK_TOKEN SPLUNK_URL SYSDIG_SECURE_API_TOKEN OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                    set -- AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID AZURE_WORKSPACE_ID CBC_ORG_KEY CBC_TOKEN CBC_URL CROWDSTRIKE_CLIENT_ID CROWDSTRIKE_CLIENT_SECRET ELASTIC_API_KEY HARFANGLAB_API_TOKEN MDE_CLIENT_ID MDE_CLIENT_SECRET MDE_TENANT_ID SENTINEL_ONE_API_TOKEN SPLUNK_APP SPLUNK_PORT SPLUNK_TOKEN SPLUNK_URL SYSDIG_SECURE_API_TOKEN; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
                     commit="${SYSTEM_PULLREQUEST_SOURCECOMMITID:-${BUILD_SOURCEVERSION:-}}"; if [ -n "$commit" ] && git log -1 --format=%B "$commit" 2>/dev/null | grep -qF '[skip deploy]'; then echo "[skip deploy] or the skip-deploy label: no live query check, deploy or share in this pipeline."; exit 0; fi
                     rm -rf -- .opentide/configurations
                     if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --depth=1 origin development; else git fetch origin development; fi
@@ -448,8 +448,34 @@ stages:
                         git checkout FETCH_HEAD -- "$state_dir"
                       fi
                     done
-                    git config user.email "azure-pipelines@opentide.local"
-                    git config user.name "azure-pipelines"
+                    opentide deploy --dry-run --strategy PREVIEW
+                    echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"
+                    opentide deploy --strategy PREVIEW --skip-unconfigured
+                  env:
+                    AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
+                    AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
+                    AZURE_SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
+                    AZURE_TENANT_ID: $(AZURE_TENANT_ID)
+                    AZURE_WORKSPACE_ID: $(AZURE_WORKSPACE_ID)
+                    CBC_ORG_KEY: $(CBC_ORG_KEY)
+                    CBC_TOKEN: $(CBC_TOKEN)
+                    CBC_URL: $(CBC_URL)
+                    CROWDSTRIKE_CLIENT_ID: $(CROWDSTRIKE_CLIENT_ID)
+                    CROWDSTRIKE_CLIENT_SECRET: $(CROWDSTRIKE_CLIENT_SECRET)
+                    ELASTIC_API_KEY: $(ELASTIC_API_KEY)
+                    HARFANGLAB_API_TOKEN: $(HARFANGLAB_API_TOKEN)
+                    MDE_CLIENT_ID: $(MDE_CLIENT_ID)
+                    MDE_CLIENT_SECRET: $(MDE_CLIENT_SECRET)
+                    MDE_TENANT_ID: $(MDE_TENANT_ID)
+                    SENTINEL_ONE_API_TOKEN: $(SENTINEL_ONE_API_TOKEN)
+                    SPLUNK_APP: $(SPLUNK_APP)
+                    SPLUNK_PORT: $(SPLUNK_PORT)
+                    SPLUNK_TOKEN: $(SPLUNK_TOKEN)
+                    SPLUNK_URL: $(SPLUNK_URL)
+                    SYSDIG_SECURE_API_TOKEN: $(SYSDIG_SECURE_API_TOKEN)
+                - script: |
+                    set -e
+                    set -- OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
                     opentide_push() {
                       if [ -z "${OPENTIDE_PUSH_URL:-}" ]; then
                         git push origin "$@"
@@ -461,19 +487,36 @@ stages:
                       done < <(git config --name-only --get-regexp '^http\..*\.extraheader$' || true)
                       git "${reset_headers[@]}" push "$OPENTIDE_PUSH_URL" "$@"
                     }
-                    opentide deploy --dry-run --strategy PREVIEW
-                    deploy_status=0
-                    opentide deploy --strategy PREVIEW --skip-unconfigured || deploy_status=$?
-                    if [ "$deploy_status" -ne 0 ]; then
-                      echo "Deploy failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
+                    git config user.email "azure-pipelines@opentide.local"
+                    git config user.name "azure-pipelines"
+                    if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+                      echo "No deploy or retire started: no inflight record to publish."
+                      exit 0
                     fi
-                    set +e
-                    (
-                    set -e
                     records_repo="$PWD"
                     records_tree="$(mktemp -d)"
+                    record_commit=
+                    records_published=0
+                    # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
+                    opentide_records_exit() {
+                      exit_status=$?
+                      cd "$records_repo" || exit "$exit_status"
+                      if [ "$records_published" -ne 1 ]; then
+                        echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+                        if [ -n "$record_commit" ]; then
+                          git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
+                          echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
+                          opentide_push "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
+                        else
+                          git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+                          git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
+                        fi
+                      fi
+                      git worktree remove --force "$records_tree" 2>/dev/null || true
+                      exit "$exit_status"
+                    }
+                    trap opentide_records_exit EXIT
                     git worktree add -q --detach "$records_tree" "$(cat "$(git rev-parse --git-path opentide-record-base)")"
-                    trap 'cd "$records_repo" && git worktree remove --force "$records_tree"' EXIT
                     for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
                       rm -rf -- "${records_tree:?}/$record_dir"
                       if [ -d "$record_dir" ]; then
@@ -484,7 +527,7 @@ stages:
                     cd "$records_tree" || exit
                     for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
                       if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
-                        echo "inflight_record_ignored: Git ignores $record_dir, so the staging run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+                        echo "inflight_record_ignored: Git ignores $record_dir, so this run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
                         exit 1
                       fi
                     done
@@ -495,6 +538,7 @@ stages:
                     done
                     if git diff --staged --quiet; then
                       echo "No inflight record changes"
+                      records_published=1
                       exit 0
                     fi
                     git commit -q -m "ci: record staging deployment [skip ci]"
@@ -504,11 +548,11 @@ stages:
                     until opentide_push HEAD:development; do
                       git fetch origin development
                       if [ "$(git rev-parse FETCH_HEAD)" = "$(git rev-parse HEAD~1)" ]; then
-                        echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros to the default branch was refused, and the branch had not moved. Allow the workflow's token to push [skip ci] commits to the default branch, as the inflight_shards job needs. Until then the staging cleanup cannot remove this run's staging copies." >&2
+                        echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros to the default branch was refused, and the branch had not moved: the push's message above says why. On a protected default branch, allow the credential this job pushes with to push [skip ci] commits of .opentide/inflight/ to it." >&2
                         exit 1
                       fi
                       if [ "$push_attempt" -ge 5 ]; then
-                        echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros was rejected $push_attempt times as the default branch kept moving; giving up. A rerun publishes the records." >&2
+                        echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros was rejected $push_attempt times, and the default branch had moved before each retry; giving up." >&2
                         exit 1
                       fi
                       push_attempt=$((push_attempt + 1))
@@ -532,46 +576,22 @@ stages:
                         done
                         if git diff --staged --quiet; then
                           echo "The default branch already holds these inflight records."
+                          records_published=1
                           exit "$record_conflict"
                         fi
                         git commit -q -m "ci: record staging deployment [skip ci]"
                         record_commit=$(git rev-parse HEAD)
                       fi
                     done
+                    records_published=1
                     if [ "$record_conflict" -ne 0 ]; then
                       echo "deployment_state_conflict: the records are published with this run's ids; another run's id moved to duplicates, where the staging cleanup deletes it." >&2
                     fi
                     exit "$record_conflict"
-                    )
-                    publish_exit=$?
-                    set -e
-                    if [ "$deploy_status" -ne 0 ]; then
-                      exit "$deploy_status"
-                    fi
-                    exit "$publish_exit"
                   env:
-                    AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
-                    AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
-                    AZURE_SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
-                    AZURE_TENANT_ID: $(AZURE_TENANT_ID)
-                    AZURE_WORKSPACE_ID: $(AZURE_WORKSPACE_ID)
-                    CBC_ORG_KEY: $(CBC_ORG_KEY)
-                    CBC_TOKEN: $(CBC_TOKEN)
-                    CBC_URL: $(CBC_URL)
-                    CROWDSTRIKE_CLIENT_ID: $(CROWDSTRIKE_CLIENT_ID)
-                    CROWDSTRIKE_CLIENT_SECRET: $(CROWDSTRIKE_CLIENT_SECRET)
-                    ELASTIC_API_KEY: $(ELASTIC_API_KEY)
-                    HARFANGLAB_API_TOKEN: $(HARFANGLAB_API_TOKEN)
-                    MDE_CLIENT_ID: $(MDE_CLIENT_ID)
-                    MDE_CLIENT_SECRET: $(MDE_CLIENT_SECRET)
-                    MDE_TENANT_ID: $(MDE_TENANT_ID)
-                    SENTINEL_ONE_API_TOKEN: $(SENTINEL_ONE_API_TOKEN)
-                    SPLUNK_APP: $(SPLUNK_APP)
-                    SPLUNK_PORT: $(SPLUNK_PORT)
-                    SPLUNK_TOKEN: $(SPLUNK_TOKEN)
-                    SPLUNK_URL: $(SPLUNK_URL)
-                    SYSDIG_SECURE_API_TOKEN: $(SYSDIG_SECURE_API_TOKEN)
                     OPENTIDE_PUSH_URL: $(OPENTIDE_PUSH_URL)
+                  displayName: Publish the inflight records
+                  condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))
       - job: inflight_shards
         displayName: Inflight preview shards
         condition: and(eq(variables['Build.Reason'], 'PullRequest'), eq(variables['System.PullRequest.TargetBranch'], 'refs/heads/development'))
@@ -913,14 +933,16 @@ stages:
 #   SPLUNK_TOKEN
 #   SPLUNK_URL
 #   SYSDIG_SECURE_API_TOKEN
-# The staging cleanup: opentide deploy retire-staging deletes the staging copies of pull requests that closed without merging, then publishes the inflight records it changed to the default branch. Regenerated with the pipeline; --no-staging removes it.
+# The staging cleanup: opentide deploy retire-staging deletes the staging copies of a pull request that closed without merging (on a schedule, once the change is stale: inflight_max_age, 14 days by default), then publishes the inflight records it changed to the default branch. Regenerated with the pipeline; --no-staging removes it.
 # Create a pipeline from this file in Azure DevOps. It runs on the schedule 37 4 * * * (UTC).
 trigger: none
 pr: none
 
-# Every day: every staging copy no open or merged pull request holds, and
-# every id a record lists under displaced or duplicates, is deleted. Azure
-# runs no job when a pull request closes, so the schedule is the cleanup.
+# Every day: every id a record lists under displaced or duplicates, and the
+# staging copies of a change gone stale (no run recorded it for
+# inflight_max_age, 14 days by default, and its versions are not on the
+# default branch), are deleted. Azure runs no job when a pull request
+# closes, so a closed pull request's copies go once it is stale.
 schedules:
   - cron: "37 4 * * *"
     displayName: opentide staging cleanup
@@ -960,7 +982,40 @@ jobs:
               displayName: Install opentide
             - script: |
                 set -e
-                set -- AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID AZURE_WORKSPACE_ID CBC_ORG_KEY CBC_TOKEN CBC_URL CROWDSTRIKE_CLIENT_ID CROWDSTRIKE_CLIENT_SECRET ELASTIC_API_KEY HARFANGLAB_API_TOKEN MDE_CLIENT_ID MDE_CLIENT_SECRET MDE_TENANT_ID SENTINEL_ONE_API_TOKEN SPLUNK_APP SPLUNK_PORT SPLUNK_TOKEN SPLUNK_URL SYSDIG_SECURE_API_TOKEN OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                set -- AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID AZURE_WORKSPACE_ID CBC_ORG_KEY CBC_TOKEN CBC_URL CROWDSTRIKE_CLIENT_ID CROWDSTRIKE_CLIENT_SECRET ELASTIC_API_KEY HARFANGLAB_API_TOKEN MDE_CLIENT_ID MDE_CLIENT_SECRET MDE_TENANT_ID SENTINEL_ONE_API_TOKEN SPLUNK_APP SPLUNK_PORT SPLUNK_TOKEN SPLUNK_URL SYSDIG_SECURE_API_TOKEN; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                git fetch origin "+refs/heads/development:refs/remotes/origin/development"
+                git checkout -q --detach "refs/remotes/origin/development"
+                git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
+                echo "##vso[task.setvariable variable=OPENTIDE_RETIRE_STARTED]true"
+                opentide deploy retire-staging
+              displayName: Delete the staging copies
+              env:
+                AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
+                AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
+                AZURE_SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
+                AZURE_TENANT_ID: $(AZURE_TENANT_ID)
+                AZURE_WORKSPACE_ID: $(AZURE_WORKSPACE_ID)
+                CBC_ORG_KEY: $(CBC_ORG_KEY)
+                CBC_TOKEN: $(CBC_TOKEN)
+                CBC_URL: $(CBC_URL)
+                CROWDSTRIKE_CLIENT_ID: $(CROWDSTRIKE_CLIENT_ID)
+                CROWDSTRIKE_CLIENT_SECRET: $(CROWDSTRIKE_CLIENT_SECRET)
+                ELASTIC_API_KEY: $(ELASTIC_API_KEY)
+                HARFANGLAB_API_TOKEN: $(HARFANGLAB_API_TOKEN)
+                MDE_CLIENT_ID: $(MDE_CLIENT_ID)
+                MDE_CLIENT_SECRET: $(MDE_CLIENT_SECRET)
+                MDE_TENANT_ID: $(MDE_TENANT_ID)
+                SENTINEL_ONE_API_TOKEN: $(SENTINEL_ONE_API_TOKEN)
+                SPLUNK_APP: $(SPLUNK_APP)
+                SPLUNK_PORT: $(SPLUNK_PORT)
+                SPLUNK_TOKEN: $(SPLUNK_TOKEN)
+                SPLUNK_URL: $(SPLUNK_URL)
+                SYSDIG_SECURE_API_TOKEN: $(SYSDIG_SECURE_API_TOKEN)
+            # A retire that failed, was cancelled or timed out still
+            # publishes the records it changed (CI requirement 9).
+            - script: |
+                set -e
+                set -- OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
                 git config user.email "azure-pipelines@opentide.local"
                 git config user.name "azure-pipelines"
                 opentide_push() {
@@ -974,21 +1029,34 @@ jobs:
                   done < <(git config --name-only --get-regexp '^http\..*\.extraheader$' || true)
                   git "${reset_headers[@]}" push "$OPENTIDE_PUSH_URL" "$@"
                 }
-                git fetch origin "+refs/heads/development:refs/remotes/origin/development"
-                git checkout -q --detach "refs/remotes/origin/development"
-                git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
-                deploy_status=0
-                opentide deploy retire-staging || deploy_status=$?
-                if [ "$deploy_status" -ne 0 ]; then
-                  echo "The staging cleanup failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
+                if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+                  echo "No deploy or retire started: no inflight record to publish."
+                  exit 0
                 fi
-                set +e
-                (
-                set -e
                 records_repo="$PWD"
                 records_tree="$(mktemp -d)"
+                record_commit=
+                records_published=0
+                # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
+                opentide_records_exit() {
+                  exit_status=$?
+                  cd "$records_repo" || exit "$exit_status"
+                  if [ "$records_published" -ne 1 ]; then
+                    echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+                    if [ -n "$record_commit" ]; then
+                      git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
+                      echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
+                      opentide_push "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
+                    else
+                      git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+                      git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
+                    fi
+                  fi
+                  git worktree remove --force "$records_tree" 2>/dev/null || true
+                  exit "$exit_status"
+                }
+                trap opentide_records_exit EXIT
                 git worktree add -q --detach "$records_tree" "$(cat "$(git rev-parse --git-path opentide-record-base)")"
-                trap 'cd "$records_repo" && git worktree remove --force "$records_tree"' EXIT
                 for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
                   rm -rf -- "${records_tree:?}/$record_dir"
                   if [ -d "$record_dir" ]; then
@@ -999,7 +1067,7 @@ jobs:
                 cd "$records_tree" || exit
                 for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
                   if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
-                    echo "inflight_record_ignored: Git ignores $record_dir, so the staging run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+                    echo "inflight_record_ignored: Git ignores $record_dir, so this run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
                     exit 1
                   fi
                 done
@@ -1010,6 +1078,7 @@ jobs:
                 done
                 if git diff --staged --quiet; then
                   echo "No inflight record changes"
+                  records_published=1
                   exit 0
                 fi
                 git commit -q -m "ci: staging cleanup [skip ci]"
@@ -1019,11 +1088,11 @@ jobs:
                 until opentide_push HEAD:development; do
                   git fetch origin development
                   if [ "$(git rev-parse FETCH_HEAD)" = "$(git rev-parse HEAD~1)" ]; then
-                    echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros to the default branch was refused, and the branch had not moved. Allow the workflow's token to push [skip ci] commits to the default branch, as the inflight_shards job needs. Until then the staging cleanup cannot remove this run's staging copies." >&2
+                    echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros to the default branch was refused, and the branch had not moved: the push's message above says why. On a protected default branch, allow the credential this job pushes with to push [skip ci] commits of .opentide/inflight/ to it." >&2
                     exit 1
                   fi
                   if [ "$push_attempt" -ge 5 ]; then
-                    echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros was rejected $push_attempt times as the default branch kept moving; giving up. A rerun publishes the records." >&2
+                    echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros was rejected $push_attempt times, and the default branch had moved before each retry; giving up." >&2
                     exit 1
                   fi
                   push_attempt=$((push_attempt + 1))
@@ -1047,44 +1116,19 @@ jobs:
                     done
                     if git diff --staged --quiet; then
                       echo "The default branch already holds these inflight records."
+                      records_published=1
                       exit "$record_conflict"
                     fi
                     git commit -q -m "ci: staging cleanup [skip ci]"
                     record_commit=$(git rev-parse HEAD)
                   fi
                 done
+                records_published=1
                 if [ "$record_conflict" -ne 0 ]; then
                   echo "deployment_state_conflict: the records are published with this run's ids; another run's id moved to duplicates, where the staging cleanup deletes it." >&2
                 fi
                 exit "$record_conflict"
-                )
-                publish_exit=$?
-                set -e
-                if [ "$deploy_status" -ne 0 ]; then
-                  exit "$deploy_status"
-                fi
-                exit "$publish_exit"
-              displayName: Delete the staging copies and publish the records
+              displayName: Publish the inflight records
+              condition: and(always(), eq(variables['OPENTIDE_RETIRE_STARTED'], 'true'))
               env:
-                AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
-                AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
-                AZURE_SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
-                AZURE_TENANT_ID: $(AZURE_TENANT_ID)
-                AZURE_WORKSPACE_ID: $(AZURE_WORKSPACE_ID)
-                CBC_ORG_KEY: $(CBC_ORG_KEY)
-                CBC_TOKEN: $(CBC_TOKEN)
-                CBC_URL: $(CBC_URL)
-                CROWDSTRIKE_CLIENT_ID: $(CROWDSTRIKE_CLIENT_ID)
-                CROWDSTRIKE_CLIENT_SECRET: $(CROWDSTRIKE_CLIENT_SECRET)
-                ELASTIC_API_KEY: $(ELASTIC_API_KEY)
-                HARFANGLAB_API_TOKEN: $(HARFANGLAB_API_TOKEN)
-                MDE_CLIENT_ID: $(MDE_CLIENT_ID)
-                MDE_CLIENT_SECRET: $(MDE_CLIENT_SECRET)
-                MDE_TENANT_ID: $(MDE_TENANT_ID)
-                SENTINEL_ONE_API_TOKEN: $(SENTINEL_ONE_API_TOKEN)
-                SPLUNK_APP: $(SPLUNK_APP)
-                SPLUNK_PORT: $(SPLUNK_PORT)
-                SPLUNK_TOKEN: $(SPLUNK_TOKEN)
-                SPLUNK_URL: $(SPLUNK_URL)
-                SYSDIG_SECURE_API_TOKEN: $(SYSDIG_SECURE_API_TOKEN)
                 OPENTIDE_PUSH_URL: $(OPENTIDE_PUSH_URL)

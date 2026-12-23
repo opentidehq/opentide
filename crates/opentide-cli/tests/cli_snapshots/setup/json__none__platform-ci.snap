@@ -110,12 +110,14 @@ exit: 0
 #   AZURE_SUBSCRIPTION_ID
 #   AZURE_TENANT_ID
 #   AZURE_WORKSPACE_ID
-# The staging cleanup: opentide deploy retire-staging deletes the staging copies of pull requests that closed without merging, then publishes the inflight records it changed to the default branch. Regenerated with the pipeline; --no-staging removes it.
+# The staging cleanup: opentide deploy retire-staging deletes the staging copies of a pull request that closed without merging (on a schedule, once the change is stale: inflight_max_age, 14 days by default), then publishes the inflight records it changed to the default branch. Regenerated with the pipeline; --no-staging removes it.
 name: opentide staging cleanup
 
 # A pull request closed without merging: its staging copies are deleted.
-# Every day, and by hand: every copy no open or merged pull request holds,
-# and every id a record lists under displaced or duplicates, is deleted.
+# Every day, and by hand: every id a record lists under displaced or
+# duplicates, and the copies of a change gone stale (no run recorded it for
+# inflight_max_age, 14 days by default, and its versions are not on the
+# default branch), are deleted.
 on:
   pull_request:
     types:
@@ -166,27 +168,50 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "opentide==$OPENTIDE_VERSION"
-      - name: Delete closed pull requests' staging copies and publish the records
+      - name: Delete closed pull requests' staging copies
+        id: retire
         env:
           CLOSED_UNMERGED: ${{ github.event.pull_request.number }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
           git fetch origin "+refs/heads/main:refs/remotes/origin/main"
           git checkout -q --detach "refs/remotes/origin/main"
           git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
-          deploy_status=0
-          opentide deploy retire-staging${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"} || deploy_status=$?
-          if [ "$deploy_status" -ne 0 ]; then
-            echo "The staging cleanup failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
+          opentide deploy retire-staging${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"}
+      # A retire that failed, was cancelled or timed out still publishes the
+      # records it changed (CI requirement 9).
+      - name: Publish the inflight records
+        if: ${{ always() && steps.retire.outcome != 'skipped' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+            echo "No deploy or retire started: no inflight record to publish."
+            exit 0
           fi
-          set +e
-          (
-          set -e
           records_repo="$PWD"
           records_tree="$(mktemp -d)"
+          record_commit=
+          records_published=0
+          # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
+          opentide_records_exit() {
+            exit_status=$?
+            cd "$records_repo" || exit "$exit_status"
+            if [ "$records_published" -ne 1 ]; then
+              echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+              if [ -n "$record_commit" ]; then
+                git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
+                echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
+                git push origin "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
+              else
+                git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+                git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
+              fi
+            fi
+            git worktree remove --force "$records_tree" 2>/dev/null || true
+            exit "$exit_status"
+          }
+          trap opentide_records_exit EXIT
           git worktree add -q --detach "$records_tree" "$(cat "$(git rev-parse --git-path opentide-record-base)")"
-          trap 'cd "$records_repo" && git worktree remove --force "$records_tree"' EXIT
           for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
             rm -rf -- "${records_tree:?}/$record_dir"
             if [ -d "$record_dir" ]; then
@@ -197,7 +222,7 @@ jobs:
           cd "$records_tree" || exit
           for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
             if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
-              echo "inflight_record_ignored: Git ignores $record_dir, so the staging run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+              echo "inflight_record_ignored: Git ignores $record_dir, so this run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
               exit 1
             fi
           done
@@ -208,6 +233,7 @@ jobs:
           done
           if git diff --staged --quiet; then
             echo "No inflight record changes"
+            records_published=1
             exit 0
           fi
           git commit -q -m "ci: staging cleanup [skip ci]"
@@ -217,11 +243,11 @@ jobs:
           until git push origin "HEAD:main"; do
             git fetch origin main
             if [ "$(git rev-parse FETCH_HEAD)" = "$(git rev-parse HEAD~1)" ]; then
-              echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros to the default branch was refused, and the branch had not moved. Allow the workflow's token to push [skip ci] commits to the default branch, as the inflight_shards job needs. Until then the staging cleanup cannot remove this run's staging copies." >&2
+              echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros to the default branch was refused, and the branch had not moved: the push's message above says why. On a protected default branch, allow the credential this job pushes with to push [skip ci] commits of .opentide/inflight/ to it." >&2
               exit 1
             fi
             if [ "$push_attempt" -ge 5 ]; then
-              echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros was rejected $push_attempt times as the default branch kept moving; giving up. A rerun publishes the records." >&2
+              echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros was rejected $push_attempt times, and the default branch had moved before each retry; giving up." >&2
               exit 1
             fi
             push_attempt=$((push_attempt + 1))
@@ -245,23 +271,18 @@ jobs:
               done
               if git diff --staged --quiet; then
                 echo "The default branch already holds these inflight records."
+                records_published=1
                 exit "$record_conflict"
               fi
               git commit -q -m "ci: staging cleanup [skip ci]"
               record_commit=$(git rev-parse HEAD)
             fi
           done
+          records_published=1
           if [ "$record_conflict" -ne 0 ]; then
             echo "deployment_state_conflict: the records are published with this run's ids; another run's id moved to duplicates, where the staging cleanup deletes it." >&2
           fi
           exit "$record_conflict"
-          )
-          publish_exit=$?
-          set -e
-          if [ "$deploy_status" -ne 0 ]; then
-            exit "$deploy_status"
-          fi
-          exit "$publish_exit"
 
 ━━━ ws/.github/workflows/opentide.yml · created 0644
 # Generated by opentide — regenerate with `opentide setup ci github --backtest`
@@ -403,14 +424,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "opentide==$OPENTIDE_VERSION"
-      - name: Deploy staging to reviewed tenants and publish its records
+      - name: Deploy staging to reviewed tenants
+        id: deploy
         run: |
           rm -rf -- .opentide/configurations
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --depth=1 origin main; else git fetch origin main; fi
           if ! git cat-file -e FETCH_HEAD:.opentide/configurations 2>/dev/null; then echo "The default branch has no .opentide/configurations yet, so no tenant is reviewed. Skipped without using platform credentials."; exit 0; fi
           git checkout FETCH_HEAD -- .opentide/configurations
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
           git rev-parse FETCH_HEAD > "$(git rev-parse --git-path opentide-record-base)"
           for state_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
             rm -rf -- "$state_dir"
@@ -419,18 +439,42 @@ jobs:
             fi
           done
           opentide deploy --dry-run --strategy PREVIEW
-          deploy_status=0
-          opentide deploy --strategy PREVIEW --skip-unconfigured || deploy_status=$?
-          if [ "$deploy_status" -ne 0 ]; then
-            echo "Deploy failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
+          opentide deploy --strategy PREVIEW --skip-unconfigured
+      # A deploy that failed, was cancelled or timed out still publishes the
+      # records it wrote (CI requirement 9).
+      - name: Publish the inflight records
+        if: ${{ always() && steps.deploy.outcome != 'skipped' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ ! -f "$(git rev-parse --git-path opentide-record-base)" ]; then
+            echo "No deploy or retire started: no inflight record to publish."
+            exit 0
           fi
-          set +e
-          (
-          set -e
           records_repo="$PWD"
           records_tree="$(mktemp -d)"
+          record_commit=
+          records_published=0
+          # shellcheck disable=SC2317,SC2329 # run by the EXIT trap below
+          opentide_records_exit() {
+            exit_status=$?
+            cd "$records_repo" || exit "$exit_status"
+            if [ "$records_published" -ne 1 ]; then
+              echo "staging_record_unpublished: the inflight records this run wrote did not reach the default branch, so the next staging cleanup reads records without them. They are printed below; a rerun of the job publishes them." >&2
+              if [ -n "$record_commit" ]; then
+                git --no-pager diff "$record_commit^" "$record_commit" -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
+                echo "Their commit is pushed to refs/opentide/deployment-state/$record_commit." >&2
+                git push origin "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
+              else
+                git -C "$records_tree" add -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+                git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
+              fi
+            fi
+            git worktree remove --force "$records_tree" 2>/dev/null || true
+            exit "$exit_status"
+          }
+          trap opentide_records_exit EXIT
           git worktree add -q --detach "$records_tree" "$(cat "$(git rev-parse --git-path opentide-record-base)")"
-          trap 'cd "$records_repo" && git worktree remove --force "$records_tree"' EXIT
           for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
             rm -rf -- "${records_tree:?}/$record_dir"
             if [ -d "$record_dir" ]; then
@@ -441,7 +485,7 @@ jobs:
           cd "$records_tree" || exit
           for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
             if [ -n "$(find "$record_dir" -name '*.json' 2>/dev/null | head -n 1)" ] && git check-ignore -q --no-index -- "$record_dir/record.json"; then
-              echo "inflight_record_ignored: Git ignores $record_dir, so the staging run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
+              echo "inflight_record_ignored: Git ignores $record_dir, so this run's inflight records cannot be published and the staging cleanup cannot find what it deployed. Remove the ignore rule that git check-ignore -v $record_dir/record.json names; .opentide/inflight/ must be committed." >&2
               exit 1
             fi
           done
@@ -452,6 +496,7 @@ jobs:
           done
           if git diff --staged --quiet; then
             echo "No inflight record changes"
+            records_published=1
             exit 0
           fi
           git commit -q -m "ci: record staging deployment [skip ci]"
@@ -461,11 +506,11 @@ jobs:
           until git push origin "HEAD:main"; do
             git fetch origin main
             if [ "$(git rev-parse FETCH_HEAD)" = "$(git rev-parse HEAD~1)" ]; then
-              echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros to the default branch was refused, and the branch had not moved. Allow the workflow's token to push [skip ci] commits to the default branch, as the inflight_shards job needs. Until then the staging cleanup cannot remove this run's staging copies." >&2
+              echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros to the default branch was refused, and the branch had not moved: the push's message above says why. On a protected default branch, allow the credential this job pushes with to push [skip ci] commits of .opentide/inflight/ to it." >&2
               exit 1
             fi
             if [ "$push_attempt" -ge 5 ]; then
-              echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros was rejected $push_attempt times as the default branch kept moving; giving up. A rerun publishes the records." >&2
+              echo "staging_record_unpublished: the push of .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros was rejected $push_attempt times, and the default branch had moved before each retry; giving up." >&2
               exit 1
             fi
             push_attempt=$((push_attempt + 1))
@@ -489,23 +534,18 @@ jobs:
               done
               if git diff --staged --quiet; then
                 echo "The default branch already holds these inflight records."
+                records_published=1
                 exit "$record_conflict"
               fi
               git commit -q -m "ci: record staging deployment [skip ci]"
               record_commit=$(git rev-parse HEAD)
             fi
           done
+          records_published=1
           if [ "$record_conflict" -ne 0 ]; then
             echo "deployment_state_conflict: the records are published with this run's ids; another run's id moved to duplicates, where the staging cleanup deletes it." >&2
           fi
           exit "$record_conflict"
-          )
-          publish_exit=$?
-          set -e
-          if [ "$deploy_status" -ne 0 ]; then
-            exit "$deploy_status"
-          fi
-          exit "$publish_exit"
   inflight_shards:
     name: Update inflight preview shards
     needs: generate

@@ -7,8 +7,10 @@
 [[ cleanup_header ]]name: opentide staging cleanup
 
 # A pull request closed without merging: its staging copies are deleted.
-# Every day, and by hand: every copy no open or merged pull request holds,
-# and every id a record lists under displaced or duplicates, is deleted.
+# Every day, and by hand: every id a record lists under displaced or
+# duplicates, and the copies of a change gone stale (no run recorded it for
+# inflight_max_age, 14 days by default, and its versions are not on the
+# default branch), are deleted.
 on:
   pull_request:
     types:
@@ -59,10 +61,17 @@ jobs:
         with:
           python-version: "[[ python ]]"
       - run: [[ pip ]]
-      - name: Delete closed pull requests' staging copies and publish the records
+      - name: Delete closed pull requests' staging copies
+        id: retire
         env:
           CLOSED_UNMERGED: ${{ github.event.pull_request.number }}
         run: |
-          [[ identity | indent(10) ]]
           [[ sh.cleanup_tip(branch) | indent(10) ]]
-          [[ sh.deploy_then_publish(staging_retire ~ '${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"}', 'git push origin "HEAD:' ~ branch ~ '"', "git fetch origin " ~ branch, "The staging cleanup", "ci: staging cleanup [skip ci]") | indent(10) ]]
+          [[ staging_retire ]]${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"}
+      # A retire that failed, was cancelled or timed out still publishes the
+      # records it changed (CI requirement 9).
+      - name: Publish the inflight records
+        if: ${{ always() && steps.retire.outcome != 'skipped' }}
+        run: |
+          [[ identity | indent(10) ]]
+          [[ sh.publish_records('git push origin "HEAD:' ~ branch ~ '"', "git fetch origin " ~ branch, 'git push origin "$record_commit:refs/opentide/deployment-state/$record_commit"', "ci: staging cleanup [skip ci]") | indent(10) ]]

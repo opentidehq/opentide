@@ -384,7 +384,9 @@ fn replay_records(
             side(change.after.as_deref())?,
         );
         let mut tip = MacrosRecord::load(&OsFs, root, &tenant).map_err(ReplayError::State)?;
-        replay::replay_macros(&base, &ours, &mut tip).map_err(ReplayError::State)?;
+        conflicts.extend(
+            replay::replay_macros(&base, &ours, &mut tip, path).map_err(ReplayError::State)?,
+        );
         save(&tip.path.clone(), || tip.save(&OsFs))?;
         result.note(path, tip.is_empty());
     }

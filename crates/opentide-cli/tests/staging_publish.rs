@@ -3,7 +3,7 @@
 //! branch, and nothing else (deployment-state CI requirement 9). The deploy
 //! is a stand-in; the replay of a conflicting record is the real
 //! `opentide deploy replay-state`. GitLab and Azure run the same script
-//! (`scripts.sh.j2`'s `deploy_then_publish`).
+//! (`scripts.sh.j2`'s `publish_records`).
 
 #![cfg(unix)]
 #![expect(
@@ -55,52 +55,76 @@ fn options() -> Options {
     }
 }
 
-/// The deploy_staging step's script of the GitHub workflow `setup ci`
-/// writes.
-fn script() -> String {
-    let text = render(&options()).unwrap();
-    let document = opentide_schema::node::load(&text).unwrap();
+/// The two steps of *job* in the GitHub workflow *text*: *first*'s script,
+/// then the publish's, which runs whatever *first*'s outcome (`always()`
+/// once the step whose id is *id* ran).
+fn steps_of(text: &str, job: &str, first: &str, id: &str) -> (String, String) {
+    let document = opentide_schema::node::load(text).unwrap();
     let root = Json::from_node(document.root_node().unwrap());
     let steps = root
         .get("jobs")
-        .and_then(|jobs| jobs.get("deploy_staging"))
+        .and_then(|jobs| jobs.get(job))
         .and_then(|job| job.get("steps"))
         .and_then(Json::as_array)
         .unwrap();
-    steps
-        .iter()
-        .find(|step| {
-            step.get("name")
-                .and_then(Json::as_str)
-                .is_some_and(|name| name.starts_with("Deploy staging"))
-        })
-        .and_then(|step| step.get("run"))
-        .and_then(Json::as_str)
-        .unwrap()
-        .to_owned()
+    let named = |name: &str| {
+        steps
+            .iter()
+            .find(|step| step.get("name").and_then(Json::as_str) == Some(name))
+            .unwrap()
+    };
+    let run = |name: &str| {
+        named(name)
+            .get("run")
+            .and_then(Json::as_str)
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(named(first).get("id").and_then(Json::as_str), Some(id));
+    assert_eq!(
+        named("Publish the inflight records")
+            .get("if")
+            .and_then(Json::as_str),
+        Some(format!("${{{{ always() && steps.{id}.outcome != 'skipped' }}}}").as_str())
+    );
+    (run(first), run("Publish the inflight records"))
 }
 
-/// The staging_cleanup step's script of the GitHub staging cleanup workflow
-/// `setup ci` writes beside the pipeline.
-fn cleanup_script() -> String {
+/// The deploy_staging job's two steps of the GitHub workflow `setup ci`
+/// writes: the deploy's script, then the publish's.
+fn scripts() -> (String, String) {
+    steps_of(
+        &render(&options()).unwrap(),
+        "deploy_staging",
+        "Deploy staging to reviewed tenants",
+        "deploy",
+    )
+}
+
+/// The staging_cleanup job's two steps of the GitHub staging cleanup
+/// workflow `setup ci` writes beside the pipeline: the retire's, then the
+/// publish's.
+fn cleanup_scripts() -> (String, String) {
     let (_, text) = render_cleanup(&options()).unwrap().unwrap();
-    let document = opentide_schema::node::load(&text).unwrap();
-    let root = Json::from_node(document.root_node().unwrap());
-    root.get("jobs")
-        .and_then(|jobs| jobs.get("staging_cleanup"))
-        .and_then(|job| job.get("steps"))
-        .and_then(Json::as_array)
-        .unwrap()
-        .iter()
-        .find(|step| {
-            step.get("name")
-                .and_then(Json::as_str)
-                .is_some_and(|name| name.starts_with("Delete closed"))
-        })
-        .and_then(|step| step.get("run"))
-        .and_then(Json::as_str)
-        .unwrap()
-        .to_owned()
+    steps_of(
+        &text,
+        "staging_cleanup",
+        "Delete closed pull requests' staging copies",
+        "retire",
+    )
+}
+
+/// A job of two steps, as Actions runs it: the second runs whatever the
+/// first's outcome, and the job fails with the first step that failed.
+fn job(first: Output, publish: Output) -> Output {
+    let mut output = if first.status.success() {
+        publish.clone()
+    } else {
+        first.clone()
+    };
+    output.stdout = [first.stdout, publish.stdout].concat();
+    output.stderr = [first.stderr, publish.stderr].concat();
+    output
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -199,6 +223,17 @@ impl Scene {
     /// *written* into the checkout, then runs *race* (another run's push to
     /// `origin`), and exits *exit*.
     fn run(&self, written: &[(&str, &str)], race: Option<&[(&str, &str)]>, exit: i32) -> Output {
+        self.run_on(written, race, exit, None)
+    }
+
+    /// [`Self::run`] with *first* ahead of the stand-in on `PATH`.
+    fn run_on(
+        &self,
+        written: &[(&str, &str)],
+        race: Option<&[(&str, &str)]>,
+        exit: i32,
+        first: Option<&Path>,
+    ) -> Output {
         let bin = self.dir.path().join("bin");
         let deployed = self.dir.path().join("deployed");
         std::fs::create_dir_all(&bin).unwrap();
@@ -247,27 +282,35 @@ impl Scene {
         )
         .unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Command::new("bash")
-            .args(["-e", "-c", &script()])
-            .current_dir(&self.work)
-            .env(
-                "PATH",
-                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-            )
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("OPENTIDE_REPO_ROOT", &self.work)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .output()
-            .unwrap()
+        let step = |script: &str| {
+            Command::new("bash")
+                .args(["-e", "-c", script])
+                .current_dir(&self.work)
+                .env(
+                    "PATH",
+                    format!(
+                        "{}{}:{}",
+                        first.map_or(String::new(), |first| format!("{}:", first.display())),
+                        bin.display(),
+                        std::env::var("PATH").unwrap()
+                    ),
+                )
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("OPENTIDE_REPO_ROOT", &self.work)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()
+                .unwrap()
+        };
+        let (deploy, publish) = scripts();
+        job(step(&deploy), step(&publish))
     }
 
-    /// Runs the staging cleanup's step for the closed pull request
-    /// *closed* (none: the schedule), with a stand-in `opentide deploy
-    /// retire-staging` that logs its arguments and the commit it ran on,
-    /// deletes the record, and exits *exit*.
+    /// The staging cleanup's job on this checkout, with a retire that
+    /// deletes the record and exits *exit*; *closed* is the pull request
+    /// the `closed` event names.
     fn cleanup(&self, closed: Option<&str>, exit: i32) -> Output {
         let bin = self.dir.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -291,25 +334,29 @@ impl Scene {
         )
         .unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut command = Command::new("bash");
-        command
-            .args(["-e", "-c", &cleanup_script()])
-            .current_dir(&self.work)
-            .env(
-                "PATH",
-                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-            )
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("OPENTIDE_REPO_ROOT", &self.work)
-            .env_remove("CLOSED_UNMERGED")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE");
-        if let Some(number) = closed {
-            command.env("CLOSED_UNMERGED", number);
-        }
-        command.output().unwrap()
+        let step = |script: &str| {
+            let mut command = Command::new("bash");
+            command
+                .args(["-e", "-c", script])
+                .current_dir(&self.work)
+                .env(
+                    "PATH",
+                    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+                )
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("OPENTIDE_REPO_ROOT", &self.work)
+                .env_remove("CLOSED_UNMERGED")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE");
+            if let Some(number) = closed {
+                command.env("CLOSED_UNMERGED", number);
+            }
+            command.output().unwrap()
+        };
+        let (retire, publish) = cleanup_scripts();
+        job(step(&retire), step(&publish))
     }
 
     fn logged(&self, name: &str) -> String {
@@ -468,7 +515,12 @@ fn a_push_refused_while_the_branch_did_not_move_is_unpublished() {
     let said = stderr(&output);
     assert!(said.contains("staging_record_unpublished"), "{said}");
     assert!(said.contains("the branch had not moved"), "{said}");
-    assert_eq!(said.matches("protected").count(), 1, "{said}");
+    assert_eq!(
+        said.matches("HEAD -> main (pre-receive hook declined)")
+            .count(),
+        1,
+        "{said}"
+    );
     assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
 }
 
@@ -507,6 +559,108 @@ fn the_deploy_reads_the_records_of_the_default_branch_not_the_pull_requests() {
     assert_eq!(scene.seen().as_deref(), Some(theirs.as_str()));
     // Nothing of its own to publish, so nothing is pushed.
     assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
+}
+
+/// The side ref the trap pushed, if any: `refs/opentide/deployment-state/*`
+/// on `origin`, with the files its commit changed.
+fn side_refs(scene: &Scene) -> Vec<(String, Vec<String>)> {
+    let refs = git(
+        &scene.origin,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/opentide/deployment-state/",
+        ],
+    );
+    refs.lines()
+        .map(|name| {
+            let files = git(&scene.origin, &["show", "--name-only", "--format=", name]);
+            (name.to_owned(), files.lines().map(str::to_owned).collect())
+        })
+        .collect()
+}
+
+#[test]
+fn an_unpublished_record_is_printed_and_pushed_to_its_side_ref() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    let hook = scene.origin.join("hooks/pre-receive");
+    // The default branch is protected; the side refs are not.
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nwhile read -r old new name; do\n  case \"$name\" in refs/heads/main) echo protected >&2; exit 1 ;; esac\ndone\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let text = record("100", &[41]);
+    let output = scene.run(&[(RECORD, &text)], None, 0);
+    assert_eq!(code(&output), 1, "{output:?}");
+    let said = stderr(&output);
+    assert!(said.contains("did not reach the default branch"), "{said}");
+    // The record's diff, with its id, is in the log.
+    assert!(said.contains(&format!("+++ b/{RECORD}")), "{said}");
+    assert!(said.contains("\"100\""), "{said}");
+    let refs = side_refs(&scene);
+    assert_eq!(refs.len(), 1, "{refs:?}");
+    assert_eq!(refs[0].1, [RECORD]);
+    assert!(said.contains(&refs[0].0), "{said}");
+    // The worktree the publish used is gone.
+    let worktrees = git(&scene.work, &["worktree", "list"]);
+    assert_eq!(worktrees.lines().count(), 1, "{worktrees}");
+}
+
+#[test]
+fn a_push_rejected_five_times_while_the_branch_moves_gives_up_and_keeps_the_record() {
+    let scene = Scene::new(&[CONFIGURATION]);
+    // Another run lands on main just before each of this job's pushes to it.
+    let bin = scene.dir.path().join("racer");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap()
+        .stdout;
+    let real = String::from_utf8(real).unwrap().trim().to_owned();
+    std::fs::write(
+        bin.join("git"),
+        format!(
+            "#!/bin/sh\n\
+             case \"$*\" in *'push origin HEAD:main'*)\n  \
+             tree=$({real} --git-dir='{origin}' rev-parse 'main^{{tree}}')\n  \
+             next=$({real} --git-dir='{origin}' -c user.name=o -c user.email=o@o commit-tree \"$tree\" -p main -m race)\n  \
+             {real} --git-dir='{origin}' update-ref refs/heads/main \"$next\"\n  \
+             echo raced >&2 ;;\n\
+             esac\n\
+             exec {real} \"$@\"\n",
+            origin = scene.origin.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = scene.run_on(&[(RECORD, &record("100", &[41]))], None, 0, Some(&bin));
+    assert_eq!(code(&output), 1, "{output:?}");
+    let said = stderr(&output);
+    assert!(said.contains("rejected 5 times"), "{said}");
+    assert_eq!(said.matches("raced").count(), 5, "{said}");
+    assert!(scene.main(RECORD).is_none());
+    assert_eq!(side_refs(&scene).len(), 1, "{said}");
+}
+
+#[test]
+fn a_record_that_does_not_replay_is_unpublished_and_kept() {
+    let base = record("100", &[41]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &base)]);
+    // Another run left a record that does not read: the replay fails.
+    let output = scene.run(
+        &[(RECORD, &record("300", &[41, 43]))],
+        Some(&[(RECORD, "{not json")]),
+        0,
+    );
+    assert_eq!(code(&output), 1, "{output:?}");
+    let said = stderr(&output);
+    assert!(said.contains("could not be replayed"), "{said}");
+    assert!(said.contains("did not reach the default branch"), "{said}");
+    assert_eq!(scene.main(RECORD).as_deref(), Some("{not json"));
+    assert_eq!(side_refs(&scene).len(), 1, "{said}");
 }
 
 #[test]

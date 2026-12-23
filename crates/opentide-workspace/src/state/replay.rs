@@ -16,7 +16,9 @@
 //!   it is a third one, moves to `duplicates` (a `deployment_state_conflict`):
 //!   this run's id is the newest record of what it created. It keeps the
 //!   run's changes even when another run removed them from the tip (the
-//!   fold took the old id): the new id is held by no other record;
+//!   fold took the old id): the new id is held by no other record. The same
+//!   holds the other way: a binding the tip's run set to another id keeps
+//!   the changes that run renewed, whatever this run removed;
 //! - a binding whose id this run kept, and only changed what goes beside it
 //!   (a Sysdig rule's policies, a Falco entry's version), sets that only
 //!   while the tip binds the same id; one the tip bound to another id since
@@ -39,6 +41,7 @@ use serde_json::Value;
 use super::inflight::{
     Change, DeploymentRecord, FalcoEntry, FalcoId, FalcoRecord, MacroEntry, MacrosRecord, union,
 };
+use super::retire::replaced;
 use super::shard::StateError;
 use super::sysdig;
 use crate::sysdig_falco::Key;
@@ -116,6 +119,10 @@ pub struct MergedSlot<V> {
 /// - A slot left with no change is removed; the object the tip bound there
 ///   is then set aside, never forgotten (the caller drops one this run
 ///   retired).
+/// - A slot the tip bound to another object since *base*, which this run
+///   did not rebind, keeps the changes the tip's run renewed there, though
+///   this run removed the base's copies (a fold, a retire): they are of the
+///   new object, held by no other record.
 /// - A run that changed only what goes beside the same object (a Sysdig
 ///   rule's policies, a Falco entry's version, a macro's sharing) sets it
 ///   only while the tip still holds that object; a tip bound to another
@@ -153,8 +160,24 @@ pub fn merge_slot<V: Clone + PartialEq>(
         (_, Some(held)) => (Some(held.clone()), None),
         (None, None) => (None, None),
     };
+    // The tip bound another object since base (another run's rebind) while
+    // this run did not: a change the tip's run renewed there (held unlike
+    // base) is that run's, of the new object, and a removal this run made
+    // of the base's copy (a fold, a retire) does not reach it.
+    let tip_rebound = match (before, held) {
+        (Some(before), Some(held)) => !same(before, held),
+        (None, Some(_)) => true,
+        (_, None) => false,
+    };
     let changes = if changes.is_empty() && rebound {
         list(ours).to_vec()
+    } else if tip_rebound && !rebound {
+        let renewed: Vec<Change> = list(tip)
+            .iter()
+            .filter(|change| !list(base).contains(change))
+            .cloned()
+            .collect();
+        union(&changes, &renewed)
     } else {
         changes
     };
@@ -240,6 +263,16 @@ impl Bound {
             }
             _ => Value::String(self.id.clone()),
         }
+    }
+
+    /// Whether the binding is *id*, or a Sysdig rename still replacing it.
+    fn holds(&self, id: &str) -> bool {
+        self.id == id
+            || self
+                .object
+                .as_ref()
+                .and_then(replaced)
+                .is_some_and(|(replaces, _)| replaces == id)
     }
 }
 
@@ -333,22 +366,41 @@ pub fn replay_deployment(
             };
             listed(base) && !listed(ours)
         };
-        if let Some(aside) = merged.aside.as_ref().filter(|aside| !retired(&aside.id)) {
-            if let Some((kept, _)) = &merged.slot {
-                conflicts.push(conflict(
-                    path,
-                    &format!("{platform}/{tenant}"),
-                    &kept.id,
-                    &aside.id,
-                ));
+        let listed = |duplicates: &[Value], id: &str| {
+            displaced
+                .iter()
+                .chain(duplicates)
+                .any(|item| id_of(item) == id)
+        };
+        if let Some(aside) = &merged.aside {
+            if !retired(&aside.id) {
+                if let Some((kept, _)) = &merged.slot {
+                    conflicts.push(conflict(
+                        path,
+                        &format!("{platform}/{tenant}"),
+                        &kept.id,
+                        &aside.id,
+                    ));
+                }
+                // A displaced id stays under `displaced`.
+                if !listed(&duplicates, &aside.id) {
+                    duplicates.push(aside.duplicate());
+                }
             }
-            // A displaced id stays under `displaced`.
-            if !displaced.iter().any(|item| id_of(item) == aside.id)
-                && !duplicates.iter().any(|item| id_of(item) == aside.id)
+            // The rule the set-aside binding was replacing (its retire has
+            // not run, or failed: on a PREVIEW-only tenant no shard holds
+            // it) loses its `replaces` with it, so it is listed on its own,
+            // even when this run deleted the binding itself, unless the kept
+            // binding is it or still replaces it.
+            let kept = merged.slot.as_ref().map(|(value, _)| value);
+            if let Some((id, object)) = aside.object.as_ref().and_then(replaced)
+                && !kept.is_some_and(|kept| kept.holds(&id))
+                && !retired(&id)
+                && !listed(&duplicates, &id)
             {
-                duplicates.push(aside.duplicate());
-                duplicates.sort_by(|a, b| id_of(a).cmp(id_of(b)));
+                duplicates.push(object);
             }
+            duplicates.sort_by(|a, b| id_of(a).cmp(id_of(b)));
         }
         tip.unbind(platform, tenant);
         if let Some((value, changes)) = &merged.slot {
@@ -493,9 +545,11 @@ pub fn replay_falco(
 }
 
 /// Replays *ours*' delta from *base* onto *tip*, one Splunk search macros
-/// record, entry by identity. A macro has no vendor id that two runs could
-/// each have created, so there is no conflict: an entry this run changed
-/// takes this run's owner, sharing and `updated`.
+/// record, entry by identity; the `deployment_state_conflict` lines. A macro
+/// has no vendor id that two runs could each have created, so an entry this
+/// run changed takes this run's owner, sharing and `updated`. The one
+/// conflict is an entry this run held that the merge leaves with no change
+/// (another run removed the rest): it has nowhere to be set aside.
 ///
 /// # Errors
 ///
@@ -504,7 +558,9 @@ pub fn replay_macros(
     base: &MacrosRecord,
     ours: &MacrosRecord,
     tip: &mut MacrosRecord,
-) -> Result<(), StateError> {
+    path: &str,
+) -> Result<Vec<String>, StateError> {
+    let mut conflicts = Vec::new();
     let entry = |record: &MacrosRecord, key: &super::inflight::MacroKey| {
         record
             .entries
@@ -530,6 +586,16 @@ pub fn replay_macros(
             |_, _| true,
         );
         tip.entries.retain(|entry| &entry.key != key);
+        // Both sides emptied an entry this run still held: a macro has no
+        // id to set aside, so the stanza is no longer recorded anywhere.
+        if merged.slot.is_none() && sides[1].is_some() && sides[2].is_some() {
+            conflicts.push(format!(
+                "deployment_state_conflict {path} {}/{}({}): no change holds the macro any \
+                 more (this run and another removed its changes); it is no longer recorded \
+                 and stays on the tenant until it is removed by hand",
+                key.app, key.name, key.arity
+            ));
+        }
         if let Some((mut entry, changes)) = merged.slot {
             entry.changes = changes;
             tip.entries.push(entry);
@@ -541,7 +607,8 @@ pub fn replay_macros(
             .entry(key.clone())
             .or_insert_with(|| value.clone());
     }
-    tip.validate()
+    tip.validate()?;
+    Ok(conflicts)
 }
 
 #[cfg(test)]
