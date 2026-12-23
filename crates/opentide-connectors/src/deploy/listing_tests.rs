@@ -201,6 +201,33 @@ async fn a_load_of_another_tenant_does_not_renew_a_listing() {
     assert_eq!(ids(&loaded.unwrap()), ["new"]);
 }
 
+/// What the run has now, without a load and without waiting for one: nothing
+/// before the first listing, the older one while a newer is read.
+#[tokio::test]
+async fn kept_neither_loads_nor_waits() {
+    let listings = Arc::new(Rules::default());
+    let now = |tenant| listings.kept(tenant).map(|rules| ids(&rules));
+    assert_eq!(now("t"), None);
+    let (answer, first) = running(&listings).await;
+    assert_eq!(now("t"), None);
+    answer.send(Ok(listed(&["a"]))).unwrap();
+    first.await.unwrap().unwrap();
+    assert_eq!(now("t"), Some(vec!["a"]));
+    assert_eq!(now("u"), None);
+    let newer: Result<_, String> = listings
+        .after("t", listings.now(), || async {
+            assert_eq!(now("t"), Some(vec!["a"]));
+            listings.forget("t", "a");
+            assert_eq!(now("t"), Some(vec![]));
+            Ok(listed(&["b"]))
+        })
+        .await;
+    newer.unwrap();
+    assert_eq!(now("t"), Some(vec!["b"]));
+    listings.invalidate("t");
+    assert_eq!(now("t"), None);
+}
+
 #[tokio::test]
 async fn a_newer_listing_that_fails_leaves_the_kept_one() {
     let listings = Rules::default();

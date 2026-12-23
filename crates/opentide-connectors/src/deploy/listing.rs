@@ -30,6 +30,8 @@
 //! - **[`Listings::after`]** is [`Listings::get`] for a caller that needs a
 //!   listing begun after a [`Moment`] (a create sent, a `404` answered): the
 //!   kept one when it was, else a new one, which replaces it.
+//! - **[`Listings::kept`]** reads the listing the run has, for a caller that
+//!   already looked a rule up and wants more of it: it never loads.
 //! - **[`Listings::invalidate`]** starts a run afresh. A load still running
 //!   answers its own callers and is not kept.
 
@@ -186,6 +188,14 @@ impl<T: Clone> Listings<T> {
         let listing = Arc::new(listing);
         state.kept = Some((begun, Arc::clone(&listing)));
         Ok(listing)
+    }
+
+    /// *tenant*'s listing as the run has it now, `None` when none was read:
+    /// it neither loads one nor waits for a load now running.
+    pub fn kept(&self, tenant: &str) -> Option<Arc<T>> {
+        let slot = self.known(tenant)?;
+        let state = locked(&slot.state);
+        state.kept.as_ref().map(|(_, listing)| Arc::clone(listing))
     }
 
     /// Applies *note* to *tenant*'s listing: the kept one, and that of a
