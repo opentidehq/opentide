@@ -626,7 +626,7 @@ class CarbonBlackConfig:
     @property
     def query(self, /) -> str:
         """
-        Lucene query. Multiline in YAML. Deploy joins lines with spaces.
+        Lucene process search. Multiline in YAML. Deploy joins lines with spaces.
         """
     @property
     def schema(self, /) -> str | None:

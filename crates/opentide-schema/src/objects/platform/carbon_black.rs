@@ -27,7 +27,7 @@ platform_block! {
     #[schemars(rename = "CarbonBlackConfig", description = "")]
     #[from_node(model = "CarbonBlackConfig")]
     pub struct CarbonBlackConfig ["platform::carbon_black_cloud::1.0"] {
-        /// Lucene query. Multiline in YAML. Deploy joins lines with spaces.
+        /// Lucene process search. Multiline in YAML. Deploy joins lines with spaces.
         #[schemars(extend("tide.template.multiline" = true, "tide.template.spacer" = true))]
         #[from_node(with = "crate::objects::platform::query_text")]
         #[garde(custom(crate::objects::platform::garde_query_text))]
