@@ -2,18 +2,23 @@
     and the inflight shards: each macro is one script, its lines without a
     final newline. The provider templates place them with `indent`. -#}
 
-{#- Replace the checkout's deployment state with the default branch's, and
-    record it as a local commit the write-back builds on. -#}
+{% set record_dirs = ".opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros" %}
+{% set state_dirs = ".opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros" %}
+
+{#- Replace the checkout's deployment state and inflight records with the
+    default branch's (CI requirement 2: the fold reads the tip's records,
+    which the staging job published after this commit), and record it as a
+    local commit the write-back builds on. -#}
 {% macro overlay(fetch) -%}
 [[ fetch ]]
-for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
+for state_dir in [[ state_dirs ]] [[ record_dirs ]]; do
   rm -rf -- "$state_dir"
   git rm -r -q --cached --ignore-unmatch -- "$state_dir"
   if git cat-file -e "FETCH_HEAD:$state_dir" 2>/dev/null; then
     git checkout FETCH_HEAD -- "$state_dir"
   fi
 done
-if git diff --cached --quiet -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; then
+if git diff --cached --quiet -- [[ state_dirs ]] [[ record_dirs ]]; then
   state_base=$(git rev-parse HEAD)
 else
   state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
@@ -22,10 +27,11 @@ echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
 {%- endmacro %}
 
 {#- Stage the deployment state folders (the shards, the Sysdig Falco
-    definitions' state files and the Splunk search macros' state files),
-    deletions included. -#}
+    definitions' state files and the Splunk search macros' state files) and
+    the inflight records the fold edited (CI requirement 4), deletions
+    included. -#}
 {% macro stage_states(pad="") -%}
-[[ pad ]]for state_dir in .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros; do
+[[ pad ]]for state_dir in [[ state_dirs ]] [[ record_dirs ]]; do
 [[ pad ]]  if [ -d "$state_dir" ] || [ -n "$(git ls-files -- "$state_dir")" ]; then
 [[ pad ]]    git add -A -- "$state_dir"
 [[ pad ]]  fi
@@ -69,7 +75,7 @@ opentide_state_exit() {
   exit_status=$?
   if [ "$state_published" -ne 1 ]; then
     echo "The deployment state did not reach the default branch. The vendor ids this run recorded are printed below and pushed to refs/opentide/deployment-state/<commit>; record them before the next deploy." >&2
-    git --no-pager diff "$state_commit^" "$state_commit" -- .opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros >&2 || true
+    git --no-pager diff "$state_commit^" "$state_commit" -- [[ state_dirs ]] [[ record_dirs ]] >&2 || true
     [[ side_push ]] >&2 || true
   fi
   exit "$exit_status"
@@ -142,8 +148,6 @@ set -e
 fi
 {%- endmacro %}
 
-{% set record_dirs = ".opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros" %}
-{% set state_dirs = ".opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros" %}
 
 {#- The staging deploy's view of the default branch (CI requirement 9): its
     deployment state, its name-keyed state and the inflight records, taken

@@ -339,6 +339,13 @@ fn no_prune_writes_no_prune_and_records_it() {
     }
 }
 
+/// The inflight record folders the fold edits and the staging job publishes.
+const RECORD_FOLDERS: [&str; 3] = [
+    ".opentide/inflight/deployment",
+    ".opentide/inflight/sysdig-falco",
+    ".opentide/inflight/splunk-macros",
+];
+
 /// Every folder of deployment state the production write-back must publish
 /// (deployment-state 1.16 and 1.19): the shards, the Sysdig Falco
 /// definitions' state and the Splunk search macros' state.
@@ -349,11 +356,13 @@ const STATE_FOLDERS: [&str; 3] = [
 ];
 
 /// Each pipeline with a production write-back overlays, stages and, on a
-/// terminal failure, prints every state folder: a folder left out would lose
-/// what the deploy recorded in it (#3554).
+/// terminal failure, prints every state folder and every inflight record
+/// folder: a folder left out would lose what the deploy recorded in it
+/// (#3554), or what the fold changed in a record (#4444).
 #[test]
 fn the_production_write_back_covers_every_state_folder() {
     let listed = STATE_FOLDERS.join(" ");
+    let full = format!("{listed} {}", RECORD_FOLDERS.join(" "));
     let mut checked = 0;
     for case in cases() {
         let name = case.file_stem().unwrap().to_string_lossy().into_owned();
@@ -364,9 +373,9 @@ fn the_production_write_back_covers_every_state_folder() {
         }
         checked += 1;
         for line in [
-            format!("for state_dir in {listed}; do"),
-            format!("if git diff --cached --quiet -- {listed}; then"),
-            format!("git --no-pager diff \"$state_commit^\" \"$state_commit\" -- {listed} >&2"),
+            format!("for state_dir in {full}; do"),
+            format!("if git diff --cached --quiet -- {full}; then"),
+            format!("git --no-pager diff \"$state_commit^\" \"$state_commit\" -- {full} >&2"),
         ] {
             assert!(rendered.contains(&line), "{name}: no `{line}`");
         }
