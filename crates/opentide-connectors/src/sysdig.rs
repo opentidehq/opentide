@@ -1524,7 +1524,7 @@ pub struct RuleOutcome {
     /// ([`RULE_ADOPTED`]), or the several it failed on ([`RULE_DUPLICATED`]).
     pub marked: Vec<String>,
     /// The rule the shard binds, taken back from a rule of this change whose
-    /// record binding is released (sysdig-1.1 1.28, [`take_back`]).
+    /// record binding is released (sysdig-1.1 1.28, a take back).
     pub released: Option<String>,
 }
 
