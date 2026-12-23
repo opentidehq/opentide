@@ -1040,6 +1040,36 @@ fn sigma_files_are_checked_offline_standard_and_under_harfanglab() {
     assert_eq!(yml.code, 1, "{}", yml.stdout);
 }
 
+/// A value pySigma refuses fails a standalone Sigma file, under both dialects (#4529).
+#[test]
+fn a_sigma_file_with_a_value_pysigma_refuses_fails() {
+    let (_scratch, ws) = corpus();
+    for value in [
+        "2024-01-31",
+        "2024-13-45",
+        &"9".repeat(310),
+        "!!float '.inf'",
+        "!!binary aGk=",
+        "!foo x",
+    ] {
+        let text = format!(
+            "title: t\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  s:\n    Image: {value}\n  condition: s\n"
+        );
+        std::fs::write(ws.join("refused.sigma"), text).unwrap();
+        for platform in [&[][..], &["--platform", "harfanglab"]] {
+            let mut words = vec!["--json", "validate", "query"];
+            words.extend(platform);
+            words.extend(["--file", "refused.sigma"]);
+            let ran = opentide(&ws, &words, &[]);
+            assert_eq!(ran.code, 1, "{value}: {}", ran.stdout);
+            let document = ran.json();
+            let found = document["diagnostics"].as_array().unwrap();
+            assert_eq!(found.len(), 1, "{value}: {}", ran.stdout);
+            assert_eq!(found[0]["code"], "sigma_attribute_type", "{value}");
+        }
+    }
+}
+
 /// YARA and Sigma are the two languages of HarfangLab, and Sigma belongs to
 /// no other platform: a file of another language is refused by name.
 #[test]

@@ -1433,7 +1433,7 @@ fn github_secrets_reach_only_the_steps_that_use_them() {
         [
             "validate/Validate sentinel queries on reviewed tenants",
             "deploy_staging/Deploy staging to reviewed tenants",
-            "deploy_production/opentide deploy --dry-run --strategy RELEASE --prune",
+            "deploy_production/Preview the deploy",
             "deploy_production/Deploy",
             "share/opentide share push --changed",
         ],

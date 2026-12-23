@@ -274,7 +274,7 @@ deploy_production:
 [[ summary() ]]
 [[ install(git=true, reset=true) ]]
   script:
-[[ (preamble + [sh.overlay(fetch) ~ "\n", dry_run, sh.deploy_then_writeback(deploy, rules, push, fetch, side_push) ~ "\n"]) | items(4) ]]
+[[ (preamble + [sh.overlay(fetch) ~ "\n", sh.ask_forge(reader="release") ~ "\n", dry_run, sh.deploy_then_writeback(deploy, rules, push, fetch, side_push) ~ "\n"]) | items(4) ]]
   after_script:
 [[ ([sh.writeback_after_cancel(rules, push, fetch, side_push) ~ "\n"]) | items(4) ]]
   needs:
