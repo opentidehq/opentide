@@ -750,10 +750,10 @@ jobs:
           read -ra feature_args <<< "${FEATURES}"
           cargo test --locked --doc "${pkg_args[@]}" "${feature_args[@]}"
 
-      # The vocabulary bundle and pins against the specifications repository,
-      # and the models' field descriptions against its field tables: when
-      # their inputs change (`vocab`, `fields`: scripts/ci/changes.py), and on
-      # every push.
+      # The vocabulary bundle and pins, and the models' field descriptions,
+      # against opentidehq/specifications at the commit the lockfile records,
+      # which must be on its `main`. vocab-upstream.yml compares with the tip
+      # of `main` every day, and files an issue.
       - name: Checkout specifications
         if: steps.bins.outputs.xtask == 'true' && (needs.changes.outputs.vocab == 'true' || needs.changes.outputs.fields == 'true')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -761,22 +761,33 @@ jobs:
           repository: opentidehq/specifications
           ref: main
           path: specifications
+          # The whole history, with the tags: `vocab sync --check` holds the recorded one.
+          fetch-depth: 0
           persist-credentials: false
 
+      - name: The specifications commit the lockfile records
+        if: steps.bins.outputs.xtask == 'true' && (needs.changes.outputs.vocab == 'true' || needs.changes.outputs.fields == 'true')
+        run: |
+          lock=data/specifications.lock.json
+          sha=$(jq -er .specifications_git_sha "$lock")
+          if ! git -C specifications merge-base --is-ancestor "$sha" HEAD; then
+            echo "::error file=$lock::specifications_git_sha $sha is not on opentidehq/specifications' main: merge its pull request there, then run cargo xtask vocab sync"
+            exit 1
+          fi
+          tag=$(jq -r '.specifications_tag // empty' "$lock")
+          if [ -n "$tag" ] && ! git -C specifications rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
+            echo "::error file=$lock::opentidehq/specifications has no tag $tag"
+            exit 1
+          fi
+          git -C specifications checkout --quiet --detach "$sha"
+
       # Without a specifications clone, --check would only compare the
-      # lockfile with the bundle. The clone is one commit deep and has no tags:
-      # the one the lockfile records (null: none) is fetched, for --check to
-      # hold it to the recorded commit. A tag that does not exist fails here.
+      # lockfile with the bundle.
       - name: Vocabulary and pin sync drift
         if: steps.bins.outputs.xtask == 'true' && needs.changes.outputs.vocab == 'true'
         env:
           OPENTIDE_SPECIFICATIONS_ROOT: ${{ github.workspace }}/specifications
-        run: |
-          tag=$(jq -r '.specifications_tag // empty' data/specifications.lock.json)
-          if [ -n "$tag" ]; then
-            git -C specifications fetch --no-tags --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
-          fi
-          target/debug/xtask vocab sync --check
+        run: target/debug/xtask vocab sync --check
 
       # It exits 2 without a checkout and 1 when fewer than 100 rows match a
       # field, so it cannot pass by not running.
@@ -784,7 +795,11 @@ jobs:
         if: steps.bins.outputs.xtask == 'true' && needs.changes.outputs.fields == 'true'
         env:
           OPENTIDE_SPECIFICATIONS_ROOT: ${{ github.workspace }}/specifications
-        run: target/debug/xtask spec-fields
+        run: |
+          if ! target/debug/xtask spec-fields; then
+            echo "::error::A field description differs from the specification this repository records. A specification changed first is recorded with cargo xtask vocab sync (data/specifications.lock.json)."
+            exit 1
+          fi
 
       # uv for the tests that provision a tool with it (nothing is synced),
       # and the Python the test that compares with difflib runs

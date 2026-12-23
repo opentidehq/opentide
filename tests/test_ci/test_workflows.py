@@ -48,6 +48,7 @@ WRITES = {
     ("codeql.yml", None): {"security-events"},
     ("rust-audit.yml", "issue"): {"issues"},
     ("vocab-upstream.yml", None): {"contents", "pull-requests"},  # opens its PR
+    ("vocab-upstream.yml", "report"): {"issues"},  # the specifications moved on
     ("publish.yml", "internal-release"): {"contents"},
     ("publish.yml", "release"): {"contents"},
     ("publish.yml", "attest"): {"id-token", "attestations"},
@@ -1257,14 +1258,124 @@ def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
     assert not {"packages", "features", "filter"} & set(outputs)
 
 
-def test_the_checks_against_the_specifications_run_after_the_tests() -> None:
-    """They read opentidehq/specifications' `main`, which can drift without this repository
-    changing: a drift must not stop a shard before its tests run (2026-12: one did)."""
+def test_the_checks_against_the_specifications_read_the_recorded_commit() -> None:
+    """A merge in opentidehq/specifications must not fail a run here: both checks read the commit
+    data/specifications.lock.json records. They run after the tests, so neither hides a result."""
     names = [s.get("name") for s in ci_jobs()["rust-tests"]["steps"]]
-    nextest = names.index("cargo nextest")
-    for name in ("Checkout specifications", "Vocabulary and pin sync drift"):
-        assert names.index(name) > nextest, name
-    assert names.index("Model field descriptions against the specifications") > nextest
+    order = [
+        "cargo nextest",
+        "Checkout specifications",
+        "The specifications commit the lockfile records",
+        "Vocabulary and pin sync drift",
+        "Model field descriptions against the specifications",
+    ]
+    assert sorted(order, key=names.index) == order
+
+
+def run_bash(script: str, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", script],
+        cwd=cwd,
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+def test_the_recorded_specifications_commit_must_be_on_main_with_its_tag(tmp_path: Path) -> None:
+    step = next(
+        s
+        for s in ci_jobs()["rust-tests"]["steps"]
+        if s.get("name") == "The specifications commit the lockfile records"
+    )
+    specs = tmp_path / "specifications"
+    specs.mkdir()
+    (tmp_path / "data").mkdir()
+
+    def git(*args: str) -> str:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        return subprocess.run(
+            ["git", *identity, *args], cwd=specs, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def commit(message: str) -> str:
+        git("commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", message)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q", "-b", "main")
+    recorded = commit("recorded")
+    git("tag", "spec-2026.12.23.1")
+    git("switch", "-q", "-c", "proposal")
+    unmerged = commit("unmerged")
+    git("switch", "-q", "main")
+    tip = commit("later")
+
+    def run(sha: str | None, tag: str | None) -> subprocess.CompletedProcess[str]:
+        git("switch", "-q", "main")
+        lock = {"specifications_git_sha": sha, "specifications_tag": tag}
+        (tmp_path / "data" / "specifications.lock.json").write_text(
+            json.dumps(lock), encoding="utf-8"
+        )
+        return run_bash(step["run"], tmp_path)
+
+    for tag in ("spec-2026.12.23.1", None):
+        done = run(recorded, tag)
+        assert done.returncode == 0, done.stderr
+        assert git("rev-parse", "HEAD") == recorded != tip
+    refused = run(unmerged, None)
+    assert refused.returncode == 1
+    assert "is not on opentidehq/specifications' main" in refused.stdout
+    missing = run(recorded, "spec-2026.12.23.2")
+    assert missing.returncode == 1
+    assert "has no tag spec-2026.12.23.2" in missing.stdout
+    assert run(None, None).returncode != 0
+
+
+def test_the_tip_of_the_specifications_is_compared_every_day_and_files_an_issue(
+    tmp_path: Path,
+) -> None:
+    """ci.yml reads the recorded commit, so this is what notices that the two went apart."""
+    workflow = load(WORKFLOWS / "vocab-upstream.yml")
+    ingest, compare = [s["cron"] for s in triggers(workflow)["schedule"]]
+    jobs = workflow["jobs"]
+    assert jobs["ingest"]["if"] == f"github.event.schedule != '{compare}'"
+    assert jobs["compare"]["if"] == f"github.event.schedule != '{ingest}'"
+    checkout = next(
+        s for s in jobs["compare"]["steps"] if s.get("name") == "Checkout specifications"
+    )
+    assert checkout["with"]["ref"] == "main"
+    script = next(s for s in jobs["compare"]["steps"] if s.get("id") == "compare")["run"]
+    recorded = [str(s.get("run", "")) for s in ci_jobs()["rust-tests"]["steps"]]
+    for command in ("vocab sync --check", "spec-fields"):
+        assert f'"{command}"' in script
+        assert any(f"target/debug/xtask {command}" in run for run in recorded), command
+    # Both compare whatever the first says, and a command that could not run is reported.
+    (tmp_path / "specifications").mkdir()
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for args in (["init", "-q"], ["commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "tip"]):
+        subprocess.run(["git", *identity, *args], cwd=tmp_path / "specifications", check=True)
+    xtask = tmp_path / "target" / "debug" / "xtask"
+    xtask.parent.mkdir(parents=True)
+    for codes, differs in (((0, 0), "false"), ((1, 0), "true"), ((0, 2), "true")):
+        cases = f"spec-fields) echo fields; exit {codes[1]};; *) echo vocab; exit {codes[0]};;"
+        xtask.write_text(f'#!/bin/bash\ncase "$1" in {cases} esac\n', encoding="utf-8")
+        xtask.chmod(0o755)
+        output = tmp_path / "output"
+        output.write_text("", encoding="utf-8")
+        done = run_bash(
+            script, tmp_path, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(tmp_path / "sum")
+        )
+        assert done.returncode == 0, done.stderr
+        assert output.read_text(encoding="utf-8") == f"differs={differs}\n"
+        report = (tmp_path / "drift" / "report.md").read_text(encoding="utf-8")
+        assert ("`cargo xtask vocab sync --check` (exit" in report) == (codes[0] != 0)
+        assert ("`cargo xtask spec-fields` (exit 2)" in report) == (codes[1] != 0)
+    # The comparison never holds the token that writes the issue.
+    assert jobs["compare"]["permissions"] == {"contents": "read"}
+    assert jobs["report"]["permissions"] == {"issues": "write"}
+    assert not any("checkout" in str(s.get("uses", "")) for s in jobs["report"]["steps"])
 
 
 def test_the_npm_pack_check_installs_every_package_it_packs() -> None:

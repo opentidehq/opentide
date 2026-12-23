@@ -14,7 +14,10 @@ never move in this automation: see [Pin policy](#pin-policy).
 ## What runs
 
 [`.github/workflows/vocab-upstream.yml`](../../.github/workflows/vocab-upstream.yml)
-on Mondays and on `workflow_dispatch`.
+on Mondays and on `workflow_dispatch`. Its `compare` job also runs every day: it holds
+`development`'s bundle and field descriptions to the tip of specifications `main`, and `report`
+opens, updates or closes one issue. CI itself compares with the commit the lockfile records, so
+a merge in specifications never fails a run here.
 
 1. Fetch the latest MITRE ATT&CK STIX release (`enterprise`, `mobile`, `ics`).
 2. Fetch MISP `threat-actor.json` from the galaxy URL in
@@ -30,7 +33,7 @@ on Mondays and on `workflow_dispatch`.
 1. **specifications** (`chore/vocab-upstream` → `main`) — canonical `vocabularies/`.
 2. **opentide** (`chore/vocab-upstream` → `development`) — bundled `src/opentide/data/vocabulary/` and `data/specifications.lock.json` (and `src/opentide/data/pins/` when specifications `main` changed a pin table since the last sync).
 
-Merge specifications first: opentide CI checks the bundle against specifications `main`, so the opentide PR fails until the specifications PR is in. After that merge, run this workflow again: it refreshes the opentide PR, and its lockfile then names the [specifications tag](#the-specifications-tag-in-the-lockfile). Nothing auto-merges. `workflow_dispatch` can re-run while a PR is open (`ignore-open-pr`, default true); scheduled runs skip when an ingest PR is already open. After those PRs merge, the next run force-pushes the same `chore/vocab-upstream` heads and opens **new** PRs. Create uses `gh pr list --state open` so a merged cycle is not treated as an existing PR.
+Merge specifications first: opentide CI checks the bundle against the specifications commit the lockfile records, which must be on specifications `main`, so the opentide PR fails until the specifications PR is in. After that merge, run this workflow again: it refreshes the opentide PR, and its lockfile then names the [specifications tag](#the-specifications-tag-in-the-lockfile). Nothing auto-merges. `workflow_dispatch` can re-run while a PR is open (`ignore-open-pr`, default true); scheduled runs skip when an ingest PR is already open. After those PRs merge, the next run force-pushes the same `chore/vocab-upstream` heads and opens **new** PRs. Create uses `gh pr list --state open` so a merged cycle is not treated as an existing PR.
 
 ### The specifications tag in the lockfile
 
@@ -110,6 +113,6 @@ The bundled pins must match `specifications/schemas/pins/` table by table,
 including revisions opentide does not ship yet (`objective::1.1`). Such a table
 is unused until opentide registers that schema. When an opentide PR changes
 bundled vocabularies, pins, the lockfile or the sync (`xtask/src/vocab/sync.rs`), CI compares them
-with specifications `main` and fails on drift. A pin change made only in
-specifications arrives through the next ingest's opentide PR. See
+with the specifications commit the lockfile records and fails on drift. A pin change made only
+in specifications arrives through the next ingest's opentide PR. See
 [`scripts/build/README.md`](../../scripts/build/README.md).
