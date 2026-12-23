@@ -1,0 +1,1 @@
+- **The first deploy of a HarfangLab YARA rule records the file's id** ([#4604](https://github.com/opentidehq/opentide/issues/4604)). HarfangLab gives the id of a file it creates inside the `status` list of its answer, where deploy did not read it: the rule was reported as failed while its file was on the tenant.

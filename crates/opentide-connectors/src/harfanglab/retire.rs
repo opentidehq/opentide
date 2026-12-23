@@ -86,10 +86,11 @@ pub(super) async fn retire(
     Err(copy.refused(kind, &answer, "Could not delete the staging copy"))
 }
 
-/// Whether *id* is sent as it is as one segment of a path: not empty, `.` or `..`, and with no
-/// character a segment would have to encode (`/`, `?`, `#`, `%`, whitespace among them).
+/// Whether *id* can be one segment of a path, percent-encoded as [`Client::rule_url`] writes it:
+/// not blank, `.` or `..`. A HarfangLab YARA file's id holds the file's name, so it can hold any
+/// character a rule's name does, a space among them (#4598).
 fn is_one_segment(id: &str) -> bool {
-    opentide_compile::path::seg(id).is_ok_and(|segment| segment.to_string() == id)
+    !id.trim().is_empty() && opentide_compile::path::seg(id).is_ok()
 }
 
 /// The tenant's own "no such object": a `404` with a string `detail`.

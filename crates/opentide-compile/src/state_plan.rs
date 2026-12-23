@@ -229,6 +229,15 @@ impl Settings<'_> {
         self.cannot_persist() == Some(CHANGE_REQUEST)
     }
 
+    /// Whether this run leaves what production deployed on a tenant that
+    /// accepts `RELEASE` (*release_tenant*): it cannot persist state, so it
+    /// deletes nothing production may own there (deployment 1.21, "In a run
+    /// that cannot persist state"), a Splunk rename's earlier names included.
+    #[must_use]
+    pub fn leaves_production(&self, release_tenant: bool) -> bool {
+        release_tenant && self.cannot_persist().is_some()
+    }
+
     /// Row 3c's guard, shared by a status-driven deletion and a `--prune`
     /// retirement: the [`SHARD_KEPT`] warning when a delete of the rule
     /// *uuid*, which the shard at *path* binds to *id* on *tenant* of
