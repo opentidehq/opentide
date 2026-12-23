@@ -1677,6 +1677,72 @@ fn the_shards_binding_wins_over_the_records() {
     );
 }
 
+/// A pull request run on Azure Pipelines records its change under the forge
+/// that hosts the repository: GitHub's pull request, by its number and not
+/// GitHub's internal id, or Azure Repos'. The rerun reads the record: it
+/// updates the rule it created, with no lookup.
+#[test]
+fn an_azure_pipelines_run_records_the_pull_request_of_the_repositorys_host() {
+    for (provider, repository, number, platform, url) in [
+        (
+            "GitHub",
+            "o/r",
+            "41",
+            "github",
+            "https://github.com/o/r/pull/41",
+        ),
+        (
+            "TfsGit",
+            "rules",
+            "",
+            "azure",
+            "https://dev.azure.com/org/Detection/_git/rules/pullrequest/903",
+        ),
+    ] {
+        let env = env_of(&[
+            ("TF_BUILD", "True"),
+            ("BUILD_REASON", "PullRequest"),
+            ("BUILD_REPOSITORY_PROVIDER", provider),
+            ("BUILD_REPOSITORY_NAME", repository),
+            ("SYSTEM_COLLECTIONURI", "https://dev.azure.com/org/"),
+            ("SYSTEM_TEAMPROJECT", "Detection"),
+            ("SYSTEM_PULLREQUEST_PULLREQUESTID", "903"),
+            ("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER", number),
+        ]);
+        let ws = workspace("STAGING", None);
+        let (registry, _) = fake(true, vec![ids(&[])]);
+        let shard_before = shard(ws.path());
+        deploy(ws.path(), "PREVIEW", &env, &registry);
+        let record = inflight_record(ws.path()).unwrap();
+        assert_eq!(
+            record["platforms"]["sentinel_one"]["lab"], CREATED,
+            "{provider}"
+        );
+        let changes = record["changes"]["sentinel_one"]["lab"].as_array().unwrap();
+        assert_eq!(changes.len(), 1, "{provider}: {changes:?}");
+        assert_eq!(changes[0]["platform"], platform, "{provider}");
+        assert_eq!(
+            changes[0]["number"],
+            if platform == "github" { 41 } else { 903 },
+            "{provider}"
+        );
+        assert_eq!(changes[0]["url"], url, "{provider}");
+        assert_eq!(shard(ws.path()), shard_before, "{provider}");
+
+        let (registry, seen) = fake(true, vec![ids(&[])]);
+        deploy(ws.path(), "PREVIEW", &env, &registry);
+        assert_eq!(seen.lookups.load(Ordering::SeqCst), 0, "{provider}");
+        assert_eq!(
+            applied(&seen),
+            [(
+                Target::Existing(CREATED.into()),
+                (CREATED.to_owned(), Operation::Update, false)
+            )],
+            "{provider}"
+        );
+    }
+}
+
 /// A push run and a local run never write the record, even with an event
 /// file: they write the shard as before.
 #[test]

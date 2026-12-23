@@ -526,8 +526,9 @@ const SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
 /// the repository and the pull request id, as the web portal forms it. Null
 /// when one of them is missing, and when the pipeline builds a repository
 /// Azure Repos does not host (`BUILD_REPOSITORY_PROVIDER` other than
-/// `TfsGit`, such as `GitHub`): the change would then be recorded under the
+/// `TfsGit`, such as `Bitbucket`): the change would then be recorded under the
 /// `azure` forge with another forge's pull request, so the run names none.
+/// A GitHub repository's pull request is [`azure_github_change`]'s.
 fn azure_url(env: Env<'_>) -> Json {
     use percent_encoding::utf8_percent_encode;
     let filled = |name: &str| env(name).filter(|value| !value.trim().is_empty());
@@ -557,6 +558,58 @@ fn azure_url(env: Env<'_>) -> Json {
     ))
 }
 
+/// Whether an Azure Pipelines run builds a repository GitHub hosts
+/// (`BUILD_REPOSITORY_PROVIDER` is `GitHub`): its pull requests are GitHub's,
+/// so they are recorded under the `github` forge.
+fn azure_builds_github(env: Env<'_>) -> bool {
+    env("BUILD_REPOSITORY_PROVIDER")
+        .is_some_and(|provider| provider.trim().eq_ignore_ascii_case("GitHub"))
+}
+
+/// The forge a CI run's pull or merge requests belong to, the one its
+/// records name as `platform`: the CI's own, but GitHub on Azure Pipelines
+/// when the pipeline builds a GitHub repository. `None` outside CI.
+#[must_use]
+pub fn forge(env: Env<'_>) -> Option<opentide_workspace::state::inflight::Forge> {
+    use opentide_workspace::state::inflight::Forge;
+    match crate::git::ci(env) {
+        crate::git::Ci::GitHub => Some(Forge::GitHub),
+        crate::git::Ci::GitLab => Some(Forge::GitLab),
+        crate::git::Ci::Azure if azure_builds_github(env) => Some(Forge::GitHub),
+        crate::git::Ci::Azure => Some(Forge::Azure),
+        crate::git::Ci::Local => None,
+    }
+}
+
+/// The number and web address of the GitHub pull request an Azure Pipelines
+/// run builds ([`azure_builds_github`]), each null when the run does not give
+/// it. The number is `SYSTEM_PULLREQUEST_PULLREQUESTNUMBER` alone:
+/// `SYSTEM_PULLREQUEST_PULLREQUESTID` is GitHub's internal id of the pull
+/// request, which names no pull request on the web or in its API. The address
+/// needs `BUILD_REPOSITORY_NAME` as `owner/name`.
+fn azure_github_change(env: Env<'_>) -> (Json, Json) {
+    use percent_encoding::utf8_percent_encode;
+    let number = number(
+        env("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER")
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty()),
+    );
+    let repository = env("BUILD_REPOSITORY_NAME").unwrap_or_default();
+    let url = match (&number, repository.trim().split_once('/')) {
+        (Json::Int(number), Some((owner, name)))
+            if !owner.is_empty() && !name.is_empty() && !name.contains('/') =>
+        {
+            Json::Str(format!(
+                "https://github.com/{}/{}/pull/{number}",
+                utf8_percent_encode(owner, SEGMENT),
+                utf8_percent_encode(name, SEGMENT)
+            ))
+        }
+        _ => Json::Null,
+    };
+    (number, url)
+}
+
 /// A number when the value is all digits, else the value.
 fn number(value: Option<String>) -> Json {
     match value {
@@ -571,7 +624,9 @@ fn number(value: Option<String>) -> Json {
 /// The pull or merge request a shard comes from, as the CI platform
 /// describes it: `INFLIGHT_CHANGE_JSON` when it
 /// holds a JSON object, else the platform's variables (GitHub's event file
-/// for the number, link and title). `source_path` is the object file from the
+/// for the number, link and title). Its `platform` is the forge that hosts the
+/// pull request: `github` on Azure Pipelines too, when the pipeline builds a
+/// GitHub repository. `source_path` is the object file from the
 /// workspace; `event` the GitHub event file's text, when there is one.
 pub fn change(
     env: Env<'_>,
@@ -650,14 +705,20 @@ pub fn change(
             put("head_sha", var(env, "CI_COMMIT_SHA"));
         }
         crate::git::Ci::Azure => {
-            let number_text = env("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER")
-                .filter(|value| !value.is_empty())
-                .or_else(|| env("SYSTEM_PULLREQUEST_PULLREQUESTID"));
+            let (platform, number, url) = if azure_builds_github(env) {
+                let (number, url) = azure_github_change(env);
+                ("github", number, url)
+            } else {
+                let text = env("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER")
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| env("SYSTEM_PULLREQUEST_PULLREQUESTID"));
+                ("azure", number(text), azure_url(env))
+            };
             let branch =
                 |name: &str| Json::Str(env(name).unwrap_or_default().replace("refs/heads/", ""));
-            put("platform", Json::from("azure"));
-            put("number", number(number_text));
-            put("url", azure_url(env));
+            put("platform", Json::from(platform));
+            put("number", number);
+            put("url", url);
             put("title", var(env, "SYSTEM_PULLREQUEST_PULLREQUESTTITLE"));
             put("head_ref", branch("SYSTEM_PULLREQUEST_SOURCEBRANCH"));
             put("base_ref", branch("SYSTEM_PULLREQUEST_TARGETBRANCH"));
@@ -731,6 +792,15 @@ pub fn unnamed(change: &Json, ci: crate::git::Ci, event_read: bool) -> Option<St
                 missing.push("CI_PROJECT_URL");
             }
         }
+        crate::git::Ci::Azure
+            if change.get("platform").and_then(Json::as_str) == Some("github") =>
+        {
+            if lacks("number") {
+                missing.push("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER");
+            } else if lacks("url") {
+                missing.push("BUILD_REPOSITORY_NAME as owner/name");
+            }
+        }
         crate::git::Ci::Azure => {
             if lacks("number") {
                 missing.push(
@@ -739,7 +809,8 @@ pub fn unnamed(change: &Json, ci: crate::git::Ci, event_read: bool) -> Option<St
             }
             if lacks("url") {
                 missing.push(
-                    "BUILD_REPOSITORY_PROVIDER TfsGit (a repository Azure Repos hosts), \
+                    "BUILD_REPOSITORY_PROVIDER GitHub, or TfsGit (a repository Azure Repos \
+                     hosts) with \
                      SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT, BUILD_REPOSITORY_NAME and \
                      SYSTEM_PULLREQUEST_PULLREQUESTID (or SYSTEM_PULLREQUEST_PULLREQUESTURI)",
                 );
@@ -1345,7 +1416,7 @@ mod tests {
 
 #[cfg(test)]
 mod pull_request_tests {
-    use super::{Json, azure_url, change, pull_request, unnamed};
+    use super::{Json, azure_builds_github, azure_url, change, forge, pull_request, unnamed};
     use crate::git::Ci;
     use opentide_workspace::state::inflight::Forge;
 
@@ -1403,32 +1474,143 @@ mod pull_request_tests {
         }
     }
 
-    /// A pipeline that builds a GitHub repository names no Azure pull
-    /// request, not even with a URL it sets: the change would be recorded
-    /// under the `azure` forge with GitHub's pull request. The run says why.
+    /// The variables of a pipeline that builds a pull request of a GitHub
+    /// repository: the id is GitHub's internal one, not the number.
+    const ON_GITHUB: [(&str, &str); 8] = [
+        ("BUILD_REPOSITORY_PROVIDER", "GitHub"),
+        ("BUILD_REPOSITORY_NAME", "owner/repo.x"),
+        ("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER", "17"),
+        ("SYSTEM_PULLREQUEST_PULLREQUESTID", "903"),
+        ("SYSTEM_COLLECTIONURI", "https://dev.azure.com/org/"),
+        ("SYSTEM_TEAMPROJECT", "Detection"),
+        ("SYSTEM_PULLREQUEST_SOURCEBRANCH", "feat"),
+        ("SYSTEM_PULLREQUEST_TARGETBRANCH", "main"),
+    ];
+
+    /// [`ON_GITHUB`] with *name* set to *value*.
+    fn on_github_with<'a>(name: &str, value: &'a str) -> Vec<(&'a str, &'a str)> {
+        ON_GITHUB
+            .iter()
+            .map(|(key, held)| (*key, if *key == name { value } else { *held }))
+            .collect()
+    }
+
+    /// A pipeline that builds a GitHub repository names GitHub's pull
+    /// request, under the `github` forge: a GitHub Actions run, or an answer
+    /// of GitHub's API, names the same one.
     #[test]
-    fn an_azure_pipeline_on_a_github_repository_names_no_change() {
-        let github = [
-            ("BUILD_REPOSITORY_PROVIDER", "GitHub"),
-            ("SYSTEM_COLLECTIONURI", "https://dev.azure.com/org/"),
-            ("SYSTEM_TEAMPROJECT", "Detection"),
-            ("BUILD_REPOSITORY_NAME", "owner/repo"),
-            ("SYSTEM_PULLREQUEST_PULLREQUESTID", "903"),
-            ("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER", "17"),
+    fn an_azure_pipeline_on_a_github_repository_names_githubs_pull_request() {
+        for provider in ["GitHub", " github "] {
+            let env = on_github_with("BUILD_REPOSITORY_PROVIDER", provider);
+            let described = change(&env_of(&env), Ci::Azure, "p", None, "t");
+            assert_eq!(described.get("platform"), Some(&Json::from("github")));
+            assert_eq!(described.get("head_ref"), Some(&Json::from("feat")));
+            assert_eq!(described.get("base_ref"), Some(&Json::from("main")));
+            let pull = pull_request(&described).unwrap();
+            assert_eq!(pull.forge, Forge::GitHub);
+            assert_eq!(pull.number, 17);
+            assert_eq!(pull.url, "https://github.com/owner/repo.x/pull/17");
+            assert_eq!(unnamed(&described, Ci::Azure, false), None);
+        }
+        // Azure Repos' pull request stays under the `azure` forge.
+        let tfs = on_github_with("BUILD_REPOSITORY_PROVIDER", "TfsGit");
+        let pull = pull_request(&change(&env_of(&tfs), Ci::Azure, "p", None, "t")).unwrap();
+        assert_eq!(pull.forge, Forge::Azure);
+    }
+
+    /// A CI's changes are its own forge's, except on Azure Pipelines, where
+    /// the repository's provider decides.
+    #[test]
+    fn a_ci_runs_forge_is_the_one_that_hosts_its_repository() {
+        let github = ("BUILD_REPOSITORY_PROVIDER", "GitHub");
+        for (env, expected) in [
+            (&[("GITHUB_ACTIONS", "true")][..], Some(Forge::GitHub)),
+            (&[("CI", "true")][..], Some(Forge::GitLab)),
+            (&[("TF_BUILD", "True")][..], Some(Forge::Azure)),
             (
-                "SYSTEM_PULLREQUEST_PULLREQUESTURI",
-                "https://github.com/owner/repo/pull/17",
+                &[
+                    ("TF_BUILD", "True"),
+                    ("BUILD_REPOSITORY_PROVIDER", "TfsGit"),
+                ][..],
+                Some(Forge::Azure),
             ),
-        ];
-        assert_eq!(azure_url(&env_of(&github)), Json::Null);
-        let described = change(&env_of(&github), Ci::Azure, "p", None, "t");
-        assert_eq!(pull_request(&described), None);
-        let why = unnamed(&described, Ci::Azure, false).unwrap_or_default();
-        assert!(why.contains("BUILD_REPOSITORY_PROVIDER TfsGit"), "{why}");
-        // The same pipeline on Azure Repos names its change.
-        let mut tfs = github.to_vec();
-        tfs[0] = ("BUILD_REPOSITORY_PROVIDER", "TfsGit");
-        assert!(pull_request(&change(&env_of(&tfs), Ci::Azure, "p", None, "t")).is_some());
+            (&[("TF_BUILD", "True"), github][..], Some(Forge::GitHub)),
+            // The variable means nothing outside Azure Pipelines.
+            (&[("CI", "true"), github][..], Some(Forge::GitLab)),
+            (&[github][..], None),
+        ] {
+            assert_eq!(forge(&env_of(env)), expected, "{env:?}");
+        }
+    }
+
+    /// GitHub's internal id is never taken for the number, and a repository
+    /// name that is not `owner/name` gives no URL: the run names no change,
+    /// and says which value is missing.
+    #[test]
+    fn a_github_pull_request_azure_does_not_name_is_not_guessed() {
+        for (name, value, missing) in [
+            (
+                "SYSTEM_PULLREQUEST_PULLREQUESTNUMBER",
+                " ",
+                "SYSTEM_PULLREQUEST_PULLREQUESTNUMBER",
+            ),
+            (
+                "BUILD_REPOSITORY_NAME",
+                "",
+                "BUILD_REPOSITORY_NAME as owner/name",
+            ),
+            (
+                "BUILD_REPOSITORY_NAME",
+                "repo",
+                "BUILD_REPOSITORY_NAME as owner/name",
+            ),
+            (
+                "BUILD_REPOSITORY_NAME",
+                "/repo",
+                "BUILD_REPOSITORY_NAME as owner/name",
+            ),
+            (
+                "BUILD_REPOSITORY_NAME",
+                "owner/",
+                "BUILD_REPOSITORY_NAME as owner/name",
+            ),
+            (
+                "BUILD_REPOSITORY_NAME",
+                "a/b/c",
+                "BUILD_REPOSITORY_NAME as owner/name",
+            ),
+        ] {
+            let env = on_github_with(name, value);
+            let described = change(&env_of(&env), Ci::Azure, "p", None, "t");
+            assert_eq!(pull_request(&described), None, "{name}={value:?}");
+            assert_eq!(
+                unnamed(&described, Ci::Azure, false).as_deref(),
+                Some(missing),
+                "{name}={value:?}"
+            );
+        }
+    }
+
+    /// Another provider's repository names no change, not even with a URL
+    /// the pipeline sets: no forge of the record hosts it. The run says why.
+    #[test]
+    fn an_azure_pipeline_on_another_hosts_repository_names_no_change() {
+        for provider in ["Bitbucket", "GitHubEnterprise", ""] {
+            let mut env = on_github_with("BUILD_REPOSITORY_PROVIDER", provider);
+            env.push((
+                "SYSTEM_PULLREQUEST_PULLREQUESTURI",
+                "https://example.test/pull/17",
+            ));
+            assert!(!azure_builds_github(&env_of(&env)), "{provider}");
+            assert_eq!(azure_url(&env_of(&env)), Json::Null, "{provider}");
+            let described = change(&env_of(&env), Ci::Azure, "p", None, "t");
+            assert_eq!(pull_request(&described), None, "{provider}");
+            let why = unnamed(&described, Ci::Azure, false).unwrap_or_default();
+            assert!(
+                why.starts_with("BUILD_REPOSITORY_PROVIDER GitHub, or TfsGit"),
+                "{why}"
+            );
+        }
     }
 
     /// A pull or merge request run whose metadata names no change says which
@@ -1481,7 +1663,7 @@ mod pull_request_tests {
         assert!(
             unnamed(&azure, Ci::Azure, false)
                 .unwrap()
-                .starts_with("BUILD_REPOSITORY_PROVIDER TfsGit")
+                .starts_with("BUILD_REPOSITORY_PROVIDER GitHub, or TfsGit")
         );
         let local = change(&env_of(&[]), Ci::Local, "", None, at);
         assert_eq!(unnamed(&local, Ci::Local, false), None);
