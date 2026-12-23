@@ -137,6 +137,14 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
             .with_planning(|planning| planning.shard_bound(&OsFs, uuid, self.platform, self.tenant))
     }
 
+    /// The id the inflight id record of the rule *uuid* binds on this tenant,
+    /// whatever the shard binds.
+    fn record_bound(&self, uuid: &str) -> Option<String> {
+        self.sender.with_planning(|planning| {
+            planning.record_bound(&OsFs, uuid, self.platform, self.tenant)
+        })
+    }
+
     /// The other open changes the inflight id record's binding of the rule
     /// *uuid* lists on this tenant beside *change*, this run's, as a message
     /// names them: a rule of this change they hold is theirs too.
@@ -207,7 +215,8 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 let request = out
                     .request
                     .keeping_bound(warning)
-                    .with_shared_with(self.shared_with(uuid, change.as_ref()));
+                    .with_shared_with(self.shared_with(uuid, change.as_ref()))
+                    .with_record_bound(self.record_bound(uuid));
                 match self.shard_bound(uuid) {
                     Some(id) => request.with_shard_bound(id),
                     None => request,
@@ -233,12 +242,13 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .iter()
                 .filter(|(bound, _)| bound != uuid)
                 .map(|(_, id)| id.clone())
-                .chain(self.bound.retiring.iter().cloned())
+                .chain(self.bound.retired_elsewhere(uuid))
                 .collect();
             let request = request
                 .marked(uuid.clone(), elsewhere)
-                .with_retiring(self.bound.retiring.clone())
-                .with_tunings_bound(self.bound.tunings.clone());
+                .with_retiring(self.bound.retiring_ids())
+                .with_tunings_bound(self.bound.tunings.clone())
+                .with_tunings_listed(self.bound.own_tunings(uuid));
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
                 None => request,
@@ -488,7 +498,11 @@ pub(super) fn bound_on(
     // whichever file binds it): another rule's, and those `staging_cleanup`
     // deletes, which no rule adopts.
     let (records, unreadable) = opentide_workspace::state::inflight::record_bindings(&OsFs, root);
+    // A listed id a shard binds since is that rule's, not one to delete: it
+    // stays listed beside an older binding for the fold (deployment-state 1.39).
+    let shards: std::collections::BTreeSet<String> = ids.iter().map(|(_, id)| id.clone()).collect();
     let mut retiring = Vec::new();
+    let mut listed_tunings = Vec::new();
     for bound in records {
         if bound.platform != platform || tenant_key(&bound.tenant) != tenant {
             continue;
@@ -498,7 +512,13 @@ pub(super) fn bound_on(
         }
         match bound.owner {
             RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
-            RecordOwner::Retiring => retiring.push(bound.id),
+            RecordOwner::Retiring if shards.contains(&bound.id) => {}
+            RecordOwner::Retiring => {
+                if let (Some(uuid), Some(name)) = (&bound.duplicate_of, bound.listed_tuning) {
+                    listed_tunings.push((uuid.clone(), bound.id.clone(), name));
+                }
+                retiring.push((bound.id, bound.duplicate_of));
+            }
         }
     }
     ids.sort();
@@ -523,6 +543,7 @@ pub(super) fn bound_on(
     Bound {
         ids,
         retiring,
+        listed_tunings,
         tunings,
         unknown,
     }
@@ -534,15 +555,45 @@ pub(super) struct Bound {
     /// Each id with its rule's UUID, from the shards and the inflight id
     /// records.
     pub ids: Vec<(String, String)>,
-    /// The ids under a record's `displaced` or `duplicates`: no rule adopts
-    /// them.
-    pub retiring: Vec<String>,
+    /// The ids under a record's `displaced` or `duplicates`, which no rule
+    /// adopts, each with the one rule that may: a Sysdig rule takes back an
+    /// id under its own record's `duplicates` (deployment-state 1.39).
+    pub retiring: Vec<(String, Option<String>)>,
+    /// Of [`Self::retiring`], those listed as tunings, which carry no marker:
+    /// the rule that may take each back, its id and the name it is listed by.
+    pub listed_tunings: Vec<(String, String, String)>,
     /// The ids a shard's or a record's binding names as a Sysdig tuning,
     /// every rule's (this one's included): a binding names its tuning
     /// (sysdig-1.1, line 591), so none takes a tuning's name.
     pub tunings: Vec<String>,
     /// Why they are not known to be whole: shards that cannot be read.
     pub unknown: Option<String>,
+}
+
+impl Bound {
+    /// The ids the records retire, once each.
+    pub(super) fn retiring_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.retiring.iter().map(|(id, _)| id.clone()).collect();
+        ids.dedup();
+        ids
+    }
+
+    /// The ids the records retire that the rule *uuid* does not take back.
+    fn retired_elsewhere<'b>(&'b self, uuid: &'b str) -> impl Iterator<Item = String> + 'b {
+        self.retiring
+            .iter()
+            .filter(move |(_, back)| back.as_deref() != Some(uuid))
+            .map(|(id, _)| id.clone())
+    }
+
+    /// The tunings the rule *uuid* takes back, by id and name.
+    fn own_tunings(&self, uuid: &str) -> Vec<(String, String)> {
+        self.listed_tunings
+            .iter()
+            .filter(|(owner, _, _)| owner == uuid)
+            .map(|(_, id, name)| (id.clone(), name.clone()))
+            .collect()
+    }
 }
 
 /// The error of a window's sends, once more for each of its requests: an
@@ -581,7 +632,92 @@ fn echoed(adopts: bool, request: &DeployRequest, mut done: DeployOutcome) -> Dep
 mod tests {
     use opentide_connectors::connector::{DeployEvent, DeployOutcome, DeployRequest, Operation};
 
-    use super::echoed;
+    use super::{Bound, bound_on, echoed};
+
+    /// A Sysdig rule takes back an id only its own record lists under
+    /// `duplicates`: one another record lists too, any `displaced` one, and
+    /// one named as the rule the record binds stay excluded, in every run.
+    #[test]
+    fn only_the_rule_whose_record_lists_a_duplicate_takes_it_back() {
+        const ONE: &str = "00000000-0000-4000-8099-000000000001";
+        const TWO: &str = "00000000-0000-4000-8099-000000000002";
+        let ws = tempfile::tempdir().unwrap();
+        let records = ws.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&records).unwrap();
+        let entry = |id: &str| format!(r#"{{"id": "{id}", "name": "N{id}", "policies": []}}"#);
+        let record = |uuid: &str, bound: Option<&str>, duplicates: &[&str], displaced: &str| {
+            let duplicates: Vec<String> = duplicates.iter().map(|id| entry(id)).collect();
+            let change = r#"{"number": 7, "platform": "github", "recorded_at": "2026-12-21T10:15:00+00:00", "url": "https://github.com/o/r/pull/7", "version": 1}"#;
+            let (platforms, changes) = bound.map_or_else(Default::default, |id| {
+                (
+                    format!(r#""sysdig": {{"lab": {}}}"#, entry(id)),
+                    format!(r#""sysdig": {{"lab": [{change}]}}"#),
+                )
+            });
+            let text = format!(
+                r#"{{"object_uuid": "{uuid}", "platforms": {{{platforms}}}, "changes": {{{changes}}}, "duplicates": {{"sysdig": {{"lab": [{}]}}}}, "displaced": {{"sysdig": {{"lab": [{}]}}}}, "schema": "inflight.deployment::1.0"}}"#,
+                duplicates.join(", "),
+                entry(displaced)
+            );
+            std::fs::write(records.join(format!("{uuid}.json")), text).unwrap();
+        };
+        record(ONE, None, &["43", "44"], "45");
+        record(TWO, None, &["44", "46"], "47");
+        let others = |bound: &Bound, uuid: &str| -> Vec<String> {
+            let mut ids: Vec<String> = bound.retired_elsewhere(uuid).collect();
+            ids.dedup();
+            ids
+        };
+        for staging in [true, false] {
+            let bound = bound_on(ws.path(), "sysdig", "lab", staging);
+            assert_eq!(bound.unknown, None);
+            assert_eq!(bound.retiring_ids(), ["43", "44", "45", "46", "47"]);
+            assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
+            assert_eq!(others(&bound, TWO), ["43", "44", "45", "47"]);
+        }
+        record(ONE, Some("48"), &["43", "44"], "45");
+        let bound = bound_on(ws.path(), "sysdig", "lab", false);
+        assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
+        assert_eq!(bound.own_tunings(ONE), []);
+        // 43 and the bound rule of one name: two runs created it at once.
+        let path = records.join(format!("{ONE}.json"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("N48", "N43")).unwrap();
+        for staging in [true, false] {
+            let bound = bound_on(ws.path(), "sysdig", "lab", staging);
+            assert_eq!(others(&bound, ONE), bound.retiring_ids());
+        }
+        // Listed as tunings, they are named: by their own rule's record only.
+        std::fs::write(
+            &path,
+            text.replace(r#""N44", "#, r#""N44", "tuning": true, "#)
+                .replace(r#""N45", "#, r#""N45", "tuning": true, "#),
+        )
+        .unwrap();
+        let bound = bound_on(ws.path(), "sysdig", "lab", false);
+        let own = vec![("44".to_owned(), "N44".to_owned())];
+        assert_eq!(bound.own_tunings(ONE), own);
+        assert_eq!(bound.own_tunings(TWO), []);
+        // Once a shard binds 44, which stays listed for the fold, it is that
+        // rule's: named for every rule's tuning of its name, taken by none.
+        assert_eq!(bound.tunings, Vec::<String>::new());
+        let shards = ws.path().join(".opentide/states/deployment");
+        std::fs::create_dir_all(&shards).unwrap();
+        std::fs::write(
+            shards.join(format!("{ONE}.json")),
+            format!(
+                r#"{{"object_uuid": "{ONE}", "platforms": {{"sysdig": {{"lab": {{"id": "44", "name": "N44", "policies": [], "tuning": true}}}}}}, "schema": "deployment.state::1.0"}}"#
+            ),
+        )
+        .unwrap();
+        for staging in [true, false] {
+            let bound = bound_on(ws.path(), "sysdig", "lab", staging);
+            assert_eq!(bound.unknown, None);
+            assert_eq!(bound.retiring_ids(), ["43", "45", "46", "47"]);
+            assert_eq!(bound.tunings, ["44"]);
+            assert_eq!(bound.own_tunings(ONE), []);
+        }
+    }
 
     fn asked(operation: Operation) -> DeployRequest {
         DeployRequest::new("r-1", operation, Vec::new())

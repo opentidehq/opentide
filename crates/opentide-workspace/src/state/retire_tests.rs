@@ -284,49 +284,181 @@ fn sysdig_binding(id: &str, replaces: Option<&str>) -> SysdigBinding {
 /// The rule a Sysdig binding replaces takes the `RELEASE`-tenant guard: an
 /// empty shard does not prove it a staging copy (production's write-back
 /// may be lost or racing, and its copy carries the same marker). The tip
-/// deploying the rule there leaves it; otherwise it is deleted first.
+/// deploying the rule there leaves it, listed for production to take
+/// (deployment-state 1.39); otherwise it is deleted first.
 #[test]
 fn the_rule_a_sysdig_binding_replaces_is_left_where_the_tip_deploys_it() {
     let mut record = record();
     record
         .bind_sysdig(T, &sysdig_binding("99", Some("42")), change(7))
         .expect("binds");
-    let production = Action::Leave(Left::Production);
-    for (release, tip_deploys, expected) in [
-        (
-            true,
-            true,
-            [
-                (Held::Replaced, "42", production),
-                (Held::Binding, "99", production),
-            ],
-        ),
-        (
-            true,
-            false,
-            [
-                (Held::Replaced, "42", Action::Delete),
-                (Held::Binding, "99", Action::Delete),
-            ],
-        ),
-        (
-            false,
-            true,
-            [
-                (Held::Replaced, "42", Action::Delete),
-                (Held::Binding, "99", Action::Delete),
-            ],
-        ),
-    ] {
+    for (release, tip_deploys) in [(true, true), (true, false), (false, true)] {
         let given = Given {
             release,
             tip_deploys,
             ..Given::default()
         };
         let plan = planned(&record, &shard(), &given);
-        assert_eq!(actions(&plan), expected, "{release} {tip_deploys}");
+        if release && tip_deploys {
+            assert_eq!(actions(&plan), []);
+            assert_eq!(plan.record.get(sysdig::PLATFORM, T), None);
+            let listed = &plan.record.duplicates[sysdig::PLATFORM][T];
+            assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["42", "99"]);
+            continue;
+        }
+        assert_eq!(
+            actions(&plan),
+            [
+                (Held::Replaced, "42", Action::Delete),
+                (Held::Binding, "99", Action::Delete),
+            ],
+            "{release} {tip_deploys}"
+        );
         assert_eq!(plan.retirements[1].replaces.as_deref(), Some("42"));
     }
+}
+
+/// A Sysdig rule or tuning production is about to take back from
+/// `duplicates` (deployment-state 1.39) is neither deleted nor forgotten on
+/// a `RELEASE` tenant while the tip deploys its name, asked for by name and
+/// kind. One whose name the record's binding has, or whose name and kind the
+/// shard's or another entry has, is deleted: production takes none of those.
+/// The shard's here is a rule, so a tuning of its name is still taken.
+#[test]
+fn a_sysdig_duplicate_production_takes_back_stays_listed_while_the_tip_has_its_name() {
+    let named = |id: &str, name: &str| SysdigBinding::new(id, Recorded::new(name, []));
+    for tuning in [false, true] {
+        let entry = |id: &str, name: &str| {
+            let mut entry = serde_json::json!({"id": id, "name": name, "policies": []});
+            if tuning {
+                entry["tuning"] = true.into();
+            }
+            entry
+        };
+        let new = TipCopy::SysdigRule {
+            name: "New",
+            tuning,
+        };
+        let other_kind = TipCopy::SysdigRule {
+            name: "New",
+            tuning: !tuning,
+        };
+        for (release, tip, own, shards, other, kept) in [
+            (true, new, Some("Third"), Some("Old"), None, true),
+            (true, new, None, Some("Old"), None, true),
+            (true, new, None, None, None, true),
+            (true, other_kind, Some("Third"), Some("Old"), None, false),
+            (false, new, Some("Third"), Some("Old"), None, false),
+            (true, new, Some("New"), Some("Old"), None, false),
+            (true, new, Some("Third"), Some("New"), None, tuning),
+            (true, new, Some("Third"), Some("Old"), Some("New"), false),
+            (true, new, Some("Third"), Some("Old"), Some("Fourth"), true),
+        ] {
+            let mut record = record();
+            if let Some(own) = own {
+                record
+                    .bind_sysdig(T, &named("44", own), change(8))
+                    .expect("binds");
+            }
+            let mut list = vec![entry("43", "New")];
+            list.extend(other.map(|name| entry("45", name)));
+            record
+                .set_duplicates(sysdig::PLATFORM, T, list)
+                .expect("lists");
+            let mut shard = shard();
+            if let Some(name) = shards {
+                shard.set_sysdig(T, &named("42", name)).expect("sets");
+            }
+            let facts = Facts {
+                closed: &|_| false,
+                release_tenant: &|_, _| Ok(release),
+                release_in_org: &|_, _| Ok(release),
+                tip_deploys: &|_, _, copy| Ok(copy == tip),
+                tip_targets: &|_, _| Ok(true),
+                tip_derives: &|_, _, _| Ok(false),
+                owned_elsewhere: &|_, _, _| Ok(false),
+            };
+            let plan = plan(&record, &shard, &facts).expect("plans");
+            let deleted: Vec<&str> = plan.retirements.iter().map(|r| r.id.as_str()).collect();
+            let mut expected = Vec::new();
+            expected.extend((!kept).then_some("43"));
+            expected.extend(other.map(|_| "45"));
+            assert_eq!(deleted, expected, "{tip:?} {own:?} {shards:?} {other:?}");
+            assert!(plan.retirements.iter().all(|r| r.action == Action::Delete));
+            let done = vec![Outcome::Deleted; deleted.len()];
+            let left = settle(&plan, &done).expect("settles");
+            let listed = left.duplicates.get(sysdig::PLATFORM).map(|held| &held[T]);
+            assert_eq!(listed, kept.then(|| vec![entry("43", "New")]).as_ref());
+            // Another rule's id is not this production's to take.
+            let elsewhere = Facts {
+                owned_elsewhere: &|_, _, _| Ok(true),
+                ..facts
+            };
+            let plan = super::plan(&record, &shard, &elsewhere).expect("plans");
+            let left = Action::Leave(Left::OwnedElsewhere);
+            assert!(plan.retirements.iter().all(|r| r.action == left));
+            assert_eq!(plan.retirements.len(), 1 + usize::from(other.is_some()));
+        }
+    }
+}
+
+/// A rule the shard binds stays under `duplicates` only while the record
+/// binds another, which tells the fold that binding is the older one: not
+/// with none, nor with one this plan retires.
+#[test]
+fn a_sysdig_duplicate_the_shard_binds_stays_listed_beside_a_binding() {
+    let of = |id: &str| SysdigBinding::new(id, Recorded::new(id, []));
+    for (bound, held_by, kept) in [(true, 8, true), (true, 7, false), (false, 8, false)] {
+        let mut record = record();
+        if bound {
+            record
+                .bind_sysdig(T, &of("42"), change(held_by))
+                .expect("binds");
+        }
+        let entry = serde_json::json!({"id": "43", "name": "43", "policies": []});
+        record
+            .set_duplicates(sysdig::PLATFORM, T, vec![entry])
+            .expect("lists");
+        let mut shard = shard();
+        shard.set_sysdig(T, &of("43")).expect("sets");
+        let given = Given {
+            release: true,
+            ..Given::default()
+        };
+        let plan = planned(&record, &shard, &given);
+        let left = (Held::Duplicate, "43", Action::Leave(Left::OwnedElsewhere));
+        let retired = (Held::Binding, "42", Action::Delete);
+        let expected = match (bound, kept) {
+            (_, true) => vec![],
+            (true, false) => vec![retired, left],
+            (false, false) => vec![left],
+        };
+        assert_eq!(actions(&plan), expected, "{bound} {held_by}");
+    }
+}
+
+/// The binding retired beside it must be that tenant's: another tenant's
+/// binding, retired by the same plan, leaves the entry listed.
+#[test]
+fn a_sysdig_duplicate_the_shard_binds_stays_listed_when_another_tenants_binding_goes() {
+    let of = |id: &str| SysdigBinding::new(id, Recorded::new(id, []));
+    let mut record = record();
+    record.bind_sysdig(T, &of("42"), change(8)).expect("binds");
+    record
+        .bind_sysdig("elsewhere", &of("52"), change(7))
+        .expect("binds");
+    let entry = serde_json::json!({"id": "43", "name": "43", "policies": []});
+    record
+        .set_duplicates(sysdig::PLATFORM, T, vec![entry])
+        .expect("lists");
+    let mut shard = shard();
+    shard.set_sysdig(T, &of("43")).expect("sets");
+    let given = Given {
+        release: true,
+        ..Given::default()
+    };
+    let plan = planned(&record, &shard, &given);
+    assert_eq!(actions(&plan), [(Held::Binding, "52", Action::Delete)]);
 }
 
 /// The rule a retirement names as replaced is a Sysdig binding the
@@ -464,20 +596,22 @@ fn a_chain_of_replacements_is_retired_deepest_first() {
     );
 
     // On a `RELEASE` tenant the tip deploys the rule on, only the binding is
-    // guarded: 30 and 50 go, 99 is production's.
+    // guarded: 30 and 50 go, 99 is listed for production.
     let given = Given {
         release: true,
         tip_deploys: true,
         ..Given::default()
     };
+    let plan = planned(&record, &shard(), &given);
     assert_eq!(
-        actions(&planned(&record, &shard(), &given)),
+        actions(&plan),
         [
             (Held::Replaced, "30", Action::Delete),
-            (Held::Displaced, "50", Action::Delete),
-            (Held::Binding, "99", Action::Leave(Left::Production))
+            (Held::Displaced, "50", Action::Delete)
         ]
     );
+    let listed = &plan.record.duplicates[sysdig::PLATFORM][T];
+    assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["99"]);
 }
 
 /// A Sysdig binding that replaces the shard's own rule ({43, replaces 42}
@@ -494,32 +628,200 @@ fn a_sysdig_replacement_of_the_shards_rule_is_deleted_on_a_release_tenant() {
     on_42
         .set_sysdig(T, &sysdig_binding("42", None))
         .expect("sets");
-    for (replaces, expected) in [
-        (Some("42"), Action::Delete),
-        (None, Action::Leave(Left::Production)),
-    ] {
-        let mut record = record();
-        record
-            .bind_sysdig(T, &sysdig_binding("43", replaces), change(7))
-            .expect("binds");
-        let plan = planned(&record, &on_42, &given);
-        assert_eq!(
-            actions(&plan),
-            [(Held::Binding, "43", expected)],
-            "{replaces:?}"
-        );
-        assert_eq!(plan.retirements[0].binding["id"], json!("43"));
-    }
-    // Over a shard that binds nothing, a new rule the tip deploys is
-    // production's: no replacement to match.
     let mut record = record();
+    record
+        .bind_sysdig(T, &sysdig_binding("43", Some("42")), change(7))
+        .expect("binds");
+    let plan = planned(&record, &on_42, &given);
+    assert_eq!(actions(&plan), [(Held::Binding, "43", Action::Delete)]);
+    assert_eq!(plan.retirements[0].binding["id"], json!("43"));
+    // One that replaces nothing, of the name the tip deploys, is listed for
+    // production to take, not forgotten (deployment-state 1.39).
     record
         .bind_sysdig(T, &sysdig_binding("43", None), change(7))
         .expect("binds");
-    assert_eq!(
-        actions(&planned(&record, &shard(), &given)),
-        [(Held::Binding, "43", Action::Leave(Left::Production))]
-    );
+    let plan = planned(&record, &on_42, &given);
+    assert_eq!(actions(&plan), []);
+    assert_eq!(plan.record.get(sysdig::PLATFORM, T), None);
+    assert_eq!(id_of(&plan.record.duplicates[sysdig::PLATFORM][T][0]), "43");
+    // So is one over a shard that binds nothing, a rule or a tuning: the tip
+    // deploying the rule does not show that production has this one.
+    for tuning in [false, true] {
+        let own = Recorded::new("Own", []).with_tuning(tuning);
+        record
+            .bind_sysdig(T, &SysdigBinding::new("43", own), change(7))
+            .expect("binds");
+        let plan = planned(&record, &shard(), &given);
+        assert_eq!(actions(&plan), [], "{tuning}");
+        assert_eq!(plan.record.get(sysdig::PLATFORM, T), None);
+        let listed = &plan.record.duplicates[sysdig::PLATFORM][T];
+        assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["43"]);
+    }
+}
+
+/// A Sysdig binding beside the rule the shard binds, whose `replaces` is not
+/// that rule (production has moved on to another since), is production's only
+/// when the tip deploys a rule of its name and kind; so is the rule it
+/// replaces. It is then listed under `duplicates`, for production to take or
+/// a later cleanup to delete; else both are deleted (deployment-state 1.39).
+/// An empty shard still proves nothing: both are listed for production.
+#[test]
+fn a_sysdig_binding_beside_another_shard_rule_is_guarded_by_its_name() {
+    let tip = |tip: &'static str, kind: bool| {
+        move |_: &str, _: &str, copy: TipCopy<'_>| {
+            Ok(match copy {
+                TipCopy::SysdigRule { name, tuning } => (name, tuning) == (tip, kind),
+                _ => true,
+            })
+        }
+    };
+    let old = |action| (Held::Replaced, "43", action);
+    let own = |action| (Held::Binding, "44", action);
+    let both = vec![old(Action::Delete), own(Action::Delete)];
+    // The plan, what the record lists once all of it is deleted, and when
+    // every delete fails.
+    for (bound, name, tuning, expected, listed, failed) in [
+        (Some("50"), "Another", false, both.clone(), vec![], vec![]),
+        (
+            Some("50"),
+            "Third",
+            false,
+            vec![old(Action::Delete)],
+            vec!["44"],
+            vec!["43", "44"],
+        ),
+        (Some("50"), "Third", true, both.clone(), vec![], vec![]),
+        (
+            Some("50"),
+            "Second",
+            true,
+            vec![own(Action::Delete)],
+            vec!["43"],
+            vec!["43"],
+        ),
+        (Some("50"), "Second", false, both, vec![], vec![]),
+        (
+            None,
+            "Another",
+            false,
+            vec![],
+            vec!["43", "44"],
+            vec!["43", "44"],
+        ),
+    ] {
+        let case = format!("{bound:?} {name} {tuning}");
+        let mut record = record();
+        let replaced = Replaced::new("43", "Second").with_tuning(true);
+        let binding =
+            SysdigBinding::new("44", Recorded::new("Third", [7]).replacing(Some(replaced)));
+        record.bind_sysdig(T, &binding, change(7)).expect("binds");
+        let mut shard = shard();
+        if let Some(id) = bound {
+            shard
+                .set_sysdig(T, &sysdig_binding(id, None))
+                .expect("sets");
+        }
+        let facts = Facts {
+            closed: &|_| true,
+            release_tenant: &|_, _| Ok(true),
+            release_in_org: &|_, _| Ok(true),
+            tip_deploys: &tip(name, tuning),
+            tip_targets: &|_, _| Ok(true),
+            tip_derives: &|_, _, _| Ok(false),
+            owned_elsewhere: &|_, _, _| Ok(false),
+        };
+        let planned = plan(&record, &shard, &facts).expect("plans");
+        assert_eq!(actions(&planned), expected, "{case}");
+        for (outcome, ids) in [(Outcome::Deleted, listed), (Outcome::Failed, failed)] {
+            let outcomes = vec![outcome; planned.retirements.len()];
+            let settled = settle(&planned, &outcomes).expect("settles");
+            settled.validate().expect("valid");
+            let held: Vec<(&str, bool)> = settled
+                .duplicates
+                .get(sysdig::PLATFORM)
+                .map_or(&[][..], |tenants| tenants[T].as_slice())
+                .iter()
+                .map(|entry| (id_of(entry), entry.get("replaces").is_some()))
+                .collect();
+            let ids: Vec<(&str, bool)> = ids.into_iter().map(|id| (id, false)).collect();
+            assert_eq!(held, ids, "{case} {outcome:?}");
+        }
+    }
+}
+
+/// The path that deletes a closed change's Sysdig rule 43 on a tenant that
+/// accepts `RELEASE`, once production has moved on to 50 (deployment-state
+/// 1.39). It is deleted only when the tip is known not to deploy its name and
+/// kind: left when the tip does, or 50 still replaces it; and a tip or a
+/// tenant that cannot be read plans nothing at all.
+#[test]
+fn a_closed_sysdig_binding_beside_production_is_deleted_only_on_a_tip_that_was_read() {
+    for tuning in [false, true] {
+        let mut record = record();
+        let own = SysdigBinding::new("43", Recorded::new("New", []).with_tuning(tuning));
+        record.bind_sysdig(T, &own, change(7)).expect("binds");
+        let same_kind = |_: &str, _: &str, copy: TipCopy<'_>| {
+            Ok(copy
+                == TipCopy::SysdigRule {
+                    name: "New",
+                    tuning,
+                })
+        };
+        let other_kind = |_: &str, _: &str, copy: TipCopy<'_>| {
+            Ok(copy
+                == TipCopy::SysdigRule {
+                    name: "New",
+                    tuning: !tuning,
+                })
+        };
+        let unread_copy =
+            |_: &str, _: &str, _: TipCopy<'_>| Err("origin/main not fetched".to_owned());
+        let accepts = |_: &str, _: &str| Ok(true);
+        let unread_tenant = |_: &str, _: &str| Err("unreadable".to_owned());
+        type Deploys<'f> = &'f dyn Fn(&str, &str, TipCopy<'_>) -> Answer;
+        type Accepts<'f> = &'f dyn Fn(&str, &str) -> Answer;
+        let deleted = Some(vec![(Held::Binding, "43", Action::Delete)]);
+        let elsewhere = Action::Leave(Left::OwnedElsewhere);
+        for (what, pending, tip_deploys, release_tenant, expected) in [
+            // Listed for production, so not a retirement.
+            (
+                "same kind",
+                false,
+                &same_kind as Deploys<'_>,
+                &accepts as Accepts<'_>,
+                Some(vec![]),
+            ),
+            ("other kind", false, &other_kind, &accepts, deleted),
+            ("tip unread", false, &unread_copy, &accepts, None),
+            ("tenant unread", false, &other_kind, &unread_tenant, None),
+            (
+                "50 replaces 43",
+                true,
+                &other_kind,
+                &accepts,
+                Some(vec![(Held::Binding, "43", elsewhere)]),
+            ),
+        ] {
+            let case = format!("{what} {tuning}");
+            let mut shard = shard();
+            let shards = sysdig_binding("50", pending.then_some("43"));
+            shard.set_sysdig(T, &shards).expect("sets");
+            let facts = Facts {
+                closed: &|_| true,
+                release_tenant,
+                release_in_org: release_tenant,
+                tip_deploys,
+                tip_targets: &|_, _| Ok(true),
+                tip_derives: &|_, _, _| Ok(false),
+                owned_elsewhere: &|_, _, _| Ok(false),
+            };
+            match (plan(&record, &shard, &facts), expected) {
+                (Ok(plan), Some(expected)) => assert_eq!(actions(&plan), expected, "{case}"),
+                (Err(error), None) => assert_eq!(error.code, "staging_retire_failed", "{case}"),
+                (planned, expected) => panic!("{case}: {planned:?}, not {expected:?}"),
+            }
+        }
+    }
 }
 
 /// The rule a retired Sysdig binding replaces never reaches the delete
@@ -767,13 +1069,13 @@ fn a_harfanglab_yara_file_is_guarded_only_by_a_yara_block() {
         }
     }
     // Another platform asks for the rule's block, whatever it holds.
-    let asked = std::cell::Cell::new(None);
+    let asked_any = std::cell::Cell::new(false);
     let facts = Facts {
         closed: &|change| change.number == 7,
         release_tenant: &|_, _| Ok(true),
         release_in_org: &|_, _| Ok(true),
         tip_deploys: &|_, _, copy| {
-            asked.set(Some(copy));
+            asked_any.set(copy == TipCopy::Any);
             Ok(true)
         },
         tip_targets: &|_, _| Ok(true),
@@ -781,7 +1083,7 @@ fn a_harfanglab_yara_file_is_guarded_only_by_a_yara_block() {
         owned_elsewhere: &|_, _, _| Ok(false),
     };
     plan(&bound(S1, "41", &[change(7)]), &shard(), &facts).expect("plans");
-    assert_eq!(asked.get(), Some(TipCopy::Any));
+    assert!(asked_any.get());
 }
 
 /// A HarfangLab YARA `duplicates` entry is left while the tip deploys the
@@ -1350,10 +1652,10 @@ mod properties {
                 answers.tip_deploys[platform_at(platform)][tenant_at(tenant)]
             };
             // What the tip deploys of *copy*: a YARA file only through a
-            // `yara` block.
+            // `yara` block, a Sysdig rule of any name.
             let deploys_copy = |platform: &str, tenant: &str, copy: TipCopy| {
                 deploys(platform, tenant).map(|deploys| {
-                    deploys && (copy == TipCopy::Any || answers.tip_yara[tenant_at(tenant)])
+                    deploys && (copy != TipCopy::YaraFile || answers.tip_yara[tenant_at(tenant)])
                 })
             };
             // HarfangLab's ids here that are not derived are YARA files'.
@@ -1370,7 +1672,9 @@ mod properties {
                 release_tenant: &|_, tenant| answer(answers.release[tenant_at(tenant)]),
                 release_in_org: &|_, tenant| answer(answers.release[tenant_at(tenant)]),
                 tip_deploys: &|platform, tenant, copy| {
-                    asked_wrong.set(asked_wrong.get() || copy != copy_of(platform));
+                    let named = platform == sysdig::PLATFORM
+                        && matches!(copy, TipCopy::SysdigRule { tuning: false, .. });
+                    asked_wrong.set(asked_wrong.get() || (!named && copy != copy_of(platform)));
                     answer(deploys_copy(platform, tenant, copy))
                 },
                 tip_targets: &|_, _| Ok(true),

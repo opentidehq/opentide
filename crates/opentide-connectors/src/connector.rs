@@ -204,6 +204,12 @@ pub struct DeployRequest {
     /// 591), so Sysdig's name check of a tuning never counts one as taking
     /// the name. Empty on any other platform.
     pub tunings_bound: Vec<String>,
+    /// The Sysdig tunings this rule's own inflight id record lists under
+    /// `duplicates` on the tenant, each as its id and the name it is listed
+    /// by: a tuning carries no marker, so the rule takes one back
+    /// (deployment-state 1.39) by this list and the name the tenant holds it
+    /// under. Empty on any other platform.
+    pub tunings_listed: Vec<(String, String)>,
     /// Whether a delete whose recorded rule the tenant answers gone is done
     /// there, without the lookup by marker row 3b makes otherwise
     /// ([`crate::deploy::adopt`]): `opentide deploy` sets it on a run that
@@ -224,6 +230,10 @@ pub struct DeployRequest {
     /// A binding the run read from the shard is that rule; one it read from
     /// the inflight id record is the change's own. `None` when not known.
     pub shard_bound: Option<String>,
+    /// The id the inflight id record binds on this tenant, whatever the shard
+    /// binds: the rule the changes of [`DeployRequest::shared_with`] hold.
+    /// `None` when not known.
+    pub record_bound: Option<String>,
     /// With [`DeployRequest::keep_bound`]: the other open changes the
     /// inflight id record's binding lists beside this run's, as they read
     /// in a message (`#41`): a rule of this change they also hold is theirs
@@ -257,8 +267,10 @@ impl DeployRequest {
             bound_unknown: None,
             retiring: Vec::new(),
             tunings_bound: Vec::new(),
+            tunings_listed: Vec::new(),
             keep_bound: None,
             shard_bound: None,
+            record_bound: None,
             shared_with: Vec::new(),
             state: TenantState::none(),
         }
@@ -298,6 +310,14 @@ impl DeployRequest {
         self
     }
 
+    /// The same request with the tunings its rule may take back
+    /// ([`DeployRequest::tunings_listed`]).
+    #[must_use]
+    pub fn with_tunings_listed(mut self, tunings: Vec<(String, String)>) -> Self {
+        self.tunings_listed = tunings;
+        self
+    }
+
     /// The same request, its [`DeployRequest::bound_elsewhere`] not known to
     /// be whole, for *why* ([`DeployRequest::bound_unknown`]).
     #[must_use]
@@ -319,6 +339,14 @@ impl DeployRequest {
     #[must_use]
     pub fn with_shard_bound(mut self, id: impl Into<String>) -> Self {
         self.shard_bound = Some(id.into());
+        self
+    }
+
+    /// The same request with the id the inflight id record binds on its
+    /// tenant ([`DeployRequest::record_bound`]).
+    #[must_use]
+    pub fn with_record_bound(mut self, id: Option<String>) -> Self {
+        self.record_bound = id;
         self
     }
 
@@ -487,8 +515,13 @@ pub struct DeployOutcome {
     /// the rule id, its name and the policies that hold it as recorded,
     /// written to deployment state beside the id change, a failed deploy's
     /// progress included. `None` for the other platforms, and when the
-    /// binding stays as it was.
-    pub(crate) sysdig: Option<opentide_workspace::state::sysdig::SysdigBinding>,
+    /// binding stays as it was. With it, the rules the deploy deleted or
+    /// found gone, which the inflight id record then does not list for a
+    /// cleanup.
+    pub(crate) sysdig: Option<(
+        opentide_workspace::state::sysdig::SysdigBinding,
+        opentide_workspace::state::sysdig::OffTenant,
+    )>,
     /// Whether a pull or merge request run took back the rule the shard
     /// binds from a rule of its own the inflight id record binds, whose
     /// binding the record then releases (sysdig-1.1 1.28, `remote_id` the
@@ -532,6 +565,18 @@ impl DeployOutcome {
         }
     }
 
+    /// Why the deploy wrote nothing although it did not fail: the warning of a
+    /// Sysdig rename that waits for the other open change its rule serves
+    /// (sysdig-1.1 1.29). `None` for any other deploy, one that took the
+    /// shard's rule back and left a shared one included.
+    #[must_use]
+    pub fn waits(&self) -> Option<&DeployWarning> {
+        let kept = matches!(self.id_change, Some(crate::deploy::outcome::IdChange::Keep));
+        self.warnings
+            .iter()
+            .find(|warning| kept && !self.released && warning.code == crate::sysdig::RULE_SHARED)
+    }
+
     /// `operation` done by a by-id connector that says what it did to the
     /// stored id (`change`, #2939); `remote_id` is what that change means
     /// for a request naming `rule_id`.
@@ -552,7 +597,15 @@ impl DeployOutcome {
     /// when the binding stays as it was.
     #[must_use]
     pub fn sysdig(&self) -> Option<&opentide_workspace::state::sysdig::SysdigBinding> {
-        self.sysdig.as_ref()
+        self.sysdig.as_ref().map(|(binding, _)| binding)
+    }
+
+    /// The Sysdig rules this deploy deleted or found gone, beside its
+    /// binding ([`Self::sysdig`]): what the crate's own tests read.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn sysdig_ended(&self) -> Option<&opentide_workspace::state::sysdig::OffTenant> {
+        self.sysdig.as_ref().map(|(_, ended)| ended)
     }
 
     /// The same outcome leaving the Sysdig *binding*: a deployer of the
@@ -564,7 +617,10 @@ impl DeployOutcome {
         mut self,
         binding: opentide_workspace::state::sysdig::SysdigBinding,
     ) -> Self {
-        self.sysdig = Some(binding);
+        self.sysdig = Some((
+            binding,
+            opentide_workspace::state::sysdig::OffTenant::default(),
+        ));
         self
     }
 

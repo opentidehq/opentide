@@ -1387,7 +1387,8 @@ pub enum RecordOwner {
     /// A record's binding: the rule of that UUID owns it.
     Rule(String),
     /// An id under a record's `displaced` or `duplicates`: `staging_cleanup`
-    /// deletes it, so no rule, its own included, may adopt it.
+    /// deletes it, so no rule may adopt it, but the one that
+    /// [`RecordBinding::duplicate_of`] names.
     Retiring,
 }
 
@@ -1406,6 +1407,14 @@ pub struct RecordBinding {
     /// `tuning`, sysdig-1.1, line 591). `false` for a `displaced` or
     /// `duplicates` entry, which is no binding, and on any other platform.
     pub tuning: bool,
+    /// The rule whose record lists a Sysdig id under `duplicates`: a run of
+    /// that rule may take the id back (deployment-state 1.39). `None` for
+    /// any other id, and for one whose name the record's binding there has:
+    /// that one is the rule's own.
+    pub duplicate_of: Option<String>,
+    /// With [`Self::duplicate_of`], the name of an id listed as a tuning,
+    /// which carries no marker: it is taken back by this name.
+    pub listed_tuning: Option<String>,
 }
 
 /// Every id the inflight id records of *workspace* bind, in file then
@@ -1444,10 +1453,12 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                     id: id.clone(),
                     owner: RecordOwner::Rule(record.object_uuid.clone()),
                     tuning,
+                    duplicate_of: None,
+                    listed_tuning: None,
                 });
             }
         }
-        for held in [&record.displaced, &record.duplicates] {
+        for (held, duplicates) in [(&record.displaced, false), (&record.duplicates, true)] {
             for (platform, tenants) in held {
                 for (tenant, list) in tenants {
                     for binding in list {
@@ -1456,12 +1467,22 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                             .or_else(|| binding.get("id").and_then(Value::as_str))
                             .unwrap_or_default();
                         if !id.is_empty() {
+                            let own = record.sysdig.get(tenant);
+                            let name = |of: &Value| of.get("name").cloned();
+                            let listed = sysdig::read(binding).ok().map(|(_, listed)| listed);
+                            let back = duplicates
+                                && platform == sysdig::PLATFORM
+                                && own.is_none_or(|own| name(own) != name(binding));
                             ids.push(RecordBinding {
                                 platform: platform.clone(),
                                 tenant: tenant.clone(),
                                 id: id.to_owned(),
                                 owner: RecordOwner::Retiring,
                                 tuning: false,
+                                duplicate_of: back.then(|| record.object_uuid.clone()),
+                                listed_tuning: listed
+                                    .filter(|listed| back && listed.tuning)
+                                    .map(|listed| listed.name),
                             });
                         }
                     }

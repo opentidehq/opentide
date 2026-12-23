@@ -195,6 +195,8 @@ pub enum Act {
     Derive,
     /// `inflight_used`.
     Use,
+    /// `inflight_sysdig_used`: Sysdig's alone, else [`Act::Use`].
+    Keep,
     /// `inflight_deleted`.
     Delete,
     /// `record_created`, or `record_sysdig` for Sysdig.
@@ -218,6 +220,9 @@ pub struct Op {
     pub change: Change,
     /// Whether the disk refuses the write.
     pub refused: bool,
+    /// The id a Sysdig run took off the tenant, and whether it deleted it
+    /// (else it found it gone).
+    pub ended: Option<(usize, bool)>,
 }
 
 /// `below(n)` as a number of a record.
@@ -846,6 +851,7 @@ pub fn op(draw: &mut Draw<'_, '_>) -> Op {
     let act = choose!(*draw;
         4 => Act::Create,
         3 => Act::Use,
+        2 => Act::Keep,
         2 => Act::Delete,
         2 => Act::Release,
         1 => Act::Retract,
@@ -863,6 +869,11 @@ pub fn op(draw: &mut Draw<'_, '_>) -> Op {
         held: held(draw),
         change: change(draw),
         refused: draw.chance(1, 8),
+        ended: if draw.chance(1, 3) {
+            Some((draw.below(4), draw.flip()))
+        } else {
+            None
+        },
     }
 }
 
@@ -945,7 +956,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("inflight.rs"),
-            0x8a94_bd1f_4efc_c0e0,
+            0xa4d3_1348_5524_66d2,
             |written| {
                 for seed in 0..900 {
                     written.add(&everything(&spread(seed)));

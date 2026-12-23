@@ -44,7 +44,7 @@ use std::time::Duration;
 use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
-use opentide_workspace::state::sysdig::{Recorded, Replaced, SysdigBinding};
+use opentide_workspace::state::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -584,6 +584,9 @@ pub struct Client<'a> {
     /// 591), so none takes a tuning's name, unless it is also in
     /// [`Client::retiring`].
     tunings: BTreeSet<String>,
+    /// The tunings the rule may take back, by id and name
+    /// ([`DeployRequest::tunings_listed`]).
+    listed: Vec<(String, String)>,
     /// The rule's marker tag, for a request that names it: a replacement
     /// looks the new name up by it before it creates.
     marker: Option<String>,
@@ -600,6 +603,8 @@ pub struct Client<'a> {
     /// With [`Client::kept`]: the id the shard binds on the tenant
     /// ([`DeployRequest::shard_bound`]), `None` when not known.
     shard_bound: Option<String>,
+    /// The id the inflight id record binds ([`DeployRequest::record_bound`]).
+    record_bound: Option<String>,
     /// With [`Client::kept`]: the other changes the record's binding lists
     /// ([`DeployRequest::shared_with`]).
     shared_with: Vec<String>,
@@ -629,11 +634,13 @@ impl<'a> Client<'a> {
             elsewhere: None,
             retiring: BTreeSet::new(),
             tunings: BTreeSet::new(),
+            listed: Vec::new(),
             marker: None,
             owner: String::new(),
             unknown: None,
             kept: None,
             shard_bound: None,
+            record_bound: None,
             shared_with: Vec::new(),
         }
     }
@@ -643,10 +650,11 @@ impl<'a> Client<'a> {
     /// the id the shard binds there, when known, and *shared_with* the other
     /// changes the record's binding lists.
     #[must_use]
-    fn keeping(mut self, shard_bound: Option<String>, shared_with: Vec<String>) -> Self {
+    fn keeping(mut self, request: &DeployRequest) -> Self {
         self.kept = Some(SHARD_KEPT);
-        self.shard_bound = shard_bound;
-        self.shared_with = shared_with;
+        self.shard_bound.clone_from(&request.shard_bound);
+        self.record_bound.clone_from(&request.record_bound);
+        self.shared_with.clone_from(&request.shared_with);
         self
     }
 
@@ -1523,6 +1531,9 @@ pub struct RuleOutcome {
     /// rule's marker: the one it took instead of creating a rule
     /// ([`RULE_ADOPTED`]), or the several it failed on ([`RULE_DUPLICATED`]).
     pub marked: Vec<String>,
+    /// The rules a finished replacement retired and those the tenant answered
+    /// not found for: the inflight id record lists none of them for a cleanup.
+    pub ended: OffTenant,
     /// Row 3c kept a rule to disable that a replacement would have created:
     /// nothing was written ([`RULE_KEPT`]).
     pub kept: bool,
@@ -1596,6 +1607,7 @@ impl Client<'_> {
             gone: false,
             lost: false,
             marked: Vec::new(),
+            ended: OffTenant::default(),
             kept: false,
             released: None,
         };
@@ -1722,6 +1734,13 @@ async fn run(
         }
         .into());
     }
+    if let (Action::Create, Stance::Again(lost)) = (&rule.action, stance)
+        && displaces_shared(client, lost, None)
+    {
+        outcome.binding.clone_from(&rule.recorded);
+        outcome.warnings.push(record_shared(client, rule, lost));
+        return Ok(());
+    }
     let rule_id = match &rule.action {
         Action::Delete(rule_id) => {
             // Row 3c: neither the bound rule nor one it replaces is deleted
@@ -1785,6 +1804,7 @@ async fn run(
             if *stance == Stance::Probe {
                 refuse_still_listed(client, rule, rule_id).await?;
             }
+            outcome.ended.gone.push(rule_id.clone());
             if let Some(copy) = marked_copy(client, rule, rule_id, outcome).await? {
                 update_copy(client, rule, &copy).await?;
                 outcome.state = IdChange::Record(copy);
@@ -1798,6 +1818,7 @@ async fn run(
             finish(client, rule, &rule.name, outcome).await?;
             return recreate(client, rule, &wanted, rule_id, outcome).await;
         }
+        outcome.ended.gone.push(rule_id.clone());
         recreate(client, rule, &wanted, rule_id, outcome).await?;
         return finish(client, rule, &rule.name, outcome).await;
     };
@@ -1806,6 +1827,30 @@ async fn run(
         .and_then(Json::as_str)
         .unwrap_or(&rule.name)
         .to_owned();
+    // Whether the rule held is a tuning: read from the binding, never from
+    // the tenant (sysdig-1.1, Delete and prune).
+    let held_tuning = rule
+        .recorded
+        .as_ref()
+        .is_some_and(|recorded| recorded.tuning);
+    // A rule another open change also lists is neither joined to this block's
+    // policies nor replaced.
+    let old = Replaced::new(rule_id.as_str(), held.as_str()).with_tuning(held_tuning);
+    if let Some(kept) = shared_replacement(client, rule, &old, outcome.replaces.as_ref()).cloned() {
+        // Back under the shard rule's name, the shard's rule is taken again,
+        // unless it is gone: another would then be made in its place (but for
+        // a tuning to disable, which is never made).
+        let back = kept.name == rule.name && kept.tuning == rule.tuning;
+        let gone =
+            back && !(rule.disable && rule.tuning) && client.get_rule(&kept.id).await?.is_none();
+        if gone {
+            refuse_still_listed(client, rule, &kept.id).await?;
+        }
+        if gone || !back {
+            outcome.warnings.push(left_shared(client, rule, &old));
+            return Ok(());
+        }
+    }
     // The shard's rule taken back (sysdig-1.1 1.28): the replacement pending
     // is undone, not finished, so this change's rule joins nothing more.
     let back = taking_back(client, rule, outcome.replaces.as_ref(), rule_id);
@@ -1813,18 +1858,11 @@ async fn run(
     if back.is_none() {
         finish(client, rule, &held, outcome).await?;
     }
-    // Whether the rule held is a tuning: read from the binding, never from
-    // the tenant (sysdig-1.1, Delete and prune).
-    let held_tuning = rule
-        .recorded
-        .as_ref()
-        .is_some_and(|recorded| recorded.tuning);
     // A disabled tuning back under the shard's tuning's name: the shard's is
     // kept (its removal is a `DELETION` of a binding the shard holds), and
     // this change's own is retired.
     if let Some(back) = back.as_deref().filter(|_| rule.disable && rule.tuning) {
-        let own = Replaced::new(rule_id.as_str(), held).with_tuning(held_tuning);
-        return take_back(client, rule, back, &own, outcome).await;
+        return take_back(client, rule, back, &old, outcome).await;
     }
     if rule.disable && rule.tuning {
         // A tuning cannot be disabled: it is removed, with its binding. A
@@ -1846,7 +1884,6 @@ async fn run(
     // `200` and keeps the old one), so a rename is a replacement; so is a
     // block that becomes a tuning or stops being one (sysdig-1.1 1.8).
     if held != rule.name || held_tuning != rule.tuning {
-        let old = Replaced::new(rule_id.as_str(), held).with_tuning(held_tuning);
         return replace(client, rule, old, outcome).await;
     }
     let body = update_body(rule, rule_id, &remote)?;
@@ -2015,8 +2052,9 @@ async fn named_answer(client: &Client<'_>, name: &str) -> Result<Arc<Json>, Fail
 
 /// The lookup by marker of a rule with no binding ([`adopt::deploy`]'s
 /// `find`): the ids [`marked_ids`] answers. A tuning carries no marker and is
-/// never adopted: *marker* `None` finds none, and sends nothing (its create
-/// checks the name by itself, [`check_name`]).
+/// not looked for by one: *marker* `None` finds only a tuning the rule's own
+/// record lists ([`listed_tuning`]), and sends nothing when it lists none (a
+/// create checks the name by itself, [`check_name`]).
 /// [`Listing::StillListed`](adopt::Listing::StillListed) when the tenant still
 /// lists *gone*, the recorded id it answered not found, by the name or by
 /// *recorded*, the name it was deployed under; a tuning too.
@@ -2038,7 +2076,7 @@ async fn find_marked(
     }
     let ids = match marker {
         Some(marker) => marked_ids(client, name, marker).await?,
-        None => Vec::new(),
+        None => listed_tuning(client, name).await?.into_iter().collect(),
     };
     Ok(adopt::Listing::Complete(ids))
 }
@@ -2110,6 +2148,33 @@ async fn marked_ids(client: &Client<'_>, name: &str, marker: &str) -> Result<Vec
     Ok(preflight::candidates(&rules, name, marker, &elsewhere))
 }
 
+/// The tuning of the rule *name* that the rule being deployed takes back: one
+/// its own record lists under `duplicates` by that name (deployment-state
+/// 1.39), which no other rule holds and which the tenant holds as a custom
+/// tuning of the name. The first when the record lists several: the rest stay
+/// listed. Nothing is sent when it lists none.
+///
+/// # Errors
+///
+/// As [`marked_ids`].
+async fn listed_tuning(client: &Client<'_>, name: &str) -> Result<Option<String>, Failure> {
+    let elsewhere = client.elsewhere.clone().unwrap_or_default();
+    let listed: BTreeSet<&str> = client
+        .listed
+        .iter()
+        .filter(|(id, held)| held == name && !elsewhere.contains(id))
+        .map(|(id, _)| id.as_str())
+        .collect();
+    if listed.is_empty() {
+        return Ok(None);
+    }
+    let answer = named_answer(client, name).await?;
+    let rules = preflight::identified_rules(&answer).ok_or_else(|| unidentified(name))?;
+    Ok(preflight::custom_tunings(&rules, name)
+        .into_iter()
+        .find(|id| listed.contains(id.as_str())))
+}
+
 /// [`RULE_LOOKUP_FAILED`] for *client*'s rule: *why*. Nothing was written.
 fn lookup_failed(client: &Client<'_>, status: Option<u16>, why: &str) -> Failure {
     ApiError {
@@ -2155,8 +2220,9 @@ async fn refuse_still_listed(
 
 /// The rule a replacement of rule *old_id* takes as its new one instead of
 /// creating it: the one rule of the new name that carries the marker, as a
-/// run that could not record it (row 3c) left it. `None` for a tuning, a
-/// request that names no marker, or when no rule of the name carries it.
+/// run that could not record it (row 3c) left it; for a tuning, which carries
+/// none, the one its record lists ([`listed_tuning`]). `None` for a request
+/// that names no marker, or when there is no such rule.
 /// What carries it is kept in *outcome* ([`RuleOutcome::marked`]).
 ///
 /// # Errors
@@ -2170,9 +2236,14 @@ async fn marked_copy(
     old_id: &str,
     outcome: &mut RuleOutcome,
 ) -> Result<Option<String>, Failure> {
-    let Some(marker) = client.marker.as_deref().filter(|_| !rule.tuning) else {
+    let Some(marker) = client.marker.as_deref() else {
         return Ok(None);
     };
+    // Sends nothing for a tuning with none listed, whatever is known of the
+    // other rules' ids.
+    if rule.tuning && client.listed.is_empty() {
+        return Ok(None);
+    }
     let failed = |status, why: &str| lookup_failed(client, status, why);
     if let Some(why) = &client.unknown {
         return Err(failed(
@@ -2180,7 +2251,14 @@ async fn marked_copy(
             &format!("the ids other rules bind on this tenant are not known ({why})"),
         ));
     }
-    let mut ids = match marked_ids(client, &rule.name, marker).await {
+    let found = if rule.tuning {
+        listed_tuning(client, &rule.name)
+            .await
+            .map(|id| id.into_iter().collect())
+    } else {
+        marked_ids(client, &rule.name, marker).await
+    };
+    let mut ids: Vec<String> = match found {
         Ok(ids) => ids,
         Err(Failure::Rule(error)) => return Err(failed(error.status, &error.message)),
         Err(tenant) => return Err(tenant),
@@ -2392,16 +2470,26 @@ async fn replace(
     let wanted = policy_refs(joins(rule))?;
     check_policies(client, rule, &wanted, outcome).await?;
     // Row 3c: the rule the pending replacement keeps, when the block is back
-    // under its name, is the one taken again.
+    // under its name, is the one taken again, unless it is gone.
     let back = outcome
         .replaces
         .as_ref()
         .filter(|_| client.kept.is_some())
         .filter(|kept| kept.name == rule.name && kept.tuning == rule.tuning)
         .map(|kept| kept.id.clone());
+    let back = match back {
+        Some(id) if client.get_rule(&id).await?.is_none() => {
+            refuse_still_listed(client, rule, &id).await?;
+            outcome.ended.gone.push(id);
+            None
+        }
+        back => back,
+    };
     // sysdig-1.1 1.28: the shard's rule taken back from this change's own,
     // which the record binds with `replaces` the shard's id.
-    if let Some(back) = taking_back(client, rule, outcome.replaces.as_ref(), &old.id) {
+    if back.is_some()
+        && let Some(back) = taking_back(client, rule, outcome.replaces.as_ref(), &old.id)
+    {
         return take_back(client, rule, &back, &old, outcome).await;
     }
     let copy = match back {
@@ -2413,6 +2501,13 @@ async fn replace(
     }
     if let Some(event) = client.kept.filter(|_| rule.disable && copy.is_none()) {
         return keep_disabled(client, event, rule, &old, outcome).await;
+    }
+    if displaces_shared(client, &old.id, copy.as_deref()) {
+        // The binding the run went by, the shard's: this change leaves an
+        // older one of the record all the same.
+        outcome.binding.clone_from(&rule.recorded);
+        outcome.warnings.push(record_shared(client, rule, &old.id));
+        return Ok(());
     }
     let targets = replacement_targets(client, rule).await?;
     let mut todo: Vec<String> = targets
@@ -2438,7 +2533,11 @@ async fn replace(
     // so a rerun takes the new one. One already pending is the rule the shard
     // binds: it stays the one named, whatever this run renames since. (A run
     // that persists finished it before this, so none is pending there.)
-    if client.kept.is_none() || outcome.replaces.is_none() {
+    // One the shard's own unfinished replacement names is not.
+    if client.kept.is_none()
+        || outcome.replaces.is_none()
+        || client.shard_bound.as_deref() == Some(old.id.as_str())
+    {
         outcome.replaces = Some(old.clone());
     }
     // A rule found may be in policies already: one to disable leaves them.
@@ -2568,6 +2667,86 @@ async fn take_back(
     }
     outcome.released = Some(back.to_owned());
     Ok(())
+}
+
+/// The shard's rule, *pending* of the binding, when the block no longer has
+/// the name or kind of *old*, a rule this change shares: the inflight id
+/// record binds it with `replaces` the shard's rule and lists another open
+/// change (sysdig-1.1 1.29). `None` for a block that keeps *old*'s.
+fn shared_replacement<'r>(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    old: &Replaced,
+    pending: Option<&'r Replaced>,
+) -> Option<&'r Replaced> {
+    pending.filter(|kept| {
+        client.kept.is_some()
+            && !client.shared_with.is_empty()
+            && client.shard_bound.as_deref() == Some(kept.id.as_str())
+            && kept.id != old.id
+            && (old.name != rule.name || old.tuning != rule.tuning)
+    })
+}
+
+/// Whether a new rule for *old*, the one the shard binds (renamed, or gone
+/// from the tenant), would take the place of another open change's staging
+/// copy in the inflight id record: the record binds a rule that change made before production moved on to *old*,
+/// so this run went by the shard (sysdig-1.1 1.29). The record holds one
+/// binding a tenant: the other's would go to `duplicates`, for the cleanup.
+/// Not so when the record binds *old* too, which the shard keeps; and *new*,
+/// the rule found under the block's name, may be that copy, which the two then
+/// share.
+fn displaces_shared(client: &Client<'_>, old: &str, new: Option<&str>) -> bool {
+    client.kept.is_some()
+        && !client.shared_with.is_empty()
+        && client.shard_bound.as_deref() == Some(old)
+        && client.record_bound.as_deref() != Some(old)
+        && (new.is_none() || new != client.record_bound.as_deref())
+}
+
+/// The warning of a rename [`displaces_shared`] refuses: nothing was
+/// written, and what the author can do.
+fn record_shared(client: &Client<'_>, rule: &RuleDeploy, old: &str) -> Warning {
+    let others = client.shared_with.join(", ");
+    Warning {
+        event: RULE_SHARED,
+        detail: format!(
+            "'{}' was not deployed in place of rule {old}: {others} holds this rule's one staging \
+             copy on this tenant, which it would replace, so nothing was written. {}",
+            rule.name,
+            until_closed(&others),
+        ),
+    }
+}
+
+/// What the author of a rename that waits for *others* can do.
+fn until_closed(others: &str) -> String {
+    format!(
+        "To deploy the new name here, wait until {others} is merged or closed, or close it, then \
+         run this deploy again; the production run after this change merges makes the rename in \
+         any case"
+    )
+}
+
+/// The warning of a rename that is not made, since *old*, which it would
+/// replace, is another open change's staging copy too: listed under
+/// `duplicates` it would be the cleanup's to delete while that change is
+/// open. Nothing was written, and the binding stays as it is
+/// ([`StateChange::None`](crate::deploy::outcome::StateChange::None)). It
+/// says what the author can do.
+fn left_shared(client: &Client<'_>, rule: &RuleDeploy, old: &Replaced) -> Warning {
+    let others = client.shared_with.join(", ");
+    Warning {
+        event: RULE_SHARED,
+        detail: format!(
+            "the rename to '{}' was not deployed: the rule stands on this tenant as rule {} \
+             ('{}'), which {others} uses too, so nothing was written. {}",
+            rule.name,
+            old.id,
+            old.name,
+            until_closed(&others),
+        ),
+    }
 }
 
 /// A rule to disable that row 3c would replace by creating a rule in no policy,
@@ -2775,6 +2954,7 @@ impl Switch<'_> {
             outcome,
         )
         .await?;
+        outcome.ended.retired.push(self.old.id.clone());
         outcome.replaces = None;
         Ok(())
     }
@@ -3517,8 +3697,9 @@ impl Deployer for Sysdig {
                     request.bound_unknown.as_deref(),
                 );
             }
+            client.listed.clone_from(&request.tunings_listed);
             if request.keep_bound.is_some() {
-                client = client.keeping(request.shard_bound.clone(), request.shared_with.clone());
+                client = client.keeping(request);
             }
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
             let delete = request.operation == Operation::Delete;
@@ -3874,13 +4055,16 @@ impl Sender<'_, '_> {
         let request = self.request;
         let sent_to_recorded = matches!(&target, adopt::Target::Existing(id)
             if !request.adopt && *id == request.rule_id);
-        // A rule found by its marker is never a tuning, whatever a stale
-        // binding says of the rule it replaces in state.
+        // A rule found is of the kind it was looked up as (a marker, or a
+        // tuning the record lists), whatever a stale binding says of the rule
+        // it replaces in state. A tuning needs a binding to say so: a rule
+        // with none is not held as one.
         let recorded = match &target {
             adopt::Target::Existing(_) if !sent_to_recorded => request
                 .recorded
                 .clone()
-                .map(|recorded| recorded.with_tuning(false)),
+                .or_else(|| self.tuning.then(|| Recorded::new(&*self.name, Vec::new())))
+                .map(|recorded| recorded.with_tuning(self.tuning)),
             _ => request.recorded.clone(),
         };
         let (action, rule_id, operation, stance) = match target {
@@ -3928,7 +4112,7 @@ impl Sender<'_, '_> {
             recorded,
             recreate_refusal: self.refusal.map(|refusal| refusal.message.clone()),
         };
-        let outcome = self
+        let mut outcome = self
             .client
             .deploy_as(&rule, &stance)
             .await
@@ -3949,6 +4133,11 @@ impl Sender<'_, '_> {
                 operation,
             );
             return Ok(adopt::Sent::Gone(gone));
+        }
+        // Sent as a create, or to a copy, in place of the recorded rule: that
+        // rule is gone (row 3b).
+        if !sent_to_recorded && !request.adopt && request.operation != Operation::Create {
+            outcome.ended.gone.push(request.rule_id.clone());
         }
         // A delete that finds its rule gone is done (sysdig-1.1, Lifecycle: a
         // `DELETE` that answers `404` succeeds and removes the binding): its
@@ -3992,7 +4181,7 @@ impl Sender<'_, '_> {
             .with_events(events(request, rule_id, &outcome, recorded.as_deref()));
         done.sysdig = bound
             .zip(outcome.binding)
-            .map(|(id, recorded)| SysdigBinding::new(id, recorded));
+            .map(|(id, recorded)| (SysdigBinding::new(id, recorded), outcome.ended));
         // A binding released to the shard is written nowhere: the shard's
         // stays as it is, and its rule is the one deployed (sysdig-1.1 1.28).
         if let Some(back) = outcome.released {
@@ -4064,6 +4253,7 @@ fn held_as_requested(request: &DeployRequest, outcome: &RuleOutcome) -> bool {
         && outcome.failure.is_none()
         && outcome.landed.is_empty()
         && outcome.state == IdChange::Keep
+        && !(outcome.warnings.iter()).any(|warning| warning.event == RULE_SHARED)
         && request.recorded.is_some()
         && outcome.binding == request.recorded
 }
@@ -4139,9 +4329,9 @@ const SHARD_KEPT: &str = "deployment_state_shard_kept";
 /// The warning of a recorded rule the tenant lost, created again.
 pub const RULE_RECREATED: &str = "sysdig_rule_recreated";
 
-/// The warning of a rule of this change another open change also holds,
-/// left to it when the block is back under the shard rule's name
-/// (sysdig-1.1 1.28).
+/// The warning of a rule of this change another open change also holds: left
+/// to it when the block is back under the shard rule's name, and not replaced
+/// when the block is renamed again (sysdig-1.1 1.28 and 1.29).
 pub const RULE_SHARED: &str = "sysdig_rule_shared";
 
 /// The event of a rule with no binding that deploy found on the tenant by its
@@ -4843,6 +5033,7 @@ mod tests {
             marked: Vec::new(),
             kept: false,
             lost: false,
+            ended: OffTenant::default(),
             released: None,
         };
         let update = request(Operation::Update, Some(recorded.clone()));

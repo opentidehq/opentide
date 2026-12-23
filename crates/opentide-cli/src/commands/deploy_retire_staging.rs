@@ -864,26 +864,70 @@ impl Retiring<'_> {
             && self.routes_yara(uuid, (platform, tenant)).unwrap_or(false)
     }
 
+    /// Whether the tip deploys *copy* of the rule *uuid* to the tenant.
+    fn deploys(&self, uuid: &str, at: (&str, &str), copy: TipCopy<'_>) -> Answer {
+        match copy {
+            TipCopy::Any => self.routes(uuid, at, StatusStrategy::Release),
+            TipCopy::YaraFile => self.routes_yara(uuid, at),
+            TipCopy::SysdigRule { name, tuning } => self.routes_named(uuid, at, (name, tuning)),
+        }
+    }
+
     /// Whether the tip deploys the rule *uuid* to the HarfangLab tenant as a
     /// YARA file: [`routes`](Self::routes) in a `RELEASE` run, over the rules
     /// whose block is a `yara` one as that tenant is sent it, its
     /// `[[modifiers]]` applied.
-    fn routes_yara(&self, uuid: &str, (platform, tenant): (&str, &str)) -> Answer {
+    fn routes_yara(&self, uuid: &str, at: (&str, &str)) -> Answer {
+        self.routes_as(uuid, at, |sent| {
+            Ok(opentide_compile::harfanglab::Kind::of(sent)
+                == Some(opentide_compile::harfanglab::Kind::Yara))
+        })
+    }
+
+    /// Whether the tip deploys the rule *uuid* to the Sysdig tenant under
+    /// *name*, as a tuning of it when *tuning*. One to delete is not: its run
+    /// deletes the rule the shard binds. One whose status maps to no strategy
+    /// cannot be told, whatever its name.
+    fn routes_named(&self, uuid: &str, at: (&str, &str), (name, tuning): (&str, bool)) -> Answer {
+        self.routes_as(uuid, at, |sent| {
+            let status = sent
+                .block(at.0)
+                .and_then(opentide_compile::deploy::status)
+                .unwrap_or_default();
+            let strategy = self.compile.statuses.strategy(&status);
+            let strategy = strategy
+                .map_err(|_| format!("the {} status {status:?} maps to no strategy", at.0))?;
+            if strategy == StatusStrategy::Deletion {
+                return Ok(false);
+            }
+            opentide_compile::sysdig::deployed_name(sent)
+                .map(|(held, tunes)| held == name && tunes == tuning)
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    /// Whether the tip deploys the rule *uuid* to the tenant in a `RELEASE`
+    /// run, its block *is* the one asked for as that tenant is sent it, its
+    /// `[[modifiers]]` applied.
+    fn routes_as(
+        &self,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+        is: impl Fn(&Rule) -> Answer,
+    ) -> Answer {
         let rules = self.rules.as_ref().map_err(Clone::clone)?;
         let key = PlatformKey::new(platform);
         let modifiers = opentide_compile::modifiers::of_platform(self.compile.config, &key);
-        let mut yara = Vec::new();
+        let mut held = Vec::new();
         for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
             let sent = opentide_compile::modifiers::rule_for_tenant(modifiers, &key, rule, tenant)
                 .map_err(|error| error.to_string())?;
-            if opentide_compile::harfanglab::Kind::of(&sent)
-                == Some(opentide_compile::harfanglab::Kind::Yara)
-            {
-                yara.push(rule.clone());
+            if sent.block(platform).is_some() && is(&sent)? {
+                held.push(rule.clone());
             }
         }
         let run = [StatusStrategy::Release];
-        tip_routes(&self.compile, &yara, uuid, (platform, tenant), &run)
+        tip_routes(&self.compile, &held, uuid, (platform, tenant), &run)
     }
 
     /// Whether *change* closed without merging ([`closed`]); a tip whose
@@ -928,9 +972,8 @@ impl Retiring<'_> {
             let release_in_org = |platform: &str, tenant: &str| -> Answer {
                 Ok(self.release_in_org(platform, tenant))
             };
-            let deploys = |platform: &str, tenant: &str, copy: TipCopy| match copy {
-                TipCopy::Any => self.routes(uuid, (platform, tenant), StatusStrategy::Release),
-                TipCopy::YaraFile => self.routes_yara(uuid, (platform, tenant)),
+            let deploys = |platform: &str, tenant: &str, copy: TipCopy<'_>| {
+                self.deploys(uuid, (platform, tenant), copy)
             };
             let derives = |platform: &str, tenant: &str, address: &str| -> Answer {
                 for name in self.same_org(platform, tenant) {

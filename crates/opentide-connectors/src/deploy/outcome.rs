@@ -608,6 +608,9 @@ impl StateChange {
             return Self::Release;
         }
         let (said, id) = match done.id_change.as_ref().filter(|_| !partial) {
+            // A Sysdig rule another open change also lists, left as it is with
+            // its binding (sysdig-1.1 1.29).
+            Some(IdChange::Keep) if done.waits().is_some() => return Self::None,
             Some(IdChange::Keep) => (Said::Keep, None),
             Some(IdChange::Record(id)) => (Said::Record, Some(id.as_str())),
             Some(IdChange::Forget) => (Said::Forget, None),
