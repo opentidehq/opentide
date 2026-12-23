@@ -107,13 +107,14 @@ GitLab and Azure run no job when a merge request or pull request closes, so thei
 
 The forge's answer comes first: a change it answers open is never retired, however old. Only a change it did not answer (below) falls back to the age rule. The cleanup also prunes a `PREVIEW`-only tenant's copies of a rule the default branch no longer holds or no longer targets there ([#4408](https://github.com/opentidehq/opentide/issues/4408)). It does not yet read the records keyed by name, such as Falco definitions and Splunk macros, so their staging copies stay until [#4383](https://github.com/opentidehq/opentide/issues/4383).
 
-Each question is a `GET` request, sent with the job's own token:
+Each question is a `GET` request, sent with a read token, the job's own where it has one:
 
 | Forge | Token | What it needs |
 |---|---|---|
 | GitHub | `GITHUB_TOKEN` | `pull-requests: read`, which the workflow grants |
 | GitLab | `CI_JOB_TOKEN`, sent as `JOB-TOKEN` | The job token may read its own project's merge requests (`GET /projects/:id/merge_requests/:iid`). When it may not (fine-grained job-token permissions without `READ_MERGE_REQUESTS`, or a self-managed instance that restricts it), set a masked CI/CD variable `OPENTIDE_FORGE_TOKEN` to a project access token with the `read_api` scope: it is sent as `PRIVATE-TOKEN` in the job token's place. Never give it a write scope |
 | Azure | `System.AccessToken`, mapped to the step as `SYSTEM_ACCESSTOKEN` | Read on the repository's pull requests, which the build service has by default |
+| Azure, for a repository GitHub hosts | The secret pipeline variable `OPENTIDE_FORGE_TOKEN`, which you set | A GitHub fine-grained token for the repository with **Pull requests: Read**: the recorded changes are GitHub's pull requests, which `System.AccessToken` cannot read. Without it the cleanup falls back to the age rule. Never give it a write permission |
 
 When the forge cannot be asked (a token it refuses, a variable that is not set, an error once retries are spent, an answer that does not read, five minutes gone), the step writes no file, prints `change_states_unanswered` with the reason, and the cleanup runs `retire-staging` without `--change-states`. It never writes part of the answers. A change the forge holds in a passing state (a GitLab merge request that is `locked`, an Azure DevOps pull request `notSet`), or does not know (HTTP 404: deleted, or from another repository), is left out of the file; it is never written `closed`, and only the age rule (`inflight_max_age`) retires its staging copies. When every change asked answers 404, the step asks for the repository itself, so a token that cannot see the repository fails the step instead of passing with an empty file.
 
