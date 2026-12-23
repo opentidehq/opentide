@@ -902,3 +902,116 @@ fn only_a_drifted_finding_keeps_the_body_the_tenant_held() {
     assert_eq!(finding.state, "drifted");
     assert!(finding.held.is_some());
 }
+
+/// Writes *uuid*'s inflight id record (pull request 11's) binding it on
+/// *tenants*, `(tenant, id)`.
+fn record(ws: &Path, uuid: &str, tenants: &[(&str, &str)]) {
+    let bound = tenants
+        .iter()
+        .map(|(tenant, id)| format!("\"{tenant}\": \"{id}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let changes = tenants
+        .iter()
+        .map(|(tenant, _)| {
+            format!(
+                "\"{tenant}\": [{{\"number\": 11, \"platform\": \"github\", \"recorded_at\": \
+                 \"2999-01-01T00:00:00+00:00\", \"url\": \
+                 \"https://github.com/example/detections/pull/11\", \"version\": 1}}]"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let path = ws.join(format!(".opentide/inflight/deployment/{uuid}.json"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        format!(
+            "{{\"changes\": {{\"datadog\": {{{changes}}}}}, \"object_uuid\": \"{uuid}\", \
+             \"platforms\": {{\"datadog\": {{{bound}}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// #4350 (deployment-state 1.23, "Drift"): on a tenant that accepts only
+/// `PREVIEW` the inflight id record is that tenant's state, read after the
+/// shard. A rule the shard binds on `us` alone is read on `eu` under the
+/// record's id, and on `us`, which takes `RELEASE`, under the shard's: the
+/// record is not read there.
+#[test]
+fn a_preview_only_tenant_reads_a_rule_under_its_inflight_records_id() {
+    let ws = workspace(&[]);
+    std::fs::write(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{A}.json")),
+        format!(
+            "{{\"object_uuid\": \"{A}\", \"platforms\": {{\"datadog\": {{\"us\": \"a-us\"}}}}, \
+             \"schema\": \"deployment.state::1.0\"}}"
+        ),
+    )
+    .unwrap();
+    record(ws.path(), A, &[("eu", "a-record"), ("us", "a-record-us")]);
+    let held = with(committed(), "a-record", A_COMMITTED);
+    let found = run(ws.path(), &held, &Args::default());
+    assert_eq!(
+        found.state("eu", A),
+        "in_sync",
+        "{:?}",
+        found.finding("eu", A)
+    );
+    assert_eq!(found.reads("eu", "a-record"), 1, "{:?}", found.asked);
+    assert_eq!(found.reads("us", "a-us"), 1, "{:?}", found.asked);
+    assert_eq!(found.reads("us", "a-record-us"), 0, "{:?}", found.asked);
+    assert_eq!(found.report.outcome.exit_code, ExitCode::Success);
+}
+
+/// A rule held under the record's id on a `PREVIEW`-only tenant that the
+/// shard does not bind there drifts against that id.
+#[test]
+fn a_preview_only_tenant_reports_drift_against_the_records_id() {
+    let ws = workspace(&[]);
+    std::fs::write(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{A}.json")),
+        format!(
+            "{{\"object_uuid\": \"{A}\", \"platforms\": {{\"datadog\": {{\"us\": \"a-us\"}}}}, \
+             \"schema\": \"deployment.state::1.0\"}}"
+        ),
+    )
+    .unwrap();
+    record(ws.path(), A, &[("eu", "a-record")]);
+    let held = with(committed(), "a-record", "Edited on the tenant");
+    let found = run(ws.path(), &held, &Args::default());
+    assert_eq!(found.state("eu", A), "drifted");
+    let row = found.finding("eu", A).unwrap();
+    assert_eq!(*at(row, "remote_id"), Json::str("a-record"));
+}
+
+/// Row 2: a record that does not read leaves what a `PREVIEW`-only tenant
+/// holds the rule under unknown: the rule is `unreadable` there with the
+/// state's code, nothing is read for it, and the `us` tenant, whose state is
+/// the shard alone, is read as before.
+#[test]
+fn a_record_that_does_not_read_leaves_the_rule_unreadable_on_a_preview_only_tenant() {
+    let ws = workspace(&[]);
+    let path = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{A}.json"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "{}").unwrap();
+    let found = run(ws.path(), &committed(), &Args::default());
+    assert_eq!(found.state("eu", A), "unreadable");
+    let reason = at(found.finding("eu", A).unwrap(), "reason");
+    assert!(
+        reason
+            .as_str()
+            .is_some_and(|reason| reason.contains("deployment_state_shape")),
+        "{reason:?}"
+    );
+    assert_eq!(found.reads("eu", "a-eu"), 0, "{:?}", found.asked);
+    assert_eq!(found.state("us", A), "in_sync");
+    assert_eq!(found.state("eu", B), "in_sync");
+    assert_eq!(found.report.outcome.exit_code, ExitCode::Failure);
+}

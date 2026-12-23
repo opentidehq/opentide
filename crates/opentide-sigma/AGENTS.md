@@ -89,12 +89,16 @@ is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one 
   `sigma_attribute_type` at the date, the number or the tag, wherever it is in the document
   (`model::load_fault`, asked by the walk for each such token); the other checks read that value
   as they do an alias (`Shape::Alias`; a condition's names are not checked), so nothing is reported
-  twice. `!` and the tags type the text YAML loads, line breaks and all (`model::loaded`). The tags
+  twice. Every check reads the text YAML loads (`model::loaded`), never a token's: a block scalar
+  without its indentation, folded and with the last line breaks its header keeps, a quoted or a
+  plain scalar with its lines folded. A message quotes it with `Scalar::shown`. The tags
   of a document with a `%TAG` directive are not judged. pySigma also refuses, and the engine does
   not report: the base64 of a `!!binary` outside a search, a plain key PyYAML cannot load or a field
   key that is no string (`2024-01-31:`), a plain `=` or `<<` as a value, a decimal of over 4,300
   digits or a base 60 float of over 170 groups outside a search, and `!!set` where Sigma has a
-  mapping.
+  mapping. Two forms of text are read otherwise than PyYAML reads them: a block scalar whose first
+  line of text a blank line before it is wider than, and YAML 1.1's other line breaks (U+0085,
+  U+2028, U+2029), which the lexer takes for characters.
 - Properties at the start of a key's line are the key's, not those of the mapping it starts
   (`parser::P::properties`): in `s: &a` and then `!!str b: c`, the anchor is the mapping's.
 - Errors are recorded once per piece of broken input, and recovery never nests: a line the

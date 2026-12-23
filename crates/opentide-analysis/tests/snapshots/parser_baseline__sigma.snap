@@ -10224,6 +10224,26 @@ sigma_all_of_them hint 9:15-9:26 `all of them` stops anyone adding a filter down
 216..219 keyword
 220..222 keyword
 223..227 keyword
+== conformance/sigma/invalid/sigma_attribute_type.harfanglab.sigma
+sigma_attribute_type error 5:4-5:13 the search identifier `selection` has no value
+0..5 property
+5..6 punctuation.delimiter
+7..29 string
+30..39 property
+39..40 punctuation.delimiter
+45..53 property
+53..54 punctuation.delimiter
+55..71 string
+76..83 property
+83..84 punctuation.delimiter
+85..92 string
+93..102 property
+102..103 punctuation.delimiter
+108..117 constant
+117..118 punctuation.delimiter
+123..132 property
+132..133 punctuation.delimiter
+134..143 constant
 == conformance/sigma/invalid/sigma_attribute_type.standard.sigma
 sigma_attribute_type error 8:7-8:13 `level` is `severe`, which is not one of informational, low, medium, high, critical
 0..5 property
@@ -10335,6 +10355,31 @@ sigma_duplicate_key error 7:8-7:22 the key `Image|endswith` repeats one of this 
 191..200 property
 200..201 punctuation.delimiter
 202..211 constant
+== conformance/sigma/invalid/sigma_invalid_cidr.harfanglab.sigma
+sigma_invalid_cidr error 6:28-6:44 `fe80::%eth0/64` has a zone (`%`), which names an interface of one host: a network has none
+0..5 property
+5..6 punctuation.delimiter
+7..29 string
+30..39 property
+39..40 punctuation.delimiter
+45..53 property
+53..54 punctuation.delimiter
+55..73 string
+78..85 property
+85..86 punctuation.delimiter
+87..94 string
+95..104 property
+104..105 punctuation.delimiter
+110..119 constant
+119..120 punctuation.delimiter
+129..142 variable
+142..143 operator.pipe
+143..147 function
+147..148 punctuation.delimiter
+149..165 string
+170..179 property
+179..180 punctuation.delimiter
+181..190 constant
 == conformance/sigma/invalid/sigma_invalid_cidr.standard.sigma
 sigma_invalid_cidr error 6:28-6:42 `10.0.0.300/8` is not an IPv4 or IPv6 network
 0..5 property

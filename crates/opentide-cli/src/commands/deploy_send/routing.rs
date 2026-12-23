@@ -285,6 +285,13 @@ pub(super) fn retirements(
         mode: retire_mode(args),
         platform: args.platform.as_deref(),
         prune: args.prune,
+        // What strategies the run takes does not change whether it records.
+        records: super::records_inflight(
+            workspace.root(),
+            &[],
+            args.persist_state_externally,
+            cx.env,
+        ),
     });
     plan_warnings.extend(found.warnings.iter().cloned());
     *retirable = found.retirable_json();

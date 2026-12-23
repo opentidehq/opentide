@@ -596,7 +596,7 @@ fn finish(
     owned: &Owned,
     states: &ChangeStates,
 ) {
-    with_retirements(dry, args, cx, workspace, owned);
+    let refused = with_retirements(dry, args, cx, workspace, owned);
     with_definitions(dry, args, cx, workspace, owned, states);
     with_macros(dry, args, cx, workspace, owned, states);
     let records = records_inflight(workspace, cx, args);
@@ -605,6 +605,17 @@ fn finish(
     with_kept(dry, args, cx, workspace, owned);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
+    // Row 2: the real run fails a retirement whose state does not read, after
+    // it deploys everything else, and so exits 1. Last, so the definitions and
+    // macros are planned as the run sends them.
+    if let Some(error) = refused.filter(|_| dry.outcome.ok()) {
+        dry.outcome.status = Status::Failed;
+        dry.outcome.exit_code = ExitCode::Failure;
+        dry.outcome.failure = Some(Failure::new(error.code, error.message));
+        if let Json::Object(members) = &mut dry.result {
+            members.insert("status".to_owned(), Json::str("failed"));
+        }
+    }
 }
 
 /// Row 3c (deployment-state 1.22): each planned delete a real run would
@@ -612,7 +623,8 @@ fn finish(
 /// `RELEASE` and the run cannot persist state, is marked `kept: true` with
 /// the warning's message as its `reason`. Its `action` stays `delete`. It
 /// renders as kept, and the bulk guard does not count it
-/// ([`counts_toward_bulk`]).
+/// ([`counts_toward_bulk`]). A retirement's row was marked by
+/// [`with_retirements`], which knows the binding it deletes by.
 fn with_kept(
     dry: &mut DryRun,
     args: &Args,
@@ -634,17 +646,19 @@ fn with_kept(
     let rows: Vec<Json> = rows
         .iter()
         .map(|row| {
-            let kept = change_of(row).and_then(|change| {
-                super::deploy_send::kept_delete(
-                    workspace.fs().as_ref(),
-                    &change,
-                    workspace.root(),
-                    &runs,
-                    false,
-                    cx.env,
-                    &owned.config,
-                )
-            });
+            let kept = change_of(row)
+                .filter(|change| !change.retired)
+                .and_then(|change| {
+                    super::deploy_send::kept_delete(
+                        workspace.fs().as_ref(),
+                        &change,
+                        workspace.root(),
+                        &runs,
+                        false,
+                        cx.env,
+                        &owned.config,
+                    )
+                });
             match (kept, row) {
                 (Some(kept), Json::Object(members)) => {
                     touched = true;
@@ -703,10 +717,13 @@ fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
 
 /// Whether a plan row counts toward the bulk guard: a Falco definition's
 /// `update` does not (every recorded entry is one on every run, whether or
-/// not it differs).
+/// not it differs), nor a kept delete, nor a retirement that sends nothing
+/// (one whose state does not read, or that the platform cannot send: a
+/// retired row with a `reason`), as the real run counts what it sends.
 fn counts_toward_bulk(row: &Json) -> bool {
     !(row.get("kind").is_some() && row.get("action").and_then(Json::as_str) == Some("update"))
         && row.get("kept") != Some(&Json::Bool(true))
+        && !(row.get("retired") == Some(&Json::Bool(true)) && row.get("reason").is_some())
 }
 
 /// `--prune` needs a RELEASE run and no selection; an unknown strategy is
@@ -757,22 +774,24 @@ fn retirements(
         },
         platform: args.platform.as_deref(),
         prune: args.prune,
+        records: records_inflight(workspace, cx, args),
     })
 }
 
 /// The rules whose file is gone, in the plan (#1713): what the search says
 /// among the warnings, and with `--prune` each retirement a `delete` row of
 /// `changes`, counted in the tally. A plan of retirements alone is a plan,
-/// not a skipped run.
+/// not a skipped run. The first retirement whose state does not read, which
+/// fails the plan once the rest is planned ([`finish`]).
 fn with_retirements(
     dry: &mut DryRun,
     args: &Args,
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
-) {
+) -> Option<opentide_workspace::state::shard::StateError> {
     if !dry.outcome.ok() {
-        return;
+        return None;
     }
     let found = &retirements(args, cx, workspace, owned);
     dry.warnings.extend(found.warnings.iter().cloned());
@@ -786,12 +805,20 @@ fn with_retirements(
         }
     }
     if found.retirements.is_empty() {
-        return;
+        return None;
     }
+    let runs = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    )
+    .unwrap_or_default();
     let rows: Vec<Json> = found
         .retirements
         .iter()
-        .map(|retirement| retirement.change().to_json())
+        .map(|retirement| {
+            retirement_row(retirement, &runs, cx, workspace, owned, &mut dry.warnings)
+        })
         .collect();
     let counted = found
         .retirements
@@ -799,6 +826,73 @@ fn with_retirements(
         .map(super::deploy_retire::Retirement::change)
         .collect();
     append_changes(dry, rows, counted);
+    found
+        .retirements
+        .iter()
+        .find_map(|retirement| match &retirement.request {
+            super::deploy_retire::Request::Refused(error) => Some(error.clone()),
+            _ => None,
+        })
+}
+
+/// *retirement*'s plan row, as the real run (of the strategies *runs*)
+/// would send it: a shard binding row 3c keeps is marked `kept: true` with
+/// its warning as `reason`; a record binding whose Sysdig `replaces` row 3c
+/// keeps is a delete, and *warnings* gets why the shard's rule stays; one
+/// whose state does not read `fails`, with the state's `code` and `reason`;
+/// one the platform cannot send has the reason as `reason`. A retired row
+/// with a `reason` sends nothing, and the bulk guard does not count it.
+fn retirement_row(
+    retirement: &super::deploy_retire::Retirement,
+    runs: &[opentide_compile::strategy::StatusStrategy],
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+    warnings: &mut Vec<String>,
+) -> Json {
+    use super::deploy_retire::{Binding, Request};
+    let change = retirement.change();
+    let mut row = change.to_json();
+    let Json::Object(members) = &mut row else {
+        return row;
+    };
+    match &retirement.request {
+        Request::Refused(error) => {
+            members.insert("code".to_owned(), Json::str(error.code));
+            members.insert("reason".to_owned(), Json::str(&error.message));
+        }
+        Request::Delete {
+            binding: Binding::Shard,
+            ..
+        } => {
+            if let Some(kept) = super::deploy_send::kept_delete(
+                workspace.fs().as_ref(),
+                &change,
+                workspace.root(),
+                runs,
+                false,
+                cx.env,
+                &owned.config,
+            ) {
+                members.insert("kept".to_owned(), Json::Bool(true));
+                members.insert("reason".to_owned(), Json::str(&kept.message));
+            }
+        }
+        Request::Delete {
+            rule_id,
+            binding: Binding::Record {
+                keeps_replaced: Some(kept),
+            },
+            ..
+        } => {
+            warnings.push(super::deploy_send::replaced_kept(retirement, rule_id, kept).message);
+        }
+        Request::Unsupported(reason) => {
+            members.insert("reason".to_owned(), Json::str(reason));
+        }
+        Request::Delete { .. } => {}
+    }
+    row
 }
 
 /// The forge's answers the run would read the name-keyed records for
