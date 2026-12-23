@@ -17986,3 +17986,23 @@ fn sysdig_a_dropped_rename_another_open_change_holds_stays_that_changes() {
     assert_eq!(run.left(), ("42".to_owned(), only));
     assert_eq!(record_of(run.ws.path(), run.uuid), "");
 }
+
+/// #4590: with `[promotion]` off, a rename merged at the staging status is
+/// not one a `RELEASE` push deploys: production keeps its rule.
+#[test]
+fn sysdig_a_merged_staging_rename_is_not_productions_without_the_promotion() {
+    let run = SysdigRename::new("00000000-0000-4000-8099-000000000340", false);
+    run.pull_request(41, "New name");
+    let config = run
+        .ws
+        .path()
+        .join(".opentide/configurations/deployment.toml");
+    let text = std::fs::read_to_string(&config).unwrap_or_default();
+    assert!(!text.contains("[promotion]"), "{text}");
+    std::fs::write(&config, text + "\n[promotion]\nenabled = false\n").unwrap();
+    let log = run.merged_41_beside(
+        "    status: STAGING\n    name: New name\n    condition: spawned_process\n    \
+         policies: [102]\n",
+    );
+    assert_eq!(run.left().0, "42", "{log}");
+}

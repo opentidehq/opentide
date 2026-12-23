@@ -1244,8 +1244,14 @@ fn a_merged_sysdig_binding_production_does_not_deploy_leaves_the_shard() {
 /// it; one production deploys moves whoever else holds it.
 #[test]
 fn a_dropped_sysdig_rename_stays_with_the_changes_that_did_not_merge() {
-    for (productions, confirmed) in [(false, true), (false, false), (true, true)] {
-        let case = format!("{productions} {confirmed}");
+    for (productions, confirmed, back) in [
+        (false, true, false),
+        (false, false, false),
+        // Production took the shard's rule back: still the open change's.
+        (false, true, true),
+        (true, true, false),
+    ] {
+        let case = format!("{productions} {confirmed} {back}");
         let binding = SysdigBinding::new(
             "20",
             Recorded::new("New", [7]).replacing(Some(Replaced::new("10", "Former"))),
@@ -1259,6 +1265,16 @@ fn a_dropped_sysdig_rename_stays_with_the_changes_that_did_not_merge() {
         }
         let mut shard = shard();
         shard.set_sysdig(T, &former).expect("sets");
+        let listed = if back {
+            vec![json!({"id": "10", "name": "Former", "policies": []})]
+        } else {
+            vec![]
+        };
+        if back {
+            record
+                .set_duplicates(sysdig::PLATFORM, T, listed.clone())
+                .expect("lists");
+        }
         let folded = fold(
             &mut record,
             &mut shard,
@@ -1289,7 +1305,9 @@ fn a_dropped_sysdig_rename_stays_with_the_changes_that_did_not_merge() {
                 [change(2, 2)],
                 "{case}"
             );
-            assert!(record.duplicates.is_empty(), "{case}");
+            let duplicates = record.duplicates.get(sysdig::PLATFORM);
+            let duplicates = duplicates.map_or(&[][..], |tenants| &tenants[T]);
+            assert_eq!(duplicates, listed, "{case}");
         }
     }
 }

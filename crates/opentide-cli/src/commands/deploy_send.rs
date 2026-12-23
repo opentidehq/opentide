@@ -523,7 +523,7 @@ pub(crate) fn fold_before_planning(
     let rules = std::cell::OnceCell::new();
     let names = |uuid: &str, tenant: &str, copy: (&str, bool)| {
         let rules = rules.get_or_init(|| derived::workspace_rules(workspace));
-        routes::sysdig_named(&compile_cx, rules, uuid, tenant, copy).unwrap_or_else(|why| {
+        routes::sysdig_named(&compile_cx, rules, uuid, tenant, copy, runs).unwrap_or_else(|why| {
             tracing::warn!(
                 detail = why.as_str(),
                 object_uuid = uuid,

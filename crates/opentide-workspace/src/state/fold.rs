@@ -431,11 +431,10 @@ fn into_shard(
                 Outcome::Confirmed
             }
             Some(former) => {
-                let back = taken_back(record, platform, tenant, &former);
                 let productions = is_productions(record, platform, tenant, production_deploys);
                 // Production dropped the rename, and another change still
                 // has the copy: it stays that change's.
-                if !productions && !back && left_to_the_open(record, platform, tenant) {
+                if !productions && left_to_the_open(record, platform, tenant) {
                     return Ok(Outcome::Kept);
                 }
                 let takes_over = confirmed && productions;
@@ -446,7 +445,7 @@ fn into_shard(
                 if takes_over && replaces(record, platform, tenant) == Some(&former) {
                     write(record, shard, platform, tenant, &id)?;
                     Outcome::Moved
-                } else if takes_over && !back {
+                } else if takes_over && !taken_back(record, platform, tenant, &former) {
                     displace(record, shard, (platform, tenant), &id, &former)?
                 } else {
                     set_aside(record, shard, (platform, tenant), &id, &former)?
