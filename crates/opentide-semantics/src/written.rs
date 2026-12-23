@@ -97,7 +97,9 @@ proof fn lemma_low(c: char, rest: Text)
     let s = escaped(c) + rest;
     let n = c as int;
     let digits = s.skip(1).skip(1);
-    assert(digits[0] == '0' && digits[1] == '0' && digits[2] == hex(n / 16) && digits[3] == hex(n % 16));
+    assert(digits[0] == '0' && digits[1] == '0' && digits[2] == hex(n / 16) && digits[3] == hex(
+        n % 16,
+    ));
     lemma_hex(n / 16);
     lemma_hex(n % 16);
     assert(four(digits) == Some(n as nat));
@@ -151,7 +153,8 @@ proof fn lemma_quoted(s: Text, rest: Text)
 pub proof fn lemma_decimal(n: nat)
     ensures
         decimal(n).len() > 0,
-        forall|i: int| 0 <= i < decimal(n).len() ==> '0' <= #[trigger] decimal(n)[i] && decimal(n)[i] <= '9',
+        forall|i: int|
+            0 <= i < decimal(n).len() ==> '0' <= #[trigger] decimal(n)[i] && decimal(n)[i] <= '9',
         digits_value(decimal(n)) == n,
         decimal(n)[0] == '0' ==> n == 0 && decimal(n).len() == 1,
     decreases n,
@@ -179,7 +182,8 @@ proof fn lemma_leading(of: Text, rest: Text)
     if of.len() > 0 {
         let later = of.skip(1);
         assert((of + rest).skip(1) =~= later + rest);
-        assert forall|i: int| 0 <= i < later.len() implies '0' <= #[trigger] later[i] && later[i] <= '9' by {
+        assert forall|i: int| 0 <= i < later.len() implies '0' <= #[trigger] later[i] && later[i]
+            <= '9' by {
             assert(later[i] == of[i + 1]);
         }
         assert((of + rest)[0] == of[0]);
@@ -196,8 +200,16 @@ proof fn lemma_int(n: int, rest: Text)
     ensures
         number(int_text(n) + rest) == Some((Json::Int(n), rest)),
 {
-    let size = if n < 0 { (-n) as nat } else { n as nat };
-    let sign: int = if n < 0 { 1 } else { 0 };
+    let size = if n < 0 {
+        (-n) as nat
+    } else {
+        n as nat
+    };
+    let sign: int = if n < 0 {
+        1
+    } else {
+        0
+    };
     let s = int_text(n) + rest;
     let of = decimal(size);
     lemma_decimal(size);
@@ -218,9 +230,21 @@ spec fn are_digits(of: Text) -> bool {
 /// sign or nothing, `whole` its first digits, `decimals` those after the point
 /// or none, `power` those of the exponent or none, after its sign.
 spec fn parted(minus: bool, whole: Text, decimals: Text, sign: char, power: Text) -> Text {
-    let start = if minus { seq!['-'] } else { Seq::empty() };
-    let fraction = if decimals.len() > 0 { seq!['.'] + decimals } else { Seq::empty() };
-    let end = if power.len() > 0 { seq!['e', sign] + power } else { Seq::empty() };
+    let start = if minus {
+        seq!['-']
+    } else {
+        Seq::empty()
+    };
+    let fraction = if decimals.len() > 0 {
+        seq!['.'] + decimals
+    } else {
+        Seq::empty()
+    };
+    let end = if power.len() > 0 {
+        seq!['e', sign] + power
+    } else {
+        Seq::empty()
+    };
     start + whole + fraction + end
 }
 
@@ -228,10 +252,15 @@ spec fn parted(minus: bool, whole: Text, decimals: Text, sign: char, power: Text
 proof fn lemma_number_is(s: Text, from: int, point: int, after: int, long: int)
     requires
         0 <= from < point <= after <= long <= s.len(),
-        from == if s[0] == '-' { 1int } else { 0int },
+        from == if s[0] == '-' {
+            1int
+        } else {
+            0int
+        },
         leading(s.skip(from)) == point - from,
         s[from] == '0' ==> point == from + 1,
-        after > point ==> s[point] == '.' && leading(s.skip(point + 1)) == after - point - 1 && after > point + 1,
+        after > point ==> s[point] == '.' && leading(s.skip(point + 1)) == after - point - 1
+            && after > point + 1,
         after == point ==> point < s.len() && s[point] != '.',
         exponent(s.skip(after)) == long - after,
         long > point,
@@ -282,14 +311,7 @@ proof fn lemma_places(
 
 /// Such a number reads as the double that its text is nearest to.
 #[verifier::spinoff_prover]
-proof fn lemma_parted(
-    minus: bool,
-    whole: Text,
-    decimals: Text,
-    sign: char,
-    power: Text,
-    rest: Text,
-)
+proof fn lemma_parted(minus: bool, whole: Text, decimals: Text, sign: char, power: Text, rest: Text)
     requires
         are_digits(whole),
         whole[0] == '0' ==> whole.len() == 1,
@@ -309,9 +331,21 @@ proof fn lemma_parted(
     hide(crate::number::is_finite);
     let t = parted(minus, whole, decimals, sign, power);
     let s = t + rest;
-    let start = if minus { seq!['-'] } else { Seq::empty() };
-    let fraction = if decimals.len() > 0 { seq!['.'] + decimals } else { Seq::empty() };
-    let end = if power.len() > 0 { seq!['e', sign] + power } else { Seq::empty() };
+    let start = if minus {
+        seq!['-']
+    } else {
+        Seq::empty()
+    };
+    let fraction = if decimals.len() > 0 {
+        seq!['.'] + decimals
+    } else {
+        Seq::empty()
+    };
+    let end = if power.len() > 0 {
+        seq!['e', sign] + power
+    } else {
+        Seq::empty()
+    };
     let from = start.len() as int;
     let point = from + whole.len();
     let after = point + fraction.len();
@@ -325,7 +359,11 @@ proof fn lemma_parted(
         lemma_leading(decimals, tail);
     }
     assert(s[point] == s.skip(point)[0]);
-    assert(from == if s[0] == '-' { 1int } else { 0int });
+    assert(from == if s[0] == '-' {
+        1int
+    } else {
+        0int
+    });
     lemma_number_is(s, from, point, after, t.len() as int);
 }
 
@@ -347,7 +385,11 @@ proof fn lemma_power(sign: char, power: Text, rest: Text)
         follows(rest),
     ensures
         ({
-            let end = if power.len() > 0 { seq!['e', sign] + power } else { Seq::empty() };
+            let end = if power.len() > 0 {
+                seq!['e', sign] + power
+            } else {
+                Seq::empty()
+            };
             exponent(end + rest) == end.len()
         }),
 {
@@ -369,7 +411,11 @@ proof fn lemma_laid_out(minus: bool, digits: Text, point: int) -> (r: (Text, Tex
         digits[0] == '0' ==> digits.len() == 1 && point == 1,
     ensures
         ({
-            let start = if minus { seq!['-'] } else { Seq::empty() };
+            let start = if minus {
+                seq!['-']
+            } else {
+                Seq::empty()
+            };
             start + laid_out(digits, point) == parted(minus, r.0, r.1, r.2, r.3)
         }),
         are_digits(r.0),
@@ -380,7 +426,11 @@ proof fn lemma_laid_out(minus: bool, digits: Text, point: int) -> (r: (Text, Tex
 {
     let many = digits.len() as int;
     let none = Seq::<char>::empty();
-    let start = if minus { seq!['-'] } else { Seq::empty() };
+    let start = if minus {
+        seq!['-']
+    } else {
+        Seq::empty()
+    };
     if many <= point <= 21 {
         let r = (digits + zeros(point - many), seq!['0'], '+', none);
         assert(start + laid_out(digits, point) =~= parted(minus, r.0, r.1, r.2, r.3));
@@ -394,8 +444,16 @@ proof fn lemma_laid_out(minus: bool, digits: Text, point: int) -> (r: (Text, Tex
         assert(start + laid_out(digits, point) =~= parted(minus, r.0, r.1, r.2, r.3));
         r
     } else {
-        let sign = if point > 0 { '+' } else { '-' };
-        let power = (if point > 0 { point - 1 } else { 1 - point }) as nat;
+        let sign = if point > 0 {
+            '+'
+        } else {
+            '-'
+        };
+        let power = (if point > 0 {
+            point - 1
+        } else {
+            1 - point
+        }) as nat;
         lemma_decimal(power);
         let r = (digits.take(1), digits.skip(1), sign, decimal(power));
         assert(digits.take(1) + digits.skip(1) =~= digits);
@@ -426,7 +484,11 @@ proof fn lemma_real(bits: u64, rest: Text)
     assert(real_json(bits) == parted(minus, r.0, r.1, r.2, r.3));
     lemma_parted(minus, r.0, r.1, r.2, r.3, rest);
     let t = parted(minus, r.0, r.1, r.2, r.3);
-    assert(t[0] == if minus { '-' } else { r.0[0] });
+    assert(t[0] == if minus {
+        '-'
+    } else {
+        r.0[0]
+    });
 }
 
 /// The first of some texts, a `,`, and the others.
@@ -455,8 +517,8 @@ proof fn lemma_joined(of: Seq<Text>)
 /// How a value starts: with no white space, nor what closes a list or an
 /// object.
 spec fn starts_well(s: Text) -> bool {
-    s.len() > 0 && s[0] != ' ' && s[0] != '\t' && s[0] != '\n' && s[0] != '\r' && s[0] != ']' && s[0]
-        != '}'
+    s.len() > 0 && s[0] != ' ' && s[0] != '\t' && s[0] != '\n' && s[0] != '\r' && s[0] != ']'
+        && s[0] != '}'
 }
 
 /// A value reads back, whatever follows it.
@@ -496,7 +558,13 @@ proof fn lemma_value_back(j: Json, rest: Text)
         },
         Json::Int(n) => {
             lemma_int(n, rest);
-            lemma_decimal(if n < 0 { (-n) as nat } else { n as nat });
+            lemma_decimal(
+                if n < 0 {
+                    (-n) as nat
+                } else {
+                    n as nat
+                },
+            );
             lemma_plain_number(s);
         },
         Json::Real(bits) => {
@@ -666,9 +734,8 @@ proof fn lemma_one_member(inner: Text, name: Text, body: Text, j: Json, after: T
         assert(after.skip(1) =~= rest);
     }
     assert forall|others: Text|
-        after == seq![','] + others && #[trigger] members(others) is Some implies members(s) == Some(
-        (seq![(name, j)] + (members(others)->0).0, (members(others)->0).1),
-    ) by {
+        after == seq![','] + others && #[trigger] members(others) is Some implies members(s)
+        == Some((seq![(name, j)] + (members(others)->0).0, (members(others)->0).1)) by {
         assert(unspaced(after) == after);
         assert(after.take(1) =~= seq![',']);
         assert(after.take(1)[0] != seq!['}'][0]);
@@ -746,7 +813,11 @@ proof fn lemma_members_back(all: Seq<(Text, Json)>, of: Seq<(Text, Json)>, rest:
     let s = joined(texts, seq![',']) + seq!['}'] + rest;
     let later = of.skip(1);
     let others = joined(member_texts(later), seq![',']) + seq!['}'] + rest;
-    let after = if of.len() == 1 { seq!['}'] + rest } else { seq![','] + others };
+    let after = if of.len() == 1 {
+        seq!['}'] + rest
+    } else {
+        seq![','] + others
+    };
     if of.len() == 1 {
         assert(s =~= own + after);
         assert(joined(texts, seq![',']) == own);

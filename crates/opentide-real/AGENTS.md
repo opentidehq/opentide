@@ -12,11 +12,13 @@ and what is above it uses it.
 ## Invariants
 
 - Each function is `external_body`, calls the standard library once, and states that the call is the
-  function of that name in `opentide-semantics`. Nothing else belongs here: logic goes in
+  function of that name in `opentide-semantics`; `axiom_reads_back` states what printing and reading
+  a double have to do with each other. Nothing else belongs here: logic goes in
   `opentide-mir`, where it is proved.
 - Each function has a row in the trusted base of
   [`docs/internal/proofs.md`](../../docs/internal/proofs.md).
 
 ## Test
 
-`opentide-mir`'s tests compare what it reads with another reader.
+`opentide-mir`'s tests compare what it reads with another reader, and what it writes with the standard
+library's (`tests/write.rs`).

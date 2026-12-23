@@ -6,8 +6,9 @@
 //! left out; and what a proof must take as given of the standard library is
 //! in `opentide-spec` and `opentide-real`.
 //!
-//! So far it reads and checks a module: [`read`] gives the one a text writes
-//! when it is well formed, or what is wrong and where; [`check`] says whether a
+//! So far it reads, checks and writes a module: [`read`] gives the one a text
+//! writes when it is well formed, or what is wrong and where; [`Checked::write`]
+//! gives a text that reads back as the same module; [`check`] says whether a
 //! module made in Rust is well formed; and [`read_text`] reads any JSON.
 //!
 //! Verus: out of scope (rule 1): the list of the modules; every function is in them, and proved

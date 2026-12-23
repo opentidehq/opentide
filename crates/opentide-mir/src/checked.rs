@@ -296,23 +296,36 @@ proof fn lemma_bounded(j: Json, deep: nat)
     reveal(is_plain);
     lemma_json(j);
     let f = json(j);
-    let less = if deep > 0 { (deep - 1) as nat } else { 0 };
+    let less = if deep > 0 {
+        (deep - 1) as nat
+    } else {
+        0
+    };
     lemma_deepest(f, width(f), less);
     match j.kind {
         Kind::List(of) => {
             let all = jsons(of@);
             assert forall|i: int| 0 <= i < of@.len() implies #[trigger] all[i] == json(of@[i]) by {}
             if deep > 0 && is_bounded(j, deep) {
-                assert forall|i: int| 0 <= i < of@.len() implies is_bounded(#[trigger] of@[i], less) by {
+                assert forall|i: int| 0 <= i < of@.len() implies is_bounded(
+                    #[trigger] of@[i],
+                    less,
+                ) by {
                     assert(all[i] == json(of@[i]));
                 }
             }
         },
         Kind::Object(of) => {
             let all = members(of@);
-            assert forall|i: int| 0 <= i < of@.len() implies #[trigger] all[i] == (of@[i].0@, json(of@[i].1)) by {}
+            assert forall|i: int| 0 <= i < of@.len() implies #[trigger] all[i] == (
+                of@[i].0@,
+                json(of@[i].1),
+            ) by {}
             if deep > 0 && is_bounded(j, deep) {
-                assert forall|i: int| 0 <= i < of@.len() implies is_bounded((#[trigger] of@[i]).1, less) by {
+                assert forall|i: int| 0 <= i < of@.len() implies is_bounded(
+                    (#[trigger] of@[i]).1,
+                    less,
+                ) by {
                     assert(all[i] == (of@[i].0@, json(of@[i].1)));
                 }
             }

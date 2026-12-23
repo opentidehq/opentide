@@ -60,8 +60,10 @@ proof fn lemma_held(j: formal::Json, i: int)
     ensures
         j matches formal::Json::Int(n) ==> opentide_semantics::text::fits(n),
         j matches formal::Json::Real(bits) ==> is_finite(bits),
-        j matches formal::Json::List(of) ==> 0 <= i < of.len() ==> is_plain(of[i]) && form::is_finite(of[i]),
-        j matches formal::Json::Object(of) ==> 0 <= i < of.len() ==> is_plain(of[i].1) && form::is_finite(of[i].1),
+        j matches formal::Json::List(of) ==> 0 <= i < of.len() ==> is_plain(of[i])
+            && form::is_finite(of[i]),
+        j matches formal::Json::Object(of) ==> 0 <= i < of.len() ==> is_plain(of[i].1)
+            && form::is_finite(of[i].1),
 {
     reveal(is_plain);
     reveal(form::is_finite);

@@ -117,8 +117,7 @@ pub open spec fn is_finite(j: Json) -> bool
     match j {
         Json::Real(bits) => crate::number::is_finite(bits),
         Json::List(of) => forall|i: int| 0 <= i < of.len() ==> is_finite(#[trigger] of[i]),
-        Json::Object(of) => forall|i: int|
-            0 <= i < of.len() ==> is_finite((#[trigger] of[i]).1),
+        Json::Object(of) => forall|i: int| 0 <= i < of.len() ==> is_finite((#[trigger] of[i]).1),
         _ => true,
     }
 }
