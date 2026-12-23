@@ -5926,6 +5926,36 @@ fn cli_into(
     )
 }
 
+/// A rule file that does not parse has no uuid or platform to name, only its
+/// place: the published schema takes that diagnostic beside the run's own keys
+/// (`scope`), which `cli` checks (#4639).
+#[test]
+fn a_named_rule_file_that_does_not_parse_prints_a_document_the_schema_takes() {
+    let ws = cbc_workspace();
+    let broken = "objects/rules/broken.yaml";
+    std::fs::write(ws.path().join(broken), "name: [\n").unwrap();
+    let argv = [
+        "--json",
+        "deploy",
+        "--strategy",
+        "RELEASE",
+        "--file",
+        broken,
+    ];
+    let (code, out, err) = cli(ws.path(), &argv, &[]);
+    assert_eq!(code, 1, "{out}{err}");
+    let document = Json::parse(&out).unwrap();
+    assert_eq!(
+        document.get("scope").and_then(Json::as_str),
+        Some("selected"),
+        "{out}"
+    );
+    let found = document.get("diagnostics").and_then(Json::as_array);
+    let first = found.and_then(|rows| rows.first()).unwrap();
+    assert_eq!(first.get("code").and_then(Json::as_str), Some("yaml_parse"));
+    assert!(first.get("platform").is_none(), "{out}");
+}
+
 /// In a GitHub Actions job, a deploy that failed writes each failure to the
 /// job's summary: what failed, where, and why, without the log.
 #[test]

@@ -2002,7 +2002,7 @@
           "$ref": "#/$defs/FailureModel"
         },
         "diagnostics": {
-          "description": "Present when the error has a place in a file: each one's code, message, file, line and column",
+          "description": "Present when the error has a place in a file: each one's code, message and file, with the line and column or the key when known",
           "items": {
             "$ref": "#/$defs/ConfigDiagnostic"
           },
@@ -2735,14 +2735,21 @@
             }
           ],
           "default": null,
-          "description": "One entry per rule and tenant, then one per Falco definition or Splunk macro and tenant",
+          "description": "One entry per rule and tenant, and one per Falco definition or Splunk macro and tenant, in the order a deploy sends them",
           "title": "Changes"
         },
         "diagnostics": {
           "anyOf": [
             {
               "items": {
-                "$ref": "#/$defs/CompileDiagnostic"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/CompileDiagnostic"
+                  },
+                  {
+                    "$ref": "#/$defs/ConfigDiagnostic"
+                  }
+                ]
               },
               "type": "array"
             },
@@ -2751,7 +2758,7 @@
             }
           ],
           "default": null,
-          "description": "Dry run: one entry per rule that would fail to compile",
+          "description": "Dry run: one entry per rule that would fail to compile. Any run: the rule or configuration file that does not parse, and where",
           "title": "Diagnostics"
         },
         "retirable": {
@@ -13051,7 +13058,7 @@
     },
     "ConfigDiagnostic": {
       "additionalProperties": true,
-      "description": "What is wrong in a configuration file, and where.",
+      "description": "What is wrong in a configuration or rule file, and where.",
       "properties": {
         "code": {
           "type": "string",
@@ -13081,16 +13088,9 @@
           "title": "Help"
         },
         "path": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Workspace-relative; null outside the workspace",
-          "title": "Path"
+          "description": "Workspace-relative; the file's own path outside the workspace",
+          "title": "Path",
+          "type": "string"
         },
         "file_path": {
           "anyOf": [
@@ -13152,6 +13152,14 @@
           "type": "string",
           "description": "The command that explains the code",
           "title": "Explain"
+        },
+        "key": {
+          "description": "The setting at fault, one item per level, when the file parses",
+          "items": {
+            "type": "string"
+          },
+          "title": "Key",
+          "type": "array"
         }
       },
       "required": [
@@ -13773,7 +13781,7 @@
     },
     "DriftInflight": {
       "additionalProperties": true,
-      "description": "The open pull request whose version of the rule the tenant holds.",
+      "description": "The open pull request that changes the object.",
       "properties": {
         "number": {
           "description": "The change's number",
@@ -13792,7 +13800,7 @@
           "items": {
             "$ref": "#/$defs/DriftDifference"
           },
-          "description": "Against the pull request's version, when it differs too",
+          "description": "Against the pull request's version, when it differs too; here direction is always null and expressible always false",
           "title": "Differences"
         }
       },
@@ -14192,7 +14200,7 @@
               "type": "null"
             }
           ],
-          "description": "An object that is not a rule, by its own key; uuid, name, status and expect are then absent; null for a file of theirs that can't be read",
+          "description": "An object that is not a rule, by its own key; uuid is then absent; null for a file of theirs that can't be read",
           "title": "Key"
         },
         "uuid": {
@@ -14770,6 +14778,11 @@
         },
         "summary": {
           "$ref": "#/$defs/BacktestPlanSummary"
+        },
+        "output": {
+          "description": "The file --output wrote",
+          "title": "Output",
+          "type": "string"
         }
       },
       "required": [
