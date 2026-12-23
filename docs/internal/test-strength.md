@@ -105,8 +105,8 @@ are (epic [#2759](https://github.com/opentidehq/opentide/issues/2759), #2763). T
   for a crate is that command's. The ranges come from the same run's `--lcov`, which counts
   lines a little differently (a file's ranges need not hold exactly its `reached` lines).
 - **`reach-by-target/<target>.json`**: `{"version": 1, "target": "kql", "files": {"crates/opentide-kql/src/lib.rs": [[3, 4], [9, 9]]}}`:
-  the lines that target's inputs run, by path from the workspace root. Used by the pull request
-  tier (#2766) to choose the targets whose reach touches a diff.
+  the lines that target's inputs run, by path from the workspace root. The nightly's summary
+  counts each target's files, lines and crates from it.
 - **The gate**: `[fuzz] ratchet = 2` lets a crate's reach fall at most 2 points (of its share of
   lines, compared exactly) below the previous `reach.json`; `[fuzz.floor]` gives each crate a floor
   in percent that starts at the first measured value, rounded down, and only rises: raise it in
