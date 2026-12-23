@@ -2983,6 +2983,12 @@ fn a_tag_on_a_sigma_structure_is_the_one_it_has() {
         (search_rule("\n    a: !!omap [b]"), "!!omap"),
         (search_rule(" !!set\n    a: b"), "!!set"),
         (search_rule("\n    !!int a: b"), "!!int"),
+        // A tag that reads any text makes none of it.
+        (search_rule("\n    !!binary a: b"), "!!binary"),
+        (
+            search_rule(" b").replace("condition: s", "condition: !!binary s"),
+            "!!binary",
+        ),
         (search_rule("\n    !foo a: b"), "!foo"),
         (
             search_rule(" b").replace("condition: s", "condition: !!int s"),
