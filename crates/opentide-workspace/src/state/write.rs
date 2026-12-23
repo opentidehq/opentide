@@ -136,8 +136,17 @@ pub fn record_sysdig(
         if shard.sysdig_binding(tenant).as_ref() == Some(binding) && shard.exists {
             return Ok(binding.id.clone());
         }
+        // A rule taken back from the record's `duplicates`: the shard binds it
+        // for the first time, with the policies its entry lists. A record that
+        // cannot be read refused the rule before.
+        let mut taken_back = binding.clone();
+        if shard.get(super::sysdig::PLATFORM, tenant) != Some(binding.id.as_str())
+            && let Ok(record) = DeploymentRecord::load(fs, workspace, object_uuid)
+        {
+            keep_listed_policies(&mut taken_back, sysdig_duplicates(&record, tenant));
+        }
         let stored = shard
-            .set_sysdig(tenant, binding)
+            .set_sysdig(tenant, &taken_back)
             .map_err(WriteError::State)?;
         save(fs, &mut shard)?;
         Ok(stored)
@@ -302,7 +311,7 @@ pub fn inflight_derived(
 /// its `duplicates`, for the staging cleanup, unless the run *ended* it or
 /// the shard names it (deployment-state 1.38). A *binding* that names the
 /// shard's rule neither as its own nor as the one it replaces is made to
-/// replace it once that rule is gone from the tenant ([`over_shard`]). One
+/// replace it once that rule is gone from the tenant (`over_shard`). One
 /// write: no id is ever in neither place.
 ///
 /// # Errors
@@ -339,25 +348,9 @@ pub fn inflight_sysdig(
                 .and_then(|tenants| tenants.get(tenant.trim()))
                 .is_some_and(|listed| listed.iter().any(|listed| id_of(listed) == id))
         };
-        let held = record
-            .duplicates
-            .get(super::sysdig::PLATFORM)
-            .and_then(|tenants| tenants.get(tenant.trim()))
-            .cloned()
-            .unwrap_or_default();
-        // A rule taken back is still in the policies its entry lists, which
-        // this run did not know: the binding keeps them, for the next run to
-        // take it out of those the block does not name.
+        let held = sysdig_duplicates(record, tenant).to_vec();
         let mut taken_back = binding.clone();
-        for (_, listed) in held
-            .iter()
-            .filter_map(|listed| super::sysdig::read(listed).ok())
-            .filter(|(id, _)| *id == binding.id)
-        {
-            taken_back.recorded.policies.extend(listed.policies);
-            taken_back.recorded.policies.sort_unstable();
-            taken_back.recorded.policies.dedup();
-        }
+        keep_listed_policies(&mut taken_back, &held);
         let mut list: Vec<Value> = held
             .iter()
             .filter(|listed| !named(id_of(listed)))
@@ -389,6 +382,31 @@ pub fn inflight_sysdig(
             ),
         )
     })
+}
+
+/// The Sysdig rules *record* lists under `duplicates` on *tenant*.
+fn sysdig_duplicates<'r>(record: &'r DeploymentRecord, tenant: &str) -> &'r [Value] {
+    record
+        .duplicates
+        .get(super::sysdig::PLATFORM)
+        .and_then(|tenants| tenants.get(tenant.trim()))
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Adds to *binding* the policies its entry in *listed* names, if it has one:
+/// a rule taken back is still in them, which the run did not know, so the
+/// next run takes it out of those the block does not name.
+fn keep_listed_policies(binding: &mut SysdigBinding, listed: &[Value]) {
+    for (_, entry) in listed
+        .iter()
+        .filter_map(|entry| super::sysdig::read(entry).ok())
+        .filter(|(id, _)| *id == binding.id)
+    {
+        let policies = &mut binding.recorded.policies;
+        policies.extend(entry.policies);
+        policies.sort_unstable();
+        policies.dedup();
+    }
 }
 
 /// Whether *binding* names rule *id*: as its own, or as the one it replaces.
@@ -429,8 +447,12 @@ fn over_shard(
     let held = former
         .and_then(|former| former.recorded.replaces.clone())
         .filter(|old| old.id == shards.id);
-    let tuning_gone =
-        binding.recorded.tuning && shards.recorded.tuning && ended.gone.contains(&shards.id);
+    // A shard whose tuning was still replacing another goes on naming that one,
+    // for the fold to displace.
+    let tuning_gone = binding.recorded.tuning
+        && shards.recorded.tuning
+        && shards.recorded.replaces.is_none()
+        && ended.gone.contains(&shards.id);
     let retired = || {
         (tuning_gone || ended.retired.contains(&shards.id)).then(|| {
             Replaced::new(shards.id.clone(), shards.recorded.name.clone())
@@ -1545,7 +1567,7 @@ mod inflight_tests {
     fn a_rule_renamed_twice_is_retired_folded_and_replayed_whole() {
         use super::super::fold::{Merged, Outcome, fold};
         use super::super::replay::replay_deployment;
-        use super::super::retire::{Action, Facts, plan};
+        use super::super::retire::{Action, Facts, TipCopy, plan};
         let listed = |record: &DeploymentRecord| -> Vec<String> {
             let lists = record.duplicates["sysdig"]["lab"].iter();
             lists.map(|entry| super::id_of(entry).to_owned()).collect()
@@ -1575,7 +1597,8 @@ mod inflight_tests {
             let facts = Facts {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(true),
-                tip_deploys: &|_, _, _| Ok(true),
+                // The rule, under the shard's name: not as 43's.
+                tip_deploys: &|_, _, copy| Ok(copy == TipCopy::Any),
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(false),
                 owned_elsewhere: &|_, _, _| Ok(false),

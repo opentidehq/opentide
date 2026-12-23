@@ -2368,13 +2368,20 @@ async fn replace(
     let wanted = policy_refs(joins(rule))?;
     check_policies(client, rule, &wanted, outcome).await?;
     // Row 3c: the rule the pending replacement keeps, when the block is back
-    // under its name, is the one taken again.
+    // under its name, is the one taken again, unless it is gone.
     let back = outcome
         .replaces
         .as_ref()
         .filter(|_| client.kept.is_some())
         .filter(|kept| kept.name == rule.name && kept.tuning == rule.tuning)
         .map(|kept| kept.id.clone());
+    let back = match back {
+        Some(id) if client.get_rule(&id).await?.is_none() => {
+            outcome.ended.gone.push(id);
+            None
+        }
+        back => back,
+    };
     let copy = match back {
         Some(id) => Some(id),
         None => marked_copy(client, rule, &old.id, outcome).await?,

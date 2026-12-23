@@ -14817,6 +14817,74 @@ fn sysdig_production_takes_a_rename_another_pull_requests_run_set_aside() {
     assert!(!shard.contains("replaces"), "{shard}");
 }
 
+/// Pull request 41 renamed the rule (43), then a run of another kept the
+/// shard's name and recorded 42. The production run of the rename takes 43
+/// and retires 42. The other's merge, confirmed, then displaces nothing: the
+/// shard keeps 43, which the record no longer lists for a cleanup.
+#[test]
+fn sysdig_a_merge_after_production_took_a_rename_back_keeps_it() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000323";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let rule_file = ws.path().join("objects/rules/a.yaml");
+    let renamed = std::fs::read_to_string(&rule_file).unwrap();
+    let kept = renamed.replace("name: Recorded rule", "name: Old rule");
+    for text in [&renamed, &kept] {
+        std::fs::write(&rule_file, text).unwrap();
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    }
+    let listed = ("42".to_owned(), None, vec!["43".to_owned()]);
+    assert_eq!(recorded_ids(ws.path(), uuid), listed);
+    std::fs::write(&rule_file, &renamed).unwrap();
+    let states = events.path().join("states.json");
+    let env = Env::from_pairs([
+        ("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+    ]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        change_states: Some(states.to_str().unwrap().to_owned()),
+        ..Args::default()
+    };
+    for (state, recorded) in [
+        ("open", listed),
+        ("merged", (String::new(), None, vec!["42".to_owned()])),
+    ] {
+        std::fs::write(&states, format!(r#"{{"github": {{"41": "{state}"}}}}"#)).unwrap();
+        let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+        assert_eq!(
+            rows(&sent),
+            vec![("deployed".to_owned(), None)],
+            "{state}: {err}"
+        );
+        assert_eq!(stand.rules(), ["43"], "{state}");
+        let shard = shard_of(ws.path(), uuid);
+        assert!(shard.contains("\"id\": \"43\""), "{state}: {shard}");
+        assert_eq!(recorded_ids(ws.path(), uuid), recorded, "{state}");
+        assert!(!record_of(ws.path(), uuid).contains("displaced"), "{state}");
+    }
+}
+
 /// A tuning the shard binds, deleted by hand: the pull request's run creates
 /// it again, and reruns go by the new one rather than create another.
 #[test]

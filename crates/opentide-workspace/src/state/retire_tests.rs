@@ -325,6 +325,62 @@ fn the_rule_a_sysdig_binding_replaces_is_left_where_the_tip_deploys_it() {
     }
 }
 
+/// A Sysdig rule production is about to take back from `duplicates`
+/// (deployment-state 1.38) is left on a `RELEASE` tenant while the tip
+/// deploys its name, asked for by that name. Not a tuning, nor one no other
+/// binding stands beside, nor one whose name the record's or the shard's
+/// binding has: production takes none of those.
+#[test]
+fn a_sysdig_duplicate_production_takes_back_is_left_while_the_tip_has_its_name() {
+    let named = |id: &str, name: &str| SysdigBinding::new(id, Recorded::new(name, []));
+    let entry = |tuning: bool| {
+        let mut entry = serde_json::json!({"id": "43", "name": "New", "policies": []});
+        if tuning {
+            entry["tuning"] = true.into();
+        }
+        entry
+    };
+    for (release, tip, own, shards, tuning, left) in [
+        (true, "New", Some("Third"), "Old", false, true),
+        (true, "Old", Some("Third"), "Old", false, false),
+        (false, "New", Some("Third"), "Old", false, false),
+        (true, "New", None, "Old", false, false),
+        (true, "New", Some("New"), "Old", false, false),
+        (true, "New", Some("Third"), "New", false, false),
+        (true, "New", Some("Third"), "Old", true, false),
+    ] {
+        let mut record = record();
+        if let Some(own) = own {
+            record
+                .bind_sysdig(T, &named("44", own), change(8))
+                .expect("binds");
+        }
+        record
+            .set_duplicates(sysdig::PLATFORM, T, vec![entry(tuning)])
+            .expect("lists");
+        let mut shard = shard();
+        shard.set_sysdig(T, &named("42", shards)).expect("sets");
+        let facts = Facts {
+            closed: &|_| false,
+            release_tenant: &|_, _| Ok(release),
+            tip_deploys: &|_, _, copy| Ok(copy == TipCopy::SysdigRule(tip)),
+            tip_targets: &|_, _| Ok(true),
+            tip_derives: &|_, _, _| Ok(false),
+            owned_elsewhere: &|_, _, _| Ok(false),
+        };
+        let action = if left {
+            Action::Leave(Left::Production)
+        } else {
+            Action::Delete
+        };
+        assert_eq!(
+            actions(&plan(&record, &shard, &facts).expect("plans")),
+            [(Held::Duplicate, "43", action)],
+            "{release} {tip} {own:?} {shards} {tuning}"
+        );
+    }
+}
+
 /// The rule a retirement names as replaced is a Sysdig binding the
 /// connector can read: the state's own reader takes it.
 #[test]
@@ -762,12 +818,12 @@ fn a_harfanglab_yara_file_is_guarded_only_by_a_yara_block() {
         }
     }
     // Another platform asks for the rule's block, whatever it holds.
-    let asked = std::cell::Cell::new(None);
+    let asked_any = std::cell::Cell::new(false);
     let facts = Facts {
         closed: &|change| change.number == 7,
         release_tenant: &|_, _| Ok(true),
         tip_deploys: &|_, _, copy| {
-            asked.set(Some(copy));
+            asked_any.set(copy == TipCopy::Any);
             Ok(true)
         },
         tip_targets: &|_, _| Ok(true),
@@ -775,7 +831,7 @@ fn a_harfanglab_yara_file_is_guarded_only_by_a_yara_block() {
         owned_elsewhere: &|_, _, _| Ok(false),
     };
     plan(&bound(S1, "41", &[change(7)]), &shard(), &facts).expect("plans");
-    assert_eq!(asked.get(), Some(TipCopy::Any));
+    assert!(asked_any.get());
 }
 
 /// A HarfangLab YARA `duplicates` entry is left while the tip deploys the

@@ -1674,6 +1674,42 @@ fn sysdig_a_kept_rename_renamed_again_or_taken_back_still_names_the_bound_rule()
     }
 }
 
+/// The same, back under the bound rule's name once that rule is gone from the
+/// tenant: a rule of the name is created, for a tuning too, rather than fail
+/// on the one that is not there.
+#[test]
+fn sysdig_a_kept_rename_taken_back_after_its_rule_is_gone_creates_it() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for tuning in [false, true] {
+        let stand = Stand::new(&[NEW], &[]);
+        stand.hold(43, NEW, tuning);
+        stand.0.lock().unwrap().next_id = 44;
+        let replaced = old().with_tuning(tuning);
+        let recorded = Recorded::new(NEW, Vec::new()).with_tuning(tuning);
+        let request = DeployRequest::new(
+            "43",
+            Operation::Update,
+            serde_json::to_vec(&body(OLD, tuning)).unwrap(),
+        )
+        .with_policies((!tuning).then(|| vec!["7".to_owned()]))
+        .with_recorded(Some(recorded.replacing(Some(replaced.clone()))))
+        .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+            "deployment_state_shard_kept",
+            "this run cannot persist state: the bound rule is kept",
+        ));
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        let binding = done.sysdig().unwrap();
+        assert_eq!(binding.id, "44", "{sent:?}");
+        assert_eq!(binding.recorded.replaces, Some(replaced));
+        assert_eq!(done.sysdig_ended().unwrap().gone, ["42"]);
+        assert_eq!(stand.rules(), [43, 44]);
+    }
+}
+
 /// sysdig-1.26 (deployment-state 1.35, row 3c): the rule this change made, renamed again while disabled,
 /// leaves its policies under the name it holds, and no third rule is made.
 /// Where this change made a tuning, its name is the tuned rule's: nothing is

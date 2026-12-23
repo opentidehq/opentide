@@ -267,6 +267,16 @@ fn replaces<'r>(record: &'r DeploymentRecord, platform: &str, tenant: &str) -> O
     record.sysdig.get(tenant)?.get("replaces")?.as_str()
 }
 
+/// Whether production took *former*, the Sysdig rule the shard binds, back
+/// from the record's `duplicates` (deployment-state 1.38) after the record's
+/// binding was written: one that replaces nothing named the rule the shard
+/// bound then, which production has retired. It displaces nothing.
+fn taken_back(record: &DeploymentRecord, platform: &str, tenant: &str, former: &str) -> bool {
+    platform == sysdig::PLATFORM
+        && replaces(record, platform, tenant).is_none()
+        && without_id(&record.duplicates, platform, tenant, former).is_some()
+}
+
 /// Step 2 for one binding a merged change holds, on a `RELEASE` tenant.
 fn into_shard(
     record: &mut DeploymentRecord,
@@ -297,7 +307,7 @@ fn into_shard(
                 write(record, shard, platform, tenant, &id)?;
                 Outcome::Moved
             }
-            Some(former) if confirmed => {
+            Some(former) if confirmed && !taken_back(record, platform, tenant, &former) => {
                 let former = shard
                     .binding_json(platform, tenant, &former)
                     .map_err(|error| {
@@ -308,7 +318,7 @@ fn into_shard(
                 record.set_displaced(platform, tenant, list)?;
                 Outcome::Displaced(former)
             }
-            Some(_) => {
+            Some(former) => {
                 let mut own = record
                     .binding_json(platform, tenant, &id)
                     .map_err(|error| {
@@ -323,6 +333,9 @@ fn into_shard(
                 }
                 let list = with_binding(&record.duplicates, platform, tenant, own.clone());
                 record.set_duplicates(platform, tenant, list)?;
+                if taken_back(record, platform, tenant, &former) {
+                    release_bound(record, platform, tenant, &former)?;
+                }
                 Outcome::Duplicate(own)
             }
         }

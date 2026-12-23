@@ -171,7 +171,7 @@ pub struct Plan {
 /// Which copy of a rule the tip would have to deploy to a tenant for the
 /// `RELEASE`-tenant guard to protect it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TipCopy {
+pub enum TipCopy<'n> {
     /// The rule's block, whatever it holds: every platform but HarfangLab.
     Any,
     /// A HarfangLab `yara` block: the copy is a YARA file, so a tip whose
@@ -179,6 +179,10 @@ pub enum TipCopy {
     /// HarfangLab Sigma rule's address is asked through
     /// [`Facts::tip_derives`], which only a `sigma` block answers.
     YaraFile,
+    /// A Sysdig custom rule of this name: the tip deploys it only when its
+    /// block has the name, since a rename makes another rule
+    /// (deployment-state 1.38).
+    SysdigRule(&'n str),
 }
 
 /// An answer [`plan`] asks for, or why it cannot be given.
@@ -199,7 +203,7 @@ pub struct Facts<'f> {
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
     /// holds the rule with a block whose status a `RELEASE` run deploys
     /// there, and the block is of the copy's kind.
-    pub tip_deploys: &'f dyn Fn(&str, &str, TipCopy) -> Answer,
+    pub tip_deploys: &'f dyn Fn(&str, &str, TipCopy<'_>) -> Answer,
     /// Whether the tip holds this record's rule with a block whose status a
     /// `PREVIEW` run routes to `(platform, tenant)`: asked only of a
     /// `PREVIEW`-only tenant, whose binding no open change lists (its own
@@ -279,6 +283,31 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
     !stores_ids(platform)
 }
 
+/// The name of the Sysdig rule *id* the record lists under `duplicates`, when
+/// a production run that deploys that name would take it back by its marker
+/// (deployment-state 1.38): a custom rule, beside another the record binds,
+/// neither that one nor the shard's of the same name.
+fn to_take_back(
+    shard: &Shard,
+    record: &DeploymentRecord,
+    tenant: &str,
+    id: &str,
+) -> Option<String> {
+    let entry = record
+        .duplicates
+        .get(sysdig::PLATFORM)?
+        .get(tenant)?
+        .iter()
+        .find(|entry| id_of(entry) == id)?;
+    let (_, listed) = sysdig::read(entry).ok()?;
+    let own = record.sysdig_binding(tenant)?.recorded.name;
+    let shards = shard
+        .sysdig_binding(tenant)
+        .map(|binding| binding.recorded.name);
+    (!listed.tuning && own != listed.name && shards.as_ref() != Some(&listed.name))
+        .then_some(listed.name)
+}
+
 /// Whether the `RELEASE`-tenant guard protects *id* on *platform*'s
 /// *tenant*: for a derived address, when the tip deploys that address there
 /// (for a binding and a duplicate alike); for an id the platform keeps, a
@@ -299,7 +328,9 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
 /// One exception (harfanglab-1.0 1.25): a HarfangLab `duplicates` entry that
 /// is a YARA file's id is guarded as a binding is while no shard binds the
 /// rule on that tenant. Production adopts a YARA file by its marker, so with
-/// no shard binding the duplicate can be the file it binds.
+/// no shard binding the duplicate can be the file it binds. Another
+/// (deployment-state 1.38): a Sysdig `duplicates` entry the next production
+/// run takes back ([`to_take_back`]), while the tip deploys its name.
 fn guarded(
     facts: &Facts<'_>,
     shard: &Shard,
@@ -323,6 +354,12 @@ fn guarded(
     if held == Held::Duplicate && platform == "harfanglab" && shard.get(platform, tenant).is_none()
     {
         return (facts.tip_deploys)(platform, tenant, copy);
+    }
+    if held == Held::Duplicate
+        && platform == sysdig::PLATFORM
+        && let Some(name) = to_take_back(shard, record, tenant, id)
+    {
+        return (facts.tip_deploys)(platform, tenant, TipCopy::SysdigRule(&name));
     }
     if held != Held::Binding && held != Held::Replaced {
         return Ok(false);

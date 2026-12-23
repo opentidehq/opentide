@@ -865,22 +865,45 @@ impl Retiring<'_> {
     /// YARA file: [`routes`](Self::routes) in a `RELEASE` run, over the rules
     /// whose block is a `yara` one as that tenant is sent it, its
     /// `[[modifiers]]` applied.
-    fn routes_yara(&self, uuid: &str, (platform, tenant): (&str, &str)) -> Answer {
+    fn routes_yara(&self, uuid: &str, at: (&str, &str)) -> Answer {
+        self.routes_as(uuid, at, |sent| {
+            Ok(opentide_compile::harfanglab::Kind::of(sent)
+                == Some(opentide_compile::harfanglab::Kind::Yara))
+        })
+    }
+
+    /// Whether the tip deploys the rule *uuid* to the Sysdig tenant as a
+    /// custom rule named *name*.
+    fn routes_named(&self, uuid: &str, at: (&str, &str), name: &str) -> Answer {
+        self.routes_as(uuid, at, |sent| {
+            opentide_compile::sysdig::custom_rule_name(sent)
+                .map(|held| held.as_deref() == Some(name))
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    /// Whether the tip deploys the rule *uuid* to the tenant in a `RELEASE`
+    /// run, its block *is* the one asked for as that tenant is sent it, its
+    /// `[[modifiers]]` applied.
+    fn routes_as(
+        &self,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+        is: impl Fn(&Rule) -> Answer,
+    ) -> Answer {
         let rules = self.rules.as_ref().map_err(Clone::clone)?;
         let key = PlatformKey::new(platform);
         let modifiers = opentide_compile::modifiers::of_platform(self.compile.config, &key);
-        let mut yara = Vec::new();
+        let mut held = Vec::new();
         for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
             let sent = opentide_compile::modifiers::rule_for_tenant(modifiers, &key, rule, tenant)
                 .map_err(|error| error.to_string())?;
-            if opentide_compile::harfanglab::Kind::of(&sent)
-                == Some(opentide_compile::harfanglab::Kind::Yara)
-            {
-                yara.push(rule.clone());
+            if sent.block(platform).is_some() && is(&sent)? {
+                held.push(rule.clone());
             }
         }
         let run = [StatusStrategy::Release];
-        tip_routes(&self.compile, &yara, uuid, (platform, tenant), &run)
+        tip_routes(&self.compile, &held, uuid, (platform, tenant), &run)
     }
 
     /// Whether *change* closed without merging ([`closed`]); a tip whose
@@ -926,9 +949,10 @@ impl Retiring<'_> {
                     tenant,
                 ))
             };
-            let deploys = |platform: &str, tenant: &str, copy: TipCopy| match copy {
+            let deploys = |platform: &str, tenant: &str, copy: TipCopy<'_>| match copy {
                 TipCopy::Any => self.routes(uuid, (platform, tenant), StatusStrategy::Release),
                 TipCopy::YaraFile => self.routes_yara(uuid, (platform, tenant)),
+                TipCopy::SysdigRule(name) => self.routes_named(uuid, (platform, tenant), name),
             };
             let derives = |platform: &str, tenant: &str, address: &str| {
                 self.derives(platform, tenant, address)

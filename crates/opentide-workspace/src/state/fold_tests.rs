@@ -461,6 +461,51 @@ fn a_sysdig_binding_moves_and_displaces_as_an_object() {
     assert_eq!(record.displaced[sysdig::PLATFORM][T], [former]);
 }
 
+/// Production took 43 back from `duplicates` and retired 42, which the
+/// record still binds for another change (deployment-state 1.38). That
+/// change's merge displaces nothing: the shard keeps 43, which leaves the
+/// list, and 42 joins it. A binding that replaces the former rule, or a
+/// shard's rule the record does not list, is displaced as ever.
+#[test]
+fn a_sysdig_rule_production_took_back_is_not_displaced_by_a_stale_binding() {
+    let of = |id: &str, replaces: Option<&str>| {
+        let old = replaces.map(|id| Replaced::new(id, "Old"));
+        SysdigBinding::new(id, Recorded::new("Rule", [7]).replacing(old))
+    };
+    let entry = |id: &str| json!({"id": id, "name": "Rule", "policies": [7]});
+    for (replaces, listed, shards, displaced, duplicates) in [
+        (None, "43", "43", None, "42"),
+        (Some("41"), "43", "42", Some("43"), "43"),
+        (None, "44", "42", Some("43"), "44"),
+    ] {
+        let mut record = record();
+        record
+            .bind_sysdig(T, &of("42", replaces), change(1, 2))
+            .expect("binds");
+        record
+            .set_duplicates(sysdig::PLATFORM, T, vec![entry(listed)])
+            .expect("lists");
+        let mut shard = shard();
+        shard.set_sysdig(T, &of("43", None)).expect("sets");
+        run(
+            &mut record,
+            &mut shard,
+            &[(1, Merged::MergedIntoDefault)],
+            true,
+            None,
+        );
+        assert_eq!(shard.sysdig_binding(T).expect("bound").id, shards);
+        let held = record.displaced.get(sysdig::PLATFORM);
+        assert_eq!(
+            held.map(|tenants| id_of(&tenants[T][0])),
+            displaced,
+            "{replaces:?} {listed}"
+        );
+        assert_eq!(record.duplicates[sysdig::PLATFORM][T], [entry(duplicates)]);
+        assert_eq!(record.get(sysdig::PLATFORM, T), None);
+    }
+}
+
 /// A pending replacement the record holds (a kept rename) reaches an empty
 /// shard whole, for the production run to finish.
 #[test]
