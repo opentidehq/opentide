@@ -438,7 +438,7 @@ mod tests {
                     ));
                 }
                 if !self.frame().operand {
-                    // The reader this was quoted `op` alone; RE2 quotes the lazy `?` too (#4499).
+                    // This reader first quoted `op` alone; RE2 quotes the lazy `?` too (#4499).
                     return Err(format!(
                         "no argument for repetition operator: {}",
                         text(&self.chars, start, self.at)

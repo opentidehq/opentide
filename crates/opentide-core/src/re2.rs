@@ -2565,6 +2565,7 @@ mod tests {
             r"\d",
             r"\Q",
             r"\p{Greek}\d",
+            r"ab\p",
             "p{Letter}",
             r"\x{Letter}",
         ] {
