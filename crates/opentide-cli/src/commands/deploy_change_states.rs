@@ -26,7 +26,9 @@
 //! workflow grants `pull-requests: read`), GitLab's `CI_JOB_TOKEN`
 //! (`JOB-TOKEN`, which may read the project's merge requests), or the
 //! `OPENTIDE_FORGE_TOKEN` a project sets in its place (`PRIVATE-TOKEN`, a
-//! `read_api` token), and Azure DevOps' `SYSTEM_ACCESSTOKEN`. A token is sent
+//! `read_api` token), and Azure DevOps' `SYSTEM_ACCESSTOKEN`. An Azure
+//! pipeline that builds a GitHub repository asks GitHub, for which it holds
+//! no token of its own: it sends `OPENTIDE_FORGE_TOKEN`. A token is sent
 //! over `https` only, except to this machine. Change numbers are read as
 //! JSON whole numbers from 1 and are path segments of the URL, never text
 //! spliced into it.
@@ -69,9 +71,11 @@ pub const TOTAL: Duration = Duration::from_secs(300);
 /// or removed.
 pub const OUTPUT_REFUSED: &str = "change_states_output_refused";
 
-/// The variable a GitLab project sets when its job token may not read merge
-/// requests: a `read_api` token, sent as `PRIVATE-TOKEN`.
-pub const GITLAB_TOKEN: &str = "OPENTIDE_FORGE_TOKEN";
+/// The variable that holds a read token of the forge where the job's own
+/// does not read its changes: on GitLab, a `read_api` token, sent as
+/// `PRIVATE-TOKEN`, when the job token may not read merge requests; on an
+/// Azure pipeline that builds a GitHub repository, a GitHub token.
+pub const FORGE_TOKEN: &str = "OPENTIDE_FORGE_TOKEN";
 
 /// The command's options.
 #[derive(Debug, Default)]
@@ -304,7 +308,6 @@ impl Answers {
 
 fn run(args: &Args, cx: &Context<'_>, output: &Path) -> Result<Answers, (&'static str, String)> {
     let lookup = |name: &str| cx.env.get(name).map(str::to_owned);
-    let ci = opentide_compile::git::ci(&lookup);
     let forge = match &args.forge {
         Some(name) => Forge::parse(name).ok_or_else(|| {
             (
@@ -312,17 +315,12 @@ fn run(args: &Args, cx: &Context<'_>, output: &Path) -> Result<Answers, (&'stati
                 format!("--forge {name}: not github, gitlab or azure"),
             )
         })?,
-        None => match ci {
-            Ci::GitHub => Forge::GitHub,
-            Ci::GitLab => Forge::GitLab,
-            Ci::Azure => Forge::Azure,
-            Ci::Local => {
-                return Err((
-                    FORGE_UNKNOWN,
-                    "no CI forge: pass --forge github, gitlab or azure".to_owned(),
-                ));
-            }
-        },
+        None => opentide_compile::generate::inflight::forge(&lookup).ok_or_else(|| {
+            (
+                FORGE_UNKNOWN,
+                "no CI forge: pass --forge github, gitlab or azure".to_owned(),
+            )
+        })?,
     };
     let (_, options) = super::placement(cx.repo, cx.env, cx.cwd);
     let workspace = super::open(options).map_err(|message| (super::COMMAND_FAILED, message))?;
@@ -593,6 +591,8 @@ struct Asker {
     headers: Vec<(&'static str, String)>,
     /// The default branch: a change merged into another is closed.
     default_branch: Option<String>,
+    /// Whether GitHub is asked from an Azure pipeline, with `FORGE_TOKEN`.
+    github_from_azure: bool,
 }
 
 impl Asker {
@@ -655,6 +655,7 @@ impl Asker {
             query,
             headers,
             default_branch,
+            github_from_azure: forge == Forge::GitHub && builds_github_on_azure(&var),
         })
     }
 
@@ -706,7 +707,10 @@ impl Asker {
     fn token_hint(&self) -> String {
         match self.forge {
             Forge::GitLab => format!(
-                "; if the job token may not read merge requests, set {GITLAB_TOKEN} to a read_api token"
+                "; if the job token may not read merge requests, set {FORGE_TOKEN} to a read_api token"
+            ),
+            Forge::GitHub if self.github_from_azure => format!(
+                "; {FORGE_TOKEN} must be a GitHub token that reads the repository's pull requests"
             ),
             Forge::GitHub => "; the job needs pull-requests: read".to_owned(),
             Forge::Azure => {
@@ -777,6 +781,7 @@ impl Asker {
             _ => {
                 let hint = match (self.forge, status) {
                     (Forge::GitLab, 401 | 403) => self.token_hint(),
+                    (Forge::GitHub, 401 | 403) if self.github_from_azure => self.token_hint(),
                     _ => String::new(),
                 };
                 return Err(format!(
@@ -817,20 +822,42 @@ type Request = (
     Vec<(&'static str, String)>,
 );
 
+/// Whether the job is an Azure pipeline that builds a GitHub repository: it
+/// holds none of GitHub Actions' variables, nor a token for GitHub.
+fn builds_github_on_azure(var: &dyn Fn(&str) -> Option<String>) -> bool {
+    opentide_compile::git::ci(var) == Ci::Azure
+        && opentide_compile::generate::inflight::forge(var) == Some(Forge::GitHub)
+}
+
 /// The [`Request`] of *forge*.
 fn request_of(forge: Forge, var: &dyn Fn(&str) -> Option<String>) -> Result<Request, String> {
     let need = |name: &str| var(name).ok_or_else(|| format!("{name} is not set"));
     Ok(match forge {
         Forge::GitHub => {
             let api = var("GITHUB_API_URL").unwrap_or_else(|| "https://api.github.com".to_owned());
-            let repository = need("GITHUB_REPOSITORY")?;
+            let azure = builds_github_on_azure(var);
+            let named = if azure {
+                "BUILD_REPOSITORY_NAME"
+            } else {
+                "GITHUB_REPOSITORY"
+            };
+            let repository = need(named)?;
             let (owner, name) = repository
                 .split_once('/')
                 .filter(|(owner, name)| {
                     !owner.is_empty() && !name.is_empty() && !name.contains('/')
                 })
-                .ok_or_else(|| format!("GITHUB_REPOSITORY is {repository:?}, not owner/name"))?;
-            let token = need("GITHUB_TOKEN")?;
+                .ok_or_else(|| format!("{named} is {repository:?}, not owner/name"))?;
+            let token = if azure {
+                var(FORGE_TOKEN).ok_or_else(|| {
+                    format!(
+                        "{FORGE_TOKEN} is not set: an Azure pipeline that builds a GitHub \
+                         repository needs a GitHub token that reads its pull requests"
+                    )
+                })?
+            } else {
+                need("GITHUB_TOKEN")?
+            };
             (
                 api,
                 vec![
@@ -853,12 +880,12 @@ fn request_of(forge: Forge, var: &dyn Fn(&str) -> Option<String>) -> Result<Requ
             if !project.bytes().all(|byte| byte.is_ascii_digit()) {
                 return Err(format!("CI_PROJECT_ID is {project:?}, not a project id"));
             }
-            let header = match var(GITLAB_TOKEN) {
+            let header = match var(FORGE_TOKEN) {
                 Some(token) => ("PRIVATE-TOKEN", token),
                 None => (
                     "JOB-TOKEN",
                     var("CI_JOB_TOKEN")
-                        .ok_or_else(|| format!("neither {GITLAB_TOKEN} nor CI_JOB_TOKEN is set"))?,
+                        .ok_or_else(|| format!("neither {FORGE_TOKEN} nor CI_JOB_TOKEN is set"))?,
                 ),
             };
             (
