@@ -1061,6 +1061,50 @@ exit: 0
       "meaning": "A quoted Exabeam value with a space holds * or ?, which Exabeam does not expand inside a phrase."
     },
     {
+      "code": "exclusion_duplicate",
+      "meaning": "Two entries of one block's `exclusions` have the same `name`, so a finding or a deployment record could not say which one it means."
+    },
+    {
+      "code": "exclusion_expired",
+      "meaning": "An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it."
+    },
+    {
+      "code": "exclusion_expiring",
+      "meaning": "An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it."
+    },
+    {
+      "code": "exclusion_invalid",
+      "meaning": "An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list."
+    },
+    {
+      "code": "exclusion_let",
+      "meaning": "A `let` of an exclusion cannot be written into the query."
+    },
+    {
+      "code": "exclusion_lifetime",
+      "meaning": "An exclusion's `expires` is too far ahead to be reviewed."
+    },
+    {
+      "code": "exclusion_missing_expiry",
+      "meaning": "An exclusion limited to some tenants has no `expires`."
+    },
+    {
+      "code": "exclusion_not_a_filter",
+      "meaning": "The `raw` text of an exclusion does more than remove rows from the query."
+    },
+    {
+      "code": "exclusion_query",
+      "meaning": "The query compiled with an exclusion fails the KQL check, and the query without it passes."
+    },
+    {
+      "code": "exclusion_unknown_tenant",
+      "meaning": "An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there."
+    },
+    {
+      "code": "exclusion_unsupported",
+      "meaning": "An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it."
+    },
+    {
       "code": "external_id_in_rule",
       "meaning": "A rule still carries a vendor rule id key, which belongs in deployment state."
     },
@@ -3025,13 +3069,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "753 diagnostic codes",
+  "message": "764 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 753
+    "codes": 764
   }
 }
 

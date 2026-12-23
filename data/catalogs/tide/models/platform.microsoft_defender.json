@@ -52,13 +52,13 @@
       ]
     },
     "exclusions": {
-      "description": "Per-tenant KQL fragments appended to `query`.",
+      "description": "Matches this block's query leaves out, per tenant and until a date.",
       "type": [
         "array",
         "null"
       ],
       "items": {
-        "$ref": "#/$defs/DefenderExclusion"
+        "$ref": "#/$defs/Exclusion"
       }
     },
     "flags": {
@@ -88,7 +88,7 @@
       "default": ""
     },
     "query": {
-      "description": "KQL. Multiline. Compiled with matching `exclusions` before deploy.",
+      "description": "KQL. Multiline. Compiled with the applicable `exclusions` before deploy.",
       "type": "string",
       "tide.template.multiline": true,
       "tide.template.spacer": true
@@ -736,40 +736,6 @@
       },
       "additionalProperties": false
     },
-    "DefenderExclusion": {
-      "type": "object",
-      "properties": {
-        "let": {
-          "description": "KQL `let` bindings. String, number, or boolean.",
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": true
-        },
-        "query": {
-          "description": "KQL fragment appended after the base query. The key is required. An empty string is\naccepted.",
-          "type": "string",
-          "tide.template.multiline": true
-        },
-        "reason": {
-          "description": "Why the exclusion exists. Not sent to Defender.",
-          "type": "string"
-        },
-        "tenant": {
-          "description": "Limit the exclusion to one tenant name.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "query",
-        "reason"
-      ]
-    },
     "DefenderFileMapping": {
       "type": "object",
       "properties": {
@@ -1163,6 +1129,178 @@
         }
       },
       "additionalProperties": false
+    },
+    "Exclusion": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "`false` keeps the entry without applying it.",
+          "type": "boolean",
+          "default": true
+        },
+        "expires": {
+          "description": "The last day it applies (`YYYY-MM-DD`, inclusive, UTC). Required when `tenants` is set.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "let": {
+          "description": "KQL `let` bindings, with `raw` only. Values are strings, numbers or booleans.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "match": {
+          "description": "The conditions that must all hold. Exactly one of `match` and `raw`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ExclusionCondition"
+          }
+        },
+        "name": {
+          "description": "Unique among the block's exclusions: it names the exclusion in plans, findings and\ndeployment records.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+        },
+        "owner": {
+          "description": "The team or person accountable for the exclusion.",
+          "type": "string"
+        },
+        "raw": {
+          "description": "A filter in the block's language, appended to the query (KQL: `| where`, `filter`,\n`search` or `join kind=leftanti` stages).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "tide.template.multiline": true
+        },
+        "reason": {
+          "description": "Why the matches are expected. Never sent to the platform.",
+          "type": "string"
+        },
+        "tenants": {
+          "description": "The tenants it applies to; every tenant the block reaches when left out.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "ticket": {
+          "description": "A reference (URL or key) to the decision.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "reason",
+        "owner"
+      ]
+    },
+    "ExclusionCondition": {
+      "type": "object",
+      "properties": {
+        "cidr": {
+          "description": "An IP address within one of the ranges.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "contains": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ends_with": {
+          "type": "string",
+          "minLength": 1
+        },
+        "field": {
+          "description": "The field, as the block's language names it.",
+          "type": "string"
+        },
+        "is": {
+          "description": "Equals the value, or one of them.",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "starts_with": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "is"
+          ]
+        },
+        {
+          "required": [
+            "contains"
+          ]
+        },
+        {
+          "required": [
+            "starts_with"
+          ]
+        },
+        {
+          "required": [
+            "ends_with"
+          ]
+        },
+        {
+          "required": [
+            "cidr"
+          ]
+        }
+      ],
+      "required": [
+        "field"
+      ]
     }
   }
 }
