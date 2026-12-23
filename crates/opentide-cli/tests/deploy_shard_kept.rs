@@ -1040,11 +1040,12 @@ fn sigma_rule(uuid: &str) -> String {
     )
 }
 
-/// B3 in a change-detection run: a deleted Sigma rule whose record binds its
-/// UUID on the tenant is retired once, as a Sigma rule, never as a YARA file
-/// by that UUID; the record forgets it.
-#[test]
-fn a_deleted_sigma_rule_its_record_binds_is_retired_once_as_sigma() {
+/// Pull request 41's checkout of a `PREVIEW`-only HarfangLab tenant `lab`
+/// where its branch deleted the Sigma rule `UUID` (no shard); *record*
+/// writes the rule's inflight id record, whose path it gives.
+fn deleted_sigma_rule(
+    record: impl Fn(&Path) -> std::path::PathBuf,
+) -> (tempfile::TempDir, std::path::PathBuf) {
     let ws = workspace(
         "strategies = [\"PREVIEW\"]",
         &[("b.yaml", bystander(OTHER))],
@@ -1056,7 +1057,7 @@ fn a_deleted_sigma_rule_its_record_binds_is_retired_once_as_sigma() {
     .unwrap();
     with_harfanglab(ws.path());
     std::fs::write(ws.path().join("objects/rules/a.yaml"), sigma_rule(UUID)).unwrap();
-    let record = write_record(ws.path(), UUID, "harfanglab", &format!("\"{UUID}\""), &[41]);
+    let path = record(ws.path());
     git(ws.path(), &["init", "-q"]);
     git(ws.path(), &["add", "-A"]);
     git(ws.path(), &["commit", "-q", "-m", "base"]);
@@ -1071,6 +1072,17 @@ fn a_deleted_sigma_rule_its_record_binds_is_retired_once_as_sigma() {
         ws.path(),
         &["update-ref", "refs/remotes/origin/feature", "feature"],
     );
+    (ws, path)
+}
+
+/// B3 in a change-detection run: a deleted Sigma rule whose record binds its
+/// UUID on the tenant is retired once, as a Sigma rule, never as a YARA file
+/// by that UUID; the record forgets it.
+#[test]
+fn a_deleted_sigma_rule_its_record_binds_is_retired_once_as_sigma() {
+    let (ws, record) = deleted_sigma_rule(|ws| {
+        write_record(ws, UUID, "harfanglab", &format!("\"{UUID}\""), &[41])
+    });
     let run = deploy(ws, PR_41_DIFF, &pruning_changes("harfanglab"));
     assert_eq!(
         run.seen,
@@ -1080,6 +1092,94 @@ fn a_deleted_sigma_rule_its_record_binds_is_retired_once_as_sigma() {
     );
     assert_eq!(run.bodies, [r#"{"kind":"Sigma"}"#]);
     assert!(!record.exists());
+}
+
+/// Re-review blocker: a deleted Sigma rule whose record binds its UUID for
+/// this change and another is not retired at all, not by the record's
+/// binding and not as the deleted block's Sigma rule: the other change's run,
+/// or retire-staging, removes it.
+#[test]
+fn a_deleted_sigma_rule_another_change_holds_too_is_not_retired() {
+    let (ws, record) = deleted_sigma_rule(|ws| {
+        write_record(ws, UUID, "harfanglab", &format!("\"{UUID}\""), &[41, 99])
+    });
+    let before = std::fs::read_to_string(&record).unwrap();
+    let run = deploy(ws, PR_41_DIFF, &pruning_changes("harfanglab"));
+    assert_eq!(run.calls, 0, "{:?}\n{}", run.seen, run.log);
+    assert!(
+        run.sent
+            .result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(&format!(
+                "rule {UUID} has no file and the inflight id record binds it on harfanglab \
+                 tenant \"lab\" for another pull or merge request"
+            ))),
+        "{:?}",
+        run.sent.result.warnings
+    );
+    assert_eq!(run.sent.result.exit, ExitCode::Success);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// Re-review blocker, row 2: a deleted Sigma rule whose record does not read
+/// is refused, and its Sigma rule is not deleted either.
+#[test]
+fn a_deleted_sigma_rule_whose_record_does_not_read_is_not_retired() {
+    let (ws, record) = deleted_sigma_rule(|ws| {
+        let record = ws.join(format!(".opentide/inflight/deployment/{UUID}.json"));
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(&record, "{}").unwrap();
+        record
+    });
+    let run = deploy(ws, PR_41_DIFF, &pruning_changes("harfanglab"));
+    assert_eq!(run.calls, 0, "{:?}\n{}", run.seen, run.log);
+    assert_eq!(run.text("status"), Some("failed"), "{:?}", run.row());
+    assert!(run.log.contains("deployment_state_shape"), "{}", run.log);
+    assert_eq!(run.sent.result.exit, ExitCode::Failure);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "{}");
+}
+
+/// Re-review S2: a rule found by this change's record alone (no file, not in
+/// the diff) whose shard binds the same id on a tenant that accepts
+/// `RELEASE` is the shard's binding, which production deploys: row 3c keeps
+/// it, and nothing is sent.
+#[test]
+fn a_record_orphan_the_shard_binds_too_is_kept_on_a_release_tenant() {
+    let ws = workspace(BOTH, &[("b.yaml", bystander(OTHER))]);
+    let shard_before = std::fs::read_to_string(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{UUID}.json")),
+    )
+    .unwrap();
+    write_record(
+        ws.path(),
+        UUID,
+        "sentinel_one",
+        &format!("\"{BOUND}\""),
+        &[41],
+    );
+    added_then_deleted(
+        ws.path(),
+        "c.yaml",
+        &bystander("00000000-0000-4000-8099-000000000503"),
+    );
+    let run = deploy(ws, PR_41_DIFF, &pruning_changes("sentinel_one"));
+    assert_eq!(run.calls, 0, "{:?}\n{}", run.seen, run.log);
+    assert!(run.log.contains(KEPT_CODE), "{}", run.log);
+    assert_eq!(run.shard(), shard_before);
+}
+
+/// Re-review nit: a record that is a symbolic link is not listed, as the
+/// shards' listing skips one.
+#[test]
+fn a_record_that_is_a_symbolic_link_is_not_retired() {
+    let (ws, record) = recorded_orphan(&[41]);
+    let elsewhere = ws.path().join("record.json");
+    std::fs::rename(&record, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &record).unwrap();
+    let run = deploy(ws, PR_41, &pruning("RELEASE"));
+    assert_eq!(run.calls, 0, "{:?}\n{}", run.seen, run.log);
 }
 
 /// `deploy --json` and *args* in *ws* through the command line, with *place*'s
@@ -1185,4 +1285,81 @@ fn a_dry_run_fails_a_retirement_whose_record_does_not_read() {
         Some("deployment_state_shape"),
         "{stdout}"
     );
+}
+
+/// *ws*'s rule `UUID` without its shard, and its inflight id record one that
+/// does not read.
+fn unreadable_record(ws: &Path, uuid: &str) {
+    let _ = std::fs::remove_file(ws.join(format!(".opentide/states/deployment/{uuid}.json")));
+    let record = ws.join(format!(".opentide/inflight/deployment/{uuid}.json"));
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, "{}").unwrap();
+}
+
+/// Re-review S3: a retirement refused for a record that does not read fails
+/// the dry run only once the rest is planned: the Falco definitions the real
+/// run still sends are in the plan.
+#[test]
+fn a_dry_run_with_a_refused_retirement_still_plans_the_definitions() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    std::fs::write(
+        ws.path()
+            .join(".opentide/configurations/platforms/sysdig.toml"),
+        format!(
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\n{BOTH}\n\
+             [tenants.setup]\nssl = true\nurl = \"https://s.invalid\"\napi_token = \
+             \"$SYSDIG_TOKEN\"\n\n[[lists]]\nname = \"ci_runners\"\ntenants = [\"lab\"]\n\
+             items = [\"gitlab-runner\"]\n"
+        ),
+    )
+    .unwrap();
+    unreadable_record(ws.path(), UUID);
+    let (exit, document, stdout) = dry_run(ws.path(), DRY_PRUNE, PR_41);
+    assert_eq!(exit, 1, "{stdout}");
+    let Some(Json::Array(rows)) = document.get("changes") else {
+        panic!("no changes: {stdout}")
+    };
+    let list = rows
+        .iter()
+        .find(|row| row.get("name").and_then(Json::as_str) == Some("ci_runners"))
+        .unwrap_or_else(|| panic!("no definition row: {rows:?}"));
+    assert_eq!(list.get("kind").and_then(Json::as_str), Some("list"));
+    assert_eq!(list.get("action").and_then(Json::as_str), Some("create"));
+    assert_eq!(planned(&document).get("fails"), Some(&Json::Bool(true)));
+}
+
+/// Re-review S4: the dry run's bulk guard counts what the real run sends: a
+/// retirement refused for a record that does not read sends nothing and is
+/// not counted, so two of them on a tenant that allows one change do not
+/// stop the plan.
+#[test]
+fn a_dry_run_does_not_count_refused_retirements_toward_the_bulk_guard() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[deployment]\nmax_changed_rules = 1\n",
+    )
+    .unwrap();
+    unreadable_record(ws.path(), UUID);
+    unreadable_record(ws.path(), "00000000-0000-4000-8099-000000000503");
+    let mut args = DRY_PRUNE.to_vec();
+    args.extend(["--platform", "sentinel_one"]);
+    let (exit, document, stdout) = dry_run(ws.path(), &args, PR_41);
+    assert_eq!(exit, 1, "{stdout}");
+    let Some(Json::Array(rows)) = document.get("changes") else {
+        panic!("no changes: {stdout}")
+    };
+    let refused = rows
+        .iter()
+        .filter(|row| row.get("fails") == Some(&Json::Bool(true)))
+        .count();
+    assert_eq!(refused, 2, "{rows:?}");
+    assert_eq!(document.get("bulk"), None, "{stdout}");
+    assert!(!stdout.contains("a real deploy would stop"), "{stdout}");
 }
