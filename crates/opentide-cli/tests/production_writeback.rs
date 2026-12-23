@@ -3,7 +3,8 @@
 //! the write-back commits what the fold changed in them (deployment-state
 //! CI requirements 2 and 4), merging a record a staging job published
 //! meanwhile through the real `opentide deploy replay-state` (requirement
-//! 5). The deploy is a stand-in that folds by hand.
+//! 5). The deploy is a stand-in that folds by hand, and notes the forge's
+//! answers it was given (`--change-states`, #4438).
 //! GitLab and Azure run the same scripts (`scripts.sh.j2`'s `overlay` and
 //! `writeback`).
 
@@ -190,6 +191,20 @@ impl Scene {
     /// publishing *concurrent* to `main` after the deploy and before the
     /// write-back. `opentide deploy replay-state` is the real one.
     fn steps(&self, path: &str, fold: &str, concurrent: &[(&str, Option<&str>)]) -> Vec<Output> {
+        self.steps_asking(path, fold, concurrent, None)
+    }
+
+    /// [`Self::steps`], `opentide deploy change-states` writing *answers*
+    /// as the forge's (failing, as a forge that cannot be asked, when
+    /// `None`). The stand-in deploy notes its arguments (`args`) and copies
+    /// the `--change-states` file it was given (`read`).
+    fn steps_asking(
+        &self,
+        path: &str,
+        fold: &str,
+        concurrent: &[(&str, Option<&str>)],
+        answers: Option<&str>,
+    ) -> Vec<Output> {
         let bin = self.dir.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let stub = bin.join("opentide");
@@ -201,7 +216,10 @@ impl Scene {
                  *--dry-run*) exit 0 ;;\n\
                  'validate --strict '*) exit 0 ;;\n\
                  'deploy replay-state '*) exec '{real}' \"$@\" ;;\n\
+                 'deploy change-states --output '*) {answer} ;;\n\
                  'deploy --strategy RELEASE'*)\n  \
+                 echo \"$*\" > '{args}'\n  \
+                 if [ \"${{@: -2:1}}\" = --change-states ]; then cp \"${{@: -1}}\" '{read}'; fi\n  \
                  if [ -f '{path}' ]; then echo seen > '{seen}'; fi\n  \
                  {fold}\n  \
                  exit 0 ;;\n\
@@ -210,6 +228,12 @@ impl Scene {
                  exit 99\n",
                 seen = self.dir.path().join("seen").display(),
                 real = env!("CARGO_BIN_EXE_opentide-cli"),
+                args = self.dir.path().join("args").display(),
+                read = self.dir.path().join("read").display(),
+                answer = answers.map_or_else(
+                    || "printf partial > \"$4\"; exit 1".to_owned(),
+                    |answers| format!("printf '%s' '{answers}' > \"$4\"; exit 0"),
+                ),
             ),
         )
         .unwrap();
@@ -271,6 +295,16 @@ impl Scene {
 
     fn seen(&self) -> bool {
         self.dir.path().join("seen").exists()
+    }
+
+    /// What the stand-in deploy was given: its arguments, and the
+    /// `--change-states` file's text when it was given one.
+    fn deployed_with(&self) -> (String, Option<String>) {
+        let args = std::fs::read_to_string(self.dir.path().join("args")).unwrap();
+        (
+            args.trim().to_owned(),
+            std::fs::read_to_string(self.dir.path().join("read")).ok(),
+        )
     }
 }
 
@@ -453,4 +487,50 @@ fn an_ignored_record_folder_never_blocks_the_state_commit() {
     assert_eq!(scene.main(RULE).as_deref(), Some(PROMOTED));
     assert_eq!(scene.main(FALCO), None);
     assert_eq!(scene.main(RECORD), None);
+}
+
+/// The production job asks the forge which recorded changes merged before
+/// it deploys, and the RELEASE deploy reads the answers (#4438): pull request
+/// 41 closed without merging, so its binding is never folded as merged,
+/// however far the default branch's rule version went
+/// (`deploy_adopt`'s `the_forges_answer_corrects_a_wrong_version_guess`).
+#[test]
+fn the_release_deploy_reads_the_forges_answers() {
+    let scene = Scene::new(&[(RECORD, "{\"published\": true}")]);
+    let answers = r#"{"github": {"41": "closed", "42": "merged"}}"#;
+    let outputs = scene.steps_asking(RECORD, "", &[], Some(answers));
+    succeeded(&outputs);
+    let (args, read) = scene.deployed_with();
+    assert!(
+        args.starts_with("deploy --strategy RELEASE --prune --skip-unconfigured --change-states "),
+        "{args}"
+    );
+    assert!(args.ends_with("opentide-change-states.json"), "{args}");
+    assert_eq!(read.as_deref(), Some(answers));
+    let stderr = String::from_utf8_lossy(&outputs[1].stderr);
+    assert!(!stderr.contains("change_states_unanswered"), "{stderr}");
+}
+
+/// A forge that cannot be asked writes no answers: the deploy runs without
+/// `--change-states`, so its fold falls back to the version guess, and the
+/// step says so (`change_states_unanswered`) and still succeeds. The file
+/// the failed question left is removed.
+#[test]
+fn a_forge_that_cannot_be_asked_leaves_the_fold_to_the_version_guess() {
+    let scene = Scene::new(&[(RECORD, "{\"published\": true}")]);
+    let outputs = scene.steps_asking(RECORD, "", &[], None);
+    succeeded(&outputs);
+    let (args, read) = scene.deployed_with();
+    assert_eq!(
+        args,
+        "deploy --strategy RELEASE --prune --skip-unconfigured"
+    );
+    assert_eq!(read, None);
+    let stderr = String::from_utf8_lossy(&outputs[1].stderr);
+    assert!(
+        stderr.contains("change_states_unanswered: the forge was not asked which recorded changes merged; the RELEASE deploy runs without --change-states"),
+        "{stderr}"
+    );
+    let left = scene.work.join(".git/opentide-change-states.json");
+    assert!(!left.exists(), "{}", left.display());
 }

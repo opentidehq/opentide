@@ -150,15 +150,18 @@ const STAGING_RETIRE: &str =
 pub const RELEASE_DRY_RUN: &str = "opentide deploy --dry-run --strategy RELEASE --prune";
 
 /// The production job's deploy: RELEASE, retiring the rules whose file the
-/// push deleted (`--prune`, #1713); a workspace with no tenants skips.
-pub const RELEASE_DEPLOY: &str = "opentide deploy --strategy RELEASE --prune --skip-unconfigured";
+/// push deleted (`--prune`, #1713); a workspace with no tenants skips. Its
+/// fold reads the forge's answers (`ask_forge` in `scripts.sh.j2`, #4438)
+/// when they were written: a change the forge says closed unmerged is never
+/// folded as merged, whatever the rule versions say.
+pub const RELEASE_DEPLOY: &str = "opentide deploy --strategy RELEASE --prune --skip-unconfigured${change_states:+ --change-states \"$change_states\"}";
 
 /// [`RELEASE_DRY_RUN`] of a pipeline written with `--no-prune`: the deleted
 /// rule files are only warned about.
 pub const RELEASE_DRY_RUN_WARN: &str = "opentide deploy --dry-run --strategy RELEASE";
 
 /// [`RELEASE_DEPLOY`] of a pipeline written with `--no-prune`.
-pub const RELEASE_DEPLOY_WARN: &str = "opentide deploy --strategy RELEASE --skip-unconfigured";
+pub const RELEASE_DEPLOY_WARN: &str = "opentide deploy --strategy RELEASE --skip-unconfigured${change_states:+ --change-states \"$change_states\"}";
 
 /// Where the gate commands write their reports.
 pub const REPORTS_DIR: &str = "opentide-reports";

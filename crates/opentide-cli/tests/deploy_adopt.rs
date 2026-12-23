@@ -1388,6 +1388,44 @@ fn a_change_the_forge_says_is_not_merged_never_folds() {
     }
 }
 
+/// The version guess is wrong for a change that closed without merging
+/// while the default branch reached its rule version through another (pull
+/// requests 41 and 42 both bump the rule; only 42 merges): without the
+/// forge, the fold takes 41 for merged and moves its binding into the
+/// shard. The forge's answer, which the generated production job now
+/// passes (#4438), corrects it: 41 is closed, its binding stays in the
+/// record for the staging cleanup, and the shard is not written.
+#[test]
+fn the_forges_answer_corrects_a_wrong_version_guess() {
+    let guessed = workspace("PRODUCTION", None);
+    write_record(guessed.path(), FOUND, 1);
+    let (registry, _) = fake(true, vec![]);
+    deploy(guessed.path(), "RELEASE", &env_of(PUSH), &registry);
+    assert!(shard(guessed.path()).contains(FOUND), "the guess folded 41");
+
+    let answered = workspace("PRODUCTION", None);
+    let record = write_record(answered.path(), FOUND, 1);
+    let states = answered.path().join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "closed", "42": "merged"}}"#).unwrap();
+    let (registry, _) = fake(true, vec![ids(&[])]);
+    let args = Args {
+        change_states: Some(states.to_str().unwrap().to_owned()),
+        ..args_of("RELEASE")
+    };
+    deploy_with(answered.path(), args, &env_of(PUSH), &registry);
+    assert!(
+        !shard(answered.path()).contains(FOUND),
+        "{}",
+        shard(answered.path())
+    );
+    let left: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(
+        left["platforms"]["sentinel_one"]["lab"],
+        serde_json::json!(FOUND)
+    );
+}
+
 /// A `--change-states` file that cannot be read, or is not of the shape,
 /// fails the run before anything is folded or sent.
 #[test]

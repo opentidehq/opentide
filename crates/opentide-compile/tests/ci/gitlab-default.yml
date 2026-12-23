@@ -1083,11 +1083,18 @@ deploy_production:
         state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
       fi
       echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
+    - |
+      change_states="$(git rev-parse --git-path opentide-change-states.json)"
+      if ! opentide deploy change-states --output "$change_states"; then
+        rm -f -- "$change_states"
+        change_states=""
+        echo "change_states_unanswered: the forge was not asked which recorded changes merged; the RELEASE deploy runs without --change-states, and its fold guesses from the rule versions (a closed change whose rule version the default branch reached is folded as merged)." >&2
+      fi
     - opentide deploy --dry-run --strategy RELEASE --prune
     - |
       deploy_status=0
       touch "$(git rev-parse --git-path opentide-deploy-started)"
-      opentide deploy --strategy RELEASE --prune --skip-unconfigured || deploy_status=$?
+      opentide deploy --strategy RELEASE --prune --skip-unconfigured${change_states:+ --change-states "$change_states"} || deploy_status=$?
       if [ "$deploy_status" -ne 0 ]; then
         echo "Deploy failed (exit $deploy_status); committing what it recorded before it stopped." >&2
       fi

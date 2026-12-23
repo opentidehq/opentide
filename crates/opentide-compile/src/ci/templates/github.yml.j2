@@ -233,8 +233,11 @@ jobs:
       group: opentide-deploy-production
       cancel-in-progress: false
       queue: max
+    # pull-requests: read lets the deploy ask which recorded pull requests
+    # merged (`opentide deploy change-states`, #4438).
     permissions:
       contents: write
+      pull-requests: read
     steps:
       [[ setup(full_history=true, token=app_token) | indent(6) ]]
       - name: Use the default branch's deployment state
@@ -249,12 +252,19 @@ jobs:
 {% if credentials %}
         [[ secrets(credentials) | indent(8) ]]
 {% endif %}
+      # The forge's answers (#4438): which recorded pull requests merged, for
+      # the RELEASE fold; when GitHub cannot be asked, the deploy runs without
+      # them and the fold guesses from the rule versions.
       - name: Deploy
         id: deploy
-{% if credentials %}
-        [[ secrets(credentials) | indent(8) ]]
-{% endif %}
-        run: [[ deploy ]]
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+{% for name in credentials %}
+          [[ name | scalar(10) ]]: ${{ secrets.[[ name ]] }}
+{% endfor %}
+        run: |
+          [[ sh.ask_forge(reader="release") | indent(10) ]]
+          [[ deploy ]]
       - name: Commit deployment write-backs
         if: ${{ always() && steps.deploy.outcome != 'skipped' }}
         run: |

@@ -2,17 +2,18 @@
 //!
 //! `opentide deploy change-states --output FILE` (deployment-state 1.30,
 //! "Forge answers", CI requirement 10): asks the forge the generated
-//! `staging_cleanup` job runs on for the state of every change an inflight
-//! record names, and writes the answers as a `--change-states` file for
-//! `opentide deploy retire-staging`.
+//! `staging_cleanup` and production jobs run on for the state of every
+//! change an inflight record names, and writes the answers as a
+//! `--change-states` file for `opentide deploy retire-staging` and for the
+//! fold of a `RELEASE` deploy (#4438).
 //!
 //! The file is all or nothing. Any fault (a record that does not read, a
 //! variable the forge needs that is not set, a request that fails once its
 //! retries are spent, an answer that does not read, the time limit) writes
 //! no file and removes the change-states file *FILE* names (anything else
-//! there is left): the job then runs `retire-staging` without
-//! `--change-states`, and a closed change waits for the age rule
-//! (`inflight_max_age`). A change the forge holds in a passing state (a
+//! there is left): the job then runs without `--change-states`, so a closed
+//! change waits for the age rule (`inflight_max_age`) in `retire-staging`,
+//! and a `RELEASE` fold guesses from the rule versions. A change the forge holds in a passing state (a
 //! GitLab merge request being `locked`, an Azure DevOps pull request
 //! `notSet`), or answers HTTP 404 for, is left out of the file, and only the
 //! age rule retires its copies; when every change answers 404 the

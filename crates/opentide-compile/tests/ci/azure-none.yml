@@ -385,6 +385,7 @@ stages:
                     SYSTEM_ACCESSTOKEN: $(System.AccessToken)
                 - script: |
                     set -e
+                    set -- OPENTIDE_FORGE_TOKEN; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
                     commit="${SYSTEM_PULLREQUEST_SOURCECOMMITID:-${BUILD_SOURCEVERSION:-}}"; if [ -n "$commit" ] && git log -1 --format=%B "$commit" 2>/dev/null | grep -qF '[skip deploy]'; then echo "[skip deploy] or the skip-deploy label: no live query check, deploy or share in this pipeline."; exit 0; fi
                     git config user.email "azure-pipelines@opentide.local"
                     git config user.name "azure-pipelines"
@@ -402,9 +403,18 @@ stages:
                       state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
                     fi
                     echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
+                    change_states="$(git rev-parse --git-path opentide-change-states.json)"
+                    if ! opentide deploy change-states --output "$change_states"; then
+                      rm -f -- "$change_states"
+                      change_states=""
+                      echo "change_states_unanswered: the forge was not asked which recorded changes merged; the RELEASE deploy runs without --change-states, and its fold guesses from the rule versions (a closed change whose rule version the default branch reached is folded as merged)." >&2
+                    fi
                     opentide deploy --dry-run --strategy RELEASE --prune
                     echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"
-                    opentide deploy --strategy RELEASE --prune --skip-unconfigured
+                    opentide deploy --strategy RELEASE --prune --skip-unconfigured${change_states:+ --change-states "$change_states"}
+                  env:
+                    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                    OPENTIDE_FORGE_TOKEN: $(OPENTIDE_FORGE_TOKEN)
                 - script: |
                     set -e
                     set -- OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
