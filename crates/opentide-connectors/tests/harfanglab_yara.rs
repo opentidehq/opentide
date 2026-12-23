@@ -209,7 +209,10 @@ fn code(error: &DeployError) -> &str {
 #[test]
 fn a_create_records_the_id_the_answer_gives_and_lists_once_a_run() {
     let stand = Stand::new(SOURCE, holding(Vec::new()));
-    assert!(yara::listed(&stand.state).is_none(), "nothing listed yet");
+    assert!(
+        yara::listed(&stand.state, "hl").is_none(),
+        "nothing listed yet"
+    );
     for _ in 0..2 {
         let done = stand.deploy(unrecorded(Operation::Create)).unwrap();
         assert_eq!(done.remote_id.as_deref(), Some("made"));
@@ -220,7 +223,43 @@ fn a_create_records_the_id_the_answer_gives_and_lists_once_a_run() {
         stand.seen(),
         [get(), format!("POST {LIST}"), format!("POST {LIST}")]
     );
-    assert_eq!(yara::listed(&stand.state).unwrap().len(), 0);
+    // The file made is in the listing once, with no marker: its content has none.
+    let listed = yara::listed(&stand.state, "hl").unwrap();
+    let [made] = listed.as_slice() else {
+        panic!("{listed:?}")
+    };
+    assert_eq!(made.id.as_deref(), Some("made"));
+    assert_eq!(made.source_id.as_deref(), Some("yara-src"));
+    assert!(made.markers.is_empty());
+}
+
+/// The run's listing follows what the run writes (#4305): a file it made is found by its
+/// marker, never made twice, and one it deleted is not found again.
+#[test]
+fn a_file_the_run_wrote_is_found_by_its_marker_until_the_run_deletes_it() {
+    let stand = Stand::new(SOURCE, holding(Vec::new()));
+    let content = format!("rule r {{ meta: id = \"{UUID}\" condition: true }}");
+    let body = json!({"kind": "YARA", "rule": {"id": UUID, "content": content}});
+    let send = |operation| {
+        let request = DeployRequest::new(UUID, operation, body.to_string().into_bytes());
+        stand.deploy(request.adopting())
+    };
+    let made = send(Operation::Create).unwrap();
+    assert_eq!(made.remote_id.as_deref(), Some("made"));
+    let again = send(Operation::Create).unwrap();
+    assert_eq!(events(&again), [yara::RULE_ADOPTED]);
+    send(Operation::Delete).unwrap();
+    let missing = send(Operation::Delete).unwrap_err();
+    assert_eq!(code(&missing), "external_id_missing");
+    assert_eq!(
+        stand.seen(),
+        [
+            get(),
+            format!("POST {LIST}"),
+            at("PUT", "made"),
+            at("DELETE", "made"),
+        ]
+    );
 }
 
 /// A blank record is what the sender fails as a create that gave no id.
@@ -364,7 +403,7 @@ fn an_incomplete_listing_fails_every_lookup() {
             assert_eq!(code(&error), yara::RULE_LOOKUP_FAILED, "{name}");
         }
         assert_eq!(stand.seen(), [get()], "{name}");
-        assert!(yara::listed(&stand.state).is_none(), "{name}");
+        assert!(yara::listed(&stand.state, "hl").is_none(), "{name}");
     }
 }
 
