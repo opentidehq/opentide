@@ -1187,23 +1187,27 @@ fn a_record_owned_macro_that_is_unchanged_is_still_written_into_the_state_file()
     );
 }
 
-/// A macro whose changes the forge reports all closed is not the
-/// workspace's: its name is taken, and nothing is written.
+/// A macro whose changes the forge reports all closed, whose identity the
+/// run's file defines for the tenant, is the one retire handed to production
+/// (splunk-macros 1.3): production binds it, updates it to the file's
+/// definition and writes it into the state file; the record is left for the
+/// next retire.
 #[test]
-fn a_record_macro_whose_changes_are_all_closed_is_refused_as_name_taken() {
+fn a_closed_record_macro_the_file_defines_is_handed_to_production() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let stand = holding("index=old");
     let ws = workspace(OWNED);
-    inflight(ws.path());
+    let record = inflight(ws.path());
     std::fs::write(
         ws.path().join("states.json"),
         r#"{"github": {"41": "closed"}}"#,
     )
     .unwrap();
-    // The dry run reads the record for ownership with the same answers: no
-    // change of the macro is open or merged, so it is taken, as the run
-    // refuses it (#4359: `--change-states` reaches the ownership read). It
-    // reads the tenant's snapshot, synced into a workspace of its own.
+    // The dry run reads the record for ownership with the same answers
+    // (#4359: `--change-states` reaches the ownership read) and plans what
+    // the run does: the file defines the macro, so it is production's to
+    // update. It reads the tenant's snapshot, synced into a workspace of its
+    // own.
     let dry = workspace(OWNED);
     inflight(dry.path());
     std::fs::copy(
@@ -1219,19 +1223,63 @@ fn a_record_macro_whose_changes_are_all_closed_is_refused_as_name_taken() {
         dry.path(),
         &["--change-states", "states.json", "--dry-run"],
     );
-    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
-    assert!(
-        document.to_compact().contains("splunk_macro_name_taken"),
-        "{}",
-        document.to_compact()
-    );
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let planned = document.to_compact();
+    assert!(!planned.contains("splunk_macro_name_taken"), "{planned}");
+    assert!(planned.contains(r#""update":1,"#), "{planned}");
     assert!(writes(&synced).is_empty(), "{:?}", writes(&synced));
     let (code, document, err) = json_run(&stand, ws.path(), &["--change-states", "states.json"]);
-    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
-    let error = first_error(&document);
-    assert!(error.starts_with("splunk_macro_name_taken"), "{error}");
-    assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
-    assert!(state(ws.path()).is_none());
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        writes(&stand),
+        ["POST /servicesNS/nobody/search/configs/conf-macros/noisy"]
+    );
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["entries"][0]["name"], "noisy", "{recorded}");
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+}
+
+/// A macro whose changes the forge reports all closed, whose identity the
+/// run's file does not define, is not the workspace's: a full run that
+/// retires definitions neither binds nor retires it, and writes nothing of it.
+#[test]
+fn a_closed_record_macro_the_file_does_not_define_is_not_productions() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=old");
+    let other = "[[macros]]\nname = \"other\"\ndefinition = 'index=x'\ntenants = [\"prod\"]\n";
+    let ws = workspace(other);
+    let record = inflight(ws.path());
+    std::fs::write(
+        ws.path().join("states.json"),
+        r#"{"github": {"41": "closed"}}"#,
+    )
+    .unwrap();
+    let (code, document, err) = json_run(
+        &stand,
+        ws.path(),
+        &["--change-states", "states.json", "--retire-definitions"],
+    );
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let out = document.to_compact();
+    assert!(!out.contains("noisy"), "{out}");
+    assert_eq!(
+        writes(&stand),
+        ["POST /servicesNS/nobody/search/configs/conf-macros"]
+    );
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(
+        recorded["entries"].as_array().unwrap().len(),
+        1,
+        "{recorded}"
+    );
+    assert_eq!(recorded["entries"][0]["name"], "other", "{recorded}");
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
 }
 
 /// A tenant that accepts no `RELEASE` run has no production: its record
