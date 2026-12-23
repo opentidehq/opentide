@@ -479,7 +479,11 @@ pub(crate) fn slashed_record(
     tenant: &str,
 ) -> opentide_workspace::state::shard::StateError {
     let path = dir.join(format!("{tenant}.json"));
-    let shown = crate::tui::text::slashed(path.strip_prefix(root).unwrap_or(&path));
+    let shown = path
+        .strip_prefix(root)
+        .unwrap_or(&path)
+        .to_string_lossy()
+        .replace('\\', "/");
     error.message = error.message.replace(&path.display().to_string(), &shown);
     error
 }
