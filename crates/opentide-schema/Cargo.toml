@@ -10,8 +10,8 @@ authors.workspace = true
 description = "opentide engine component: the Tide model as Rust code (serde, garde, schemars). Internal: depend on the opentide facade."
 readme = "../COMPONENT.md"
 # Published by the release train (publish.yml, UC-5.5), for the facade. The
-# vocabularies and configurations it compiles in come from src/opentide/data
-# (build.rs, OPENTIDE_ASSETS), which `release.py vendor` copies into the package.
+# vocabularies and configurations it compiles in come from src/opentide/data,
+# and the models' schemas from data/catalogs/tide/models (build.rs, OPENTIDE_ASSETS), which `release.py vendor` copies into the package.
 
 [lints]
 workspace = true
@@ -38,7 +38,9 @@ assets = ["src/opentide/data/vocabulary"]
 [features]
 # What a generator reads of each model that the engine does not: the field types as
 # written and the doc comments (`from_node::Model::FIELD_TYPES`, `DOC`, `FIELD_DOCS`).
-# Only `cargo xtask codegen` turns it on (the Python classes' generator, ADR 0018).
+# It also has `generate::model_schemas` derive each model's schema rather than read the committed
+# file, which codegen writes. Only `cargo xtask codegen` turns it on (the Python classes' generator,
+# ADR 0018).
 reflect = []
 
 [dependencies]

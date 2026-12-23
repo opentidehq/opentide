@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SysdigConfig",
+  "type": "object",
+  "properties": {
+    "append_to_rule": {
+      "description": "Name of an existing Falco or Sysdig rule this block tunes.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "condition": {
+      "description": "Falco condition. Required for a new rule. With `append_to_rule`, the text appended to the\ntuned rule's condition, usually starting with `and not`. Multiline; deploy joins lines with\nsingle spaces.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.multiline": true,
+      "tide.template.required": true,
+      "tide.template.spacer": true
+    },
+    "contributors": {
+      "description": "Platform contributors.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "enabled": {
+      "description": "Whether this platform block is active.",
+      "type": "boolean",
+      "default": false
+    },
+    "exceptions": {
+      "description": "Falco exceptions.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SysdigException"
+      }
+    },
+    "flags": {
+      "description": "Platform flags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "lists": {
+      "description": "Lists only this rule uses, expanded into the condition at deploy.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SysdigList"
+      }
+    },
+    "macros": {
+      "description": "Macros only this rule uses, expanded into the condition at deploy.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/SysdigMacro"
+      }
+    },
+    "minimum_engine_version": {
+      "description": "Minimum Falco engine version the rule needs, as Sysdig's integer\n`minimumEngineVersion`. Omitted when unset.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64",
+      "minimum": 0
+    },
+    "name": {
+      "description": "Platform-specific rule name.",
+      "type": "string",
+      "default": ""
+    },
+    "output": {
+      "description": "Falco output template, with `%field` references. Derived from the event source when\nomitted.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "policies": {
+      "description": "Sysdig policy ids the rule joins, on every tenant the block deploys\nto: a non-empty list of distinct positive integers, which replaces the\ntenant's `policies` for this rule (sysdig-1.1). Editors write each\npolicy's name as a trailing comment.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "priority": {
+      "description": "Falco priority: `EMERGENCY`, `ALERT`, `CRITICAL`, `ERROR`, `WARNING`, `NOTICE`,\n`INFORMATIONAL`, or `DEBUG`. Derived from `response.alert_severity` when omitted.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "schema": {
+      "description": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.required": true
+    },
+    "source": {
+      "description": "Event source, as Sysdig names it: `syscall` (the default), `awscloudtrail`,\n`azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`,\n`guardduty` or `windows`. Not the upstream plugin's `aws_cloudtrail`, which Sysdig\nnever runs, nor `observation`, which only Sysdig-managed policies hold.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "description": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+      "type": "string"
+    },
+    "tags": {
+      "description": "Extra Falco tags. Deploy adds the derived ATT&CK, maturity, and tenant tags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "tenants": {
+      "description": "Target tenant identifiers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status"
+  ],
+  "$defs": {
+    "ListItem": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
+    "OneOrMany": {
+      "description": "`str | list[str]`: one Falco field, or a tuple of fields.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "SysdigException": {
+      "type": "object",
+      "properties": {
+        "comps": {
+          "description": "Comparison operators, leading and trailing blanks ignored. Tuple form: a list aligned with\n`fields`, each a Falco operator or, in Falco only, a modified operator; default `=` for\neach field.\nSingle-field form: `in`, `pmatch`, `intersects`, or, in Falco only, a modified operator\n(`startswith oneof`): Sysdig parses no modifier (`falco_modifier_unsupported`); default `in`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OneOrMany"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fields": {
+          "description": "One Falco field (the single-field form) or a list of fields (the tuple form).",
+          "$ref": "#/$defs/OneOrMany"
+        },
+        "name": {
+          "description": "Exception name. Names SHOULD be unique in the block: Falco warns on a repeated name\n(`LOAD_EXCEPTION_NAME_NOT_UNIQUE`) and the engine reports it as a warning.",
+          "type": "string"
+        },
+        "values": {
+          "description": "Tuple form: a list of rows, each a list aligned with `fields`. An item is a value or a list\nof values; a single value under a list comparison (`in`, `pmatch`, `intersects`, or a modified\noperator) is one value list, or the name of a list. Single-field form: a flat list of values.",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {}
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "fields"
+      ]
+    },
+    "SysdigList": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "description": "List items. An item may name another list of this block.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ListItem"
+          }
+        },
+        "name": {
+          "description": "List name, matching `^[A-Za-z_][A-Za-z0-9_]*$`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "items"
+      ]
+    },
+    "SysdigMacro": {
+      "type": "object",
+      "properties": {
+        "condition": {
+          "description": "Falco condition. It may reference other macros and lists of this block.",
+          "type": "string",
+          "tide.template.multiline": true
+        },
+        "name": {
+          "description": "Macro name, matching `^[A-Za-z_][A-Za-z0-9_]*$`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "condition"
+      ]
+    }
+  }
+}

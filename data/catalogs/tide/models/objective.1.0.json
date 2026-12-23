@@ -1,0 +1,443 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DetectionObjective",
+  "description": "Code-first detection objective model.",
+  "type": "object",
+  "properties": {
+    "metadata": {
+      "description": "Object metadata: identifier, schema, version, dates and TLP.",
+      "$ref": "#/$defs/ObjectMetadata",
+      "tide.template.spacer": true
+    },
+    "name": {
+      "description": "Objective display name.",
+      "type": "string"
+    },
+    "objective": {
+      "description": "Detection objective body.",
+      "$ref": "#/$defs/ObjectiveBody"
+    },
+    "references": {
+      "description": "External and internal references.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ObjectReferences"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "metadata",
+    "objective"
+  ],
+  "$defs": {
+    "DetectionExample": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "Example description.",
+          "type": "string",
+          "tide.template.multiline": true
+        },
+        "language": {
+          "description": "Query language.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "link": {
+          "description": "Example URL.",
+          "type": "string",
+          "format": "uri"
+        },
+        "query": {
+          "description": "Example query text.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "tide.template.multiline": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "link"
+      ]
+    },
+    "DetectionSignal": {
+      "description": "Nested detection signal within a detection objective.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "Data availability and requirements.",
+          "$ref": "#/$defs/SignalData"
+        },
+        "description": {
+          "description": "Signal description.",
+          "type": "string",
+          "tide.template.multiline": true
+        },
+        "detectors": {
+          "description": "External detector references.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ExternalDetector"
+          }
+        },
+        "effort": {
+          "description": "Implementation effort of the signal, a score from `1` (lowest) to `10` (highest). Values\nSHOULD be within that range. Not a vocabulary term.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "entities": {
+          "description": "Signal entity vocabulary values, stage-scoped (`signal.entities::1.0`; e.g. `Host::Process`,\n`Cloud::Account`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "tide.vocab": true,
+          "tide.vocab.scoped": true
+        },
+        "examples": {
+          "description": "Example queries.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/DetectionExample"
+          }
+        },
+        "methodology": {
+          "description": "Detection methodology vocabulary.",
+          "type": "string",
+          "tide.vocab": true
+        },
+        "name": {
+          "description": "Signal name.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Parent signal UUID.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "description": "Alert severity vocabulary (`alert_severity::1.0`).",
+          "type": "string",
+          "tide.vocab": "alert_severity"
+        },
+        "uuid": {
+          "description": "Signal UUID.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "uuid",
+        "description",
+        "severity",
+        "data",
+        "methodology",
+        "entities"
+      ]
+    },
+    "ExternalDetector": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "Detector description.",
+          "type": "string",
+          "tide.template.multiline": true
+        },
+        "link": {
+          "description": "Reference URL.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri"
+        },
+        "name": {
+          "description": "Detector name.",
+          "type": "string"
+        },
+        "technology": {
+          "description": "Technology identifier.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "technology",
+        "description"
+      ]
+    },
+    "ObjectMetadata": {
+      "type": "object",
+      "properties": {
+        "author": {
+          "description": "Primary author.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "contributors": {
+          "description": "Additional contributors.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "created": {
+          "description": "Creation date.",
+          "type": "string",
+          "format": "date"
+        },
+        "modified": {
+          "description": "Last modification date.",
+          "type": "string",
+          "format": "date"
+        },
+        "organisation": {
+          "description": "Owning organisation.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Organisation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema": {
+          "description": "Schema identifier, for example `rule::1.0`. Selects the revision schema that validates this\nobject.",
+          "type": "string"
+        },
+        "tlp": {
+          "description": "Traffic Light Protocol classification.",
+          "type": "string",
+          "tide.vocab": true
+        },
+        "uuid": {
+          "description": "Globally unique object identifier.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Business version of this instance.",
+          "$ref": "#/$defs/Version"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "uuid",
+        "schema",
+        "version",
+        "created",
+        "modified",
+        "tlp"
+      ]
+    },
+    "ObjectReferences": {
+      "type": "object",
+      "properties": {
+        "internal": {
+          "description": "Internal reference keys to URLs.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "public": {
+          "description": "Public reference IDs to URLs (YAML int keys coerced on load).",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "reports": {
+          "description": "Report links.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ObjectiveBody": {
+      "type": "object",
+      "properties": {
+        "composition": {
+          "description": "Composition strategy and description.",
+          "$ref": "#/$defs/ObjectiveComposition"
+        },
+        "description": {
+          "description": "Objective narrative.",
+          "type": "string",
+          "tide.template.multiline": true
+        },
+        "investment": {
+          "description": "Investment level.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mitre_attack": {
+          "description": "ATT&CK technique ids (`att&ck::1.2`).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "tide.field.role": "techniques",
+          "tide.vocab": true
+        },
+        "priority": {
+          "description": "Priority level.",
+          "type": "string"
+        },
+        "signals": {
+          "description": "Detection signals. At least one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DetectionSignal"
+          }
+        },
+        "threats": {
+          "description": "Threat vector UUIDs.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "type": {
+          "description": "Detection type vocabulary.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "priority",
+        "type",
+        "description",
+        "signals",
+        "composition"
+      ]
+    },
+    "ObjectiveComposition": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "How signals compose.",
+          "type": "string",
+          "tide.template.multiline": true
+        },
+        "strategy": {
+          "description": "Detection composition strategy vocabulary.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "strategy",
+        "description"
+      ]
+    },
+    "Organisation": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Organisation display name.",
+          "type": "string"
+        },
+        "uuid": {
+          "description": "Organisation UUID. Sharing uses it as the default publishing organisation.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "uuid",
+        "name"
+      ]
+    },
+    "SignalData": {
+      "type": "object",
+      "properties": {
+        "availability": {
+          "description": "Data availability level.",
+          "type": "string"
+        },
+        "logsources": {
+          "description": "Log source names from the workspace `visibility.toml`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "tide.config.visibility.logsource-names": true
+        },
+        "requirements": {
+          "description": "Data source requirements.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "availability",
+        "requirements"
+      ]
+    },
+    "Version": {
+      "description": "`version: str | int`: the business version, as the file writes it.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        }
+      ]
+    }
+  }
+}

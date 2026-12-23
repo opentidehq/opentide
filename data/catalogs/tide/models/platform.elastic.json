@@ -1,0 +1,1037 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ElasticConfig",
+  "type": "object",
+  "properties": {
+    "actions": {
+      "description": "Rule actions, response actions, and the Timeline template.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticActions"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "building_block": {
+      "description": "Building block rule: alerts are hidden from the default Alerts view.",
+      "type": "boolean",
+      "default": false
+    },
+    "contributors": {
+      "description": "Platform contributors.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "data_view_id": {
+      "description": "One existing Kibana data view. Replaces `index`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "enabled": {
+      "description": "Whether this platform block is active.",
+      "type": "boolean",
+      "default": false
+    },
+    "eql": {
+      "description": "EQL-only settings.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticEql"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "exceptions": {
+      "description": "Exception lists to attach.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticExceptions"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "false_positives": {
+      "description": "Known false positives.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "filters": {
+      "description": "Rule query filters. Not Elastic Defend event filters.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ElasticFilter"
+      }
+    },
+    "flags": {
+      "description": "Platform flags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "guide": {
+      "description": "Investigation guide and Setup guide.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticGuide"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "highlighted_fields": {
+      "description": "Custom highlighted fields on the alert.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "index": {
+      "description": "Index patterns. A single pattern is a one-item list (`[logs-*]`). Omitted uses the tenant\n`setup.index`.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "integration": {
+      "description": "Integrations the rule expects. Recorded on the rule; Fleet is not touched.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/IntegrationChoice"
+      }
+    },
+    "language": {
+      "description": "`kuery` (KQL) or `lucene`, for the event query of `query`, `threshold`, `new_terms`, and\n`threat_match`. Compiled as `kuery` when omitted. MUST NOT be set for `eql`, `esql`, or\n`machine_learning`.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "kuery",
+            "lucene"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "machine_learning": {
+      "description": "Anomaly jobs and threshold.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticMachineLearning"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "name": {
+      "description": "Platform-specific rule name.",
+      "type": "string",
+      "default": ""
+    },
+    "new_terms": {
+      "description": "Fields whose new values alert, and the history window.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticNewTerms"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "overrides": {
+      "description": "Rule name override and timestamp override.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticOverrides"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "query": {
+      "description": "The event query, in the language the type selects. Multiline. Not sent for\n`machine_learning`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "required_fields": {
+      "description": "Fields the rule needs, with their mapping types.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ElasticRequiredField"
+      }
+    },
+    "risk": {
+      "description": "Risk score 0–100, or a score plus risk score overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RiskChoice"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "scheduling": {
+      "description": "Runs every, additional look-back, and max alerts per run.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticScheduling"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema": {
+      "description": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.required": true
+    },
+    "severity": {
+      "description": "An `alert_severity` value, or a default plus severity overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SeverityChoice"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "description": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+      "type": "string"
+    },
+    "suppression": {
+      "description": "Alert suppression.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticSuppression"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tags": {
+      "description": "Rule tags, after `opentide` and the tenant tags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "tenants": {
+      "description": "Target tenant identifiers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "threat": {
+      "description": "The indicator side of an indicator match rule. Not the ATT&CK array.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticThreatMatch"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "threshold": {
+      "description": "Group-by fields and count.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ElasticThreshold"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "type": {
+      "description": "Rule type: `query`, `eql`, `esql`, `threshold`, `new_terms`, `threat_match` or\n`machine_learning`. Kibana cannot change the type of an existing rule in place.",
+      "type": "string",
+      "enum": [
+        "query",
+        "eql",
+        "esql",
+        "threshold",
+        "new_terms",
+        "threat_match",
+        "machine_learning"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "type"
+  ],
+  "$defs": {
+    "ElasticActions": {
+      "type": "object",
+      "properties": {
+        "notify": {
+          "description": "Rule actions: connector `id`, `action_type_id`, `group`, `params`, and `frequency`, in\nKibana's shape. Copied unchanged.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "respond": {
+          "description": "Response actions: `{endpoint: <command>, field?, comment?}` or `{osquery: {...}}`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "timeline": {
+          "description": "Timeline template attached to the rule: `id` and `title`, both optional strings.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElasticTimeline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticCardinality": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Field whose distinct values are counted.",
+          "type": "string"
+        },
+        "value": {
+          "description": "Minimum number of distinct values.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "value"
+      ]
+    },
+    "ElasticEql": {
+      "type": "object",
+      "properties": {
+        "event_category_override": {
+          "description": "Event category field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tiebreaker_field": {
+          "description": "Tiebreaker for events with equal timestamps.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timestamp_field": {
+          "description": "Timestamp field for EQL sequencing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticExceptionList": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Exception list id.",
+          "type": "string"
+        },
+        "list_id": {
+          "description": "Exception list `list_id`.",
+          "type": "string"
+        },
+        "namespace_type": {
+          "description": "`single` (one space) or `agnostic` (every space).",
+          "type": "string",
+          "enum": [
+            "single",
+            "agnostic"
+          ]
+        },
+        "type": {
+          "description": "`detection` or `rule_default`.",
+          "type": "string",
+          "enum": [
+            "detection",
+            "rule_default"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "list_id",
+        "namespace_type",
+        "type"
+      ]
+    },
+    "ElasticExceptions": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "description": "Attach the Elastic Endpoint exception list.",
+          "type": "boolean",
+          "default": false
+        },
+        "lists": {
+          "description": "Existing exception lists.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ElasticExceptionList"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticFilter": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Phrase shorthand: field to match.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "meta": {
+          "description": "Raw detection-engine filter `meta`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "negate": {
+          "description": "Phrase shorthand: exclude matches.",
+          "type": "boolean",
+          "default": false
+        },
+        "query": {
+          "description": "Raw detection-engine filter query.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "value": {
+          "description": "Phrase shorthand: value to match.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticGuide": {
+      "type": "object",
+      "properties": {
+        "investigation": {
+          "description": "Investigation guide (Kibana `note`). Markdown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "setup": {
+          "description": "Setup guide (Kibana `setup`). Not the tenant `setup` table.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticIntegration": {
+      "type": "object",
+      "properties": {
+        "integration": {
+          "description": "Policy template inside the package, for example `cloudtrail`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "package": {
+          "description": "Integration package, for example `windows`, `endpoint`, `aws`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Semver range, for example `^2.0.0`.",
+          "type": "string",
+          "default": "*"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "package"
+      ]
+    },
+    "ElasticMachineLearning": {
+      "type": "object",
+      "properties": {
+        "anomaly_threshold": {
+          "description": "Anomaly score cutoff on Kibana's 0–100 scale.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "job_id": {
+          "description": "Existing anomaly detection job id or ids. Sent unchanged, in either shape. The block does not\ncreate jobs.",
+          "$ref": "#/$defs/JobId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "anomaly_threshold"
+      ]
+    },
+    "ElasticNewTerms": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "description": "1–3 fields whose value, or combination of values, must be new.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "history_window_start": {
+          "description": "History window size. Sent as `now-<duration>`. Separate from the schedule.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "fields",
+        "history_window_start"
+      ]
+    },
+    "ElasticOverrides": {
+      "type": "object",
+      "properties": {
+        "disable_fallback": {
+          "description": "\"Do not use @timestamp as a fallback timestamp field\".",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Rule name override: the alert title comes from this field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timestamp": {
+          "description": "Timestamp override: the rule's time range runs on this field instead of `@timestamp`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticRequiredField": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Field name.",
+          "type": "string"
+        },
+        "type": {
+          "description": "Elasticsearch mapping type: `keyword`, `constant_keyword`, `wildcard`, `text`,\n`match_only_text`, `long`, `integer`, `short`, `byte`, `unsigned_long`, `double`, `float`,\n`half_float`, `scaled_float`, `date`, `date_nanos`, `boolean`, `ip`, `version`, `binary`,\n`geo_point`, `geo_shape`, `object`, `flattened`, or `nested`.",
+          "type": "string",
+          "enum": [
+            "keyword",
+            "constant_keyword",
+            "wildcard",
+            "text",
+            "match_only_text",
+            "long",
+            "integer",
+            "short",
+            "byte",
+            "unsigned_long",
+            "double",
+            "float",
+            "half_float",
+            "scaled_float",
+            "date",
+            "date_nanos",
+            "boolean",
+            "ip",
+            "version",
+            "binary",
+            "geo_point",
+            "geo_shape",
+            "object",
+            "flattened",
+            "nested"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type"
+      ]
+    },
+    "ElasticRisk": {
+      "type": "object",
+      "properties": {
+        "mapping": {
+          "description": "Risk score override: the alert takes its score from `field`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ElasticRiskScoreMapping"
+          }
+        },
+        "score": {
+          "description": "0–100. Omitted derives the score from the severity.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticRiskScoreMapping": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Source event field holding a score.",
+          "type": "string"
+        },
+        "operator": {
+          "description": "`equals` is the only operator.",
+          "type": "string",
+          "const": "equals",
+          "default": "equals"
+        },
+        "value": {
+          "description": "Kibana sends an empty string.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ]
+    },
+    "ElasticScheduling": {
+      "type": "object",
+      "properties": {
+        "interval": {
+          "description": "How often the rule runs, as a duration such as 5m.",
+          "type": "string",
+          "default": "5m"
+        },
+        "lookback": {
+          "description": "Additional look-back time. `0m` is valid.",
+          "type": "string",
+          "default": "1m"
+        },
+        "max_alerts": {
+          "description": "Max alerts per run (`max_signals`). Omitted leaves the detection engine's default of 100.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticSeverity": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "An `alert_severity` value.",
+          "type": "string"
+        },
+        "mapping": {
+          "description": "Severity override: alerts whose `field` equals `value` get `severity`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ElasticSeverityMapping"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "default"
+      ]
+    },
+    "ElasticSeverityMapping": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Source event field.",
+          "type": "string"
+        },
+        "operator": {
+          "description": "`equals` is the only operator.",
+          "type": "string",
+          "const": "equals",
+          "default": "equals"
+        },
+        "severity": {
+          "description": "Kibana severity: `low`, `medium`, `high`, or `critical`.",
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "value": {
+          "description": "The value the field must equal.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "value",
+        "severity"
+      ]
+    },
+    "ElasticSuppression": {
+      "type": "object",
+      "properties": {
+        "duration": {
+          "description": "Suppression window. Required for `threshold`. Omitted on other types suppresses for the rule\nexecution only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group_by": {
+          "description": "1–3 field names. Required for every type except `threshold`, where it is forbidden.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "missing_fields_strategy": {
+          "description": "`suppress` or `doNotSuppress`: whether alerts missing a `group_by` field are suppressed\ntogether. Not sent for `threshold`.",
+          "type": "string",
+          "default": "suppress",
+          "enum": [
+            "suppress",
+            "doNotSuppress"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticThreatEntry": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Field of the event that is compared with the indicator.",
+          "type": "string"
+        },
+        "negate": {
+          "description": "`true` is the UI's DOES NOT MATCH. Not sent when null.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "description": "`mapping` is the only type.",
+          "type": "string",
+          "const": "mapping",
+          "default": "mapping"
+        },
+        "value": {
+          "description": "Field of the indicator index that holds the value to match.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "value"
+      ]
+    },
+    "ElasticThreatGroup": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "description": "Field mappings in this group. Every entry must match (AND).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ElasticThreatEntry"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entries"
+      ]
+    },
+    "ElasticThreatMatch": {
+      "type": "object",
+      "properties": {
+        "filters": {
+          "description": "Indicator filters, in the same two shapes as the block `filters`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "index": {
+          "description": "Indicator index patterns. Always a list.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "indicator_path": {
+          "description": "Indicator prefix override. Kibana's default is `threat.indicator`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "language": {
+          "description": "`kuery` or `lucene`, for the indicator query.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "kuery",
+                "lucene"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mapping": {
+          "description": "Groups are OR. Entries in a group are AND.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ElasticThreatGroup"
+          }
+        },
+        "query": {
+          "description": "Indicator query.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "query",
+        "mapping"
+      ]
+    },
+    "ElasticThreshold": {
+      "type": "object",
+      "properties": {
+        "cardinality": {
+          "description": "Count: alert only when `field` has at least `value` distinct values.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElasticCardinality"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "field": {
+          "description": "Group by, 0–5 fields. `[]` counts all matches.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "value": {
+          "description": "Threshold, at least 1.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
+    "ElasticTimeline": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Timeline template id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Timeline template title.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "IntegrationChoice": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/ElasticIntegration"
+        }
+      ]
+    },
+    "JobId": {
+      "description": "`job_id: str | list[str]`.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "RiskChoice": {
+      "description": "`risk: int | ElasticRisk`.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "$ref": "#/$defs/ElasticRisk"
+        }
+      ]
+    },
+    "SeverityChoice": {
+      "description": "`severity: str | ElasticSeverity`.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/ElasticSeverity"
+        }
+      ]
+    }
+  }
+}
