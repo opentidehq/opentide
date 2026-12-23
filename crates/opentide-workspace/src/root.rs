@@ -358,9 +358,8 @@ mod tests {
     }
 
     /// The workspace is the repository root, whatever it holds: a repository
-    /// with `tests/fixtures/generation/tide_workspace` (opentide's own
-    /// checkout, or any that happens to have that path) does not make the
-    /// fixture its workspace.
+    /// that happens to hold `tests/fixtures/generation/tide_workspace` does not
+    /// make that folder its workspace.
     #[test]
     fn a_generation_fixture_in_the_repo_is_not_the_workspace() {
         let fs = MemoryFs::new();
