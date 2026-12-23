@@ -366,9 +366,11 @@ mod tests {
                     | "datadog"
                     | "exabeam"
                     | "sysdig"
+                    | "harfanglab"
                     | "elastic"
                     | "splunk"
                     | "sentinel"
+                    | "microsoft_defender"
             );
             let deployer = registry
                 .get(platform)

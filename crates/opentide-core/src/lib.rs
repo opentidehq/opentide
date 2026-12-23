@@ -4033,6 +4033,8 @@ pub mod codes {
             => "A signal binding (reuse) is written on an objective::1.0 document, which only takes definitions.";
         SIGNAL_ENTRY_MIXED = "signal_entry_mixed"
             => "An objective signal entry is both a binding and a definition, or neither.";
+        SEARCH_LANGUAGE = "search_language"
+            => "A response search sets `language` with a system other than `elastic`, or to a language Elastic searches do not have.";
         SELF_SIGNAL = "self_signal"
             => "An objective binds a signal (reuse) that its own signals define.";
         DUPLICATE_SIGNAL = "duplicate_signal"
@@ -5083,7 +5085,7 @@ pub mod codes {
         SIGMA_UNKNOWN_MODIFIER = "sigma_unknown_modifier" suggests Replacement
             => "A Sigma field uses a value modifier the specification does not define.";
         SIGMA_MODIFIER_COMBINATION = "sigma_modifier_combination"
-            => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).";
+            => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).";
         SIGMA_INVALID_REGEX = "sigma_invalid_regex"
             => "A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).";
         SIGMA_INVALID_CIDR = "sigma_invalid_cidr"

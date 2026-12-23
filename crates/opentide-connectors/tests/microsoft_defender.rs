@@ -757,8 +757,13 @@ fn recorded(method: &str, number: &str, status: u16) -> opentide_cassette::casse
 enum Call {
     /// `GET {base}/{id}`, answered *status* with *body* (text).
     Get(u16, String),
-    /// `PATCH {base}/{id}` with *body*, answered *status*.
+    /// `PATCH {base}/{id}` with *body*, answered *status* (a `404` with
+    /// [`graph_not_found`]).
     Patch(Json, u16),
+    /// `PATCH {base}/{id}` with *body*, answered *status* with *answer*.
+    PatchAnswered(Json, u16, String),
+    /// `DELETE {base}/{id}`, answered *status* with *body* (text).
+    Delete(u16, String),
     /// `POST {base}` with the create of *body*, answered `201`.
     Post(Json),
 }
@@ -772,6 +777,44 @@ fn fixture_tenant(calls: Vec<Call>) -> Replayed {
         "DEFENDER_CLIENT_SECRET",
         &microsoft_defender::http_settings(),
     )
+}
+
+/// Graph's own not-found for the fixture rule: JSON whose `error.message`
+/// names its id, and not its path (microsoft-defender 1.11).
+fn graph_not_found() -> String {
+    format!(
+        r#"{{"error":{{"code":"NotFound","message":"Detection rule {FIXTURE_ID} was not found."}}}}"#
+    )
+}
+
+/// `404` answers that are not the fixture rule's not-found
+/// (microsoft-defender 1.11): ASP.NET's and a proxy's, which echo the
+/// request URI or path (as JSON and as HTML), another resource's, an
+/// `error` with no `message`, a JSON body naming the rule outside
+/// `error.message`, and an empty body.
+fn route_404s() -> Vec<String> {
+    let uri =
+        format!("https://graph.microsoft.com/beta/security/rules/detectionRules/{FIXTURE_ID}");
+    vec![
+        serde_json::json!({"error": {"code": "NotFound", "message": format!(
+            "No HTTP resource was found that matches the request URI '{uri}'."
+        )}})
+        .to_string(),
+        serde_json::json!({"Message": format!(
+            "No HTTP resource was found that matches the request URI '{uri}'."
+        )})
+        .to_string(),
+        format!(
+            "<html><body><h1>Not Found</h1><p>The requested URL \
+             /beta/security/rules/detectionRules/{FIXTURE_ID} was not found on this \
+             server.</p></body></html>"
+        ),
+        format!("Rule {FIXTURE_ID} was not found"),
+        r#"{"error":{"code":"NotFound","message":"Resource not found for the segment 'detectionRule'."}}"#
+            .to_owned(),
+        serde_json::json!({"error": {"code": "NotFound"}, "id": FIXTURE_ID}).to_string(),
+        String::new(),
+    ]
 }
 
 /// The cassette of [`fixture_tenant`].
@@ -794,8 +837,23 @@ fn fixture_cassette(calls: Vec<Call>) -> opentide_cassette::Cassette {
                 interaction.request.body = Body::Text(body.to_compact());
                 interaction.response.status = status;
                 if status == 404 {
-                    interaction.response.body = Body::Text(String::new());
+                    interaction.response.body = Body::Text(graph_not_found());
                 }
+            }
+            Call::PatchAnswered(body, status, answer) => {
+                interaction = recorded("PATCH", "d2", 200);
+                interaction.request.url.clone_from(&url);
+                interaction.request.body = Body::Text(body.to_compact());
+                interaction.response.status = status;
+                interaction.response.body = Body::Text(answer);
+            }
+            Call::Delete(status, body) => {
+                interaction = recorded("GET", "d2", 200);
+                interaction.request.method = "DELETE".into();
+                interaction.request.url.clone_from(&url);
+                interaction.request.body = Body::Text(String::new());
+                interaction.response.status = status;
+                interaction.response.body = Body::Text(body);
             }
             Call::Post(body) => {
                 interaction = recorded("POST", "d1", 201);
@@ -1142,7 +1200,7 @@ fn microsoft_defender_a_disablement_reads_before_it_writes() {
     let (done, methods) = deploy_fixture(
         Operation::Disable,
         &disabled,
-        vec![Call::Get(404, String::new())],
+        vec![Call::Get(404, graph_not_found())],
     );
     let done = done.unwrap();
     assert_eq!(event(&done).0, RULE_ABSENT);
@@ -1191,6 +1249,152 @@ fn microsoft_defender_a_disablement_reads_before_it_writes() {
     );
     assert_eq!(event(&done.unwrap()).0, RULE_ABSENT);
     assert_eq!(methods, ["GET", "PATCH"]);
+}
+
+/// A DISABLEMENT's `404` that is not the rule's not-found, to the read or
+/// to the `PATCH`, fails the rule with `microsoft_defender_route_not_found`
+/// and writes nothing: a rule that may still run is never skipped as absent
+/// (microsoft-defender 1.11).
+#[test]
+fn microsoft_defender_a_disablement_behind_a_route_404_fails() {
+    use opentide_connectors::connector::Operation;
+    use opentide_connectors::microsoft_defender::ROUTE_NOT_FOUND;
+    let disabled = golden("rule-microsoft-defender.disable.api.json");
+    for body in route_404s() {
+        let (done, methods) = deploy_fixture(
+            Operation::Disable,
+            &disabled,
+            vec![Call::Get(404, body.clone())],
+        );
+        let failed = done.unwrap_err();
+        assert_eq!(failed.failure.code, ROUTE_NOT_FOUND, "{body}");
+        assert_eq!(failed.failure.status, Some(404));
+        assert!(
+            failed.failure.message.starts_with(&format!(
+                "Graph refused to read detection rule {FIXTURE_ID}"
+            )),
+            "{failed:?}"
+        );
+        assert_eq!(methods, ["GET"]);
+
+        let (done, methods) = deploy_fixture(
+            Operation::Disable,
+            &disabled,
+            vec![
+                Call::Get(200, stored(|_| {})),
+                Call::PatchAnswered(disabled.clone(), 404, body.clone()),
+            ],
+        );
+        let failed = done.unwrap_err();
+        assert_eq!(failed.failure.code, ROUTE_NOT_FOUND, "{body}");
+        assert!(
+            failed.failure.message.starts_with(&format!(
+                "Graph refused to disable detection rule {FIXTURE_ID}"
+            )),
+            "{failed:?}"
+        );
+        assert_eq!(methods, ["GET", "PATCH"]);
+    }
+}
+
+/// An upsert's `404` to the read goes on to the create whatever its body:
+/// only a DISABLEMENT and a DELETION read the rule's not-found.
+#[test]
+fn microsoft_defender_an_upserts_route_404_still_creates() {
+    use opentide_connectors::connector::Operation;
+    let (done, methods) = deploy_fixture(
+        Operation::Update,
+        &update(),
+        vec![
+            Call::Get(404, route_404s()[0].clone()),
+            Call::Post(update()),
+        ],
+    );
+    assert!(done.is_ok(), "{done:?}");
+    assert_eq!(methods, ["GET", "POST"]);
+}
+
+/// A DELETION's `DELETE`: a `204` deletes; the rule's not-found is a `404`
+/// failure that is not the route's (the deploy reports it skipped); any
+/// other `404` is `microsoft_defender_route_not_found` (microsoft-defender
+/// 1.11).
+#[test]
+fn microsoft_defender_a_deletion_reads_only_its_own_not_found_as_gone() {
+    use opentide_connectors::connector::Operation;
+    use opentide_connectors::microsoft_defender::ROUTE_NOT_FOUND;
+    let (done, methods) = deploy_fixture(
+        Operation::Delete,
+        &update(),
+        vec![Call::Delete(204, String::new())],
+    );
+    assert!(done.is_ok(), "{done:?}");
+    assert_eq!(methods, ["DELETE"]);
+    for said in [
+        graph_not_found(),
+        format!(
+            r#"{{"error":{{"message":"RULE {} DOES NOT EXIST"}}}}"#,
+            FIXTURE_ID.to_uppercase()
+        ),
+    ] {
+        let (done, _) = deploy_fixture(
+            Operation::Delete,
+            &update(),
+            vec![Call::Delete(404, said.clone())],
+        );
+        let failed = done.unwrap_err();
+        assert_eq!(failed.failure.status, Some(404), "{said}");
+        assert_ne!(failed.failure.code, ROUTE_NOT_FOUND, "{said}");
+    }
+    for body in route_404s() {
+        let (done, methods) = deploy_fixture(
+            Operation::Delete,
+            &update(),
+            vec![Call::Delete(404, body.clone())],
+        );
+        let failed = done.unwrap_err();
+        assert_eq!(failed.failure.code, ROUTE_NOT_FOUND, "{body}");
+        assert_eq!(failed.failure.status, Some(404));
+        assert_eq!(methods, ["DELETE"]);
+    }
+}
+
+/// `retire-staging`'s delete of the fixture rule against *calls*.
+fn retire_fixture(
+    calls: Vec<Call>,
+) -> Result<opentide_connectors::connector::Retired, opentide_connectors::connector::DeployError> {
+    use opentide_connectors::connector::{Deployer, StagedDelete};
+    let tenant = fixture_tenant(calls);
+    let request = StagedDelete::new(FIXTURE_ID, "00000000-0000-4000-8003-0000000000d0");
+    let done = block_on(async {
+        MicrosoftDefender::new()
+            .retire_staged(tenant.cx(), &request)
+            .await
+    })
+    .unwrap();
+    assert_eq!(tenant.verify(), Vec::new());
+    done
+}
+
+/// A retire's `DELETE`: a `204` is deleted, the rule's not-found is gone,
+/// and any other `404` fails the copy with
+/// `microsoft_defender_route_not_found` (microsoft-defender 1.11).
+#[test]
+fn microsoft_defender_a_retire_reads_only_its_own_not_found_as_gone() {
+    use opentide_connectors::connector::Retired;
+    use opentide_connectors::microsoft_defender::ROUTE_NOT_FOUND;
+    assert!(matches!(
+        retire_fixture(vec![Call::Delete(204, String::new())]),
+        Ok(Retired::Deleted)
+    ));
+    assert!(matches!(
+        retire_fixture(vec![Call::Delete(404, graph_not_found())]),
+        Ok(Retired::Gone)
+    ));
+    for body in route_404s() {
+        let failed = retire_fixture(vec![Call::Delete(404, body.clone())]).unwrap_err();
+        assert_eq!(failed.failure.code, ROUTE_NOT_FOUND, "{body}");
+        assert_eq!(failed.failure.status, Some(404));
+    }
 }
 
 /// What a dry run with credentials learns of the fixture rule with *body*
@@ -1245,12 +1449,18 @@ fn microsoft_defender_a_dry_run_reads_and_never_writes() {
         sent,
         changed: changed.iter().map(|path| (*path).to_owned()).collect(),
     };
-    // 404: a real run creates it; a DISABLEMENT finds nothing to disable.
+    // 404: a real run creates it, whatever the body; a DISABLEMENT finds
+    // nothing to disable on the rule's not-found, and fails on another 404.
     let (done, methods) = preview_fixture(&update(), false, vec![Call::Get(404, String::new())]);
     assert_eq!(done.unwrap(), just(Sent::Created, &[]));
     assert_eq!(methods, ["GET"]);
-    let (done, _) = preview_fixture(&update(), true, vec![Call::Get(404, String::new())]);
+    let (done, _) = preview_fixture(&update(), true, vec![Call::Get(404, graph_not_found())]);
     assert_eq!(done.unwrap(), just(Sent::Absent, &[]));
+    let (done, _) = preview_fixture(&update(), true, vec![Call::Get(404, String::new())]);
+    assert_eq!(
+        done.unwrap_err().failure.code,
+        microsoft_defender::ROUTE_NOT_FOUND
+    );
     // Held as the body has it, in Graph's own form: unchanged.
     let (done, methods) = preview_fixture(&update(), false, vec![Call::Get(200, stored(|_| {}))]);
     assert_eq!(done.unwrap(), just(Sent::Unchanged, &[]));
@@ -1473,6 +1683,8 @@ fn microsoft_defender_a_404_naming_the_rule_is_a_missing_rule() {
 fn microsoft_defender_a_404_of_the_route_or_a_refusal_is_not_a_missing_rule() {
     use opentide_connectors::connector::{AuditFailure, Expect};
     let other = r#"{"error":{"code":"NotFound","message":"Resource not found for the segment 'detectionRule'."}}"#;
+    let routes = route_404s();
+    let (asp_net, proxy) = (routes[0].clone(), routes[2].clone());
     for (status, body, class, stops, reason) in [
         (
             404,
@@ -1484,6 +1696,20 @@ fn microsoft_defender_a_404_of_the_route_or_a_refusal_is_not_a_missing_rule() {
         (
             404,
             "",
+            AuditFailure::Route,
+            true,
+            "tenant route not found (HTTP 404)",
+        ),
+        (
+            404,
+            &asp_net,
+            AuditFailure::Route,
+            true,
+            "tenant route not found (HTTP 404)",
+        ),
+        (
+            404,
+            &proxy,
             AuditFailure::Route,
             true,
             "tenant route not found (HTTP 404)",

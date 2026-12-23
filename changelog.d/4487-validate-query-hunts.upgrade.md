@@ -1,0 +1,1 @@
+1. If CI runs `opentide validate query`, run it once before you upgrade the pipeline and fix the hunts it rejects ([#4487](https://github.com/opentidehq/opentide/issues/4487)). To let rejected queries pass while you fix them, run `opentide validate --queries warn` instead.

@@ -440,3 +440,19 @@ def test_an_objective_1_1_refuses_a_mixed_entry_and_a_reuse_that_is_no_uuid_v4()
     assert ("extra_forbidden", ("objective", "signals", 0, "reuse")) in [
         (e["type"], e["loc"]) for e in fails(m.DetectionObjective, old).errors()
     ]
+
+
+def test_a_search_takes_a_language_with_elastic_alone():
+    """#4490: `response.procedure.searches[].language`."""
+
+    def rule(**search):
+        searches = [{"purpose": "p", "query": "q", **search}]
+        return RULE | {"response": {"procedure": {"analysis": "a", "searches": searches}}}
+
+    model = m.DetectionRule_v1_1.model_validate(rule(system="elastic", language="esql"))
+    assert model.response.procedure.searches[0].language == "esql"
+    model = m.DetectionRule_v1_1.model_validate(rule(system="sentinel"))
+    assert model.response.procedure.searches[0].language is None
+    for system, language in (("elastic", "kql"), ("sentinel", "kuery")):
+        error = fails(m.DetectionRule_v1_1, rule(system=system, language=language))
+        assert "language" in str(error)
