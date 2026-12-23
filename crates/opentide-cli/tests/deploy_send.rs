@@ -6332,9 +6332,10 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
         // recorded id, or whose definition is lost, is looked up here).
         wiremock::Mock::given(method("GET"))
             .and(path("/api/events/definitions/paginated"))
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({"total": 0, "count": 0, "event_definitions": []}),
-            ))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(graylog_page(&serde_json::json!([]))),
+            )
             .mount(&server)
             .await;
         wiremock::Mock::given(method("POST"))
@@ -6402,6 +6403,23 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
     server
 }
 
+/// A whole listing of `definitions` in one page, as Graylog answers
+/// `GET /api/events/definitions/paginated` (recorded from 6.3.5 and 7.2.2:
+/// `crates/opentide-connectors/tests/fixtures/graylog/`).
+fn graylog_page(definitions: &serde_json::Value) -> serde_json::Value {
+    let total = definitions.as_array().map_or(0, Vec::len);
+    serde_json::json!({
+        "query": "",
+        "pagination": {"total": total, "count": total, "page": 1, "per_page": 100},
+        "total": total,
+        "sort": "title",
+        "order": "asc",
+        "elements": definitions,
+        "attributes": [],
+        "defaults": {"sort": {"id": "title", "direction": "ASC"}},
+    })
+}
+
 /// The listing of a tenant that holds no event definition: where a rule
 /// with no recorded id is looked up by its marker.
 async fn graylog_empty_listing(server: &wiremock::MockServer) {
@@ -6409,9 +6427,8 @@ async fn graylog_empty_listing(server: &wiremock::MockServer) {
     wiremock::Mock::given(method("GET"))
         .and(path("/api/events/definitions/paginated"))
         .respond_with(
-            wiremock::ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({"total": 0, "count": 0, "event_definitions": []}),
-            ),
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(graylog_page(&serde_json::json!([]))),
         )
         .mount(server)
         .await;
@@ -14765,17 +14782,11 @@ async fn graylog_adopt_mounts(server: &wiremock::MockServer, listed: serde_json:
         .expect(1)
         .mount(server)
         .await;
-    let total = listed.as_array().map_or(0, Vec::len);
     wiremock::Mock::given(method("GET"))
         .and(path("/api/events/definitions/paginated"))
         .and(query_param("page", "1"))
         .and(query_param("per_page", "100"))
-        .respond_with(
-            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "total": total, "count": total, "page": 1, "per_page": 100,
-                "event_definitions": listed,
-            })),
-        )
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(graylog_page(&listed)))
         .expect(1)
         .mount(server)
         .await;
