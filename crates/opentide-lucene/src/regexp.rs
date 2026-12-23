@@ -4006,27 +4006,25 @@ fn alphabet(t: &Automaton) -> Vec<u32> {
         s += 1;
     }
     points.sort_unstable();
-    // `Vec::dedup`: the first of each run of equal points stays.
-    if points.len() > 1 {
-        let len = points.len();
-        let mut w = 1;
-        let mut r = 1;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                points.len() == len,
-                1 <= w <= r <= len,
-            decreases len - r,
-        ))]
-        while r < len {
-            if points[r] != points[w - 1] {
-                let p = points[r];
-                points.set(w, p);
-                w += 1;
-            }
-            r += 1;
+    // `Vec::dedup`: the first of each run of equal points stays (none or one point: all of them).
+    let len = points.len();
+    let mut w = 1;
+    let mut r = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            points.len() == len,
+            1 <= w <= r,
+        decreases len - r,
+    ))]
+    while r < len {
+        if points[r] != points[w - 1] {
+            let p = points[r];
+            points.set(w, p);
+            w += 1;
         }
-        points.truncate(w);
+        r += 1;
     }
+    points.truncate(w);
     points
 }
 

@@ -366,6 +366,7 @@ mod tests {
                     | "datadog"
                     | "exabeam"
                     | "sysdig"
+                    | "harfanglab"
                     | "elastic"
                     | "splunk"
                     | "sentinel"
