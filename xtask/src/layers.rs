@@ -1185,6 +1185,7 @@ mod tests {
         ("xtask-verus", &[]),
         ("opentide-fuzz", &[]),
         ("opentide-fuzz-engine", &[]),
+        ("opentide-ci-anchor", &[]),
         (
             "opentide-schema",
             &[

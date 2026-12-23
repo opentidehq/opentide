@@ -45,6 +45,7 @@ members = [
     "crates/opentide-fuzz-engine",
     "bindings/python",
     "bindings/node",
+    "crates/opentide-ci-anchor",
     "xtask/verus",
     "xtask",
 ]

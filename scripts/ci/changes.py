@@ -366,19 +366,19 @@ FEATURES: Mapping[str, str] = {
     "opentide/plugins,opentide/queries",
 }
 
-#: Built with the affected crates on a pull request, never run unless
-#: affected: their dev-dependencies turn on third-party features (tokio's
-#: `test-util`; getrandom's `std` and `sys_rng`, through proptest) that the
-#: push's `--workspace` build, which saves the compiler cache, resolves with.
-#: Without them a leaf change resolved tokio and getrandom differently, and
-#: every crate above them (hyper, reqwest, rmcp, tempfile, uuid,
-#: opentide-schema...) hashed differently and missed the cache: measured on a
-#: one-line change in opentide-yara, 2026-11-14, 254 s of third-party compiles
-#: and opentide-schema's 65 s on the critical path. With them, every unit a
-#: pull request builds is one the push built: check with
-#: `cargo tree -e normal,build,dev -f '{p} {f}'` on `--workspace` and on a
-#: pull request's packages.
-ANCHORS = ("opentide-connectors", "opentide-workspace")
+#: Built with each shard's crates: an unpublished crate with no code, whose dependencies turn on the
+#: third-party features the push's `--workspace` build resolves with. A library's features are in
+#: its cache key, so without it a shard compiles, for minutes, what the push's cache holds under
+#: other features. scripts/ci/anchor_drift.py (a step of `engine-lint`) holds it to the workspace.
+ANCHOR = "opentide-ci-anchor"
+
+#: The crates that build opentide-analysis without the `queries` feature opentide-cli asks it for: a
+#: shard of one turns it on through a feature of the anchor. Not one of its defaults, or every
+#: shard would compile every query language.
+SHARD_FEATURES: Mapping[str, str] = dict.fromkeys(
+    ("opentide-analysis", "opentide-connectors", "opentide-lsp", "opentide-wasm"),
+    f"{ANCHOR}/queries",
+)
 
 #: The Rust tests of a pull request run in up to SHARDS jobs (ci.yml's `rust-tests`), each building
 #: and testing its share of the affected crates: sccache caches no test binary, and the test
@@ -451,7 +451,7 @@ class Plan:
     proofs: set[str] | None = None
 
     def shards(self, members: list[str]) -> list[dict[str, str]]:
-        """`rust-tests`' matrix: what each job builds (its crates and the anchors) and the
+        """`rust-tests`' matrix: what each job builds (its crates and the anchor) and the
         nextest filter of the tests it runs (its crates'). A full run is one job: the whole
         workspace, which saves the compiler cache."""
         if not self.crates:
@@ -462,20 +462,20 @@ class Plan:
                     "name": "all",
                     "crates": " ".join(members),
                     "packages": "--workspace",
-                    "features": _features(members),
+                    "features": features(members),
                     "filter": "all()",
                 }
             ]
         out = []
         groups = shard_crates(self.crates)
         for index, group in enumerate(groups, 1):
-            built = sorted(set(group) | (set(ANCHORS) & set(members)))
+            built = built_with(*group)
             out.append(
                 {
                     "name": f"{index}/{len(groups)}",
                     "crates": " ".join(group),
                     "packages": " ".join(f"-p {c}" for c in built),
-                    "features": _features(built),
+                    "features": features(built, SHARD_FEATURES),
                     "filter": " | ".join(f"package(={c})" for c in group),
                 }
             )
@@ -524,8 +524,15 @@ def _bool(value: bool) -> str:
     return "true" if value else "false"
 
 
-def _features(crates: Iterable[str]) -> str:
-    chosen = [FEATURES[c] for c in sorted(crates) if c in FEATURES]
+def built_with(*crates: str) -> list[str]:
+    """What a shard of *crates* compiles: them and the anchor."""
+    return sorted({*crates, ANCHOR})
+
+
+def features(crates: Iterable[str], *more: Mapping[str, str]) -> str:
+    """The `--features` argument of a build of *crates*: FEATURES', and *more*'s (a shard's:
+    SHARD_FEATURES)."""
+    chosen = {table[c]: None for table in (FEATURES, *more) for c in sorted(crates) if c in table}
     return f"--features {','.join(chosen)}" if chosen else ""
 
 
@@ -737,7 +744,7 @@ def plan_run(env: Mapping[str, str], metadata: Mapping[str, Any]) -> Plan:
 def all_features(metadata: Mapping[str, Any]) -> str:
     """The test features of the whole workspace (a full run's `features` output)."""
     dirs, _ = workspace_graph(metadata)
-    return _features(dirs)
+    return features(dirs)
 
 
 def main(argv: list[str]) -> int:
