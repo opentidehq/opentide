@@ -262,8 +262,10 @@ const fn exact(key: &'static str) -> Compared {
     }
 }
 
-/// An override a body sends only when the rule sets it: left out, the tenant
-/// keeps whatever it holds (#4208).
+/// A member the tenant keeps when the body leaves it out or sends it `null`. No HarfangLab member
+/// is one since the overrides are sent `null` to clear them (#4297); the comparison still knows
+/// the case, which its tests hold.
+#[cfg(test)]
 const fn kept(key: &'static str) -> Compared {
     Compared {
         key,
@@ -289,8 +291,8 @@ pub const SIGMA_PROFILE: [Compared; 10] = [
     exact("hl_status"),
     exact("block_on_agent"),
     exact("quarantine_on_agent"),
-    kept("rule_confidence_override"),
-    kept("rule_level_override"),
+    exact("rule_confidence_override"),
+    exact("rule_level_override"),
 ];
 
 /// What a YARA file's body writes and the tenant keeps on the file: a Sigma rule's members but
@@ -309,8 +311,8 @@ pub const YARA_PROFILE: [Compared; 9] = [
     exact("hl_status"),
     exact("block_on_agent"),
     exact("quarantine_on_agent"),
-    kept("rule_confidence_override"),
-    kept("rule_level_override"),
+    exact("rule_confidence_override"),
+    exact("rule_level_override"),
 ];
 
 /// The members [`unchanged`] compares for a rule of *kind*.
@@ -398,8 +400,9 @@ pub const SIGMA_DRIFT: crate::drift::Profile = drift_profile(&SIGMA_KEYS, &SIGMA
 pub const YARA_DRIFT: crate::drift::Profile = drift_profile(&YARA_KEYS, &YARA_REQUIRED);
 
 /// A sent member the tenant does not answer is a difference even when its value is empty
-/// (`false`), as [`unchanged`] has it; `source_id` alone may be sent `null`.
-const SIGMA_REQUIRED: [&str; 9] = [
+/// (`false`), as [`unchanged`] has it; `source_id` and the two overrides may be sent `null`, which
+/// a missing member matches (#4297).
+const SIGMA_REQUIRED: [&str; 7] = [
     "name",
     "content",
     "enabled",
@@ -407,20 +410,16 @@ const SIGMA_REQUIRED: [&str; 9] = [
     "hl_status",
     "block_on_agent",
     "quarantine_on_agent",
-    "rule_confidence_override",
-    "rule_level_override",
 ];
 
 /// [`SIGMA_REQUIRED`] for a YARA file.
-const YARA_REQUIRED: [&str; 8] = [
+const YARA_REQUIRED: [&str; 6] = [
     "name",
     "content",
     "global_state",
     "hl_status",
     "block_on_agent",
     "quarantine_on_agent",
-    "rule_confidence_override",
-    "rule_level_override",
 ];
 
 /// The drift profile of a kind that compares *owned* and requires *required*.
@@ -445,7 +444,7 @@ const fn drift_profile(
         sets: &[],
         trim_end: false,
         final_newlines: &["content"],
-        kept: &["rule_confidence_override", "rule_level_override"],
+        kept: &[],
         secrets: &[],
     }
 }

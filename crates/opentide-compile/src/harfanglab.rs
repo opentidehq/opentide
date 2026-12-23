@@ -198,12 +198,17 @@ fn insert_settings(body: &mut Object, settings: &Common) {
         "quarantine_on_agent".into(),
         Json::Bool(settings.response.quarantine_on_agent),
     );
-    if let Some(confidence) = settings.confidence_override {
-        body.insert("rule_confidence_override".into(), confidence.into());
-    }
-    if let Some(level) = settings.level_override {
-        body.insert("rule_level_override".into(), level.into());
-    }
+    // An override the rule does not set is sent `null`, which clears one an earlier deploy set;
+    // left out, the tenant keeps it, and `""` is stored as an empty override (#4297, recorded on
+    // a HarfangLab 6.3.25 tenant for both kinds).
+    body.insert(
+        "rule_confidence_override".into(),
+        settings.confidence_override.map_or(Json::Null, Json::from),
+    );
+    body.insert(
+        "rule_level_override".into(),
+        settings.level_override.map_or(Json::Null, Json::from),
+    );
 }
 
 /// A selection's match value as the Sigma rule writes it.
