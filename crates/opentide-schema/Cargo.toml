@@ -10,8 +10,8 @@ authors.workspace = true
 description = "opentide engine component: the Tide model as Rust code (serde, garde, schemars). Internal: depend on the opentide facade."
 readme = "../COMPONENT.md"
 # Published by the release train (publish.yml, UC-5.5), for the facade. The
-# vocabularies and configurations it compiles in come from src/opentide/data
-# (build.rs, OPENTIDE_ASSETS), which `release.py vendor` copies into the package.
+# vocabularies and configurations it compiles in come from src/opentide/data,
+# and the models' schemas from data/catalogs/tide/models (build.rs, OPENTIDE_ASSETS), which `release.py vendor` copies into the package.
 
 [lints]
 workspace = true

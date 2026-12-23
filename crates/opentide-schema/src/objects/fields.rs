@@ -1,9 +1,10 @@
 //! What the object models say about their fields, read from their JSON
 //! Schemas: the fields that play a catalogue role ([`role_paths`]) and a
-//! field's own `tide.*` keys. The schemas are read once, on first use.
+//! field's own `tide.*` keys. Each schema is read once, on its first use.
 
 use std::sync::OnceLock;
 
+use schemars::Schema;
 use serde_json::Value;
 
 use crate::generate::model_schemas::schema;
@@ -19,32 +20,23 @@ pub const OBJECT_REVISIONS: [&str; 6] = [
     "objective::1.1",
 ];
 
-/// The object revisions with a model, by identifier, each with its schema.
-fn models() -> &'static [(&'static str, Value)] {
-    static MODELS: OnceLock<Vec<(&'static str, Value)>> = OnceLock::new();
-    MODELS.get_or_init(|| {
-        OBJECT_REVISIONS
-            .into_iter()
-            .filter_map(|id| Some((id, schema(id)?.to_value())))
-            .collect()
-    })
-}
-
 /// The JSON Schema of the object revision `identifier` (`rule::1.1`), when
-/// it has a model.
+/// it has a model. Each is read on its own first use.
 pub fn model_schema(identifier: &str) -> Option<&'static Value> {
-    models()
-        .iter()
-        .find(|(id, _)| *id == identifier)
-        .map(|(_, schema)| schema)
+    static SCHEMAS: [OnceLock<Option<Value>>; OBJECT_REVISIONS.len()] =
+        [const { OnceLock::new() }; OBJECT_REVISIONS.len()];
+    let index = OBJECT_REVISIONS.iter().position(|id| *id == identifier)?;
+    SCHEMAS[index]
+        .get_or_init(|| schema(identifier).map(Schema::to_value))
+        .as_ref()
 }
 
 /// The schema of the newest object revision of `family` that has a model.
 pub fn newest_model_schema(family: &str) -> Option<&'static Value> {
-    models()
-        .iter()
-        .filter(|(id, _)| id.split_once("::").is_some_and(|(f, _)| f == family))
-        .max_by_key(|(id, _)| {
+    OBJECT_REVISIONS
+        .into_iter()
+        .filter(|id| id.split_once("::").is_some_and(|(f, _)| f == family))
+        .max_by_key(|id| {
             id.rsplit_once("::")
                 .and_then(|(_, version)| version.split_once('.'))
                 .map(|(major, minor)| {
@@ -54,7 +46,7 @@ pub fn newest_model_schema(family: &str) -> Option<&'static Value> {
                     )
                 })
         })
-        .map(|(_, schema)| schema)
+        .and_then(model_schema)
 }
 
 /// The paths of the fields that play `role` in the revision `identifier`,
@@ -67,9 +59,9 @@ pub fn role_paths(identifier: Option<&str>, role: FieldRole) -> &'static [Vec<St
     static TABLE: OnceLock<Table> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         type Found = Vec<(&'static str, Vec<(Vec<String>, FieldRole)>)>;
-        let found: Found = models()
-            .iter()
-            .map(|(id, schema)| (*id, fields_with_roles(schema)))
+        let found: Found = OBJECT_REVISIONS
+            .into_iter()
+            .filter_map(|id| Some((id, fields_with_roles(model_schema(id)?))))
             .collect();
         let mut table: Table = Vec::new();
         for role in FieldRole::ALL {

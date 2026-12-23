@@ -42,7 +42,7 @@ A parse at run time is what a dataset costs most. Where a model is plain data, t
 | The Azure Monitor tables' columns (`data/catalogs/kql/azure-monitor/tables.toml`) | `opentide-kql`'s `catalog_model.rs`, `kql_azure_shards.rs` (#1767) | The heads (35 KB) are one blob and the columns are 30 shards of 32 tables (299 KB): the first KQL answer decodes the shards of the tables the query names, not all 27,237 columns |
 | The CQL, Falco, Exabeam, ES\|QL, SPL, YARA, YARA-L and Datadog catalogs (`data/catalogs/<language>/*.toml`) | Each crate's `catalog_model.rs` | The first query or rule of the language read them item by item (ADR 0013), the larger part of its first answer |
 
-The models' JSON Schemas (`data/catalogs/tide/models/*.json`, 1.3 MB) are stored as compressed text. They are what schemars derives, written by `cargo xtask codegen` so that no program carries the deriving code ([#4263](./perf-wasi-cold-start-2026-11-22.md#the-models-schemas-are-data-not-code-4263)).
+The models' JSON Schemas (`data/catalogs/tide/models/*.json`, 1.3 MB) are stored as compressed text. They are what schemars derives, written by `cargo xtask codegen` so that no program but the Python extension (`model_json_schema`) carries the deriving code ([#4263](./perf-wasi-cold-start-2026-11-22.md#the-models-schemas-are-data-not-code-4263)).
 
 Not pre-parsed: the small catalogs read once and cheaply (EQL, Carbon Black's Lucene fields, the ECS fields), which are stored as compressed text.
 

@@ -638,6 +638,20 @@ mod tests {
     }
 
     #[test]
+    fn a_model_schema_no_model_derives_is_stale() {
+        let mut names = model_schemas::NAMES.map(model_schemas::file_name).to_vec();
+        assert!(stale_model_schemas(&names).is_empty());
+        names.push("rule.0.9.json".to_owned());
+        assert_eq!(
+            stale_model_schemas(&names),
+            [format!(
+                "{}/rule.0.9.json: no model derives it; remove it",
+                model_schemas::FOLDER
+            )]
+        );
+    }
+
+    #[test]
     fn enum_essays_are_shortened_in_the_committed_schemas() {
         let many: Vec<Value> = (0..=ENUM_DOC_MAX)
             .map(|n| Value::from(n.to_string()))

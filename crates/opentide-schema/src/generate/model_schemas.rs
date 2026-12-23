@@ -8,10 +8,13 @@
 //! the linker drops the deriving code from it. A test here and `cargo xtask codegen --check` fail
 //! when a file is not what its model derives.
 //!
-//! So a program must not reach a model's `JsonSchema` itself: ask here.
+//! So a program must not reach a model's `JsonSchema` itself: ask here. The Python extension alone
+//! still derives them, for `model_json_schema` on each of its classes.
 //!
 //! A new model needs its row in [`NAMES`], `text` and [`derived`], and a file for the build script
 //! to find: write `{}` in it, then run `cargo xtask codegen`.
+//!
+//! Verus: out of scope (rule 3): a finite table, each row's file held to its model by a test
 
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema};
@@ -99,6 +102,10 @@ pub fn file_name(name: &str) -> String {
 }
 
 /// The compiled-in text of the schema `name`, or `None` for a name not in [`NAMES`].
+#[expect(
+    clippy::too_many_lines,
+    reason = "one row a schema: the build script reads each path as a literal"
+)]
 fn text(name: &str) -> Option<&'static str> {
     Some(match name {
         "rule::1.0" => opentide_dataset::text!("data/catalogs/tide/models/rule.1.0.json"),

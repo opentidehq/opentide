@@ -60,7 +60,7 @@ pub fn configuration_schema_name(file_key: &str) -> String {
 /// The JSON Schema of one configuration file,
 /// or `None` for a key that names no model.
 pub fn configuration_schema(file_key: &str) -> Option<Value> {
-    if !file_key.ends_with(".toml") {
+    if !file_keys().iter().any(|key| key == file_key) {
         return None;
     }
     let mut schema = model_schemas::schema(file_key)?;

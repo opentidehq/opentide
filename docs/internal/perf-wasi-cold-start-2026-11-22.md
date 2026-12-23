@@ -326,7 +326,7 @@ Measured on one 4 vCPU Xeon @ 2.10 GHz, wasmtime 38.0.3 with its cache warm, bui
 | Module | `--version` | Start to first diagnostics, small (18 runs) |
 |---|---:|---:|
 | `wasi-lsp` as shipped (opt-level `s`) | 157 ms | 229 ms |
-| `wasm-opt -Oz` on it (14.0 to 13.1 MB) | 150 ms | 221 ms |
+| `wasm-opt -Oz` on it (14.8 to 13.1 MB; 14.0 MB if `wasm-opt` only rewrites it) | 150 ms | 221 ms |
 | `wasm-opt -Os` / `-O2` | not measured | 241 / 239 ms |
 | opt-level `z` | 154 ms | 257 ms |
 | as shipped, `wasmtime run -D address-map=n` | 113 ms | not measured |
@@ -346,7 +346,8 @@ So what the module itself can do is hold fewer functions.
 
 The largest group of functions was schemars': 1.1 MB of the 10.7 MB of code derived the models' JSON Schemas, one
 function for each model and field type. The schemas are constant. `cargo xtask codegen` now derives them
-and writes `data/catalogs/tide/models/`, and every program reads those files, compressed like the other datasets
+and writes `data/catalogs/tide/models/`, and programs read those files, compressed like the other datasets; only the
+Python extension still derives them, for `model_json_schema`
 (`opentide_schema::generate::model_schemas`). A test and `codegen --check` hold each file to its model.
 
 | | Before | After |
