@@ -14488,6 +14488,65 @@ fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
     assert_eq!(shard_of(ws.path(), uuid), "");
 }
 
+/// Row 3c, a second pull request: 7 renamed the rule the shard binds (43
+/// replaces 42), and 41's run uses 43, in policy 102 where the record still
+/// says 101. The record then lists both changes, policy 102, and still the
+/// rule 43 replaces.
+#[test]
+fn sysdig_a_second_pull_request_is_listed_on_a_rename_of_the_shards_rule() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(101, &["Old rule"]), (102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000317";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let shard = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let run = || {
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(stand.rules(), ["42", "43"], "{err}");
+    };
+    run();
+    // The record as pull request 7's run would have left it, with the rule in
+    // policy 101 then.
+    write_record(
+        ws.path(),
+        uuid,
+        "sysdig",
+        "lab",
+        r#"{"id": "43", "name": "Recorded rule", "policies": [101], "replaces": "42", "replaces_name": "Old rule"}"#,
+    );
+    let path = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{uuid}.json"));
+    let first = record_of(ws.path(), uuid)
+        .replace("\"number\": 41", "\"number\": 7")
+        .replace("/pull/41", "/pull/7");
+    std::fs::write(&path, first).unwrap();
+    run();
+    let record: serde_json::Value = serde_json::from_str(&record_of(ws.path(), uuid)).unwrap();
+    let binding = &record["platforms"]["sysdig"]["lab"];
+    assert_eq!(binding["id"], "43", "{record}");
+    assert_eq!(binding["replaces"], "42", "{record}");
+    assert_eq!(binding["policies"], serde_json::json!([102]), "{record}");
+    let changes = record["changes"]["sysdig"]["lab"].as_array().unwrap();
+    let numbers: Vec<_> = changes.iter().map(|change| &change["number"]).collect();
+    assert_eq!(numbers, [7, 41], "{record}");
+    assert_eq!(shard_of(ws.path(), uuid), shard);
+}
+
 /// A pull request rerun of a rule whose `from: signals` query names another
 /// rule: both bound in their inflight id records by an earlier run of the
 /// pull request, not the shard. The rule naming the other filters on the id
