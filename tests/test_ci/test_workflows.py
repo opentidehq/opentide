@@ -34,12 +34,9 @@ WRITES = {
     ("ci.yml", "python"): {"checks", "code-quality"},  # test report, coverage upload
     ("nightly.yml", "report"): {"issues"},  # the nightly-failure issue
     ("mutants.yml", "survivors"): {"issues"},  # an issue per pull request with survivors
-    # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
-    ("nightly.yml", "fuzz"): {"issues"},
-    # Likewise for platform-e2e.yml, whose `report` files the one tracking issue.
+    # The cap on platform-e2e.yml's jobs: only its `report`, the one tracking issue's, uses it.
     ("nightly.yml", "platform-e2e"): {"issues"},
     ("platform-e2e.yml", "report"): {"issues"},
-    ("fuzz-weekly.yml", "weekly"): {"issues"},
     ("engine-fuzz.yml", "report"): {"issues"},
     ("engine-fuzz-weekly.yml", "replay-report"): {"issues"},
     ("engine-fuzz-weekly.yml", "differential-report"): {"issues"},
@@ -490,7 +487,6 @@ def test_each_workflow_has_one_cadence_and_ci_calls_none() -> None:
         "bench.yml",
         "oracle.yml",
         "platform-e2e.yml",
-        "engine-fuzz.yml",
         "release-check.yml",
         "release-pipeline.yml",
     } <= called
@@ -822,12 +818,12 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     """Every target runs through the plan (xtask/fuzz.toml, held to the harness by a Rust test),
     only `report` writes, and nothing in it runs on a pull request or a push."""
     workflow = load(WORKFLOWS / "engine-fuzz.yml")
-    assert set(triggers(workflow)) == {"workflow_call", "workflow_dispatch"}
-    for on in ("workflow_call", "workflow_dispatch"):
-        assert {"minutes", "targets"} <= set(triggers(workflow)[on]["inputs"])
+    assert set(triggers(workflow)) == {"schedule", "workflow_dispatch"}
+    assert {"minutes", "targets"} <= set(triggers(workflow)["workflow_dispatch"]["inputs"])
     jobs = workflow["jobs"]
     assert set(jobs) == {
         "plan",
+        "engine",
         "fuzz",
         "merge",
         "throughput",
@@ -863,32 +859,46 @@ def test_the_nightly_fuzz_is_planned_from_the_classes_and_files_issues_in_one_jo
     assert upload["if"] == "always()" and upload["with"]["retention-days"] == 30
     text = "\n".join(step for _, step in runs(WORKFLOWS / "engine-fuzz.yml"))
     assert "--file-issues" in text and '"${GITHUB_REF}" == "refs/heads/development"' in text
-    # The caller's job caps every job here: it grants what they ask, and the nightly's
-    # report names the workflow among those that write.
-    caller = load(WORKFLOWS / "nightly.yml")["jobs"]["fuzz"]
-    assert caller["uses"] == "./.github/workflows/engine-fuzz.yml"
-    assert caller["permissions"] == {"contents": "read", "actions": "read", "issues": "write"}
+
+
+def test_the_fuzz_shards_start_the_engine_one_job_built() -> None:
+    """19 shards compiled the engine for about 13 minutes each: `engine` builds it once, the
+    shards download it and compile nothing."""
+    jobs = load(WORKFLOWS / "engine-fuzz.yml")["jobs"]
+    build = next(s for s in jobs["engine"]["steps"] if s.get("name") == "Build the engine")
+    assert "cargo xtask fuzz build" in build["run"]
+    shard = jobs["fuzz"]
+    assert shard["needs"] == ["plan", "engine"]
+    given = {"OPENTIDE_XTASK": "xtask", "OPENTIDE_FUZZ_ENGINE": "opentide-fuzz-engine"}
+    for variable, binary in given.items():
+        assert shard["env"][variable] == f"${{{{ github.workspace }}}}/fuzz-bin/{binary}"
+        assert binary in build["run"]
+    source = (ROOT / "xtask" / "src" / "fuzz" / "mod.rs").read_text(encoding="utf-8")
+    assert 'ENGINE_VAR: &str = "OPENTIDE_FUZZ_ENGINE"' in source
+    [name] = {
+        s["with"]["name"]
+        for job in (jobs["engine"], shard)
+        for s in job["steps"]
+        if s.get("with", {}).get("path") == "fuzz-bin"
+    }
+    assert name == "fuzz-engine"
+    assert any(s.get("run") == "chmod +x fuzz-bin/*" for s in shard["steps"])
+    assert not any("rust-setup" in str(s.get("uses", "")) for s in shard["steps"])
+    # The benchmark's engines hold a bug each: every one is its own build.
+    assert "OPENTIDE_FUZZ_ENGINE" not in jobs["history"]["env"]
 
 
 def test_the_weekly_run_has_a_schedule_and_one_history_job_per_patch() -> None:
-    """#2782: the weekly schedule is fuzz-weekly.yml's, the benchmark's matrix lists each
+    """#2782: Sunday's schedule selects the weekly mode, the benchmark's matrix lists each
     `history/<issue>.patch`, and the record is carried as an artifact, never committed."""
     workflow = load(WORKFLOWS / "engine-fuzz.yml")
-    weekly = load(WORKFLOWS / "fuzz-weekly.yml")
-    assert set(triggers(weekly)) == {"schedule", "workflow_dispatch"}
-    assert len(triggers(weekly)["schedule"]) == 1
-    caller = weekly["jobs"]["weekly"]
-    assert caller["uses"] == "./.github/workflows/engine-fuzz.yml"
-    assert caller["with"]["mode"] == "weekly"
-    assert caller["permissions"] == {"contents": "read", "actions": "read", "issues": "write"}
-    assert set(triggers(weekly)["workflow_dispatch"]["inputs"]) == {
-        "minutes",
-        "targets",
-        "week",
-        "history-minutes",
-    }
-    for on in ("workflow_call", "workflow_dispatch"):
-        assert {"mode", "week", "history-minutes"} <= set(triggers(workflow)[on]["inputs"])
+    nightly, sunday = (entry["cron"] for entry in triggers(workflow)["schedule"])
+    assert nightly.endswith(" * * *") and sunday.endswith(" * * 0")
+    mode = workflow["jobs"]["plan"]["env"]["MODE"]
+    assert f"github.event.schedule == '{sunday}' && 'weekly'" in mode
+    assert mode.startswith("${{ inputs.mode || ") and mode.endswith(" || 'nightly' }}")
+    inputs = set(triggers(workflow)["workflow_dispatch"]["inputs"])
+    assert {"mode", "week", "history-minutes"} <= inputs
     import tomllib
 
     history = ROOT / "crates" / "opentide-fuzz" / "history"

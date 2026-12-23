@@ -8,14 +8,15 @@
 # A push already ran ci.yml's every job on the commit; the nightly adds what
 # is too slow or too wide for that: the engine's tests on macOS and Windows,
 # SDK conformance, coverage, the benchmarks, the vendor-parser oracles, the
-# fuzz targets, the proofs' rustdoc, and every package on every target
-# (release-check.yml, without the antivirus gate) with the Windows CLI smoke
-# and the vscode-extension check on its assets. Mutation testing is mutants.yml's.
+# proofs' rustdoc, and every package on every target (release-check.yml,
+# without the antivirus gate) with the Windows CLI smoke and the
+# vscode-extension check on its assets. Mutation testing is mutants.yml's and
+# fuzzing engine-fuzz.yml's, each on a schedule of its own.
 #
-# It calls coverage.yml, bench.yml, oracle.yml, platform-e2e.yml, engine-fuzz.yml and
+# It calls coverage.yml, bench.yml, oracle.yml, platform-e2e.yml and
 # release-check.yml (which calls release-pipeline.yml: two levels). Each job
-# states its own permissions; only `report` and, in engine-fuzz.yml and
-# platform-e2e.yml, `report` write (issues).
+# states its own permissions; only `report` and platform-e2e.yml's `report`
+# write (issues).
 name: Nightly
 
 on:
@@ -432,18 +433,6 @@ jobs:
       issues: write
     uses: ./.github/workflows/platform-e2e.yml
 
-  # Every fuzz target by class on the Rust engine, from the corpus the last
-  # night left as an artifact (ADR 0020): the nightly's one fuzz pass. Its
-  # `report` job opens an issue per new crash signature (issues: write), `plan`
-  # and `merge` read the last night's corpus (actions: read).
-  fuzz:
-    name: Fuzz
-    permissions:
-      contents: read
-      actions: read
-      issues: write
-    uses: ./.github/workflows/engine-fuzz.yml
-
   # The verified crates' rustdoc with every contract shown (#4122, `cargo xtask verusdoc`,
   # docs/internal/proofs.md): Verus's macros write each `requires` and `ensures` into the docs
   # in ghost mode, and Verus's `verusdoc` post-processor (not in its release; built from the
@@ -610,7 +599,6 @@ jobs:
       - throughput-drift
       - oracle
       - platform-e2e
-      - fuzz
       - verusdoc
       - packages
       - cli-windows-smoke

@@ -216,8 +216,9 @@ Git holds only `seeds/` and `regressions/`. The corpus a fuzzer grows is never c
 `xtask/fuzz.toml` gives each target a class (`deep`: 4 cores for 30 minutes; `structured`: 4 cores
 for 20 minutes, stopping after 5 minutes without a new corpus entry; `decoders`: 2 cores for 10
 minutes, stopping after 3), and `scripts/ci/nightly_fuzz.py plan` packs a class's targets into
-shards of at most 75 minutes. A shard runs `cargo xtask fuzz run <target> --cores N --minutes M
---plateau-minutes P` from the last night's corpus (the `fuzz-corpus` artifact), `cmin`, and
+shards of at most 75 minutes. The engine is built once and handed to the shards
+(`OPENTIDE_FUZZ_ENGINE` names a built engine to `cargo xtask fuzz`). A shard runs `fuzz run <target>
+--cores N --minutes M --plateau-minutes P` from the last night's corpus (the `fuzz-corpus` artifact), `cmin`, and
 `triage --json`. The merged, minimised corpus is the next night's `fuzz-corpus` (30 days); a target
 no shard reached keeps its last one. Each new crash signature opens one issue labelled
 `area:fuzzing` and `bug`, with the signature, the reproducer and the minimised input in base64; a
