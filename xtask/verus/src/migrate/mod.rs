@@ -25,7 +25,7 @@
 mod attr;
 mod body;
 mod convert;
-mod source;
+pub(crate) mod source;
 mod validate;
 mod world;
 
@@ -450,7 +450,7 @@ struct Plan {
 }
 
 /// Every `verus!` invocation among the items of a module, however deep.
-fn collect<'a>(items: &'a [Item], found: &mut Vec<&'a ItemMacro>) {
+pub(crate) fn collect<'a>(items: &'a [Item], found: &mut Vec<&'a ItemMacro>) {
     collect_in(items, &mut Vec::new(), found, &mut Vec::new());
 }
 

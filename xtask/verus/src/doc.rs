@@ -18,8 +18,15 @@
 //! which compiles the spec functions out, and a documented crate's `#[cfg(verus_keep_ghost)] use`
 //! of another crate's spec function does not resolve.
 //!
+//! A const with a contract is the exception ([`consts`]): Verus's macros write no `ensures` of an
+//! `exec const` into its docs, and rustdoc cannot evaluate its ghost-mode body, so rustdoc reads
+//! the files that have one from a rewritten copy, `<target>/verusdoc/sources`, made from the
+//! proved source on each run. A page without the contract fails the run.
+//!
 //! The result is `<target>/verusdoc/doc`, with an `index.html` of its own that lists the crates.
 //! `docs/internal/proofs.md` points at it for the exact contracts.
+
+pub mod consts;
 
 use crate::pin::Pin;
 use anyhow::{Context, Result, bail};
@@ -57,6 +64,10 @@ pub const DRIVER_ARGS: &str = " __VERUS_DRIVER_ARGS__";
 pub const DRIVER_ARGS_SEP: &str = "__VERUS_DRIVER_ARGS_SEP__";
 /// The prefix of the variable, `1`, that makes a package Verus's: without it the driver runs rustc.
 pub const DRIVER_VERIFY: &str = "__VERUS_DRIVER_VERIFY_";
+
+/// The variable that names the sources rustdoc reads in place of the workspace's
+/// ([`consts::mirror`]), for `scripts/ci/verusdoc-wrapper.sh`.
+pub const SOURCES: &str = "VERUSDOC_SOURCES";
 
 /// The package id Verus's driver keys a package's variables on: the name, the version and the
 /// first 12 hex digits of the SHA-256 of its manifest's path (`mk_package_id`).
@@ -156,6 +167,21 @@ pub fn driver_env(metadata: &str, verus: &Path) -> Result<Vec<(String, String)>>
     Ok(env)
 }
 
+/// The `src` folder, from the workspace's root, of each package of `crates` in `metadata`.
+fn crate_sources(metadata: &str, root: &Path, crates: &[&str]) -> Result<Vec<(String, PathBuf)>> {
+    let packages = crate::scope::packages(metadata, root)?;
+    crates
+        .iter()
+        .map(|name| {
+            packages
+                .iter()
+                .find(|package| package.name == *name)
+                .map(|package| ((*name).to_owned(), PathBuf::from(&package.src)))
+                .with_context(|| format!("cargo metadata has no package {name}"))
+        })
+        .collect()
+}
+
 /// The `doc/index.html` that lists the crates documented: rustdoc writes none of its own for
 /// several crates without its unstable index page.
 #[must_use]
@@ -210,6 +236,7 @@ pub fn cargo_doc(
         // The wrapper sets VERUSDOC for rustdoc alone: Verus's macros panic on what it makes
         // them write when the driver compiles a crate.
         .env_remove("VERUSDOC")
+        .env_remove(SOURCES)
         .env_remove("RUSTFLAGS")
         .env_remove("RUSTDOCFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
@@ -242,14 +269,21 @@ pub fn run(args: &DocArgs) -> Result<bool> {
              does not ship): export PATH=\"$(scripts/verusdoc-install.sh):$PATH\""
         );
     }
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map_or_else(|| root.join("target"), PathBuf::from)
+    // Absolute: cargo and the wrapper run in other directories.
+    let target = root
+        .join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
         .join("verusdoc");
     let doc = target.join("doc");
     if doc.exists() {
         std::fs::remove_dir_all(&doc).with_context(|| format!("remove {}", doc.display()))?;
     }
+    let rewritten = consts::Rewritten::of(&root, &crate_sources(&metadata, &root, &crates)?)?;
     let mut command = cargo_doc(&root, &target, &pin.verus.rust, &verus, &crates, &metadata)?;
+    if !rewritten.files.is_empty() {
+        let sources = target.join("sources");
+        consts::mirror(&root, &sources, &rewritten.files)?;
+        command.env(SOURCES, sources);
+    }
     let status = command.status().context(
         "run cargo doc (is the Rust release Verus runs on installed? scripts/verus-install.sh)",
     )?;
@@ -263,6 +297,13 @@ pub fn run(args: &DocArgs) -> Result<bool> {
         .context("run verusdoc")?;
     if !status.success() {
         println!("verusdoc: the post-processor FAILED ({status})");
+        return Ok(false);
+    }
+    let problems = consts::missing(&doc, &rewritten.consts)?;
+    for problem in &problems {
+        println!("verusdoc: {problem}");
+    }
+    if !problems.is_empty() {
         return Ok(false);
     }
     std::fs::write(doc.join("index.html"), index_page(&crates))
