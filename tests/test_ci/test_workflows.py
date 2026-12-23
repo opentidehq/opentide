@@ -1072,6 +1072,27 @@ def test_the_cross_check_uses_the_features_the_tests_build_with() -> None:
     assert declared == FACADE_FEATURES
 
 
+def test_the_stubs_job_builds_as_the_tests_do_and_saves_no_cache() -> None:
+    """Its compiles are the tests', but PyO3's: the same settings (they are in each cache key),
+    family and features. A second family for them was 773 MB of the 10 GB."""
+    jobs = ci_jobs()
+    stubs, tests = jobs["stubs"], jobs["rust-tests"]
+    for key in stubs["env"]:
+        assert stubs["env"][key] == tests["env"][key], key
+
+    def family(job: dict[str, Any]) -> str:
+        setup = next(s for s in job["steps"] if str(s.get("uses", "")).endswith("/rust-setup"))
+        return setup["with"]["cache"]
+
+    assert family(stubs) == family(tests)
+    build = next(s for s in stubs["steps"] if "cargo build" in str(s.get("run", "")))
+    assert {"opentide-native/stubs", "opentide-ci-anchor/queries", *FACADE_FEATURES.split(",")} <= (
+        set(build["env"]["FEATURES"].split(","))
+    )
+    save = next(s for s in stubs["steps"] if str(s.get("uses", "")).endswith("/sccache-save"))
+    assert save["with"]["save"] == "false"
+
+
 # --- Compiler caches -------------------------------------------------------------------
 
 

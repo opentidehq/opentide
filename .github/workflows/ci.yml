@@ -96,9 +96,8 @@ env:
 # toolchain), so that its next push is warm. sccache is content-addressed, so a
 # copy a few days old still serves every crate that did not change. Linux only.
 #
-#   build           `build`: the tests, xtask and the language server
-#   native          `native`: the `_native` extension
-#   stubs           `stubs`: the extension with PyO3's introspection, xtask
+#   build-v6        `rust-tests`: the tests, xtask and the language server; `stubs` reads it
+#   native-v3       `native`: the `_native` extension
 #   throughput      `throughput`: the throughput bench (bench profile), xtask
 #   engine-check    `engine-lint`: the workspace's clippy and rustdoc
 #   engine-variants `engine-lint-variants`: clippy without `terminal`
@@ -589,16 +588,10 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # The stubs of opentide._native.models and opentide._native.sdk, which
-  # `lint`'s ty reads, are generated from the extension (UC-1.9, ADR 0011;
-  # UC-5.2b): xtask builds it with PyO3's introspection data, as Python 3.11
-  # (the abi3 floor) sees it, and fails when a committed stub differs. When
-  # the binding, opentide-schema, the facade, the stubs or the generator
-  # change (`stubs`: scripts/ci/changes.py), and on every push.
-  # A job of its own, not a step of `native`: the Python jobs wait for
-  # `native`, and this build (xtask, then the extension in the develop
-  # profile) took 8 minutes cold (#1141's regression). Its own compiler cache:
-  # neither the profile nor PYO3_PYTHON is another job's.
+  # The committed stubs of opentide._native, which `lint`'s ty reads, against the extension's own
+  # (xtask/src/stubs.rs): built with PyO3's introspection data for Python 3.11, the abi3 floor. The
+  # tests' settings and compiler cache, which this job only reads: with the anchor's features, all
+  # but PyO3 is a crate the tests' build compiled.
   stubs:
     name: Generated stubs (_native)
     needs: changes
@@ -613,9 +606,9 @@ jobs:
       CARGO_PROFILE_DEV_STRIP: debuginfo
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
-      RUSTC_WRAPPER: sccache
+      RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci/rustc-wrapper/sccache
       SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_CACHE_SIZE: 3G
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -627,7 +620,7 @@ jobs:
         uses: ./.github/actions/rust-setup
         with:
           tools: sccache@0.19.0
-          cache: stubs
+          cache: build-v6
 
       - name: Install mold
         run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
@@ -638,17 +631,23 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Generated stubs are up to date
+      - name: Build the extension with its introspection data, and xtask
         env:
           PYO3_PYTHON: ${{ steps.python311.outputs.python-path }}
-        run: cargo xtask stubs --check
+          # `stubs`, and what the workspace turns on in the crates below (scripts/ci/changes.py).
+          FEATURES: opentide-native/stubs,opentide-ci-anchor/queries,opentide-cli/default,opentide/analysis,opentide/cli,opentide/connectors,opentide/lsp,opentide/plugins,opentide/queries
+        run: cargo build --locked -p opentide-native -p xtask -p opentide-ci-anchor --features "${FEATURES}"
 
-      - name: Save the compiler cache
+      - name: Generated stubs are up to date
+        run: target/debug/xtask stubs --check --library target/debug/lib_native.so
+
+      # `save` is `rust-tests`' alone.
+      - name: Compiler cache statistics
         if: ${{ !cancelled() }}
         uses: ./.github/actions/sccache-save
         with:
           key: ${{ steps.sccache.outputs.key }}
-          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
+          save: "false"
 
   # Each language's parse and full analysis, counted with callgrind in the
   # bench's own instructions (within 3%) and its allocator calls (within 2),
