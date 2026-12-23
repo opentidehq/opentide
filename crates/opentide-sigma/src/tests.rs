@@ -248,8 +248,9 @@ fn a_dialect_sets_the_severity_of_an_unknown_field() {
     );
 }
 
-/// HarfangLab's field families are fields of a category that lists its own, a field 6.3 added
-/// is known, and a category 6.3 added judges no field (#4197, #4198, #4199).
+/// HarfangLab's field families are fields of the categories they are attached to, a field the
+/// 6.3.25 tenant accepts is known, and a name outside them is reported, a made-up one with a
+/// family's prefix included (#4197, #4198, #4199).
 #[test]
 fn harfanglab_judges_fields_by_its_6_3_catalogue() {
     let code = codes::SIGMA_UNKNOWN_FIELD;
@@ -262,7 +263,7 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
         "ProcessParentImage",
         "ProcessGrandparentCommandLine",
         "ProcessImage",
-        "SessionId",
+        "SessionLogonType",
         "AgentVersion",
         "SignatureDetails",
     ] {
@@ -280,15 +281,15 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
         ),
         None
     );
-    // Outside a family and the category's list, a field is still reported.
-    assert_eq!(
-        severity_of(
-            &rule("process_creation", "ParentAgent"),
-            Dialect::HarfangLab,
-            code
-        ),
-        Some(Severity::Warning)
-    );
+    // Outside a family and the category's list, a field is still reported, and a family has
+    // no prefix: the tenant refuses `SessionId` and `ProcessMadeUp`.
+    for field in ["ParentAgent", "SessionId", "ProcessMadeUp"] {
+        assert_eq!(
+            severity_of(&rule("process_creation", field), Dialect::HarfangLab, code),
+            Some(Severity::Warning),
+            "{field}"
+        );
+    }
     // The standard taxonomy knows no families.
     assert_eq!(
         severity_of(
@@ -298,12 +299,25 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
         ),
         Some(Severity::Hint)
     );
-    // A category added from 6.3's documentation lists no field yet: none is judged, and the
-    // log source is known.
-    let added = rule("wmi_event", "Anything");
+    // A category added from 6.3's documentation lists the tenant's fields: the log source is
+    // known, its field is, and another name is reported.
+    let added = rule("wmi_event", "Query");
     assert_eq!(severity_of(&added, Dialect::HarfangLab, code), None);
     assert_eq!(
         severity_of(&added, Dialect::HarfangLab, codes::SIGMA_UNKNOWN_LOGSOURCE),
+        None
+    );
+    assert_eq!(
+        severity_of(&rule("wmi_event", "Anything"), Dialect::HarfangLab, code),
+        Some(Severity::Warning)
+    );
+    // The event log fields the tenant refuses are reported (#4199).
+    assert_eq!(
+        severity_of(&rule("eventlog", "Provider"), Dialect::HarfangLab, code),
+        Some(Severity::Warning)
+    );
+    assert_eq!(
+        severity_of(&rule("eventlog", "EventID"), Dialect::HarfangLab, code),
         None
     );
 }
