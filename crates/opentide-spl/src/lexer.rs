@@ -3837,9 +3837,9 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
         assert(scans_ok(*scans, s.spec_bytes(), pos + 1));
     }
     if ctx.not_search && !ctx.at_start && n - pos >= 2 {
-        // The loose comparisons are a search's: here `==` is `=` and `=`,
-        // `<>` is `<` and `>`.
-        if b[pos] == b'=' && (b[pos + 1] == b'=' || b[pos + 1] == b'>' || b[pos + 1] == b'<') {
+        // The loose comparisons are a search's: here a `=` is itself whatever follows it (`==` is
+        // `=` and `=`), and `<>` is `<` and `>`.
+        if b[pos] == b'=' {
             proof! {
                 lemma_after_ascii(s, pos as int);
             }
@@ -5973,7 +5973,7 @@ mod tests {
 
     /// `==`, `=>`, `=<` and `<>` are one operator each in a search. In the arguments of a command
     /// that takes neither a search nor an expression (`dedup`) they are their two characters, and
-    /// `<=`, an operator everywhere, stays whole.
+    /// `<=`, `=` and `<`, operators everywhere, are read whole.
     #[test]
     fn the_loose_comparisons_of_a_search_are_two_tokens_in_plain_arguments() {
         for (operator, whole, halves) in [
@@ -5993,10 +5993,13 @@ mod tests {
                 "{operator} in the arguments of a command"
             );
         }
-        assert_eq!(
-            kinds("| dedup host status<=500").get(4..),
-            Some([(K::LE, "<="), (K::NUMBER_TOKEN, "500")].as_slice())
-        );
+        for (operator, kind) in [("<=", K::LE), ("=", K::EQ), ("<", K::LT)] {
+            assert_eq!(
+                kinds(&format!("| dedup host status{operator}500")).get(4..),
+                Some([(kind, operator), (K::NUMBER_TOKEN, "500")].as_slice()),
+                "{operator} in the arguments of a command"
+            );
+        }
     }
 
     /// #4030: Splunk reads `a=*\"privileged\":true*` as one term: a `"` that a backslash
