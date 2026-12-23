@@ -10,6 +10,9 @@ and the enums of the `*_id` attributes, with the lookups the checks and the edit
 | `resolve(path)` | A dotted path (`src_endpoint.ip`, `evidences.actor.user.name`) to a `Resolved`: the attribute, its `ValueKind`, its `Container` (the event root or an object type), `free_form` under `unmapped` and the `json_t` attributes. An array is transparent. A `PathError` names the first segment outside the schema, its parent object, whether the parent is a scalar, and the path with the segment's near miss |
 | `children(path)` | The attributes under a path (`""` is the event root, which accepts every attribute of every class): completion |
 | `Resolved::enum_values`, `caption_values`, `sibling`, `type_label` | The `*_id` enum of the attribute's container (the union over every class at the root), the captions of a name attribute (`class_name`) when its enum has no `Other` (99), the paired name attribute, a hover label |
+| `Resolved::captions` | Every (number, caption) pair of the enum, by number: the classes caption one number differently at the root (`activity_id` 1 is `Create` or `Logon`), where `enum_values` keeps the first |
+| `is_unheld_extension_uid(name, number)` | Whether a `class_uid`, `type_uid` or `category_uid` belongs to an extension the catalog lacks: no check can judge it |
+| `listed(values)`, `LIST_LIMIT` | An enum's values as a message writes them: all of them up to twelve, else their count |
 | `near_miss(segment, candidates)` | The house threshold of the engines' near-miss checks (one edit, two from sixteen characters) with the shared ordering of `opentide_core::suggest::best` |
 | `class_by_uid`, `class_by_name`, `category_by_uid`, `object`, `extension`, `extension_by_uid`, `extensions`, `catalog()` | Lookups; `Catalog` also gives the pin (`release`, `version`, `commit`). `Class`, `Object` and `Attribute` have `extension`: the name of the extension that defines it, `None` for core |
 

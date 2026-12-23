@@ -816,3 +816,100 @@ fn a_letter_of_the_name_matches_once() {
     assert!(letters.within("aab", 1));
     assert!(!letters.within("aaab", 1));
 }
+
+#[test]
+fn twelve_values_are_listed_and_thirteen_are_counted() {
+    let values: Vec<_> = (1..=13)
+        .map(|n| EnumValue::from((n.to_string(), String::new())))
+        .collect();
+    let values: Vec<_> = values.iter().collect();
+    assert_eq!(
+        listed(&values[..12]),
+        "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12"
+    );
+    assert_eq!(listed(&values), "13 values");
+}
+
+/// The extension's uid is the number over 100000 (a class) or 10000000 (a type): one the catalog
+/// holds (1 to 3) and a core value (0) can be checked, any other cannot.
+#[test]
+fn an_unheld_extension_uid_is_told_at_its_boundary() {
+    for (name, number, unheld) in [
+        ("class_uid", 0, false),
+        ("class_uid", 9_999, false),
+        ("class_uid", 99_999, false),
+        ("class_uid", 100_000, false),
+        ("class_uid", 201_001, false),
+        ("class_uid", 201_099, false),
+        ("class_uid", 399_999, false),
+        ("class_uid", 400_000, true),
+        ("class_uid", 99_602_001, true),
+        ("class_uid", -400_000, false),
+        ("type_uid", 300_201, false),
+        ("type_uid", 9_999_999, false),
+        ("type_uid", 10_000_000, false),
+        ("type_uid", 39_999_999, false),
+        ("type_uid", 40_000_000, true),
+        ("type_uid", 9_960_200_101, true),
+        ("category_uid", 8, false),
+        ("category_uid", 29, false),
+        ("category_uid", 30, true),
+        ("category_uid", 200, true),
+        // Another enum's number is no extension's by its size.
+        ("severity_id", 400_000, false),
+        ("activity_id", 40_000_000, false),
+    ] {
+        assert_eq!(
+            is_unheld_extension_uid(name, number),
+            unheld,
+            "{name} {number}"
+        );
+    }
+}
+
+#[test]
+fn the_captions_keep_what_each_class_calls_a_number() {
+    let numbers = |path: &str, caption: &str| -> Vec<i64> {
+        ok(path)
+            .captions()
+            .iter()
+            .filter(|v| v.caption == caption)
+            .filter_map(|v| v.number())
+            .collect()
+    };
+    let captions = |path: &str, number: i64| -> Vec<&str> {
+        ok(path)
+            .captions()
+            .iter()
+            .filter(|v| v.number() == Some(number))
+            .map(|v| v.caption.as_str())
+            .collect()
+    };
+    // One number has several captions over the classes, and one caption several numbers.
+    assert!(captions("activity_id", 1).contains(&"Create"));
+    assert!(captions("activity_id", 1).contains(&"Logon"));
+    assert_eq!(numbers("activity_id", "Logon"), [1]);
+    assert_eq!(numbers("activity_id", "Create"), [1, 6]);
+    // The dictionary's enum, and an object's own, whose captions the classes do not touch.
+    assert_eq!(numbers("severity_id", "High"), [4]);
+    assert_eq!(captions("severity_id", 4), ["High"]);
+    assert_eq!(
+        ok("actor.user.type_id").captions(),
+        ok("actor.user.type_id").enum_values()
+    );
+    // By number, each pair once, and every value of the enum.
+    for path in ["severity_id", "activity_id", "class_uid", "type_uid"] {
+        let all = ok(path).captions();
+        assert!(
+            all.windows(2).all(|w| w[0].number() <= w[1].number()),
+            "{path}"
+        );
+        for (i, value) in all.iter().enumerate() {
+            assert!(!all[i + 1..].contains(value), "{path} {value:?}");
+        }
+        assert!(ok(path).enum_values().iter().all(|v| all.contains(v)));
+    }
+    // No enum, no caption.
+    assert!(ok("message").captions().is_empty());
+    assert!(ok("unmapped.activity_id").captions().is_empty());
+}
