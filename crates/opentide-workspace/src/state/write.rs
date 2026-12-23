@@ -399,6 +399,38 @@ pub fn inflight_deleted(
     })
 }
 
+/// A pull or merge request run that took the shard's rule back from the rule
+/// of its own the inflight id record binds (sysdig-1.1 1.27) takes *change*
+/// off that binding's list, and the binding with it once no change is left
+/// ([`DeploymentRecord::release`]); the id it held, `None` when the record
+/// lists no such change there.
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`: the record cannot be used or written.
+pub fn inflight_released(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+    change: &Change,
+) -> Result<Option<String>, StateError> {
+    inflight_write(fs, workspace, object_uuid, |record| {
+        Ok(record.release(platform, tenant, change))
+    })
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{platform} took back the rule the shard binds for {object_uuid} on tenant {:?},                  but the inflight id record could not be updated ({})",
+                tenant.trim(),
+                write_error_text(&error)
+            ),
+        )
+    })
+}
+
 /// A pull or merge request run that used the binding the inflight id record
 /// holds for the tenant (an update, a disable) adds *change* to its list, or
 /// refreshes its `version` and `recorded_at`; the id, or `None` when the
@@ -1136,6 +1168,47 @@ mod inflight_tests {
         shard.save(&OsFs).unwrap();
         inflight_deleted(&OsFs, ws, UUID, "sysdig", "lab").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    /// sysdig-1.1 1.27 (#4534): a pull request that took the shard's rule
+    /// back leaves the record's binding: with another change listed, only
+    /// its own change goes and the binding stays whole; the last change
+    /// takes the binding, and the file, with it. A change the binding does
+    /// not list, even with the shard binding the tenant, changes nothing.
+    #[test]
+    fn a_released_sysdig_binding_keeps_the_other_changes() {
+        use super::{inflight_released, inflight_sysdig};
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let bound = sysdig("43", vec![101]);
+        inflight_sysdig(&OsFs, ws, UUID, "lab", &bound, &change(41)).unwrap();
+        inflight_sysdig(&OsFs, ws, UUID, "lab", &bound, &change(52)).unwrap();
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard.set_sysdig("lab", &sysdig("42", vec![101])).unwrap();
+        shard.save(&OsFs).unwrap();
+        let path = record_dir(ws).join(format!("{UUID}.json"));
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            inflight_released(&OsFs, ws, UUID, "sysdig", "lab", &change(7)).unwrap(),
+            None
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        assert_eq!(
+            inflight_released(&OsFs, ws, UUID, "sysdig", " lab ", &change(41))
+                .unwrap()
+                .as_deref(),
+            Some("43")
+        );
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.sysdig_binding("lab"), Some(bound));
+        assert_eq!(record.changes_of("sysdig", "lab"), [change(52)]);
+        assert_eq!(
+            inflight_released(&OsFs, ws, UUID, "sysdig", "lab", &change(52))
+                .unwrap()
+                .as_deref(),
+            Some("43")
+        );
+        assert!(!path.exists());
     }
 
     use std::path::Path;

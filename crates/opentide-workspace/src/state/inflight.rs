@@ -1241,6 +1241,24 @@ impl DeploymentRecord {
         Some(removed)
     }
 
+    /// Takes *change* off the list of the binding of *platform* and
+    /// *tenant*, and the binding with it once no change is left (as
+    /// [`Self::unbind`]): a pull or merge request run that leaves its rule
+    /// to the shard, or to the other changes the binding lists (sysdig-1.1
+    /// 1.27). The id the binding held, `None` when the list held no such
+    /// change (the record is left as it was).
+    pub fn release(&mut self, platform: &str, tenant: &str, change: &Change) -> Option<String> {
+        let key = tenant_key(tenant);
+        let id = self.get(platform, key)?.to_owned();
+        let list = self.changes.get_mut(platform)?.get_mut(key)?;
+        let at = list.binary_search_by_key(&change.key(), Change::key).ok()?;
+        list.remove(at);
+        if list.is_empty() {
+            self.unbind(platform, key);
+        }
+        Some(id)
+    }
+
     /// Whether the record holds no binding, no displaced id and no
     /// duplicate: such a record is deleted, not written.
     #[must_use]

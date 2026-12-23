@@ -1797,7 +1797,8 @@ fn reported(
                 vec![DeployEvent::new(RULE_GONE).with_field("rule_id", addressed)]
             }
             IdChange::Forget => vec![DeployEvent::new(RULE_DELETED)],
-            IdChange::Keep => Vec::new(),
+            // Only Sysdig releases a binding (sysdig-1.1 1.27).
+            IdChange::Keep | IdChange::Release(_) => Vec::new(),
         };
         if let Some(id) = &outcome.adopted {
             done = crate::deploy::adopt::adopted(&CODES, id, done);
