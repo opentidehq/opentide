@@ -1,6 +1,6 @@
 ---
 name: orchestration
-description: Run several agent sessions on opentide at once without making them wait on each other - branches per PR rather than per session, the merge steward's loop (update, merge, notify the owner), changelog fragments, review tiers chosen by what a change touches, environment prerequisites set up front, how blocked sessions surface, when to re-plan, briefs that carry their precedent, and claiming an issue before working on it. Use when picking up an issue, or when starting, steering or reviewing multi-session work, or when work feels sequential.
+description: Run several agent sessions on opentide at once without making them wait on each other - branches per PR rather than per session, the merge steward's loop (update, merge, notify the owner), changelog fragments, review tiers chosen by what a change touches, environment prerequisites set up front, how blocked sessions surface, when to re-plan, briefs that carry their precedent, and claiming an issue before working on it. Use when picking up an issue, when starting, steering or reviewing multi-session work, or when work feels sequential.
 ---
 
 # Orchestration - parallel sessions, one quality bar
@@ -153,26 +153,41 @@ unless its owner says so. **Assigned means taken; the claim comment says by whom
 sessions held 32 of the 47 open issues, and none had an assignee.
 
 - **Pick** only from the open issues with no assignee (the first command below), and read the
-  issue's comments first: they say when it waits on a decision or on another PR.
+  issue's comments first: they say when it waits on a decision or on another PR. Pick a sub-issue,
+  not an epic: claiming an epic claims its coordination only, and its unassigned sub-issues stay free.
 - **Claim** before the first edit: assign the issue, then post one comment with the state, the
   owning session's title and link, and the PR once there is one. An issue split between sessions
   names each part's owner.
-- **Check** after claiming. Assigning is not a lock: if another session's claim comment is older,
-  that session keeps the issue. Delete your comment and leave the assignee, which is the same
-  account for both.
+- **Check** after claiming. Assigning is not a lock: if another session holds an older **live**
+  claim (not "Released") on the same work, that session keeps it. Delete your comment and leave the
+  assignee, which is the same account for both.
 - **Queue out loud.** An orchestrator claims the issues it holds for its sessions when it plans
-  them, as "Queued", with what each waits on. It leaves the rest unassigned.
-- **Keep it true.** Edit the claim comment when the PR opens or the state changes, rather than
-  adding another. States: "In progress", "Queued", "Blocked" (and on what).
-- **Release** what you stop working on: remove the assignee and say in the comment what is done and
-  what is left. A blocked issue stays assigned only while its owner means to resume it.
+  them, as "Queued", with what each waits on, and leaves the rest unassigned. The session it briefs
+  takes over by editing that comment to name itself; it posts no second claim. An issue the user or
+  your orchestrator gives you is yours to start even though it is assigned.
+- **Keep it true.** Edit the claim comment when the PR opens or the state changes; progress
+  comments (section 2, step 6) are separate. States: "In progress", "Queued", "Blocked" (and on
+  what), "Merged, waiting to be closed", "Released".
+- **Release** what you stop working on: change the state to "Released", say what is done and what is
+  left, and remove the assignee. A blocked issue stays assigned only while its owner means to
+  resume it.
+- **A claim that looks dead** (its session is archived or silent, and its PR closed or missing) goes
+  to the orchestrator, or to the user when there is none. They check the session and the PR, then
+  release or reassign it. A worker never takes it over on its own.
 
 ```bash
-gh api "repos/opentidehq/opentide/issues?state=open&assignee=none&per_page=100" \
+R=repos/opentidehq/opentide; ME=$(gh api user --jq .login)
+gh api "$R/issues?state=open&assignee=none&per_page=100" \
   --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
-N=1234  # the issue
-gh api "repos/opentidehq/opentide/issues/$N/assignees" -f "assignees[]=$(gh api user --jq .login)"
-gh api "repos/opentidehq/opentide/issues/$N/comments" -F body=@claim.md
+
+N=1234                 # the issue
+CLAIM=/tmp/claim-$N.md # outside the repository, so that it is never committed
+gh api "$R/issues/$N/assignees" -f "assignees[]=$ME"
+ID=$(gh api "$R/issues/$N/comments" -F body=@"$CLAIM" --jq .id)          # claim; keep the id
+
+gh api -X PATCH "$R/issues/comments/$ID" -F body=@"$CLAIM"               # update
+gh api -X DELETE "$R/issues/comments/$ID"                                # yield to an older claim
+gh api -X DELETE "$R/issues/$N/assignees" -f "assignees[]=$ME"           # release, after the update
 ```
 
 ```markdown
