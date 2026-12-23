@@ -1,0 +1,1 @@
+event.type = 'Process Creation' | let tail = src.process.cmdline.substr(12).len() | columns tail

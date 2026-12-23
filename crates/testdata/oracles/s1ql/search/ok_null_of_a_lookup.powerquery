@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | lookup owner = contact from host_owners by host = endpoint.name | filter owner == null

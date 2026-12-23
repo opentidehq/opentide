@@ -45,7 +45,7 @@ pub fn report(
     cx: TenantContext<'_>,
     request: &DeployRequest,
 ) -> (Vec<DeployWarning>, Vec<DeployEvent>) {
-    let Some(files) = yara::listed(&request.state) else {
+    let Some(files) = yara::listed(&request.state, &cx.tenant.label.tenant) else {
         return (Vec::new(), Vec::new());
     };
     let Ok(source) = yara::yara_source(cx) else {

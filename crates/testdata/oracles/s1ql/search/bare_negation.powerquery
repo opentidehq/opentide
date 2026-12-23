@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | filter !event.dns.response

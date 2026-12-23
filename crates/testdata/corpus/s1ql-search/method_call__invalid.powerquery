@@ -1,0 +1,2 @@
+// prod:method_call invalid
+| let n = (src.process.cmdline + ' ').len(

@@ -152,21 +152,30 @@ mod tests {
         sigma_setting_is_mapped();
     }
 
-    /// S1QL has one profile, `rule`: every setting is a rule body.
+    /// S1QL's profile: a hunt is a pipeline, and everything else a rule body.
     fn s1ql_setting_is_mapped() {
         let s1ql =
             ["event.type = 'Process Creation' AND src.process.name contains 'é😀' | limit 1"];
-        let direct = {
-            let r = opentide_s1ql::analyze(s1ql[0]);
-            vec![(r.diagnostics, r.tokens)]
-        };
-        assert!(!direct[0].0.is_empty(), "a pipe is a finding");
-        for profile in [Profile::File, Profile::Search, Profile::Rule] {
+        let mut seen = Vec::new();
+        for (profile, ctx, class) in [
+            (Profile::File, opentide_s1ql::Context::RULE, "rule"),
+            (Profile::Search, opentide_s1ql::Context::SEARCH, "search"),
+            (Profile::Rule, opentide_s1ql::Context::RULE, "rule"),
+        ] {
+            let r = opentide_s1ql::analyze_with(s1ql[0], &ctx);
+            assert_eq!(
+                r.diagnostics.is_empty(),
+                class == "search",
+                "a pipe is a finding in a rule body only"
+            );
+            let direct = vec![(r.diagnostics, r.tokens)];
             for platform in ["", "sentinel_one"] {
                 let found = through(LanguageId::S1ql, &s1ql, setting(platform, profile));
                 assert_eq!(found, direct, "{platform} {profile:?}");
             }
+            seen.push((class, direct));
         }
+        assert_classes("s1ql", &seen);
     }
 
     /// KQL's dialect and profile.

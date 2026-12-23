@@ -974,6 +974,17 @@ const S1QL_UNLOCATED: &[(&str, &str)] = &[
     ("regex_shorthand__invalid.s1ql", UNCLOSED),
     ("shortcut_field__invalid.s1ql", UNFORMED),
 ];
+/// A hunt: what the fixtures' faults stand after, rather than in.
+const S1QL_SEARCH_UNLOCATED: &[(&str, &str)] = &[
+    (
+        "quoted_key__invalid.powerquery",
+        "a key is one string: the error is at what follows the field",
+    ),
+    (
+        "source_name__invalid.powerquery",
+        "a name is one string or one word: the error is the stage's, which has none",
+    ),
+];
 /// Sigma's scalars and keys are whatever their token is, and the block around a line it cannot
 /// place wraps the line in an error of its own: the fault is the enclosing node's.
 const SIGMA_UNLOCATED: &[(&str, &str)] = &[
@@ -1488,6 +1499,58 @@ fn s1ql_corpus_gate() {
         unparsed: &[],
         unlocated: S1QL_UNLOCATED,
     });
+}
+
+/// The nodes of a hunt's pipeline (S1QL's `search` profile), which a rule body cannot have: their
+/// fixtures are hunts, in a directory of their own, since a fixture has no other way to say in
+/// which profile it is read.
+struct S1qlSearchNames;
+
+impl KindNames for S1qlSearchNames {
+    fn productions(&self) -> BTreeSet<String> {
+        opentide_s1ql::debug_search_node_kinds()
+            .into_iter()
+            .collect()
+    }
+
+    fn parse(&self, body: &str) -> Parsed {
+        let (has_error, kinds) = opentide_s1ql::debug_kinds_as(body, true);
+        Parsed {
+            has_error,
+            dump: kinds.join(" "),
+            kinds: kinds.into_iter().collect(),
+        }
+    }
+
+    fn error_kinds(&self, body: &str) -> Option<Vec<Within>> {
+        let errors = opentide_s1ql::debug_error_kinds_as(body, true);
+        Some(
+            errors
+                .into_iter()
+                .map(|e| e.into_iter().map(|k| vec![k]).collect())
+                .collect(),
+        )
+    }
+}
+
+#[test]
+fn s1ql_search_corpus_gate() {
+    check_gate_with(
+        &ElasticGate {
+            language: LanguageId::S1ql,
+            id: "s1ql-search",
+            structural: &[],
+            unparsed: &[],
+            unlocated: S1QL_SEARCH_UNLOCATED,
+        },
+        &S1qlSearchNames,
+        |_, body| {
+            opentide_s1ql::analyze_with(body, &opentide_s1ql::Context::SEARCH)
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == opentide_core::Severity::Error)
+        },
+    );
 }
 
 #[test]

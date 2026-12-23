@@ -14,7 +14,12 @@
 //! `Walker::field`. A literal compared with an OCSF enum attribute (`severity_id = 7`) gets the hint
 //! `s1ql_ocsf_value` from `Walker::ocsf_value`, a check of the comparison.
 //!
+//! A hunt (profile `search`) has the checks of a rule body where they hold, and those of its
+//! pipelines ([`pipeline`]), in the same walk: [`Walker::hunt`] is set and says where the walk is.
+//!
 //! Verus: out of scope (rule 5): the spec's rule profile mirrors what SentinelOne accepts
+
+mod pipeline;
 
 use crate::Context;
 use crate::ast;
@@ -62,7 +67,24 @@ struct Frame {
     grouped: bool,
     /// For a `matches` comparison, where its operator ends: a literal after it is a pattern.
     pattern_from: Option<usize>,
+    /// What the node stands as, in a hunt.
+    place: Place,
 }
+
+/// What stands at a node of a hunt.
+#[derive(Debug, Clone, Copy, Default)]
+struct Place {
+    /// A term of a filter: a filter's expression, or an operand of its `and`, `or`, negation or
+    /// groups, or the left side of its comparisons.
+    term: bool,
+    /// A value `let` or `columns` computes, or an argument of an aggregate.
+    computed: bool,
+    /// A column of `group` or `top`: the arguments below it are an aggregate's.
+    aggregates: bool,
+}
+
+/// A `field = literal` comparison: the field, the literal, where it stands.
+type Equality = (String, Key, ByteSpan);
 
 /// A literal a field is compared to with `=` or `==` in the top-level AND chain.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,20 +123,34 @@ pub(crate) fn walk(
         findings: Vec::new(),
         equalities: Vec::new(),
         saw_or: false,
+        hunt: ctx.search.then(pipeline::Hunt::default),
     };
     let mut ancestors: Ancestors<Frame> = Ancestors::default();
     walk_once(root, |element, depth| {
         count_visit();
         let above = ancestors.at(depth);
+        if ctx.search {
+            w.leave(depth);
+        }
         match element {
             NodeOrToken::Node(node) => {
+                if ctx.search {
+                    w.enter(&node, depth, above);
+                }
                 w.node(&node, above);
                 let kind = node.kind();
-                let grouped = above.last().is_some_and(|f| f.grouped)
+                let grouped = (above.last().is_some_and(|f| f.grouped)
+                    && !matches!(kind, K::SUBQUERY | K::BRANCH))
                     || matches!(
                         kind,
                         K::PAREN_EXPR | K::ARG_LIST | K::LIST | K::FIELD_SET | K::ACCESSOR
                     );
+                // Only a hunt's checks read it.
+                let place = if ctx.search {
+                    place(&node, above)
+                } else {
+                    Place::default()
+                };
                 let pattern_from = (kind == K::COMPARISON)
                     .then(|| pattern_start(&node))
                     .flatten();
@@ -122,12 +158,16 @@ pub(crate) fn walk(
                     kind,
                     grouped,
                     pattern_from,
+                    place,
                 });
             }
             NodeOrToken::Token(token) => {
                 let parent = above.last().map_or(K::QUERY, |f| f.kind);
                 w.token(&token);
-                if let Some(capture) = capture(&token, parent) {
+                if ctx.search && token.kind() == K::IDENT {
+                    w.note_name(&token, parent);
+                }
+                if let Some(capture) = capture(&token, parent, ctx.search) {
                     let range = token.text_range();
                     if !range.is_empty() {
                         highlight(span(range), capture);
@@ -137,9 +177,45 @@ pub(crate) fn walk(
         }
     });
     w.contradictions();
+    w.finish_hunt();
     let mut findings = w.findings;
     findings.sort_by_key(|f| f.span.start);
     findings
+}
+
+/// The [`Place`] of `node`, below the nodes `above`.
+fn place(node: &SyntaxNode, above: &[Frame]) -> Place {
+    let parent = above.last();
+    let kind = node.kind();
+    let under = |kinds: &[K]| parent.is_some_and(|f| kinds.contains(&f.kind));
+    let outer = Place {
+        term: false,
+        ..parent.map(|f| f.place).unwrap_or_default()
+    };
+    match kind {
+        K::QUERY | K::SUBQUERY | K::BRANCH | K::FILTER_STAGE => Place {
+            term: true,
+            ..Place::default()
+        },
+        K::OR_EXPR | K::AND_EXPR | K::PAREN_EXPR | K::PREFIX_EXPR | K::COMPARISON => Place {
+            // The right side of a comparison is a value.
+            term: parent.is_some_and(|f| f.place.term)
+                && !(under(&[K::COMPARISON]) && node.prev_sibling().is_some()),
+            ..outer
+        },
+        K::ASSIGNMENT => Place {
+            term: false,
+            computed: under(&[K::LET_STAGE, K::COLUMNS_STAGE]),
+            aggregates: under(&[K::GROUP_STAGE, K::TOP_STAGE]),
+        },
+        K::ARG_LIST => Place {
+            computed: outer.computed || outer.aggregates,
+            ..outer
+        },
+        // The `where` after an aggregate's argument: no form of it is known to be refused.
+        K::WHERE_CLAUSE => Place::default(),
+        _ => outer,
+    }
 }
 
 /// Where the pattern of a `matches` comparison starts: the end of its operator.
@@ -153,10 +229,13 @@ struct Walker<'s> {
     source: &'s str,
     ctx: Context,
     findings: Vec<Finding>,
-    /// The `field = literal` comparisons of the top-level AND chain, in order.
-    equalities: Vec<(String, Key, ByteSpan)>,
+    /// The `field = literal` comparisons of the top-level AND chain, in order (a rule body's; each
+    /// pipeline of a hunt has its own).
+    equalities: Vec<Equality>,
     /// An `or` or `||` stands somewhere in the query.
     saw_or: bool,
+    /// Where the walk is in a hunt; `None` in a rule body.
+    hunt: Option<pipeline::Hunt<'s>>,
 }
 
 impl Walker<'_> {
@@ -181,35 +260,69 @@ impl Walker<'_> {
     /// The checks of a node, as the walk enters it. `above` is the stack of its ancestors.
     fn node(&mut self, node: &SyntaxNode, above: &[Frame]) {
         match node.kind() {
-            K::QUERY => with_ast(node, |n: ast::Query| self.query(&n)),
+            K::QUERY if self.hunt.is_none() => {
+                with_ast(node, |n: ast::Query| self.query(&n));
+            }
             // Every `or` and `||` of a query that parses is the operator of one. One of a query
             // that does not parse can sit in an ERROR node instead, but the walk's findings of
             // such a query are dropped (`lib.rs`: a syntax error is the only finding).
-            K::OR_EXPR => self.saw_or = true,
-            K::COMPARISON => with_ast(node, |n: ast::Comparison| self.comparison(&n)),
-            K::PREFIX_EXPR => with_ast(node, |n: ast::PrefixExpr| self.prefix(&n)),
-            K::SHORTCUT_FIELD => self.error(
-                codes::S1QL_SHORTCUT_FIELD,
-                format!(
-                    "`{}` is a shortcut field: SentinelOne refuses it in a rule body and disables \
-                     the rule (`Don't understand [#]`); name the field",
-                    self.text(node.text_range())
-                ),
-                span(node.text_range()),
-            ),
+            K::OR_EXPR => match &mut self.hunt {
+                Some(hunt) => hunt.saw_or(),
+                None => self.saw_or = true,
+            },
+            K::COMPARISON => with_ast(node, |n: ast::Comparison| {
+                // In a hunt a comparison is a filter's where a term is.
+                let term = self.hunt.is_none() || place(node, above).term;
+                self.comparison(&n, term);
+            }),
+            K::PREFIX_EXPR => with_ast(node, |n: ast::PrefixExpr| {
+                let term = self.hunt.is_none() || place(node, above).term;
+                self.prefix(&n, term);
+            }),
+            K::SHORTCUT_FIELD => self.shortcut_field(node),
             K::FIELD_SET => with_ast(node, |n: ast::FieldSet| self.field_set(&n)),
             K::FIELD => with_ast(node, |n: ast::Field| self.field(&n)),
-            K::CALL => with_ast(node, |n: ast::Call| self.call(&n)),
+            K::CALL => with_ast(node, |n: ast::Call| self.call(n.name())),
+            K::METHOD_CALL => with_ast(node, |n: ast::MethodCall| {
+                self.call(n.name().filter(|_| n.arg_list().is_some()));
+            }),
             K::LITERAL => with_ast(node, |n: ast::Literal| self.literal(&n, above)),
             K::REGEX_SHORTHAND => with_ast(node, |n: ast::RegexShorthand| self.shorthand(&n)),
             _ => {}
         }
     }
 
+    /// `s1ql_shortcut_field`: anywhere in a rule body, after a `|` in a hunt.
+    fn shortcut_field(&mut self, node: &SyntaxNode) {
+        let refused = match &self.hunt {
+            None => "in a rule body and disables the rule",
+            Some(hunt) if hunt.stage().is_some() => "after a `|`",
+            Some(_) => return,
+        };
+        self.error(
+            codes::S1QL_SHORTCUT_FIELD,
+            format!(
+                "`{}` is a shortcut field: SentinelOne refuses it {refused} (`Don't understand \
+                 [#]`); name the field",
+                self.text(node.text_range())
+            ),
+            span(node.text_range()),
+        );
+    }
+
     /// The checks of a token, as the walk meets it.
     fn token(&mut self, token: &SyntaxToken) {
         match token.kind() {
             K::BACKTICK_NAME => self.backtick(token),
+            K::DIRECTION => self.error(
+                codes::S1QL_SORT_DIRECTION,
+                format!(
+                    "`{}` after a sort key is refused by SentinelOne (HTTP 400): `-` before the key \
+                     sorts it downwards, and upwards is the default",
+                    token.text()
+                ),
+                span(token.text_range()),
+            ),
             K::LEGACY_OPERATOR => self.error(
                 codes::S1QL_LEGACY_OPERATOR,
                 format!(
@@ -255,31 +368,46 @@ impl Walker<'_> {
     /// The checks of the whole query: a bare `*`, and the two of a correlation sub-query.
     fn query(&mut self, query: &ast::Query) {
         let first = first_significant(query.syntax());
-        if let Some(star) = first.as_ref().filter(|t| t.kind() == K::STAR) {
-            let next = next_significant(star);
-            if !matches!(
-                next.as_ref().map(SyntaxToken::kind),
-                Some(K::CONTAINS_KW | K::MATCHES_KW)
-            ) {
-                self.error(
-                    codes::S1QL_BARE_STAR,
-                    "a `*` that is not the left side of `contains` or `matches` is refused by \
-                     SentinelOne (`Don't understand [*]`); presence is `field = *`"
-                        .to_owned(),
-                    span(star.text_range()),
-                );
-            }
+        if let Some(first) = &first {
+            self.bare_star(first);
         }
-        if let Some(ast::Expr::AndExpr(and)) = query.expr() {
-            for term in and.exprs() {
-                if let ast::Expr::Comparison(c) = term {
-                    self.collect_equality(&c);
-                }
-            }
+        if let Some(expr) = query.expr() {
+            self.equalities = self.equalities_of(&expr);
         }
         if self.ctx.sub_query {
             self.sub_query(first.as_ref());
         }
+    }
+
+    /// `s1ql_bare_star`, for the first token of a filter expression.
+    fn bare_star(&mut self, first: &SyntaxToken) {
+        if first.kind() == K::STAR
+            && !matches!(
+                next_significant(first).as_ref().map(SyntaxToken::kind),
+                Some(K::CONTAINS_KW | K::MATCHES_KW)
+            )
+        {
+            self.error(
+                codes::S1QL_BARE_STAR,
+                "a `*` that is not the left side of `contains` or `matches` is refused by \
+                 SentinelOne (`Don't understand [*]`); presence is `field = *`"
+                    .to_owned(),
+                span(first.text_range()),
+            );
+        }
+    }
+
+    /// The equalities of the top-level AND chain `expr` is, if it is one.
+    fn equalities_of(&self, expr: &ast::Expr) -> Vec<Equality> {
+        let ast::Expr::AndExpr(and) = expr else {
+            return Vec::new();
+        };
+        and.exprs()
+            .filter_map(|term| match term {
+                ast::Expr::Comparison(c) => self.equality(&c),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The two checks that apply only where Tide injects the text at a correlation sub-query.
@@ -308,19 +436,19 @@ impl Walker<'_> {
     }
 
     /// `field = literal` in the top-level AND chain, kept for the contradiction check.
-    fn collect_equality(&mut self, c: &ast::Comparison) {
-        let Some(op) = c.operator() else { return };
+    fn equality(&self, c: &ast::Comparison) -> Option<Equality> {
+        let op = c.operator()?;
         if !matches!(op.kind(), K::EQ | K::EQ_EQ) {
-            return;
+            return None;
         }
         let (Some(ast::Expr::Field(field)), Some(ast::Operand::Expr(rhs))) = (c.lhs(), c.rhs())
         else {
-            return;
+            return None;
         };
         // `resources[*].name = 'a' AND resources[*].name = 'b'`: `[*]` is any element, and two
         // elements can carry one value each.
         if field.accessors().next().is_some() {
-            return;
+            return None;
         }
         let key = match rhs {
             ast::Expr::Literal(lit) => literal_key(&lit, false),
@@ -335,53 +463,43 @@ impl Walker<'_> {
             }
             _ => None,
         };
-        let Some(key) = key else { return };
-        self.equalities.push((
+        Some((
             self.text(field.syntax().text_range()).to_owned(),
-            key,
+            key?,
             span(c.syntax().text_range()),
-        ));
+        ))
     }
 
-    /// `s1ql_contradiction`: decided when the walk has seen the whole query.
+    /// `s1ql_contradiction` of a rule body: decided when the walk has seen the whole query.
     fn contradictions(&mut self) {
         if self.saw_or {
             return;
         }
-        let mut first: HashMap<&str, &Key> = HashMap::new();
-        let mut reported: HashSet<&str> = HashSet::new();
-        let mut found = Vec::new();
-        for (path, key, at) in &self.equalities {
-            match first.get(path.as_str()) {
-                None => {
-                    first.insert(path, key);
-                }
-                Some(seen) if *seen != key && reported.insert(path.as_str()) => {
-                    found.push((path.clone(), *at));
-                }
-                Some(_) => {}
-            }
-        }
-        for (path, at) in found {
-            self.error(
-                codes::S1QL_CONTRADICTION,
-                format!(
-                    "`{path}` is compared with `=` to two different values in an AND: no event \
-                     carries both, so the rule matches nothing; write `{path} in (…)` for either"
-                ),
-                at,
-            );
+        let equalities = std::mem::take(&mut self.equalities);
+        for (path, at) in contradicted(&equalities) {
+            self.contradiction(&path, at, "rule");
         }
     }
 
-    /// The checks of a comparison.
-    fn comparison(&mut self, c: &ast::Comparison) {
+    fn contradiction(&mut self, path: &str, at: ByteSpan, what: &str) {
+        self.error(
+            codes::S1QL_CONTRADICTION,
+            format!(
+                "`{path}` is compared with `=` to two different values in an AND: no event \
+                 carries both, so the {what} matches nothing; write `{path} in (…)` for either"
+            ),
+            at,
+        );
+    }
+
+    /// The checks of a comparison; `term` is whether it is a filter's (always, in a rule body).
+    fn comparison(&mut self, c: &ast::Comparison, term: bool) {
         let Some(op) = c.operator() else { return };
         let op_span = span(op.text_range());
         let lhs = c.lhs();
         let rhs = c.rhs();
         match op.kind() {
-            K::EQ_ANYCASE => self.error(
+            K::EQ_ANYCASE if term => self.error(
                 codes::S1QL_ANYCASE_EQ,
                 format!(
                     "`{}` matches nothing on a populated field; write `in:anycase ('value')`",
@@ -401,13 +519,19 @@ impl Walker<'_> {
             K::EQ | K::EQ_EQ => {
                 if let Some(ast::Operand::Expr(ast::Expr::Literal(lit))) = &rhs
                     && lit.value().is_some_and(|v| v.kind() == K::NULL_KW)
+                    && self.refuses_null(lhs.as_ref(), term)
                 {
                     self.error(
                         codes::S1QL_NULL_COMPARISON,
                         format!(
-                            "`{} null` is refused in a rule body (HTTP 500 `Illegal value \
-                             [null]`); presence is `field = *`, absence `!(field = *)`",
-                            op.text()
+                            "`{} null` is refused in a {} (HTTP 500 `Illegal value [null]`); \
+                             presence is `field = *`, absence `!(field = *)`",
+                            op.text(),
+                            if self.hunt.is_some() {
+                                "filter before the first `limit`, `group` or `lookup`"
+                            } else {
+                                "rule body"
+                            }
                         ),
                         span(c.syntax().text_range()),
                     );
@@ -437,7 +561,8 @@ impl Walker<'_> {
                 )),
             );
         }
-        if matches!(op.kind(), K::CONTAINS_KW | K::MATCHES_KW)
+        if self.hunt.is_none()
+            && matches!(op.kind(), K::CONTAINS_KW | K::MATCHES_KW)
             && let Some(ast::Expr::AllFields(star)) = &lhs
         {
             self.warning(
@@ -449,6 +574,14 @@ impl Walker<'_> {
             );
         }
         self.compared_values(&op, lhs.as_ref(), rhs.as_ref());
+    }
+
+    /// Whether SentinelOne refuses the comparison of `lhs` with `null`: anywhere in a rule body; in
+    /// a hunt, of a field in a filter of the events.
+    fn refuses_null(&self, lhs: Option<&ast::Expr>, term: bool) -> bool {
+        self.hunt.as_ref().is_none_or(|hunt| {
+            term && hunt.refuses_null() && matches!(lhs, Some(ast::Expr::Field(_)))
+        })
     }
 
     /// The checks of the values a plain field path is compared with for equality. The path is read
@@ -472,6 +605,14 @@ impl Walker<'_> {
             return;
         }
         let path = name.text();
+        // After a stage that makes columns of its own, a name is a column's and not the event's.
+        if self
+            .hunt
+            .as_ref()
+            .is_some_and(|hunt| !hunt.is_event_field(path))
+        {
+            return;
+        }
         if path == "event.type" || path == "event.category" {
             self.event_type_case(op, path, rhs);
         } else {
@@ -561,13 +702,14 @@ impl Walker<'_> {
         }
     }
 
-    /// `s1ql_unparenthesised_negation` for a prefix `!` or `not` before a field path.
-    fn prefix(&mut self, n: &ast::PrefixExpr) {
+    /// `s1ql_unparenthesised_negation` for a prefix `!` or `not` before a field path. `!field` is a
+    /// value in a hunt where it is no `term` of a filter; `not field = …` is wrong everywhere.
+    fn prefix(&mut self, n: &ast::PrefixExpr, term: bool) {
         let (Some(op), Some(ast::Expr::Field(field))) = (n.operator(), n.operand()) else {
             return;
         };
         let flagged = match op.kind() {
-            K::BANG => true,
+            K::BANG => term,
             K::NOT_KW => n
                 .syntax()
                 .last_token()
@@ -606,15 +748,19 @@ impl Walker<'_> {
     fn field_set(&mut self, n: &ast::FieldSet) {
         for arg in n.field_args() {
             if let ast::FieldArg::Literal(lit) = arg {
-                self.error(
-                    codes::S1QL_ANY_QUOTED_FIELD,
-                    "a quoted name in `any()` or `all()` is refused by SentinelOne (HTTP 400 \
-                     `Expected \")\"`); write the name bare, escaping a space as `\\ `"
-                        .to_owned(),
-                    span(lit.syntax().text_range()),
-                );
+                self.quoted_field(&lit);
             }
         }
+    }
+
+    fn quoted_field(&mut self, lit: &ast::Literal) {
+        self.error(
+            codes::S1QL_ANY_QUOTED_FIELD,
+            "a quoted name in `any()` or `all()` is refused by SentinelOne (HTTP 400 `Expected \
+             \")\"`); write the name bare, escaping a space as `\\ `"
+                .to_owned(),
+            span(lit.syntax().text_range()),
+        );
     }
 
     /// The checks of a field path: an indexed array, a bracketed key, a hyphenated name.
@@ -646,6 +792,28 @@ impl Walker<'_> {
         let Some(name) = n.name().filter(|t| t.kind() == K::IDENT) else {
             return;
         };
+        if let Some(hunt) = &self.hunt
+            && let Some(part) = hunt.ambiguous(name.text())
+        {
+            let spaced = name.text().replacen('-', " - ", 1);
+            let message = format!(
+                "`{}` is ambiguous: `{part}` is a name this query uses, so the `-` could be a minus \
+                 (SentinelOne: HTTP 400 `Identifier is ambiguous`); write `{spaced}` to subtract",
+                name.text()
+            );
+            self.findings.push(Finding {
+                code: codes::S1QL_AMBIGUOUS_HYPHEN,
+                severity: Severity::Error,
+                message,
+                span: span(name.text_range()),
+                suggestion: Some(spaced),
+            });
+            return;
+        }
+        // `$name` is a field SentinelOne's schema does not document.
+        if self.hunt.is_some() && n.dollar_token().is_some() {
+            return;
+        }
         let joined = hyphenated(name.text());
         if joined && Catalog::cached().field(name.text()).is_none() {
             self.warning(
@@ -657,6 +825,13 @@ impl Walker<'_> {
                 ),
                 span(name.text_range()),
             );
+        }
+        if self
+            .hunt
+            .as_ref()
+            .is_some_and(|hunt| !is_event_field(hunt, n))
+        {
+            return;
         }
         if let Some(near) = near_miss_field(n, name.text(), accessed || joined) {
             self.findings.push(Finding {
@@ -689,10 +864,16 @@ impl Walker<'_> {
     }
 
     /// `s1ql_unknown_function`: a call the functions catalogue does not list.
-    fn call(&mut self, n: &ast::Call) {
-        let Some(name) = n.name() else { return };
+    fn call(&mut self, name: Option<SyntaxToken>) {
+        let Some(name) = name else { return };
         let last = name.text().rsplit('.').next().unwrap_or(name.text());
-        if Catalog::cached().function(last).is_none() {
+        // In a hunt `any(…)` and `all(…)` are calls where a stage computes values.
+        if self.hunt.is_some()
+            && (last.eq_ignore_ascii_case("any") || last.eq_ignore_ascii_case("all"))
+        {
+            return;
+        }
+        if !Catalog::cached().has_function(last, self.hunt.is_some()) {
             self.error(
                 codes::S1QL_UNKNOWN_FUNCTION,
                 format!("`{last}` is not a function of S1QL 2.0: SentinelOne answers HTTP 400 `Unknown function`"),
@@ -738,7 +919,13 @@ impl Walker<'_> {
             // a comparison outside any group.
             let top = parent.is_some_and(|p| {
                 (matches!(p.kind, K::QUERY | K::AND_EXPR | K::OR_EXPR)
-                    || (p.kind == K::COMPARISON && is_left_side(lit)))
+                    || (p.kind == K::COMPARISON && is_left_side(lit))
+                    || matches!(
+                        p.kind,
+                        K::SUBQUERY | K::BRANCH | K::FILTER_STAGE | K::SORT_KEY
+                    )
+                    // `columns "a[0]" = x` names a column.
+                    || (p.kind == K::ASSIGNMENT && lit.syntax().prev_sibling_or_token().is_none()))
                     && !p.grouped
             });
             if top && indexed_name(inner) {
@@ -807,6 +994,25 @@ impl Walker<'_> {
             );
         }
     }
+}
+
+/// The fields compared to two different literals in `equalities`, each where the second one stands.
+fn contradicted(equalities: &[Equality]) -> Vec<(String, ByteSpan)> {
+    let mut first: HashMap<&str, &Key> = HashMap::new();
+    let mut reported: HashSet<&str> = HashSet::new();
+    let mut found = Vec::new();
+    for (path, key, at) in equalities {
+        match first.get(path.as_str()) {
+            None => {
+                first.insert(path, key);
+            }
+            Some(seen) if *seen != key && reported.insert(path.as_str()) => {
+                found.push((path.clone(), *at));
+            }
+            Some(_) => {}
+        }
+    }
+    found
 }
 
 /// Whether `lit` is the left side of its comparison.
@@ -1375,6 +1581,13 @@ fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
 /// The text of a field path before its first `.`: the whole path when it has none.
 fn first_segment(path: &str) -> &str {
     path.split_once('.').map_or(path, |(first, _)| first)
+}
+
+/// Whether `field` is one of the events a hunt reads, not a name one of its stages made.
+fn is_event_field(hunt: &pipeline::Hunt<'_>, field: &ast::Field) -> bool {
+    field
+        .name()
+        .is_some_and(|name| hunt.is_event_field(name.text()))
 }
 
 /// Whether the field is where a name can only be a field: the left side of a comparison, or an

@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | group n = count() by dst.ip.address, endpoint.name | lookup zone, "Team" = team from 'net zones.csv' by range =:cidr dst.ip.address, host =:wildcard endpoint.name, alias =:anycase endpoint.name

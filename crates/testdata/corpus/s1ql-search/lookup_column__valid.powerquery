@@ -1,0 +1,2 @@
+// prod:lookup_column valid
+| lookup label = owner, tier, "Asset tag", `cost centre` from hosts

@@ -1,0 +1,76 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/let_stage__valid.powerquery
+---
+QUERY@0..124
+  COMPARISON@0..27
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..27
+      STRING@13..27 "'DNS Resolved'"
+  WHITESPACE@27..28 "\n"
+  LET_STAGE@28..85
+    PIPE@28..29 "|"
+    WHITESPACE@29..30 " "
+    COMMAND@30..33 "let"
+    WHITESPACE@33..34 " "
+    ASSIGNMENT@34..65
+      IDENT@34..38 "name"
+      WHITESPACE@38..39 " "
+      EQ@39..40 "="
+      WHITESPACE@40..41 " "
+      CALL@41..65
+        IDENT@41..46 "lower"
+        ARG_LIST@46..65
+          L_PAREN@46..47 "("
+          FIELD@47..64
+            IDENT@47..64 "event.dns.request"
+          R_PAREN@64..65 ")"
+    COMMA@65..66 ","
+    WHITESPACE@66..67 " "
+    ASSIGNMENT@67..85
+      IDENT@67..73 "labels"
+      WHITESPACE@73..74 " "
+      EQ@74..75 "="
+      WHITESPACE@75..76 " "
+      CALL@76..85
+        IDENT@76..79 "len"
+        ARG_LIST@79..85
+          L_PAREN@79..80 "("
+          FIELD@80..84
+            IDENT@80..84 "name"
+          R_PAREN@84..85 ")"
+  WHITESPACE@85..86 "\n"
+  LET_STAGE@86..124
+    PIPE@86..87 "|"
+    WHITESPACE@87..88 " "
+    COMMAND@88..91 "let"
+    WHITESPACE@91..92 " "
+    ASSIGNMENT@92..124
+      IDENT@92..96 "deep"
+      WHITESPACE@96..97 " "
+      EQ@97..98 "="
+      WHITESPACE@98..99 " "
+      TERNARY_EXPR@99..124
+        COMPARISON@99..109
+          FIELD@99..105
+            IDENT@99..105 "labels"
+          WHITESPACE@105..106 " "
+          GT@106..107 ">"
+          WHITESPACE@107..108 " "
+          LITERAL@108..109
+            NUMBER@108..109 "4"
+        WHITESPACE@109..110 " "
+        QUESTION@110..111 "?"
+        WHITESPACE@111..112 " "
+        LITERAL@112..117
+          STRING@112..117 "'yes'"
+        WHITESPACE@117..118 " "
+        COLON@118..119 ":"
+        WHITESPACE@119..120 " "
+        LITERAL@120..124
+          STRING@120..124 "'no'"

@@ -22,9 +22,10 @@
 //! A hunt's `system` is free text in opentide. It names a language only when
 //! it is a platform identifier, spelled as a `configurations` key
 //! (`sentinel`, `microsoft_defender`, `splunk`, `carbon_black_cloud`,
-//! `graylog`, `crowdstrike`, `google_secops`, `exabeam`, `datadog`, or
-//! `elastic` with the entry's `language`). `sentinel_one` names none: its
-//! hunts are PowerQuery, which has no offline engine and stays unchecked.
+//! `graylog`, `crowdstrike`, `google_secops`, `exabeam`, `datadog`,
+//! `sentinel_one`, or `elastic` with the entry's `language`). A
+//! `sentinel_one` hunt is a PowerQuery pipeline: S1QL's profile `search`,
+//! where a rule's body is its profile `rule`.
 //! Any other `system` (`Sentinel`,
 //! `Splunk ES`, `MDE`) is not analysed: the language is never guessed
 //! (specifications#58).
@@ -87,9 +88,9 @@ pub fn hunt_query_language(system: &str, language: Option<&str>) -> Option<Langu
         // Datadog searches are the Datadog search syntax, profile `search`
         // (a block's queries are `queries[].query`).
         PlatformId::Datadog => Some(LanguageId::Datadog),
-        // SentinelOne's searches are PowerQuery, which `opentide query` runs:
-        // no offline engine checks them, and they are not highlighted as S1QL.
-        PlatformId::SentinelOne => None,
+        // SentinelOne searches are PowerQuery, S1QL's profile `search` (a
+        // block's bodies are under `condition`, profile `rule`).
+        PlatformId::SentinelOne => Some(LanguageId::S1ql),
         platform => platform_field_language(platform, &["query"]),
     }
 }

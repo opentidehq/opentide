@@ -410,7 +410,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "tide-corpus-harfanglab-sigma"
         | "tide-corpus-sysdig-upstream-source"
         | "tide-corpus-splunk-macros"
-        | "tide-corpus-splunk-macros-deploy" => {
+        | "tide-corpus-splunk-macros-deploy"
+        | "tide-corpus-change-recorded" => {
             fixture("tide-corpus", ws);
             apply_edits(name, ws);
         }

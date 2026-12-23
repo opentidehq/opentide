@@ -1,0 +1,1 @@
+event.type = 'Process Creation' | filter src.process.cmdline matches 'port \d+'

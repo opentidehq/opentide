@@ -1,0 +1,47 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/source_name__valid.powerquery
+---
+QUERY@0..104
+  LOOKUP_STAGE@0..45
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..8 "lookup"
+    WHITESPACE@8..9 " "
+    LOOKUP_COLUMN@9..14
+      IDENT@9..14 "owner"
+    WHITESPACE@14..15 " "
+    FROM_KW@15..19 "from"
+    WHITESPACE@19..20 " "
+    SOURCE_NAME@20..37
+      NUMBER@20..24 "2026"
+      MINUS@24..25 "-"
+      IDENT@25..37 "hosts.v2.csv"
+    WHITESPACE@37..38 " "
+    LOOKUP_BY@38..45
+      BY_KW@38..40 "by"
+      WHITESPACE@40..41 " "
+      LOOKUP_KEY@41..45
+        IDENT@41..45 "name"
+  WHITESPACE@45..46 "\n"
+  DATASOURCE_STAGE@46..65
+    PIPE@46..47 "|"
+    WHITESPACE@47..48 " "
+    COMMAND@48..58 "datasource"
+    WHITESPACE@58..59 " "
+    SOURCE_NAME@59..65
+      IDENT@59..65 "assets"
+  WHITESPACE@65..66 "\n"
+  LOOKUP_STAGE@66..104
+    PIPE@66..67 "|"
+    WHITESPACE@67..68 " "
+    COMMAND@68..74 "lookup"
+    WHITESPACE@74..75 " "
+    LOOKUP_COLUMN@75..79
+      IDENT@75..79 "tier"
+    WHITESPACE@79..80 " "
+    FROM_KW@80..84 "from"
+    WHITESPACE@84..85 " "
+    SOURCE_NAME@85..104
+      STRING@85..104 "'/datatables/tiers'"

@@ -61,7 +61,7 @@ opentide validate --strict   # warnings also fail (exit 1), except platform_not_
 
 On success the process exits `0`. For structured detail add `--json`, which writes one result document to stdout (see [Exit codes](../cli/exit-codes.md)). If validation fails, see [Troubleshooting](./troubleshooting.md).
 
-Check a platform's catalogue queries. Without `--live` the engine compiled into opentide checks them offline, with no tenant; `--live` checks them on the tenant, which needs its credentials (the connectors are compiled in too: there is nothing more to install). SentinelOne has no offline engine: without `--live`, `validate query --platform sentinel_one` exits `2` and names the flag.
+Check a platform's catalogue queries. Without `--live` the engine compiled into opentide checks them offline, with no tenant; `--live` checks them on the tenant, which needs its credentials (the connectors are compiled in too: there is nothing more to install).
 
 ```bash
 opentide validate query --platform sentinel          # offline

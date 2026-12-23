@@ -1,0 +1,1 @@
+event.type in ('DNS Resolved', 'IP Connect') | group n = count() by event.type, endpoint.name | transpose event.type on endpoint.name with_totals // one column per event type

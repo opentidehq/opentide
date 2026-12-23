@@ -1,0 +1,3 @@
+// prod:columns_stage invalid
+event.type = 'IP Connect'
+| columns endpoint.name,

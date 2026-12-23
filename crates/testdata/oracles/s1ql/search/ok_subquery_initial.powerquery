@@ -1,0 +1,1 @@
+endpoint.name in (event.type = 'IP Connect' dst.port.number = 4444 | group 1 by endpoint.name) event.type = 'DNS Resolved' | group n = count() by endpoint.name

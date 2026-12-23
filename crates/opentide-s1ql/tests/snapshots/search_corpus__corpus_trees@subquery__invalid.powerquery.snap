@@ -1,0 +1,36 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/subquery__invalid.powerquery
+---
+QUERY@0..49
+  COMPARISON@0..49
+    FIELD@0..13
+      IDENT@0..13 "endpoint.name"
+    WHITESPACE@13..14 " "
+    IN_KW@14..16 "in"
+    WHITESPACE@16..17 " "
+    SUBQUERY@17..49
+      L_PAREN@17..18 "("
+      AND_EXPR@18..48
+        COMPARISON@18..38
+          FIELD@18..28
+            IDENT@18..28 "event.type"
+          WHITESPACE@28..29 " "
+          EQ@29..30 "="
+          WHITESPACE@30..31 " "
+          LITERAL@31..38
+            STRING@31..38 "'Logon'"
+        WHITESPACE@38..39 " "
+        AND_KW@39..42 "and"
+        WHITESPACE@42..43 " "
+        COMPARISON@43..48
+          FIELD@43..44
+            IDENT@43..44 "x"
+          WHITESPACE@44..45 " "
+          EQ@45..46 "="
+          WHITESPACE@46..47 " "
+          LITERAL@47..48
+            NUMBER@47..48 "1"
+      R_PAREN@48..49 ")"
+48..48: a subquery is a query with a pipe that ends in the column to match: `field in (filter | group 1 by field)`

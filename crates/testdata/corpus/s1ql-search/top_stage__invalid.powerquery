@@ -1,0 +1,3 @@
+// prod:top_stage invalid
+event.type = 'IP Connect'
+| top count() by dst.ip.address

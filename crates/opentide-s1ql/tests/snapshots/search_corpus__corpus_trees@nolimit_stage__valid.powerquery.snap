@@ -1,0 +1,19 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/nolimit_stage__valid.powerquery
+---
+QUERY@0..41
+  COMPARISON@0..31
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..31
+      STRING@13..31 "'Process Creation'"
+  WHITESPACE@31..32 "\n"
+  NOLIMIT_STAGE@32..41
+    PIPE@32..33 "|"
+    WHITESPACE@33..34 " "
+    COMMAND@34..41 "nolimit"

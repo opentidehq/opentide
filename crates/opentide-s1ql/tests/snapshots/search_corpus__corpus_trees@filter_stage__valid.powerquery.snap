@@ -1,0 +1,82 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/filter_stage__valid.powerquery
+---
+QUERY@0..174
+  COMPARISON@0..28
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..28
+      STRING@13..28 "'File Creation'"
+  WHITESPACE@28..29 "\n"
+  FILTER_STAGE@29..95
+    PIPE@29..30 "|"
+    WHITESPACE@30..31 " "
+    COMMAND@31..37 "filter"
+    WHITESPACE@37..38 " "
+    AND_EXPR@38..95
+      COMPARISON@38..58
+        FIELD@38..51
+          IDENT@38..51 "tgt.file.size"
+        WHITESPACE@51..52 " "
+        GT@52..53 ">"
+        WHITESPACE@53..54 " "
+        LITERAL@54..58
+          NUMBER@54..58 "1000"
+      WHITESPACE@58..59 " "
+      AND_KW@59..62 "and"
+      WHITESPACE@62..63 " "
+      PREFIX_EXPR@63..95
+        BANG@63..64 "!"
+        PAREN_EXPR@64..95
+          L_PAREN@64..65 "("
+          COMPARISON@65..94
+            FIELD@65..78
+              IDENT@65..78 "tgt.file.path"
+            WHITESPACE@78..79 " "
+            CONTAINS_KW@79..87 "contains"
+            WHITESPACE@87..88 " "
+            LITERAL@88..94
+              STRING@88..94 "'Temp'"
+          R_PAREN@94..95 ")"
+  WHITESPACE@95..96 "\n"
+  FILTER_STAGE@96..142
+    PIPE@96..97 "|"
+    WHITESPACE@97..98 " "
+    COMMAND@98..104 "Filter"
+    PAREN_EXPR@104..142
+      L_PAREN@104..105 "("
+      COMPARISON@105..141
+        FIELD@105..123
+          IDENT@105..123 "tgt.file.extension"
+        WHITESPACE@123..124 " "
+        IN_KW@124..126 "in"
+        WHITESPACE@126..127 " "
+        LIST@127..141
+          L_PAREN@127..128 "("
+          LITERAL@128..133
+            STRING@128..133 "'ps1'"
+          COMMA@133..134 ","
+          WHITESPACE@134..135 " "
+          LITERAL@135..140
+            STRING@135..140 "'vbs'"
+          R_PAREN@140..141 ")"
+      R_PAREN@141..142 ")"
+  WHITESPACE@142..143 "\n"
+  FILTER_STAGE@143..174
+    PIPE@143..144 "|"
+    WHITESPACE@144..145 " "
+    COMMAND@145..150 "where"
+    WHITESPACE@150..151 " "
+    COMPARISON@151..174
+      FIELD@151..162
+        IDENT@151..162 "endpoint.os"
+      WHITESPACE@162..163 " "
+      EQ@163..164 "="
+      WHITESPACE@164..165 " "
+      LITERAL@165..174
+        STRING@165..174 "'windows'"
