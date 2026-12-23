@@ -195,7 +195,7 @@ fn head_captures(key_scope: &str) -> serde_json::Map<String, Value> {
 /// that is a keyword on one path and a property on another is a property.
 fn keys_all_rows_have(capture: &str) -> Vec<String> {
     let mut by_name: BTreeMap<&str, bool> = BTreeMap::new();
-    for field in &tide_catalog().fields {
+    for field in tide_catalog().fields {
         let all = by_name.entry(field.name.as_str()).or_insert(true);
         *all &= field.capture == capture;
     }
@@ -222,7 +222,7 @@ fn alternation(items: &[String]) -> String {
 /// server does, an enumeration member.
 fn enumerated_keys() -> BTreeMap<String, BTreeSet<String>> {
     let mut rows: BTreeMap<&str, Vec<&crate::TideField>> = BTreeMap::new();
-    for field in &tide_catalog().fields {
+    for field in tide_catalog().fields {
         rows.entry(field.name.as_str()).or_default().push(field);
     }
     let mut keys = BTreeMap::new();
@@ -269,7 +269,7 @@ fn is_region_query(path: &str, name: &str) -> bool {
 fn markdown_keys() -> Vec<String> {
     let queries = query_keys();
     let mut keys = BTreeSet::new();
-    for field in &tide_catalog().fields {
+    for field in tide_catalog().fields {
         if field.markdown
             && !queries.contains(field.name.as_str())
             && !is_region_query(&field.path, &field.name)

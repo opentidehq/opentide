@@ -142,14 +142,18 @@ impl HighlightSpec {
     }
 }
 
+/// A catalog lives as long as the process (the bundled one is a `static`, a
+/// workspace's is leaked), so its indexes borrow their keys from its rows: an
+/// owned key was four allocations for each of some two thousand rows, on the
+/// first Tide answer of a process.
 struct TideCatalog {
     opentide: String,
-    fields: Vec<TideField>,
+    fields: &'static [TideField],
     schemas: BTreeMap<String, TideSchemaRoot>,
-    by_path: BTreeMap<String, BTreeMap<String, usize>>,
-    children: BTreeMap<String, BTreeMap<String, Vec<usize>>>,
+    by_path: BTreeMap<&'static str, BTreeMap<&'static str, usize>>,
+    children: BTreeMap<&'static str, BTreeMap<&'static str, Vec<usize>>>,
     /// Family → its newest schema id in the catalog.
-    newest: BTreeMap<String, String>,
+    newest: BTreeMap<&'static str, &'static str>,
 }
 
 impl TideCatalog {
@@ -164,7 +168,7 @@ impl TideCatalog {
         if self.by_path.contains_key(family) {
             return Some(family);
         }
-        self.newest.get(family).map(String::as_str)
+        self.newest.get(family).copied()
     }
 }
 
@@ -272,26 +276,24 @@ fn bundled_file() -> TideFieldsFile {
 }
 
 fn catalog_of(file: TideFieldsFile) -> TideCatalog {
-    let mut by_path: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    let mut children: BTreeMap<String, BTreeMap<String, Vec<usize>>> = BTreeMap::new();
-    for (i, field) in file.fields.iter().enumerate() {
+    let fields: &'static [TideField] = file.fields.leak();
+    let mut by_path: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
+    let mut children: BTreeMap<&str, BTreeMap<&str, Vec<usize>>> = BTreeMap::new();
+    for (i, field) in fields.iter().enumerate() {
         by_path
-            .entry(field.schema.clone())
+            .entry(&field.schema)
             .or_default()
-            .insert(field.path.clone(), i);
-        let parent = match field.path.rsplit_once('.') {
-            Some((parent, _)) => parent.to_string(),
-            None => String::new(),
-        };
+            .insert(&field.path, i);
+        let parent = field.path.rsplit_once('.').map_or("", |(parent, _)| parent);
         children
-            .entry(field.schema.clone())
+            .entry(&field.schema)
             .or_default()
             .entry(parent)
             .or_default()
             .push(i);
     }
-    let mut newest: BTreeMap<String, String> = BTreeMap::new();
-    for schema in by_path.keys() {
+    let mut newest: BTreeMap<&str, &str> = BTreeMap::new();
+    for &schema in by_path.keys() {
         let Some((family, _)) = schema.split_once("::") else {
             continue;
         };
@@ -299,12 +301,12 @@ fn catalog_of(file: TideFieldsFile) -> TideCatalog {
             .get(family)
             .is_none_or(|current| revision_key(schema) > revision_key(current));
         if replace {
-            newest.insert(family.to_string(), schema.clone());
+            newest.insert(family, schema);
         }
     }
     TideCatalog {
         opentide: file.opentide,
-        fields: file.fields,
+        fields,
         schemas: file.schemas,
         by_path,
         children,
@@ -560,9 +562,9 @@ pub fn tide_schema_root(schema: &str) -> Option<(&'static str, &'static TideSche
     let (key, _) = catalog.by_path.get_key_value(catalog.resolve(schema)?)?;
     let root = catalog
         .schemas
-        .get(key)
+        .get(*key)
         .unwrap_or_else(|| OPEN.get_or_init(TideSchemaRoot::default));
-    Some((key.as_str(), root))
+    Some((*key, root))
 }
 
 /// Direct children of `parent_path` (empty string = document root).
@@ -630,7 +632,7 @@ pub fn tide_field_is_markdown_at(schema: &str, path: &str) -> bool {
 
 pub fn tide_keys_for_capture(capture: &str) -> Vec<String> {
     let mut names = BTreeSet::new();
-    for field in &tide_catalog().fields {
+    for field in tide_catalog().fields {
         if field.capture == capture {
             names.insert(field.name.clone());
         }
@@ -2275,7 +2277,7 @@ mod tests {
         let whole = super::build_tide_catalog(super::tide_fields_json()).expect("fields.json");
         assert_eq!(stored.opentide, whole.opentide);
         assert_eq!(stored.fields.len(), whole.fields.len());
-        for (a, b) in stored.fields.iter().zip(&whole.fields) {
+        for (a, b) in stored.fields.iter().zip(whole.fields) {
             assert_eq!(&*a.enum_values, &*b.enum_values, "{}: {}", a.schema, a.path);
             // The vocabularies, which the build stores apart from the fields.
             assert_eq!(
