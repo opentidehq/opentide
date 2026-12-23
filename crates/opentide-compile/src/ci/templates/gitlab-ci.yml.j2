@@ -184,7 +184,7 @@ deploy_staging:
 [[ summary("opentide staging plan") ]]
 [[ install(git=true) ]]
   script:
-[[ (restore + staging_commands) | items(4) ]]
+[[ (restore + [sh.staging_overlay() ~ "\n"] + preamble + [staging_dry_run, sh.deploy_then_publish(staging_deploy, push, fetch) ~ "\n"]) | items(4) ]]
   needs:
     - generate
 {% endif %}

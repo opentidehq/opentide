@@ -170,7 +170,7 @@ stages:
     dependsOn: Generate
     jobs:
 {% if staging %}
-      [[ deployment("deploy_staging", "Deploy Staging", "staging", steps([skip_guard] + restore + staging_commands, persist=true, full_history=true, secrets=credentials), premerge) | indent(6) ]]
+      [[ deployment("deploy_staging", "Deploy Staging", "staging", steps([skip_guard] + restore + [sh.staging_overlay()] + identity + [sh.azure_push_setup(), staging_dry_run, sh.deploy_then_publish(staging_deploy, push, fetch)], persist=true, full_history=true, secrets=credentials + push_secrets), premerge) | indent(6) ]]
 {% endif %}
 {% if inflight %}
       [[ job("inflight_shards", "Inflight preview shards", steps([fetch, sh.default_branch_shards("origin/" ~ branch), 'export OPENTIDE_REPO_ROOT="$BUILD_SOURCESDIRECTORY"', "opentide generate inflight"] + identity + [sh.azure_push_setup(), sh.publish_shards(push, fetch)], persist=true, full_history=true, secrets=push_secrets), premerge) | indent(6) ]]

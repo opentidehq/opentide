@@ -539,8 +539,10 @@ fn azure_write_backs_push_to_the_push_url_variable() {
                     Some("$(OPENTIDE_PUSH_URL)"),
                     "{name}"
                 );
+                // The staging deploy maps the tenants' credentials too.
                 assert!(
-                    script.contains("set -- OPENTIDE_PUSH_URL; for name; do"),
+                    script.lines().any(|line| line.starts_with("set -- ")
+                        && line.contains(" OPENTIDE_PUSH_URL; for name; do")),
                     "{name}: an undefined variable must not stay as the literal $(OPENTIDE_PUSH_URL)"
                 );
                 pushing.push(name.clone());
@@ -549,10 +551,15 @@ fn azure_write_backs_push_to_the_push_url_variable() {
     }
     assert_eq!(
         pushing,
-        ["inflight_shards", "inflight_prune", "deploy_production"]
+        [
+            "deploy_staging",
+            "inflight_shards",
+            "inflight_prune",
+            "deploy_production"
+        ]
     );
     // Only the fallback pushes to origin, and only inside the function.
-    assert_eq!(written.matches("git push origin").count(), 3, "{written}");
+    assert_eq!(written.matches("git push origin").count(), 4, "{written}");
     // The other providers do not have it.
     for provider in [Provider::GitHub, Provider::GitLab] {
         let other = render(&self::options(provider)).unwrap();
