@@ -942,6 +942,7 @@ fn deletes_nothing_held(
 /// `duplicates` (the shard binds none, so any block at the tip may be its)
 /// whose name the tip does not deploy: production takes back only a rule it
 /// deploys by name, so "a later cleanup deletes it" (deployment-state 1.39).
+/// What waits for production stays too, with each entry that replaces it.
 fn nothing_left(
     record: &DeploymentRecord,
     first: &Plan,
@@ -964,10 +965,23 @@ fn nothing_left(
             && named == Some(false)
     };
     match plan {
-        Ok(Ok(plan)) => ensure(
-            (plan.retirements.iter()).all(|again| again.held == Held::Replaced || moved(again)),
-            || format!("a retired record retires again: {:?}", plan.retirements),
-        ),
+        // The plan has the replaced rule first.
+        Ok(Ok(plan)) => {
+            let mut waits = BTreeSet::new();
+            for again in &plan.retirements {
+                let at = |id| (&again.platform, &again.tenant, id);
+                let waiting = again.action == Action::Leave(Left::Unfinished)
+                    || (again.replaces.as_ref()).is_some_and(|old| waits.contains(&at(old)));
+                if waiting {
+                    waits.insert(at(&again.id));
+                }
+                ensure(
+                    waiting || moved(again) || again.held == Held::Replaced,
+                    || format!("a retired record retires again: {:?}", plan.retirements),
+                )?;
+            }
+            Ok(())
+        }
         Ok(Err(error)) | Err(error) => Err(format!("a retired record: {error}")),
     }
 }
@@ -1192,6 +1206,8 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
             Action::Leave(Left::OwnedElsewhere)
         } else if production {
             Action::Leave(Left::Production)
+        } else if unfinished(shard, answers, platform, tenant) {
+            Action::Leave(Left::Unfinished)
         } else {
             Action::Delete
         };
@@ -1200,6 +1216,18 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
         })?;
     }
     Ok(())
+}
+
+/// Whether production has not finished replacing a Sysdig rule on `tenant`,
+/// which accepts `RELEASE`: the shard's binding still names the older one
+/// (deployment-state 1.43).
+fn unfinished(shard: &Shard, answers: &Answers, platform: &str, tenant: &str) -> bool {
+    platform == sysdig::PLATFORM
+        && answers.release(platform, tenant) == Some(true)
+        && shard
+            .sysdig
+            .get(tenant)
+            .is_some_and(|bound| bound.get("replaces").is_some())
 }
 
 /// A plan retires what it should and nothing else: a binding once no open and
@@ -1378,7 +1406,10 @@ fn settles(
     for (index, retirement) in plan.retirements.iter().enumerate() {
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
         let id = retirement.id.as_str();
-        let failed = retirement.action == Action::Delete && keeps(outcomes.get(index));
+        let failed = match retirement.action {
+            Action::Delete => keeps(outcomes.get(index)),
+            Action::Leave(left) => left == Left::Unfinished,
+        };
         let waits = retirement
             .replaces
             .as_deref()
@@ -1517,7 +1548,7 @@ mod tests {
             of(&left),
             "Binding Delete, Binding OwnedElsewhere, Binding Production, Displaced Delete, \
              Displaced OwnedElsewhere, Duplicate Delete, Duplicate OwnedElsewhere, \
-             Duplicate Production, Replaced Delete"
+             Duplicate Production, Replaced Delete, Replaced Unfinished"
         );
     }
 

@@ -268,6 +268,9 @@ fn left_reason(left: Left) -> &'static str {
     match left {
         Left::OwnedElsewhere => "bound elsewhere",
         Left::Production => "deployed by the default branch",
+        Left::Unfinished => {
+            "kept for a later run: production has not finished replacing this rule on the tenant"
+        }
     }
 }
 
