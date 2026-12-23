@@ -665,7 +665,7 @@ The migration is done when it is committed. Commit the edited rules together wit
 
 ### deploy replay-state
 
-Replays one commit's deployment-state changes onto the checkout. The production job that [`setup ci`](./setup.md#setup-ci) writes runs it in its [write-back](../usage/workflows/ci-cd.md#production-write-back): when its rule files conflict with a merge that landed during the deploy, the job resets to the default branch's tip, runs `opentide deploy replay-state "$state_commit"` with the commit that recorded the deploy, commits what it changed and pushes, so no vendor id is lost. You need it by hand only to do the same after a failed write-back left a state commit on `refs/opentide/deployment-state/<commit>`. It calls no vendor API and deploys nothing.
+Replays one commit's deployment-state changes onto the checkout. The production job that [`setup ci`](./setup.md#setup-ci) writes runs it in its [write-back](../usage/workflows/ci-cd.md#production-write-back): when its rule files conflict with a merge that landed during the deploy, the job resets to the default branch's tip, runs `opentide deploy replay-state "$state_commit"` with the commit that recorded the deploy, commits what it changed and pushes, so no vendor id is lost. The staging job does the same with its [inflight records](../usage/workflows/ci-cd.md#staging-records) when another run changed the same record. You need it by hand only to do the same after a failed write-back left a state commit on `refs/opentide/deployment-state/<commit>`. It calls no vendor API and deploys nothing.
 
 ```bash
 opentide deploy replay-state HEAD

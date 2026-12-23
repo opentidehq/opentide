@@ -197,6 +197,10 @@ built-in platform finds such a rule again on the next run:
 - **A platform that keeps no id** derives the rule's address from its UUID or
   its title, so the next run finds it by that address.
 
+The generated staging job publishes the inflight records it wrote to the
+default branch ([Staging records](../workflows/ci-cd.md#staging-records)),
+where the production job's fold and the staging cleanup read them.
+
 A [platform plugin](../../sdk/platforms.md#platform-plugins) does not adopt by
 marker and cannot find such a rule again. In CI, a run other than
 `--strategy RELEASE` on a push refuses to create a plugin's rule that has no
