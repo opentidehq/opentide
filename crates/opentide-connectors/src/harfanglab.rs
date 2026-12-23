@@ -2019,25 +2019,30 @@ mod tests {
         assert!(!crate::drift::diff(&sent, &json(HELD), drift(Kind::Sigma)).is_empty());
     }
 
-    /// An override the body leaves out or sends `null` (one the author did not set) is not the
-    /// deploy's to set, so whatever the tenant holds there (a stale override) is never a
-    /// difference (#4208); sent, it is compared.
+    /// #4297: an override the rule does not set is sent `null`, and a deploy clears it, so an
+    /// override set on the tenant is a difference, for each kind, and is explained. A cleared
+    /// override reads back as the recording shows it, `null`, or left out of the read: neither is
+    /// a difference. Sent with a value, it is compared too.
     #[test]
-    fn an_override_the_body_leaves_out_is_never_a_difference() {
+    fn an_override_set_on_the_tenant_and_absent_from_the_rule_is_a_difference() {
         for key in ["rule_confidence_override", "rule_level_override"] {
             let stale = held_with(key, Some(Json::Str("stale".into())));
-            for sent in [sent_with(key, None), sent_with(key, Some(Json::Null))] {
-                for kind in [Kind::Sigma, Kind::Yara] {
-                    assert!(unchanged(kind, &json(HELD), &sent), "{key}");
-                    assert!(unchanged(kind, &held_with(key, None), &sent), "{key}");
-                    assert!(unchanged(kind, &stale, &sent), "{key}");
+            let sent = sent_with(key, Some(Json::Null));
+            for kind in [Kind::Sigma, Kind::Yara] {
+                assert!(!unchanged(kind, &stale, &sent), "{key} {kind:?}");
+                let found = crate::drift::diff(&sent, &stale, drift(kind));
+                let paths: Vec<&str> = found.iter().map(|found| found.path.as_str()).collect();
+                assert_eq!(paths, [key], "{kind:?}");
+                // Cleared: held `null`, or not answered at all.
+                for cleared in [held_with(key, Some(Json::Null)), held_with(key, None)] {
+                    assert!(unchanged(kind, &cleared, &sent), "{key} {kind:?}");
                     assert!(
-                        crate::drift::diff(&sent, &stale, drift(kind)).is_empty(),
-                        "{key}"
+                        crate::drift::diff(&sent, &cleared, drift(kind)).is_empty(),
+                        "{key} {kind:?}"
                     );
                 }
             }
-            // Sent, it is compared.
+            // Sent with a value, it is compared.
             assert!(!sigma(&stale, &json(SENT)), "{key}");
         }
     }
@@ -2218,11 +2223,17 @@ mod tests {
                 .map(|member| member.key)
                 .collect();
             assert_eq!(newline, drift(kind).final_newlines, "{kind:?}");
-            // Every member owned but `source_id` is required.
+            // Every member owned is required but those a body may send `null`: `source_id` and,
+            // since #4297, the two overrides.
+            let nullable = [
+                "source_id",
+                "rule_confidence_override",
+                "rule_level_override",
+            ];
             let required: Vec<&str> = keys
                 .iter()
                 .copied()
-                .filter(|key| *key != "source_id")
+                .filter(|key| !nullable.contains(key))
                 .collect();
             assert_eq!(drift(kind).required, required.as_slice(), "{kind:?}");
         }
