@@ -56,6 +56,7 @@ impl Sender<'_, '_> {
                 deploy_definitions::content(want),
             )
             .with_recorded(item.recorded.clone())
+            .with_also_recorded(item.also.clone())
             .with_base_in_run(item.base_in_run)
             .with_create_refusal(self.create_refusal(tenant, item.key.append))
             .with_staging(staging.clone());
@@ -102,7 +103,38 @@ impl Sender<'_, '_> {
                     .map(|held| held.id),
             );
         }
+        // What production's state file names through another tenant of the
+        // backend is recorded too (deployment-state 1.46).
+        let peers = super::named_peers(self.compile.config, PLATFORM, tenant, self.cx.env);
+        for peer in peers.iter().filter(|peer| peer.certain) {
+            let state = deploy_definitions::state_of(workspace, &peer.tenant);
+            ids.extend(state.entries.into_iter().map(|entry| entry.id));
+        }
         FalcoStaging::new(ids)
+    }
+
+    /// The name-keyed entry of *result*, which left its file and which this
+    /// run leaves to the production run, for *why* (deployment-state 1.46):
+    /// skipped, with `deployment_state_shard_kept`.
+    pub(super) fn leave_named(
+        &mut self,
+        platform: &str,
+        mut result: RuleResult,
+        why: &str,
+        log: &mut DeployLog<'_>,
+    ) {
+        self.warned = true;
+        tracing::warn!(
+            detail = why,
+            code = opentide_compile::state_plan::SHARD_KEPT,
+            platform,
+            tenant = result.tenant.as_deref(),
+            "{}",
+            opentide_compile::state_plan::SHARD_KEPT
+        );
+        result.kept = true;
+        result.skip(why);
+        log.finished(result);
     }
 
     /// What left the file, on each tenant that has such entries, once the
@@ -117,8 +149,17 @@ impl Sender<'_, '_> {
         )
         .to_vec();
         for tenant in definitions.tenants() {
-            if super::sysdig::is_stopped(&self.stopped_tenants, PLATFORM, tenant)
-                || !definitions.of(tenant).any(|item| !item.writes())
+            if super::sysdig::is_stopped(&self.stopped_tenants, PLATFORM, tenant) {
+                continue;
+            }
+            for item in definitions.of(tenant) {
+                if let Some(why) = &item.kept {
+                    self.leave_named(PLATFORM, row(item), why, log);
+                }
+            }
+            if !definitions
+                .of(tenant)
+                .any(|item| !item.writes() && item.kept.is_none())
             {
                 continue;
             }
@@ -147,7 +188,10 @@ impl Sender<'_, '_> {
         // the tenant: no base is retired there.
         let rule_failed = rule_failed_on(&log.results, tenant);
         let mut skipped_retire = false;
-        for item in definitions.of(tenant).filter(|item| !item.writes()) {
+        for item in definitions
+            .of(tenant)
+            .filter(|item| !item.writes() && item.kept.is_none())
+        {
             if self.interrupted() {
                 return Err(Raised::new("interrupted").stopping(Stops::Run));
             }
@@ -405,15 +449,25 @@ const STATE_FILE_BOUND: &str = ": the state file does not name this entry";
 /// (one retire handed to production, or a pull request's staging entry) is
 /// named by the record, not the state file, so the ending says so.
 fn record_bound(item: &Item, message: &str) -> String {
-    match message.strip_suffix(STATE_FILE_BOUND) {
-        Some(head) if item.from_record => format!(
-            "{head}: the inflight record names this id for the entry, and the tenant's entry \
-             under it is another one now; fix it on the tenant, or remove the entry from \
-             .opentide/inflight/sysdig-falco/{}.json",
-            item.tenant
-        ),
-        _ => message.to_owned(),
-    }
+    let Some(head) = message
+        .strip_suffix(STATE_FILE_BOUND)
+        .filter(|_| item.from_record)
+    else {
+        return message.to_owned();
+    };
+    let file = item
+        .elsewhere
+        .clone()
+        .unwrap_or_else(|| format!(".opentide/inflight/sysdig-falco/{}.json", item.tenant));
+    let named = if file.starts_with(".opentide/states/") {
+        "production's state file"
+    } else {
+        "the inflight record"
+    };
+    format!(
+        "{head}: {named} names this id for the entry, and the tenant's entry under it is another \
+         one now; fix it on the tenant, or remove the entry from {file}"
+    )
 }
 
 /// *item*'s row, begun: what it is, and no outcome yet.

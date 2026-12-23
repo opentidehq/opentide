@@ -57,7 +57,10 @@ impl Sender<'_, '_> {
     fn sysdig_tenant(&mut self, batch: &Batch, log: &mut DeployLog<'_>) -> Result<(), Raised> {
         const PLATFORM: &str = PlatformId::Sysdig.as_str();
         let planned = self.screen(PLATFORM, batch, log);
-        let has_definitions = self.definitions.of(&batch.tenant.name).next().is_some();
+        let has_definitions = self
+            .definitions
+            .of(&batch.tenant.name)
+            .any(|item| item.kept.is_none());
         if planned.is_empty() && !has_definitions {
             return Ok(());
         }

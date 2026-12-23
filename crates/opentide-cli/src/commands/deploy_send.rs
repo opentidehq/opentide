@@ -648,6 +648,94 @@ impl<'a> Ownership<'a> {
             Self::PullRequest | Self::PreviewOnly => true,
         }
     }
+
+    /// The other tenants of *tenant*'s backend whose files bind its name-keyed
+    /// entries too (deployment-state 1.46, "Tenants of one backend"), by
+    /// whether *tenant* accepts `RELEASE` (*release*): only those the setup
+    /// shows to reach it.
+    pub(crate) fn across(
+        self,
+        release: bool,
+        (config, env): (&opentide_compile::config::Config, &Env),
+        (platform, tenant): (&str, &str),
+    ) -> Across {
+        use opentide_compile::backend::{Holds, staging_peers};
+        let text = |name: &str| env.get(name).map(str::to_owned);
+        match self {
+            Self::Production(_) if release => Across {
+                records: staging_peers(config, platform, tenant, Holds::Named, &text),
+                ..Across::default()
+            },
+            Self::PullRequest | Self::PreviewOnly if !release => Across {
+                states: named_peers(config, platform, tenant, env)
+                    .into_iter()
+                    .filter(|peer| peer.certain)
+                    .map(|peer| peer.tenant)
+                    .collect(),
+                ..Across::default()
+            },
+            _ => Across::default(),
+        }
+    }
+
+    /// Why a name-keyed entry that left its file is not deleted on *tenant*
+    /// (deployment-state 1.46, "What left the file stays for production"),
+    /// as a message ends: the run cannot persist state, and the tenant accepts
+    /// `RELEASE` (*release*) or one of its backend does. `None` when it is.
+    /// *retire* for one that only `--retire-definitions` deletes.
+    pub(crate) fn keeps_removed(
+        self,
+        release: bool,
+        (config, env): (&opentide_compile::config::Config, &Env),
+        (platform, tenant): (&str, &str),
+        retire: bool,
+    ) -> Option<String> {
+        if !matches!(self, Self::StateFile | Self::PullRequest) {
+            return None;
+        }
+        let kept = "this run cannot persist state, so it does not delete it: nothing was sent";
+        if release {
+            let with = if retire {
+                ", when it runs with --retire-definitions"
+            } else {
+                ""
+            };
+            return Some(format!(
+                "{kept}. The production run (--strategy RELEASE on the default branch) deletes \
+                 it after merge{with}."
+            ));
+        }
+        let peer = named_peers(config, platform, tenant, env)
+            .into_iter()
+            .next()?;
+        Some(format!(
+            "{kept} ({}). Delete it in the console once production does not use it.",
+            peer.describe(tenant)
+        ))
+    }
+}
+
+/// The tenants whose files bind a tenant's name-keyed entries beside its own
+/// ([`Ownership::across`]).
+#[derive(Debug, Default)]
+pub(crate) struct Across {
+    /// Production's, whose state files are read before the tenant's record.
+    pub states: Vec<String>,
+    /// Pull requests', whose inflight records are read after the tenant's own.
+    pub records: Vec<String>,
+}
+
+/// The other tenants of *platform* that accept `RELEASE` and are, or may be,
+/// of one backend with *tenant*, for its name-keyed entries.
+pub(crate) fn named_peers(
+    config: &opentide_compile::config::Config,
+    platform: &str,
+    tenant: &str,
+    env: &Env,
+) -> Vec<opentide_compile::backend::Peer> {
+    let text = |name: &str| env.get(name).map(str::to_owned);
+    let named = opentide_compile::backend::Holds::Named;
+    opentide_compile::backend::release_peers(config, platform, tenant, named, &text)
 }
 
 /// The `[[macros]]` and `[[lists]]` of `sysdig.toml` this run deploys to Sysdig
@@ -658,6 +746,7 @@ impl<'a> Ownership<'a> {
 /// Sysdig.
 fn falco_definitions(
     args: &Args,
+    cx: &Context<'_>,
     workspace: &Workspace,
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
@@ -673,6 +762,7 @@ fn falco_definitions(
         selecting: args.narrowed(),
         keys: &args.definitions,
         rules,
+        env: cx.env,
         ownership,
     });
     if let Some(issue) = run.issues.first() {
@@ -692,6 +782,7 @@ fn falco_definitions(
 /// is enabled); a file that breaks a constraint is reported by the run itself.
 fn falco_pending(
     args: &Args,
+    cx: &Context<'_>,
     workspace: &Workspace,
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
@@ -704,6 +795,7 @@ fn falco_pending(
             && args.files.is_empty()))
         && falco_definitions(
             args,
+            cx,
             workspace,
             owned,
             runs,
@@ -1090,6 +1182,7 @@ fn definitions_and_macros(
     );
     let definitions = falco_definitions(
         args,
+        cx,
         workspace,
         owned,
         runs,
@@ -1185,7 +1278,7 @@ fn deploy(
         // before.
         // Only a full run reconciles the file; a narrowed one writes what its
         // rules name and has nothing to send when no rule changed.
-        let falco = falco_pending(args, workspace, &owned, &runs)
+        let falco = falco_pending(args, cx, workspace, &owned, &runs)
             || splunk_macros_pending(args, cx, workspace, &owned, &runs);
         let deployment = deployment(
             args,

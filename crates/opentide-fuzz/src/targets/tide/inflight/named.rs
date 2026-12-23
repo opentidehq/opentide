@@ -86,6 +86,7 @@ impl Answers {
             closed: &|change| self.closed(change),
             release_tenant: &|| answer(self.release()),
             tip_holds: &|key| answer(self.holds(key)),
+            production_takes: &|_| Ok(false),
             owned_elsewhere: &|key, id| Ok(named(key, id)),
             id_bound: &|id| Ok(bound(id)),
         });

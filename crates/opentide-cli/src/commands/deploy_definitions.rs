@@ -51,10 +51,19 @@ pub(crate) struct Item {
     pub want: Option<Entry>,
     /// What the tenant's state file records for the key.
     pub recorded: Option<StateEntry>,
+    /// What other files bind the key to, by other ids, in order: taken when
+    /// the tenant no longer holds *recorded*.
+    pub also: Vec<StateEntry>,
     /// *recorded* is the inflight record's, not the state file's: the run
     /// writes it into the state file even when the entry is unchanged
     /// ([`owned_by_record`]).
     pub from_record: bool,
+    /// The file *recorded* was read from when it is another tenant's of the
+    /// backend (`.opentide/states/…`), as a message names it.
+    pub elsewhere: Option<String>,
+    /// Why the run leaves an entry it would delete to the production run
+    /// ([`Ownership::keeps_removed`](crate::commands::deploy_send::Ownership::keeps_removed)).
+    pub kept: Option<String>,
     /// A base of this name is written earlier on this tenant.
     pub base_in_run: bool,
 }
@@ -100,6 +109,9 @@ impl Item {
 
     /// The plan's change row, for a plan that counts what it writes.
     pub(crate) fn change(&self, retire: bool) -> Option<Change> {
+        if self.kept.is_some() {
+            return None;
+        }
         let action = match self.action(retire)? {
             "create" => "create",
             "update" => "update",
@@ -135,6 +147,10 @@ impl Item {
                 "referrers",
                 Json::Array(referrers.iter().map(Json::str).collect()),
             ));
+        }
+        if let Some(why) = &self.kept {
+            members.push(("kept", Json::Bool(true)));
+            members.push(("reason", Json::str(why)));
         }
         Json::object(members)
     }
@@ -322,6 +338,8 @@ pub(crate) struct Search<'a> {
     /// The rules the run sends to Sysdig, by tenant: what a narrowed run's
     /// entries are named by.
     pub rules: &'a IndexMap<String, Vec<String>>,
+    /// The environment: what tells the tenants of one backend.
+    pub env: &'a crate::env::Env,
     /// Which tenants' Falco records the plan reads, and which of their
     /// entries bind ([`owned_by_record`]).
     pub ownership: crate::commands::deploy_send::Ownership<'a>,
@@ -357,6 +375,11 @@ fn refused_on<T>(
 ///   it records what it creates, and how a rerun finds it (sysdig-falco 1.3,
 ///   "Pull-request staging").
 /// - Drift reads a `PREVIEW`-only tenant's, whose state it is.
+/// - An entry carries no marker, so what binds it on another tenant of the
+///   backend is read too (deployment-state 1.46, "Tenants of one backend"):
+///   through a `PREVIEW`-only tenant, production's state file, after the
+///   record; in a production run, for the keys *file* defines, the
+///   `PREVIEW`-only tenants' records, after the tenant's own.
 ///
 /// # Errors
 ///
@@ -366,37 +389,118 @@ fn owned_by_record(
     search: &Search<'_>,
     tenant: &Tenant,
     file: &[&Entry],
-) -> Result<BTreeMap<Key, StateEntry>, opentide_workspace::state::shard::StateError> {
+) -> Result<BTreeMap<Key, Vec<Bound>>, opentide_workspace::state::shard::StateError> {
     let config = &search.owned.config;
-    let tables = plan::tenants(config, &PlatformKey::new(PLATFORM));
     let ownership = search.ownership;
-    if !ownership.reads(crate::commands::deploy_send::accepts_release(
-        tables,
-        &tenant.name,
-    )) {
-        return Ok(BTreeMap::new());
+    let release = releases(search, tenant);
+    let mut owned: BTreeMap<Key, Vec<Bound>> = BTreeMap::new();
+    if !ownership.reads(release) {
+        return Ok(owned);
     }
     let workspace = search.workspace;
-    let root = workspace.root();
-    let record =
-        FalcoRecord::load(workspace.fs().as_ref(), root, &tenant.name).map_err(|error| {
+    let (fs, root) = (workspace.fs(), workspace.root());
+    let defined = |key: &Key| file.iter().any(|held| held.key() == *key);
+    let load = |tenant: &str| {
+        FalcoRecord::load(fs.as_ref(), root, tenant).map_err(|error| {
             let dir = opentide_workspace::state::inflight::falco_record_dir(root);
-            crate::commands::deploy_send::slashed_record(error, root, &dir, &tenant.name)
-        })?;
-    Ok(record
-        .entries
-        .iter()
-        .filter(|entry| {
-            let defined = file.iter().any(|held| held.key() == entry.key);
-            ownership.binds(&entry.changes, defined)
+            crate::commands::deploy_send::slashed_record(error, root, &dir, tenant)
         })
-        .map(|entry| {
-            (
-                entry.key.clone(),
-                StateEntry::new(&entry.key, &entry.id, entry.version),
-            )
-        })
-        .collect())
+    };
+    let across = ownership.across(release, (config, search.env), (PLATFORM, &tenant.name));
+    for entry in load(&tenant.name)?.entries {
+        if ownership.binds(&entry.changes, defined(&entry.key)) {
+            let bound = StateEntry::new(&entry.key, &entry.id, entry.version);
+            owned.entry(entry.key).or_default().push((bound, None));
+        }
+    }
+    for peer in &across.states {
+        let state = sysdig_falco::load_state(fs.as_ref(), root, peer)?;
+        for entry in state.entries {
+            if let Some(key) = entry.key() {
+                let file = format!(".opentide/states/sysdig-falco/{peer}.json");
+                owned.entry(key).or_default().push((entry, Some(file)));
+            }
+        }
+    }
+    for peer in &across.records {
+        for entry in load(peer)?.entries {
+            if defined(&entry.key) {
+                let bound = StateEntry::new(&entry.key, &entry.id, entry.version);
+                let file = format!(".opentide/inflight/sysdig-falco/{peer}.json");
+                owned
+                    .entry(entry.key)
+                    .or_default()
+                    .push((bound, Some(file)));
+            }
+        }
+    }
+    Ok(owned)
+}
+
+/// What binds an entry beside the tenant's state file, and the file that says
+/// so when it is another tenant's.
+type Bound = (StateEntry, Option<String>);
+
+/// What binds one entry ([`bound_by`]), as [`Item`] holds it.
+struct Binding {
+    recorded: Option<StateEntry>,
+    also: Vec<StateEntry>,
+    from_record: bool,
+    elsewhere: Option<String>,
+}
+
+/// What binds an entry the tenant's state file binds as *held* and *others*
+/// bind too: the state file wins, then *others* in order, and what remains
+/// under another id is taken when the first is gone from the tenant.
+fn bound_by(held: Option<&StateEntry>, others: &[Bound]) -> Binding {
+    let mut all = held
+        .map(|held| (held.clone(), None))
+        .into_iter()
+        .chain(others.iter().cloned());
+    let (recorded, elsewhere) = all
+        .next()
+        .map_or((None, None), |(first, file)| (Some(first), file));
+    let mut also: Vec<StateEntry> = Vec::new();
+    for (other, _) in all {
+        if !recorded.iter().chain(&also).any(|seen| seen.id == other.id) {
+            also.push(other);
+        }
+    }
+    Binding {
+        from_record: held.is_none() && recorded.is_some(),
+        recorded,
+        also,
+        elsewhere,
+    }
+}
+
+/// Whether *tenant* accepts `RELEASE`.
+fn releases(search: &Search<'_>, tenant: &Tenant) -> bool {
+    let tables = plan::tenants(&search.owned.config, &PlatformKey::new(PLATFORM));
+    crate::commands::deploy_send::accepts_release(tables, &tenant.name)
+}
+
+/// Why the run leaves the entry *item*, which left the file, to the production
+/// run (deployment-state 1.46); `None` when it deletes it, or only reports it.
+fn kept(search: &Search<'_>, tenant: &Tenant, item: &Item) -> Option<String> {
+    if !matches!(item.action(search.retire)?, "delete" | "retire") {
+        return None;
+    }
+    let why = search.ownership.keeps_removed(
+        releases(search, tenant),
+        (&search.owned.config, search.env),
+        (PLATFORM, &tenant.name),
+        !item.key.append,
+    )?;
+    Some(format!(
+        "the {} '{}'{} left {}, and the state file of tenant {:?} names it (id {}); {why}",
+        item.key.kind.as_str(),
+        item.key.name,
+        if item.key.append { " (an append)" } else { "" },
+        sysdig_falco::FILE,
+        tenant.name,
+        item.recorded.as_ref()?.id,
+    ))
 }
 
 /// Whether the run opens *tenant*: a full run, when it carries one of the
@@ -514,38 +618,56 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
                 continue;
             }
             let key = entry.key();
-            // The state file wins over the record for the same key.
-            let held = state.get(&key);
-            let from_record = held.is_none() && owned.contains_key(&key);
-            let recorded = held.or_else(|| owned.get(&key)).cloned();
+            let others = owned.get(&key).map_or(&[][..], Vec::as_slice);
+            let bound = bound_by(state.get(&key), others);
             items.push(Item {
                 tenant: tenant.name.clone(),
-                recorded,
-                from_record,
+                recorded: bound.recorded,
+                also: bound.also,
+                from_record: bound.from_record,
+                elsewhere: bound.elsewhere,
+                kept: None,
                 key,
                 want: Some((*entry).clone()),
                 base_in_run: false,
             });
         }
         if full {
-            for recorded in &state.entries {
-                let Some(key) = recorded.key() else { continue };
-                if file.iter().any(|entry| entry.key() == key) {
-                    continue;
-                }
-                items.push(Item {
-                    tenant: tenant.name.clone(),
-                    key,
-                    want: None,
-                    recorded: Some(recorded.clone()),
-                    from_record: false,
-                    base_in_run: false,
-                });
-            }
+            left_the_file(search, &mut items, tenant, (&state, &file));
         }
     }
     run.items = removals_after_their_readers(order(items), workspace);
     run
+}
+
+/// A full run's items for the entries the state file records on *tenant* and
+/// the file no longer holds for it: an append to delete, a base to retire or
+/// to report retirable.
+fn left_the_file(
+    search: &Search<'_>,
+    items: &mut Vec<Item>,
+    tenant: &Tenant,
+    (state, file): (&sysdig_falco::State, &[&Entry]),
+) {
+    for recorded in &state.entries {
+        let Some(key) = recorded.key() else { continue };
+        if file.iter().any(|entry| entry.key() == key) {
+            continue;
+        }
+        let mut item = Item {
+            tenant: tenant.name.clone(),
+            key,
+            want: None,
+            recorded: Some(recorded.clone()),
+            also: Vec::new(),
+            from_record: false,
+            elsewhere: None,
+            kept: None,
+            base_in_run: false,
+        };
+        item.kept = kept(search, tenant, &item);
+        items.push(item);
+    }
 }
 
 /// *items* with each tenant's removals reordered so that an entry goes before
@@ -1028,7 +1150,10 @@ mod tests {
             key,
             want,
             recorded,
+            also: Vec::new(),
             from_record: false,
+            elsewhere: None,
+            kept: None,
             base_in_run: false,
         }
     }
@@ -1111,6 +1236,7 @@ mod tests {
             selecting: true,
             keys: &keys,
             rules: &rules,
+            env: &crate::env::Env::default(),
             ownership: crate::commands::deploy_send::Ownership::StateFile,
         });
         assert!(run.issues.is_empty(), "{:?}", run.issues);

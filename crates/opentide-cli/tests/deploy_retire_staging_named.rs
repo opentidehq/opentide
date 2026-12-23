@@ -828,8 +828,9 @@ fn beside(ws: &Path, token: &str) {
 /// tenant is left, and forgotten, when a `RELEASE` tenant of the same backend
 /// binds it; where the logins do not tell the backends apart, another id
 /// there is another definition. One the tip defines there and no state file
-/// binds is still the record's: production fails `sysdig_falco_name_taken`
-/// on it until it is deleted.
+/// binds is handed to production, which takes it from the record (#4633),
+/// so the record keeps it; where the backends only may be one, production
+/// does not take it, and it is deleted.
 #[test]
 fn a_falco_definition_production_holds_on_a_shared_backend_is_left() {
     const SAME: &str = "$SYSDIG_SECURE_API_TOKEN";
@@ -841,7 +842,7 @@ fn a_falco_definition_production_holds_on_a_shared_backend_is_left() {
         (UNSET, "", Some("7"), true),
         (UNSET, on_production.as_str(), Some("8"), false),
         (SAME, on_production.as_str(), Some("7"), true),
-        (SAME, on_production.as_str(), None, false),
+        (SAME, on_production.as_str(), None, true),
         (UNSET, on_production.as_str(), None, false),
         (SAME, "", None, false),
     ];
@@ -880,18 +881,29 @@ fn a_falco_definition_production_holds_on_a_shared_backend_is_left() {
             "{case}: {report:?}"
         );
         assert_eq!(stand.seen().is_empty(), left, "{case}: {:?}", stand.seen());
-        assert!(!ws.path().join(FALCO_RECORD).exists(), "{case}");
+        // Only what production has yet to take stays in the record.
+        assert_eq!(
+            ws.path().join(FALCO_RECORD).exists(),
+            left && bound.is_none(),
+            "{case}"
+        );
     }
 }
 
 /// #4606: a Splunk macro is one on its instance and app, so one the state
 /// file of a `RELEASE` tenant of the instance names is left and forgotten.
-/// One only the tip defines there is the record's, and deleted: production
-/// fails `splunk_macro_name_taken` on it until then.
+/// One only the tip defines there is handed to production, which takes it
+/// from the record (#4633), so the record keeps it; one nothing of
+/// production's holds is deleted.
 #[test]
 fn a_splunk_macro_production_holds_on_the_same_instance_is_left() {
-    for (held, left) in [("corp", true), ("another", false), ("", false)] {
-        let on_production = SPLUNK_MACRO.replace("[\"lab\"]", "[\"production\"]\napp = \"search\"");
+    let on_production = SPLUNK_MACRO.replace("[\"lab\"]", "[\"production\"]\napp = \"search\"");
+    for (held, defined, left) in [
+        ("corp", on_production.as_str(), true),
+        ("another", on_production.as_str(), true),
+        ("", on_production.as_str(), true),
+        ("another", "", false),
+    ] {
         let mut files = vec![(MACROS_RECORD, macros_record(&[("corp", &[41])]))];
         if !held.is_empty() {
             let state = json!({
@@ -905,12 +917,16 @@ fn a_splunk_macro_production_holds_on_the_same_instance_is_left() {
                 state.to_string(),
             ));
         }
-        let ws = workspace("[\"PREVIEW\"]", ("", on_production.as_str()), &files);
+        let ws = workspace("[\"PREVIEW\"]", ("", defined), &files);
         beside(ws.path(), "$SYSDIG_SECURE_API_TOKEN");
         let stand = splunk("1", json!({"entry": []}), 200);
         let report = retire(ws.path(), &stand);
         assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
         assert_eq!(deletes(&stand) == 0, left, "{held}: {report:?}");
-        assert!(!ws.path().join(MACROS_RECORD).exists(), "{report:?}");
+        assert_eq!(
+            ws.path().join(MACROS_RECORD).exists(),
+            left && held != "corp",
+            "{held}: {report:?}"
+        );
     }
 }
