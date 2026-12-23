@@ -1330,6 +1330,28 @@ fn a_macro_already_gone_is_retired_without_a_delete() {
 }
 
 #[test]
+fn a_read_without_the_stanza_that_is_not_splunks_not_found_keeps_the_macro() {
+    let stand = Stand::new();
+    hold_global(&stand, true);
+    stand.0.lock().unwrap().faults.push(Fault {
+        method: "GET",
+        path: GLOBAL_PATH.to_owned(),
+        status: Some(200),
+        body: json!({"entry": []}).to_string(),
+        land: false,
+        refused: false,
+    });
+    let outcome = finish(
+        &stand,
+        &MacroFinish::new(global_recorded()).with_retire(Some(Retire::new(true))),
+    );
+    assert_eq!(failure_code(&outcome), macros::FAILED);
+    assert_eq!(outcome.state, StateChange::Keep);
+    assert_eq!(stand.lines(), [get(GLOBAL_PATH)]);
+    assert!(stand.stanza("search", "corp_windows_process").is_some());
+}
+
+#[test]
 fn a_delete_answered_with_splunks_not_found_succeeds() {
     let stand = Stand::new();
     hold_global(&stand, true);

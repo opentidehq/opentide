@@ -43,6 +43,8 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::result::{ExitCode, Status};
+mod named;
+
 use super::{Report, counted};
 use crate::env::Env;
 use crate::envelope::Failure;
@@ -115,9 +117,15 @@ pub struct Context<'a> {
 struct Entry {
     platform: String,
     tenant: String,
+    /// The vendor id (a derived platform's address); a Splunk macro's
+    /// identity, which is its only id.
     id: String,
-    object_uuid: String,
-    held: Held,
+    /// The rule's uuid; `None` for a name-keyed entry, which has none.
+    object_uuid: Option<String>,
+    /// A name-keyed entry's key: `{kind, name, append}` or
+    /// `{app, name, arity}`.
+    key: Option<Json>,
+    held: &'static str,
     changes: Vec<u64>,
     /// `deleted`, `left` or `failed`.
     outcome: &'static str,
@@ -137,18 +145,15 @@ impl Entry {
             platform: retirement.platform.clone(),
             tenant: retirement.tenant.clone(),
             id: retirement.id.clone(),
-            object_uuid: uuid.to_owned(),
-            held: retirement.held,
+            object_uuid: Some(uuid.to_owned()),
+            key: None,
+            held: held_name(retirement.held),
             changes: retirement
                 .closed
                 .iter()
                 .map(|change| change.number)
                 .collect(),
-            outcome: match outcome {
-                Outcome::Deleted => "deleted",
-                Outcome::Left | Outcome::Unavailable => "left",
-                Outcome::Failed => "failed",
-            },
+            outcome: outcome_name(outcome),
             reason,
         }
     }
@@ -158,8 +163,7 @@ impl Entry {
             ("platform".to_owned(), Json::str(&self.platform)),
             ("tenant".to_owned(), Json::str(&self.tenant)),
             ("id".to_owned(), Json::str(&self.id)),
-            ("object_uuid".to_owned(), Json::str(&self.object_uuid)),
-            ("held".to_owned(), Json::str(held_name(self.held))),
+            ("held".to_owned(), Json::str(self.held)),
             (
                 "changes".to_owned(),
                 Json::Array(
@@ -171,6 +175,12 @@ impl Entry {
             ),
             ("outcome".to_owned(), Json::str(self.outcome)),
         ]);
+        if let Some(uuid) = &self.object_uuid {
+            members.insert("object_uuid".to_owned(), Json::str(uuid));
+        }
+        if let Some(key) = &self.key {
+            members.insert("key".to_owned(), key.clone());
+        }
         if let Some(reason) = &self.reason {
             let key = if self.outcome == "failed" {
                 "message"
@@ -191,14 +201,15 @@ impl Entry {
             .collect::<Vec<_>>()
             .join(",");
         let changes = changes.as_str();
+        let object_uuid = self.object_uuid.as_deref().unwrap_or_default();
         if self.outcome == "failed" {
             tracing::error!(
                 code = RETIRE_FAILED,
                 platform = self.platform,
                 tenant = self.tenant,
                 id = self.id,
-                object_uuid = self.object_uuid,
-                held = held_name(self.held),
+                object_uuid,
+                held = self.held,
                 change = changes,
                 cause = reason,
                 "{RETIRE_FAILED}"
@@ -208,8 +219,8 @@ impl Entry {
                 platform = self.platform,
                 tenant = self.tenant,
                 id = self.id,
-                object_uuid = self.object_uuid,
-                held = held_name(self.held),
+                object_uuid,
+                held = self.held,
                 change = changes,
                 outcome = self.outcome,
                 reason,
@@ -240,6 +251,14 @@ fn held_name(held: Held) -> &'static str {
         Held::Displaced => "displaced",
         Held::Duplicate => "duplicates",
         Held::Replaced => "replaced",
+    }
+}
+
+fn outcome_name(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Deleted => "deleted",
+        Outcome::Left | Outcome::Unavailable => "left",
+        Outcome::Failed => "failed",
     }
 }
 
@@ -460,23 +479,17 @@ fn stale_before(now: jiff::Timestamp, days: u64) -> jiff::Timestamp {
 
 /// The newest `recorded_at` of every change any of *records* lists; a time
 /// that does not read counts as now, so it never goes stale.
-fn newest_runs(
-    records: &[DeploymentRecord],
+fn newest_runs<'c>(
+    changes: impl IntoIterator<Item = &'c Change>,
     now: jiff::Timestamp,
 ) -> HashMap<(Forge, u64), jiff::Timestamp> {
     let mut newest: HashMap<(Forge, u64), jiff::Timestamp> = HashMap::new();
-    for record in records {
-        for change in record
-            .changes
-            .values()
-            .flat_map(|tenants| tenants.values().flatten())
-        {
-            let at = change.recorded_at.parse().unwrap_or(now);
-            newest
-                .entry((change.forge, change.number))
-                .and_modify(|seen| *seen = (*seen).max(at))
-                .or_insert(at);
-        }
+    for change in changes {
+        let at = change.recorded_at.parse().unwrap_or(now);
+        newest
+            .entry((change.forge, change.number))
+            .and_modify(|seen| *seen = (*seen).max(at))
+            .or_insert(at);
     }
     newest
 }
@@ -660,7 +673,9 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         )
     })?;
     let paths = record_paths(&root).map_err(|message| (super::COMMAND_FAILED, message))?;
-    let (mut owners, records, unread) = read_all(&root, &paths);
+    let (mut owners, records, mut unread) = read_all(&root, &paths);
+    let named = named::read(&root, &mut unread);
+    let tips = named::tips(&workspace, &owned, cx.env, &named);
     let policy = opentide_connectors::drift::policy::Policy::load(
         workspace.fs().as_ref(),
         &workspace.configuration().folders,
@@ -679,7 +694,14 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         forge,
         numbers: &args.closed_unmerged,
         states: &states,
-        newest: newest_runs(&records, cx.now),
+        newest: newest_runs(
+            records
+                .iter()
+                .flat_map(|record| record.changes.values())
+                .flat_map(|tenants| tenants.values().flatten())
+                .chain(named.changes()),
+            cx.now,
+        ),
         // A change named on the command line is the event run's: no other
         // change goes stale in it (staleness stands in for the forge on the
         // schedule). An unread record already stops every delete, and may
@@ -705,6 +727,8 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
     for record in records {
         retiring.record(&record, &mut owners, &mut tenants, &mut ran);
     }
+    // After the rules: a macro their staging copies called is free then.
+    retiring.named(named, &tips, &mut tenants, &mut ran);
     Ok(ran)
 }
 
@@ -1096,22 +1120,11 @@ impl Tenants<'_> {
         if (self.cx.interrupted)() {
             return (Outcome::Failed, Some("interrupted".to_owned()));
         }
-        let key = (platform.to_owned(), retirement.tenant.clone());
-        if !self.opened.contains_key(&key) {
-            let opened = self.open(compile, deployer, platform, &retirement.tenant);
-            self.opened.insert(key.clone(), opened);
-        }
-        let (tenant, http) = match self.opened.get(&key) {
-            Some(Ok(opened)) => opened,
-            Some(Err(why)) => return (Outcome::Failed, Some(why.clone())),
-            None => return (Outcome::Failed, Some("not opened".to_owned())),
+        let cx = match self.connect(compile, deployer, platform, &retirement.tenant) {
+            Ok(cx) => cx,
+            Err(why) => return (Outcome::Failed, Some(why)),
         };
         let request = staged_delete(retirement, uuid);
-        let cx = TenantContext {
-            tenant,
-            http,
-            cancel: &self.cancel,
-        };
         match opentide_connectors::runtime::block_on(deployer.retire_staged(cx, &request)) {
             Ok(Ok(Retired::Deleted | Retired::Gone)) => (Outcome::Deleted, None),
             Ok(Ok(Retired::Left(reason))) => (Outcome::Left, Some(reason)),
@@ -1123,17 +1136,46 @@ impl Tenants<'_> {
             Ok(Err(error)) => {
                 let message = error.to_string();
                 if error.scope == opentide_connectors::connector::DeployScope::Tenant {
-                    // The tenant's failure: its other copies fail the same way.
-                    if let Some(opened) = self
-                        .opened
-                        .get_mut(&(platform.to_owned(), retirement.tenant.clone()))
-                    {
-                        *opened = Err(message.clone());
-                    }
+                    self.fail(platform, &retirement.tenant, &message);
                 }
                 (Outcome::Failed, Some(message))
             }
             Err(error) => (Outcome::Failed, Some(error.to_string())),
+        }
+    }
+
+    /// The connection to *tenant* of *platform*, opened and begun the first
+    /// time it is asked for; why it cannot be.
+    fn connect(
+        &mut self,
+        compile: &opentide_compile::Context<'_>,
+        deployer: &dyn Deployer,
+        platform: &str,
+        tenant: &str,
+    ) -> Result<TenantContext<'_>, String> {
+        let key = (platform.to_owned(), tenant.to_owned());
+        if !self.opened.contains_key(&key) {
+            let opened = self.open(compile, deployer, platform, tenant);
+            self.opened.insert(key.clone(), opened);
+        }
+        match self.opened.get(&key) {
+            Some(Ok((tenant, http))) => Ok(TenantContext {
+                tenant,
+                http,
+                cancel: &self.cancel,
+            }),
+            Some(Err(why)) => Err(why.clone()),
+            None => Err("not opened".to_owned()),
+        }
+    }
+
+    /// Records the tenant's failure: its other copies fail the same way.
+    fn fail(&mut self, platform: &str, tenant: &str, message: &str) {
+        if let Some(opened) = self
+            .opened
+            .get_mut(&(platform.to_owned(), tenant.to_owned()))
+        {
+            *opened = Err(message.to_owned());
         }
     }
 
@@ -1229,7 +1271,13 @@ mod tests {
                 )
                 .unwrap();
         }
-        let newest = newest_runs(&[record], now);
+        let newest = newest_runs(
+            record
+                .changes
+                .values()
+                .flat_map(|tenants| tenants.values().flatten()),
+            now,
+        );
         assert_eq!(newest[&(Forge::GitHub, 41)], now);
         assert_eq!(
             newest[&(Forge::GitHub, 42)],
