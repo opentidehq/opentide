@@ -358,8 +358,8 @@ fn fate(
 }
 
 /// Whether a merged binding of another id than the shard's stays with the
-/// changes that did not merge: production does not deploy it, nor took the
-/// shard's rule back (deployment-state 1.42).
+/// changes that did not merge: production does not deploy it
+/// (deployment-state 1.42).
 fn left_to_open(
     before: (&DeploymentRecord, &Shard),
     (platform, tenant): (&str, &str),
@@ -367,10 +367,9 @@ fn left_to_open(
     answers: &Answers,
 ) -> bool {
     let shards = before.1.get(platform, tenant);
-    shards.is_some_and(|id| {
-        Some(id) != before.0.get(platform, tenant)
-            && !lists(before.0, List::Duplicates, (platform, tenant, id))
-    }) && !productions(before.0, platform, tenant, answers)
+    shards.is_some()
+        && shards != before.0.get(platform, tenant)
+        && !productions(before.0, platform, tenant, answers)
         && marked.list.iter().any(|change| !change.merged)
 }
 
