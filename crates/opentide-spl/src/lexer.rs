@@ -2578,7 +2578,7 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
                 run - pos <= 6,
             decreases n - j,
         ))]
-        while j < n && n - j >= 3 {
+        while n - j >= 3 {
             if b[j] == b'`' && b[j + 1] == b'`' && b[j + 2] == b'`' {
                 let mut end = j;
                 #[cfg_attr(verus_keep_ghost, verus_spec(
