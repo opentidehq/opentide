@@ -46,7 +46,7 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
             range(span),
         ));
     }
-    let elastic = dialect == Dialect::Elastic;
+    let elastic = matches!(dialect, Dialect::Elastic | Dialect::Esql { .. });
     let graylog = dialect == Dialect::Graylog;
     let cx = Cx {
         source: text,
@@ -101,7 +101,7 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
     if graylog {
         graylog::double_backslash(cx, &mut diagnostics);
     }
-    if elastic && let Some(d) = looks_like_kuery(&tree, cx, &diagnostics) {
+    if elastic && let Some(d) = looks_like_kuery(&tree, cx, dialect, &diagnostics) {
         diagnostics.push(d);
     }
     // The checks ran on the joined text, where every newline is a space:
@@ -328,7 +328,7 @@ fn dialect_field(node: &Node, cx: Cx<'_>, dialect: Dialect, out: &mut Vec<Diagno
             carbon_black::check_field(node, cx, out);
         }
         Dialect::Graylog => graylog_schema::check_field(node, cx, out),
-        Dialect::Elastic => {}
+        Dialect::Elastic | Dialect::Esql { .. } => {}
     }
 }
 
@@ -763,7 +763,9 @@ fn bare_terms(node: &Node, cx: Cx<'_>, dialect: Dialect, out: &mut Vec<Diagnosti
         let field = prev.field().map_or("", |f| f.text(source));
         let value = prev.query().map_or("", |q| q.text(source));
         let (severity, place) = match dialect {
-            Dialect::Elastic => (Severity::Hint, "Elasticsearch searches it in every field"),
+            Dialect::Elastic | Dialect::Esql { .. } => {
+                (Severity::Hint, "Elasticsearch searches it in every field")
+            }
             Dialect::Graylog => (Severity::Hint, "Graylog searches it in every field"),
             Dialect::CarbonBlack => (
                 Severity::Warning,
@@ -908,7 +910,7 @@ fn fuzziness(
     }
     let span = node.span();
     match dialect {
-        Dialect::Elastic | Dialect::Graylog => {
+        Dialect::Elastic | Dialect::Graylog | Dialect::Esql { .. } => {
             if let Some(message) = elastic_fuzziness_error(slop) {
                 out.push(Diagnostic::error(
                     codes::LUCENE_FUZZY,
@@ -1070,9 +1072,17 @@ fn regexp_body(
         // Without a field, `query_string` searches every field (`*`), which
         // Elasticsearch runs leniently: the term matches nothing instead of
         // failing the query. Graylog's validator compiles every regex, so
-        // there it fails either way.
-        let fielded = has_field(ancestors) || dialect == Dialect::Graylog;
-        let message = if fielded {
+        // there it fails either way, as it does in `QSTR` with `"lenient": false`.
+        let fielded = has_field(ancestors)
+            || matches!(dialect, Dialect::Graylog | Dialect::Esql { lenient: false });
+        let lenient = dialect == Dialect::Esql { lenient: true };
+        let refused = problem.severity == Severity::Error;
+        let message = if lenient && refused {
+            format!(
+                "{}; `QSTR()` runs the query leniently, so this term silently matches nothing",
+                problem.message
+            )
+        } else if fielded || lenient {
             problem.message
         } else {
             format!(
@@ -1082,8 +1092,10 @@ fn regexp_body(
         };
         let mut d = Diagnostic::error(codes::LUCENE_REGEXP, message, cx.range(span));
         d.severity = match dialect {
-            Dialect::Elastic | Dialect::Graylog if fielded => problem.severity,
-            Dialect::Elastic | Dialect::Graylog | Dialect::CarbonBlack => Severity::Warning,
+            Dialect::CarbonBlack => Severity::Warning,
+            _ if lenient && refused => Severity::Warning,
+            _ if fielded || lenient => problem.severity,
+            _ => Severity::Warning,
         };
         out.push(d);
         if problem.syntax {
@@ -1200,7 +1212,12 @@ fn regexp_pcre_habits(
 
 /// Lucene text that reads like Kibana KQL. One sign can be a coincidence; two
 /// different kinds of KQL syntax are a rule written for `language: kuery`.
-fn looks_like_kuery(tree: &Tree, cx: Cx<'_>, found: &[Diagnostic]) -> Option<Diagnostic> {
+fn looks_like_kuery(
+    tree: &Tree,
+    cx: Cx<'_>,
+    dialect: Dialect,
+    found: &[Diagnostic],
+) -> Option<Diagnostic> {
     let source = cx.source;
     let root = tree.root();
     let mut signals: Vec<&str> = Vec::new();
@@ -1234,8 +1251,13 @@ fn looks_like_kuery(tree: &Tree, cx: Cx<'_>, found: &[Diagnostic]) -> Option<Dia
         Diagnostic::warning(
             codes::LUCENE_LOOKS_LIKE_KUERY,
             format!(
-                "this query reads like Kibana KQL ({}); if it is an Elastic rule, set `language: kuery`",
-                signals.join(", ")
+                "this query reads like Kibana KQL ({}); {}",
+                signals.join(", "),
+                if matches!(dialect, Dialect::Esql { .. }) {
+                    "`KQL()` takes a KQL query"
+                } else {
+                    "if it is an Elastic rule, set `language: kuery`"
+                }
             ),
             cx.range(ByteSpan::new(0, source.len())),
         )

@@ -14,7 +14,7 @@ findings: 47
   falco_field_argument | error | objects/rules/hidden-exfiltration-rule-0191.yaml | 45 | 27
   falco_output_syntax | error | objects/rules/hidden-exfiltration-rule-0433.yaml | 84 | 30
   lucene_fuzzy | error | objects/rules/hidden-harvest-rule-0086.yaml | 68 | 23
-  esql_unknown_function | error | objects/rules/hidden-spray-rule-0170.yaml | 77 | 43
+  esql_unknown_command | error | objects/rules/hidden-spray-rule-0170.yaml | 77 | 34
   kql_rule_union_star | error | objects/rules/hidden-spray-rule-0267.yaml | 42 | 13
   kql_control_command_unsupported | error | objects/rules/hidden-tunnel-rule-0099.yaml | 53 | 7
   eql_function_arity | error | objects/rules/lateral-downgrade-rule-0142.yaml | 78 | 21
@@ -23,6 +23,7 @@ findings: 47
   falco_rhs_field | error | objects/rules/lateral-loader-rule-0331.yaml | 32 | 39
   falco_append_condition | error | objects/rules/lateral-pivot-rule-0177.yaml | 52 | 7
   falco_modifier_unsupported | error | objects/rules/lateral-spray-rule-0471.yaml | 41 | 37
+  esql_unknown_type | error | objects/rules/persistent-beacon-rule-0247.yaml | 75 | 56
   kql_unknown_function | error | objects/rules/persistent-dropper-rule-0127.yaml | 46 | 20
   kql_rule_union_star | error | objects/rules/persistent-loader-rule-0211.yaml | 60 | 13
   falco_unknown_field | error | objects/rules/persistent-spray-rule-0400.yaml | 100 | 27
@@ -50,9 +51,8 @@ findings: 47
   falco_unknown_field | error | objects/rules/silent-loader-rule-0597.yaml | 66 | 54
   eql_unsupported | error | objects/rules/silent-pivot-rule-0302.yaml | 46 | 28
   kuery_parse_error | error | objects/rules/silent-spray-rule-0058.yaml | 77 | 19
-  esql_unknown_command | error | objects/rules/staged-exfiltration-rule-0120.yaml | 40 | 34
   falco_transformer | error | objects/rules/staged-loader-rule-0345.yaml | 39 | 27
-  esql_unknown_type | error | objects/rules/staged-relay-rule-0190.yaml | 58 | 56
+  esql_unknown_function | error | objects/rules/staged-relay-rule-0190.yaml | 58 | 43
   kql_unknown_table | error | objects/rules/staged-spray-rule-0032.yaml | 58 | 7
   issues_found | - | - | - | -
 exit_code: 1

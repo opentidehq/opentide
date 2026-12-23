@@ -132,6 +132,13 @@ Each catalog row also lists the release lines (8.19, 9.0 … 9.6) whose own gram
 
 `esql_pattern` checks `LIKE` and `RLIKE` patterns: `LIKE` escapes only `\*`, `\?`, and `\\`, and an `RLIKE` pattern gets Lucene's `RegExp` checks (`lucene_regexp` below). `esql_expression_depth` is an error past 400 nested expressions, which every release rejects, and a warning from 301. A `::` selector other than `data` or `failures` is an `esql_parse_error`, and so is an index name in `FROM` or `TS` with a character Elasticsearch refuses in one (`logs/a`); date math names (`<logs-{now/d}>`) are taken, and names on a remote cluster or left out with `-` are not checked.
 
+The string of `KQL("…")` and `QSTR("…")` is a query of its own (`src/embedded.rs`), when it is a literal: a parameter or `CONCAT(…)` is left alone.
+
+- `KQL()` is read as Elasticsearch's KQL (`opentide_kuery::elasticsearch`, "Kibana KQL" below) and `QSTR()` as Elastic Lucene, with their codes (`kuery_*`, `lucene_*`). Findings, their suggestions and the highlight are mapped through the string's escapes.
+- `QSTR()` runs leniently, so a regexp Lucene refuses and a value its ECS field cannot hold are warnings (the clause matches nothing); with `{"lenient": false}` they are errors. With `{"default_field": …}` a value without a field is not reported.
+- `esql_unavailable`: 8.19 has an older KQL grammar. It refuses a list of values (`a:(1 or 2)`) and searches for `a:not 1` as text. 9.0 has today's grammar from 9.0.7 and 9.1 from 9.1.4.
+- The ECS checks read the query's fields where the `FROM` indices hold ECS documents. Hover and completion inside the string are the inner language's, ECS fields included (`opentide_esql::query_at`), also in a string not closed yet.
+
 | id | grammar rule | fixture ids | capture |
 | --- | --- | --- | --- |
 | esql.change-point | `change_point_command` | `change_point_command__valid`, `change_point_command__invalid` | `keyword` |
@@ -229,6 +236,12 @@ Language id `kuery` (`.kuery`, alias `kibana-kql`). This is the Kibana Query Lan
 - `kuery_question_mark` (hint): `?` is a literal in KQL, not a single-character wildcard. URL query strings (`/path?x=1`) are skipped.
 - `kuery_free_text` (hint): a value with no field searches every field; after `f:a and b` the hint suggests `f:(a and b)`.
 - `kuery_looks_like_lucene` (warning): two different kinds of Lucene syntax (ranges, `_exists_`, prefixes, `&&`, regexps, fuzzy or boost, text only Lucene parses) suggest `language: lucene`.
+
+Inside ES|QL's `KQL("…")` Elasticsearch parses the text itself, with another grammar (`src/elasticsearch.rs`, held to answers recorded from 8.19.8 and 9.2.0 in `crates/testdata/oracles/elasticsearch/kql-verdicts.tsv`):
+
+- `and` and `or` bind equally and group to the right (to the left in a value list). `kuery_mixed_operators` (warning) marks the operator from which that differs from Kibana's reading: `a:1 and b:2 or c:3` is `a:1 and (b:2 or c:3)`.
+- `not(a:1)` and `not not a:1` parse, and an `and`, `or` or `not` with nothing to join is text (`a:1 and`). The rows a chain of such words selects can differ from the tree's in rare cases; whether the query parses does not.
+- `\` escapes fewer characters, U+3000 is white space and a no-break space is not, and a `\u` escape in quotes needs four hex digits.
 
 | id | grammar rule | fixture ids | capture |
 | --- | --- | --- | --- |

@@ -1776,10 +1776,13 @@ impl Deployer for Crowdstrike {
                 uuid: &uuid,
                 bound: &request.bound_elsewhere,
             });
-            let find = || async {
-                match &lookup {
-                    Some(lookup) => lookup.ids(&session).await.map(Listing::Complete),
-                    None => unmarked(request, tenant),
+            let find = |gone: Option<String>| {
+                let (lookup, session) = (&lookup, &session);
+                async move {
+                    match lookup {
+                        Some(lookup) => lookup.listing(session, gone.as_deref()).await,
+                        None => unmarked(request, tenant),
+                    }
                 }
             };
             let apply = |target: Target| async {
@@ -1799,7 +1802,11 @@ impl Deployer for Crowdstrike {
                     // A rule the run deleted, or found gone, is never found
                     // again in the run (a delete then a create of the same
                     // rule on one SDK connection).
-                    (Some(id), Ok(Sent::Gone(_))) => forget(id),
+                    (Some(id), Ok(Sent::Gone(_))) => {
+                        if lookup.is_none() || !adopt::looks_up_gone(request, id) {
+                            forget(id);
+                        }
+                    }
                     // A rule recreated (a stop bound the block no longer sets,
                     // [`recreation`]) is deleted and made again under a new
                     // id: the run finds the new one, never the deleted.
@@ -1969,17 +1976,23 @@ impl Lookup<'_> {
     /// The ids of the rules that carry the marker, in listing order, but the
     /// ids bound to other rules. The run's listing is read once and kept; a
     /// listing that failed is not, so the next lookup lists again.
+    /// [`Listing::StillListed`] when the tenant still lists *gone*, the
+    /// recorded id it answered not found ([`Listings::proving`]).
     ///
     /// # Errors
     ///
     /// [`RULE_LOOKUP_FAILED`] as the rule's failure when the listing failed;
     /// the tenant's failure when the listing failed as a deploy's own calls
     /// fail the tenant (the credentials refused, the tenant unreachable).
-    async fn ids(&self, session: &Session<'_>) -> Result<Vec<String>, DeployError> {
+    async fn listing(
+        &self,
+        session: &Session<'_>,
+        gone: Option<&str>,
+    ) -> Result<Listing, DeployError> {
         let tenant = self.tenant;
         let listing = self
             .marked
-            .get(tenant, || session.list_marked())
+            .proving(tenant, gone, || session.list_marked())
             .await
             .map_err(|error| {
                 let reason = error.to_string();
@@ -1999,11 +2012,16 @@ impl Lookup<'_> {
                     .with_field("tenant", tenant),
                 )
             })?;
-        Ok(marker::ids_marked(&listing, self.uuid)
-            .into_iter()
-            .filter(|id| !self.bound.iter().any(|bound| bound == id))
-            .map(str::to_owned)
-            .collect())
+        let Some(listing) = listing else {
+            return Ok(Listing::StillListed);
+        };
+        Ok(Listing::Complete(
+            marker::ids_marked(&listing, self.uuid)
+                .into_iter()
+                .filter(|id| !self.bound.iter().any(|bound| bound == id))
+                .map(str::to_owned)
+                .collect(),
+        ))
     }
 
     /// Adds the rule this run just created, *id*, to the run's listing under
