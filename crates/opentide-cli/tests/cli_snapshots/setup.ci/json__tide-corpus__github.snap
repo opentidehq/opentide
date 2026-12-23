@@ -573,28 +573,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    env:
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
-      CBC_ORG_KEY: ${{ secrets.CBC_ORG_KEY }}
-      CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
-      CBC_URL: ${{ secrets.CBC_URL }}
-      CROWDSTRIKE_CLIENT_ID: ${{ secrets.CROWDSTRIKE_CLIENT_ID }}
-      CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
-      ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
-      HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
-      MDE_CLIENT_ID: ${{ secrets.MDE_CLIENT_ID }}
-      MDE_CLIENT_SECRET: ${{ secrets.MDE_CLIENT_SECRET }}
-      MDE_TENANT_ID: ${{ secrets.MDE_TENANT_ID }}
-      SENTINEL_ONE_API_TOKEN: ${{ secrets.SENTINEL_ONE_API_TOKEN }}
-      SPLUNK_APP: ${{ secrets.SPLUNK_APP }}
-      SPLUNK_PORT: ${{ secrets.SPLUNK_PORT }}
-      SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
-      SPLUNK_URL: ${{ secrets.SPLUNK_URL }}
-      SYSDIG_SECURE_API_TOKEN: ${{ secrets.SYSDIG_SECURE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -605,6 +583,28 @@ jobs:
       - run: pip install "opentide==$OPENTIDE_VERSION"
       - name: Deploy staging to reviewed tenants
         id: deploy
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
+          CBC_ORG_KEY: ${{ secrets.CBC_ORG_KEY }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CBC_URL: ${{ secrets.CBC_URL }}
+          CROWDSTRIKE_CLIENT_ID: ${{ secrets.CROWDSTRIKE_CLIENT_ID }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          MDE_CLIENT_ID: ${{ secrets.MDE_CLIENT_ID }}
+          MDE_CLIENT_SECRET: ${{ secrets.MDE_CLIENT_SECRET }}
+          MDE_TENANT_ID: ${{ secrets.MDE_TENANT_ID }}
+          SENTINEL_ONE_API_TOKEN: ${{ secrets.SENTINEL_ONE_API_TOKEN }}
+          SPLUNK_APP: ${{ secrets.SPLUNK_APP }}
+          SPLUNK_PORT: ${{ secrets.SPLUNK_PORT }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
+          SPLUNK_URL: ${{ secrets.SPLUNK_URL }}
+          SYSDIG_SECURE_API_TOKEN: ${{ secrets.SYSDIG_SECURE_API_TOKEN }}
         run: |
           rm -f "$(git rev-parse --git-path opentide-record-base)" "$(git rev-parse --git-path opentide-deploy-started)" "$(git rev-parse --git-path opentide-publish-done)" "$(git rev-parse --git-path opentide-writeback-done)"
           rm -rf -- .opentide/configurations
@@ -842,28 +842,6 @@ jobs:
       queue: max
     permissions:
       contents: write
-    env:
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
-      CBC_ORG_KEY: ${{ secrets.CBC_ORG_KEY }}
-      CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
-      CBC_URL: ${{ secrets.CBC_URL }}
-      CROWDSTRIKE_CLIENT_ID: ${{ secrets.CROWDSTRIKE_CLIENT_ID }}
-      CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
-      ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
-      HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
-      MDE_CLIENT_ID: ${{ secrets.MDE_CLIENT_ID }}
-      MDE_CLIENT_SECRET: ${{ secrets.MDE_CLIENT_SECRET }}
-      MDE_TENANT_ID: ${{ secrets.MDE_TENANT_ID }}
-      SENTINEL_ONE_API_TOKEN: ${{ secrets.SENTINEL_ONE_API_TOKEN }}
-      SPLUNK_APP: ${{ secrets.SPLUNK_APP }}
-      SPLUNK_PORT: ${{ secrets.SPLUNK_PORT }}
-      SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
-      SPLUNK_URL: ${{ secrets.SPLUNK_URL }}
-      SYSDIG_SECURE_API_TOKEN: ${{ secrets.SYSDIG_SECURE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -890,9 +868,55 @@ jobs:
             state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
           fi
           echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
+      # The tenants' secrets reach the dry run and the deploy alone: the
+      # checkout, the install and the write-back never see them.
       - run: opentide deploy --dry-run --strategy RELEASE --prune
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
+          CBC_ORG_KEY: ${{ secrets.CBC_ORG_KEY }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CBC_URL: ${{ secrets.CBC_URL }}
+          CROWDSTRIKE_CLIENT_ID: ${{ secrets.CROWDSTRIKE_CLIENT_ID }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          MDE_CLIENT_ID: ${{ secrets.MDE_CLIENT_ID }}
+          MDE_CLIENT_SECRET: ${{ secrets.MDE_CLIENT_SECRET }}
+          MDE_TENANT_ID: ${{ secrets.MDE_TENANT_ID }}
+          SENTINEL_ONE_API_TOKEN: ${{ secrets.SENTINEL_ONE_API_TOKEN }}
+          SPLUNK_APP: ${{ secrets.SPLUNK_APP }}
+          SPLUNK_PORT: ${{ secrets.SPLUNK_PORT }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
+          SPLUNK_URL: ${{ secrets.SPLUNK_URL }}
+          SYSDIG_SECURE_API_TOKEN: ${{ secrets.SYSDIG_SECURE_API_TOKEN }}
       - name: Deploy
         id: deploy
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
+          CBC_ORG_KEY: ${{ secrets.CBC_ORG_KEY }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CBC_URL: ${{ secrets.CBC_URL }}
+          CROWDSTRIKE_CLIENT_ID: ${{ secrets.CROWDSTRIKE_CLIENT_ID }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          MDE_CLIENT_ID: ${{ secrets.MDE_CLIENT_ID }}
+          MDE_CLIENT_SECRET: ${{ secrets.MDE_CLIENT_SECRET }}
+          MDE_TENANT_ID: ${{ secrets.MDE_TENANT_ID }}
+          SENTINEL_ONE_API_TOKEN: ${{ secrets.SENTINEL_ONE_API_TOKEN }}
+          SPLUNK_APP: ${{ secrets.SPLUNK_APP }}
+          SPLUNK_PORT: ${{ secrets.SPLUNK_PORT }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
+          SPLUNK_URL: ${{ secrets.SPLUNK_URL }}
+          SYSDIG_SECURE_API_TOKEN: ${{ secrets.SYSDIG_SECURE_API_TOKEN }}
         run: opentide deploy --strategy RELEASE --prune --skip-unconfigured
       - name: Commit deployment write-backs
         if: ${{ always() && steps.deploy.outcome != 'skipped' }}

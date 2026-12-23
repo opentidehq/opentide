@@ -69,7 +69,7 @@ The tip holds the production job's `ci: record production deployment [skip ci]` 
 
 The share job waits for the deploy but not for its success: a failed deploy still commits what it recorded, and a share it skipped would never come back, because the next push diffs only its own commits. GitLab cannot ask for "generate passed and deploy finished", so its job runs `when: always` and starts with `opentide validate --strict` on the checkout: a broken catalogue fails the job and shares nothing. A share failure does not affect deploy. Setup does not write `.opentide/configurations/sharing.toml`. Through 0.17.2 the share job ran beside the deploy on the triggering commit, so a rule promoted by that deploy was shared only after a later push changed it; regenerate the pipeline with `opentide setup ci <github|gitlab|azure> --yes`, and share rules promoted before then once with `opentide share push --changed --since <commit>` or a `share push` without `--changed`.
 
-`opentide setup ci` writes the gate from the diagram: `opentide validate --strict`, `opentide lint --strict` (`opentide lint --strict --changed` with [`setup ci --lint-changed`](../../cli/setup.md), for a catalogue that cannot pass lint on every file yet), and query validation for each supported platform. A generated live job guards only the variables that platform's enabled file under `.opentide/configurations/platforms/` references, as opentide resolves them: a tenant `setup` value that is `$VAR` or `${VAR}` as a whole (comments, literal values, including a secret that starts with `$`, and nested values do not count). If one of those variables is unset the step prints the names and exits 2. The step runs `opentide validate query --platform <platform> --live --changed`: it checks only the rule files the pull request, merge request or push changed, the files the deploy job of the same run reads ([which rules are checked](../../cli/validate.md#which-rules-are-checked)), so the jobs check out full history. Each changed rule whose status maps to `PREVIEW`, `RELEASE` or `UNIVERSAL` is checked on the tenants a deploy sends it to ([which tenants are checked](../../cli/validate.md#which-tenants-are-checked)), so a pull request that edits a rule in `PRODUCTION` status checks it on the tenants accepting `RELEASE` before it merges. On a push the production deploy will promote, a changed rule is checked with its promoted status, on the tenants the deploy sends it to; rules that map to `INERT`, `DISABLEMENT` or `DELETION` send no query. Through 0.16.1 the step checked every rule in the catalogue on every run; regenerate the pipeline with `opentide setup ci <github|gitlab|azure> --yes`. The CLI also exits 2 when the platform has rules but none reaches a configured tenant, so no query was sent. Exit 0 means queries were sent and passed, no changed rule has a block for the platform, or the default branch has no `.opentide/configurations` or no tenant for the platform yet, so nothing was sent ([tenant configuration on pull requests](#tenant-configuration-on-pull-requests)). Exit 1 is the check's own failure. On GitLab, `generate` needs the object validate job and every query-validation job, so deploy cannot start after a failed `opentide validate query`. Every need of a job that has `rules` is `optional: true`, the query jobs and `deploy_production` included: GitLab refuses to create a pipeline whose job needs one its rules left out (`needs job ..., but it was not added to the pipeline`), so through 0.20.1 a `rules:` added to a query job stopped every pipeline. A job that is in the pipeline is still waited for, and must still succeed. Deploy jobs preview with `--dry-run`, then run `opentide deploy --strategy PREVIEW` or `--strategy RELEASE` with `--skip-unconfigured`, so a repository whose `[[tenants]]` block is still commented out exits 0 instead of failing the pipeline. The header lists every credential variable the pipeline reads: for each enabled platform, exactly the `$VAR`s its tenants name in `.opentide/configurations/platforms/`, whatever you called them, and no name that no tenant uses. Only a platform with no tenant configured yet is listed with the names its bundled platform file references. Each step maps only what it uses: a platform's live query step maps that platform's variables and no other platform's (on GitHub, one step per platform in the validate job; the object gate maps none), and the deploy steps, which reach every enabled platform, map the enabled platforms' variables. GitHub maps them from `secrets`. On Azure, each such step maps them from the pipeline's variables in its `env:`, because Azure gives a script no secret variable it does not map; a name the pipeline does not define stays unset. The share job maps the `$VAR`s `.opentide/configurations/sharing.toml` names the same way. A variable the runner or the job sets itself (`PATH`, `HOME`, `CI`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`, Azure's `AGENT_*`, `BUILD_*` and `SYSTEM_*`, GitLab's `CI_*`, `OPENTIDE_*`, …) is never mapped, since a secret would replace the runner's value; `setup ci` warns the file that names one, so rename it. GitLab exports its CI/CD variables to every job: scope them with protected variables and environments. There is no `OPENTIDE_SECRETS` variable. Through 0.28.1 every step that reached a tenant got every platform's variables, those of platforms the repository does not enable included; regenerate the pipeline to map each step's own. Through 0.28.1 the pipelines mapped only the bundled names and Azure mapped none: regenerate with `opentide setup ci <github|gitlab|azure> --yes` after adding a tenant, renaming a variable or enabling a platform. The pipeline maps only the platforms enabled when `setup ci` ran, so until then a platform enabled later deploys without its credentials and fails with `credential_unset` (through 0.28.1 GitHub's deploy jobs mapped every bundled platform's variables).
+`opentide setup ci` writes the gate from the diagram: `opentide validate --strict`, `opentide lint --strict` (`opentide lint --strict --changed` with [`setup ci --lint-changed`](../../cli/setup.md), for a catalogue that cannot pass lint on every file yet), and query validation for each supported platform. A generated live job guards only the variables that platform's enabled file under `.opentide/configurations/platforms/` references, as opentide resolves them: a tenant `setup` value that is `$VAR` or `${VAR}` as a whole (comments, literal values, including a secret that starts with `$`, and nested values do not count). If one of those variables is unset the step prints the names and exits 2. The step runs `opentide validate query --platform <platform> --live --changed`: it checks only the rule files the pull request, merge request or push changed, the files the deploy job of the same run reads ([which rules are checked](../../cli/validate.md#which-rules-are-checked)), so the jobs check out full history. Each changed rule whose status maps to `PREVIEW`, `RELEASE` or `UNIVERSAL` is checked on the tenants a deploy sends it to ([which tenants are checked](../../cli/validate.md#which-tenants-are-checked)), so a pull request that edits a rule in `PRODUCTION` status checks it on the tenants accepting `RELEASE` before it merges. On a push the production deploy will promote, a changed rule is checked with its promoted status, on the tenants the deploy sends it to; rules that map to `INERT`, `DISABLEMENT` or `DELETION` send no query. Through 0.16.1 the step checked every rule in the catalogue on every run; regenerate the pipeline with `opentide setup ci <github|gitlab|azure> --yes`. The CLI also exits 2 when the platform has rules but none reaches a configured tenant, so no query was sent. Exit 0 means queries were sent and passed, no changed rule has a block for the platform, or the default branch has no `.opentide/configurations` or no tenant for the platform yet, so nothing was sent ([tenant configuration on pull requests](#tenant-configuration-on-pull-requests)). Exit 1 is the check's own failure. On GitLab, `generate` needs the object validate job and every query-validation job, so deploy cannot start after a failed `opentide validate query`. Every need of a job that has `rules` is `optional: true`, the query jobs and `deploy_production` included: GitLab refuses to create a pipeline whose job needs one its rules left out (`needs job ..., but it was not added to the pipeline`), so through 0.20.1 a `rules:` added to a query job stopped every pipeline. A job that is in the pipeline is still waited for, and must still succeed. Deploy jobs preview with `--dry-run`, then run `opentide deploy --strategy PREVIEW` or `--strategy RELEASE` with `--skip-unconfigured`, so a repository whose `[[tenants]]` block is still commented out exits 0 instead of failing the pipeline. The header lists every credential variable the pipeline reads: for each enabled platform, exactly the `$VAR`s its tenants name in `.opentide/configurations/platforms/`, whatever you called them, and no name that no tenant uses. Only a platform with no tenant configured yet is listed with the names its bundled platform file references. Each step maps only what it uses: a platform's live query step maps that platform's variables and no other platform's (on GitHub, one step per platform in the validate job; the object gate maps none), and the deploy steps, which reach every enabled platform, map the enabled platforms' variables. GitHub maps them from `secrets`, in the `env:` of the steps that reach a tenant (the live query, backtest, dry-run, deploy, cleanup, drift and share steps) and never on a job, so the checkout, `pip install` and the write-back do not see them. Through 1.4.1 the GitHub deploy, share and drift jobs held them for every step; regenerate the workflow. On Azure, each such step maps them from the pipeline's variables in its `env:`, because Azure gives a script no secret variable it does not map; a name the pipeline does not define stays unset. The share job maps the `$VAR`s `.opentide/configurations/sharing.toml` names the same way. A variable the runner or the job sets itself (`PATH`, `HOME`, `CI`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`, Azure's `AGENT_*`, `BUILD_*` and `SYSTEM_*`, GitLab's `CI_*`, `OPENTIDE_*`, …) is never mapped, since a secret would replace the runner's value; `setup ci` warns the file that names one, so rename it. GitLab exports its CI/CD variables to every job they are scoped to, and to all of the job: its `before_script`, `pip install` included, sees what the deploy sees, and the generated file cannot narrow that. Masking only hides a value in the log. Limit the credentials that deploy to the `staging/*` and `production` environments, and protect the production ones. The live query and backtest jobs run in no environment, so give them a credential of their own with only the rights those checks need: the same variable name with the environment scope `*`, which GitLab uses where no narrower scope matches. Read access is enough on most platforms; Datadog's live check needs `security_monitoring_rules_write` ([validate](../../cli/validate.md)). The share job runs in no environment either, so keep the sharing keys at `*`. There is no `OPENTIDE_SECRETS` variable. Through 0.28.1 every step that reached a tenant got every platform's variables, those of platforms the repository does not enable included; regenerate the pipeline to map each step's own. Through 0.28.1 the pipelines mapped only the bundled names and Azure mapped none: regenerate with `opentide setup ci <github|gitlab|azure> --yes` after adding a tenant, renaming a variable or enabling a platform. The pipeline maps only the platforms enabled when `setup ci` ran, so until then a platform enabled later deploys without its credentials and fails with `credential_unset` (through 0.28.1 GitHub's deploy jobs mapped every bundled platform's variables).
 
 On GitLab the file sets `workflow:rules` so that pipelines run for merge requests and for the default branch only. Every job then runs in merge request pipelines, and a push to a branch with an open merge request starts one pipeline, not a branch pipeline beside it. A branch is validated once it has a merge request, as GitHub validates pull requests: a push to a branch with no merge request starts no pipeline, so open a draft merge request to validate work in progress. Through 0.16.1 the file had no `workflow:rules`, and a GitLab job with no `rules` defaults to `except: merge_requests`: the merge request pipeline held only `deploy_staging` and `inflight_shards`, whose `needs: generate` named a job that was not added, so GitLab refused to start it (`'deploy_staging' job needs 'generate' job, but it was not added to the pipeline`) and the staging deploy never ran.
 
@@ -107,13 +107,14 @@ GitLab and Azure run no job when a merge request or pull request closes, so thei
 
 The forge's answer comes first: a change it answers open is never retired, however old. Only a change it did not answer (below) falls back to the age rule. The cleanup also prunes a `PREVIEW`-only tenant's copies of a rule the default branch no longer holds or no longer targets there ([#4408](https://github.com/opentidehq/opentide/issues/4408)). It does not yet read the records keyed by name, such as Falco definitions and Splunk macros, so their staging copies stay until [#4383](https://github.com/opentidehq/opentide/issues/4383).
 
-Each question is a `GET` request, sent with the job's own token:
+Each question is a `GET` request, sent with a read token, the job's own where it has one:
 
 | Forge | Token | What it needs |
 |---|---|---|
 | GitHub | `GITHUB_TOKEN` | `pull-requests: read`, which the workflow grants |
 | GitLab | `CI_JOB_TOKEN`, sent as `JOB-TOKEN` | The job token may read its own project's merge requests (`GET /projects/:id/merge_requests/:iid`). When it may not (fine-grained job-token permissions without `READ_MERGE_REQUESTS`, or a self-managed instance that restricts it), set a masked CI/CD variable `OPENTIDE_FORGE_TOKEN` to a project access token with the `read_api` scope: it is sent as `PRIVATE-TOKEN` in the job token's place. Never give it a write scope |
 | Azure | `System.AccessToken`, mapped to the step as `SYSTEM_ACCESSTOKEN` | Read on the repository's pull requests, which the build service has by default |
+| Azure, for a repository GitHub hosts | The secret pipeline variable `OPENTIDE_FORGE_TOKEN`, which you set | A GitHub fine-grained token for the repository with **Pull requests: Read**: the recorded changes are GitHub's pull requests, which `System.AccessToken` cannot read. Without it the cleanup falls back to the age rule. Never give it a write permission |
 
 When the forge cannot be asked (a token it refuses, a variable that is not set, an error once retries are spent, an answer that does not read, five minutes gone), the step writes no file, prints `change_states_unanswered` with the reason, and the cleanup runs `retire-staging` without `--change-states`. It never writes part of the answers. A change the forge holds in a passing state (a GitLab merge request that is `locked`, an Azure DevOps pull request `notSet`), or does not know (HTTP 404: deleted, or from another repository), is left out of the file; it is never written `closed`, and only the age rule (`inflight_max_age`) retires its staging copies. When every change asked answers 404, the step asks for the repository itself, so a token that cannot see the repository fails the step instead of passing with an empty file.
 
@@ -399,11 +400,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       OPENTIDE_REPO_ROOT: ${{ github.workspace }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
@@ -412,6 +408,12 @@ jobs:
       - run: pip install 'opentide==1.4.1'
       - run: opentide validate --strict
       - run: opentide validate query --platform sentinel --live --changed
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
 ```
 
 ## Stage 2 — preview on the pull request (`--strategy PREVIEW`)
@@ -426,11 +428,6 @@ jobs:
     environment: staging
     env:
       OPENTIDE_REPO_ROOT: ${{ github.workspace }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
@@ -439,6 +436,12 @@ jobs:
       - run: pip install 'opentide==1.4.1'
       - run: opentide deploy --strategy PREVIEW --dry-run   # preview in logs
       - run: opentide deploy --strategy PREVIEW
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
 ```
 
 A rule whose status maps to `RELEASE` is not deployed here: it is released on merge.
@@ -459,11 +462,6 @@ jobs:
     environment: production          # require reviewers on this environment
     env:
       OPENTIDE_REPO_ROOT: ${{ github.workspace }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
@@ -472,6 +470,12 @@ jobs:
       - run: pip install 'opentide==1.4.1'
       - run: opentide deploy --strategy RELEASE --dry-run
       - run: opentide deploy --strategy RELEASE
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_WORKSPACE_ID: ${{ secrets.AZURE_WORKSPACE_ID }}
 ```
 
 Promotion rewrites rule files, and the platforms that keep vendor ids record each new rule's id under `.opentide/states/deployment/`. This sketch leaves both on the runner; the generated production job commits them back to the default branch ([production write-back](#production-write-back)).
@@ -482,8 +486,8 @@ Never commit platform credentials. Inject them as CI secrets and reference them 
 
 | Where | How |
 |-------|-----|
-| **GitHub** | Repository/environment secrets → `env:` or `${{ secrets.X }}` |
-| **GitLab** | CI/CD variables (masked, protected) → available as env vars |
+| **GitHub** | Repository/environment secrets → the `env:` of the step that uses them (`X: ${{ secrets.X }}`), not the job's, so other steps do not see them |
+| **GitLab** | CI/CD variables (masked, protected, limited to an environment) → env vars for the whole job, `pip install` included |
 | **Azure** | Pipeline variables / variable groups (secret) → each step's `env:` (`X: $(X)`); a secret variable reaches a script only when the step maps it |
 
 Scope production secrets to a protected environment so PR builds from forks cannot read them.

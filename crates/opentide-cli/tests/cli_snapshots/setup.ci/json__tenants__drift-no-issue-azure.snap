@@ -1037,14 +1037,16 @@ trigger: none
 pr: none
 
 # Every day: Azure DevOps is asked which recorded pull requests merged, are
-# open or closed (opentide deploy change-states, with System.AccessToken),
-# and the copies of those closed without merging are deleted, with every id
+# open or closed (opentide deploy change-states, with System.AccessToken;
+# for a repository GitHub hosts, GitHub is asked with the secret variable
+# OPENTIDE_FORGE_TOKEN, a GitHub token that reads its pull requests), and
+# the copies of those closed without merging are deleted, with every id
 # a record lists under displaced or duplicates. Azure runs no job when a
 # pull request closes, so this schedule is its cleanup. An open pull request
 # with no run for inflight_max_age (14 days by default), whose versions are
 # not on the default branch, counts as closed: its copies are deleted and
 # its next run deploys them again (raise inflight_max_age to wait longer).
-# Azure's answer comes first: a pull request it answers open is never
+# The forge's answer comes first: a pull request it answers open is never
 # retired. A PREVIEW-only tenant's copies the default branch no longer holds
 # are pruned too. Records keyed by name (Falco definitions, Splunk macros)
 # are not read yet (#4383).
@@ -1088,7 +1090,7 @@ jobs:
             - script: |
                 set -e
                 rm -f "$(git rev-parse --git-path opentide-record-base)" "$(git rev-parse --git-path opentide-deploy-started)" "$(git rev-parse --git-path opentide-publish-done)" "$(git rev-parse --git-path opentide-writeback-done)"
-                set -- AZURE_CLIENT_SECRET CBC_TOKEN CROWDSTRIKE_CLIENT_SECRET DEFENDER_CLIENT_SECRET ELASTIC_API_KEY HARFANGLAB_API_TOKEN S1_API_TOKEN SPLUNK_TOKEN; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                set -- OPENTIDE_FORGE_TOKEN AZURE_CLIENT_SECRET CBC_TOKEN CROWDSTRIKE_CLIENT_SECRET DEFENDER_CLIENT_SECRET ELASTIC_API_KEY HARFANGLAB_API_TOKEN S1_API_TOKEN SPLUNK_TOKEN; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
                 git fetch origin "+refs/heads/main:refs/remotes/origin/main"
                 git checkout -q --detach "refs/remotes/origin/main"
                 git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
@@ -1104,6 +1106,7 @@ jobs:
               displayName: Delete the staging copies
               env:
                 SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                OPENTIDE_FORGE_TOKEN: $(OPENTIDE_FORGE_TOKEN)
                 AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
                 CBC_TOKEN: $(CBC_TOKEN)
                 CROWDSTRIKE_CLIENT_SECRET: $(CROWDSTRIKE_CLIENT_SECRET)
