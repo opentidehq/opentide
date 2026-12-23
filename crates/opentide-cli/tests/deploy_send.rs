@@ -17820,7 +17820,8 @@ fn a_name_keyed_record_that_cannot_be_folded_fails_the_run() {
 impl SysdigRename {
     /// Pull request 41 merged: a push whose workspace has the rule with
     /// *block* deploys another rule alone, so that only the fold acts on this
-    /// one. What it logged.
+    /// one. It deploys `RELEASE` alone, as a generated production job does.
+    /// What it logged.
     fn merged_41_beside(&self, block: &str) -> String {
         let other = "00000000-0000-4000-8099-000000000336";
         let sysdig = |block: &str| format!("  sysdig:\n    schema: platform::sysdig::1.0\n{block}");
@@ -17832,14 +17833,14 @@ impl SysdigRename {
         let theirs = rule("Other rule", other, "Other.", &sysdig(theirs));
         std::fs::write(rules.join("b.yaml"), theirs).unwrap();
         let states = self.events.path().join("states.json");
-        std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+        std::fs::write(&states, r#"{"github": {"41": "merged", "52": "open"}}"#).unwrap();
         let env = Env::from_pairs([
             ("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned()),
             ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
             ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
         ]);
         let args = Args {
-            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            strategies: vec!["RELEASE".into()],
             uuids: vec![other.to_owned()],
             platform: Some("sysdig".to_owned()),
             keep_deprecated: Some(true),
@@ -17889,8 +17890,10 @@ fn sysdig_a_merged_change_that_took_its_rename_back_leaves_productions_rule() {
 
 /// What the default branch says of the rule once 41, which renamed it, has
 /// merged, and whether 41's rule is production's then (deployment-state
-/// 1.41): under its name, disabled too; not as a tuning of that name, not to
-/// delete, and not when the block cannot be read, which is said.
+/// 1.41): under its name, disabled too, and merged at the staging status,
+/// which the push promotes only after the fold; not as a tuning of that name,
+/// not to delete, not with the tenant left out, and not when the block cannot
+/// be read, which is said.
 #[test]
 fn sysdig_a_merged_rename_is_productions_only_as_the_default_branch_deploys_it() {
     let block = |status: &str, name: &str| {
@@ -17906,6 +17909,12 @@ fn sysdig_a_merged_rename_is_productions_only_as_the_default_branch_deploys_it()
     for (block, moves, unread) in [
         (block("PRODUCTION", "name"), true, false),
         (block("DISABLED", "name"), true, false),
+        (block("STAGING", "name"), true, false),
+        (
+            block("STAGING", "name") + "    tenants: [other]\n",
+            false,
+            false,
+        ),
         (block("PRODUCTION", "append_to_rule"), false, false),
         (block("REMOVED", "name"), false, false),
         (block("NO_SUCH_STATUS", "name"), false, true),
@@ -17919,4 +17928,60 @@ fn sysdig_a_merged_rename_is_productions_only_as_the_default_branch_deploys_it()
         assert_eq!(said, unread, "{block}: {log}");
         assert_eq!(run.stand.names().len(), 2, "{block}");
     }
+}
+
+/// #4590: a name only the staging status gives the rule, by a modifier, is
+/// not the one production deploys once the push promoted it, and the name the
+/// promoted status gives it is.
+#[test]
+fn sysdig_a_merged_rename_is_judged_under_the_status_the_push_promotes_to() {
+    let block = "    status: STAGING\n    flags: [named]\n    name: Plain name\n    condition: spawned_process\n    \
+                 policies: [102]\n";
+    for (status, moves) in [("STAGING", false), ("PRODUCTION", true)] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000338", false);
+        run.pull_request(41, "New name");
+        let config = run
+            .ws
+            .path()
+            .join(".opentide/configurations/platforms/sysdig.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        let modifier = format!(
+            "{text}\n[[modifiers]]\nname = \"named\"\n[modifiers.conditions]\nflags = \
+             [\"named\"]\nstatus = [\"{status}\"]\n[modifiers.set]\nname = \"New name\"\n"
+        );
+        std::fs::write(&config, modifier).unwrap();
+        let log = run.merged_41_beside(block);
+        let bound = run.left().0;
+        assert_eq!(bound, if moves { "43" } else { "42" }, "{status}: {log}");
+    }
+}
+
+/// #4590: pull requests 41 and 52 both deployed the rename, 43. 41 took its
+/// file back and merged while 52 is open: production keeps 42, and 43 stays
+/// 52's, which no cleanup deletes until 52 closes.
+#[test]
+fn sysdig_a_dropped_rename_another_open_change_holds_stays_that_changes() {
+    let run = SysdigRename::new("00000000-0000-4000-8099-000000000339", false);
+    run.pull_request(41, "New name");
+    run.pull_request(52, "New name");
+    let log = run.merged_41_beside(
+        "    status: PRODUCTION\n    name: Old name\n    condition: spawned_process\n    \
+         policies: [102]\n",
+    );
+    assert!(!log.contains("inflight_duplicate"), "{log}");
+    let kept = ("43".to_owned(), Some("42".to_owned()), Vec::new());
+    assert_eq!(recorded_ids(run.ws.path(), run.uuid), kept);
+    let record = record_of(run.ws.path(), run.uuid);
+    let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+    let holds = record["changes"]["sysdig"]["lab"].as_array().unwrap();
+    assert_eq!(holds.len(), 1, "{record}");
+    assert_eq!(holds[0]["number"], 52, "{record}");
+
+    // The cleanup of another change leaves 43 to 52.
+    retire_staging(run.ws.path(), vec![60]);
+    assert_eq!(run.stand.rules(), ["42", "43"]);
+    retire_staging(run.ws.path(), vec![52]);
+    let only = vec![("42".to_owned(), "Old name".to_owned())];
+    assert_eq!(run.left(), ("42".to_owned(), only));
+    assert_eq!(record_of(run.ws.path(), run.uuid), "");
 }

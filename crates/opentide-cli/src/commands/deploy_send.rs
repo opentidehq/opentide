@@ -73,7 +73,7 @@ mod render;
 #[cfg(test)]
 mod results;
 mod retire;
-pub(crate) mod routes;
+mod routes;
 mod routing;
 mod sending;
 mod splunk_macros;
@@ -514,17 +514,17 @@ pub(crate) fn fold_before_planning(
         Err(_) => true,
     };
     // A Sysdig rename makes another rule, so a merged copy is production's
-    // only under the name and kind the pushed workspace deploys
-    // (deployment-state 1.41). A rule that cannot be routed is not: the shard
+    // only under the name and kind the pushed workspace gives it
+    // (deployment-state 1.41). A rule that cannot be read is not: the shard
     // keeps its rule, and a later push takes the copy back if it deploys it.
     let rules = std::cell::OnceCell::new();
-    let names = |uuid: &str, at: (&str, &str), copy: (&str, bool)| {
+    let names = |uuid: &str, tenant: &str, copy: (&str, bool)| {
         let rules = rules.get_or_init(|| derived::workspace_rules(workspace));
-        routes::routes_sysdig(&compile_cx, rules, uuid, at, copy, runs).unwrap_or_else(|why| {
+        routes::sysdig_named(&compile_cx, rules, uuid, tenant, copy).unwrap_or_else(|why| {
             tracing::warn!(
                 detail = why.as_str(),
                 object_uuid = uuid,
-                tenant = at.1,
+                tenant,
                 "sysdig_production_name_unread"
             );
             false
@@ -533,9 +533,7 @@ pub(crate) fn fold_before_planning(
     let production_deploys =
         |uuid: &str, platform: &str, tenant: &str, copy: ProductionCopy<'_>| match copy {
             ProductionCopy::Address(address) => derives(platform, tenant, address),
-            ProductionCopy::SysdigRule { name, tuning } => {
-                names(uuid, (platform, tenant), (name, tuning))
-            }
+            ProductionCopy::SysdigRule { name, tuning } => names(uuid, tenant, (name, tuning)),
         };
     fold::fold_records(
         fs,

@@ -1238,3 +1238,58 @@ fn a_merged_sysdig_binding_production_does_not_deploy_leaves_the_shard() {
         assert_eq!(record.get(sysdig::PLATFORM, T), None, "{case}");
     }
 }
+
+/// #4590 (deployment-state 1.41): a merged Sysdig binding production does not
+/// deploy stays with a change that has not merged, which alone still holds
+/// it; one production deploys moves whoever else holds it.
+#[test]
+fn a_dropped_sysdig_rename_stays_with_the_changes_that_did_not_merge() {
+    for (productions, confirmed) in [(false, true), (false, false), (true, true)] {
+        let case = format!("{productions} {confirmed}");
+        let binding = SysdigBinding::new(
+            "20",
+            Recorded::new("New", [7]).replacing(Some(Replaced::new("10", "Former"))),
+        );
+        let former = sysdig_binding("10", "Former");
+        let mut record = record();
+        for number in [1, 2] {
+            record
+                .bind_sysdig(T, &binding, change(number, number))
+                .expect("binds");
+        }
+        let mut shard = shard();
+        shard.set_sysdig(T, &former).expect("sets");
+        let folded = fold(
+            &mut record,
+            &mut shard,
+            &|change| match (change.number, confirmed) {
+                (1, true) => Merged::MergedIntoDefault,
+                (1, false) => Merged::Unknown,
+                _ => Merged::Open,
+            },
+            &|_, _| true,
+            Some(1),
+            &|_, _, _| productions,
+        )
+        .expect("folds");
+        record.validate().expect("a valid record");
+        let bound = shard.sysdig_binding(T).expect("bound");
+        if productions {
+            assert_eq!(bound, binding, "{case}");
+            assert_eq!(record.get(sysdig::PLATFORM, T), None, "{case}");
+        } else {
+            assert_eq!(bound, former, "{case}");
+            assert!(
+                matches!(outcome(&folded), Outcome::Kept),
+                "{case}: {folded:?}"
+            );
+            assert_eq!(record.get(sysdig::PLATFORM, T), Some("20"), "{case}");
+            assert_eq!(
+                record.changes[sysdig::PLATFORM][T],
+                [change(2, 2)],
+                "{case}"
+            );
+            assert!(record.duplicates.is_empty(), "{case}");
+        }
+    }
+}

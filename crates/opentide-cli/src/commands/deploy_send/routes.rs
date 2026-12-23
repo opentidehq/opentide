@@ -1,113 +1,73 @@
-//! Verus: out of scope (rule 3): each answer is one rule's block against one tenant, held row by row by tests.
+//! Verus: out of scope (rule 3): one rule's block against one name, held row by row by tests.
 //!
-//! Where production deploys one rule: what the staging cleanup asks of the
-//! default branch's tip, and the fold of the workspace a push deploys.
+//! Whether a merged Sysdig binding is the rule production deploys, for the
+//! fold (deployment-state 1.41).
 
 use opentide_compile::Rule;
+use opentide_compile::modifiers;
+use opentide_compile::promotion::Settings;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::state::retire::Answer;
+use opentide_workspace::state::sysdig::PLATFORM;
 
-/// Whether *rules* (the default branch's tip, or the workspace a push deploys)
-/// route the rule *uuid* to *tenant* of *platform* in a run of the strategies
-/// *run*: they hold the rule with a block for the platform
-/// whose status maps to a strategy such a run routes to that tenant
-/// (`[RELEASE]`: production deploys it there; `[PREVIEW]`: it still targets a
-/// `PREVIEW`-only tenant).
+/// Whether *rules*, the workspace a push deploys, give the rule *uuid* the
+/// name *name* on *tenant*, as a tuning of the rule so named when *tuning*.
+///
+/// The fold runs before the push promotes the rules it changed, so whether
+/// this push routes the block's status is not asked: a rename merged at
+/// `STAGING` is production's. The name is read as the tenant is sent it, its
+/// `[[modifiers]]` applied, under the status the promotion leaves the block
+/// with, since a modifier may ask for one: a name only staging gives the rule
+/// is not production's. A rule to delete has no name there, nor one whose
+/// `tenants` leave the tenant out.
 ///
 /// # Errors
 ///
-/// The rule's status maps to no strategy: the caller cannot tell, and fails
-/// closed.
-pub(crate) fn tip_routes(
+/// The status maps to no strategy, a modifier does not apply to the rule, or
+/// the model refuses the block: the caller cannot tell, and fails closed.
+pub(super) fn sysdig_named(
     compile: &opentide_compile::Context<'_>,
     rules: &[Rule],
     uuid: &str,
-    (platform, tenant): (&str, &str),
-    run: &[StatusStrategy],
+    tenant: &str,
+    (name, tuning): (&str, bool),
 ) -> Answer {
+    let key = PlatformKey::new(PLATFORM);
+    let edits = modifiers::of_platform(compile.config, &key);
+    let promotion = Settings::new(compile.config, compile.statuses);
     for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
-        let Some(block) = rule.block(platform) else {
+        let Some(block) = rule.block(PLATFORM) else {
             continue;
         };
         let status = opentide_compile::deploy::status(block).unwrap_or_default();
         let strategy = compile
             .statuses
             .strategy(&status)
-            .map_err(|_| format!("the {platform} status {status:?} maps to no strategy"))?;
-        let tables = opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
-        let routed: Vec<_> = tables
-            .iter()
-            .map(opentide_compile::plan::Tenant::from_config)
-            .collect();
-        // As the generated pipelines' runs route it: they never pass
-        // `--wide`, which would take a rule of any status.
-        let reached = opentide_compile::plan::rule_tenants(&routed, block, strategy, run, false);
-        if reached.iter().any(|reached| reached.name == tenant) {
+            .map_err(|_| format!("the {PLATFORM} status {status:?} maps to no strategy"))?;
+        let listed = opentide_compile::plan::listed_tenants(block);
+        let left_out = !listed.is_empty() && !listed.iter().any(|listed| listed == tenant);
+        if strategy == StatusStrategy::Deletion || left_out {
+            continue;
+        }
+        let promoted = promoted_status(&promotion, &status)
+            .map(|target| modifiers::with_status(rule, &key, target));
+        let rule = promoted.as_ref().unwrap_or(rule);
+        let sent = modifiers::rule_for_tenant(edits, &key, rule, tenant)
+            .map_err(|error| error.to_string())?;
+        let held =
+            opentide_compile::sysdig::deployed_name(&sent).map_err(|error| error.to_string())?;
+        if held == (name.to_owned(), tuning) {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-/// [`tip_routes`], over the rules whose block *is* the one asked for as the
-/// tenant is sent it, its `[[modifiers]]` applied.
-///
-/// # Errors
-///
-/// As [`tip_routes`], a modifier that does not apply to the rule, and what
-/// *is* fails with.
-pub(crate) fn routes_as(
-    compile: &opentide_compile::Context<'_>,
-    rules: &[Rule],
-    uuid: &str,
-    (platform, tenant): (&str, &str),
-    run: &[StatusStrategy],
-    is: impl Fn(&Rule) -> Answer,
-) -> Answer {
-    let key = PlatformKey::new(platform);
-    let modifiers = opentide_compile::modifiers::of_platform(compile.config, &key);
-    let mut held = Vec::new();
-    for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
-        let sent = opentide_compile::modifiers::rule_for_tenant(modifiers, &key, rule, tenant)
-            .map_err(|error| error.to_string())?;
-        if sent.block(platform).is_some() && is(&sent)? {
-            held.push(rule.clone());
-        }
+/// The status a push's promotion gives a block of *status*, when it moves it.
+fn promoted_status<'s>(promotion: &'s Settings, status: &str) -> Option<&'s str> {
+    if !promotion.enabled || promotion.non_promotable.iter().any(|held| held == status) {
+        return None;
     }
-    tip_routes(compile, &held, uuid, (platform, tenant), run)
-}
-
-/// Whether *rules* deploy the rule *uuid* to the Sysdig tenant under *name*,
-/// as a tuning of it when *tuning*. One to delete is not: its run deletes the
-/// rule the shard binds. One whose status maps to no strategy cannot be told,
-/// whatever its name.
-///
-/// # Errors
-///
-/// As [`routes_as`], and a block its model refuses.
-pub(crate) fn routes_sysdig(
-    compile: &opentide_compile::Context<'_>,
-    rules: &[Rule],
-    uuid: &str,
-    at: (&str, &str),
-    (name, tuning): (&str, bool),
-    run: &[StatusStrategy],
-) -> Answer {
-    routes_as(compile, rules, uuid, at, run, |sent| {
-        let status = sent
-            .block(at.0)
-            .and_then(opentide_compile::deploy::status)
-            .unwrap_or_default();
-        let strategy = compile
-            .statuses
-            .strategy(&status)
-            .map_err(|_| format!("the {} status {status:?} maps to no strategy", at.0))?;
-        if strategy == StatusStrategy::Deletion {
-            return Ok(false);
-        }
-        opentide_compile::sysdig::deployed_name(sent)
-            .map(|(held, tunes)| held == name && tunes == tuning)
-            .map_err(|error| error.to_string())
-    })
+    promotion.valid_target()
 }

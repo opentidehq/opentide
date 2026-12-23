@@ -341,6 +341,8 @@ fn fate(
         "Moved"
     } else if shards == Some(id) {
         "Confirmed"
+    } else if left_to_open(before, (platform, tenant), marked, answers) {
+        "Kept"
     } else if !marked.confirmed || !productions(before.0, platform, tenant, answers) {
         "Duplicate"
     } else if before.0.replaces_shards(before.1, platform, tenant) {
@@ -353,6 +355,23 @@ fn fate(
     } else {
         "Displaced"
     }
+}
+
+/// Whether a merged binding of another id than the shard's stays with the
+/// changes that did not merge: production does not deploy it, nor took the
+/// shard's rule back (deployment-state 1.41).
+fn left_to_open(
+    before: (&DeploymentRecord, &Shard),
+    (platform, tenant): (&str, &str),
+    marked: &Marked,
+    answers: &Answers,
+) -> bool {
+    let shards = before.1.get(platform, tenant);
+    shards.is_some_and(|id| {
+        Some(id) != before.0.get(platform, tenant)
+            && !lists(before.0, List::Duplicates, (platform, tenant, id))
+    }) && !productions(before.0, platform, tenant, answers)
+        && marked.list.iter().any(|change| !change.merged)
 }
 
 /// Whether a merged binding is a rule production deploys: a Sysdig one only
@@ -417,12 +436,15 @@ fn by_the_rules(
         let stays = matches!(binding.outcome, Fate::Kept | Fate::Abandoned);
         let wrong = |what: &str| format!("{what}: {binding:?}\nof {list:?}");
         let release = answers.release(platform, tenant) == Some(true);
-        let marked = Marked::of(
+        let mut marked = Marked::of(
             list,
             &|change| answers.ask(change),
             answers.facts.tip_version,
         );
         let expected = fate(before, (platform, tenant), &marked, answers);
+        if expected == "Kept" && marked.folds(release) {
+            marked.list.retain(|change| !change.merged);
+        }
         ensure(named(&binding.outcome) == expected, || {
             wrong(&format!("not {expected}"))
         })?;
