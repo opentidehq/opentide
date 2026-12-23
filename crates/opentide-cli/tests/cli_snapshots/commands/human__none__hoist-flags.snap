@@ -38,6 +38,7 @@ exit: 0
 ␛[1m  migrate-state        Move vendor ids from rules into deployment state␛[0m
 ␛[1m  replay-state         Replay one commit's deployment-state changes onto the checkout (CI write-back)␛[0m
 ␛[1m  retire-staging       Delete closed pull requests' staging copies (CI staging cleanup)␛[0m
+␛[1m  change-states        Ask the forge which recorded changes merged, are open or closed (CI staging cleanup)␛[0m
 ␛[1mdrift                  Compare each tenant's rules with the repository and report drift␛[0m
 ␛[1m  fix                  Resolve what drift found: deploy it back to the tenant, or write it back to the repository␛[0m
 ␛[1mbacktest               Count the alerts a rule would raise over a past window and hold it to its budget␛[0m
@@ -73,6 +74,6 @@ exit: 0
 ␛[1mlsp                    Serve the language server for editors␛[0m
 ␛[1m  start                Serve LSP on stdio until the editor closes stdin␛[0m
 ␛[1mserve                  Run CLI commands in one warm process, for editors␛[0m
-␛[1m✓␛[0m 67 commands
+␛[1m✓␛[0m 68 commands
 
 ━━━ stderr · empty

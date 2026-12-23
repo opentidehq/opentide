@@ -11,7 +11,7 @@
 //! `analysis` and `sighting`) render `key: |` with `...` under it. Placeholders
 //! are typed (`YYYY-MM-DD`, `https://`, `3`, `false`), never YAML `null`.
 
-use schemars::JsonSchema;
+use schemars::Schema;
 use serde_json::{Map, Value};
 
 use super::models::{INTEGER_KEYED, Model, model_named};
@@ -56,11 +56,14 @@ impl Default for Options {
     }
 }
 
-/// `T`'s template.
-pub fn render<T: JsonSchema>(options: &Options) -> Result<String, TemplateError> {
-    let generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
-    let root = generator.into_root_schema_for::<T>().to_value();
-    render_schema(&root, &T::schema_name(), options)
+/// The template of a model's schema ([`super::model_schemas`]), whose title is the model's name.
+pub fn render(schema: &Schema, options: &Options) -> Result<String, TemplateError> {
+    let root = schema.as_value();
+    let name = root
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    render_schema(root, name, options)
 }
 
 /// The template of a root schema (with its `$defs`) of model `name`.

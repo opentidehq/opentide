@@ -40,9 +40,11 @@ max_bytes = 55_730_000
 glob = "opentide-lsp-v*-x86_64-unknown-linux-gnu"
 max_bytes = 23_610_000
 
+# 13,765,525 bytes with the models' schemas read from data instead of derived (#4263; 14.80 MB before
+# on the same commit), +3%. Every start loads the whole module, so its size is most of the cold start.
 [[artifact]]
 glob = "opentide-lsp-wasm32-wasip1.wasm"
-max_bytes = 15_900_000
+max_bytes = 14_180_000
 
 # The command line's WASI module, which the VS Code extension pins (docs/internal/vscode-wasi.md):
 # 22,134,512 bytes as `build-wasm.sh cli` builds it at opt-level `s` (#1774; 9.3 MB at gzip -9, held

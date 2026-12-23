@@ -100,11 +100,19 @@ fn vocabulary_of(reference: &str) -> &str {
 #[test]
 fn the_editor_scopes_the_vocabularies_the_model_scopes() {
     // The model's `tide.vocab.scoped` attributes (`opentide generate schemas`'s `vocab_scoped`)
-    // are what `validate` reads; the editor's vocabulary model must write the same values
-    // (`Host::Process`, not `Process`).
+    // are what `validate` reads; the editor's vocabulary model reads the vocabulary files' own
+    // `scoped` (specifications RFC 0009). They must agree, or one writes `Process` where the
+    // other wants `Host::Process`.
     let mut scoped = BTreeSet::new();
     let mut unscoped = BTreeSet::new();
-    for schema in ["rule::1.0", "rule::1.1", "threat::1.0", "objective::1.0"] {
+    for schema in [
+        "rule::1.0",
+        "rule::1.1",
+        "threat::1.0",
+        "threat::1.1",
+        "objective::1.0",
+        "objective::1.1",
+    ] {
         let fields = opentide_highlight::tide_fields_of(schema);
         assert!(!fields.is_empty(), "{schema}");
         for field in fields {

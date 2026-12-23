@@ -21,6 +21,7 @@
       "0:5-0:6 operator",
       "0:6-0:10 variable",
       "0:11-0:17 property",
+      "0:17-0:19 operator",
       "0:19-0:22 number"
     ],
     "at": [],

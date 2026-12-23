@@ -1,0 +1,334 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CrowdstrikeConfiguration",
+  "description": "Merged `platforms/crowdstrike.toml`.",
+  "type": "object",
+  "properties": {
+    "modifiers": {
+      "description": "Deploy-time rule modifiers.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Modifier"
+      }
+    },
+    "platform": {
+      "description": "Platform identity.",
+      "$ref": "#/$defs/PlatformIdentity",
+      "default": {
+        "description": "",
+        "enabled": false,
+        "name": null
+      }
+    },
+    "tenants": {
+      "description": "The platform's `[[tenants]]`: one per tenant a rule can be deployed to.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/CrowdstrikeTenant"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "CrowdstrikeBacktest": {
+      "description": "`[tenants.backtest]` for CrowdStrike Falcon.",
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "description": "Replaces `setup`'s `client_id` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        },
+        "client_secret": {
+          "description": "Replaces `setup`'s `client_secret` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "CrowdstrikeSetup": {
+      "description": "`[tenants.setup]` for CrowdStrike Falcon.",
+      "type": "object",
+      "properties": {
+        "api": {
+          "description": "Falcon API base URL.",
+          "type": "string"
+        },
+        "client_id": {
+          "description": "API client ID.",
+          "type": "string"
+        },
+        "client_secret": {
+          "description": "API client secret.",
+          "type": "string",
+          "writeOnly": true
+        },
+        "customer_id": {
+          "description": "Customer ID (CID).",
+          "type": "string"
+        },
+        "ssl": {
+          "description": "Verify the tenant's TLS certificate.",
+          "$ref": "#/$defs/SslValue",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "api",
+        "client_id",
+        "client_secret",
+        "customer_id"
+      ]
+    },
+    "CrowdstrikeTenant": {
+      "description": "`[[tenants]]` for CrowdStrike Falcon.",
+      "type": "object",
+      "properties": {
+        "backtest": {
+          "description": "`[tenants.backtest]`: the credentials a backtest reads in place of\n`setup`'s, and, for Datadog, `native_jobs`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CrowdstrikeBacktest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "description": "What the tenant is.",
+          "type": "string",
+          "default": ""
+        },
+        "manual": {
+          "description": "Only rules whose platform block lists this tenant reach it.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Tenant name a rule's platform block may list.",
+          "type": "string",
+          "minLength": 1
+        },
+        "setup": {
+          "description": "Connection settings.",
+          "$ref": "#/$defs/CrowdstrikeSetup"
+        },
+        "strategies": {
+          "description": "Status strategies the tenant accepts; `None` for both.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Strategies"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "setup"
+      ]
+    },
+    "Modifier": {
+      "description": "`[[modifiers]]`: edits of a rule's platform block, made as the rule is\nsent to a tenant, when the conditions hold. Each operation is a table of\nthe block's fields, nested as the block nests them\n([`super::modifiers`]).",
+      "type": "object",
+      "properties": {
+        "conditions": {
+          "description": "When the modifier applies.",
+          "$ref": "#/$defs/ModifierConditions"
+        },
+        "description": {
+          "description": "What the modifier is for.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "Fields to set to these values where the rule leaves them unset.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "name": {
+          "description": "Modifier name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "Text fields to write this text before.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "set": {
+          "description": "Fields to set to these values.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "suffix": {
+          "description": "Text fields to write this text after.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "unset": {
+          "description": "Fields to remove: `<field> = true`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conditions"
+      ]
+    },
+    "ModifierConditions": {
+      "description": "`[modifiers.conditions]`: every condition set must hold. The checks the\nmodel cannot state (an empty list, `default` beside another condition, a\nstatus or tenant that does not exist) are\n[`super::modifiers::read`]'s.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "`true` alone: apply to every rule.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "flags": {
+          "description": "Flags it applies to: the rule's platform block has one of them in its `flags`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "description": "Statuses it applies to: the `status` of the rule's platform block is one of them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "tenants": {
+          "description": "Names of the tenants it applies to.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlatformIdentity": {
+      "description": "`[platform]`: whether the platform is loaded and deployed to, and what it is\ncalled.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What the platform is.",
+          "type": "string",
+          "default": ""
+        },
+        "enabled": {
+          "description": "Load and deploy to this platform.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Display name of the platform.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "SslValue": {
+      "description": "A tenant `ssl`: a boolean, a `$NAME` placeholder, or a boolean word.",
+      "anyOf": [
+        {
+          "description": "A boolean.",
+          "type": "boolean"
+        },
+        {
+          "description": "A placeholder.",
+          "type": "string",
+          "pattern": "^\\$"
+        },
+        {
+          "description": "A word.",
+          "type": "string",
+          "pattern": "^\\s*([tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]|1|[fF][aA][lL][sS][eE]|[nN][oO]|[oO][fF][fF]|0)\\s*$"
+        }
+      ]
+    },
+    "Strategies": {
+      "description": "A tenant's `strategies`: a list of at least one, or one strategy.",
+      "anyOf": [
+        {
+          "description": "A list.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        {
+          "description": "One strategy.",
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

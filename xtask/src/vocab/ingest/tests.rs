@@ -49,7 +49,7 @@ fn layout(root: &Path) {
     fs::write(
         vocabularies.join("actors.vocab.toml"),
         header("Threat Actors", "actors", "id")
-            + "\n[[stages]]\nid = \"misp\"\nname = \"MISP Threat Actor Galaxy\"\n\
+            + "scoped = true\n\n[[stages]]\nid = \"misp\"\nname = \"MISP Threat Actor Galaxy\"\n\
                description = \"Threat Actors extracted from MISP Threat Actor Galaxy/Cluster\"\n\
                [[keys]]\nid = \"G0001\"\nname = \"[Enterprise] APT\"\ndescription = \"\"\n\
                \"tide.vocab.stages\" = \"att&ck\"\nversion = \"1.0\"\n",
@@ -191,6 +191,8 @@ fn the_ingest_merges_every_vocabulary_and_reports_the_unpinned_contracts() {
         written(&report.actors.vocabularies[0].document),
         json!({
             "name": "Threat Actors", "field": "actors", "description": "d", "key": "id",
+            // Not the ingest's to write, and kept (specifications RFC 0009).
+            "scoped": true,
             "source_version": "20.0", "source_fetched_at": "2026-11-02T14:23:27.420Z",
             "source": "mitre-attack+misp", "generated_at": NOW,
             "source_misp_url": "file://galaxy", "source_misp_sha256": digest,
@@ -207,6 +209,24 @@ fn the_ingest_merges_every_vocabulary_and_reports_the_unpinned_contracts() {
                  "tide.vocab.stages": "misp", "version": "1.1"},
             ],
         })
+    );
+}
+
+#[test]
+fn a_rewritten_vocabulary_keeps_its_scoping_and_its_deprecation() {
+    // The top-level keys of specifications RFC 0009, through the ingest's own reader and writer.
+    let text = "name = \"V\"\nfield = \"v\"\nscoped = true\n\n[deprecated]\nsince = \"2026-10-13\"\n\
+                sunset = \"2027-04-13\"\nreason = \"r\"\nreplacement = \"w\"\n\n\
+                [[stages]]\nid = \"a\"\n\n[[keys]]\nname = \"k\"\nversion = \"1.0\"\n";
+    let document = parse_toml(text).unwrap();
+    let written = value::to_toml(&document).unwrap();
+    assert_eq!(parse_toml(&written).unwrap(), document);
+    assert!(written.contains("\nscoped = true\n"), "{written}");
+    // Before the first `[[`, where the bundled loader reads a document's own keys.
+    let head = written.split("[[").next().unwrap();
+    assert!(
+        head.contains("sunset = \"2027-04-13\"") && head.contains("scoped = true"),
+        "{written}"
     );
 }
 
