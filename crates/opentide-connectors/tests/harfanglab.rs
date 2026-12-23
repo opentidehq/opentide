@@ -284,6 +284,18 @@ fn query_cassette() -> opentide_cassette::Cassette {
     cassette
         .interactions
         .splice(gateway..gateway, std::iter::repeat_n(retried, 3));
+    // The cassette was recorded with `commandline__icontains`, a lookup a 6.3.25 tenant ignores
+    // and the query now refuses (#4216); it cannot be recorded again, so its one search asks for
+    // the exact field here, every other byte as recorded.
+    let search = cassette
+        .interactions
+        .iter_mut()
+        .find(|recorded| recorded.request.url.contains("commandline__icontains="))
+        .unwrap();
+    search.request.url = search
+        .request
+        .url
+        .replace("commandline__icontains=", "commandline=");
     cassette
 }
 
@@ -295,7 +307,7 @@ type Run<'a> = &'a dyn Fn(
 fn telemetry_searches_read_their_rows(run: Run<'_>) {
     // Quoted words and a Windows path, encoded as `requests` encodes them.
     let first = run(query(
-        r#"Processes process_name=cmd.exe 'commandline__icontains=a b' image_name="C:\Windows\System32\cmd.exe" parent_name=*~x@y"#,
+        r#"Processes process_name=cmd.exe 'commandline=a b' image_name="C:\Windows\System32\cmd.exe" parent_name=*~x@y"#,
         1,
         DEFAULT_QUERY_TIMEOUT,
     ))
@@ -324,7 +336,7 @@ fn telemetry_searches_read_their_rows(run: Run<'_>) {
         first.warnings,
         [
             "HarfangLab did not list the processes telemetry's filters on hl: process_name, \
-             commandline__icontains, image_name, parent_name could not be confirmed, and \
+             commandline, image_name, parent_name could not be confirmed, and \
              HarfangLab answers rows unfiltered by a filter it does not know"
         ]
     );
@@ -722,8 +734,7 @@ fn a_binary_search_reads_its_window_on_first_seen() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let server = answering(
         &runtime,
-        r#"{"count":1,"results":[{"sha256":"ab"}],"filters":["sha256","first_seen__gte",
-            "first_seen__lte","ordering","limit","offset"]}"#,
+        r#"{"count":1,"results":[{"sha256":"ab"}],"filters":{"wildcard":["sha256"]}}"#,
     );
     let outcome = telemetry_at(&server, "binary sha256=ab").unwrap();
     assert_eq!(outcome.rows.len(), 1);
@@ -773,85 +784,95 @@ fn a_binary_search_reads_its_window_on_first_seen() {
     );
 }
 
-/// #4216: HarfangLab ignores a filter it does not know and answers unfiltered rows, so a filter
-/// the answer's `filters` lacks is refused by name; one it lists is applied; with no list, the
-/// rows come with a warning naming every filter.
+/// #4216: HarfangLab ignores a filter it does not know and answers unfiltered rows. Its answer's
+/// `filters.wildcard` is not every filter it takes (`pid` works unlisted), so a filter the list
+/// lacks keeps the rows with a warning naming it; one it lists is applied; with no list, the
+/// warning names every filter.
 #[test]
-fn a_filter_the_answer_does_not_list_is_refused_by_name() {
+fn a_filter_the_wildcard_list_lacks_is_a_warning() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listed = answering(
         &runtime,
-        r#"{"count":1,"results":[{"process_name":"a"}],"filters":["process_name","hostname"]}"#,
+        r#"{"count":1,"results":[{"process_name":"a"}],
+            "filters":{"wildcard":["process_name","hostname"]}}"#,
     );
-    let error = telemetry_at(&listed, "processes process_name=a hostnam=b typo=c").unwrap_err();
-    assert_eq!(
-        refusal(&error),
-        (
-            "HarfangLab's processes telemetry on hl does not take the filters hostnam, typo: it \
-             would answer rows the filter does not select"
-                .to_owned(),
-            Some("the filters it takes: process_name, hostname".to_owned())
-        )
-    );
-    let one = telemetry_at(&listed, "processes typo=c").unwrap_err();
-    assert_eq!(
-        refusal(&one).0,
-        "HarfangLab's processes telemetry on hl does not take the filter typo: it would answer \
-         rows the filter does not select"
-    );
-    let applied = telemetry_at(&listed, "processes process_name=a hostname=b").unwrap();
-    assert_eq!(applied.rows.len(), 1);
-    assert_eq!(applied.warnings, Vec::<String>::new());
-
-    let unlisted = answering(
-        &runtime,
-        r#"{"count":1,"results":[{"x":1}],"filters":"all"}"#,
-    );
-    let warned = telemetry_at(&unlisted, "dns requested_name=x").unwrap();
+    let warned = telemetry_at(&listed, "processes process_name=a pid=4 typo=c").unwrap();
     assert_eq!(warned.rows.len(), 1);
     assert_eq!(
         warned.warnings,
         [
-            "HarfangLab did not list the dns telemetry's filters on hl: requested_name could not \
-             be confirmed, and HarfangLab answers rows unfiltered by a filter it does not know"
+            "HarfangLab's processes telemetry on hl does not list the filters pid, typo among \
+             its wildcard filters: HarfangLab answers rows unfiltered by a filter it does not \
+             know, so check that the rows match"
         ]
     );
-    // No filter given: nothing to confirm.
+    let one = telemetry_at(&listed, "processes pid=4").unwrap();
     assert_eq!(
-        telemetry_at(&unlisted, "dns").unwrap().warnings,
-        Vec::<String>::new()
+        one.warnings,
+        [
+            "HarfangLab's processes telemetry on hl does not list the filter pid among its \
+             wildcard filters: HarfangLab answers rows unfiltered by a filter it does not know, \
+             so check that the rows match"
+        ]
     );
+    let applied = telemetry_at(&listed, "processes process_name=a hostname__exact=b").unwrap();
+    assert_eq!(applied.rows.len(), 1);
+    assert_eq!(applied.warnings, Vec::<String>::new());
 
-    // A list of base names takes each lookup on them; a lookup on another field is refused.
-    let bases = answering(
-        &runtime,
-        r#"{"results":[{"x":1}],"filters":["commandline","agent.hostname"]}"#,
-    );
-    let looked_up =
-        telemetry_at(&bases, "network commandline__icontains=a agent.hostname=b").unwrap();
-    assert_eq!(looked_up.warnings, Vec::<String>::new());
-    assert_eq!(
-        refusal(&telemetry_at(&bases, "network process_name__icontains=a").unwrap_err()).0,
-        "HarfangLab's network telemetry on hl does not take the filter process_name__icontains: \
-         it would answer rows the filter does not select"
-    );
+    // The shape a tenant was once expected to answer, an array, lists nothing.
+    for body in [
+        r#"{"count":1,"results":[{"x":1}],"filters":"all"}"#,
+        r#"{"count":1,"results":[{"x":1}],"filters":["requested_name"]}"#,
+    ] {
+        let unlisted = answering(&runtime, body);
+        let warned = telemetry_at(&unlisted, "dns requested_name=x").unwrap();
+        assert_eq!(warned.rows.len(), 1);
+        assert_eq!(
+            warned.warnings,
+            [
+                "HarfangLab did not list the dns telemetry's filters on hl: requested_name could \
+                 not be confirmed, and HarfangLab answers rows unfiltered by a filter it does not \
+                 know"
+            ],
+            "{body}"
+        );
+        // No filter given: nothing to confirm.
+        assert_eq!(
+            telemetry_at(&unlisted, "dns").unwrap().warnings,
+            Vec::<String>::new()
+        );
+    }
+}
 
-    // A list that names a field's lookups is authoritative for them: a misspelt lookup is
-    // refused, not taken through its base name and answered unfiltered.
-    let lookups = answering(
+/// #4216: a text lookup a 6.3.25 tenant ignores (`__icontains`, `__contains`, `__startswith`,
+/// `__in`, `__regex`) is refused by name before any request: it would answer unfiltered rows.
+#[test]
+fn a_text_lookup_the_tenant_ignores_is_refused_before_any_request() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = answering(
         &runtime,
-        r#"{"results":[{"x":1}],"filters":["commandline","commandline__icontains"]}"#,
+        r#"{"results":[{"x":1}],"filters":{"wildcard":["commandline"]}}"#,
     );
-    assert_eq!(
-        telemetry_at(&lookups, "network commandline__icontains=a")
+    for lookup in ["icontains", "contains", "startswith", "in", "regex"] {
+        let text = format!("processes commandline__{lookup}=invoke-webrequest");
+        assert_eq!(
+            refusal(&telemetry_at(&server, &text).unwrap_err()),
+            (
+                format!(
+                    "commandline__{lookup} uses a lookup HarfangLab ignores (__icontains, \
+                     __contains, __startswith, __in, __regex): it would answer rows the lookup \
+                     does not select; give the exact value"
+                ),
+                None
+            ),
+            "{text}"
+        );
+    }
+    assert!(
+        runtime
+            .block_on(server.received_requests())
             .unwrap()
-            .warnings,
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        refusal(&telemetry_at(&lookups, "network commandline__icontain=a").unwrap_err()).0,
-        "HarfangLab's network telemetry on hl does not take the filter commandline__icontain: \
-         it would answer rows the filter does not select"
+            .is_empty()
     );
 }
 

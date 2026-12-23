@@ -88,6 +88,17 @@ pub fn window_field(source: &str) -> &'static str {
     }
 }
 
+/// The lookups a HarfangLab 6.3 tenant ignores: a filter with one of these answers rows the
+/// lookup does not select, unfiltered (#4216, recorded on a 6.3.25 tenant).
+const IGNORED_LOOKUPS: [&str; 5] = ["icontains", "contains", "startswith", "in", "regex"];
+
+/// Whether the filter *field* ends with a lookup HarfangLab ignores ([`IGNORED_LOOKUPS`]).
+fn is_ignored_lookup(field: &str) -> bool {
+    field
+        .rsplit_once("__")
+        .is_some_and(|(base, lookup)| !base.is_empty() && IGNORED_LOOKUPS.contains(&lookup))
+}
+
 /// Whether *field* is a filter the runner sets itself on a search of *source*, from the window
 /// and the limit: `limit`, `offset`, `ordering` and the window's two bounds.
 fn is_reserved(source: &str, field: &str) -> bool {
@@ -121,16 +132,18 @@ pub fn search_params(
 }
 
 /// What becomes of the filters a query gives, by the names the tenant's answer lists in its
-/// `filters` (#4216): HarfangLab ignores a filter it does not know and answers unfiltered rows,
-/// so every filter is either confirmed by name or reported, never dropped.
+/// `filters.wildcard` (#4216): HarfangLab ignores a filter it does not know and answers
+/// unfiltered rows, so every filter is either confirmed by name or reported in a warning, never
+/// dropped. A text lookup the tenant ignores is refused before the search
+/// ([`parse_telemetry_query`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilterCheck {
     /// Every filter given is one the answer lists, or none was given.
     Listed,
-    /// The filters given that the answer's list lacks, in the query's order: the search is
-    /// refused.
+    /// The filters given that the answer's wildcard list lacks, in the query's order: the rows
+    /// are kept, with a warning, since the list is not every filter the tenant takes (`pid`).
     NotListed(Vec<String>),
-    /// The answer lists no filters (no `filters`, or not an array of strings): the filters given,
+    /// The answer lists no filters (no `filters.wildcard` array of strings): the filters given,
     /// none of which could be confirmed. The rows are kept, with a warning.
     Unlisted(Vec<String>),
 }
@@ -918,6 +931,14 @@ impl<'a> Client<'a> {
                 None,
             ));
         }
+        if let Some((field, _)) = filters.iter().find(|(field, _)| is_ignored_lookup(field)) {
+            return Err(refused(
+                self.cx,
+                None,
+                TelemetryQueryError::IgnoredLookup(field.clone()).to_string(),
+                None,
+            ));
+        }
         let params = search_params(
             source,
             filters,
@@ -968,7 +989,7 @@ impl<'a> Client<'a> {
                 answer.not_json_detail(),
             ));
         };
-        let warnings = self.confirm_filters(source, filters, listed)?;
+        let warnings = self.confirm_filters(source, filters, listed);
         let truncated =
             rows.len() > request.limit || count.is_some_and(|count| count > request.limit);
         let kept: Vec<Row> = rows.into_iter().take(request.limit).collect();
@@ -983,45 +1004,34 @@ impl<'a> Client<'a> {
     }
 
     /// The warnings a search of *source* answered with the *listed* filters carries for the
-    /// *filters* given ([`check_filters`]): none when each is listed, one naming them all when
-    /// the answer lists none.
-    ///
-    /// # Errors
-    ///
-    /// [`ConnectorError::Refused`] naming each filter the answer's list lacks.
+    /// *filters* given ([`check_filters`]): none when each is listed, one naming those the
+    /// tenant's wildcard list lacks, one naming them all when the answer lists none. Never a
+    /// refusal: the list is not every filter the tenant takes (#4216).
     fn confirm_filters(
         &self,
         source: &str,
         filters: &[(String, String)],
         listed: Option<Vec<String>>,
-    ) -> Result<Vec<String>, ConnectorError> {
+    ) -> Vec<String> {
         let tenant = &self.cx.tenant.label.tenant;
-        Ok(match check_filters(filters, listed.as_deref()) {
+        match check_filters(filters, listed.as_deref()) {
             FilterCheck::Listed => Vec::new(),
-            FilterCheck::NotListed(missing) => {
-                return Err(refused(
-                    self.cx,
-                    // The answer was a `200`: the refusal is the client's, by the answer's list.
-                    None,
-                    format!(
-                        "HarfangLab's {source} telemetry on {tenant} does not take the filter{} \
-                         {}: it would answer rows the filter does not select",
-                        if missing.len() == 1 { "" } else { "s" },
-                        missing.join(", ")
-                    ),
-                    Some(format!(
-                        "the filters it takes: {}",
-                        listed.unwrap_or_default().join(", ")
-                    )),
-                ));
-            }
+            // The list is not every filter the tenant takes (`pid` works unlisted, #4216): a
+            // filter it lacks is a warning, never a refusal.
+            FilterCheck::NotListed(missing) => vec![format!(
+                "HarfangLab's {source} telemetry on {tenant} does not list the filter{} {} among \
+                 its wildcard filters: HarfangLab answers rows unfiltered by a filter it does not \
+                 know, so check that the rows match",
+                if missing.len() == 1 { "" } else { "s" },
+                missing.join(", ")
+            )],
             FilterCheck::Unlisted(names) => vec![format!(
                 "HarfangLab did not list the {source} telemetry's filters on {tenant}: {} could \
                  not be confirmed, and HarfangLab answers rows unfiltered by a filter it does not \
                  know",
                 names.join(", ")
             )],
-        })
+        }
     }
 }
 
@@ -1115,14 +1125,19 @@ fn search_of(answer: &Answer) -> Option<Found> {
         Some(Json::Int(count)) => usize::try_from(*count).ok(),
         _ => None,
     };
+    // `filters` is an object whose `wildcard` lists filter names (#4216, recorded on a 6.3.25
+    // tenant); it is not every filter the tenant takes (`pid` works and is not listed).
     let filters = match search.filters.get() {
-        Some(Json::Array(names)) => names
-            .iter()
-            .map(|name| match name {
-                Json::Str(name) => Some(name.clone()),
-                _ => None,
-            })
-            .collect(),
+        Some(Json::Object(filters)) => match filters.get("wildcard") {
+            Some(Json::Array(names)) => names
+                .iter()
+                .map(|name| match name {
+                    Json::Str(name) => Some(name.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => None,
+        },
         _ => None,
     };
     Some(Found {
@@ -1155,6 +1170,12 @@ pub enum TelemetryQueryError {
     /// A field given twice: one of its values would be dropped (#4216).
     #[error("{0} is given twice: give each field once")]
     Repeated(String),
+    /// A text lookup HarfangLab ignores, answering rows it does not select (#4216).
+    #[error(
+        "{0} uses a lookup HarfangLab ignores (__icontains, __contains, __startswith, __in, \
+         __regex): it would answer rows the lookup does not select; give the exact value"
+    )]
+    IgnoredLookup(String),
 }
 
 /// `(source, filters)` of `SOURCE field=value ...` (`parse_telemetry_query`).
@@ -1195,6 +1216,9 @@ pub fn parse_telemetry_query(
         };
         if is_reserved(&source, field) {
             return Err(TelemetryQueryError::Reserved(field.to_owned()));
+        }
+        if is_ignored_lookup(field) {
+            return Err(TelemetryQueryError::IgnoredLookup(field.to_owned()));
         }
         // A field named twice is refused: keeping one value would drop the other.
         if filters.iter().any(|(known, _)| known == field) {
@@ -1836,26 +1860,59 @@ mod tests {
         assert_eq!(search("<html>"), None);
     }
 
-    /// #4216: a search answer's `filters`, read only as an array of strings: anything else lists
-    /// no filters.
+    /// #4216: a text lookup a 6.3.25 tenant ignores is refused by name before any search;
+    /// `__exact`, a range and a lookup-like name with no base are kept.
     #[test]
-    fn a_search_answer_lists_its_filters_as_strings_only() {
+    fn a_text_lookup_the_tenant_ignores_is_refused() {
+        for lookup in IGNORED_LOOKUPS {
+            let field = format!("commandline__{lookup}");
+            assert_eq!(
+                parse_telemetry_query(&format!("processes {field}=x")),
+                Err(TelemetryQueryError::IgnoredLookup(field.clone())),
+                "{field}"
+            );
+        }
+        for kept in [
+            "commandline__exact",
+            "pid__gte",
+            "__in",
+            "commandline__icontain",
+        ] {
+            assert!(
+                parse_telemetry_query(&format!("processes {kept}=x")).is_ok(),
+                "{kept}"
+            );
+        }
+        assert_eq!(
+            TelemetryQueryError::IgnoredLookup("a__in".to_owned()).to_string(),
+            "a__in uses a lookup HarfangLab ignores (__icontains, __contains, __startswith, __in, \
+             __regex): it would answer rows the lookup does not select; give the exact value"
+        );
+    }
+
+    /// #4216: a search answer's `filters` is an object whose `wildcard` lists names, as a 6.3.25
+    /// tenant answers; anything else lists no filters.
+    #[test]
+    fn a_search_answer_lists_its_wildcard_filters_as_strings_only() {
         let listed = |body: &str| {
             let mut answer = crate::answer::answer_to_bearer(body);
             answer.status = 200;
             search_of(&answer).and_then(|found| found.filters)
         };
         assert_eq!(
-            listed(r#"{"results":[],"filters":["process_name","@event_create_date__gte"]}"#),
-            Some(names(&["process_name", "@event_create_date__gte"]))
+            listed(r#"{"results":[],"filters":{"wildcard":["process_name","commandline"]}}"#),
+            Some(names(&["process_name", "commandline"]))
         );
-        assert_eq!(listed(r#"{"results":[],"filters":[]}"#), Some(Vec::new()));
+        assert_eq!(
+            listed(r#"{"results":[],"filters":{"wildcard":[]}}"#),
+            Some(Vec::new())
+        );
         for filters in [
-            r#"["a",1]"#,
-            r#"["a",null]"#,
-            r#"[["a"]]"#,
-            r#"[{"name":"a"}]"#,
-            r#"{"a":"b"}"#,
+            r#"{"wildcard":["a",1]}"#,
+            r#"{"wildcard":["a",null]}"#,
+            r#"{"wildcard":"a"}"#,
+            r#"{"exact":["a"]}"#,
+            r#"["a","b"]"#,
             r#""a""#,
             "null",
             "true",
@@ -2373,10 +2430,10 @@ mod tests {
             "a is given twice: give each field once"
         );
         assert_eq!(
-            parse_telemetry_query("processes a=1 a__icontains=1 A=1")
+            parse_telemetry_query("processes a=1 a__exact=1 A=1")
                 .unwrap()
                 .1,
-            pairs(&[("a", "1"), ("a__icontains", "1"), ("A", "1")])
+            pairs(&[("a", "1"), ("a__exact", "1"), ("A", "1")])
         );
         assert_eq!(
             parse_telemetry_query(r"dns name=a\b").unwrap().1,
@@ -2666,6 +2723,7 @@ mod tests {
                         .collect();
                     proptest::prop_assert_eq!(&filters, &given);
                     proptest::prop_assert!(filters.iter().all(|(f, _)| !is_reserved(source, f)));
+                    proptest::prop_assert!(filters.iter().all(|(f, _)| !is_ignored_lookup(f)));
                     let params = search_params(source, &filters, "G", "L", 9);
                     // The filters lead the parameters, as given, and none is named again.
                     proptest::prop_assert_eq!(&params[..filters.len()], &filters[..]);
@@ -2693,6 +2751,10 @@ mod tests {
                 }
                 Err(TelemetryQueryError::Repeated(field)) => {
                     proptest::prop_assert!(words.iter().filter(|(f, _)| *f == field).count() > 1);
+                }
+                Err(TelemetryQueryError::IgnoredLookup(field)) => {
+                    proptest::prop_assert!(is_ignored_lookup(&field));
+                    proptest::prop_assert!(words.iter().any(|(f, _)| *f == field));
                 }
                 Err(other) => proptest::prop_assert!(false, "{text:?}: {other}"),
             }
