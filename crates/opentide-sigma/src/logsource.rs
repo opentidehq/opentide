@@ -17,7 +17,7 @@ use crate::model::{self, Scalar, Shape, Type};
 use opentide_core::{ByteSpan, Severity, codes};
 
 /// The Windows event log services HarfangLab's Sigma takes, all under `product: windows`
-/// (harfanglab-1.0 1.33, "Services"): the eight of its 6.3 documentation, spelled as a
+/// (harfanglab-1.0 1.32, "Services"): the eight of its 6.3 documentation, spelled as a
 /// HarfangLab 6.3.25 tenant accepts them (opentide#4205). Another service is the error
 /// `sigma_unknown_logsource`: the tenant refuses it ("Does not match any known logsource", as it
 /// does `windefend`), except those of [`HARFANGLAB_UNDOCUMENTED_SERVICES`].
@@ -51,7 +51,7 @@ pub(crate) struct Logsource {
     pub(crate) name: String,
     /// Whether a field that starts with `event_data.` or `user_data.` (a Windows event log
     /// member) is one of the log source's fields: under `harfanglab`, with a `service` or the
-    /// category `eventlog` (harfanglab-1.0 1.33, "Event data fields").
+    /// category `eventlog` (harfanglab-1.0 1.32, "Event data fields").
     pub(crate) event_log: bool,
     /// Whether the tenant refuses a field outside [`Self::fields`], so that it is an error rather
     /// than the dialect's usual severity: under `harfanglab`, a `service` with no `category`.

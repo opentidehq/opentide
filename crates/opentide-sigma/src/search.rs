@@ -395,7 +395,7 @@ fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
         return;
     }
     // A Windows event log member: a field of a service or of `eventlog`, and refused elsewhere
-    // (harfanglab-1.0 1.33, "Event data fields").
+    // (harfanglab-1.0 1.32, "Event data fields").
     let member = ctx.dialect == Dialect::HarfangLab && crate::logsource::is_event_log_member(name);
     if member && ls.event_log {
         return;

@@ -383,7 +383,7 @@ fn harfanglab_model() -> HarfangLabModel {
 }
 
 /// The HarfangLab field family of a Windows event log record, which the Windows services and
-/// `windows/eventlog` take (harfanglab-1.0 1.33).
+/// `windows/eventlog` take (harfanglab-1.0 1.32).
 const HARFANGLAB_EVENT_LOG_FAMILY: &str = "eventlog";
 
 /// The indices of `entries` per product, in the order the products first appear.
@@ -443,7 +443,7 @@ pub struct Catalog {
     /// Edit-distance candidates for products, categories and services, prepared on first use.
     names: OnceLock<Names>,
     /// HarfangLab's fields of a Windows event log service with no category: the `eventlog`
-    /// family's members and the families of `windows/eventlog` (harfanglab-1.0 1.33). `None` for
+    /// family's members and the families of `windows/eventlog` (harfanglab-1.0 1.32). `None` for
     /// the standard dialect.
     service_fields: Option<FieldSet>,
 }
@@ -763,7 +763,7 @@ impl Catalog {
     }
 
     /// HarfangLab's fields of a Windows event log service with no `category`: the `eventlog`
-    /// family and the families of `windows/eventlog` (harfanglab-1.0 1.33). `None` under the
+    /// family and the families of `windows/eventlog` (harfanglab-1.0 1.32). `None` under the
     /// standard taxonomy, whose services have their own rows.
     pub fn harfanglab_service_fields(&self) -> Option<&FieldSet> {
         self.service_fields.as_ref()
