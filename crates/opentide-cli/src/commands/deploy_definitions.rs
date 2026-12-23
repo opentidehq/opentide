@@ -349,8 +349,10 @@ fn refused_on<T>(
 ///
 /// - A production run (deployment-state 1.33, "Production reads the records
 ///   for ownership"; sysdig-falco 1.3) reads a tenant that accepts `RELEASE`,
-///   for the entries a change not known to be closed holds; it updates them
-///   and writes them into the state file, never the record.
+///   for the entries a change not known to be closed holds, and those whose
+///   key the run's file (*file*, the tenant's enabled entries) defines, which
+///   retire hands to production (sysdig-falco 1.4); it updates them and
+///   writes them into the state file, never the record.
 /// - A pull-request run reads every tenant, every entry: the record is where
 ///   it records what it creates, and how a rerun finds it (sysdig-falco 1.3,
 ///   "Pull-request staging").
@@ -363,6 +365,7 @@ fn refused_on<T>(
 fn owned_by_record(
     search: &Search<'_>,
     tenant: &Tenant,
+    file: &[&Entry],
 ) -> Result<BTreeMap<Key, StateEntry>, opentide_workspace::state::shard::StateError> {
     let config = &search.owned.config;
     let tables = plan::tenants(config, &PlatformKey::new(PLATFORM));
@@ -383,7 +386,10 @@ fn owned_by_record(
     Ok(record
         .entries
         .iter()
-        .filter(|entry| ownership.binds(&entry.changes))
+        .filter(|entry| {
+            let defined = file.iter().any(|held| held.key() == entry.key);
+            ownership.binds(&entry.changes, defined)
+        })
         .map(|entry| {
             (
                 entry.key.clone(),
@@ -481,7 +487,8 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             continue;
         }
         // So is a record out of shape: the tenant's ownership is unknown.
-        let Some(owned) = refused_on(&mut run.issues, owned_by_record(search, tenant)) else {
+        let Some(owned) = refused_on(&mut run.issues, owned_by_record(search, tenant, &file))
+        else {
             continue;
         };
         let wanted: Option<BTreeSet<String>> = (!full).then(|| {

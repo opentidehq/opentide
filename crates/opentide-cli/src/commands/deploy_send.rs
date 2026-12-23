@@ -555,7 +555,9 @@ pub(crate) enum Ownership<'a> {
     StateFile,
     /// A run that can persist state reads each `RELEASE` tenant's record for
     /// ownership only: an entry binds while a change not known to be closed
-    /// holds it, as the forge (*ask*) says (deployment-state 1.33).
+    /// holds it, as the forge (*ask*) says (deployment-state 1.33), or when
+    /// the run's own file defines its key for the tenant, whatever the forge
+    /// says (deployment-state 1.40).
     Production(&'a Owning<'a>),
     /// A pull or merge request run: every tenant's record is its state, and
     /// each entry it names binds, whatever its changes.
@@ -590,11 +592,27 @@ impl<'a> Ownership<'a> {
         }
     }
 
-    /// Whether a record's entry held by *changes* binds.
-    pub(crate) fn binds(self, changes: &[opentide_workspace::state::inflight::Change]) -> bool {
+    /// Whether a record's entry held by *changes* binds; *defined* says
+    /// whether the run's own definitions or macros file defines its key for
+    /// the tenant.
+    ///
+    /// A production run also binds an entry whose changes all closed when
+    /// it deploys the key (deployment-state 1.40, sysdig-falco 1.4,
+    /// splunk-macros 1.3): retire hands it such an entry, one whose key
+    /// reached the default branch without its change merging, and it writes
+    /// it into the state file.
+    pub(crate) fn binds(
+        self,
+        changes: &[opentide_workspace::state::inflight::Change],
+        defined: bool,
+    ) -> bool {
         match self {
+            // Production reads the bound map only for the keys its own file
+            // defines for the tenant, where `defined` holds: the forge's
+            // answer cannot change a name-keyed outcome today. The check
+            // stays as the spec words it, for any later reader of the map.
             Self::Production(ask) => {
-                opentide_workspace::state::fold_named::production_owns(changes, ask)
+                defined || opentide_workspace::state::fold_named::production_owns(changes, ask)
             }
             Self::StateFile => false,
             Self::PullRequest | Self::PreviewOnly => true,
