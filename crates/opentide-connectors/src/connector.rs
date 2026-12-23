@@ -2646,6 +2646,35 @@ mod tests {
         assert_eq!(base(), noted);
     }
 
+    /// Only a deploy that kept its id, took nothing back and warns of a shared
+    /// rule wrote nothing: each of the three alone changes the answer.
+    #[test]
+    fn a_deploy_waits_only_when_it_kept_its_id_and_released_nothing() {
+        use super::{DeployOutcome, DeployWarning, Operation};
+        use crate::deploy::outcome::IdChange;
+        let shared = crate::sysdig::RULE_SHARED;
+        for (change, released, code, waits) in [
+            (Some(IdChange::Keep), false, shared, true),
+            (Some(IdChange::Keep), true, shared, false),
+            (Some(IdChange::Keep), false, "other", false),
+            (
+                Some(IdChange::Record("43".to_owned())),
+                false,
+                shared,
+                false,
+            ),
+            (None, false, shared, false),
+        ] {
+            let case = format!("{change:?} {released} {code}");
+            let mut done = DeployOutcome::new(Some("42".to_owned()), Operation::Update);
+            done.warnings = vec![DeployWarning::new(code, "why")];
+            done.id_change = change;
+            done.released = released;
+            let why = done.waits().map(|warning| warning.message.as_str());
+            assert_eq!(why, waits.then_some("why"), "{case}");
+        }
+    }
+
     /// #2947: whole seconds, truncated toward zero, at least one; a window
     /// across the epoch keeps every second (the old sum of differences
     /// gave 2 for `-1.5 s` to `1.5 s`).
