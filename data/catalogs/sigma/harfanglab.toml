@@ -225,7 +225,7 @@ field_sets = ["agent", "session", "process_windows"]
 product = "windows"
 name = "eventlog"
 summary = "A Windows event log record."
-field_sets = ["agent", "session", "process_windows"]
+field_sets = ["agent", "session", "process_windows", "eventlog"]
 
 [[categories]]
 product = "windows"
@@ -6098,516 +6098,6 @@ summary = "Event identifier"
 
 [[fields]]
 product = "windows"
-category = "eventlog"
-name = "AccessMask"
-summary = "The `AccessMask` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "Accesses"
-summary = "The `Accesses` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "AccountExpires"
-summary = "The `AccountExpires` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "AccountName"
-summary = "The `AccountName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "AllowedToDelegateTo"
-summary = "The `AllowedToDelegateTo` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "AttributeLDAPDisplayName"
-summary = "The `AttributeLDAPDisplayName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "AuditPolicyChanges"
-summary = "The `AuditPolicyChanges` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "AuthenticationPackageName"
-summary = "The authentication package that handled the logon."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "CallingProcessName"
-summary = "The `CallingProcessName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "Channel"
-summary = "The `Channel` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ComputerAccountChange"
-summary = "The `ComputerAccountChange` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ComputerName"
-summary = "The `ComputerName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "DestinationAddress"
-summary = "The `DestinationAddress` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "DestinationPort"
-summary = "The destination port of the connection."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "DisplayName"
-summary = "The `DisplayName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "DnsHostName"
-summary = "The `DnsHostName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "EventDataBinary"
-summary = "The `EventDataBinary` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "EventDataParam1"
-summary = "The `EventDataParam1` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "EventDataParam2"
-summary = "The `EventDataParam2` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "FailureCode"
-summary = "The `FailureCode` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "GroupName"
-summary = "The name of the group."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "GroupSid"
-summary = "The `GroupSid` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "HiveName"
-summary = "The `HiveName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "HomeDirectory"
-summary = "The `HomeDirectory` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "HomePath"
-summary = "The `HomePath` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ImpersonationLevel"
-summary = "The `ImpersonationLevel` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "IpAddress"
-summary = "The IP address the logon came from."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "LDAPDisplayName"
-summary = "The `LDAPDisplayName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "LogonHours"
-summary = "The `LogonHours` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "LogonProcessName"
-summary = "The logon process that handled the logon."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "LogonType"
-summary = "The logon type."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "MemberSid"
-summary = "The `MemberSid` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "NewTargetUserName"
-summary = "The `NewTargetUserName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "NewUacValue"
-summary = "The `NewUacValue` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ObjectClass"
-summary = "The `ObjectClass` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ObjectName"
-summary = "The `ObjectName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ObjectType"
-summary = "The type of the object the operation acts on."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ObjectValueName"
-summary = "The `ObjectValueName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "OldTargetUserName"
-summary = "The `OldTargetUserName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "OldUacValue"
-summary = "The `OldUacValue` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "OperationType"
-summary = "The type of operation the event reports."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "PasswordLastSet"
-summary = "The `PasswordLastSet` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "Path"
-summary = "The path the event names."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "PrimaryGroupId"
-summary = "The `PrimaryGroupId` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "PrivilegeList"
-summary = "The `PrivilegeList` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ProfilePath"
-summary = "The `ProfilePath` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "Properties"
-summary = "The `Properties` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "RelativeTargetName"
-summary = "The `RelativeTargetName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "SamAccountName"
-summary = "The `SamAccountName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ScriptPath"
-summary = "The `ScriptPath` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ServiceFileName"
-summary = "The `ServiceFileName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ServiceName"
-summary = "The name of the service."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ServicePrincipalNames"
-summary = "The `ServicePrincipalNames` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "ShareName"
-summary = "The `ShareName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "SidHistory"
-summary = "The `SidHistory` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "Source"
-summary = "The `Source` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "SourceAddress"
-summary = "The address the session came from."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "SourceNetworkAddress"
-summary = "The `SourceNetworkAddress` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "SourcePort"
-summary = "The source port of the connection."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "Status"
-summary = "The status code of the logon."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "SubjectDomainName"
-summary = "The `SubjectDomainName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "SubjectLogonId"
-summary = "The `SubjectLogonId` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "SubjectUserName"
-summary = "The `SubjectUserName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "SubjectUserSid"
-summary = "The `SubjectUserSid` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "TargetDomainName"
-summary = "The domain of the target account."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "TargetOutboundUserName"
-summary = "The `TargetOutboundUserName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "TargetSid"
-summary = "The SID of the target account."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "TargetUserName"
-summary = "The name of the target account."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "TargetUserSid"
-summary = "The `TargetUserSid` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "TaskName"
-summary = "The name of the scheduled task."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "TicketEncryptionType"
-summary = "The `TicketEncryptionType` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "TicketOptions"
-summary = "The `TicketOptions` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "UserAccountControl"
-summary = "The account's user account control flags."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "UserName"
-summary = "The `UserName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "UserParameters"
-summary = "The `UserParameters` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "UserPrincipalName"
-summary = "The `UserPrincipalName` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "UserWorkstations"
-summary = "The `UserWorkstations` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "Value"
-summary = "The `Value` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "Workstation"
-summary = "The `Workstation` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "WorkstationName"
-summary = "The name of the workstation the logon came from."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "event_data"
-summary = "The `event_data` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "updateRevisionNumber"
-summary = "The `updateRevisionNumber` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "updateTitle"
-summary = "The `updateTitle` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "updatelist"
-summary = "The `updatelist` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
-category = "eventlog"
-name = "user_data"
-summary = "The `user_data` value of the Windows event log record."
-
-[[fields]]
-product = "windows"
 category = "win32k_getasynckeystate"
 name = "ProcessId"
 summary = "ID of the process that called GetAsyncKeyState"
@@ -10851,6 +10341,11 @@ name = "powershell"
 summary = "The fields of PowerShell events."
 prefixes = []
 
+[[field_sets]]
+name = "eventlog"
+summary = "The fields of a Windows event log record, which the Windows services and `eventlog` take."
+prefixes = []
+
 [[set_fields]]
 set = "agent"
 name = "AgentAdditionalInfo1"
@@ -13470,6 +12965,441 @@ summary = "The status of the signature of the file the event names."
 set = "powershell"
 name = "Signed"
 summary = "Whether the file the event names is signed."
+
+[[set_fields]]
+set = "eventlog"
+name = "Accesses"
+summary = "The `Accesses` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "AccessMask"
+summary = "The `AccessMask` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "AccountExpires"
+summary = "The `AccountExpires` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "AccountName"
+summary = "The `AccountName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "AllowedToDelegateTo"
+summary = "The `AllowedToDelegateTo` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "AttributeLDAPDisplayName"
+summary = "The `AttributeLDAPDisplayName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "AuditPolicyChanges"
+summary = "The `AuditPolicyChanges` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "AuthenticationPackageName"
+summary = "The authentication package that handled the logon."
+
+[[set_fields]]
+set = "eventlog"
+name = "CallingProcessName"
+summary = "The `CallingProcessName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "Channel"
+summary = "The `Channel` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ComputerAccountChange"
+summary = "The `ComputerAccountChange` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ComputerName"
+summary = "The `ComputerName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "DestinationAddress"
+summary = "The `DestinationAddress` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "DestinationPort"
+summary = "The destination port of the connection."
+
+[[set_fields]]
+set = "eventlog"
+name = "DisplayName"
+summary = "The `DisplayName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "DnsHostName"
+summary = "The `DnsHostName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "event_data"
+summary = "The `event_data` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "EventDataBinary"
+summary = "The `EventDataBinary` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "EventDataParam1"
+summary = "The `EventDataParam1` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "EventDataParam2"
+summary = "The `EventDataParam2` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "EventID"
+summary = "The `EventID` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "FailureCode"
+summary = "The `FailureCode` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "GroupName"
+summary = "The name of the group."
+
+[[set_fields]]
+set = "eventlog"
+name = "GroupSid"
+summary = "The `GroupSid` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "HiveName"
+summary = "The `HiveName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "HomeDirectory"
+summary = "The `HomeDirectory` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "HomePath"
+summary = "The `HomePath` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ImpersonationLevel"
+summary = "The `ImpersonationLevel` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "IpAddress"
+summary = "The IP address the logon came from."
+
+[[set_fields]]
+set = "eventlog"
+name = "LDAPDisplayName"
+summary = "The `LDAPDisplayName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "LogName"
+summary = "The `LogName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "LogonHours"
+summary = "The `LogonHours` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "LogonProcessName"
+summary = "The logon process that handled the logon."
+
+[[set_fields]]
+set = "eventlog"
+name = "LogonType"
+summary = "The logon type."
+
+[[set_fields]]
+set = "eventlog"
+name = "MemberSid"
+summary = "The `MemberSid` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "NewTargetUserName"
+summary = "The `NewTargetUserName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "NewUacValue"
+summary = "The `NewUacValue` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ObjectClass"
+summary = "The `ObjectClass` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ObjectName"
+summary = "The `ObjectName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ObjectType"
+summary = "The type of the object the operation acts on."
+
+[[set_fields]]
+set = "eventlog"
+name = "ObjectValueName"
+summary = "The `ObjectValueName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "OldTargetUserName"
+summary = "The `OldTargetUserName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "OldUacValue"
+summary = "The `OldUacValue` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "OperationType"
+summary = "The type of operation the event reports."
+
+[[set_fields]]
+set = "eventlog"
+name = "PasswordLastSet"
+summary = "The `PasswordLastSet` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "Path"
+summary = "The path the event names."
+
+[[set_fields]]
+set = "eventlog"
+name = "PrimaryGroupId"
+summary = "The `PrimaryGroupId` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "PrivilegeList"
+summary = "The `PrivilegeList` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ProfilePath"
+summary = "The `ProfilePath` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "Properties"
+summary = "The `Properties` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "RelativeTargetName"
+summary = "The `RelativeTargetName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "SamAccountName"
+summary = "The `SamAccountName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ScriptPath"
+summary = "The `ScriptPath` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ServiceFileName"
+summary = "The `ServiceFileName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ServiceName"
+summary = "The name of the service."
+
+[[set_fields]]
+set = "eventlog"
+name = "ServicePrincipalNames"
+summary = "The `ServicePrincipalNames` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "ShareName"
+summary = "The `ShareName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "SidHistory"
+summary = "The `SidHistory` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "Source"
+summary = "The `Source` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "SourceAddress"
+summary = "The address the session came from."
+
+[[set_fields]]
+set = "eventlog"
+name = "SourceNetworkAddress"
+summary = "The `SourceNetworkAddress` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "SourcePort"
+summary = "The source port of the connection."
+
+[[set_fields]]
+set = "eventlog"
+name = "Status"
+summary = "The status code of the logon."
+
+[[set_fields]]
+set = "eventlog"
+name = "SubjectDomainName"
+summary = "The `SubjectDomainName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "SubjectLogonId"
+summary = "The `SubjectLogonId` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "SubjectUserName"
+summary = "The `SubjectUserName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "SubjectUserSid"
+summary = "The `SubjectUserSid` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetDomainName"
+summary = "The domain of the target account."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetOutboundUserName"
+summary = "The `TargetOutboundUserName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetSid"
+summary = "The SID of the target account."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetUserName"
+summary = "The name of the target account."
+
+[[set_fields]]
+set = "eventlog"
+name = "TargetUserSid"
+summary = "The `TargetUserSid` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "TaskName"
+summary = "The name of the scheduled task."
+
+[[set_fields]]
+set = "eventlog"
+name = "TicketEncryptionType"
+summary = "The `TicketEncryptionType` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "TicketOptions"
+summary = "The `TicketOptions` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "updatelist"
+summary = "The `updatelist` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "updateRevisionNumber"
+summary = "The `updateRevisionNumber` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "updateTitle"
+summary = "The `updateTitle` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "user_data"
+summary = "The `user_data` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserAccountControl"
+summary = "The account's user account control flags."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserName"
+summary = "The `UserName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserParameters"
+summary = "The `UserParameters` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserPrincipalName"
+summary = "The `UserPrincipalName` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "UserWorkstations"
+summary = "The `UserWorkstations` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "Value"
+summary = "The `Value` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "Workstation"
+summary = "The `Workstation` value of the Windows event log record."
+
+[[set_fields]]
+set = "eventlog"
+name = "WorkstationName"
+summary = "The name of the workstation the logon came from."
 
 [[modifiers]]
 name = "all"

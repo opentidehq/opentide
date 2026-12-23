@@ -384,11 +384,6 @@ fields = ["CurrentTokenElevationType", "CurrentTokenImpersonationLevel", "Curren
 
 [[category_fields]]
 product = "windows"
-category = "eventlog"
-fields = ["AccessMask", "Accesses", "AccountExpires", "AccountName", "AllowedToDelegateTo", "AttributeLDAPDisplayName", "AuditPolicyChanges", "AuthenticationPackageName", "CallingProcessName", "Channel", "ComputerAccountChange", "ComputerName", "DestinationAddress", "DestinationPort", "DisplayName", "DnsHostName", "EventDataBinary", "EventDataParam1", "EventDataParam2", "FailureCode", "GroupName", "GroupSid", "HiveName", "HomeDirectory", "HomePath", "ImpersonationLevel", "IpAddress", "LDAPDisplayName", "LogonHours", "LogonProcessName", "LogonType", "MemberSid", "NewTargetUserName", "NewUacValue", "ObjectClass", "ObjectName", "ObjectType", "ObjectValueName", "OldTargetUserName", "OldUacValue", "OperationType", "PasswordLastSet", "Path", "PrimaryGroupId", "PrivilegeList", "ProfilePath", "Properties", "RelativeTargetName", "SamAccountName", "ScriptPath", "ServiceFileName", "ServiceName", "ServicePrincipalNames", "ShareName", "SidHistory", "Source", "SourceAddress", "SourceNetworkAddress", "SourcePort", "Status", "SubjectDomainName", "SubjectLogonId", "SubjectUserName", "SubjectUserSid", "TargetDomainName", "TargetOutboundUserName", "TargetSid", "TargetUserName", "TargetUserSid", "TaskName", "TicketEncryptionType", "TicketOptions", "UserAccountControl", "UserName", "UserParameters", "UserPrincipalName", "UserWorkstations", "Value", "Workstation", "WorkstationName", "event_data", "updateRevisionNumber", "updateTitle", "updatelist", "user_data"]
-
-[[category_fields]]
-product = "windows"
 category = "injected_thread"
 fields = ["SourceProcessCommandLine", "SourceProcessCompany", "SourceProcessCurrentDirectory", "SourceProcessDescription", "SourceProcessFileVersion", "SourceProcessGrandparentCommandLine", "SourceProcessGrandparentImage", "SourceProcessGrandparentIntegrityLevel", "SourceProcessGuid", "SourceProcessImage", "SourceProcessImphash", "SourceProcessIntegrityLevel", "SourceProcessInternalName", "SourceProcessInvalidSignatureDetails", "SourceProcessLegalCopyright", "SourceProcessLogonId", "SourceProcessMd5", "SourceProcessName", "SourceProcessOriginalFileName", "SourceProcessPETimestamp", "SourceProcessParentCommandLine", "SourceProcessParentImage", "SourceProcessParentIntegrityLevel", "SourceProcessProduct", "SourceProcessProductVersion", "SourceProcessSha1", "SourceProcessSha256", "SourceProcessSignature", "SourceProcessSignatureDetails", "SourceProcessSignatureRootDisplayName", "SourceProcessSignatureRootIssuerName", "SourceProcessSignatureRootSerialNumber", "SourceProcessSignatureRootThumbprint", "SourceProcessSignatureRootThumbprintSha256", "SourceProcessSignatureSignerDisplayName", "SourceProcessSignatureSignerIssuerName", "SourceProcessSignatureSignerSerialNumber", "SourceProcessSignatureSignerThumbprint", "SourceProcessSignatureSignerThumbprintSha256", "SourceProcessSignatureStatus", "SourceProcessSigned", "SourceProcessSize", "SourceProcessUser", "SourceProcessUserSID", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID"]
 
@@ -574,6 +569,17 @@ name = "powershell"
 summary = "The fields of PowerShell events."
 categories = ["windows/powershell_event", "windows/ps_script"]
 fields = ["Image", "InvalidSignatureDetails", "Md5", "Path", "PowershellCommand", "PowershellScriptPath", "ScriptBlockText", "ScriptNumberOfLines", "ScriptSignatureRootDisplayName", "ScriptSignatureRootIssuerName", "ScriptSignatureRootSerialNumber", "ScriptSignatureRootThumbprint", "ScriptSignatureRootThumbprintSha256", "ScriptSignatureSignerDisplayName", "ScriptSignatureSignerIssuerName", "ScriptSignatureSignerSerialNumber", "ScriptSignatureSignerThumbprint", "ScriptSignatureSignerThumbprintSha256", "ScriptSize", "Sha1", "Sha256", "Signature", "SignatureDetails", "SignatureStatus", "Signed"]
+
+# --- #4205, #4199: the fields of a Windows event log record ---------------------------------
+# The eight Windows services and `eventlog` take the same fields: #4197's recording (86 names, the
+# shared families aside) and `EventID` (#4199). opentide-sigma gives a service with no category
+# this family and the families `windows/eventlog` names.
+
+[[field_sets]]
+name = "eventlog"
+summary = "The fields of a Windows event log record, which the Windows services and `eventlog` take."
+categories = ["windows/eventlog"]
+fields = ["Accesses", "AccessMask", "AccountExpires", "AccountName", "AllowedToDelegateTo", "AttributeLDAPDisplayName", "AuditPolicyChanges", "AuthenticationPackageName", "CallingProcessName", "Channel", "ComputerAccountChange", "ComputerName", "DestinationAddress", "DestinationPort", "DisplayName", "DnsHostName", "event_data", "EventDataBinary", "EventDataParam1", "EventDataParam2", "EventID", "FailureCode", "GroupName", "GroupSid", "HiveName", "HomeDirectory", "HomePath", "ImpersonationLevel", "IpAddress", "LDAPDisplayName", "LogName", "LogonHours", "LogonProcessName", "LogonType", "MemberSid", "NewTargetUserName", "NewUacValue", "ObjectClass", "ObjectName", "ObjectType", "ObjectValueName", "OldTargetUserName", "OldUacValue", "OperationType", "PasswordLastSet", "Path", "PrimaryGroupId", "PrivilegeList", "ProfilePath", "Properties", "RelativeTargetName", "SamAccountName", "ScriptPath", "ServiceFileName", "ServiceName", "ServicePrincipalNames", "ShareName", "SidHistory", "Source", "SourceAddress", "SourceNetworkAddress", "SourcePort", "Status", "SubjectDomainName", "SubjectLogonId", "SubjectUserName", "SubjectUserSid", "TargetDomainName", "TargetOutboundUserName", "TargetSid", "TargetUserName", "TargetUserSid", "TaskName", "TicketEncryptionType", "TicketOptions", "updatelist", "updateRevisionNumber", "updateTitle", "user_data", "UserAccountControl", "UserName", "UserParameters", "UserPrincipalName", "UserWorkstations", "Value", "Workstation", "WorkstationName"]
 
 # --- What each field means, in this repository's words ---------------------------------------
 
@@ -1042,6 +1048,10 @@ name = "EventDataParam2"
 summary = "The `EventDataParam2` value of the Windows event log record."
 
 [[summaries]]
+name = "EventID"
+summary = "The `EventID` value of the Windows event log record."
+
+[[summaries]]
 name = "EventNamespace"
 summary = "The WMI namespace of the event."
 
@@ -1468,6 +1478,10 @@ summary = "Whether the module was loaded from memory rather than a file."
 [[summaries]]
 name = "LoginLoginFailureMessage"
 summary = "The failure message of the login, if it failed."
+
+[[summaries]]
+name = "LogName"
+summary = "The `LogName` value of the Windows event log record."
 
 [[summaries]]
 name = "LogonGUID"

@@ -1240,12 +1240,10 @@ mod tests {
     /// field it refused is in (#4197, #4198, #4199, #4200).
     #[test]
     fn harfanglab_matches_the_recorded_compiler() {
-        let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../testdata/harfanglab/compiler-6.3.25.toml"),
-        )
+        let data: Recorded = toml::from_str(include_str!(
+            "../../testdata/harfanglab/compiler-6.3.25.toml"
+        ))
         .unwrap();
-        let data: Recorded = toml::from_str(&text).unwrap();
         let mut accepted = recorded(&data.fields);
         for (pair, names) in recorded(&data.families) {
             accepted.entry(pair).or_default().extend(names);

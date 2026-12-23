@@ -4,5 +4,4 @@
   - Categories the documentation leaves out are added and marked undocumented, when the tenant's API or HarfangLab's stock rules name them: the `filesystem_*` categories, `ps_script`, and `auth_event` on Linux, among others.
   - The process, session and agent fields are listed per operating system instead of matched by prefix. A name that only looks like one (`ProcessMadeUp`, `SessionId`) is now reported. Eight Windows categories take no process fields.
   - The tenant refuses seven `eventlog` fields (`Computer`, `Keywords`, `Level`, `Message`, `Opcode`, `Provider`, `Task`), and they are now reported.
-
   An unknown field or category is still a warning. A rule that used one of these names, or a made-up `Process*` name, now gets the warning `sigma_unknown_field`.
