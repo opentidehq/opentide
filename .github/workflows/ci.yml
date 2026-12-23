@@ -100,7 +100,6 @@ env:
 #   native          `native`: the `_native` extension
 #   stubs           `stubs`: the extension with PyO3's introspection, xtask
 #   throughput      `throughput`: the throughput bench (bench profile), xtask
-#   wiring          `wiring`: xtask's language_wiring test
 #   engine-check    `engine-lint`: the workspace's clippy and rustdoc
 #   engine-variants `engine-lint-variants`: clippy without `terminal`
 #   engine-wasm     `engine-lint-wasm`: clippy on wasm32 and with `stubs`
@@ -130,7 +129,6 @@ jobs:
     permissions:
       contents: read
     outputs:
-      mode: ${{ steps.plan.outputs.mode }}
       crates: ${{ steps.plan.outputs.crates }}
       shards: ${{ steps.plan.outputs.shards }}
       profile: ${{ steps.plan.outputs.profile }}
@@ -154,7 +152,6 @@ jobs:
       vocab: ${{ steps.plan.outputs.vocab }}
       fields: ${{ steps.plan.outputs.fields }}
       stubs: ${{ steps.plan.outputs.stubs }}
-      wiring: ${{ steps.plan.outputs.wiring }}
       throughput: ${{ steps.plan.outputs.throughput }}
       verify: ${{ steps.plan.outputs.verify }}
       verify_packages: ${{ steps.plan.outputs.verify_packages }}
@@ -653,72 +650,6 @@ jobs:
           key: ${{ steps.sccache.outputs.key }}
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
-  # Every query language in every table it must be in (xtask's
-  # language_wiring test, the add-language skill): when a file outside a crate
-  # that the test reads changes. A crate's change runs it in `build`. Also xtask's
-  # whole-tree source tests, which read every crate's Rust (`unsafe_listing`:
-  # docs/internal/unsafe.md lists each `unsafe`; `engine_vocabulary`, `lint_policy`; `masking`:
-  # no secret masked with `str::replace`, #2932): on any
-  # `.rs` change, since xtask is not in the reverse closure of every crate (#3074).
-  wiring:
-    name: Language wiring
-    needs: changes
-    if: needs.changes.outputs.wiring == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      RUSTFLAGS: "-Dwarnings -Clink-arg=-fuse-ld=mold"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_DEV_STRIP: debuginfo
-      CARGO_INCREMENTAL: "0"
-      CARGO_TERM_COLOR: always
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
-      SCCACHE_IDLE_TIMEOUT: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Rust
-        id: sccache
-        uses: ./.github/actions/rust-setup
-        with:
-          tools: sccache@0.19.0,cargo-nextest@0.9.148
-          cache: wiring
-
-      - name: Install mold
-        run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
-
-      - name: Every query language is wired, and the docs' platform tables are the registry's
-        run: cargo nextest run --locked -p xtask --test language_wiring --test platform_docs --test unsafe_listing --test engine_vocabulary --test lint_policy --test masking
-
-      # The fuzz floors only rise (#2891): xtask/coverage.toml's [fuzz.floor] and
-      # xtask/fuzz.toml's floor_inputs against the base's. A pull request that
-      # lowers one on purpose has the `fuzz-floor-lowered` label and a line of
-      # its description starting `Fuzz floor lowered:` with the reason; add the
-      # label last (it runs this again with the description as it is then: a
-      # re-run of the job keeps the description of the first run).
-      - name: The fuzz floors only rise
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          FUZZ_FLOOR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          FUZZ_FLOOR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          git fetch --no-tags --depth=1 origin "${BASE_SHA}"
-          cargo xtask fuzz-floors --base "${BASE_SHA}"
-
-      - name: Save the compiler cache
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/sccache-save
-        with:
-          key: ${{ steps.sccache.outputs.key }}
-          save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
-
   # Each language's parse and full analysis, counted with callgrind in the
   # bench's own instructions (within 3%) and its allocator calls (within 2),
   # and held to tests/bench/instructions.toml (#1571,
@@ -817,7 +748,7 @@ jobs:
   rust-tests:
     name: Rust tests (${{ matrix.shard.name }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.shards != '[]'
+    if: needs.changes.outputs.shards != '[]'
     runs-on: ubuntu-latest
     # A push's one job runs every test of the workspace.
     timeout-minutes: 60
@@ -951,6 +882,20 @@ jobs:
       - name: Generated artifacts
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask codegen --check
+
+      # xtask/coverage.toml's [fuzz.floor] and xtask/fuzz.toml's floor_inputs only rise. A pull
+      # request that lowers one on purpose has the `fuzz-floor-lowered` label, added last (this
+      # reads the labels and the description as they were when the run started), and a line
+      # `Fuzz floor lowered:` with the reason in its description.
+      - name: The fuzz floors only rise
+        if: steps.bins.outputs.xtask == 'true' && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FUZZ_FLOOR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          FUZZ_FLOOR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+          target/debug/xtask fuzz-floors --base "${BASE_SHA}"
 
       - name: Generated highlights
         if: steps.bins.outputs.opentide-lsp == 'true'
@@ -2180,7 +2125,6 @@ jobs:
     name: ${{ (github.event.action == 'labeled' && !contains(fromJSON('["release","semver-breaking","fuzz-floor-lowered"]'), github.event.label.name)) && 'PR gate (label event, nothing to run)' || 'PR gate' }}
     needs:
       - stubs
-      - wiring
       - changes
       - lint
       - engine-lint

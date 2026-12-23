@@ -587,8 +587,7 @@ def test_the_nightlys_features_are_a_full_runs() -> None:
         ("src/opentide/_native/__init__.pyi", {"wiring", "stubs"}),
         ("tests/bench/instructions.toml", {"wiring"}),
         # The tables that hold a fuzz floor: the floors-only-rise step (#2891).
-        ("xtask/coverage.toml", {"wiring"}),
-        ("xtask/fuzz.toml", {"wiring"}),
+        ("xtask/coverage.toml", set()),
         ("scripts/engine/oracles/README.md", {"wiring"}),
         ("highlights/generated/kql.tmLanguage.json", {"wiring"}),
         ("docs/engine/LANGUAGE.md", {"wiring", "website"}),
@@ -797,6 +796,25 @@ def test_a_budgets_only_change_runs_the_throughput_gate_and_the_wiring_test_alon
     outputs = plan("tests/bench/instructions.toml")
     assert on(outputs) == {"throughput", "wiring"}
     assert outputs["crates"] == ""
+    (shard,) = shards(outputs)
+    assert shard["crates"] == "xtask"
+    assert shard["filter"].startswith("binary_id(/^xtask::(")
+
+
+def test_the_wiring_tests_have_a_shard_of_their_own_only_when_xtask_is_not_tested() -> None:
+    # A page the platform tables are in: those tests, and no Rust job.
+    outputs = plan("docs/cli/new.md")
+    assert on(outputs) == {"docs", "website", "wiring"}
+    assert [shard["crates"] for shard in shards(outputs)] == ["xtask"]
+    # A crate xtask does not depend on: its own shard, and theirs.
+    outputs = plan("crates/opentide-fuzz-engine/src/engine.rs")
+    assert [s["name"] for s in shards(outputs)] == ["1/2", "2/2"]
+    assert [s["crates"] for s in shards(outputs)] == ["opentide-fuzz-engine", "xtask"]
+    assert all(name in shards(outputs)[1]["filter"] for name in changes.WIRING_TESTS)
+    # xtask affected: all its tests run, in one shard.
+    outputs = plan("crates/opentide-schema/src/lib.rs")
+    assert sum("xtask" in shard["crates"].split() for shard in shards(outputs)) == 1
+    assert "binary_id" not in filters(outputs)
 
 
 @pytest.mark.parametrize(
