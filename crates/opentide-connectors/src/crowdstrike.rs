@@ -2127,6 +2127,7 @@ async fn apply(
                     remote_id: None,
                     operation: request.operation,
                     warnings: Vec::new(),
+                    released: false,
                 }));
             }
             None
@@ -2174,6 +2175,7 @@ async fn apply(
         remote_id,
         operation: request.operation,
         warnings: Vec::new(),
+        released: false,
     }))
 }
 

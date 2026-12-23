@@ -605,7 +605,7 @@ pub fn inflight_deleted(
 }
 
 /// A pull or merge request run that took the shard's rule back from the rule
-/// of its own the inflight id record binds (sysdig-1.1 1.27) takes *change*
+/// of its own the inflight id record binds (sysdig-1.1 1.28) takes *change*
 /// off that binding's list, and the binding with it once no change is left
 /// ([`DeploymentRecord::release`]); the id it held, `None` when the record
 /// lists no such change there.
@@ -1484,7 +1484,7 @@ mod inflight_tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 
-    /// sysdig-1.1 1.27 (#4534): a pull request that took the shard's rule
+    /// sysdig-1.1 1.28 (#4534): a pull request that took the shard's rule
     /// back leaves the record's binding: with another change listed, only
     /// its own change goes and the binding stays whole; the last change
     /// takes the binding, and the file, with it. A change the binding does

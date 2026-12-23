@@ -592,6 +592,23 @@ pub fn plan(
     for retirement in listed(facts, shard, record)? {
         add(retirement, &mut retirements);
     }
+    let retirements = without_staying(facts, shard, record, retirements)?;
+    let retirements = list_guarded(shard, &mut next, retirements)?;
+    Ok(Plan {
+        record: next,
+        retirements: replaced_first(retirements),
+        merged,
+    })
+}
+
+/// *retirements* without the listed ids a production run is about to take
+/// back ([`stays_listed`]).
+fn without_staying(
+    facts: &Facts<'_>,
+    shard: &Shard,
+    record: &DeploymentRecord,
+    mut retirements: Vec<Retirement>,
+) -> Result<Vec<Retirement>, StateError> {
     let mut stays = Vec::with_capacity(retirements.len());
     for retirement in &retirements {
         stays.push(stays_listed(
@@ -604,12 +621,7 @@ pub fn plan(
     }
     let mut stays = stays.into_iter();
     retirements.retain(|_| !stays.next().unwrap_or_default());
-    let retirements = list_guarded(shard, &mut next, retirements)?;
-    Ok(Plan {
-        record: next,
-        retirements: replaced_first(retirements),
-        merged,
-    })
+    Ok(retirements)
 }
 
 /// Moves to the `duplicates` of *next* each Sysdig rule the guard leaves to

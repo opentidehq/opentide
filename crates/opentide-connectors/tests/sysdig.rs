@@ -119,6 +119,7 @@ fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&st
         marked: Vec::new(),
         lost: false,
         ended: opentide_workspace::state::sysdig::OffTenant::default(),
+        released: None,
     }
 }
 

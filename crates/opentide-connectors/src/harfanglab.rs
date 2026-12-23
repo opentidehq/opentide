@@ -1361,6 +1361,7 @@ impl Deployer for HarfangLab {
                 remote_id: None,
                 operation: request.operation,
                 warnings,
+                released: false,
             })
         })
     }

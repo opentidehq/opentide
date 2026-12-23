@@ -1026,7 +1026,7 @@ fn parts_of(
     let gone = request.operation == Operation::Delete && deploy::deletion_found_gone(&outcome);
     let recorded = match &outcome.state {
         deploy::IdChange::Record(id) => Some(id.clone()),
-        deploy::IdChange::Keep | deploy::IdChange::Forget | deploy::IdChange::Release(_) => None,
+        deploy::IdChange::Keep | deploy::IdChange::Forget => None,
     };
     let done = DeployOutcome::with_id_change(outcome.state.clone(), addressed, request.operation)
         .with_warnings(

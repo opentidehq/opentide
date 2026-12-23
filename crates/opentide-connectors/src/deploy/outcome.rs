@@ -455,8 +455,10 @@ pub enum StateChange {
     /// A create answered an id that is not a number, for a platform that keeps
     /// numbers.
     NotANumber(String),
-    /// A pull or merge request run leaves the inflight id record's binding to
-    /// the shard or to the other changes it lists ([`IdChange::Release`]).
+    /// A pull or merge request run took back the rule the shard binds from a
+    /// rule of its own the inflight id record binds (sysdig-1.1 1.28): its
+    /// change leaves that binding's list, and the binding goes once no change
+    /// is left. The shard is not written.
     Release,
 }
 
@@ -472,11 +474,6 @@ pub enum IdChange {
     Record(String),
     /// Forget the rule's id (`record_deleted`).
     Forget,
-    /// A pull or merge request run took back the rule the shard binds, this
-    /// id, from a rule of its own the inflight id record binds (sysdig-1.1
-    /// 1.27): its change leaves that binding's list, and the binding goes
-    /// once no change is left. The shard is not written.
-    Release(String),
 }
 
 impl IdChange {
@@ -486,7 +483,7 @@ impl IdChange {
     pub fn remote_id(&self, rule_id: &str) -> Option<String> {
         match self {
             Self::Keep => Some(rule_id.to_owned()),
-            Self::Record(id) | Self::Release(id) => Some(id.clone()),
+            Self::Record(id) => Some(id.clone()),
             Self::Forget => None,
         }
     }
@@ -607,8 +604,10 @@ impl StateChange {
     ) -> Self {
         // What a by-id connector said it did (#2939), else its `remote_id`
         // (a plugin's, another platform's, a partial's).
+        if done.released && !partial {
+            return Self::Release;
+        }
         let (said, id) = match done.id_change.as_ref().filter(|_| !partial) {
-            Some(IdChange::Release(_)) => return Self::Release,
             // A Sysdig rule another open change also lists, left as it is with
             // its binding (sysdig-1.1 1.29).
             Some(IdChange::Keep)
