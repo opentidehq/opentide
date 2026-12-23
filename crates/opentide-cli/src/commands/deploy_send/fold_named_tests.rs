@@ -15,6 +15,7 @@ use opentide_workspace::state::inflight::{
 };
 use opentide_workspace::sysdig_falco::{self, Key, Kind, State, StateEntry};
 
+use super::super::fold::Events;
 use super::{fold_falco_one, fold_macros_one, fold_named_records};
 
 /// A filesystem on disk whose writes to *failing* fail from the *from*-th
@@ -260,7 +261,7 @@ fn a_record_that_does_not_read_is_reported_and_the_others_fold() {
     falco(dir.path(), "100", MERGED, None);
     let broken = dir.path().join(".opentide/inflight/sysdig-falco/eu1.json");
     std::fs::write(&broken, "{}").unwrap();
-    let failed = fold_named_records(&OsFs, dir.path(), &merged, &|_, _| true);
+    let failed = fold_named_records(&OsFs, dir.path(), &merged, &|_, _| true, Events::DONE);
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].0, ".opentide/inflight/sysdig-falco/eu1.json");
     assert_eq!(failed[0].1.code, "deployment_state_shape");
@@ -280,7 +281,7 @@ fn the_tenant_is_asked_under_its_platform() {
         asked.lock().unwrap().push(format!("{platform}/{tenant}"));
         false
     };
-    let failed = fold_named_records(&OsFs, dir.path(), &merged, &release);
+    let failed = fold_named_records(&OsFs, dir.path(), &merged, &release, Events::DONE);
     assert!(failed.is_empty());
     assert_eq!(*asked.lock().unwrap(), ["sysdig/eu3", "splunk/lab"]);
     assert!(record_path(dir.path()).exists());
@@ -331,4 +332,28 @@ fn a_macro_the_state_file_holds_is_confirmed_and_the_state_left_alone() {
     assert_eq!(folded[0].outcome, NamedOutcome::Confirmed);
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(!record.exists());
+}
+
+/// A tenant's record is a file the folder holds: a link, or a name that is
+/// not UTF-8, is none, in the deploy's fold and its dry run's alike.
+#[cfg(unix)]
+#[test]
+fn a_link_or_a_name_that_is_not_utf8_is_no_tenants_record() {
+    use std::os::unix::ffi::OsStrExt;
+
+    use super::tenants;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("records");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("prod.json"), "{}").unwrap();
+    std::fs::write(dir.path().join("elsewhere.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("elsewhere.json"), folder.join("lab.json")).unwrap();
+    let odd = std::ffi::OsStr::from_bytes(b"odd\xff.json");
+    std::fs::write(folder.join(odd), "{}").unwrap();
+    let mut failed = Vec::new();
+    assert_eq!(
+        tenants(&OsFs, &folder, &mut failed, dir.path()),
+        [("prod".to_owned(), folder.join("prod.json"))]
+    );
+    assert!(failed.is_empty(), "{failed:?}");
 }

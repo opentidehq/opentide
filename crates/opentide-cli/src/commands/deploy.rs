@@ -11,8 +11,9 @@ use opentide_compile::Owned;
 use opentide_compile::dry_run::{self, Request};
 use opentide_compile::plan::Scope;
 use opentide_schema::vocab::Vocabularies;
-use opentide_workspace::{OsFs, root};
+use opentide_workspace::{OsFs, Scratch, root};
 
+use super::deploy_send::FOLD_FAILED;
 use super::result::{ExitCode, Status};
 use super::{COMMAND_FAILED, placement};
 use crate::env::Env;
@@ -78,8 +79,10 @@ pub struct Args {
     pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
-    /// `--change-states`: the dry run refuses a file the run itself would
-    /// refuse (`change_states_invalid`), though it folds nothing.
+    /// `--change-states`: what the forge says of each change, read once. A
+    /// `RELEASE` push's dry run folds the inflight records with it, in
+    /// memory, as the deploy folds them, and refuses a file the deploy would
+    /// refuse (`change_states_invalid`).
     pub change_states: Option<String>,
     /// `--persist-state-externally`: the run writes the shard, so it neither
     /// reads nor writes the inflight id record.
@@ -321,12 +324,17 @@ fn planned(
     )
 }
 
-/// A `--change-states` file the run itself would refuse: exit 1 and
-/// `change_states_invalid`, as without `--dry-run`, though nothing is folded.
-fn change_states_refused(args: &Args, cwd: &Path) -> Option<DryRun> {
+/// `--change-states`, read once: the fold and the name-keyed records'
+/// ownership both take this answer, so a file that reads only once (a pipe,
+/// `/dev/stdin`) gives both the same. A file the deploy would refuse fails
+/// the dry run as it fails the deploy: exit 1 and `change_states_invalid`.
+///
+/// # Errors
+///
+/// The dry run's failure, when the file does not read or parse.
+fn change_states_of(args: &Args, cwd: &Path) -> Result<ChangeStates, Box<DryRun>> {
     super::deploy_send::change_states(args.change_states.as_deref(), cwd)
-        .err()
-        .map(|message| failed_with("change_states_invalid", message))
+        .map_err(|message| Box::new(failed_with("change_states_invalid", message)))
 }
 
 /// Whether the dry run reads the inflight id record after the shard: a pull
@@ -347,9 +355,13 @@ fn records_inflight(
 
 /// Runs `deploy --dry-run`.
 pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
-    if let Some(refused) = refusal(args).or_else(|| change_states_refused(args, cx.cwd)) {
+    if let Some(refused) = refusal(args) {
         return refused;
     }
+    let states = match change_states_of(args, cx.cwd) {
+        Ok(states) => states,
+        Err(refused) => return *refused,
+    };
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = match super::open_for(COMMAND, options.clone()) {
         Ok(workspace) => workspace,
@@ -368,11 +380,15 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     if let Some(refusal) = prune_refused(args, &owned) {
         return refusal;
     }
+    // A RELEASE push folds the inflight records into the deployment state
+    // before it plans: fold them in memory, so the plan reads the state the
+    // deploy will (#4359). Nothing is written.
+    let (scratch, folds) = fold_in_memory(args, cx, &workspace, &owned, &states);
     // A RELEASE push promotes before it deploys: plan the promoted rules,
     // as the push's deploy will (#1653, smoke E13).
     let preview = match preview(args, cx, &workspace, &owned, options) {
         Ok(preview) => preview,
-        Err(message) => return failed(message),
+        Err(message) => return stopped(message, &folds),
     };
     let (workspace, promoted, stops) = match preview {
         Some(super::promotion_preview::Preview::Promoted {
@@ -387,23 +403,11 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         Some(super::promotion_preview::Preview::Stops(message)) => (workspace, None, Some(message)),
         Some(super::promotion_preview::Preview::Nothing) | None => (workspace, None, None),
     };
-    let request = Request {
-        records_inflight: records_inflight(&workspace, cx, args),
-        strategies: args.strategies.clone(),
-        all: args.all,
-        uuids: args.uuids.clone(),
-        files: args.files.clone(),
-        platform: args.platform.clone(),
-        platforms: Vec::new(),
-        wide: args.wide,
-        keep_deprecated: args.keep_deprecated,
-        removed_plan: cx
-            .env
-            .get(opentide_compile::strategy::REMOVED_PLAN_ENV)
-            .map(str::to_owned),
-        cwd: cx.cwd.to_path_buf(),
-        plugins: crate::plugins::plugin_ids(),
+    let workspace = match folded_workspace(workspace, scratch, cx) {
+        Ok(workspace) => workspace,
+        Err(message) => return stopped(message, &folds),
     };
+    let request = request_of(args, cx, &workspace, &folds);
     let env = |name: &str| cx.env.get(name).map(str::to_owned);
     let root_dir = workspace.root().to_path_buf();
     // The push's deploy also sends what a whole-folder promotion rewrote.
@@ -450,10 +454,135 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
             );
         }
     }
-    finish(&mut result, args, cx, &workspace, &owned);
+    finish(&mut result, args, cx, &workspace, &owned, &states);
+    fold_failures(&mut result, &folds);
     // The index is large on a heavy workspace (see `app::release`).
     crate::app::release(workspace);
     result
+}
+
+/// What the dry run asks the plan for.
+fn request_of(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    folds: &super::deploy_send::Folds,
+) -> Request {
+    Request {
+        records_inflight: records_inflight(workspace, cx, args),
+        refused: folds.refusals(),
+        strategies: args.strategies.clone(),
+        all: args.all,
+        uuids: args.uuids.clone(),
+        files: args.files.clone(),
+        platform: args.platform.clone(),
+        platforms: Vec::new(),
+        wide: args.wide,
+        keep_deprecated: args.keep_deprecated,
+        removed_plan: cx
+            .env
+            .get(opentide_compile::strategy::REMOVED_PLAN_ENV)
+            .map(str::to_owned),
+        cwd: cx.cwd.to_path_buf(),
+        plugins: crate::plugins::plugin_ids(),
+    }
+}
+
+/// The fold a `RELEASE` push's deploy makes before it plans
+/// ([`super::deploy_send::fold_before_planning`]), made into memory over
+/// *workspace*'s files: the scratch it wrote, and the records it could not
+/// fold, with *states*, `--change-states` as [`change_states_of`] read it.
+fn fold_in_memory(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    owned: &Owned,
+    states: &ChangeStates,
+) -> (Scratch, super::deploy_send::Folds) {
+    let scratch = Scratch::new(workspace.fs().clone());
+    let Ok(runs) = opentide_compile::strategy::parse_strategies(
+        &args.strategies,
+        &owned.statuses,
+        "--strategy",
+    ) else {
+        // The plan reports the strategies; there is nothing to fold for.
+        return (scratch, super::deploy_send::Folds::default());
+    };
+    let folds = super::deploy_send::fold_before_planning(
+        &scratch,
+        workspace,
+        owned,
+        &runs,
+        states,
+        cx.env,
+        super::deploy_send::Events::WOULD,
+    );
+    (scratch, folds)
+}
+
+/// *workspace* read through *scratch*'s writes, when the fold wrote any:
+/// reopened over the files *workspace* reads (the disk, or the promotion
+/// preview's overlay). *workspace* itself when nothing was folded.
+///
+/// # Errors
+///
+/// The workspace no longer opens.
+fn folded_workspace(
+    workspace: opentide_workspace::Workspace,
+    scratch: Scratch,
+    cx: &Context<'_>,
+) -> Result<opentide_workspace::Workspace, String> {
+    if scratch.is_empty() {
+        return Ok(workspace);
+    }
+    let scratch = scratch.rebase(workspace.fs().clone());
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let reopened = opentide_workspace::Workspace::open(
+        std::sync::Arc::new(scratch),
+        opentide_workspace::Options { roots: options },
+    )
+    .map_err(|error| error.to_string());
+    crate::app::release(workspace);
+    reopened
+}
+
+/// A dry run that stopped before it planned, on *message*: it still reports
+/// the records the fold could not fold (`inflight_fold_failed`), as the
+/// deploy's `fail_run` does for a run that stops.
+fn stopped(message: String, folds: &super::deploy_send::Folds) -> DryRun {
+    let mut dry = failed(message);
+    fold_failures(&mut dry, folds);
+    dry
+}
+
+/// A record the fold could not fold fails the dry run as it fails the
+/// deploy: the records in `inflight_fold_failed`, and a plan that otherwise
+/// passed exits 1 with the code and the message the deploy carries. A
+/// rule's own record also fails that rule's preview ([`Request::refused`]).
+fn fold_failures(dry: &mut DryRun, folds: &super::deploy_send::Folds) {
+    let Some((records, message)) = folds.report() else {
+        return;
+    };
+    let records = Json::Array(records);
+    dry.outcome
+        .data
+        .insert(FOLD_FAILED.to_owned(), records.clone());
+    let mut members = match std::mem::replace(&mut dry.result, Json::Null) {
+        Json::Object(members) => members,
+        _ => Object::new(),
+    };
+    members.insert(FOLD_FAILED.to_owned(), records);
+    if dry.outcome.status != Status::Failed {
+        dry.outcome.status = Status::Failed;
+        dry.outcome.exit_code = ExitCode::Failure;
+        dry.outcome.failure = Some(Failure::new(FOLD_FAILED, message.clone()));
+        dry.outcome
+            .data
+            .insert("error".to_owned(), Json::Str(message.clone()));
+        members.insert("status".to_owned(), Json::str("failed"));
+        members.insert("error".to_owned(), Json::Str(message));
+    }
+    dry.result = Json::Object(members);
 }
 
 /// The plan's last steps: the retirements (#1713), the bulk guard, and,
@@ -465,10 +594,11 @@ fn finish(
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
+    states: &ChangeStates,
 ) {
     with_retirements(dry, args, cx, workspace, owned);
-    with_definitions(dry, args, cx, workspace, owned);
-    with_macros(dry, args, cx, workspace, owned);
+    with_definitions(dry, args, cx, workspace, owned, states);
+    with_macros(dry, args, cx, workspace, owned, states);
     let records = records_inflight(workspace, cx, args);
     super::deploy_replace::with_replacements(dry, workspace, records);
     super::deploy_bindings::with_policies(dry, workspace, owned, records);
@@ -506,6 +636,7 @@ fn with_kept(
         .map(|row| {
             let kept = change_of(row).and_then(|change| {
                 super::deploy_send::kept_delete(
+                    workspace.fs().as_ref(),
                     &change,
                     workspace.root(),
                     &runs,
@@ -672,24 +803,23 @@ fn with_retirements(
 
 /// The forge's answers the run would read the name-keyed records for
 /// ownership with, when it can persist state (deployment-state 1.33):
-/// `--change-states`, which [`change_states_refused`] has read already, or
+/// *states*, `--change-states` as [`change_states_of`] read it, or
 /// none. `None` when the run cannot persist state, as the run would not read
 /// the records.
-fn owning_states(
+fn owning_states<'a>(
     args: &Args,
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     runs: &[opentide_compile::strategy::StatusStrategy],
-) -> Option<ChangeStates> {
+    states: &'a ChangeStates,
+) -> Option<&'a ChangeStates> {
     super::deploy_send::persists(
         workspace.root(),
         runs,
         args.persist_state_externally,
         cx.env,
     )
-    .then(|| {
-        super::deploy_send::change_states(args.change_states.as_deref(), cx.cwd).unwrap_or_default()
-    })
+    .then_some(states)
 }
 
 /// The `[[macros]]` and `[[lists]]` of `sysdig.toml` in the plan (#3457): one row per entry
@@ -701,6 +831,7 @@ fn with_definitions(
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
+    states: &ChangeStates,
 ) {
     if !dry.outcome.ok() {
         return;
@@ -733,7 +864,7 @@ fn with_definitions(
             }
         }
     }
-    let states = owning_states(args, cx, workspace, &runs);
+    let states = owning_states(args, cx, workspace, &runs, states);
     let ask = |change: &opentide_workspace::state::inflight::Change| {
         states
             .as_ref()
@@ -784,6 +915,7 @@ fn with_macros(
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
+    states: &ChangeStates,
 ) {
     if !dry.outcome.ok() {
         return;
@@ -796,7 +928,7 @@ fn with_macros(
         return;
     };
     let rules = planned_rules(dry, super::deploy_macros::PLATFORM);
-    let states = owning_states(args, cx, workspace, &runs);
+    let states = owning_states(args, cx, workspace, &runs, states);
     let ask = |change: &opentide_workspace::state::inflight::Change| {
         states
             .as_ref()
@@ -1476,6 +1608,29 @@ fn plan_view(result: &Json, summary: &Object, names: &Names) -> Vec<(Text, Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #4359: a dry run that stops before it plans (the promotion preview,
+    /// or the workspace reopened over the fold's writes) keeps its own
+    /// failure and still reports the records the fold could not fold.
+    #[test]
+    fn a_dry_run_that_stops_still_reports_the_records_it_could_not_fold() {
+        let folds = super::super::deploy_send::Folds::failing(
+            "u-1",
+            opentide_workspace::state::shard::StateError::new("deployment_state_shape", "bad"),
+        );
+        let dry = stopped("the workspace no longer opens".to_owned(), &folds);
+        let records = Json::Array(vec![Json::object([
+            ("object_uuid", Json::str("u-1")),
+            ("code", Json::str("deployment_state_shape")),
+            ("message", Json::str("bad")),
+        ])]);
+        assert_eq!(dry.outcome.data.get(FOLD_FAILED), Some(&records));
+        assert_eq!(dry.result.get(FOLD_FAILED), Some(&records));
+        assert_eq!(dry.outcome.exit_code, ExitCode::Failure);
+        let failure = dry.outcome.failure.as_ref().expect("a failure");
+        assert_eq!(failure.code, COMMAND_FAILED);
+        assert_eq!(failure.message, "the workspace no longer opens");
+    }
 
     /// The rules the plan sends to each tenant of a platform, in the plan's
     /// order: a tenant whose entry is no list is left out, and so is an entry

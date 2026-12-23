@@ -2483,6 +2483,89 @@ fn a_record_owned_entry_is_checked_against_the_records_version() {
     assert!(sent(&rt, &server).contains(&"GET /api/secure/falco/macros/7".to_owned()));
 }
 
+/// The `(id, action)` of each row of a document's `changes`.
+fn planned_rows(document: &Json) -> Vec<(String, String)> {
+    rows(document, "changes")
+        .into_iter()
+        .map(|row| (text(row, "id").to_owned(), text(row, "action").to_owned()))
+        .collect()
+}
+
+/// #4359: a `RELEASE` push's dry run folds the name-keyed records before it
+/// plans, so a macro a merged pull request created and `sysdig.toml` no
+/// longer defines is in the state file the plan reads: `retirable`, or with
+/// `--retire-definitions` a `retire`, as the push's deploy plans it. With
+/// the change still open, the record keeps it and nothing is planned for
+/// it. The dry run writes nothing and sends nothing.
+#[test]
+fn a_release_push_dry_run_retires_a_merged_entry_the_file_dropped_as_the_deploy_plans() {
+    let push = [("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")];
+    for (answer, retire, expected) in [
+        ("merged", false, "retirable"),
+        ("merged", true, "retire"),
+        ("open", false, ""),
+        ("open", true, ""),
+    ] {
+        let run = |dry: bool| {
+            let tenant = holding(7, OWNED_CONDITION);
+            let (rt, server) = serve(&tenant);
+            let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+            let record = inflight(ws.path());
+            let states = ws.path().join("states.json");
+            std::fs::write(&states, format!(r#"{{"github": {{"41": "{answer}"}}}}"#)).unwrap();
+            let mut argv = vec!["--json"];
+            argv.extend(RUN);
+            argv.extend(["--change-states", states.to_str().unwrap()]);
+            if dry {
+                argv.push("--dry-run");
+            }
+            if retire {
+                argv.push("--retire-definitions");
+            }
+            let (_, out, err) = cli_in(ws.path(), &argv, &push);
+            let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+            if dry {
+                // Nothing written or sent: the record as it was, no state file.
+                assert_eq!(
+                    std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+                    record
+                );
+                assert!(state(ws.path()).is_none(), "{:?}", state(ws.path()));
+                assert!(
+                    writes(&rt, &server).is_empty(),
+                    "{:?}",
+                    writes(&rt, &server)
+                );
+            }
+            let noisy: Vec<String> = planned_rows(&document)
+                .into_iter()
+                .filter(|(id, _)| id.contains("noisy_shell"))
+                .map(|(_, action)| action)
+                .collect();
+            (noisy, document, err)
+        };
+        let expected: Vec<String> = [expected]
+            .into_iter()
+            .filter(|action| !action.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let (dry, document, err) = run(true);
+        assert_eq!(
+            dry,
+            expected,
+            "{answer} {retire}: {}\n{err}",
+            document.to_compact()
+        );
+        let (deployed, document, err) = run(false);
+        assert_eq!(
+            deployed,
+            dry,
+            "{answer} {retire}: {}\n{err}",
+            document.to_compact()
+        );
+    }
+}
+
 /// The environment of a GitHub pull request run whose event file, written in
 /// *dir*, names pull request *number*: it records in the inflight records.
 fn pull_request(dir: &Path, number: u64) -> Vec<(String, String)> {

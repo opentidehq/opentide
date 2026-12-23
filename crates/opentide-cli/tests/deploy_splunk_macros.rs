@@ -1005,6 +1005,73 @@ fn a_sync_writes_the_snapshot_a_second_writes_nothing_and_check_finds_drift() {
     );
 }
 
+/// #4359: a `RELEASE` push's dry run folds the name-keyed records too, in
+/// memory: the macro a merged pull request created is planned as the deploy
+/// plans it after its fold (an `update`, from the state file the fold
+/// writes), and nothing under the workspace is written or sent. With the
+/// change still open the record stays, and the run reads it for ownership
+/// (deployment-state 1.33), so it plans the same `update`.
+#[test]
+fn a_release_push_dry_run_plans_a_merged_macro_from_the_folded_state() {
+    use opentide_workspace::OsFs;
+    use opentide_workspace::state::inflight::{Change, Forge, MacroKey, MacrosRecord};
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(
+        "[[macros]]\nname = \"inner\"\ndefinition = 'index=main'\nsharing = \"global\"\n\
+         tenants = [\"prod\"]\n",
+    );
+    let mut record = MacrosRecord::load(&OsFs, ws.path(), "prod").unwrap();
+    record
+        .bind(
+            &MacroKey {
+                app: "search".to_owned(),
+                name: "inner".to_owned(),
+                arity: 0,
+            },
+            opentide_core::splunk_macros::Sharing::Global,
+            None,
+            Change {
+                forge: Forge::GitHub,
+                number: 41,
+                url: "https://github.com/o/r/pull/41".to_owned(),
+                version: None,
+                recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+                merged: false,
+            },
+        )
+        .unwrap();
+    std::fs::create_dir_all(record.path.parent().unwrap()).unwrap();
+    record.save(&OsFs).unwrap();
+    let record_bytes = std::fs::read(&record.path).unwrap();
+    let forge = tempfile::tempdir().unwrap();
+    let action = |answer: &str| {
+        let states = forge.path().join(format!("{answer}.json"));
+        std::fs::write(&states, format!(r#"{{"github": {{"41": "{answer}"}}}}"#)).unwrap();
+        let (code, document, err) = json_run_with_env(
+            &stand,
+            ws.path(),
+            &["--dry-run", "--change-states", states.to_str().unwrap()],
+            &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")],
+        );
+        assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+        let Some(Json::Array(changes)) = document.get("changes") else {
+            panic!("{}", document.to_compact())
+        };
+        let row = changes
+            .iter()
+            .find(|row| row.get("name").and_then(Json::as_str) == Some("inner"))
+            .unwrap_or_else(|| panic!("{}", document.to_compact()));
+        row.get("action").and_then(Json::as_str).unwrap().to_owned()
+    };
+    assert_eq!(action("merged"), "update");
+    assert_eq!(action("open"), "update");
+    // Nothing written: the record is as it was, and no state file exists.
+    assert_eq!(std::fs::read(&record.path).unwrap(), record_bytes);
+    assert!(state(ws.path()).is_none());
+    assert!(stand.lines().is_empty(), "{:?}", stand.lines());
+}
+
 /// The `[[macros]]` entry of the ownership tests.
 const OWNED: &str =
     "[[macros]]\nname = \"noisy\"\ndefinition = 'index=main'\ntenants = [\"prod\"]\n";
@@ -1136,6 +1203,32 @@ fn a_closed_record_macro_the_file_defines_is_handed_to_production() {
         r#"{"github": {"41": "closed"}}"#,
     )
     .unwrap();
+    // The dry run reads the record for ownership with the same answers: no
+    // change of the macro is open or merged, so it is taken, as the run
+    // refuses it (#4359: `--change-states` reaches the ownership read). It
+    // reads the tenant's snapshot, synced into a workspace of its own.
+    let dry = workspace(OWNED);
+    inflight(dry.path());
+    std::fs::copy(
+        ws.path().join("states.json"),
+        dry.path().join("states.json"),
+    )
+    .unwrap();
+    let synced = holding("index=old");
+    let (code, out, err) = cli(&synced, dry.path(), &["--json", "sync", "splunk"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, document, err) = json_run(
+        &synced,
+        dry.path(),
+        &["--change-states", "states.json", "--dry-run"],
+    );
+    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(
+        document.to_compact().contains("splunk_macro_name_taken"),
+        "{}",
+        document.to_compact()
+    );
+    assert!(writes(&synced).is_empty(), "{:?}", writes(&synced));
     let (code, document, err) = json_run(&stand, ws.path(), &["--change-states", "states.json"]);
     assert_eq!(code, 0, "{}\n{err}", document.to_compact());
     assert_eq!(
@@ -1321,6 +1414,80 @@ fn a_record_owned_macro_whose_re_create_is_refused_records_nothing() {
         std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
         record
     );
+}
+
+/// The `(id, action)` of each row of a document's `changes`.
+fn planned(document: &Json) -> Vec<(String, String)> {
+    let Some(Json::Array(rows)) = document.get("changes") else {
+        return Vec::new();
+    };
+    let text = |row: &Json, key: &str| row.get(key).and_then(Json::as_str).unwrap().to_owned();
+    rows.iter()
+        .map(|row| (text(row, "id"), text(row, "action")))
+        .collect()
+}
+
+/// #4359: a `RELEASE` push's dry run folds the name-keyed records before it
+/// plans, so a macro a merged pull request created and `splunk.toml` no
+/// longer defines is in the state file the plan reads: `retirable`, or with
+/// `--retire-definitions` a `retire`, as the push's deploy plans it. With
+/// the change still open, the record keeps it and nothing is planned for
+/// it. The dry run writes nothing and sends nothing.
+#[test]
+fn a_release_push_dry_run_retires_a_merged_macro_the_file_dropped_as_the_deploy_plans() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let push = [("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")];
+    let noisy = "splunk_macro/search/noisy".to_owned();
+    for (answer, retire, expected) in [
+        (
+            "merged",
+            false,
+            vec![(noisy.clone(), "retirable".to_owned())],
+        ),
+        ("merged", true, vec![(noisy.clone(), "retire".to_owned())]),
+        ("open", false, Vec::new()),
+        ("open", true, Vec::new()),
+    ] {
+        let run = |dry: bool| {
+            let stand = holding("index=old");
+            let ws = workspace("");
+            let record = inflight(ws.path());
+            let states = ws.path().join("states.json");
+            std::fs::write(&states, format!(r#"{{"github": {{"41": "{answer}"}}}}"#)).unwrap();
+            let mut args = vec!["--change-states", states.to_str().unwrap()];
+            if dry {
+                args.push("--dry-run");
+            }
+            if retire {
+                args.push("--retire-definitions");
+            }
+            let (_, document, err) = json_run_with_env(&stand, ws.path(), &args, &push);
+            if dry {
+                // Nothing written or sent: the record as it was, no state file.
+                assert_eq!(
+                    std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+                    record
+                );
+                assert!(state(ws.path()).is_none(), "{:?}", state(ws.path()));
+                assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
+            }
+            (planned(&document), document, err)
+        };
+        let (dry, document, err) = run(true);
+        assert_eq!(
+            dry,
+            expected,
+            "{answer} {retire}: {}\n{err}",
+            document.to_compact()
+        );
+        let (deployed, document, err) = run(false);
+        assert_eq!(
+            deployed,
+            dry,
+            "{answer} {retire}: {}\n{err}",
+            document.to_compact()
+        );
+    }
 }
 
 /// The environment of a GitHub pull request run whose event file, written in

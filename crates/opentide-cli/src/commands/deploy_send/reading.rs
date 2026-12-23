@@ -130,6 +130,8 @@ pub(super) fn scope(
     let selecting = args.narrowed();
     let request = opentide_compile::dry_run::Request {
         records_inflight: false,
+        // The sender refuses a rule whose record did not fold.
+        refused: std::collections::BTreeMap::new(),
         strategies: args.strategies.clone(),
         all: args.all,
         uuids: args.uuids.clone(),
