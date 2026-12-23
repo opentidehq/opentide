@@ -270,47 +270,96 @@ pub open spec fn speaks_of_the_answer(holds: Predicate) -> bool {
         }
 }
 
-/// The parts of the alert level that are terms.
-pub open spec fn alert_parts(rule: Alert) -> Parts {
-    some_terms(rule.group_by) + (match rule.cap {
+/// The terms of a cap's order.
+pub open spec fn cap_terms(cap: Option<Cap>) -> Parts {
+    match cap {
         Some(cap) => match cap.order {
             Some(order) => order_terms(order),
             None => Seq::empty(),
         },
         None => Seq::empty(),
-    }) + (match rule.dedup {
+    }
+}
+
+/// The terms by which an alert is not raised again.
+pub open spec fn dedup_terms(dedup: Option<Dedup>) -> Parts {
+    match dedup {
         Some(Dedup::SameValues(of, _)) | Some(Dedup::Joins(_, _, of)) => some_terms(of),
         _ => Seq::empty(),
-    }) + (match rule.consumes {
+    }
+}
+
+/// Terms that may be left out.
+pub open spec fn maybe_terms(of: Option<Seq<Term>>) -> Parts {
+    match of {
         Some(of) => some_terms(of),
         None => Seq::empty(),
-    }) + (match rule.suppression {
+    }
+}
+
+/// The terms of a suppression's key.
+pub open spec fn suppression_terms(of: Option<(Choice<int>, Keyed, bool)>) -> Parts {
+    match of {
         Some((_, by, _)) => some_terms(by.terms),
         None => Seq::empty(),
-    }) + set_terms(rule.payload)
+    }
+}
+
+/// The parts of the alert level that are terms.
+pub open spec fn alert_parts(rule: Alert) -> Parts {
+    some_terms(rule.group_by) + cap_terms(rule.cap) + dedup_terms(rule.dedup) + maybe_terms(
+        rule.consumes,
+    ) + suppression_terms(rule.suppression) + set_terms(rule.payload)
+}
+
+/// Those of the times a window is read again.
+pub open spec fn each_rerun(of: Seq<Choice<int>>) -> Seq<Opens> {
+    of.map_values(|c: Choice<int>| open_in(c))
+}
+
+/// Those of a schedule.
+pub open spec fn schedule_opens(s: Schedule) -> Opens {
+    open_if(s.every) + open_if(s.lookback) + open_in(s.delay) + open_in(s.snap) + open_in(s.edges)
+        + each_rerun(s.reruns).flatten()
+}
+
+/// Those of a cap.
+pub open spec fn cap_opens(cap: Option<Cap>) -> Opens {
+    match cap {
+        Some(cap) => open_in(cap.n) + open_if(cap.per) + open_in(cap.past) + maybe_order_opens(
+            cap.order,
+        ),
+        None => Seq::empty(),
+    }
+}
+
+/// Those of what is not raised again.
+pub open spec fn dedup_opens(dedup: Option<Dedup>) -> Opens {
+    match dedup {
+        Some(Dedup::SameEvents(limit)) | Some(Dedup::SameValues(_, limit)) => open_if(limit),
+        Some(Dedup::Joins(open_for, at_most, _)) => open_in(open_for) + open_if(at_most),
+        None => Seq::empty(),
+    }
+}
+
+/// Those of a suppression.
+pub open spec fn suppression_opens(of: Option<(Choice<int>, Keyed, bool)>) -> Opens {
+    match of {
+        Some((length, by, _)) => open_in(length) + key_opens(by),
+        None => Seq::empty(),
+    }
+}
+
+/// Those of each guardrail.
+pub open spec fn each_guardrail(of: Seq<(Choice<nat>, Choice<int>, Option<Text>)>) -> Seq<Opens> {
+    of.map_values(|g: (Choice<nat>, Choice<int>, Option<Text>)| open_in(g.0) + open_in(g.1))
 }
 
 /// Its own open values.
 pub open spec fn alert_opens(rule: Alert) -> Opens {
-    let s = rule.schedule;
-    open_if(s.every) + open_if(s.lookback) + open_in(s.delay) + open_in(s.snap) + open_in(s.edges)
-        + s.reruns.map_values(|c: Choice<int>| open_in(c)).flatten() + open_in(rule.trigger.1) + (
-    match rule.cap {
-        Some(cap) => open_in(cap.n) + open_if(cap.per) + open_in(cap.past) + (match cap.order {
-            Some(order) => order_opens(order),
-            None => Seq::empty(),
-        }),
-        None => Seq::empty(),
-    }) + (match rule.dedup {
-        Some(Dedup::SameEvents(limit)) | Some(Dedup::SameValues(_, limit)) => open_if(limit),
-        Some(Dedup::Joins(open_for, at_most, _)) => open_in(open_for) + open_if(at_most),
-        None => Seq::empty(),
-    }) + (match rule.suppression {
-        Some((length, by, _)) => open_in(length) + key_opens(by),
-        None => Seq::empty(),
-    }) + rule.guardrails.map_values(
-        |g: (Choice<nat>, Choice<int>, Option<Text>)| open_in(g.0) + open_in(g.1),
-    ).flatten()
+    schedule_opens(rule.schedule) + open_in(rule.trigger.1) + cap_opens(rule.cap) + dedup_opens(
+        rule.dedup,
+    ) + suppression_opens(rule.suppression) + each_guardrail(rule.guardrails).flatten()
 }
 
 /// Whether a part is somewhere in a module.

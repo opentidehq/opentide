@@ -462,6 +462,7 @@ pub open spec fn position(m: Module, place: At) -> ISet<Seq<Role>> {
 pub type Opens = Seq<(Text, Option<nat>)>;
 
 /// One that may stand for an option.
+#[verifier::opaque]
 pub open spec fn open_in<T>(c: Choice<T>) -> Opens {
     match c {
         Choice::Set(_) => Seq::empty(),
@@ -488,16 +489,32 @@ pub open spec fn open_of<T>(open: Open<T>) -> (Text, Option<nat>) {
     )
 }
 
+/// Those of the keys of an order.
+pub open spec fn each_key(of: Seq<OrderKey>) -> Seq<Opens> {
+    of.map_values(|k: OrderKey| open_in(k.dir) + open_in(k.missing))
+}
+
+/// Those of the keys of several.
+pub open spec fn each_order_opens(of: Seq<Seq<OrderKey>>) -> Seq<Opens> {
+    of.map_values(|keys: Seq<OrderKey>| each_key(keys).flatten())
+}
+
 /// The open values of an order, and of its keys.
 pub open spec fn order_opens(order: Choice<Seq<OrderKey>>) -> Opens {
-    let of = |keys: Seq<OrderKey>|
-        keys.map_values(|k: OrderKey| open_in(k.dir) + open_in(k.missing)).flatten();
     open_in(order) + match order {
-        Choice::Set(keys) => of(keys),
+        Choice::Set(keys) => each_key(keys).flatten(),
         Choice::Open(open) => match open.candidates {
-            Some(all) => all.map_values(of).flatten(),
+            Some(all) => each_order_opens(all).flatten(),
             None => Seq::empty(),
         },
+    }
+}
+
+/// The same for an order that may be left out.
+pub open spec fn maybe_order_opens(order: Option<Choice<Seq<OrderKey>>>) -> Opens {
+    match order {
+        Some(order) => order_opens(order),
+        None => Seq::empty(),
     }
 }
 
@@ -506,21 +523,44 @@ pub open spec fn key_opens(k: Keyed) -> Opens {
     open_if(k.missing) + open_in(k.list)
 }
 
-/// Those of some aggregates.
-pub open spec fn aggregate_opens(of: Seq<Aggregate>) -> Opens {
+/// Those of the options that are an aggregate's own.
+pub open spec fn agg_opens(agg: Agg) -> Opens {
+    match agg {
+        Agg::Stdev(over, of_one) | Agg::Variance(over, of_one) => open_in(over) + open_in(of_one),
+        Agg::Percentile(_, method) => open_in(method),
+        _ => Seq::empty(),
+    }
+}
+
+/// Those of each of some aggregates.
+pub open spec fn each_aggregate_opens(of: Seq<Aggregate>) -> Seq<Opens> {
     of.map_values(
         |a: Aggregate|
-            open_in(a.skip_missing) + open_if(a.max) + (match a.order {
-                Some(order) => order_opens(order),
-                None => Seq::empty(),
-            }) + (match a.agg {
-                Agg::Stdev(over, of_one) | Agg::Variance(over, of_one) => open_in(over) + open_in(
-                    of_one,
-                ),
-                Agg::Percentile(_, method) => open_in(method),
-                _ => Seq::empty(),
-            }),
-    ).flatten()
+            open_in(a.skip_missing) + open_if(a.max) + maybe_order_opens(a.order) + agg_opens(
+                a.agg,
+            ),
+    )
+}
+
+/// Those of some aggregates.
+pub open spec fn aggregate_opens(of: Seq<Aggregate>) -> Opens {
+    each_aggregate_opens(of).flatten()
+}
+
+/// Those of a frame.
+pub open spec fn frame_opens(frame: Frame) -> Opens {
+    match frame {
+        Frame::Span { edges, .. } => open_in(edges),
+        _ => Seq::empty(),
+    }
+}
+
+/// Those of an `until`.
+pub open spec fn until_opens(until: Option<Until>) -> Opens {
+    match until {
+        Some(u) => open_in(u.edges),
+        None => Seq::empty(),
+    }
 }
 
 /// Those of a plan node.
@@ -535,10 +575,7 @@ pub open spec fn plan_opens(p: Plan) -> Opens {
             + aggregate_opens(aggs) + open_if(max_groups) + open_if(past) + open_if(on_empty),
         Plan::Window { partition, order, frame, aggs, .. } => key_opens(partition) + order_opens(
             order,
-        ) + (match frame {
-            Frame::Span { edges, .. } => open_in(edges),
-            _ => Seq::empty(),
-        }) + aggregate_opens(aggs),
+        ) + frame_opens(frame) + aggregate_opens(aggs),
         Plan::Session { partition, order, max_gap, max_span, max_rows, edge, .. } => key_opens(
             partition,
         ) + order_opens(order) + open_if(max_gap) + open_if(max_span) + open_if(max_rows) + open_if(
@@ -567,13 +604,18 @@ pub open spec fn plan_opens(p: Plan) -> Opens {
             ..
         } => order_opens(order) + open_in(in_order) + open_in(reuse) + open_in(ties) + open_if(
             within,
-        ) + open_if(edge) + (match until {
-            Some(u) => open_in(u.edges),
-            None => Seq::empty(),
-        }) + open_if(settled) + open_in(pick) + open_if(missing) + open_in(list),
+        ) + open_if(edge) + until_opens(until) + open_if(settled) + open_in(pick) + open_if(missing) + open_in(list),
         Plan::Path { min, max, .. } => open_in(min) + open_if(max),
         Plan::Apply { max, past, .. } => open_if(max) + open_if(past),
         _ => Seq::empty(),
+    }
+}
+
+/// That of the pattern a function may have.
+pub open spec fn pattern_opens(dialect: Option<(Choice<Dialect>, Text)>) -> Opens {
+    match dialect {
+        Some((dialect, _)) => open_in(dialect),
+        None => Seq::empty(),
     }
 }
 
@@ -583,10 +625,7 @@ pub open spec fn function_opens(f: Function) -> Opens {
         Function::Lower { case } | Function::Upper { case } => open_in(case),
         Function::Length { unit } | Function::Substring { unit } => open_in(unit),
         Function::Trim { side, .. } => open_in(side),
-        Function::Replace { dialect, case, first } => (match dialect {
-            Some((dialect, _)) => open_in(dialect),
-            None => Seq::empty(),
-        }) + open_in(case) + open_in(first),
+        Function::Replace { dialect, case, first } => pattern_opens(dialect) + open_in(case) + open_in(first),
         Function::Capture { dialect, case, no_match, all, max, .. } => open_in(dialect) + open_in(
             case,
         ) + open_in(no_match) + open_in(all) + open_if(max),
@@ -609,16 +648,21 @@ pub open spec fn function_opens(f: Function) -> Opens {
     }
 }
 
-/// Those of a test.
-pub open spec fn test_opens(t: Test) -> Opens {
-    open_in(t.matches) + open_in(t.case) + open_if(t.convert) + open_in(t.elements) + open_in(
-        t.negated,
-    ) + open_in(t.missing) + open_in(t.both_missing) + (match t.op {
+/// Those of the options that are a test's own.
+pub open spec fn op_opens(op: Op) -> Opens {
+    match op {
         Op::Glob(wildcards) => open_in(wildcards),
         Op::Regex(dialect, _, span) => open_in(dialect) + open_in(span),
         Op::Word(tokenizer, part) => open_in(tokenizer) + open_in(part),
         _ => Seq::empty(),
-    })
+    }
+}
+
+/// Those of a test.
+pub open spec fn test_opens(t: Test) -> Opens {
+    open_in(t.matches) + open_in(t.case) + open_if(t.convert) + open_in(t.elements) + open_in(
+        t.negated,
+    ) + open_in(t.missing) + open_in(t.both_missing) + op_opens(t.op)
 }
 
 /// The open values a part holds itself.
