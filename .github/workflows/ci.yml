@@ -502,7 +502,6 @@ jobs:
       RUSTFLAGS: "-Dwarnings"
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -558,7 +557,7 @@ jobs:
         uses: ./.github/actions/rust-setup
         with:
           tools: sccache@0.19.0
-          cache: native-v2
+          cache: native-v3
 
       # maturin from its published wheel, at the version pyproject.toml's
       # build-system pins: install-action has no prebuilt maturin 1.16.0 and
@@ -570,7 +569,7 @@ jobs:
       - name: Install mold
         run: sudo apt-get install -y -q --no-install-recommends mold || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold; }
 
-      # `v2`: maturin's compiles (its environment is in their sccache keys)
+      # `v3`: maturin's compiles (its environment is in their sccache keys)
       # replaced cargo's; bump it with the build's settings, or the week's
       # copy, already saved, keeps the old compiles and none is saved: #1157's
       # wheel took 94 s to compile against the week's copy of cargo's.
@@ -859,7 +858,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # `v5`: the build's settings (RUSTFLAGS, the profile's debuginfo and
+      # `v6`: the build's settings (RUSTFLAGS, the profile's debuginfo and
       # strip, the wrapper) are in every compile's sccache key: bump it with them, or the
       # week's copy, already saved, keeps the old compiles and none is saved.
       - name: Set up Rust
@@ -867,7 +866,7 @@ jobs:
         uses: ./.github/actions/rust-setup
         with:
           tools: sccache@0.19.0,cargo-nextest@0.9.148
-          cache: build-v5
+          cache: build-v6
 
       - name: Install mold and strace
         run: sudo apt-get install -y -q --no-install-recommends mold strace || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold strace; }
