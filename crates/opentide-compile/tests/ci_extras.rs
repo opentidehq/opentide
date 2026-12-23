@@ -939,6 +939,20 @@ fn the_gitlab_and_azure_staging_cleanups_run_on_a_schedule() {
         "{}",
         scripts[retire + 1]
     );
+    // GitHub's read token, for a repository GitHub hosts, reaches the step
+    // that asks the forge alone, and only when the variable is set: Azure
+    // leaves the text of an unset one in its place.
+    let given: Vec<&str> = steps(job)
+        .iter()
+        .filter(|step| {
+            step.get("env")
+                .is_some_and(|env| env.get("OPENTIDE_FORGE_TOKEN").is_some())
+        })
+        .filter_map(|step| step.get("script").and_then(Json::as_str))
+        .collect();
+    assert_eq!(given, [scripts[retire]]);
+    let unset = given[0].find("set -- OPENTIDE_FORGE_TOKEN").unwrap();
+    assert!(unset < given[0].find("opentide deploy change-states").unwrap());
 
     for provider in [Provider::GitHub, Provider::Azure, Provider::GitLab] {
         let mut options = self::options(provider);

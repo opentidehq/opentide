@@ -117,6 +117,7 @@ Newer portal / SPL2-oriented names such as `toarray` `tobool` `tomv` `isarray` `
 | --- | --- |
 | `completions` after `\|` | All 150 catalog commands |
 | `completions` for a command in `command-options.toml` | That command's arguments (enum values after `name=`) |
+| `completions` inside an eval expression (`head (`, `transaction startswith=eval(`, `streamstats reset_before=(`) | Eval functions and fields |
 | `completions` inside `stats` / `tstats` / `chart` / `timechart` | Aggregate functions plus arguments; eval-only names are not offered |
 | `completions` otherwise, when the command has no argument schema | All catalog functions |
 | `hover` on commands | Catalog docs + citation |

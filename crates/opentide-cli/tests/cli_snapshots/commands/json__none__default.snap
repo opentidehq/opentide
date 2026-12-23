@@ -14767,7 +14767,7 @@ exit: 0
       "deprecated": false,
       "example": "opentide deploy change-states --output change-states.json",
       "group": false,
-      "help": "Ask the forge which recorded changes merged, are open or closed (CI staging cleanup).\n\nReads the change numbers the inflight id records under .opentide/inflight/\nname for the forge, asks the forge for each one with the job's read token\n(GITHUB_TOKEN; CI_JOB_TOKEN, or OPENTIDE_FORGE_TOKEN when set; SYSTEM_ACCESSTOKEN),\nand writes the answers to --output as a --change-states file for\nretire-staging. A change merged into a branch other than the default branch\nis written closed. Any fault writes no file and removes --output\n(change_states_unanswered, exit 1): retire-staging then runs without it, and\nthe age rule decides.",
+      "help": "Ask the forge which recorded changes merged, are open or closed (CI staging cleanup).\n\nReads the change numbers the inflight id records under .opentide/inflight/\nname for the forge, asks the forge for each one with the job's read token\n(GITHUB_TOKEN; CI_JOB_TOKEN, or OPENTIDE_FORGE_TOKEN when set; SYSTEM_ACCESSTOKEN;\nOPENTIDE_FORGE_TOKEN on an Azure pipeline that builds a GitHub repository),\nand writes the answers to --output as a --change-states file for\nretire-staging. A change merged into a branch other than the default branch\nis written closed. Any fault writes no file and removes --output\n(change_states_unanswered, exit 1): retire-staging then runs without it, and\nthe age rule decides.",
       "name": "change-states",
       "options": [
         {

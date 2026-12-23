@@ -178,8 +178,9 @@ fn ask_with(
 }
 
 /// The GitHub job's variables, its API at *api*.
-fn github_env(api: &str) -> [(&str, &str); 4] {
+fn github_env(api: &str) -> [(&str, &str); 5] {
     [
+        ("GITHUB_ACTIONS", "true"),
         ("GITHUB_API_URL", api),
         ("GITHUB_REPOSITORY", "acme/detections"),
         ("GITHUB_TOKEN", "gh-token"),
@@ -427,6 +428,151 @@ fn azure_pull_requests_are_read_from_the_percent_encoded_project() {
         written(ws.path()),
         json!({"azure": {"12": "merged", "13": "closed", "14": "open", "15": "closed"}})
     );
+}
+
+/// The variables of an Azure pipeline that builds a GitHub repository.
+fn azure_on_github<'a>(
+    api: &'a str,
+    repository: &'a str,
+    token: &'a str,
+) -> [(&'a str, &'a str); 9] {
+    [
+        ("TF_BUILD", "True"),
+        ("BUILD_REPOSITORY_PROVIDER", "GitHub"),
+        ("BUILD_REPOSITORY_NAME", repository),
+        ("GITHUB_API_URL", api),
+        ("OPENTIDE_FORGE_TOKEN", token),
+        ("SYSTEM_ACCESSTOKEN", "az-tok"),
+        ("SYSTEM_COLLECTIONURI", "https://dev.azure.com/org/"),
+        ("SYSTEM_TEAMPROJECT", "Detection"),
+        ("OPENTIDE_DEFAULT_BRANCH", "main"),
+    ]
+}
+
+/// An Azure pipeline that builds a GitHub repository records GitHub's pull
+/// requests, so GitHub is asked for them, by default and with its own
+/// token: Azure's is never sent there.
+#[test]
+fn an_azure_pipeline_on_a_github_repository_asks_github() {
+    for forge_flag in [None, Some("github")] {
+        let ws = workspace();
+        write_record(
+            ws.path(),
+            UUID,
+            &[change("github", 41), change("github", 42)],
+        );
+        let forge = Stand::new();
+        for (number, answer) in [
+            (41, github_pr(41, "closed", false, "main")),
+            (42, github_pr(42, "open", false, "main")),
+        ] {
+            forge.answer(
+                &format!("/repos/acme/detections/pulls/{number}"),
+                ("authorization", "Bearer gh-pat"),
+                &answer,
+            );
+        }
+        let api = forge.server.uri();
+
+        let report = ask(
+            ws.path(),
+            forge_flag,
+            &azure_on_github(&api, "acme/detections", "gh-pat"),
+        );
+
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        forge.verify();
+        assert_eq!(forge.requests().len(), 2);
+        assert_eq!(
+            written(ws.path()),
+            json!({"github": {"41": "closed", "42": "open"}})
+        );
+    }
+}
+
+/// Without the GitHub token, or with a repository name that is not
+/// `owner/name`, nothing is asked and the message names the variable; a
+/// token GitHub refuses is named too.
+#[test]
+fn an_azure_pipeline_that_cannot_ask_github_says_what_it_needs() {
+    for (repository, token, expected, asked) in [
+        ("acme/detections", "", "OPENTIDE_FORGE_TOKEN is not set", 0),
+        (
+            "detections",
+            "gh-pat",
+            "BUILD_REPOSITORY_NAME is \"detections\", not owner/name",
+            0,
+        ),
+        (
+            "acme/detections",
+            "gh-pat",
+            "HTTP 401 for change 41; OPENTIDE_FORGE_TOKEN must be a GitHub token",
+            1,
+        ),
+    ] {
+        let ws = workspace();
+        write_record(ws.path(), UUID, &[change("github", 41)]);
+        write_stale(ws.path());
+        let forge = Stand::new();
+        forge.mount(Mock::given(method("GET")).respond_with(ResponseTemplate::new(401)));
+        let api = forge.server.uri();
+
+        let report = ask(ws.path(), None, &azure_on_github(&api, repository, token));
+
+        let message = assert_no_file(&report, ws.path());
+        assert!(message.contains(expected), "{message}");
+        assert_eq!(forge.requests().len(), asked, "{message}");
+    }
+}
+
+/// GitHub is asked with `GITHUB_REPOSITORY` and `GITHUB_TOKEN` in GitHub
+/// Actions, and for `--forge github` on a pipeline of an Azure Repos
+/// repository; a refused token there names the job's permission.
+#[test]
+fn github_is_asked_with_its_own_variables_everywhere_else() {
+    let on_azure_repos = [
+        ("TF_BUILD", "True"),
+        ("BUILD_REPOSITORY_PROVIDER", "TfsGit"),
+        ("BUILD_REPOSITORY_NAME", "rules"),
+        ("OPENTIDE_FORGE_TOKEN", "other"),
+    ];
+    for (flag, on_azure) in [(None, false), (Some("github"), true)] {
+        for (status, expected) in [
+            (200, None),
+            (403, Some("the job needs pull-requests: read")),
+        ] {
+            let ws = workspace();
+            write_record(ws.path(), UUID, &[change("github", 41)]);
+            let forge = Stand::new();
+            forge.mount(
+                Mock::given(method("GET"))
+                    .and(path("/repos/acme/detections/pulls/41"))
+                    .and(header("authorization", "Bearer gh-token"))
+                    .respond_with(
+                        ResponseTemplate::new(status)
+                            .set_body_json(github_pr(41, "closed", false, "main")),
+                    )
+                    .expect(1),
+            );
+            let api = forge.server.uri();
+            let mut env = github_env(&api).to_vec();
+            if on_azure {
+                env.retain(|(name, _)| *name != "GITHUB_ACTIONS");
+                env.extend(on_azure_repos);
+            }
+
+            let report = ask(ws.path(), flag, &env);
+
+            forge.verify();
+            match expected {
+                None => assert_eq!(written(ws.path()), json!({"github": {"41": "closed"}})),
+                Some(hint) => {
+                    let message = assert_no_file(&report, ws.path());
+                    assert!(message.contains(hint), "{message}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -700,7 +846,7 @@ fn the_default_branch_is_the_one_retire_staging_reads() {
 
     let api = forge.server.uri();
     let env = github_env(&api);
-    let report = ask(ws.path(), Some("github"), &env[..3]);
+    let report = ask(ws.path(), Some("github"), &env[..4]);
 
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     assert_eq!(
@@ -725,7 +871,7 @@ fn a_merge_into_an_unknown_default_branch_writes_no_file() {
 
     let api = forge.server.uri();
     let env = github_env(&api);
-    let report = ask(ws.path(), Some("github"), &env[..3]);
+    let report = ask(ws.path(), Some("github"), &env[..4]);
 
     let message = assert_no_file(&report, ws.path());
     assert!(message.contains("default branch is not known"), "{message}");
