@@ -45,8 +45,8 @@ pub open spec fn orders_values(of: Seq<Aggregate>, nth: int) -> bool
     if of.len() == 0 {
         false
     } else {
-        let own = aggregate_parts(seq![of[0]]).len();
-        let before = aggregate_parts(seq![Aggregate { order: None, ..of[0] }]).len();
+        let own = aggregate_own(of[0]).len();
+        let before = aggregate_own(Aggregate { order: None, ..of[0] }).len();
         if nth < own {
             before <= nth && (of[0].agg is List || of[0].agg is Distincts)
         } else {
@@ -55,38 +55,87 @@ pub open spec fn orders_values(of: Seq<Aggregate>, nth: int) -> bool
     }
 }
 
-/// Whether a part gives a name to the part of its own that a way starts with.
-pub open spec fn gives(of: Part, way: Way, n: Name) -> bool {
-    let nth = way[0] as int;
-    let many = parts(of).len();
-    let of_values = |aggs: Seq<Aggregate>|
-        n == Name::Element("value"@) && orders_values(
-            aggs,
-            nth - (many - aggregate_parts(aggs).len()),
-        );
-    // What always holds of an answer is the last part of a box.
-    let of_answer = |call: Opaque|
-        call.holds is Some && nth == many - 1 && n == Name::Param("answer"@);
-    match of {
-        Part::Plan(Plan::Apply { params, .. }) => nth == 1 && passes(params, n),
-        Part::Plan(Plan::Join { on, .. }) => nth == 2 + 2 * on.len() && (n == Name::Side("left"@)
-            || n == Name::Side("right"@)),
-        Part::Plan(Plan::Sequence { steps, .. }) => nth < steps.len() && way.len() > 1 && way[1]
-            == 1 + steps[nth].by.len() && exists|i: int|
-            0 <= i < steps.len() && n == Name::Side((#[trigger] steps[i]).name),
-        Part::Plan(Plan::Group { aggs, .. }) | Part::Plan(Plan::Window { aggs, .. }) => of_values(
-            aggs,
-        ),
-        Part::Plan(Plan::Opaque { call, .. }) => of_answer(call),
-        Part::Term(Term::Opaque(call)) => of_answer(call),
-        Part::Term(Term::Scalar(_, _, params)) => nth == 0 && passes(params, n),
-        Part::Term(Term::Call(Function::ListMap { name, .. }, args, _))
-        | Part::Term(Term::Call(Function::ListFilter { name, .. }, args, _)) => nth == args.len()
-            && n == Name::Element(name),
-        Part::Predicate(Predicate::Some(_, name, _))
-        | Part::Predicate(Predicate::Every(_, name, _)) => nth == 1 && n == Name::Element(name),
+/// Whether a part of some aggregates, `many` parts of which `nth` is one, is
+/// given the values that are put in order.
+pub open spec fn gives_values(aggs: Seq<Aggregate>, many: nat, nth: int, n: Name) -> bool {
+    n == Name::Element("value"@) && orders_values(aggs, nth - (many - aggregate_parts(aggs).len()))
+}
+
+/// Whether a part of a box is what always holds of its answer, its last, and
+/// so given the answer.
+pub open spec fn gives_answer(call: Opaque, many: nat, nth: int, n: Name) -> bool {
+    call.holds is Some && nth == many - 1 && n == Name::Param("answer"@)
+}
+
+/// Whether a name is one of a step's.
+pub open spec fn names_step(steps: Seq<Step>, n: Name) -> bool {
+    exists|i: int| 0 <= i < steps.len() && n == Name::Side((#[trigger] steps[i]).name)
+}
+
+/// Whether a plan node gives a name to its part with this number, or to a part
+/// of that with the number `then`.
+pub open spec fn plan_gives(p: Plan, many: nat, nth: int, then: Option<nat>, n: Name) -> bool {
+    match p {
+        Plan::Apply { params, .. } => nth == 1 && passes(params, n),
+        Plan::Join { on, .. } => nth == 2 + 2 * on.len() && (n == Name::Side("left"@) || n
+            == Name::Side("right"@)),
+        Plan::Sequence { steps, .. } => nth < steps.len() && then == Some(
+            1 + steps[nth].by.len(),
+        ) && names_step(steps, n),
+        Plan::Group { aggs, .. } | Plan::Window { aggs, .. } => gives_values(aggs, many, nth, n),
+        Plan::Opaque { call, .. } => gives_answer(call, many, nth, n),
         _ => false,
     }
+}
+
+/// The same for a term.
+pub open spec fn term_gives(x: Term, many: nat, nth: int, n: Name) -> bool {
+    match x {
+        Term::Opaque(call) => gives_answer(call, many, nth, n),
+        Term::Scalar(_, _, params) => nth == 0 && passes(params, n),
+        Term::Call(f, args, _) => nth == args.len() && (match f {
+            Function::ListMap { name, .. } | Function::ListFilter { name, .. } => n
+                == Name::Element(name),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+/// The same for a predicate.
+pub open spec fn predicate_gives(p: Predicate, nth: int, n: Name) -> bool {
+    match p {
+        Predicate::Some(_, name, _) | Predicate::Every(_, name, _) => nth == 1 && n
+            == Name::Element(name),
+        _ => false,
+    }
+}
+
+/// Whether a part, of `many` parts of its own, gives a name to the one that a
+/// way starts with, or to a part of it on that way.
+pub open spec fn gives_of(of: Part, many: nat, way: Way, n: Name) -> bool {
+    let nth = way[0] as int;
+    match of {
+        Part::Plan(p) => plan_gives(
+            p,
+            many,
+            nth,
+            if way.len() > 1 {
+                Some(way[1])
+            } else {
+                None
+            },
+            n,
+        ),
+        Part::Term(x) => term_gives(x, many, nth, n),
+        Part::Predicate(p) => predicate_gives(p, nth, n),
+        Part::Step(_) => false,
+    }
+}
+
+/// Whether a part gives a name to the part of its own that a way starts with.
+pub open spec fn gives(of: Part, way: Way, n: Name) -> bool {
+    gives_of(of, parts(of).len(), way, n)
 }
 
 /// Whether something on a way gives a name to what it leads to.

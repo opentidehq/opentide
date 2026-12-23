@@ -29,6 +29,7 @@ mod gather;
 mod json;
 mod module;
 mod moment;
+mod names;
 mod open;
 mod opened;
 mod order;

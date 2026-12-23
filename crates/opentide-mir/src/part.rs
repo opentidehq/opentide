@@ -121,7 +121,7 @@ macro_rules! adds {
             ensures
                 owns(final($all)@) == owns(old($all)@) + $spec,
         )]
-        fn $name<'a>($all: &mut Vec<Own<'a>>, $of: &'a $t $(, $x: $xt)*) $body
+        pub(crate) fn $name<'a>($all: &mut Vec<Own<'a>>, $of: &'a $t $(, $x: $xt)*) $body
     };
 }
 
@@ -382,7 +382,7 @@ adds! {
     ensures
         owns(final(all)@) == owns(old(all)@) + formal::each_aggregate(aggregates_of(*of)).flatten(),
 )]
-fn aggregates<'a>(all: &mut Vec<Own<'a>>, of: &'a Vec<Aggregate>) {
+pub(crate) fn aggregates<'a>(all: &mut Vec<Own<'a>>, of: &'a Vec<Aggregate>) {
     let mut i: usize = 0;
     proof! { lemma_none(formal::each_aggregate(aggregates_of(*of))); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
