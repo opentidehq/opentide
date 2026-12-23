@@ -115,7 +115,7 @@ Catalogs and the highlight spec load through `std::sync::OnceLock` (`Catalog::ca
 - CI runs `cargo nextest run --profile ci` and `cargo test --doc` on Linux for the affected crates on a pull request and the whole workspace on a push (`ci.yml`, job `build`, `INSTA_UPDATE=no`), and the workspace's tests on macOS and Windows nightly (`nightly.yml`, job `engine-test-os`); nextest does not run doctests (`cargo test --workspace --doc` does). Each test gets its own process under nextest, so a test cannot rely on a `OnceLock` or other static that another test filled. `cargo nextest run --workspace --profile ci` is the same check as CI's.
 - The dev and test profiles build dependencies at `opt-level = 1` with line tables (`[profile.dev.package."*"]`); workspace crates stay at 0 with full debuginfo. The tests spend most of their time in `toml`, `serde`, `regex`, `logos` and `rowan`, which run several times slower unoptimised. Do not drop it to speed up a cold build.
 - A build script never prints `rerun-if-changed` for a path that may not exist: cargo then treats it as stale on every run and rebuilds every crate.
-- `cargo fmt --all` before finishing. rustfmt is not optional.
+- `cargo fmt --all` before finishing, and `cargo xtask verusfmt` when a file with a `verus!` block changed (rustfmt skips the block). Neither is optional.
 
 ## What not to add
 

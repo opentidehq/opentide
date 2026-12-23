@@ -10,16 +10,16 @@
 //!
 //! The command runs it with `--verus-only`: the code outside the macro stays
 //! `cargo fmt`'s (verusfmt would run rustfmt on it as edition 2021, which
-//! rejects the let chains of this workspace). Only the files holding a
-//! `verus!` block are given to it. CI holds `[verusfmt] files` to the
-//! formatter; a file joins the list when it is migrated, and the list's own
-//! check ([`check_list`]) keeps it sorted, every file there and holding a
-//! block. Any other file is formatted only when named (`FILES`) or with
-//! `--all`.
+//! rejects the let chains of this workspace). By default it takes every file
+//! under `crates/` that holds a `verus!` block, a new one not yet added to git
+//! included, so none can be left out; CI's `engine-lint` holds them all with
+//! `--check`. The formatter on PATH is used when it is the pinned release;
+//! otherwise `scripts/verusfmt-install.sh` provides it.
 
 use crate::pin::{Pin, Verusfmt};
 use anyhow::{Context, Result, bail};
 use clap::Args;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -29,12 +29,9 @@ pub struct FmtArgs {
     /// Only check: list what verusfmt would change and fail, write nothing
     #[arg(long)]
     pub check: bool,
-    /// Every file of the workspace that holds a `verus!` block, not only
-    /// xtask/verus.toml's `[verusfmt] files`
-    #[arg(long, conflicts_with = "files")]
-    pub all: bool,
     /// These files only (from the repository root or absolute); one without
-    /// a `verus!` block is skipped. By default, `[verusfmt] files`
+    /// a `verus!` block is skipped. By default, every file under `crates/`
+    /// that holds one
     #[arg(value_name = "FILES")]
     pub files: Vec<PathBuf>,
 }
@@ -52,43 +49,12 @@ pub fn holds_verus_block(text: &str) -> bool {
     })
 }
 
-/// What is wrong with `[verusfmt] files` of the workspace at `root`: not
-/// sorted, listed twice, missing, or holding no `verus!` block (the file
-/// belongs off the list).
-#[must_use]
-pub fn check_list(root: &Path, verusfmt: &Verusfmt) -> Vec<String> {
-    let mut problems = Vec::new();
-    for pair in verusfmt.files.windows(2) {
-        match pair[0].cmp(&pair[1]) {
-            std::cmp::Ordering::Less => {}
-            std::cmp::Ordering::Equal => {
-                problems.push(format!("{}: listed twice in [verusfmt] files", pair[0]));
-            }
-            std::cmp::Ordering::Greater => problems.push(format!(
-                "{}: [verusfmt] files is not sorted ({} comes first)",
-                pair[1], pair[0]
-            )),
-        }
-    }
-    for file in &verusfmt.files {
-        match std::fs::read_to_string(root.join(file)) {
-            Ok(text) if holds_verus_block(&text) => {}
-            Ok(_) => problems.push(format!(
-                "{file}: in [verusfmt] files but holds no `verus!` block: remove it from the list"
-            )),
-            Err(error) => problems.push(format!(
-                "{file}: in [verusfmt] files but unreadable: {error}"
-            )),
-        }
-    }
-    problems
-}
-
-/// The files to format: the ones named, `--all`'s, or the list's, each from
+/// The files to format: the ones named, or every one under `crates/`, each from
 /// the root, `/`-separated. The second is the files named that hold no
 /// `verus!` block.
-fn select(root: &Path, args: &FmtArgs, verusfmt: &Verusfmt) -> Result<(Vec<String>, Vec<String>)> {
-    let candidates: Vec<String> = if !args.files.is_empty() {
+fn select(root: &Path, args: &FmtArgs) -> Result<(Vec<String>, Vec<String>)> {
+    let named = !args.files.is_empty();
+    let candidates: Vec<String> = if named {
         args.files
             .iter()
             .map(|file| {
@@ -96,12 +62,9 @@ fn select(root: &Path, args: &FmtArgs, verusfmt: &Verusfmt) -> Result<(Vec<Strin
                 relative.to_string_lossy().replace('\\', "/")
             })
             .collect()
-    } else if args.all {
-        tracked_rust_files(root)?
     } else {
-        verusfmt.files.clone()
+        rust_files(root)?
     };
-    let named = !args.files.is_empty();
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     for file in candidates {
@@ -116,22 +79,35 @@ fn select(root: &Path, args: &FmtArgs, verusfmt: &Verusfmt) -> Result<(Vec<Strin
     Ok((files, skipped))
 }
 
-/// Every tracked `.rs` file under `crates/`, from the root.
-fn tracked_rust_files(root: &Path) -> Result<Vec<String>> {
+/// Every `.rs` file under `crates/` that git tracks or would add, from the
+/// root, sorted; one deleted from the working tree is left out.
+fn rust_files(root: &Path) -> Result<Vec<String>> {
     let output = Command::new("git")
         .current_dir(root)
-        .args(["ls-files", "-z", "--", "crates/**/*.rs"])
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "crates/**/*.rs",
+        ])
         .output()
         .context("run git ls-files")?;
     if !output.status.success() {
         bail!("git ls-files failed ({})", output.status);
     }
-    Ok(String::from_utf8(output.stdout)
+    let mut files: Vec<String> = String::from_utf8(output.stdout)
         .context("git ls-files printed something other than UTF-8")?
         .split('\0')
-        .filter(|path| !path.is_empty())
+        .filter(|path| !path.is_empty() && root.join(path).exists())
         .map(str::to_owned)
-        .collect())
+        .collect();
+    files.sort();
+    // An unmerged path is listed once for each of its stages.
+    files.dedup();
+    Ok(files)
 }
 
 /// Runs `cargo xtask verusfmt`: whether every file is formatted (`--check`),
@@ -140,14 +116,7 @@ pub fn run(args: &FmtArgs) -> Result<bool> {
     let metadata = crate::cargo_metadata()?;
     let root = crate::workspace_root(&metadata)?;
     let pin = Pin::read(&root)?;
-    let problems = check_list(&root, &pin.verusfmt);
-    for problem in &problems {
-        println!("verusfmt: {problem}");
-    }
-    if !problems.is_empty() {
-        return Ok(false);
-    }
-    let (files, skipped) = select(&root, args, &pin.verusfmt)?;
+    let (files, skipped) = select(&root, args)?;
     for file in &skipped {
         println!("verusfmt: {file}: no `verus!` block, skipped");
     }
@@ -155,18 +124,12 @@ pub fn run(args: &FmtArgs) -> Result<bool> {
         println!("verusfmt: no file holds a `verus!` block: nothing to format");
         return Ok(true);
     }
-    check_version(&pin.verusfmt)?;
-    let mut command = Command::new("verusfmt");
+    let mut command = Command::new(formatter(&root, &pin.verusfmt)?);
     command.current_dir(&root).arg("--verus-only");
     if args.check {
         command.arg("--check");
     }
-    let status = command.args(&files).status().with_context(|| {
-        format!(
-            "run verusfmt (is verusfmt {} on PATH? scripts/verusfmt-install.sh)",
-            pin.verusfmt.version
-        )
-    })?;
+    let status = command.args(&files).status().context("run verusfmt")?;
     if !status.success() {
         let how = if args.check {
             "verusfmt names above the ones it would change or cannot format; `cargo xtask verusfmt` formats them"
@@ -183,25 +146,33 @@ pub fn run(args: &FmtArgs) -> Result<bool> {
     Ok(true)
 }
 
-/// `verusfmt --version` is the pinned release: another one formats another
-/// way, and CI and a contributor must agree.
-fn check_version(verusfmt: &Verusfmt) -> Result<()> {
-    let output = Command::new("verusfmt")
-        .arg("--version")
+/// The pinned release's `verusfmt`: the one on PATH when it is that release
+/// (another one formats another way, and CI and a contributor must agree), or
+/// the one `scripts/verusfmt-install.sh` keeps in its cache, downloaded once.
+fn formatter(root: &Path, verusfmt: &Verusfmt) -> Result<OsString> {
+    let on_path = Command::new("verusfmt").arg("--version").output();
+    if on_path.is_ok_and(|output| {
+        String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .last()
+            == Some(verusfmt.version.as_str())
+    }) {
+        return Ok("verusfmt".into());
+    }
+    let installed = Command::new("bash")
+        .current_dir(root)
+        .arg("scripts/verusfmt-install.sh")
+        .stderr(std::process::Stdio::inherit())
         .output()
-        .with_context(|| {
-            format!(
-                "run verusfmt (is verusfmt {} on PATH? scripts/verusfmt-install.sh)",
-                verusfmt.version
-            )
-        })?;
-    let printed = String::from_utf8_lossy(&output.stdout);
-    let found = printed.split_whitespace().last().unwrap_or_default();
-    if found != verusfmt.version {
+        .context("run scripts/verusfmt-install.sh")?;
+    if !installed.status.success() {
         bail!(
-            "verusfmt {found} is on PATH, xtask/verus.toml pins {}: scripts/verusfmt-install.sh",
-            verusfmt.version
+            "verusfmt {} is not on PATH and scripts/verusfmt-install.sh could not install it ({})",
+            verusfmt.version,
+            installed.status
         );
     }
-    Ok(())
+    let dir = String::from_utf8(installed.stdout)
+        .context("scripts/verusfmt-install.sh printed something other than UTF-8")?;
+    Ok(Path::new(dir.trim()).join("verusfmt").into_os_string())
 }

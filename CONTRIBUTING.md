@@ -29,7 +29,7 @@ skill.
 
 ```bash
 uv run pytest tests/test_validation -q --no-cov   # one area while you work
-scripts/ci-local.sh --quick                       # ruff, ty, cargo fmt, clippy, layers, engine checks, uv build
+scripts/ci-local.sh --quick                       # ruff, ty, cargo fmt, verusfmt, clippy, layers, engine checks, uv build
 scripts/ci-local.sh --full                        # adds cargo test, pytest with the coverage gate, the E2E suite
 ```
 
@@ -49,6 +49,7 @@ functions are fully annotated. See the [`ruff`](.agents/skills/ruff/SKILL.md) an
 cargo check -p opentide-core                                 # while editing
 cargo nextest run --profile fast                             # the fast tests, about 15 s warm
 cargo fmt --all --check                                      # before a commit
+cargo xtask verusfmt --check                                 # the same for `verus!` blocks
 cargo clippy --workspace --all-targets -- -D warnings
 cargo xtask check-layers
 cargo nextest run --workspace --profile ci                   # everything, as CI runs it
