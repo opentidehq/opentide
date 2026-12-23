@@ -1595,6 +1595,24 @@ pub struct DeployRetireStagingArgs {
     pub change_states: Option<String>,
 }
 
+/// `opentide deploy change-states`.
+#[derive(Debug, Args)]
+pub struct DeployChangeStatesArgs {
+    #[arg(
+        long = "output",
+        help = "File to write the forge's answers to, for --change-states (removed when the forge cannot be asked)",
+        value_name = "FILE"
+    )]
+    pub output: String,
+    #[arg(
+        long = "forge",
+        help = "Forge to ask: github, gitlab or azure (default: the CI's)",
+        value_name = "FORGE",
+        value_parser = ["github", "gitlab", "azure"]
+    )]
+    pub forge: Option<String>,
+}
+
 /// `opentide rules`.
 #[derive(Debug, Args)]
 pub struct RulesArgs {
@@ -2588,6 +2606,13 @@ pub enum DeployCommand {
         after_help = "Examples:\n  $ opentide deploy retire-staging --closed-unmerged 41\n  $ opentide deploy retire-staging --change-states states.json\n  $ opentide --json deploy retire-staging --forge gitlab --closed-unmerged 7"
     )]
     RetireStaging(DeployRetireStagingArgs),
+    #[command(
+        name = "change-states",
+        about = "Ask the forge which recorded changes merged, are open or closed (CI staging cleanup)",
+        long_about = "Ask the forge which recorded changes merged, are open or closed (CI staging cleanup).\n\nReads the change numbers the inflight id records under .opentide/inflight/\nname for the forge, asks the forge for each one with the job's read token\n(GITHUB_TOKEN; CI_JOB_TOKEN, or OPENTIDE_FORGE_TOKEN when set; SYSTEM_ACCESSTOKEN;\nOPENTIDE_FORGE_TOKEN on an Azure pipeline that builds a GitHub repository),\nand writes the answers to --output as a --change-states file for\nretire-staging. A change merged into a branch other than the default branch\nis written closed. Any fault writes no file and removes --output\n(change_states_unanswered, exit 1): retire-staging then runs without it, and\nthe age rule decides.",
+        after_help = "Examples:\n  $ opentide deploy change-states --output change-states.json\n  $ opentide --json deploy change-states --forge gitlab --output change-states.json"
+    )]
+    ChangeStates(DeployChangeStatesArgs),
     #[command(
         name = "metadata",
         about = "Reserved for a future metadata deployment implementation.",

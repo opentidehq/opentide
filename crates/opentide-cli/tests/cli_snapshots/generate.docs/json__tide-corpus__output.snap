@@ -400,7 +400,7 @@ flowchart LR
 
 Status `STAGING` · deployed by PREVIEW runs · tenants: no tenant configured
 
-**`query`** (Lucene): Lucene query.
+**`query`** (Lucene): Lucene process search (Query language).
 
 ```lucene
 process_name:cmd.exe

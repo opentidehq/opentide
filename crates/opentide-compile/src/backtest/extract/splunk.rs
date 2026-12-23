@@ -274,6 +274,13 @@ fn span(
         .checked_sub(delay.span)
         .filter(|read| !read.is_zero());
     let Some(read) = read else {
+        if lookback.snapped && fields.latest != Some(earliest.as_str()) {
+            return Err(Unsupported::Kind(format!(
+                "scheduling.timerange.earliest {earliest:?} snaps to a boundary, so how much a run \
+                 reads up to scheduling.timerange.latest {:?} differs from run to run",
+                fields.latest.unwrap_or("now")
+            )));
+        }
         return Err(Unsupported::Kind(format!(
             "scheduling.timerange.earliest {earliest:?} is not before scheduling.timerange.latest {:?}, so a run reads nothing",
             fields.latest.unwrap_or("now")
@@ -289,10 +296,16 @@ struct Relative {
     span: Duration,
     /// Whether it is after `now` (`+5m`).
     future: bool,
+    /// Whether it snaps to a boundary coarser than the minute (`@h`).
+    snapped: bool,
 }
 
 /// `text`, the value of `path`, a relative time modifier (`now`, `-5m`,
-/// `-24h@h`) as a span back from `now`.
+/// `-24h@h`, `@m`) as a span back from `now`.
+///
+/// As Splunk reads them (its `search/timeparser`, 10.6.1), a snap with nothing
+/// before it is an offset of zero (`@m` is `-0m@m`), and an offset with no count
+/// counts one unit (`-h` is `-1h`).
 ///
 /// A snap (`@h`) moves the time to a boundary by up to its unit: it is ignored,
 /// and said so, except to the minute. A modifier that is absolute, has no
@@ -309,10 +322,9 @@ fn relative(path: &str, text: &str, unverified: &mut Vec<String>) -> Result<Rela
         Some((offset, snap)) => (offset, Some(snap)),
         None => (trimmed, None),
     };
-    if offset.is_empty() {
-        return Err(not_read("a snap needs an offset before it"));
-    }
-    let (future, rest) = if let Some(rest) = offset.strip_prefix('-') {
+    let (future, rest) = if offset.is_empty() && snap.is_some() {
+        (false, "0s")
+    } else if let Some(rest) = offset.strip_prefix('-') {
         (false, rest)
     } else if let Some(rest) = offset.strip_prefix('+') {
         (true, rest)
@@ -323,7 +335,11 @@ fn relative(path: &str, text: &str, unverified: &mut Vec<String>) -> Result<Rela
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
     let (count, unit) = rest.split_at(digits_end);
-    let count: u64 = count.parse().map_err(|_| not_read("it has no count"))?;
+    let count: u64 = if count.is_empty() {
+        1
+    } else {
+        count.parse().map_err(|_| not_read("it is too long"))?
+    };
     let seconds: u64 = match unit.to_ascii_lowercase().as_str() {
         "s" | "sec" | "secs" | "second" | "seconds" => 1,
         "m" | "min" | "mins" | "minute" | "minutes" => 60,
@@ -340,19 +356,25 @@ fn relative(path: &str, text: &str, unverified: &mut Vec<String>) -> Result<Rela
         .checked_mul(seconds)
         .map(Duration::from_secs)
         .ok_or_else(|| not_read("it is too long"))?;
+    let mut snapped = false;
     if let Some(snap) = snap {
         let snap = snap.to_ascii_lowercase();
         if !snap.chars().all(|c| c.is_ascii_alphanumeric()) || snap.is_empty() {
             return Err(not_read("what follows the snap is not read"));
         }
         if !matches!(snap.as_str(), "s" | "m") {
+            snapped = true;
             unverified.push(format!(
                 "{path} snaps to @{snap}: the snap is ignored, and a run reads up to a unit of it \
                  more or less than the span states"
             ));
         }
     }
-    Ok(Relative { span, future })
+    Ok(Relative {
+        span,
+        future,
+        snapped,
+    })
 }
 
 /// The alert model, and the search to append to the replayed one.
@@ -817,13 +839,17 @@ mod tests {
             ("NOW", 0),
             ("  -5m  ", 300),
             ("-0m", 0),
+            ("-m", 60),
+            ("-h", 3_600),
+            ("-d", 86_400),
         ] {
             let mut unverified = Vec::new();
             assert_eq!(
                 relative("p", text, &mut unverified).unwrap(),
                 Relative {
                     span: Duration::from_secs(seconds),
-                    future: false
+                    future: false,
+                    snapped: false
                 },
                 "{text}"
             );
@@ -853,6 +879,16 @@ mod tests {
         );
         assert_eq!(snapped("-7d@w1").1.len(), 1);
         assert_eq!(snapped("-1d@D").1.len(), 1);
+        // A snap with nothing before it is an offset of zero.
+        assert_eq!(snapped("@m"), (Duration::ZERO, Vec::new()));
+        assert_eq!(snapped("@s"), (Duration::ZERO, Vec::new()));
+        let (span, notes) = snapped("@h");
+        assert_eq!(span, Duration::ZERO);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("snaps to @h"), "{notes:?}");
+        // An offset with no count counts one.
+        assert_eq!(snapped("-h@m"), (HOUR, Vec::new()));
+        assert_eq!(snapped("-d@d").0, DAY);
     }
 
     #[test]
@@ -867,20 +903,22 @@ mod tests {
                 "{text}"
             );
         };
-        not_read("@d", "a snap needs an offset before it");
-        not_read("", "a snap needs an offset before it");
+        not_read("", "it is not an offset from now");
+        not_read("@", "what follows the snap is not read");
+        not_read("@d+6h", "what follows the snap is not read");
         not_read("5m", "it is not an offset from now");
         not_read("1700000000", "it is not an offset from now");
         not_read("01/01/2026:00:00:00", "it is not an offset from now");
-        not_read("-m", "it has no count");
-        not_read("-", "it has no count");
+        not_read("-", "its unit is not s, m, h, d or w");
+        not_read("-@h", "its unit is not s, m, h, d or w");
+        not_read("-mon", "a month, quarter or year has no fixed length");
         not_read("-5", "its unit is not s, m, h, d or w");
         not_read("-5x", "its unit is not s, m, h, d or w");
         not_read("-1mon", "a month, quarter or year has no fixed length");
         not_read("-1q", "a month, quarter or year has no fixed length");
         not_read("-1y", "a month, quarter or year has no fixed length");
         not_read("-1mon@mon", "a month, quarter or year has no fixed length");
-        not_read("-99999999999999999999d", "it has no count");
+        not_read("-99999999999999999999d", "it is too long");
         not_read("-18446744073709551615w", "it is too long");
         not_read("-1d@d+2h", "what follows the snap is not read");
         not_read("-1d@", "what follows the snap is not read");
@@ -912,6 +950,7 @@ mod tests {
             ("-1h", "-1h"),
             ("now", "now"),
             ("-0m", "now"),
+            ("@d", "@d"),
         ] {
             let got = run(&block(
                 &format!(
@@ -933,6 +972,51 @@ mod tests {
         );
         assert_eq!(got.lookback(), MINUTE);
         assert_eq!(got.delay(), HOUR);
+    }
+
+    /// `latest: "@m"` ends where `-0m@m` and `now` do (#4483), and the usual
+    /// "the whole hour (day) before" ranges read one unit.
+    #[test]
+    fn a_range_that_ends_at_a_bare_snap_is_read() {
+        let range = |earliest: &str, latest: &str| {
+            run(&block(
+                &format!(
+                    r#"{{"schedule":{{"frequency":"1h"}},"timerange":{{"earliest":"{earliest}","latest":"{latest}"}}}}"#
+                ),
+                r"{}",
+            ))
+            .unwrap()
+        };
+        let bare = range("-60m@m", "@m");
+        assert_eq!(bare, range("-60m@m", "-0m@m"));
+        assert_eq!(bare.schedule.lookback(), HOUR);
+        assert_eq!(bare.schedule.delay(), Duration::ZERO);
+        assert!(bare.unverified.is_empty(), "{:?}", bare.unverified);
+        for (earliest, latest, read) in [("-1h@h", "@h", HOUR), ("-d@d", "@d", DAY)] {
+            let got = range(earliest, latest);
+            assert_eq!(got.schedule.lookback(), read, "{earliest}..{latest}");
+            assert_eq!(got.schedule.delay(), Duration::ZERO, "{earliest}..{latest}");
+            assert_eq!(got.unverified.len(), 2, "{:?}", got.unverified);
+        }
+    }
+
+    /// Back to the last midnight is no fixed span, and is not called empty.
+    #[test]
+    fn a_range_that_starts_at_a_boundary_after_its_end_is_unsupported() {
+        for (earliest, latest) in [("@d", "now"), ("-0d@d", "now"), ("@d", "-5m")] {
+            let got = run(&block(
+                &format!(
+                    r#"{{"schedule":{{"frequency":"1h"}},"timerange":{{"earliest":"{earliest}","latest":"{latest}"}}}}"#
+                ),
+                r"{}",
+            ));
+            assert_eq!(
+                kind(got),
+                format!(
+                    "scheduling.timerange.earliest {earliest:?} snaps to a boundary, so how much a run reads up to scheduling.timerange.latest {latest:?} differs from run to run"
+                )
+            );
+        }
     }
 
     // ---- the tenant's skew and offset

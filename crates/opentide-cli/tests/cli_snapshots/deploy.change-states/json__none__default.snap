@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy.change-states/json/none/default
+---
+args: opentide --json deploy change-states --output change-states.json
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "deploy change-states",
+  "duration_ms": 0,
+  "error": "no CI forge: pass --forge github, gitlab or azure",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "change_forge_unknown",
+    "crash_log": null,
+    "message": "no CI forge: pass --forge github, gitlab or azure",
+    "suggestion": null
+  },
+  "message": "no CI forge: pass --forge github, gitlab or azure",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty
