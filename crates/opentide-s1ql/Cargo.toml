@@ -28,7 +28,6 @@ vstd.workspace = true
 
 [dev-dependencies]
 toml.workspace = true
-serde_json.workspace = true
 insta.workspace = true
 
 [build-dependencies]

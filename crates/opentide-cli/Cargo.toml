@@ -91,7 +91,6 @@ opentide-yara.workspace = true
 # `lsp start` (UC-3.6b, #947): the language server the command line hosts,
 # the tier below this crate in xtask/layers.toml.
 opentide-lsp.workspace = true
-anyhow.workspace = true
 # `opentide tui` (UC-3.6d, #951) uses the same tier for what the language
 # server reports on each object file (`ObjectFindings`, the findings
 # `opentide lsp start` publishes).
@@ -146,9 +145,6 @@ inquire = { version = "0.9", default-features = false, features = ["crossterm"],
 # `new`'s fresh object identifiers, and `generate extract elastic
 # --include-prebuilt` (UC-4.4b, #834): the UUIDv5 a prebuilt rule's id derives.
 uuid = { workspace = true, features = ["v4", "v5"] }
-# `generate extract elastic` (UC-4.4b, #834): the extracted rule written as
-# YAML by serde-saphyr's emitter, as `opentide-compile` writes Sigma rules.
-serde-saphyr.workspace = true
 # `doctor`'s opentide_latest (UC-4.4, #834): PEP 440 versions ordered as
 # `packaging.version.Version` orders them.
 pep440_rs = { version = "0.7", default-features = false }
