@@ -107,6 +107,7 @@ fn falco_plan(record: &FalcoRecord, given: &Given) -> NamedPlan<FalcoRecord, Key
             release_tenant: &release,
             tip_holds: &tip,
             owned_elsewhere: &owned,
+            id_bound: &|id| Ok(given.state.contains(&id)),
         },
     )
     .unwrap()
@@ -123,6 +124,7 @@ fn macros_plan(record: &MacrosRecord, given: &Given) -> NamedPlan<MacrosRecord, 
             release_tenant: &release,
             tip_holds: &tip,
             owned_elsewhere: &owned,
+            id_bound: &|_| Ok(false),
         },
     )
     .unwrap()
@@ -342,7 +344,7 @@ fn displaced_and_duplicate_ids_are_retired_without_the_guard() {
     let kept = settle_falco(plan, &[Outcome::Deleted, Outcome::Failed]);
     assert!(kept.displaced.is_empty());
     assert_eq!(kept.duplicates, record.duplicates);
-    // An id the state file names again is left.
+    // An id the state file binds again is left.
     let given = Given {
         state: vec!["8"],
         ..Given::default()
@@ -355,6 +357,40 @@ fn displaced_and_duplicate_ids_are_retired_without_the_guard() {
             Action::Leave(Left::OwnedElsewhere)
         )
     );
+    // The state file holding the keys, with other ids, is why the fold
+    // displaced them: deleted all the same.
+    let given = Given {
+        state: vec!["d", "u", "5"],
+        ..Given::default()
+    };
+    assert_eq!(
+        actions(&falco_plan(&record, &given)),
+        [
+            (id("8"), NamedHeld::Displaced, Action::Delete),
+            (id("9"), NamedHeld::Duplicate, Action::Delete),
+        ]
+    );
+    // An id an entry of the record binds again is left.
+    let mut rebound = falco(&[("u", false, "9", &[change(OPEN, false)])]);
+    rebound.duplicates = vec![FalcoId::new(key("u", false), "9")];
+    assert_eq!(
+        actions(&falco_plan(&rebound, &Given::default())),
+        [(
+            id("9"),
+            NamedHeld::Duplicate,
+            Action::Leave(Left::OwnedElsewhere)
+        )]
+    );
+}
+
+#[test]
+fn displaced_and_duplicate_appends_go_before_bases() {
+    let mut record = falco(&[]);
+    record.displaced = vec![FalcoId::new(key("base", false), "1")];
+    record.duplicates = vec![FalcoId::new(key("more", true), "2")];
+    let plan = falco_plan(&record, &Given::default());
+    let ids: Vec<_> = plan.retirements.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(ids, [id("2"), id("1")]);
 }
 
 #[test]
@@ -372,12 +408,14 @@ fn a_fact_that_cannot_be_read_fails_the_record() {
             release_tenant: &ok,
             tip_holds: &no,
             owned_elsewhere: &fail_owned,
+            id_bound: &|_| Ok(false),
         },
         NamedFacts {
             closed: &closed_41,
             release_tenant: &fail,
             tip_holds: &no,
             owned_elsewhere: &owned_no,
+            id_bound: &|_| Ok(false),
         },
     ];
     for facts in &cases {
@@ -389,8 +427,20 @@ fn a_fact_that_cannot_be_read_fails_the_record() {
         release_tenant: &release,
         tip_holds: &fail_key,
         owned_elsewhere: &owned_no,
+        id_bound: &|_| Ok(false),
     };
     assert_eq!(plan_falco(&record, &facts).unwrap_err(), "tip unread");
+    // A displaced id whose binding cannot be read fails the record too.
+    let mut displacing = falco(&[]);
+    displacing.displaced = vec![FalcoId::new(key("d", false), "8")];
+    let facts = NamedFacts {
+        closed: &closed_41,
+        release_tenant: &ok,
+        tip_holds: &no,
+        owned_elsewhere: &owned_no,
+        id_bound: &|_| Err("state unread".to_owned()),
+    };
+    assert_eq!(plan_falco(&displacing, &facts).unwrap_err(), "state unread");
 }
 
 #[test]

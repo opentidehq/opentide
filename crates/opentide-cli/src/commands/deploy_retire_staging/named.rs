@@ -1,3 +1,5 @@
+//! Verus: out of scope (rule 4): a command's I/O, over the name-keyed records, the state files and the network.
+//!
 //! The name-keyed records' retire (deployment-state "Name-keyed state in pull
 //! requests"): each Sysdig tenant's Falco macros and lists
 //! (`.opentide/inflight/sysdig-falco/<tenant>.json`) and each Splunk
@@ -305,6 +307,8 @@ impl Retiring<'_> {
                     Ok(state.get(key).is_some()
                         || id.is_some_and(|id| state.entries.iter().any(|held| held.id == id)))
                 };
+                let bound =
+                    |id: &str| -> Answer { Ok(state.entries.iter().any(|held| held.id == id)) };
                 retire_named::plan_falco(
                     record,
                     &NamedFacts {
@@ -312,6 +316,7 @@ impl Retiring<'_> {
                         release_tenant: &release,
                         tip_holds: &tip,
                         owned_elsewhere: &owned,
+                        id_bound: &bound,
                     },
                 )
             });
@@ -428,6 +433,7 @@ impl Retiring<'_> {
                         release_tenant: &release,
                         tip_holds: &tip,
                         owned_elsewhere: &owned,
+                        id_bound: &|_| Ok(false),
                     },
                 )
             });

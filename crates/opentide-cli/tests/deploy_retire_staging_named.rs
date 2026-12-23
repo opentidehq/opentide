@@ -383,6 +383,51 @@ fn a_falco_entry_that_fails_the_ownership_check_is_left_and_forgotten() {
     }
 }
 
+/// The fold displaced 5 because the state file holds its key under 9: the
+/// key in the state file is no ownership of 5, which is deleted.
+#[test]
+fn a_displaced_falco_id_is_deleted_though_the_state_file_holds_its_key() {
+    let record = serde_json::to_string_pretty(&json!({
+        "displaced": [{"append": false, "id": "5", "kind": "macro", "name": "m"}],
+        "entries": [],
+        "schema": "sysdig.falco.inflight::1.0",
+        "tenant": "eu3",
+    }))
+    .unwrap();
+    let state = json!({
+        "entries": [{"append": false, "id": "9", "kind": "macro", "name": "m"}],
+        "schema": "sysdig.falco.state::1.0",
+        "tenant": "eu3",
+    });
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[
+            (FALCO_RECORD, record),
+            (".opentide/states/sysdig-falco/eu3.json", state.to_string()),
+        ],
+    );
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/5") => (200, falco(5, "m", false)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => {
+            (200, json!([falco(5, "m", false), falco(9, "m", false)]))
+        }
+        ("DELETE", "/api/secure/falco/macros/5") => (200, json!({})),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(
+        stand
+            .seen()
+            .contains(&"DELETE /api/secure/falco/macros/5".to_owned()),
+        "{:?}",
+        stand.seen()
+    );
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("5", "deleted")]);
+    assert!(!ws.path().join(FALCO_RECORD).exists());
+}
+
 #[test]
 fn a_key_the_tip_defines_on_a_release_tenant_is_left_to_production() {
     let record = falco_record(&[("macro", "m", false, "7", &[41])]);
@@ -633,15 +678,32 @@ fn a_splunk_macro_already_gone_is_forgotten_and_an_unread_one_kept() {
 }
 
 #[test]
-fn a_falco_entry_sysdig_no_longer_has_is_forgotten_and_an_unread_one_kept() {
+fn a_falco_entry_sysdig_no_longer_lists_is_forgotten_and_an_unread_one_kept() {
     let record = falco_record(&[("macro", "m", false, "7", &[41])]);
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record.clone())]);
+    // A 404, and the name lookup no longer lists the id.
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/groups?name=m") => (200, json!([])),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(
+        stand.seen(),
+        [
+            "GET /api/secure/falco/macros/7",
+            "GET /api/secure/falco/macros/groups?name=m"
+        ]
+    );
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("7", "deleted")]);
+    assert!(!ws.path().join(FALCO_RECORD).exists());
+    // A 404 the lookup cannot confirm (it 404s too: a wrong base URL) keeps
+    // the entry.
     let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record.clone())]);
     let stand = Stand::new(|_, _| not_found());
     let report = retire(ws.path(), &stand);
-    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
-    assert_eq!(stand.seen(), ["GET /api/secure/falco/macros/7"]);
-    assert_eq!(outcomes(&report, "staging_retired"), [pair("7", "deleted")]);
-    assert!(!ws.path().join(FALCO_RECORD).exists());
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(ws.path().join(FALCO_RECORD).exists());
     // An answer that does not read is a failure, never gone or left.
     let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record)]);
     let stand = Stand::new(|_, _| (200, json!("not an entry")));

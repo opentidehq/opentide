@@ -33,6 +33,8 @@
 //! append the same run deletes. A fact that cannot be read fails the whole
 //! record: nothing is planned, and it stays as it was.
 
+use std::collections::BTreeSet;
+
 use super::inflight::{Change, FalcoId, FalcoRecord, MacroKey, MacrosRecord};
 use super::retire::{Action, Answer, Left, Outcome};
 use crate::sysdig_falco::Key;
@@ -94,6 +96,11 @@ pub struct NamedFacts<'f, K> {
     pub tip_holds: &'f dyn Fn(&K) -> Answer,
     /// Whether the tenant's state file names the key, or (Sysdig) the id.
     pub owned_elsewhere: &'f dyn Fn(&K, Option<&str>) -> Answer,
+    /// (Sysdig) Whether the tenant's state file binds the id, under any key:
+    /// a displaced or duplicate id is left only then. Its key alone proves
+    /// nothing: the fold displaces an id because the state file holds that
+    /// key with another one.
+    pub id_bound: &'f dyn Fn(&str) -> Answer,
 }
 
 /// One entry as the generic plan sees it.
@@ -162,12 +169,15 @@ fn fate<K: Clone>(
     }))
 }
 
+/// A displaced or duplicate id's retirement: deleted unless it is bound
+/// again, by the state file or by an entry of the record (*record_bound*).
 fn id_retirement(
     id: &FalcoId,
     held: NamedHeld,
     facts: &NamedFacts<'_, Key>,
+    record_bound: &BTreeSet<&str>,
 ) -> Result<NamedRetirement<Key>, String> {
-    let action = if (facts.owned_elsewhere)(&id.key, Some(&id.id))? {
+    let action = if record_bound.contains(id.id.as_str()) || (facts.id_bound)(&id.id)? {
         Action::Leave(Left::OwnedElsewhere)
     } else {
         Action::Delete
@@ -208,14 +218,30 @@ pub fn plan_falco(
             }
         }
     }
-    // Appends before bases: a base is refused while an append remains.
-    retirements.sort_by_key(|retirement| !retirement.key.append);
+    let record_bound: BTreeSet<&str> = record
+        .entries
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
     for id in &record.displaced {
-        retirements.push(id_retirement(id, NamedHeld::Displaced, facts)?);
+        retirements.push(id_retirement(
+            id,
+            NamedHeld::Displaced,
+            facts,
+            &record_bound,
+        )?);
     }
     for id in &record.duplicates {
-        retirements.push(id_retirement(id, NamedHeld::Duplicate, facts)?);
+        retirements.push(id_retirement(
+            id,
+            NamedHeld::Duplicate,
+            facts,
+            &record_bound,
+        )?);
     }
+    // Appends before bases, displaced and duplicate ids too: a base is
+    // refused while an append remains.
+    retirements.sort_by_key(|retirement| !retirement.key.append);
     Ok(NamedPlan {
         record: next,
         retirements,

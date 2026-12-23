@@ -714,8 +714,21 @@ impl Client<'_> {
         };
         let kind = key.kind.as_str();
         let Some(held) = self.get_entry(key.kind, id).await? else {
-            return Ok(StagedRetire::Gone);
+            return self.confirm_gone(&key, id).await;
         };
+        // An answer that is not this entry (`200 {}`, another id) proves
+        // nothing: the entry is kept, not left and forgotten.
+        if held.id_text() != *id || held.name.is_empty() {
+            return Ok(StagedRetire::Failed(
+                FAILED,
+                format!(
+                    "read {kind} {id}: Sysdig's answer is not that {kind} (id {}, name '{}'); it \
+                     is not deleted",
+                    held.id_text(),
+                    held.name
+                ),
+            ));
+        }
         if held.name != key.name || held.append != key.append {
             return Ok(StagedRetire::Left(format!(
                 "{kind} id {id} is '{}' (append: {}) on the tenant, but the state records '{}' \
@@ -748,8 +761,31 @@ impl Client<'_> {
                 ));
             }
         }
-        Ok(if self.delete_entry(key.kind, id).await? {
-            StagedRetire::Deleted
+        if self.delete_entry(key.kind, id).await? {
+            Ok(StagedRetire::Deleted)
+        } else {
+            self.confirm_gone(&key, id).await
+        }
+    }
+
+    /// A `404` for the entry *id* is gone only when the name lookup, which
+    /// answered, no longer lists it: a wrong base URL or a proxy's route
+    /// answers `404` too, and would forget a live entry.
+    async fn confirm_gone(&self, key: &Key, id: &str) -> Result<StagedRetire, Failure> {
+        let listed = self
+            .entries_named(key.kind, &key.name)
+            .await?
+            .iter()
+            .any(|entry| entry.id_text() == id);
+        Ok(if listed {
+            StagedRetire::Failed(
+                FAILED,
+                format!(
+                    "{} {id} answered 404, but Sysdig still lists it under '{}'; it is kept",
+                    key.kind.as_str(),
+                    key.name
+                ),
+            )
         } else {
             StagedRetire::Gone
         })
@@ -1238,18 +1274,69 @@ mod tests {
 
     #[test]
     fn a_staged_entry_sysdig_no_longer_has_is_gone() {
-        let routes = vec![("GET", MACRO, 404, json!({})), deleted(MACRO)];
+        let routes = vec![
+            ("GET", MACRO, 404, json!({})),
+            read(GROUPS, json!([entry(8, "m", true, "Secure UI")])),
+            deleted(MACRO),
+        ];
         let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
         assert_eq!(result.unwrap(), StagedRetire::Gone);
-        assert_eq!(requests, [READ]);
+        assert_eq!(requests, [READ, LOOKUP]);
     }
 
     #[test]
     fn a_staged_entry_gone_before_its_delete_is_gone() {
-        let routes = vec![read(MACRO, held(true)), ("DELETE", MACRO, 404, json!({}))];
+        let routes = vec![
+            read(MACRO, held(true)),
+            ("DELETE", MACRO, 404, json!({})),
+            read(GROUPS, json!([])),
+        ];
         let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
         assert_eq!(result.unwrap(), StagedRetire::Gone);
-        assert_eq!(requests, [READ, DELETE]);
+        assert_eq!(requests, [READ, DELETE, LOOKUP]);
+    }
+
+    #[test]
+    fn a_404_the_name_lookup_contradicts_or_cannot_confirm_keeps_the_entry() {
+        // A route that is not Sysdig's answers 404 for the entry, and the
+        // lookup still lists it.
+        let still = json!([held(true)]);
+        let routes = vec![("GET", MACRO, 404, json!({})), read(GROUPS, still.clone())];
+        let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        let (code, message) = failed(result);
+        assert_eq!(code, FAILED);
+        assert!(message.contains("still lists it"), "{message}");
+        assert_eq!(requests, [READ, LOOKUP]);
+        let routes = vec![
+            read(MACRO, held(true)),
+            ("DELETE", MACRO, 404, json!({})),
+            read(GROUPS, still),
+        ];
+        let (result, _) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        assert_eq!(failed(result).0, FAILED);
+        // The lookup 404s too (a wrong base URL): kept.
+        let routes = vec![
+            ("GET", MACRO, 404, json!({})),
+            ("GET", GROUPS, 404, json!({})),
+        ];
+        let (result, _) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+        failed(result);
+    }
+
+    #[test]
+    fn an_answer_that_is_not_the_entry_keeps_it() {
+        for answer in [
+            json!({}),
+            entry(70, "m", true, "Secure UI"),
+            entry(7, "", true, "Secure UI"),
+        ] {
+            let routes = vec![read(MACRO, answer.clone()), deleted(MACRO)];
+            let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
+            let (code, message) = failed(result);
+            assert_eq!(code, FAILED, "{answer}");
+            assert!(message.contains("not that macro"), "{message}");
+            assert_eq!(requests, [READ]);
+        }
     }
 
     #[test]

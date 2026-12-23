@@ -723,10 +723,10 @@ Each record is written as the deletes leave it, and removed once it holds nothin
 
 - The tenant's state file (`.opentide/states/sysdig-falco/` or `.opentide/states/splunk-macros/`) names neither its key nor, for Sysdig, its id. Otherwise it is left (`bound elsewhere`).
 - On a tenant that accepts `RELEASE`, the tip's `sysdig.toml` or `splunk.toml` does not define the key for that tenant. Otherwise it is left (`deployed by the default branch`). A file with an issue fails the record.
-- Sysdig reads the entry by id and finds the recorded name and append flag, and an entry Sysdig does not manage. Otherwise it is left. A base is deleted after its own appends, and is kept (failed) while another append is on it.
-- Splunk finds the stanza removable (one its app ships is left) and called by no saved search or macro. A called one is kept (failed) for the next run.
+- Sysdig reads the entry by id and finds the recorded name and append flag, and an entry Sysdig does not manage. Otherwise it is left. An answer that is not that entry (no id, another id, no name) is a failure. A `404` counts as gone only when Sysdig's lookup of the name (`groups?name=`) answers and no longer lists the id; a lookup that fails or still lists it keeps the entry (failed), so a wrong URL or a proxy's `404` forgets nothing. A base is deleted after its own appends, and is kept (failed) while another append is on it.
+- Splunk finds the stanza removable (one its app ships is left) and called by no saved search or macro. A called one is kept (failed) for the next run. Only Splunk's own not-found (`404`, "Could not find object") is gone; an answer with no entry for the stanza, or only another app's, is a failure.
 
-A Sysdig `displaced` or `duplicates` id is deleted after the same ownership checks, without the `RELEASE` guard. A `PREVIEW`-only tenant's entry that only merged changes hold is pruned once the tip no longer defines it there, as a rule's binding is. A change item of a name-keyed record has no `version`, so a change the forge did not answer goes stale by its age alone.
+A Sysdig `displaced` or `duplicates` id is deleted after the same ownership checks, without the `RELEASE` guard, and is left only when the state file or one of the record's entries binds that id again: the state file holding its key under another id is why the fold displaced it. Appends go before bases, entries and listed ids alike. A `PREVIEW`-only tenant's entry that only merged changes hold is pruned once the tip no longer defines it there, as a rule's binding is. A change item of a name-keyed record has no `version`, so a change the forge did not answer goes stale by its age alone.
 
 ### deploy metadata
 
