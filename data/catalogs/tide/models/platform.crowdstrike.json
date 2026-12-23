@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CrowdstrikeConfig",
+  "type": "object",
+  "properties": {
+    "contributors": {
+      "description": "Platform contributors.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "details": {
+      "description": "Correlation outcome, trigger mode, and alert metadata.",
+      "$ref": "#/$defs/CrowdstrikeDetails"
+    },
+    "enabled": {
+      "description": "Whether this platform block is active.",
+      "type": "boolean",
+      "default": false
+    },
+    "flags": {
+      "description": "Platform flags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "name": {
+      "description": "Platform-specific rule name.",
+      "type": "string",
+      "default": ""
+    },
+    "query": {
+      "description": "Correlation filter. Multiline. Sent as the rule `filter`.",
+      "type": "string",
+      "tide.template.multiline": true,
+      "tide.template.spacer": true
+    },
+    "schedule": {
+      "description": "How often the correlation search runs and how far it looks back.",
+      "$ref": "#/$defs/CrowdstrikeSchedule"
+    },
+    "schema": {
+      "description": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.required": true
+    },
+    "status": {
+      "description": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+      "type": "string"
+    },
+    "tenants": {
+      "description": "Target tenant identifiers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "details",
+    "schedule",
+    "query"
+  ],
+  "$defs": {
+    "CrowdstrikeDetails": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "Falcon description. Deploy uses the Tide rule `description` when omitted,\nand appends the opentide marker line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Falcon rule name. Deploy uses the Tide rule `name` when omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "description": "`detection` or `incident`, any case. Deploy lowercases the value.",
+          "type": "string"
+        },
+        "severity": {
+          "description": "`Informational`, `Low`, `Medium`, `High`, or `Critical`. Deploy uses\n`response.alert_severity` when omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tactic": {
+          "description": "Falcon tactic. Sent as given; an update sends `\"\"` when omitted (see Deploy).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "technique": {
+          "description": "Falcon technique. Sent as given; an update sends `\"\"` when omitted (see Deploy).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trigger": {
+          "description": "`verbose` or `summary`, any case. Deploy lowercases the value.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "trigger",
+        "outcome"
+      ]
+    },
+    "CrowdstrikeSchedule": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "description": "Stop running at this UTC time.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frequency": {
+          "description": "Run interval. Deploy sends it as `@every <frequency>` (`@every 1h`).",
+          "type": "string"
+        },
+        "lookback": {
+          "description": "How far back each run searches. Sent as the search lookback.",
+          "type": "string"
+        },
+        "start": {
+          "description": "Do not run before this UTC time.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "frequency",
+        "lookback"
+      ]
+    }
+  }
+}

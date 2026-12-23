@@ -30,16 +30,11 @@
 use std::sync::OnceLock;
 
 use opentide_core::json::{Json, Object};
-use schemars::JsonSchema;
+use schemars::Schema;
 use serde_json::Value;
 
 use super::{Finding, Severity};
-use crate::generate::schema::model_schema;
-use crate::objects::platform::{
-    BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
-    ExabeamConfig, GoogleSecopsConfig, GraylogConfig, HarfangLabConfig, MicrosoftDefenderConfig,
-    SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
-};
+use crate::generate::model_schemas::platform_schema;
 use crate::platforms::PlatformId;
 
 mod edit;
@@ -745,17 +740,17 @@ enum Kind<'s> {
 impl<'s> Shape<'s> {
     /// The cached shape of `platform`'s block.
     fn of(platform: PlatformId) -> Shape<'static> {
-        static SCHEMAS: OnceLock<Vec<Value>> = OnceLock::new();
-        let schemas =
-            SCHEMAS.get_or_init(|| PlatformId::ALL.iter().map(|id| block_schema(*id)).collect());
-        let index = PlatformId::ALL
+        // Each read on its first use: a workspace reads the blocks of its own platforms.
+        static SCHEMAS: [OnceLock<Value>; PlatformId::ALL.len()] =
+            [const { OnceLock::new() }; PlatformId::ALL.len()];
+        let schema = PlatformId::ALL
             .iter()
             .position(|id| *id == platform)
-            .unwrap_or_default();
-        Shape {
-            platform,
-            schema: schemas.get(index).unwrap_or(&Value::Null),
-        }
+            .and_then(|index| SCHEMAS.get(index))
+            .map_or(&Value::Null, |cell| {
+                cell.get_or_init(|| block_schema(platform))
+            });
+        Shape { platform, schema }
     }
 
     fn root(self) -> Kind<'s> {
@@ -978,25 +973,7 @@ fn article(kind: &str) -> &'static str {
 
 /// The JSON Schema of `platform`'s block model.
 fn block_schema(platform: PlatformId) -> Value {
-    fn schema<T: JsonSchema>() -> Value {
-        serde_json::to_value(model_schema::<T>()).unwrap_or(Value::Null)
-    }
-    match platform {
-        PlatformId::Sentinel => schema::<SentinelConfig>(),
-        PlatformId::MicrosoftDefender => schema::<MicrosoftDefenderConfig>(),
-        PlatformId::Splunk => schema::<SplunkConfig>(),
-        PlatformId::SentinelOne => schema::<SentinelOneConfig>(),
-        PlatformId::Crowdstrike => schema::<CrowdstrikeConfig>(),
-        PlatformId::Harfanglab => schema::<HarfangLabConfig>(),
-        PlatformId::CarbonBlackCloud => schema::<CarbonBlackConfig>(),
-        PlatformId::Elastic => schema::<ElasticConfig>(),
-        PlatformId::Sysdig => schema::<SysdigConfig>(),
-        PlatformId::Bitdefender => schema::<BitdefenderConfig>(),
-        PlatformId::Exabeam => schema::<ExabeamConfig>(),
-        PlatformId::GoogleSecops => schema::<GoogleSecopsConfig>(),
-        PlatformId::Graylog => schema::<GraylogConfig>(),
-        PlatformId::Datadog => schema::<DatadogConfig>(),
-    }
+    platform_schema(platform.as_str()).map_or(Value::Null, Schema::to_value)
 }
 
 #[cfg(test)]

@@ -1,0 +1,554 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BacktestConfiguration",
+  "description": "One `backtest.toml` file (`backtest.policy::1.0`).",
+  "type": "object",
+  "properties": {
+    "backtest": {
+      "description": "How much to measure.",
+      "$ref": "#/$defs/BacktestTable",
+      "default": {
+        "max_exception_days": null,
+        "max_queries_per_rule": null,
+        "timeout": null,
+        "window": null
+      }
+    },
+    "budget": {
+      "description": "The default budget.",
+      "$ref": "#/$defs/BudgetTable",
+      "default": {
+        "breach": null,
+        "daily_mean": null,
+        "daily_peak": null,
+        "estimated_breach": null,
+        "grandfather": null,
+        "max_increase": null,
+        "unmeasured": null
+      }
+    },
+    "exceptions": {
+      "description": "Reviewed, expiring budgets for single rules.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExceptionEntry"
+      }
+    },
+    "overrides": {
+      "description": "Budgets for the results their conditions match, applied top to bottom.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/OverrideEntry"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "BacktestTable": {
+      "description": "`[backtest]`: how much to measure.",
+      "type": "object",
+      "properties": {
+        "max_exception_days": {
+          "description": "The furthest an exception's `expires` may be from today, 1 to 365.\nDefault 90.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "maximum": 365,
+          "minimum": 1
+        },
+        "max_queries_per_rule": {
+          "description": "Queries per rule per tenant before runs are sampled; at least 1.\nDefault 200.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "maximum": 4294967295,
+          "minimum": 1
+        },
+        "timeout": {
+          "description": "Wall-clock bound for the whole command: a positive whole number and\n`m`, `h` or `d`. Default `\"30m\"`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "pattern": "^[1-9][0-9]*[mhd]$"
+        },
+        "window": {
+          "description": "Length of the window: whole days, `\"1d\"` to `\"90d\"`. Default `\"14d\"`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "pattern": "^([1-9]|[1-8][0-9]|90)d$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BudgetTable": {
+      "description": "`[budget]`: the limits of every rule on every tenant, unless an override\nor an exception says otherwise.",
+      "type": "object",
+      "properties": {
+        "breach": {
+          "description": "The level of a result over this budget. Default `\"warning\"`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error",
+            null
+          ]
+        },
+        "daily_mean": {
+          "description": "Mean alerts a day over the window, from 0. Default 5.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0
+        },
+        "daily_peak": {
+          "description": "Alerts on the busiest whole UTC day, a whole number from 0. Default 25.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0
+        },
+        "estimated_breach": {
+          "description": "The level of an over-budget estimate, never above `breach`. Default:\nas `breach`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error",
+            null
+          ]
+        },
+        "grandfather": {
+          "description": "Hold a rule already over budget on the base to \"no worse\". Default\n`true`.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "max_increase": {
+          "description": "Alerts a day a change may add to `daily_mean` over its base, from 0.\nNot checked when no table sets it.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0
+        },
+        "unmeasured": {
+          "description": "The level of a result that could not be counted reliably. Default: as\n`breach`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error",
+            null
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ConditionsTable": {
+      "description": "An override's `conditions`: a result matches when every key set matches,\nand a key matches when any of its values does. At least one key, each\nwith at least one value.",
+      "type": "object",
+      "properties": {
+        "flags": {
+          "description": "Any one of these flags on the block.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "platforms": {
+          "description": "Platform ids.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "severity": {
+          "description": "`Informational`, `Low`, `Medium`, `High` or `Critical` (exact case).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "status": {
+          "description": "The block's own status names (`DEVELOPMENT`, `PRODUCTION`, ...).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "tenants": {
+          "description": "Tenant names, on any platform unless `platforms` narrows it.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "ExceptionEntry": {
+      "description": "One `[[exceptions]]` entry: a reviewed, expiring budget for one rule.",
+      "type": "object",
+      "properties": {
+        "breach": {
+          "description": "The level of a result over this budget; `\"off\"` lifts every limit.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error",
+            null
+          ]
+        },
+        "daily_mean": {
+          "description": "Mean alerts a day while the exception lasts, from 0.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0
+        },
+        "daily_peak": {
+          "description": "Alerts on the busiest whole UTC day while the exception lasts, from 0.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0
+        },
+        "estimated_breach": {
+          "description": "The level of an over-budget estimate, never above `breach`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error",
+            null
+          ]
+        },
+        "expires": {
+          "description": "The last day it applies, at most `max_exception_days` from today.",
+          "type": "string",
+          "format": "date"
+        },
+        "grandfather": {
+          "description": "Hold a rule already over budget on the base to \"no worse\".",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "max_increase": {
+          "description": "Alerts a day a change may add to `daily_mean`, from 0.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0
+        },
+        "name": {
+          "description": "Unique in the file; a ticket id works well. Replaces the entry of the\nsame name in an earlier layer, whole.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "owner": {
+          "description": "Who answers for it.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "reason": {
+          "description": "Why the volume is acceptable.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "rule": {
+          "description": "One rule's UUID, lower-case.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "tenants": {
+          "description": "Narrows the exception to these tenants; every tenant when absent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "unmeasured": {
+          "description": "The level of a result that could not be counted reliably.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error",
+            null
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "daily_mean"
+          ]
+        },
+        {
+          "required": [
+            "daily_peak"
+          ]
+        },
+        {
+          "required": [
+            "max_increase"
+          ]
+        },
+        {
+          "required": [
+            "breach"
+          ]
+        },
+        {
+          "required": [
+            "unmeasured"
+          ]
+        },
+        {
+          "required": [
+            "estimated_breach"
+          ]
+        },
+        {
+          "required": [
+            "grandfather"
+          ]
+        }
+      ],
+      "required": [
+        "name",
+        "rule",
+        "reason",
+        "owner",
+        "expires"
+      ]
+    },
+    "OverrideEntry": {
+      "description": "One `[[overrides]]` entry: budget keys for the results its conditions\nmatch, applied in file order.",
+      "type": "object",
+      "properties": {
+        "breach": {
+          "description": "The level of a result over this budget.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error",
+            null
+          ]
+        },
+        "conditions": {
+          "description": "Which results it applies to.",
+          "$ref": "#/$defs/ConditionsTable"
+        },
+        "daily_mean": {
+          "description": "Mean alerts a day, from 0.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0
+        },
+        "daily_peak": {
+          "description": "Alerts on the busiest whole UTC day, from 0.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0
+        },
+        "estimated_breach": {
+          "description": "The level of an over-budget estimate, never above `breach`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error",
+            null
+          ]
+        },
+        "grandfather": {
+          "description": "Hold a rule already over budget on the base to \"no worse\".",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "max_increase": {
+          "description": "Alerts a day a change may add to `daily_mean`, from 0.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "minimum": 0
+        },
+        "name": {
+          "description": "Unique in the file; names the override in reports and replaces the\nentry of the same name in an earlier layer, whole.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "unmeasured": {
+          "description": "The level of a result that could not be counted reliably.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "error",
+            null
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "daily_mean"
+          ]
+        },
+        {
+          "required": [
+            "daily_peak"
+          ]
+        },
+        {
+          "required": [
+            "max_increase"
+          ]
+        },
+        {
+          "required": [
+            "breach"
+          ]
+        },
+        {
+          "required": [
+            "unmeasured"
+          ]
+        },
+        {
+          "required": [
+            "estimated_breach"
+          ]
+        },
+        {
+          "required": [
+            "grandfather"
+          ]
+        }
+      ],
+      "required": [
+        "name",
+        "conditions"
+      ]
+    }
+  }
+}
