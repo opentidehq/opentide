@@ -5,7 +5,8 @@ use vstd::prelude::*;
 verus! {
 
 /// "A predicate is `true`, `false` or `unknown`."
-pub ghost enum Truth {
+#[derive(Clone, Copy)]
+pub enum Truth {
     /// "A filter keeps a row when its predicate is `true`."
     True,
     /// It is not.

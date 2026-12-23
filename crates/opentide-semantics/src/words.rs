@@ -1,5 +1,8 @@
 //! The words a module's options take. Those of an option that may be open say
 //! how an environment writes them ([`Word`]).
+//!
+//! They are types an implementation can hold as well, so that its options are
+//! the definition's; nothing here runs.
 
 use vstd::prelude::*;
 
@@ -57,7 +60,8 @@ impl Word for Truth {
 }
 
 /// What a row with a missing key does.
-pub ghost enum MissingKey {
+#[derive(Clone, Copy)]
+pub enum MissingKey {
     /// "A value like any other, equal to itself."
     Same,
     /// The row "is not in the result, nor read".
@@ -77,7 +81,8 @@ impl Word for MissingKey {
 }
 
 /// "What a key of several values does."
-pub ghost enum ListKey {
+#[derive(Clone, Copy)]
+pub enum ListKey {
     /// "It is one value."
     Whole,
     /// "It counts as missing."
@@ -97,7 +102,8 @@ impl Word for ListKey {
 }
 
 /// Which ends belong to a window.
-pub ghost enum Edges {
+#[derive(Clone, Copy)]
+pub enum Edges {
     /// Both.
     Closed,
     /// The first.
@@ -120,7 +126,8 @@ impl Word for Edges {
 }
 
 /// Which time of an event a window is of.
-pub ghost enum Clock {
+#[derive(Clone, Copy)]
+pub enum Clock {
     /// When it happened.
     Time,
     /// When it became searchable.
@@ -137,7 +144,8 @@ impl Word for Clock {
 }
 
 /// The direction of an order.
-pub ghost enum Dir {
+#[derive(Clone, Copy)]
+pub enum Dir {
     /// The least first.
     Asc,
     /// The greatest first.
@@ -154,7 +162,8 @@ impl Word for Dir {
 }
 
 /// Where a missing value stands in an order.
-pub ghost enum Place {
+#[derive(Clone, Copy)]
+pub enum Place {
     /// First, whatever the direction.
     First,
     /// Last.
@@ -171,7 +180,8 @@ impl Word for Place {
 }
 
 /// Whether something stays.
-pub ghost enum DropKeep {
+#[derive(Clone, Copy)]
+pub enum DropKeep {
     /// It goes.
     Drop,
     /// It stays.
@@ -188,7 +198,8 @@ impl Word for DropKeep {
 }
 
 /// What `expand` makes of a map.
-pub ghost enum Maps {
+#[derive(Clone, Copy)]
+pub enum Maps {
     /// One element.
     One,
     /// "One row per key, each a map of one key."
@@ -205,7 +216,8 @@ impl Word for Maps {
 }
 
 /// What `max_groups` does to the groups that stay.
-pub ghost enum PastGroups {
+#[derive(Clone, Copy)]
+pub enum PastGroups {
     /// They are whole.
     Whole,
     /// They "may lack rows".
@@ -222,7 +234,8 @@ impl Word for PastGroups {
 }
 
 /// "Whether no input still gives a row."
-pub ghost enum OnEmpty {
+#[derive(Clone, Copy)]
+pub enum OnEmpty {
     /// It does.
     Row,
     /// It does not.
@@ -239,7 +252,8 @@ impl Word for OnEmpty {
 }
 
 /// "What a distance equal to the limit does."
-pub ghost enum Edge {
+#[derive(Clone, Copy)]
+pub enum Edge {
     /// It is within the limit.
     Stays,
     /// It is past it.
@@ -256,7 +270,8 @@ impl Word for Edge {
 }
 
 /// What rows tied with the last one kept do.
-pub ghost enum KeepTies {
+#[derive(Clone, Copy)]
+pub enum KeepTies {
     /// "The engine picks."
     Pick,
     /// They all stay.
@@ -273,7 +288,8 @@ impl Word for KeepTies {
 }
 
 /// What the rows past a `keep` do.
-pub ghost enum PastKeep {
+#[derive(Clone, Copy)]
+pub enum PastKeep {
     /// They are cut.
     Cut,
     /// "The run gives no rows."
@@ -293,7 +309,8 @@ impl Word for PastKeep {
 }
 
 /// What the input rows past the `max` of an `apply` do.
-pub ghost enum PastApply {
+#[derive(Clone, Copy)]
+pub enum PastApply {
     /// They are not run.
     Cut,
     /// The run gives no rows.
@@ -310,7 +327,8 @@ impl Word for PastApply {
 }
 
 /// "Whose value stays" when a column is on both sides, unless it is missing.
-pub ghost enum Clash {
+#[derive(Clone, Copy)]
+pub enum Clash {
     /// The left's.
     Left,
     /// The right's.
@@ -327,7 +345,8 @@ impl Word for Clash {
 }
 
 /// How tied rows stand in a sequence.
-pub ghost enum StepTies {
+#[derive(Clone, Copy)]
+pub enum StepTies {
     /// "Never in order."
     Apart,
     /// "In every order."
@@ -347,7 +366,8 @@ impl Word for StepTies {
 }
 
 /// "Which occurrences are output."
-pub ghost enum PickKind {
+#[derive(Clone, Copy)]
+pub enum PickKind {
     /// "All occurrences."
     Every,
     /// "Per key, one that the engine picks."
@@ -367,7 +387,8 @@ impl Word for PickKind {
 }
 
 /// What a deviation is of.
-pub ghost enum Over {
+#[derive(Clone, Copy)]
+pub enum Over {
     /// A sample: n - 1.
     Sample,
     /// The whole population: n.
@@ -384,7 +405,8 @@ impl Word for Over {
 }
 
 /// "What a sample of one value gives."
-pub ghost enum OfOne {
+#[derive(Clone, Copy)]
+pub enum OfOne {
     /// No value.
     Missing,
     /// 0.
@@ -401,7 +423,8 @@ impl Word for OfOne {
 }
 
 /// How a percentile is read.
-pub ghost enum Method {
+#[derive(Clone, Copy)]
+pub enum Method {
     /// The value at the nearest rank.
     Nearest,
     /// Between the two around it.
@@ -418,7 +441,8 @@ impl Word for Method {
 }
 
 /// How many must match.
-pub ghost enum Quantor {
+#[derive(Clone, Copy)]
+pub enum Quantor {
     /// One.
     Any,
     /// Every one.
@@ -435,7 +459,8 @@ impl Word for Quantor {
 }
 
 /// What a pattern must match.
-pub ghost enum Span {
+#[derive(Clone, Copy)]
+pub enum Span {
     /// "The whole text."
     Whole,
     /// "Anywhere."
@@ -452,7 +477,8 @@ impl Word for Span {
 }
 
 /// What stands for any text in a glob.
-pub ghost enum Wildcards {
+#[derive(Clone, Copy)]
+pub enum Wildcards {
     /// `*` any run, `?` one character.
     StarMark,
     /// `*` only.
@@ -472,7 +498,8 @@ impl Word for Wildcards {
 }
 
 /// Whose regular expressions.
-pub ghost enum Dialect {
+#[derive(Clone, Copy)]
+pub enum Dialect {
     /// RE2's.
     Re2,
     /// PCRE's.
@@ -501,7 +528,8 @@ impl Word for Dialect {
 }
 
 /// How a value's words must stand in the text.
-pub ghost enum WordPart {
+#[derive(Clone, Copy)]
+pub enum WordPart {
     /// As written, and no word crosses either end.
     Whole,
     /// No word crosses its start.
@@ -527,7 +555,8 @@ impl Word for WordPart {
 }
 
 /// What letter case does.
-pub ghost enum Case {
+#[derive(Clone, Copy)]
+pub enum Case {
     /// It counts.
     Exact,
     /// A to Z are a to z.
@@ -550,7 +579,8 @@ impl Word for Case {
 }
 
 /// What both sides of a test are converted to.
-pub ghost enum As {
+#[derive(Clone, Copy)]
+pub enum As {
     /// A number.
     Number,
     /// A text.
@@ -579,7 +609,8 @@ impl Word for As {
 }
 
 /// What a tested list of several values does.
-pub ghost enum Elements {
+#[derive(Clone, Copy)]
+pub enum Elements {
     /// "Some element matches."
     Any,
     /// "Every element does."
@@ -602,7 +633,8 @@ impl Word for Elements {
 }
 
 /// What the alerts past a cap do.
-pub ghost enum PastCap {
+#[derive(Clone, Copy)]
+pub enum PastCap {
     /// They are lost.
     Drop,
     /// One more alert holds them.
@@ -625,7 +657,8 @@ impl Word for PastCap {
 }
 
 /// What the length of a text counts.
-pub ghost enum TextUnit {
+#[derive(Clone, Copy)]
+pub enum TextUnit {
     /// UTF-8 bytes.
     Byte,
     /// UTF-16 code units.
@@ -645,7 +678,8 @@ impl Word for TextUnit {
 }
 
 /// Which end of a text.
-pub ghost enum TextSide {
+#[derive(Clone, Copy)]
+pub enum TextSide {
     /// Both.
     Both,
     /// The start.
@@ -665,7 +699,8 @@ impl Word for TextSide {
 }
 
 /// What a pattern that does not match gives.
-pub ghost enum NoMatch {
+#[derive(Clone, Copy)]
+pub enum NoMatch {
     /// No value.
     Missing,
     /// An empty text, or an empty list.
@@ -682,7 +717,8 @@ impl Word for NoMatch {
 }
 
 /// What a text past a length gives.
-pub ghost enum PastLength {
+#[derive(Clone, Copy)]
+pub enum PastLength {
     /// Its start.
     Cut,
     /// No value.
@@ -699,7 +735,8 @@ impl Word for PastLength {
 }
 
 /// What a conversion that fails gives.
-pub ghost enum OnFail {
+#[derive(Clone, Copy)]
+pub enum OnFail {
     /// No value.
     Missing,
     /// "Fails the run."
@@ -716,7 +753,8 @@ impl Word for OnFail {
 }
 
 /// What a URL with a broken escape gives.
-pub ghost enum OnUrlFail {
+#[derive(Clone, Copy)]
+pub enum OnUrlFail {
     /// No value.
     Missing,
     /// Fails the run.
@@ -736,7 +774,8 @@ impl Word for OnUrlFail {
 }
 
 /// What a whole number does with a fraction.
-pub ghost enum Fraction {
+#[derive(Clone, Copy)]
+pub enum Fraction {
     /// It is cut off, towards zero.
     Cut,
     /// It goes down.
@@ -759,7 +798,8 @@ impl Word for Fraction {
 }
 
 /// What a division gives.
-pub ghost enum Quotient {
+#[derive(Clone, Copy)]
+pub enum Quotient {
     /// A real number.
     Real,
     /// A whole one, towards zero.
@@ -779,7 +819,8 @@ impl Word for Quotient {
 }
 
 /// Which whole division a remainder is of.
-pub ghost enum Whole {
+#[derive(Clone, Copy)]
+pub enum Whole {
     /// The one towards zero.
     Truncate,
     /// The one that goes down.
@@ -796,7 +837,8 @@ impl Word for Whole {
 }
 
 /// Where a half is rounded to.
-pub ghost enum Half {
+#[derive(Clone, Copy)]
+pub enum Half {
     /// Away from zero.
     Away,
     /// To the even neighbour.
@@ -816,7 +858,8 @@ impl Word for Half {
 }
 
 /// What a `+` of a URL becomes.
-pub ghost enum Plus {
+#[derive(Clone, Copy)]
+pub enum Plus {
     /// It stays.
     Keep,
     /// A space.
@@ -833,7 +876,8 @@ impl Word for Plus {
 }
 
 /// Which rows a join gives.
-pub ghost enum JoinKind {
+#[derive(Clone, Copy)]
+pub enum JoinKind {
     /// The pairs.
     Inner,
     /// And the left rows alone.
@@ -849,7 +893,8 @@ pub ghost enum JoinKind {
 }
 
 /// How a box plan answers.
-pub ghost enum BoxRows {
+#[derive(Clone, Copy)]
+pub enum BoxRows {
     /// "Each input row gives one row."
     Each,
     /// "Some of them do."
@@ -859,7 +904,8 @@ pub ghost enum BoxRows {
 }
 
 /// What a box's answer depends on.
-pub ghost enum Depends {
+#[derive(Clone, Copy)]
+pub enum Depends {
     /// Its arguments.
     Args,
     /// The rows of its group.
@@ -871,7 +917,8 @@ pub ghost enum Depends {
 }
 
 /// "Whether equal inputs give equal answers."
-pub ghost enum Repeats {
+#[derive(Clone, Copy)]
+pub enum Repeats {
     /// They do.
     Always,
     /// Within one run.
@@ -881,7 +928,8 @@ pub ghost enum Repeats {
 }
 
 /// What a box does when it fails.
-pub ghost enum OnFailure {
+#[derive(Clone, Copy)]
+pub enum OnFailure {
     /// It gives no value.
     Missing,
     /// The row goes.
@@ -891,7 +939,8 @@ pub ghost enum OnFailure {
 }
 
 /// What an alert is about.
-pub ghost enum Unit {
+#[derive(Clone, Copy)]
+pub enum Unit {
     /// The run's rows.
     Run,
     /// Each row.
@@ -903,7 +952,8 @@ pub ghost enum Unit {
 }
 
 /// How a count is compared.
-pub ghost enum TriggerOp {
+#[derive(Clone, Copy)]
+pub enum TriggerOp {
     /// Greater.
     Gt,
     /// Greater or equal.
@@ -919,7 +969,8 @@ pub ghost enum TriggerOp {
 }
 
 /// The types a value is cast to.
-pub ghost enum Kind {
+#[derive(Clone, Copy)]
+pub enum Kind {
     /// `true` or `false`.
     Bool,
     /// A whole number.
@@ -941,7 +992,8 @@ pub ghost enum Kind {
 }
 
 /// What a difference of dates counts.
-pub ghost enum DateUnit {
+#[derive(Clone, Copy)]
+pub enum DateUnit {
     /// Seconds.
     Second,
     /// Minutes.
@@ -959,7 +1011,8 @@ pub ghost enum DateUnit {
 }
 
 /// How it counts them.
-pub ghost enum DateCount {
+#[derive(Clone, Copy)]
+pub enum DateCount {
     /// "Whole units passed."
     Elapsed,
     /// "Unit boundaries crossed."
@@ -967,7 +1020,8 @@ pub ghost enum DateCount {
 }
 
 /// A part of a date.
-pub ghost enum DatePart {
+#[derive(Clone, Copy)]
+pub enum DatePart {
     /// The year.
     Year,
     /// The month, from 1.
@@ -987,7 +1041,8 @@ pub ghost enum DatePart {
 }
 
 /// How a negative number is written.
-pub ghost enum Negative {
+#[derive(Clone, Copy)]
+pub enum Negative {
     /// With a sign.
     Sign,
     /// As its complement in 32 bits.
@@ -997,7 +1052,8 @@ pub ghost enum Negative {
 }
 
 /// The digests.
-pub ghost enum Algorithm {
+#[derive(Clone, Copy)]
+pub enum Algorithm {
     /// MD5.
     Md5,
     /// SHA-1.

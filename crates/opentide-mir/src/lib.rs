@@ -16,8 +16,10 @@ mod address;
 mod json;
 mod moment;
 mod read;
+mod words;
 
 pub use address::{Network, network};
 pub use json::{Json, Kind};
 pub use moment::{duration, time};
 pub use read::{DEEPEST, read_text};
+pub use words::Worded;
