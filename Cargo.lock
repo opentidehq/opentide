@@ -7228,6 +7228,7 @@ dependencies = [
  "opentide-analysis",
  "opentide-cassette",
  "opentide-cli",
+ "opentide-connectors",
  "opentide-core",
  "opentide-fuzz",
  "opentide-lsp",
