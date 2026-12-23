@@ -630,6 +630,107 @@ fn harfanglab_id(ws: &Path, uuid: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A deploy of one new HarfangLab YARA rule on a tenant listing no file, whose create is
+/// answered `status` with `body`: the result and the id the shard records.
+fn harfanglab_creates_a_yara_file(status: u16, body: &serde_json::Value) -> (Sent, Option<String>) {
+    use wiremock::matchers::{method, path};
+    const YARA: &str = "00000000-0000-4000-8003-0000000000d0";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path(YARA_FILES))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"count": 0, "next": null, "results": []})),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path(YARA_FILES))
+            .respond_with(wiremock::ResponseTemplate::new(status).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // The read of a Sigma rule of the uuid, after the write: none.
+        wiremock::Mock::given(method("GET"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"detail": "Not found."})),
+            )
+            .with_priority(5)
+            .mount(&server)
+            .await;
+    });
+    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        \
+                os: Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nyara_source_id = \"src-y\"\n",
+            server.uri()
+        ),
+        &[("a.yaml", rule("Loader", YARA, "A.", yara))],
+    );
+    let env = Env::from_pairs([("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, _) = deploy(
+        ws.path(),
+        "harfanglab",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let id = harfanglab_id(ws.path(), YARA);
+    (sent, id)
+}
+
+/// #4595: a YARA create's answer gives its id at `status[0].id`, with no top-level `id`, as a
+/// HarfangLab 6.3.25 tenant answered (#4227, row 1). The rule is deployed and that id recorded.
+#[test]
+fn harfanglab_records_the_id_a_yara_create_answers_in_its_status_entry() {
+    let (sent, id) = harfanglab_creates_a_yara_file(
+        200,
+        &serde_json::json!({"status": [{
+            "status": true,
+            "id": "src-y-loader.yar",
+            "content": "rule loader { condition: true }",
+            "code": null,
+            "filename": "loader.yar",
+            "is_overwritten": false,
+        }]}),
+    );
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
+    assert_eq!(id.as_deref(), Some("src-y-loader.yar"));
+    assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
+/// #4227, row 1: HarfangLab refuses a rule with HTTP 400, its compiler's message in `content`
+/// or a member's messages under the member. The rule fails, the message in its error, and no id
+/// is recorded.
+#[test]
+fn harfanglab_shows_the_tenant_s_message_of_a_refused_yara_file() {
+    for (body, message) in [
+        (
+            serde_json::json!({"content": "line 3: syntax error, unexpected identifier"}),
+            "line 3: syntax error, unexpected identifier",
+        ),
+        (
+            serde_json::json!({"source_id": ["Invalid pk - object does not exist."]}),
+            "Invalid pk - object does not exist.",
+        ),
+    ] {
+        let (sent, id) = harfanglab_creates_a_yara_file(400, &body);
+        let [(status, error)] = rows(&sent).try_into().unwrap();
+        assert_eq!(status, "failed", "{body}");
+        let error = error.unwrap();
+        assert!(error.contains(message), "{error}");
+        assert_eq!(id, None, "{body}");
+        assert_ne!(sent.result.exit, ExitCode::Success, "{body}");
+    }
+}
+
 #[test]
 fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     use wiremock::matchers::{method, path};
