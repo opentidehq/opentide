@@ -696,7 +696,7 @@ fn timespan(top: &Top, sink: &mut Sink) {
             sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 s.span,
-                format!("the correlation `timespan` is above zero: `{}`", s.text),
+                format!("the correlation `timespan` is above zero: `{}`", s.shown()),
             );
         }
         Shape::Alias(_) => {}
@@ -774,7 +774,7 @@ fn condition(top: &Top, needs_field: bool, sink: &mut Sink) {
                     Shape::Scalar(s) if s.ty == Type::Float && s.is_not_finite() => sink.error(
                         codes::SIGMA_ATTRIBUTE_TYPE,
                         s.span,
-                        format!("`{n}` compares with a finite number, not `{}`", s.text),
+                        format!("`{n}` compares with a finite number, not `{}`", s.shown()),
                     ),
                     Shape::Scalar(s) if s.ty.is_number() => {}
                     Shape::Alias(_) => {}

@@ -219,6 +219,33 @@ fn the_checks_of_a_long_regular_expression_are_linear() {
 }
 
 #[test]
+fn the_text_of_a_long_value_is_linear() {
+    let cases: [Case; 6] = [
+        ("a folded plain value", |n| {
+            format!("level: x\n  {}b\n", "a ".repeat(n))
+        }),
+        ("a folded quoted value", |n| {
+            format!("title: \"x\n  {}b\"\n", "a ".repeat(n))
+        }),
+        ("a quoted value of many lines", |n| {
+            format!("title: 'x{}'\n", "\n  a".repeat(n))
+        }),
+        ("a folded block of many lines", |n| {
+            format!("title: >\n{}", "  a\n".repeat(n))
+        }),
+        ("the blank lines after a block", |n| {
+            format!("title: |+\n  a\n{}", "\n".repeat(n))
+        }),
+        ("a block of blank lines", |n| {
+            format!("title: |+\n{}", "\n".repeat(n))
+        }),
+    ];
+    for (name, build) in cases {
+        grows_linearly_by(time_checks, name, build);
+    }
+}
+
+#[test]
 fn the_checks_of_a_long_modifier_chain_are_linear() {
     let cases: [Case; 3] = [
         // Each `utf16le` asks whether a `base64` follows it.

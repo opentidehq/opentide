@@ -280,7 +280,7 @@ impl Shape {
         };
         let (kind, text) = match &body {
             Some(t) => (t.kind(), loaded(t, header.as_ref())),
-            None if block => (K::BLOCK_BODY, Cow::Borrowed("")),
+            None if block => (K::BLOCK_BODY, Cow::Owned(block_text(header.as_ref(), None))),
             None if matches!(tag, None | Some(Tag::NonSpecific | Tag::Null)) => {
                 return Shape::Missing;
             }
@@ -303,9 +303,13 @@ impl Shape {
 fn loaded<'t>(token: &'t SyntaxToken, header: Option<&SyntaxToken>) -> Cow<'t, str> {
     let (kind, text) = (token.kind(), token.text());
     if kind == K::BLOCK_BODY {
-        return Cow::Owned(block_text(token, header.map_or("", |t| t.text())));
+        return Cow::Owned(block_text(header, Some(token)));
     }
-    if !text.contains('\n') && !text.contains('\r') {
+    // Nearly every scalar is on one line. Read to its end, so that it is several bytes at a time.
+    if !text
+        .bytes()
+        .fold(false, |any, b| any | matches!(b, 0..=0x1F))
+    {
         return unquote(kind, text);
     }
     let folded = fold(
@@ -338,7 +342,7 @@ fn fold(text: &str, backslash: bool) -> String {
             continue;
         }
         let after = run.trim_start_matches(blank);
-        let blanks = run.strip_suffix(after).unwrap_or(run);
+        let blanks = run.get(..run.len() - after.len()).unwrap_or(run);
         match blanks.matches('\n').count() {
             0 => out.push_str(blanks),
             1 if escaped.is_some() => {}
@@ -360,22 +364,27 @@ fn one_break(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// The text of the block scalar whose body `token` is, under `header` (`|`, `>-`, `|2+`), as
-/// PyYAML scans it: the indentation goes, `>` folds two lines that start with no blank, and the
-/// header says which of the last line breaks stay.
-fn block_text(token: &SyntaxToken, header: &str) -> String {
-    let body = one_break(token.text());
+/// The text of the block scalar of `header` (`|`, `>-`, `|2+`) and `body`, which one of blank
+/// lines alone has not, as PyYAML scans it: the indentation goes, `>` folds two lines that start
+/// with no blank, and the header says which of the last line breaks stay. (PyYAML ends the scalar
+/// at a first line of text that a blank line before it is wider than; this reads on.)
+fn block_text(header: Option<&SyntaxToken>, body: Option<&SyntaxToken>) -> String {
+    let Some(last) = body.or(header) else {
+        return String::new();
+    };
+    let header = header.map_or("", |t| t.text());
+    let lines = one_break(body.map_or("", |t| t.text()));
     let width = |line: &str| line.len() - line.trim_start_matches(' ').len();
     let indent = match header.bytes().find(u8::is_ascii_digit) {
-        Some(digit) => parent_column(token) + usize::from(digit - b'0'),
+        Some(digit) => parent_column(last) + usize::from(digit - b'0'),
         // The first line that holds text gives it.
-        None => body
+        None => lines
             .split('\n')
             .find(|line| !line.trim_start_matches(' ').is_empty())
-            .map_or(0, width),
+            .map_or(usize::MAX, width),
     };
     let folds = header.starts_with('>');
-    let mut text = String::with_capacity(body.len() + 1);
+    let mut text = String::with_capacity(lines.len() + 1);
     // The empty lines since the last one with text, and, once there is one, whether that starts
     // with no blank.
     let mut empty = 0;
@@ -401,16 +410,24 @@ fn block_text(token: &SyntaxToken, header: &str) -> String {
         empty = 0;
         flush = Some(flushes);
     };
-    for line in body.split('\n') {
-        push(line);
+    if body.is_some() {
+        lines.split('\n').for_each(&mut push);
     }
     // The blank lines after the body, which the lexer leaves out of it: one with more blanks than
     // the indentation is text.
     let mut ended = false;
     let mut blank: Option<SyntaxToken> = None;
-    for next in std::iter::successors(token.next_token(), SyntaxToken::next_token)
-        .take_while(|t| matches!(t.kind(), K::NEWLINE | K::WHITESPACE))
-    {
+    for next in std::iter::successors(last.next_token(), SyntaxToken::next_token).take_while(|t| {
+        matches!(t.kind(), K::NEWLINE | K::WHITESPACE)
+            // The header's own.
+            || (t.kind() == K::COMMENT && body.is_none())
+    }) {
+        if next.kind() == K::COMMENT {
+            if ended {
+                break;
+            }
+            continue;
+        }
         if next.kind() == K::WHITESPACE {
             blank = Some(next);
             continue;
@@ -426,6 +443,9 @@ fn block_text(token: &SyntaxToken, header: &str) -> String {
     }
     // What follows the last break counts as an empty line too.
     let kept = match header {
+        // Without text, only `+` keeps any, and what follows the last is no line.
+        _ if flush.is_none() && !header.contains('+') => 0,
+        _ if flush.is_none() => empty.saturating_sub(1),
         h if h.contains('-') => 0,
         h if h.contains('+') => empty,
         _ => empty.min(1),
@@ -447,7 +467,8 @@ fn parent_column(token: &SyntaxToken) -> usize {
     let first = entry.and_then(|node| node.first_token());
     std::iter::successors(first.and_then(|t| t.prev_token()), SyntaxToken::prev_token)
         .take_while(|t| !t.text().ends_with(['\n', '\r']))
-        .map(|t| t.text().len())
+        // A byte-order mark takes no column.
+        .map(|t| t.text().trim_start_matches('\u{FEFF}').len())
         .sum()
 }
 
@@ -502,6 +523,8 @@ fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
     let line = text.strip_suffix('\n').unwrap_or(text);
     let kind = match tag {
         None => kind,
+        // A line break alone is no null, which has no text.
+        Some(Tag::NonSpecific) if line.is_empty() && !text.is_empty() => K::PLAIN,
         Some(Tag::NonSpecific) => resolve::resolve_text(line),
         Some(Tag::Null) => K::NULL,
         Some(Tag::Bool) => return resolve::is_bool(text).then_some(Type::Bool),

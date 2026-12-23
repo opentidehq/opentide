@@ -380,7 +380,7 @@ fn comparison_decimal(mods: &[(&str, ByteSpan)], value: &Scalar, sink: &mut Sink
             value.span,
             format!(
                 "HarfangLab's tenant refuses a decimal with `{name}`: `{}`",
-                value.text
+                value.shown()
             ),
         );
     }

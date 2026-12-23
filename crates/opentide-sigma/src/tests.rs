@@ -3225,6 +3225,12 @@ fn a_value_s_text_is_the_one_yaml_loads() {
         ("|\n  a\n     ", "a\\n   "),
         ("|\n  a\n ", "a\\n"),
         ("|- # c\n  a  \n", "a  "),
+        // Blank lines alone: `+` keeps their breaks, and blanks past the indentation are text.
+        ("|+\n\n\n", "\\n\\n"),
+        (">+ # c\n  \n", "\\n"),
+        ("|2\n     \n", "   \\n"),
+        ("|\n\n\n", ""),
+        ("|-", ""),
         ("'a\n  b'", "a b"),
         ("'a  \n\n \n  b  c'", "a\\n\\nb  c"),
         ("'a\n  '", "a "),
@@ -3263,6 +3269,69 @@ fn a_value_s_text_is_the_one_yaml_loads() {
             format!("the tag `{loaded}` has no namespace (`namespace.name`)"),
             "{tags:?}"
         );
+    }
+}
+
+/// A byte-order mark takes no column of the line a header's digit counts from.
+#[test]
+fn a_byte_order_mark_is_no_indentation() {
+    let source = format!("\u{FEFF}level: |1-\n   high\n{}", search_rule("\n    a: b"));
+    assert!(one_type_error_at(&source).starts_with("`level` is `  high`, "));
+}
+
+/// A block scalar with a wrong value is reported, from its header to its last line of text, and
+/// the message is on one line.
+#[test]
+fn a_wrong_block_scalar_is_reported_whole() {
+    let rule = search_rule("\n    a: b");
+    for (source, block) in [
+        (
+            format!("{rule}level: |-\n  severe\nauthor: x\n"),
+            "|-\n  severe",
+        ),
+        (format!("{rule}id: |-\n  1234\nauthor: x\n"), "|-\n  1234"),
+        (format!("{rule}date: |-\n  soon\nauthor: x\n"), "|-\n  soon"),
+        (
+            search_rule("\n    a|cidr: |-\n      10.0.0.300/8"),
+            "|-\n      10.0.0.300/8",
+        ),
+    ] {
+        let found = crate::findings(&source, Dialect::Standard);
+        assert_eq!(found.len(), 1, "{source:?}: {found:?}");
+        let span = found[0].span;
+        assert_eq!(source.get(span.start..span.end), Some(block));
+    }
+    let product = rule.replace("product: windows", "product: |\n    windows");
+    let decimal = search_rule("\n    a|gte: !!float |\n      1.5");
+    for (source, message) in [
+        (product, "`windows\\n` is not a HarfangLab product"),
+        (
+            decimal,
+            "HarfangLab's tenant refuses a decimal with `gte`: `1.5\\n`",
+        ),
+    ] {
+        let found = crate::findings(&source, Dialect::HarfangLab);
+        assert!(
+            found.iter().any(|f| f.message.starts_with(message)),
+            "{found:?}"
+        );
+        assert!(found.iter().all(|f| !f.message.contains('\n')), "{found:?}");
+    }
+}
+
+/// `!` on a block scalar of blank lines alone: a line break is text, and nothing is null.
+#[test]
+fn a_block_scalar_of_line_breaks_is_text() {
+    for (value, text) in [
+        ("! |+\n\n", true),
+        ("! |3\n         ", true),
+        ("! |\n\n", false),
+        ("! |-", false),
+    ] {
+        let source = format!("{}custom: 1\n", search_rule("\n    a: b"))
+            .replace("a: b\n", &format!("a|contains: {value}\n"));
+        let codes = refused(&source, Dialect::Standard);
+        assert_eq!(codes.is_empty(), text, "{source:?}: {codes:?}");
     }
 }
 
@@ -3322,7 +3391,7 @@ fn a_block_scalar_is_checked_as_the_quoted_value_it_loads_as() {
         format!("{rule}tags:\n  - |-\n    attack.t1059\n"),
         format!("{rule}related:\n  - id: |-\n      {ID}\n    type: |-\n      derived\n"),
         titled(256),
-        rule.replace("product: linux", "product: |-\n    linux"),
+        rule.replace("product: windows", "product: |-\n    windows"),
         search_rule("\n    a|cidr: |-\n      10.0.0.0/8"),
         search_rule("\n    a|cidr: >-\n      10.0.0.0/8"),
         search_rule("\n    a|cidr: |2-\n      10.0.0.0/8"),

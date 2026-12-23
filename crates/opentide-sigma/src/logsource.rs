@@ -248,7 +248,11 @@ fn harfanglab(
             code,
             Severity::Warning,
             p.span,
-            format!("`{}` is not a HarfangLab product ({})", p.text, products()),
+            format!(
+                "`{}` is not a HarfangLab product ({})",
+                p.shown(),
+                products()
+            ),
             catalog.suggest_product(&p.text),
         );
         return;

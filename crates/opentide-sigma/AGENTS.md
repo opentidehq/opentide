@@ -96,7 +96,9 @@ is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one 
   not report: the base64 of a `!!binary` outside a search, a plain key PyYAML cannot load or a field
   key that is no string (`2024-01-31:`), a plain `=` or `<<` as a value, a decimal of over 4,300
   digits or a base 60 float of over 170 groups outside a search, and `!!set` where Sigma has a
-  mapping.
+  mapping. Two forms of text are read otherwise than PyYAML reads them: a block scalar whose first
+  line of text a blank line before it is wider than, and YAML 1.1's other line breaks (U+0085,
+  U+2028, U+2029), which the lexer takes for characters.
 - Properties at the start of a key's line are the key's, not those of the mapping it starts
   (`parser::P::properties`): in `s: &a` and then `!!str b: c`, the anchor is the mapping's.
 - Errors are recorded once per piece of broken input, and recovery never nests: a line the
