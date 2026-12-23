@@ -920,7 +920,12 @@ impl Retiring<'_> {
             let targets = |platform: &str, tenant: &str| {
                 self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
             };
+            // A tenant's own prune asks about that tenant; the guard asks
+            // about every tenant of its organization (Carbon Black Cloud).
             let release_tenant = |platform: &str, tenant: &str| -> Answer {
+                Ok(self.accepts_release(platform, tenant))
+            };
+            let release_in_org = |platform: &str, tenant: &str| -> Answer {
                 Ok(self.release_in_org(platform, tenant))
             };
             let deploys = |platform: &str, tenant: &str, copy: TipCopy| match copy {
@@ -942,6 +947,7 @@ impl Retiring<'_> {
                 closed: &is_closed,
                 tip_targets: &targets,
                 release_tenant: &release_tenant,
+                release_in_org: &release_in_org,
                 tip_deploys: &deploys,
                 tip_derives: &derives,
                 owned_elsewhere: &elsewhere,
@@ -1009,6 +1015,14 @@ impl Retiring<'_> {
         }
     }
 
+    /// Whether *tenant* of *platform* accepts `RELEASE`.
+    fn accepts_release(&self, platform: &str, tenant: &str) -> bool {
+        super::deploy_send::accepts_release(
+            opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform)),
+            tenant,
+        )
+    }
+
     /// Whether *tenant* of *platform*, or, on a platform whose retire
     /// searches the whole org (Carbon Black Cloud), a tenant of one
     /// organization with it ([`Self::same_org`]), accepts `RELEASE`.
@@ -1023,8 +1037,8 @@ impl Retiring<'_> {
     /// The configured tenants of *platform* that the retire of a copy on
     /// *tenant* reaches: *tenant* alone, but on Carbon Black Cloud, whose
     /// retire searches every watchlist of the org, every tenant of one
-    /// organization with it (an equal console `url`, scheme and host compared
-    /// case-insensitively and a trailing `/` ignored, and an equal `org_key`),
+    /// organization with it (an equal console `url` and `org_key`, as
+    /// `carbon_black::Organization::same` compares them),
     /// *tenant* first (platform-carbon-black-cloud 1.10, "Tenants of one
     /// organization"). A tenant whose `url` or `org_key` this run cannot
     /// resolve (a variable only the production job sets) may be one
@@ -1079,13 +1093,28 @@ impl Retiring<'_> {
                         .derives(platform, name, &retirement.id)
                         .unwrap_or(false)
             });
-        match production {
-            Some(name) => format!(
-                "{reason} on the tenant {name:?}, of one organization with {:?}",
-                retirement.tenant
-            ),
-            None => reason.to_owned(),
-        }
+        let Some(name) = production else {
+            return reason.to_owned();
+        };
+        // A tenant whose `url` or `org_key` does not resolve is only taken
+        // for one organization with it (platform-carbon-black-cloud 1.12).
+        let resolves = |tenant: &str| {
+            tables
+                .iter()
+                .find(|table| table.name == tenant)
+                .is_some_and(|table| {
+                    super::deploy_send::carbon_black::resolved(table, &self.environment).is_some()
+                })
+        };
+        let of = if resolves(&name) && resolves(&retirement.tenant) {
+            "of"
+        } else {
+            "which may be of"
+        };
+        format!(
+            "{reason} on the tenant {name:?}, {of} one organization with {:?}",
+            retirement.tenant
+        )
     }
 
     /// Whether the tip derives *address* on *tenant* of *platform*.

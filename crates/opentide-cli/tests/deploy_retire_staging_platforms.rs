@@ -2776,6 +2776,11 @@ fn carbon_black_counts_an_unresolved_release_tenant_as_the_same_org() {
         let ws = cbc_org_workspace(&uri, &prod, "");
         let (report, record) = retire_lab(ws.path(), &[]);
         assert_left_because(&report, UUID, &record, "deployed by the default branch");
+        assert_eq!(
+            field(&entries(&report, "staging_retired")[0], "reason"),
+            "deployed by the default branch on the tenant \"prod\", which may be of one \
+             organization with \"lab\""
+        );
         assert!(org.calls().is_empty(), "{:?}", org.calls());
     }
     let ws = cbc_org_workspace(&uri, &cbc_prod(&uri, "$CBC_PROD_ORG"), "");
@@ -2838,5 +2843,89 @@ fn carbon_black_deletes_nothing_in_an_organization_whose_tip_cannot_be_read() {
             assert!(record.exists());
             assert_eq!(org.calls().len(), before, "{:?}", org.calls());
         }
+    }
+}
+
+/// `lab`'s record of [`UUID`], its Carbon Black Cloud binding the IOC id
+/// held only by the merged change 42.
+fn write_merged_record(ws: &Path) -> PathBuf {
+    let dir = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{UUID}.json"));
+    std::fs::write(
+        &path,
+        format!(
+            "{{\"changes\": {{\"carbon_black_cloud\": {{\"lab\": [{{\"merged\": true, \"number\": \
+             42, \"platform\": \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \
+             \"url\": \"https://github.com/o/r/pull/42\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{UUID}\", \"platforms\": {{\"carbon_black_cloud\": {{\"lab\": \"{UUID}\"}}}}, \
+             \"schema\": \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    path
+}
+
+/// `lab`, `PREVIEW` only, prunes its own binding that only a merged change
+/// holds once the tip no longer routes the rule there, even with a `RELEASE`
+/// tenant of one organization with it: that tenant makes the guard read the
+/// organization, not the fold `lab`'s. Production still deploying the IOC
+/// there leaves the copy, with nothing sent, and forgets it; the rule gone
+/// from the tip deletes it.
+#[test]
+fn carbon_black_prunes_a_preview_only_binding_beside_a_release_tenant_of_its_organization() {
+    let org = carbon_black_holding(&[UUID], ResponseTemplate::new(204));
+    let uri = org.server.uri();
+    let ws = cbc_org_workspace(&uri, &cbc_prod(&uri, "ORGKEY01"), "");
+    let record = write_merged_record(ws.path());
+    let pairs = [("CBC_TOKEN".to_owned(), "token".to_owned())];
+    let report = retire(ws.path(), &pairs);
+    assert_left_because(&report, UUID, &record, "deployed by the default branch");
+    assert_eq!(
+        field(&entries(&report, "staging_retired")[0], "reason"),
+        CBC_PRODUCTION_NAMED
+    );
+    assert!(org.calls().is_empty(), "{:?}", org.calls());
+
+    let ws = cbc_org_workspace(&uri, &cbc_prod(&uri, "ORGKEY01"), "");
+    std::fs::remove_file(ws.path().join("objects/rules/staged.yaml")).unwrap();
+    git(ws.path(), &["commit", "-q", "-am", "rule gone"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    let record = write_merged_record(ws.path());
+    let report = retire(ws.path(), &pairs);
+    assert_deleted(&report, UUID, &record);
+    let mut calls = cbc_reads();
+    calls.push(cbc_call("DELETE", CBC_COPY));
+    assert_eq!(org.calls(), calls);
+}
+
+/// A `RELEASE` tenant whose `url` or `org_key` resolves from a variable that
+/// holds a trailing newline or white space (as CI secrets often do) is still
+/// of one organization with `lab`: the copy is left, with nothing sent (a
+/// default port and a host's trailing dot are `console_key`'s unit cases).
+#[test]
+fn carbon_black_reads_one_organization_through_a_secrets_white_space() {
+    let org = carbon_black_holding(&[UUID], ResponseTemplate::new(204));
+    let uri = org.server.uri();
+    for (url, org_key) in [
+        (format!("{uri}\n"), "ORGKEY01"),
+        (format!(" {uri}/ "), "ORGKEY01"),
+        (uri.clone(), "ORGKEY01\n"),
+        (format!("{uri}\r\n"), " ORGKEY01"),
+    ] {
+        let ws = cbc_org_workspace(&uri, &cbc_prod("$CBC_PROD_URL", "$CBC_PROD_ORG"), "");
+        let (report, record) = retire_lab(
+            ws.path(),
+            &[("CBC_PROD_URL", url.as_str()), ("CBC_PROD_ORG", org_key)],
+        );
+        assert_left_because(&report, UUID, &record, "deployed by the default branch");
+        assert!(
+            org.calls().is_empty(),
+            "{url:?} {org_key:?}: {:?}",
+            org.calls()
+        );
     }
 }

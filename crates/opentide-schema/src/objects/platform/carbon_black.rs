@@ -346,35 +346,95 @@ pub struct Organization {
 }
 
 impl Organization {
-    /// Whether *self* and *other* are one organization: equal console URLs,
-    /// scheme and host compared case-insensitively and a trailing `/`
-    /// ignored ([`console_key`]), and equal `org_key`s.
+    /// Whether *self* and *other* are one organization: equal console URLs
+    /// as [`console_key`] reads them, and equal `org_key`s, surrounding white
+    /// space ignored. Two forms of one console must never read as two
+    /// organizations, which would turn retire's guard off and delete
+    /// production's report, so the comparison errs toward one organization.
     #[must_use]
     pub fn same(&self, other: &Self) -> bool {
-        self.org_key == other.org_key && console_key(&self.url) == console_key(&other.url)
+        self.org_key.trim() == other.org_key.trim()
+            && console_key(&self.url) == console_key(&other.url)
     }
 }
 
-/// A console URL as two tenants are compared by it: its scheme and host
-/// lower-cased, its trailing `/`s removed, the rest as written.
+/// A console URL as two tenants are compared by it
+/// (platform-carbon-black-cloud 1.10): surrounding white space and every
+/// carriage return, line feed and tab removed (a secret's trailing newline,
+/// which the HTTP client ignores too), its trailing `/`s removed, its scheme
+/// and authority lower-cased, an empty userinfo, the scheme's default port
+/// (`443` for `https`, `80` for `http`) and the host's trailing `.` dropped,
+/// the rest as written.
 #[must_use]
 pub fn console_key(url: &str) -> String {
+    let url: String = url
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '\t'))
+        .collect();
     let url = url.trim_end_matches('/');
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_owned();
     };
-    let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
-    format!(
-        "{}://{}{path}",
-        scheme.to_ascii_lowercase(),
-        host.to_ascii_lowercase()
-    )
+    let scheme = scheme.to_ascii_lowercase();
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let authority = authority.to_ascii_lowercase();
+    let (userinfo, host_port) = match authority.rsplit_once('@') {
+        Some((userinfo, host_port)) => (Some(userinfo).filter(|u| !u.is_empty()), host_port),
+        None => (None, authority.as_str()),
+    };
+    // An IPv6 literal keeps its brackets, and its colons are not a port's.
+    let (host, port) = match host_port
+        .strip_prefix('[')
+        .and_then(|_| host_port.find(']'))
+    {
+        Some(end) => {
+            let (host, after) = host_port.split_at(end + 1);
+            (host, after.strip_prefix(':'))
+        }
+        None => match host_port.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (host_port, None),
+        },
+    };
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let default = match scheme.as_str() {
+        "https" => Some("443"),
+        "http" => Some("80"),
+        _ => None,
+    };
+    let port = port.filter(|port| !port.is_empty() && Some(*port) != default);
+    let mut key = format!("{scheme}://");
+    if let Some(userinfo) = userinfo {
+        key.push_str(userinfo);
+        key.push('@');
+    }
+    key.push_str(host);
+    if let Some(port) = port {
+        key.push(':');
+        key.push_str(port);
+    }
+    key.push_str(path);
+    key
+}
+
+/// A setup value as written, a variable reference in one form: `${NAME}`
+/// is `$NAME`, as the run resolves both.
+fn reference(written: &str) -> String {
+    match written
+        .strip_prefix("${")
+        .and_then(|inner| inner.strip_suffix('}'))
+    {
+        Some(name) => format!("${name}"),
+        None => written.to_owned(),
+    }
 }
 
 /// The organization of each `[[tenants]]` entry of the resolved
 /// `platforms/carbon_black_cloud.toml` that sets both `setup.url` and
 /// `setup.org_key` as text, by tenant name, as written: a variable
-/// reference (`$CBC_URL`) is its text. `platforms` is the resolved
+/// reference (`$CBC_URL`, or `${CBC_URL}`, read as `$CBC_URL`) is its text.
+/// `platforms` is the resolved
 /// configuration's `platforms` table.
 pub fn organizations(
     platforms: Option<Node<'_>>,
@@ -393,8 +453,8 @@ pub fn organizations(
             Some((
                 tenant.get("name")?.as_str()?.to_owned(),
                 Organization {
-                    url: setup.get("url")?.as_str()?.to_owned(),
-                    org_key: setup.get("org_key")?.as_str()?.to_owned(),
+                    url: reference(setup.get("url")?.as_str()?),
+                    org_key: reference(setup.get("org_key")?.as_str()?),
                 },
             ))
         })

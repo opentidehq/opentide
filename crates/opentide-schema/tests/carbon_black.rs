@@ -381,6 +381,26 @@ fn a_console_url_is_compared_without_the_case_of_its_host_or_a_trailing_slash() 
         ("https://Host.example#Top", "https://host.example#Top"),
         ("Host.example/", "Host.example"),
         ("$CBC_URL", "$CBC_URL"),
+        // A secret's newline or white space, which the HTTP client ignores.
+        ("https://host.example\n", "https://host.example"),
+        (" https://host.example/ \r\n", "https://host.example"),
+        ("\thttps://host.example", "https://host.example"),
+        // The scheme's default port, and only that one.
+        ("https://host.example:443", "https://host.example"),
+        ("https://host.example:443/api/", "https://host.example/api"),
+        ("http://host.example:80", "http://host.example"),
+        ("http://host.example:443", "http://host.example:443"),
+        ("https://host.example:8443", "https://host.example:8443"),
+        ("https://host.example:", "https://host.example"),
+        // The host's trailing dot, and an empty userinfo.
+        ("https://host.example.", "https://host.example"),
+        ("https://host.example.:443/", "https://host.example"),
+        ("https://@host.example", "https://host.example"),
+        ("https://user@host.example:443", "https://user@host.example"),
+        // An IPv6 literal's colons are not a port's.
+        ("https://[::1]:443", "https://[::1]"),
+        ("https://[::1]", "https://[::1]"),
+        ("https://[::1]:8443", "https://[::1]:8443"),
     ] {
         assert_eq!(console_key(written), key, "{written}");
     }
@@ -403,6 +423,9 @@ fn an_organization_is_its_console_and_its_org_key() {
     assert!(!mine.same(&organization("https://host.example/API", "K1")));
     assert!(!mine.same(&organization("https://other.example/api", "K1")));
     assert!(!mine.same(&organization("http://host.example/api", "K1")));
+    // A secret's trailing newline, in either field, is one organization.
+    assert!(mine.same(&organization("https://host.example:443/api\n", "K1\n")));
+    assert!(mine.same(&organization(" https://host.example./api", " K1 ")));
 }
 
 /// A tenant's organization is read from its `setup`, as written; one without
@@ -420,6 +443,21 @@ fn a_tenant_with_a_url_and_an_org_key_has_an_organization() {
     assert_eq!(found["a"], organization("$CBC_URL", "K"));
     assert!(organizations(None).is_empty());
     assert!(organizations(Some(yaml("carbon_black_cloud: {tenants: x}").node())).is_empty());
+}
+
+/// A variable reference is one text in either form: `${NAME}` reads as
+/// `$NAME`, as the run resolves both; other text is as written.
+#[test]
+fn a_variable_reference_reads_alike_in_either_form() {
+    let platforms = yaml(
+        "carbon_black_cloud:\n  tenants:\n    - name: a\n      setup: {url: '${CBC_URL}', org_key: \
+         '${CBC_ORG}'}\n    - name: b\n      setup: {url: $CBC_URL, org_key: $CBC_ORG}\n    \
+         - name: c\n      setup: {url: 'x${CBC_URL}', org_key: '${CBC_ORG'}\n",
+    );
+    let found = organizations(Some(platforms.node()));
+    assert_eq!(found["a"], organization("$CBC_URL", "$CBC_ORG"));
+    assert!(found["a"].same(&found["b"]));
+    assert_eq!(found["c"], organization("x${CBC_URL}", "${CBC_ORG"));
 }
 
 fn shared(tenant: &str, other: &str, watchlist: &str) -> SharedWatchlist {
