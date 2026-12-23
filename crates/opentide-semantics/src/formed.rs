@@ -379,9 +379,11 @@ pub open spec fn vouched(w: World, holds: Predicate, v: Value) -> bool {
 }
 
 /// Whether two askings must be answered alike: "whether equal inputs give
-/// equal answers", for a box that `reads` nothing but its arguments.
+/// equal answers", for a box that `reads` nothing but its arguments. Two calls
+/// of one name for which a profile vouches different things are two boxes.
 pub open spec fn must_agree(a: Ask, b: Ask) -> bool {
-    let alike = |x: Opaque, y: Opaque| x.name == y.name && x.reads is Args && y.reads is Args;
+    let alike = |x: Opaque, y: Opaque|
+        x.name == y.name && x.holds == y.holds && x.reads is Args && y.reads is Args;
     &&& alike(a.call, b.call)
     &&& a.args == b.args
     &&& a.inputs == b.inputs
@@ -389,14 +391,25 @@ pub open spec fn must_agree(a: Ask, b: Ask) -> bool {
     b.call.repeats is Never) && a.site.run == b.site.run)
 }
 
-/// "The answers `e` gives are allowed." A candidate, and an order of tied rows,
-/// are allowed whatever `e` says ([`taken`], [`picked`]), so what is left are
-/// "answers within each box's signature". One that vouches for something no
-/// value meets vouches for nothing.
-pub open spec fn admits(m: Module, e: Env) -> bool {
-    let w = World {
+/// An environment that knows nothing.
+pub open spec fn blank() -> Env {
+    Env {
+        references: |name: Text| Seq::empty(),
+        opened: |id: Text| Pick { nth: 0, value: Value::Missing },
+        orders: |id: Text, row: Record| Value::Missing,
+        boxes: |a: Ask| Reply::Gives(Value::Missing),
+        order: |at: Site, many: nat| Seq::new(many, |i: int| i),
+        estimates: |at: Site, exact: Value| exact,
+    }
+}
+
+/// Where what is vouched for is judged: outside every run, in an environment
+/// that knows nothing, for it "reads the answer, constants and functions of
+/// them, and no row, run, plan, box or open value".
+pub open spec fn nowhere(m: Module) -> World {
+    World {
         module: m,
-        env: e,
+        env: blank(),
         run: Run {
             nth: 0,
             now: 0,
@@ -407,13 +420,60 @@ pub open spec fn admits(m: Module, e: Env) -> bool {
             started_by: None,
         },
         left: 0,
-    };
+    }
+}
+
+/// Whether a value may be an answer of a box: what the vendor vouches for is
+/// true of it. One that vouches for something no value meets "says nothing".
+pub open spec fn may_answer(m: Module, holds: Option<Box<Predicate>>, v: Value) -> bool {
+    match holds {
+        None => true,
+        Some(p) => vouched(nowhere(m), *p, v) || forall|other: Value|
+            !#[trigger] vouched(nowhere(m), *p, other),
+    }
+}
+
+/// "The answers `e` gives are within each box's signature. An open value
+/// always takes a candidate, and an engine pick is always one order of the
+/// rows that are tied, whatever `e` holds" ([`taken`], [`picked`]).
+pub open spec fn admits(m: Module, e: Env) -> bool {
     &&& forall|a: Ask, b: Ask|
         #![trigger (e.boxes)(a), (e.boxes)(b)]
         must_agree(a, b) ==> (e.boxes)(a) == (e.boxes)(b)
     &&& forall|a: Ask| #[trigger]
-        (e.boxes)(a) matches Reply::Gives(v) ==> (a.call.holds matches Some(p) ==> vouched(w, *p, v)
-            || forall|v: Value| !vouched(w, *p, v))
+        (e.boxes)(a) matches Reply::Gives(v) ==> may_answer(m, a.call.holds, v)
+}
+
+/// An answer that is allowed.
+pub open spec fn an_answer(m: Module, holds: Option<Box<Predicate>>) -> Value {
+    choose|v: Value| may_answer(m, holds, v)
+}
+
+/// "`admits` MUST be proved to hold for some `Env`, for every well-formed
+/// module": without it, what holds "for every admitted environment" could be
+/// true of nothing.
+pub proof fn lemma_some_environment_is_admitted(m: Module)
+    ensures
+        exists|e: Env| admits(m, e),
+{
+    let e = Env { boxes: |a: Ask| Reply::Gives(an_answer(m, a.call.holds)), ..blank() };
+    assert forall|holds: Option<Box<Predicate>>|
+        may_answer(m, holds, #[trigger] an_answer(m, holds)) by {
+        match holds {
+            None => {
+                assert(may_answer(m, holds, Value::Missing));
+            },
+            Some(p) => {
+                if exists|v: Value| #[trigger] vouched(nowhere(m), *p, v) {
+                    let v = choose|v: Value| #[trigger] vouched(nowhere(m), *p, v);
+                    assert(may_answer(m, holds, v));
+                } else {
+                    assert(may_answer(m, holds, Value::Missing));
+                }
+            },
+        }
+    }
+    assert(admits(m, e));
 }
 
 /// "What an environment file leaves out is a `PartialEnv`."

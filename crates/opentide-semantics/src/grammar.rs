@@ -339,4 +339,141 @@ pub open spec fn read_json(s: Text) -> Option<Json> {
     }
 }
 
+/// The digits at the start of a text are within it.
+proof fn lemma_leading(s: Text)
+    ensures
+        leading(s) <= s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_leading(s.skip(1));
+    }
+}
+
+/// A string ends after it starts.
+proof fn lemma_string_rest(s: Text)
+    ensures
+        string_rest(s) matches Some((_, rest)) ==> rest.len() < s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        if s[0] == '\\' {
+            if let Some((_, long)) = escape(s.skip(1)) {
+                if long + 1 <= s.len() {
+                    lemma_string_rest(s.skip(long as int + 1));
+                }
+            }
+        } else {
+            lemma_string_rest(s.skip(1));
+        }
+    }
+}
+
+/// An exponent is within its text.
+proof fn lemma_exponent(s: Text)
+    ensures
+        exponent(s) <= s.len(),
+{
+    if s.len() > 0 {
+        lemma_leading(s.skip(1));
+        if s.len() > 1 {
+            lemma_leading(s.skip(2));
+        }
+    }
+}
+
+/// A number ends after it starts.
+proof fn lemma_number(s: Text)
+    ensures
+        number(s) matches Some((_, rest)) ==> rest.len() < s.len(),
+{
+    if s.len() > 0 {
+        let sign: nat = if s[0] == '-' {
+            1
+        } else {
+            0
+        };
+        lemma_leading(s.skip(sign as int));
+        let point = (sign + leading(s.skip(sign as int))) as nat;
+        assert(point <= s.len());
+        let decimals = if point < s.len() && s[point as int] == '.' {
+            leading(s.skip(point as int + 1))
+        } else {
+            0
+        };
+        if point < s.len() {
+            lemma_leading(s.skip(point as int + 1));
+        }
+        let after = if decimals > 0 {
+            point + 1 + decimals
+        } else {
+            point
+        };
+        assert(after <= s.len());
+        lemma_exponent(s.skip(after as int));
+    }
+}
+
+/// What is read is taken from the text: the rest is always shorter. So the
+/// lengths that [`items`] and [`members`] compare to end refuse no text.
+pub proof fn lemma_value(s: Text)
+    ensures
+        value(s) matches Some((_, rest)) ==> rest.len() < s.len(),
+    decreases s.len(), 2nat,
+{
+    lemma_unspaced(s);
+    let t = unspaced(s);
+    if t.len() > 0 {
+        lemma_unspaced(t.skip(1));
+        lemma_string_rest(t.skip(1));
+        lemma_number(t);
+        lemma_items(unspaced(t.skip(1)));
+        lemma_members(unspaced(t.skip(1)));
+        reveal_strlit("null");
+        reveal_strlit("true");
+        reveal_strlit("false");
+    }
+}
+
+/// The same for the values of a list.
+pub proof fn lemma_items(s: Text)
+    ensures
+        items(s) matches Some((_, rest)) ==> rest.len() < s.len(),
+    decreases s.len(), 3nat,
+{
+    lemma_value(s);
+    if let Some((_, rest)) = value(s) {
+        lemma_unspaced(rest);
+        if unspaced(rest).len() > 0 {
+            lemma_items(unspaced(rest).skip(1));
+        }
+    }
+}
+
+/// And for the members of an object.
+pub proof fn lemma_members(s: Text)
+    ensures
+        members(s) matches Some((_, rest)) ==> rest.len() < s.len(),
+    decreases s.len(), 3nat,
+{
+    lemma_unspaced(s);
+    let t = unspaced(s);
+    if t.len() > 0 {
+        lemma_string_rest(t.skip(1));
+        if let Some((_, rest)) = string_rest(t.skip(1)) {
+            lemma_unspaced(rest);
+            if unspaced(rest).len() > 0 {
+                let after = unspaced(rest).skip(1);
+                lemma_value(after);
+                if let Some((_, rest)) = value(after) {
+                    lemma_unspaced(rest);
+                    if unspaced(rest).len() > 0 {
+                        lemma_members(unspaced(rest).skip(1));
+                    }
+                }
+            }
+        }
+    }
+}
+
 } // verus!

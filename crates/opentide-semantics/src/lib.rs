@@ -15,7 +15,6 @@
     not(verus_keep_ghost),
     allow(unused_imports, reason = "only the erased functions use them")
 )]
-
 // The definitions read best with the words of the others at hand.
 #![allow(clippy::wildcard_imports)]
 
