@@ -125,6 +125,12 @@ What the three notes files say, and how, is the [`release-notes`](../release-not
 the parts of a version (headline, Upgrade, Breaking, Added, Changed, Deprecated, Removed, Fixed,
 Security, in that order) and how to write each entry. This step is where they go.
 
+**The specifications state.** `data/specifications.lock.json` names the specifications tag the
+release's vocabularies and pins come from. When `specifications_tag` is `null`, or the tag is
+behind, check out the newest `spec-*` tag in a specifications clone, run `cargo xtask vocab sync`,
+and commit the result in a pull request of its own first
+([`vocab-upstream.md`](../../../docs/internal/vocab-upstream.md#the-specifications-tag-in-the-lockfile)).
+
 #### 0. Fold the changelog fragments
 
 Pull requests add their entries as fragments (`changelog.d/`, `crates/changelog.d/`: one file per
