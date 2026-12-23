@@ -1807,9 +1807,10 @@ mod tests {
         }
     }
 
-    /// The codes lint does not own, by the start of the code: the objects' and the platform
-    /// blocks' checks, and the engine's findings that fail `validate`. A prefix a query
-    /// language's warnings use is never here: it goes in [`ENGINE_REFERENCES`].
+    /// The codes the queries check of lint does not own, by the start of the code: those of the
+    /// Tide objects, the configuration files and the platform blocks, errors and warnings, which
+    /// other checks report. A prefix a query language's findings use is never here: it goes in
+    /// [`ENGINE_REFERENCES`].
     const NOT_LINTS: [&str; 23] = [
         // Tide objects.
         "schema_validation",

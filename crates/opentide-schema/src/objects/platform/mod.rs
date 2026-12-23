@@ -478,7 +478,8 @@ pub const NAMED_CHECKS: [NamedCheck; 5] = [
 /// Microsoft Defender's ([`microsoft_defender::CONSTRAINT_CODES`]), Microsoft Sentinel's ([`sentinel::CONSTRAINT_CODES`]), HarfangLab's Sigma groups ([`harfanglab::CONSTRAINT_CODES`]) and Google
 /// SecOps' ([`google_secops::CONSTRAINT_CODES`], but `unknown_key`, which
 /// its model reports as an unknown key), then Datadog's
-/// ([`datadog::constraint_codes`]). `validate` attributes a finding
+/// ([`datadog::constraint_codes`]), and the rule's `response`'s
+/// ([`super::response::CONSTRAINT_CODES`]). `validate` attributes a finding
 /// under one of them to its `schema` check, which runs the models. The other
 /// platforms' named checks report their codes in one `schema_validation`
 /// finding ([`codes_message`]).

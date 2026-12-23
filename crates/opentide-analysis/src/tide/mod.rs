@@ -1425,6 +1425,13 @@ fn engine_findings(
             }
             (r.diagnostics, r.tokens)
         }
+        // `METADATA _id` de-duplicates a rule's alerts; a hunt raises none.
+        LanguageId::Esql if !rule => {
+            let mut r = checked();
+            r.diagnostics
+                .retain(|d| d.code != opentide_core::codes::ESQL_METADATA_ID);
+            (r.diagnostics, r.tokens)
+        }
         LanguageId::Kuery => {
             let mut r = checked();
             if let Some(indices) = elastic::ecs_indices(configurations, &inj.field_path) {

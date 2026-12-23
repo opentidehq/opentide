@@ -2,7 +2,7 @@
 
 A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field.
 
-Severity: warning. Reported by `opentide lint` (its `queries` check) and an editor running `opentide lsp start` on `configurations.carbon_black_cloud.query`, and on hunts whose `system` is `carbon_black_cloud`, at the field name, with the field it is close to as the suggestion. The field list is the engine's Carbon Black process search catalog. A field far from every catalog field is not reported, because the catalog may not list it.
+Severity: warning. Reported by `opentide lint` (its `queries` check), the MCP server's `validate_query` and an editor running `opentide lsp start` on `configurations.carbon_black_cloud.query`, and on hunts whose `system` is `carbon_black_cloud`, at the field name, with the field it is close to as the suggestion. The field list is the engine's Carbon Black process search catalog. A field far from every catalog field is not reported, because the catalog may not list it.
 
 ## Example
 

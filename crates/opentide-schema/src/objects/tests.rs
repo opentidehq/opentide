@@ -1177,3 +1177,53 @@ fn a_definition_field_and_an_unknown_key_beside_reuse_is_signal_entry_mixed_alon
     );
     assert_eq!(errors[0].field_path(), ["objective", "signals", "0"]);
 }
+
+/// #4490: `language` names one of Elastic's languages with `system: elastic`, and is refused with
+/// any other `system`: read from a file and built in memory.
+#[test]
+fn a_search_names_its_language_for_elastic_alone() {
+    let rule = |system: &str, language: &str| {
+        format!(
+            "{RULE}response:\n  procedure:\n    analysis: a\n    searches:\n      \
+             - {{purpose: p, system: {system}, {language}query: q}}\n"
+        )
+    };
+    for language in super::response::ELASTIC_SEARCH_LANGUAGES {
+        let good: RuleV1_1 =
+            read(&rule("elastic", &format!("language: {language}, "))).unwrap();
+        assert!(good.validate_with(&Pins::default()).is_ok(), "{language}");
+    }
+    let mut unnamed: RuleV1_1 = read(&rule("elastic", "")).unwrap();
+    assert!(unnamed.validate_with(&Pins::default()).is_ok());
+
+    for (system, language, reason) in [
+        ("elastic", "kql", "\"kql\" is not a language of an Elastic search"),
+        ("elastic", "KUERY", "\"KUERY\" is not a language of an Elastic search"),
+        ("sentinel", "kuery", "this search's `system` is \"sentinel\""),
+        ("jira", "esql", "this search's `system` is \"jira\""),
+    ] {
+        let errors =
+            read::<RuleV1_1>(&rule(system, &format!("language: {language}, "))).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert_eq!(
+            errors[0].kind,
+            crate::error::ErrorKind::Constraint(super::response::SEARCH_LANGUAGE)
+        );
+        assert!(errors[0].message.contains(reason), "{errors:#?}");
+
+        let search = unnamed
+            .response
+            .as_mut()
+            .and_then(|r| r.procedure.as_mut())
+            .and_then(|p| p.searches.as_mut())
+            .and_then(|s| s.first_mut())
+            .unwrap();
+        search.system = system.to_owned();
+        search.language = Some(language.to_owned());
+        let report = unnamed
+            .validate_with(&Pins::default())
+            .unwrap_err()
+            .to_string();
+        assert!(report.contains(reason), "{report}");
+    }
+}
