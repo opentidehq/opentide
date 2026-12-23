@@ -3676,17 +3676,11 @@ fn a_lost_definition_is_replaced_by_the_one_its_marker_finds() {
         } else {
             lined(SECOND)
         };
-        // The listing still holds the lost definition, marked too.
-        let stale = if version >= Version(7, 2, 0) {
-            tagged(FIRST)
-        } else {
-            lined(FIRST)
-        };
         let (outcome, requests) = deployed(
             |server, runtime| {
                 runtime.block_on(async {
                     mount_writes(server, SECOND).await;
-                    mount_listing(server, listing(&[stale, by])).await;
+                    mount_listing(server, listing(&[by])).await;
                     mount_first_gone(server).await;
                 });
             },
@@ -3719,6 +3713,55 @@ fn a_lost_definition_is_replaced_by_the_one_its_marker_finds() {
             ],
             "{version:?}"
         );
+    }
+}
+
+/// #4507: Graylog answers that the recorded definition does not exist and
+/// still lists it, marked or not: it is not known to be gone, so nothing is
+/// written beside it, and its id is kept, under every strategy.
+#[test]
+fn a_definition_answered_404_that_is_still_listed_fails_the_lookup() {
+    let version = Version(7, 2, 2);
+    let mut unmarked = tagged(FIRST);
+    unmarked["tags"] = serde_json::json!([]);
+    for listed in [tagged(FIRST), unmarked] {
+        for operation in [Operation::Update, Operation::Disable, Operation::Delete] {
+            let mut request = updating(version);
+            request.operation = operation;
+            let (outcome, requests) = deployed(
+                |server, runtime| {
+                    runtime.block_on(async {
+                        let held = listing(&[listed.clone(), tagged(SECOND)]);
+                        mount_listing(server, held).await;
+                        mount_writes(server, SECOND).await;
+                        mount_first_gone(server).await;
+                        Mock::given(method("DELETE"))
+                            .and(path(format!("/api/events/definitions/{FIRST}")))
+                            .respond_with(ResponseTemplate::new(404).set_body_json(
+                                serde_json::json!({
+                                    "type": "ApiError",
+                                    "message": format!("Event definition <{FIRST}> doesn't exist"),
+                                }),
+                            ))
+                            .mount(server)
+                            .await;
+                    });
+                },
+                &request,
+            );
+            let error = outcome.unwrap_err();
+            assert_eq!(error.failure.code, "graylog_rule_lookup_failed");
+            assert_eq!(error.failure.field("rule_id"), Some(FIRST));
+            assert!(error.partial.is_none(), "{operation:?}");
+            assert_eq!(listings_read(&requests), 1);
+            assert_eq!(creates(&requests), 0);
+            assert!(
+                !seen(&requests)
+                    .iter()
+                    .any(|call| !call.starts_with("GET") && call.contains(SECOND)),
+                "{operation:?}"
+            );
+        }
     }
 }
 
@@ -3769,11 +3812,7 @@ fn a_lost_definition_with_two_marked_others_is_duplicated() {
         |server, runtime| {
             runtime.block_on(async {
                 mount_writes(server, SECOND).await;
-                mount_listing(
-                    server,
-                    listing(&[tagged(FIRST), tagged(SECOND), lined(third)]),
-                )
-                .await;
+                mount_listing(server, listing(&[tagged(SECOND), lined(third)])).await;
                 mount_first_gone(server).await;
             });
         },

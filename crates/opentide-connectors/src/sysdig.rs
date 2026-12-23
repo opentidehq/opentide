@@ -1757,8 +1757,12 @@ async fn run(
         // retires the old one too, else the rule created again takes the
         // policies, then the old one is retired.
         if rule.disable {
-            // Row 3b: a copy that carries the marker is disabled in its
+            // Row 3b: a rule the tenant still lists is not known to be gone
+            // (#4507); else a copy that carries the marker is disabled in its
             // place, before the old rule is retired.
+            if *stance == Stance::Probe {
+                refuse_still_listed(client, rule, rule_id).await?;
+            }
             if let Some(copy) = marked_copy(client, rule, rule_id, outcome).await? {
                 update_copy(client, rule, &copy).await?;
                 outcome.state = IdChange::Record(copy);
@@ -1977,6 +1981,9 @@ async fn named_answer(client: &Client<'_>, name: &str) -> Result<Arc<Json>, Fail
 /// `find`): the ids [`marked_ids`] answers. A tuning carries no marker and is
 /// never adopted: *marker* `None` finds none, and sends nothing (its create
 /// checks the name by itself, [`check_name`]).
+/// [`Listing::StillListed`](adopt::Listing::StillListed) when the tenant still
+/// lists *gone*, the recorded id it answered not found, by the name or by
+/// *recorded*, the name it was deployed under; a tuning too.
 ///
 /// # Errors
 ///
@@ -1986,12 +1993,70 @@ async fn find_marked(
     client: &Client<'_>,
     name: &str,
     marker: Option<&str>,
+    gone: Option<(&str, Option<&str>)>,
 ) -> Result<adopt::Listing, Failure> {
+    if let Some((gone, recorded)) = gone
+        && still_named(client, name, recorded, gone).await?
+    {
+        return Ok(adopt::Listing::StillListed);
+    }
     let ids = match marker {
         Some(marker) => marked_ids(client, name, marker).await?,
         None => Vec::new(),
     };
     Ok(adopt::Listing::Complete(ids))
+}
+
+/// Whether the tenant still lists the rule *gone*, which it answered not
+/// found, under the name *name* or the one it was deployed under, *recorded*
+/// (#4507): asked afresh when the kept lookup of a name holds it, since that
+/// may predate the rule's deletion.
+///
+/// # Errors
+///
+/// As [`marked_ids`].
+async fn still_named(
+    client: &Client<'_>,
+    name: &str,
+    recorded: Option<&str>,
+    gone: &str,
+) -> Result<bool, Failure> {
+    let former = recorded.filter(|recorded| *recorded != name);
+    for name in std::iter::once(name).chain(former) {
+        let kept = client.policies.looked_up(name).is_some();
+        let mut listed = named_ids(client, name).await?;
+        if kept && listed.iter().any(|id| id == gone) {
+            client.policies.forget_lookup(name);
+            listed = named_ids(client, name).await?;
+        }
+        if listed.iter().any(|id| id == gone) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The ids of the rules the tenant lists for *name*, whatever their tags.
+///
+/// # Errors
+///
+/// As [`marked_ids`].
+async fn named_ids(client: &Client<'_>, name: &str) -> Result<Vec<String>, Failure> {
+    let answer = named_answer(client, name).await?;
+    let rules = preflight::named_rules(&answer).ok_or_else(|| unidentified(name))?;
+    Ok(rules.into_iter().map(|(id, _, _)| id).collect())
+}
+
+/// The failure of a lookup of *name* whose answer cannot be read as rules.
+fn unidentified(name: &str) -> Failure {
+    ApiError::request(
+        None,
+        format!(
+            "look up rule name '{name}': the response is not a list of rules, each with an id \
+             and tags"
+        ),
+    )
+    .into()
 }
 
 /// The ids of the rules named *name* that carry *marker* and are not bound
@@ -2004,18 +2069,52 @@ async fn find_marked(
 /// "none").
 async fn marked_ids(client: &Client<'_>, name: &str, marker: &str) -> Result<Vec<String>, Failure> {
     let answer = named_answer(client, name).await?;
-    let Some(rules) = preflight::identified_rules(&answer) else {
-        return Err(ApiError::request(
-            None,
-            format!(
-                "look up rule name '{name}': the response is not a list of rules, each with an \
-                 id and tags"
-            ),
-        )
-        .into());
-    };
+    let rules = preflight::identified_rules(&answer).ok_or_else(|| unidentified(name))?;
     let elsewhere = client.elsewhere.clone().unwrap_or_default();
     Ok(preflight::candidates(&rules, name, marker, &elsewhere))
+}
+
+/// [`RULE_LOOKUP_FAILED`] for *client*'s rule: *why*. Nothing was written.
+fn lookup_failed(client: &Client<'_>, status: Option<u16>, why: &str) -> Failure {
+    ApiError {
+        code: RULE_LOOKUP_FAILED,
+        status,
+        message: format!(
+            "the lookup of rule {} by its opentide marker failed, so nothing was written: {why}",
+            client.owner
+        ),
+    }
+    .into()
+}
+
+/// Checks that the tenant no longer lists *rule_id*, the recorded id of
+/// *rule* it answered not found ([`still_named`]), where the deploy looks the
+/// rule up by itself.
+///
+/// # Errors
+///
+/// [`RULE_LOOKUP_FAILED`] when it does, or when the lookup failed; the
+/// tenant's failure. Nothing was written.
+async fn refuse_still_listed(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    rule_id: &str,
+) -> Result<(), Failure> {
+    let recorded = rule.recorded.as_ref().map(|held| held.name.as_str());
+    match still_named(client, &rule.name, recorded, rule_id).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(lookup_failed(
+            client,
+            None,
+            &format!(
+                "the tenant answered not found for Sysdig rule {rule_id}, the one recorded, but \
+                 still lists it, so it is not known to be gone and its id is kept. Check that the \
+                 token can change that rule, then deploy again."
+            ),
+        )),
+        Err(Failure::Rule(error)) => Err(lookup_failed(client, error.status, &error.message)),
+        Err(tenant) => Err(tenant),
+    }
 }
 
 /// The rule a replacement of rule *old_id* takes as its new one instead of
@@ -2038,18 +2137,7 @@ async fn marked_copy(
     let Some(marker) = client.marker.as_deref().filter(|_| !rule.tuning) else {
         return Ok(None);
     };
-    let failed = |status: Option<u16>, why: &str| -> Failure {
-        ApiError {
-            code: RULE_LOOKUP_FAILED,
-            status,
-            message: format!(
-                "the lookup of rule {} by its opentide marker failed, so nothing was written: \
-                 {why}",
-                client.owner
-            ),
-        }
-        .into()
-    };
+    let failed = |status, why: &str| lookup_failed(client, status, why);
     if let Some(why) = &client.unknown {
         return Err(failed(
             None,
@@ -3350,9 +3438,12 @@ impl Deployer for Sysdig {
                     adopt::Sent::Done(done) | adopt::Sent::Gone(done) => Ok(done),
                 };
             }
-            let find = || async {
+            let sender = &sender;
+            let find = |gone: Option<String>| async move {
                 let tag = sender.client.marker.as_deref().filter(|_| !sender.tuning);
-                match find_marked(&sender.client, &sender.name, tag).await {
+                let recorded = request.recorded.as_ref().map(|held| held.name.as_str());
+                let gone = gone.as_deref().map(|id| (id, recorded));
+                match find_marked(&sender.client, &sender.name, tag, gone).await {
                     Ok(listing) => Ok(listing),
                     Err(Failure::Tenant(error)) => Err(tenant_failure(error)),
                     Err(Failure::Rule(error)) => Err(rule_failure((error, None), tenant)),

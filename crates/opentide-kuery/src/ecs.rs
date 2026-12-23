@@ -1194,8 +1194,12 @@ fn category_pins(root: &SyntaxNode, source: &str) -> Option<Vec<String>> {
 /// ECS documents. Fields inside a nested query (`a:{ b:c }`) are relative to
 /// their parent and are not checked. A query that does not parse gets none.
 pub fn ecs_diagnostics(source: &str) -> Vec<Diagnostic> {
-    let parsed = parser::parse_memo(source);
-    let (root, parse) = &*parsed;
+    diagnostics(&parser::parse_memo(source), source)
+}
+
+/// [`ecs_diagnostics`] of a parse of `source`, Kibana's or Elasticsearch's.
+pub(crate) fn diagnostics(parsed: &parser::Parsed, source: &str) -> Vec<Diagnostic> {
+    let (root, parse) = parsed;
     if !parse.errors.is_empty() {
         return Vec::new();
     }

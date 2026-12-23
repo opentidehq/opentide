@@ -98,6 +98,12 @@ pub enum Dialect {
     /// Elastic's checks, without the ECS and Kibana KQL advice, plus
     /// Graylog's own ([`graylog`]).
     Graylog,
+    /// The query in ES|QL's `QSTR("…")` (#4475): Elasticsearch's `query_string`.
+    Esql {
+        /// `QSTR`'s default, unless its options say `"lenient": false`: a regexp Lucene rejects
+        /// matches nothing instead of failing the query.
+        lenient: bool,
+    },
 }
 
 impl Dialect {
