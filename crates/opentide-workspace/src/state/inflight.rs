@@ -1245,7 +1245,7 @@ impl DeploymentRecord {
     /// *tenant*, and the binding with it once no change is left (as
     /// [`Self::unbind`]): a pull or merge request run that leaves its rule
     /// to the shard, or to the other changes the binding lists (sysdig-1.1
-    /// 1.27). The id the binding held, `None` when the list held no such
+    /// 1.28). The id the binding held, `None` when the list held no such
     /// change (the record is left as it was).
     pub fn release(&mut self, platform: &str, tenant: &str, change: &Change) -> Option<String> {
         let key = tenant_key(tenant);

@@ -13701,7 +13701,7 @@ fn sysdig_a_pull_request_run_keeps_the_rule_the_shards_binding_replaces() {
     }
 }
 
-/// #4534 (sysdig-1.1 1.27): rule 43, which pull request 41 created renaming
+/// #4534 (sysdig-1.1 1.28): rule 43, which pull request 41 created renaming
 /// the shard's rule 42, is listed by pull request 52 too. Pull request 41's
 /// run with the name taken back takes 42 again but leaves 43 to 52: nothing
 /// is deleted, `sysdig_rule_shared` names 52, and the record keeps the
@@ -13873,7 +13873,7 @@ fn sysdig_rule_named(ws: &Path, uuid: &str, name: &str, status: &str) {
     .unwrap();
 }
 
-/// #4534 (sysdig-1.1 1.27): a pull request renames rule 42, which the shard
+/// #4534 (sysdig-1.1 1.28): a pull request renames rule 42, which the shard
 /// binds, so its run creates rule 43 and records it with `replaces` 42; the
 /// next run takes the name back. It takes 42 again, enabled or disabled, and
 /// retires 43, this change's own rule, which no binding would name any more:

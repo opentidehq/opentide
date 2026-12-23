@@ -1613,7 +1613,7 @@ fn sysdig_a_rename_that_must_keep_the_bound_rule_retires_nothing() {
     );
 }
 
-/// Row 3c's bound on a kept rename taken back (sysdig-1.1 1.27, #4534): one
+/// Row 3c's bound on a kept rename taken back (sysdig-1.1 1.28, #4534): one
 /// `DELETE`, of 43, after every policy write (43 leaves its policies first),
 /// and no write that names 42 but the `PUT` of its update or disable (none
 /// when the rule already reads as the block does).
@@ -1660,7 +1660,7 @@ fn taken_back_writes(sent: &[String]) {
 /// rule deployment state binds (42), not the one between, and writes no
 /// `DELETE`. A block back under that rule's name takes the rule again,
 /// replacing nothing, and retires the rule between, this change's own (43):
-/// out of its policies, then deleted (sysdig-1.1 1.27, #4534). 42 is never
+/// out of its policies, then deleted (sysdig-1.1 1.28, #4534). 42 is never
 /// deleted.
 #[test]
 fn sysdig_a_kept_rename_renamed_again_or_taken_back_still_names_the_bound_rule() {
@@ -1716,7 +1716,7 @@ fn sysdig_a_kept_rename_renamed_again_or_taken_back_still_names_the_bound_rule()
     }
 }
 
-/// #4534 (sysdig-1.1 1.27): a kept rename taken back while the rule is
+/// #4534 (sysdig-1.1 1.28): a kept rename taken back while the rule is
 /// disabled takes 42 again and disables it, and retires 43, this change's own
 /// rule, as the enabled one does. 42 is never deleted.
 #[test]
@@ -1772,7 +1772,7 @@ fn taken_back(shard: Option<&str>) -> DeployRequest {
     }
 }
 
-/// A take back's outcome (sysdig-1.1 1.27): the rule deployed is the shard's
+/// A take back's outcome (sysdig-1.1 1.28): the rule deployed is the shard's
 /// (42), and no binding is left to write: the record's is released. Nothing
 /// says the rule stays renamed: the replacement pending is undone, not
 /// finished (`deployment_state_shard_kept`).
@@ -2003,7 +2003,7 @@ fn sysdig_a_kept_rename_taken_back_whose_retire_fails_is_finished_by_the_rerun()
     released(&done);
 }
 
-/// #4534 (sysdig-1.1 1.27): a rule of this change another open change also
+/// #4534 (sysdig-1.1 1.28): a rule of this change another open change also
 /// lists is that change's staging copy too: taken back, it is left where it
 /// is, the run reports `sysdig_rule_shared` naming the other change, and
 /// only this change leaves the binding.

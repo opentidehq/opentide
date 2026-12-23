@@ -456,7 +456,7 @@ pub enum StateChange {
     /// numbers.
     NotANumber(String),
     /// A pull or merge request run took back the rule the shard binds from a
-    /// rule of its own the inflight id record binds (sysdig-1.1 1.27): its
+    /// rule of its own the inflight id record binds (sysdig-1.1 1.28): its
     /// change leaves that binding's list, and the binding goes once no change
     /// is left. The shard is not written.
     Release,

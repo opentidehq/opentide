@@ -1524,7 +1524,7 @@ pub struct RuleOutcome {
     /// ([`RULE_ADOPTED`]), or the several it failed on ([`RULE_DUPLICATED`]).
     pub marked: Vec<String>,
     /// The rule the shard binds, taken back from a rule of this change whose
-    /// record binding is released (sysdig-1.1 1.27, [`take_back`]).
+    /// record binding is released (sysdig-1.1 1.28, [`take_back`]).
     pub released: Option<String>,
 }
 
@@ -1802,7 +1802,7 @@ async fn run(
         .and_then(Json::as_str)
         .unwrap_or(&rule.name)
         .to_owned();
-    // The shard's rule taken back (sysdig-1.1 1.27): the replacement pending
+    // The shard's rule taken back (sysdig-1.1 1.28): the replacement pending
     // is undone, not finished, so this change's rule joins nothing more.
     let back = taking_back(client, rule, outcome.replaces.as_ref(), rule_id);
     // A pending replacement is finished before anything else.
@@ -2393,7 +2393,7 @@ async fn replace(
         .filter(|_| client.kept.is_some())
         .filter(|kept| kept.name == rule.name && kept.tuning == rule.tuning)
         .map(|kept| kept.id.clone());
-    // sysdig-1.1 1.27: the shard's rule taken back from this change's own,
+    // sysdig-1.1 1.28: the shard's rule taken back from this change's own,
     // which the record binds with `replaces` the shard's id.
     if let Some(back) = taking_back(client, rule, outcome.replaces.as_ref(), &old.id) {
         return take_back(client, rule, &back, &old, outcome).await;
@@ -2460,7 +2460,7 @@ async fn replace(
 }
 
 /// The rule the shard binds, when a run that keeps it takes it back
-/// (sysdig-1.1 1.27): the block is back under the name (and the kind) of
+/// (sysdig-1.1 1.28): the block is back under the name (and the kind) of
 /// *replaces*, the replacement pending on the record binding of *own*, and
 /// that rule is the one the shard binds. `None` otherwise, and whenever the
 /// shard's id is not known.
@@ -2479,7 +2479,7 @@ fn taking_back(
 
 /// A block back under the name of the rule the shard binds, *back*, in a run
 /// that keeps it, whose record binding, *own*, is a rule of this change with
-/// `replaces` *back* (sysdig-1.1 1.27, #4534): *back* is taken again, updated
+/// `replaces` *back* (sysdig-1.1 1.28, #4534): *back* is taken again, updated
 /// (or disabled) and joined to the desired policies (or out of them), then
 /// *own* is retired as a replacement's old rule is (out of every policy that
 /// holds its name, then deleted; a tuning only deleted), and the record's
@@ -3985,7 +3985,7 @@ impl Sender<'_, '_> {
             .zip(outcome.binding)
             .map(|(id, recorded)| SysdigBinding::new(id, recorded));
         // A binding released to the shard is written nowhere: the shard's
-        // stays as it is, and its rule is the one deployed (sysdig-1.1 1.27).
+        // stays as it is, and its rule is the one deployed (sysdig-1.1 1.28).
         if let Some(back) = outcome.released {
             done.remote_id = Some(back);
             done.released = true;
@@ -4126,7 +4126,7 @@ pub const RULE_RECREATED: &str = "sysdig_rule_recreated";
 
 /// The warning of a rule of this change another open change also holds,
 /// left to it when the block is back under the shard rule's name
-/// (sysdig-1.1 1.27).
+/// (sysdig-1.1 1.28).
 pub const RULE_SHARED: &str = "sysdig_rule_shared";
 
 /// The event of a rule with no binding that deploy found on the tenant by its

@@ -219,7 +219,7 @@ pub struct DeployRequest {
     /// With [`DeployRequest::keep_bound`]: the other open changes the
     /// inflight id record's binding lists beside this run's, as they read
     /// in a message (`#41`): a rule of this change they also hold is theirs
-    /// too, and is not retired (sysdig-1.1 1.27). Empty when none.
+    /// too, and is not retired (sysdig-1.1 1.28). Empty when none.
     pub shared_with: Vec<String>,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
@@ -473,7 +473,7 @@ pub struct DeployOutcome {
     pub(crate) sysdig: Option<opentide_workspace::state::sysdig::SysdigBinding>,
     /// Whether a pull or merge request run took back the rule the shard
     /// binds from a rule of its own the inflight id record binds, whose
-    /// binding the record then releases (sysdig-1.1 1.27, `remote_id` the
+    /// binding the record then releases (sysdig-1.1 1.28, `remote_id` the
     /// shard's id). `false` for the other platforms.
     pub(crate) released: bool,
 }
