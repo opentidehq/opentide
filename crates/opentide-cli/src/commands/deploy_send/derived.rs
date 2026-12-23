@@ -13,6 +13,7 @@
 //! A tip that cannot be read records nothing on such a tenant: a leaked
 //! staging copy can be removed, a deleted production rule cannot.
 
+use opentide_workspace::discover::FolderProblem;
 use std::collections::{HashMap, HashSet};
 
 use opentide_compile::Rule;
@@ -365,6 +366,36 @@ pub(super) fn workspace_rules(workspace: &opentide_workspace::Workspace) -> Vec<
         .collect()
 }
 
+/// Why the rule *uuid* cannot be told absent from *rules*, *workspace*'s:
+/// none has its id, and a rule file that does not read may be its, as may one
+/// in a rules folder that does not. A folder that is not there holds none.
+pub(super) fn unread_rule(
+    workspace: &opentide_workspace::Workspace,
+    rules: &[Rule],
+    uuid: &str,
+) -> Option<String> {
+    if rules.iter().any(|rule| rule.uuid == uuid) {
+        return None;
+    }
+    let index = workspace.index();
+    let mut folders = index.skipped_folders.iter();
+    if let Some(folder) =
+        folders.find(|folder| folder.family == "rule" && folder.problem != FolderProblem::Missing)
+    {
+        return Some(format!(
+            "the rules folder does not read ({:?})",
+            folder.problem
+        ));
+    }
+    let mut errors = index.load_errors.iter();
+    let error = errors.find(|error| error.family == "rule")?;
+    let file = error.path.file_name().unwrap_or_default().to_string_lossy();
+    Some(format!(
+        "the rule file {file} does not read: {}",
+        error.error
+    ))
+}
+
 /// The rule *text* holds, the file *relative* at the tip: `None` for a file
 /// that is not YAML or does not load as a rule.
 fn tip_rule(relative: &str, text: &str) -> Option<Rule> {
@@ -378,4 +409,48 @@ fn tip_rule(relative: &str, text: &str) -> Option<Rule> {
     let document = opentide_schema::node::load(text.trim_start_matches('\u{feff}')).ok()?;
     let root = document.root_node()?;
     Some(Rule::new(root, Some(relative.to_owned())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rule no file has cannot be told absent while a rule file, or the
+    /// rules folder, does not read; a folder that is not there holds none.
+    #[test]
+    fn a_rule_is_absent_only_when_every_rule_reads() {
+        const UUID: &str = "00000000-0000-4000-8099-000000000342";
+        let said = |files: &[(&str, &str)], uuid: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            for (path, text) in files {
+                let path = dir.path().join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+            let workspace = opentide_workspace::Workspace::open(
+                std::sync::Arc::new(opentide_workspace::OsFs),
+                opentide_workspace::Options {
+                    roots: opentide_workspace::RootOptions {
+                        repo: Some(dir.path().into()),
+                        cwd: dir.path().into(),
+                        ..opentide_workspace::RootOptions::default()
+                    },
+                },
+            )
+            .unwrap();
+            unread_rule(&workspace, &workspace_rules(&workspace), uuid)
+        };
+        let config = (".opentide/configurations/deployment.toml", "");
+        let rule = format!("name: Read\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n");
+        let read = ("objects/rules/a.yaml", rule.as_str());
+        let broken = ("objects/rules/b.yaml", "name: [\n");
+        let other = "00000000-0000-4000-8099-000000000343";
+        assert_eq!(said(&[config, read], other), None);
+        assert_eq!(said(&[config], other), None);
+        assert_eq!(said(&[config, read, broken], UUID), None);
+        let why = said(&[config, read, broken], other).unwrap();
+        assert!(why.contains("b.yaml does not read"), "{why}");
+        let why = said(&[config, ("objects/rules", "")], other).unwrap();
+        assert!(why.contains("the rules folder does not read"), "{why}");
+    }
 }
