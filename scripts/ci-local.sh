@@ -184,7 +184,7 @@ uv run ty check src/opentide
 
 echo "==> Cargo workspace: rustfmt, clippy, crate layers, deploy cassettes"
 cargo fmt --all --check
-# What stays in `verus!` (the files xtask/verus.toml's [verusfmt] lists), by the pinned verusfmt
+# What stays in `verus!` (every file with a block), by the pinned verusfmt
 # (scripts/verusfmt-install.sh); skipped, and said, when it cannot be installed.
 if verusfmt_bin="$(bash scripts/verusfmt-install.sh 2>/dev/null)"; then
   PATH="$verusfmt_bin:$PATH" cargo xtask verusfmt --check

@@ -1,9 +1,7 @@
 //! `cargo run -p xtask-verus --bin verusfmt` end to end, on a scratch workspace with a stand-in
 //! `cargo` (`metadata`), `git` (`ls-files`) and `verusfmt`: which files the formatter is given
-//! (the list's, the ones named, `--all`'s: only those with a `verus!` block), that `--verus-only`
-//! is always passed, that the pinned version is the one on PATH, and that a list that names a file
-//! with no block, twice or out of order is a failure of its own (exit 1; 2 is a run that could
-//! not happen).
+//! (the ones named, or every one with a `verus!` block), that `--verus-only` is always passed, and
+//! that the formatter is the pinned release, from PATH or from `scripts/verusfmt-install.sh`.
 
 #![cfg(unix)]
 #![expect(
@@ -42,9 +40,9 @@ struct Scratch {
 }
 
 impl Scratch {
-    /// A workspace whose `[verusfmt] files` is `files`, holding `a.rs` and `b.rs` with a `verus!`
+    /// A workspace holding `a.rs` and `b.rs` with a `verus!`
     /// block, `plain.rs` with none and `comment.rs` that only names the macro in a comment.
-    fn new(name: &str, files: &[&str]) -> Self {
+    fn new(name: &str) -> Self {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("verusfmt-{name}-{}", std::process::id()));
         if dir.exists() {
@@ -61,10 +59,6 @@ impl Scratch {
         let pin = std::fs::read_to_string(real.join("xtask/verus.toml")).unwrap();
         let pin = xtask_verus::Pin::parse(&pin).unwrap();
         let text = std::fs::read_to_string(real.join("xtask/verus.toml")).unwrap();
-        let (before, rest) = text.split_once("files = [\n").unwrap();
-        let (_, after) = rest.split_once("\n]\n").unwrap();
-        let list: Vec<String> = files.iter().map(|f| format!("  \"{f}\",\n")).collect();
-        let text = format!("{before}files = [\n{}]\n{after}", list.concat());
         std::fs::write(root.join("xtask/verus.toml"), text).unwrap();
         for (file, body) in [
             ("a.rs", BLOCK),
@@ -87,7 +81,8 @@ impl Scratch {
         );
         write_executable(
             &dir.join("bin/git"),
-            "#!/bin/sh\nprintf 'crates/c/src/a.rs\\0crates/c/src/plain.rs\\0crates/c/src/comment.rs\\0crates/c/src/b.rs\\0'\n",
+            // b.rs before a.rs and twice (an unmerged path), and a file deleted from the tree.
+            "#!/bin/sh\nprintf 'crates/c/src/b.rs\\0crates/c/src/b.rs\\0crates/c/src/plain.rs\\0crates/c/src/comment.rs\\0crates/c/src/gone.rs\\0crates/c/src/a.rs\\0'\n",
         );
         let shown = &pin.verusfmt.version;
         write_executable(
@@ -141,8 +136,8 @@ const A: &str = "crates/c/src/a.rs";
 const B: &str = "crates/c/src/b.rs";
 
 #[test]
-fn the_list_is_formatted_with_verus_only() {
-    let scratch = Scratch::new("list", &[A, B]);
+fn every_file_with_a_block_is_formatted_with_verus_only() {
+    let scratch = Scratch::new("every");
     let output = scratch.run(&[]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert_eq!(scratch.log().trim(), format!("--verus-only {A} {B}"));
@@ -155,11 +150,14 @@ fn the_list_is_formatted_with_verus_only() {
 
 #[test]
 fn check_passes_check_and_a_file_to_format_is_exit_1() {
-    let scratch = Scratch::new("check", &[A]);
+    let scratch = Scratch::new("check");
     scratch.set("verusfmt-status", "1");
     let output = scratch.run(&["--check"]);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
-    assert_eq!(scratch.log().trim(), format!("--verus-only --check {A}"));
+    assert_eq!(
+        scratch.log().trim(),
+        format!("--verus-only --check {A} {B}")
+    );
     assert!(
         text(&output).contains("`cargo xtask verusfmt` formats them"),
         "{}",
@@ -168,41 +166,8 @@ fn check_passes_check_and_a_file_to_format_is_exit_1() {
 }
 
 #[test]
-fn a_listed_file_without_a_block_is_named_and_the_formatter_never_runs() {
-    let scratch = Scratch::new("noblock", &[A, "crates/c/src/comment.rs"]);
-    let output = scratch.run(&["--check"]);
-    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
-    assert!(
-        text(&output)
-            .contains("crates/c/src/comment.rs: in [verusfmt] files but holds no `verus!` block"),
-        "{}",
-        text(&output)
-    );
-    assert!(scratch.log().is_empty());
-}
-
-#[test]
-fn a_missing_a_twice_listed_and_an_unsorted_file_are_each_a_problem() {
-    for (name, files, said) in [
-        (
-            "missing",
-            vec![A, "crates/c/src/gone.rs"],
-            "gone.rs: in [verusfmt] files but unreadable",
-        ),
-        ("twice", vec![A, A], "listed twice in [verusfmt] files"),
-        ("unsorted", vec![B, A], "[verusfmt] files is not sorted"),
-    ] {
-        let scratch = Scratch::new(name, &files);
-        let output = scratch.run(&["--check"]);
-        assert_eq!(output.status.code(), Some(1), "{name}: {}", text(&output));
-        assert!(text(&output).contains(said), "{name}: {}", text(&output));
-        assert!(scratch.log().is_empty(), "{name}");
-    }
-}
-
-#[test]
 fn files_named_are_formatted_unless_they_hold_no_block() {
-    let scratch = Scratch::new("named", &[A]);
+    let scratch = Scratch::new("named");
     let output = scratch.run(&["crates/c/src/b.rs", "crates/c/src/plain.rs"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert_eq!(scratch.log().trim(), format!("--verus-only {B}"));
@@ -214,34 +179,56 @@ fn files_named_are_formatted_unless_they_hold_no_block() {
 }
 
 #[test]
-fn all_takes_every_tracked_file_with_a_block_and_only_those() {
-    let scratch = Scratch::new("all", &[A]);
-    let output = scratch.run(&["--all"]);
-    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
-    assert_eq!(scratch.log().trim(), format!("--verus-only {A} {B}"));
-}
-
-#[test]
 fn nothing_to_format_runs_no_formatter() {
-    let scratch = Scratch::new("none", &[]);
+    let scratch = Scratch::new("none");
     let output = scratch.run(&["crates/c/src/plain.rs"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert!(scratch.log().is_empty());
 }
 
-#[test]
-fn another_version_on_path_is_a_run_that_could_not_happen() {
-    let scratch = Scratch::new("version", &[A]);
-    // The stand-in prints the pinned version: rewrite it for another release.
+/// Puts another release's `verusfmt` on PATH, moving the pinned stand-in to `cache/`.
+fn another_release_on_path(scratch: &Scratch) {
     let bin = scratch.dir.join("bin/verusfmt");
-    let script = std::fs::read_to_string(&bin)
-        .unwrap()
-        .replace(&format!("verusfmt {}", scratch.version), "verusfmt 0.0.1");
-    write_executable(&bin, &script);
+    let script = std::fs::read_to_string(&bin).unwrap();
+    std::fs::create_dir_all(scratch.dir.join("cache")).unwrap();
+    write_executable(&scratch.dir.join("cache/verusfmt"), &script);
+    let other = script.replace(&format!("verusfmt {}", scratch.version), "verusfmt 0.0.1");
+    write_executable(&bin, &other.replace("$*", "wrong release $*"));
+}
+
+/// Writes the workspace's `scripts/verusfmt-install.sh`.
+fn installer(scratch: &Scratch, body: &str) {
+    let scripts = scratch.dir.join("root/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("verusfmt-install.sh"), body).unwrap();
+}
+
+#[test]
+fn another_release_on_path_gives_way_to_the_installed_pin() {
+    let scratch = Scratch::new("version");
+    another_release_on_path(&scratch);
+    installer(
+        &scratch,
+        &format!("echo '{}'\n", scratch.dir.join("cache").display()),
+    );
+    let output = scratch.run(&["--check"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(
+        scratch.log().trim(),
+        format!("--verus-only --check {A} {B}")
+    );
+}
+
+#[test]
+fn a_pin_that_cannot_be_installed_is_a_run_that_could_not_happen() {
+    let scratch = Scratch::new("noinstall");
+    another_release_on_path(&scratch);
+    installer(&scratch, "echo 'no network' >&2\nexit 1\n");
     let output = scratch.run(&["--check"]);
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));
     assert!(
-        text(&output).contains("verusfmt 0.0.1 is on PATH"),
+        text(&output).contains("scripts/verusfmt-install.sh could not install it")
+            && text(&output).contains("no network"),
         "{}",
         text(&output)
     );
