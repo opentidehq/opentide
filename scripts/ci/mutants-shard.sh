@@ -67,9 +67,8 @@ if [ "${kind}" = spec ] && [ "${#proved[@]}" -eq 0 ]; then
 fi
 
 # Without the step's output and summary files: a test (or a mutant of it) that
-# writes the step's outputs, as `xtask fuzz select` does, would append to this
-# step's, and a line that is not `name=value` fails the step after the box
-# (run 47961310901, shard 14).
+# writes a step's outputs would append to this step's, and a line that is not
+# `name=value` fails the step after the box (run 47961310901, shard 14).
 #
 # Every rustc runs under an address-space cap (MUTANTS_RUSTC_AS_MB), as every test does
 # (MUTANTS_TEST_AS_MB): a mutated `const fn` can loop in the compiler and take the runner's memory.

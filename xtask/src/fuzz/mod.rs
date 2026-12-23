@@ -10,8 +10,6 @@
 //! (`run`, `cmin`, `triage`) are the engine's own (`opentide-fuzz-engine --help`); these start
 //! it with the folders and defaults of this workspace.
 
-pub mod reach;
-pub mod select;
 pub mod smoke;
 pub mod wrapper;
 
@@ -77,16 +75,6 @@ pub enum Cmd {
     /// The engine's check for CI: `magic` is solved from a fixed seed within 60 s,
     /// and `kql` runs for 30 s without a crash
     Smoke(smoke::SmokeArgs),
-    /// The targets a pull request's change fuzzes (CI's PR tier, #2766)
-    ///
-    /// Reads the files `--base...--head` changes (or `--paths`, for a dry run), maps them to
-    /// workspace crates, and picks the targets whose reach map (`--reach`, the nightly's `fuzz-reach`)
-    /// holds a changed line; `xtask/fuzz.toml`'s `crates`, through the dependency graph, are the
-    /// fallback for a file no map is hit by and a target with no map. Prints the selection as JSON; with `--out`
-    /// it writes `shards.json` (the nightly's plan format) and `selection.json`, and in CI it
-    /// sets the step's outputs and summary. Docs and tests select nothing; the harness, the
-    /// lockfile and the toolchain select every target, briefly.
-    Select(select::SelectArgs),
 }
 
 /// `cargo xtask fuzz run`'s arguments.
@@ -186,7 +174,6 @@ pub fn run(command: &Cmd) -> Result<u8> {
         Cmd::Cmin(args) => cmin(args),
         Cmd::Triage(args) => triage(args),
         Cmd::Smoke(args) => smoke::run(args),
-        Cmd::Select(args) => select::run(args),
     }
 }
 

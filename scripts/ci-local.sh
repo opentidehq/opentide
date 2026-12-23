@@ -137,7 +137,7 @@ rust_jobs() {
   fi
 
   local seconds="${FUZZ_SMOKE_SECONDS:-60}"
-  # The fuzzing engine's own check (ci.yml's `fuzz-smoke`, ADR 0020): about two minutes
+  # The fuzzing engine's own check (ADR 0020): about two minutes
   # once built, Linux only. The targets' seeds and saved crashes are replayed by the
   # nextest run above (`opentide-fuzz`'s tests); the nightly runs them for minutes
   # (engine-fuzz.yml).
