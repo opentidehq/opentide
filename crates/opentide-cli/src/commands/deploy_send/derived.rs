@@ -116,6 +116,35 @@ impl Sender<'_, '_> {
         )
     }
 
+    /// deployment 1.20, "In a run that cannot persist state": a status-driven
+    /// delete of *rule*'s derived address *address* on the tenant of *batch*
+    /// is never sent when the tenant accepts `RELEASE` and the run cannot
+    /// persist state, because the default branch may deploy that address
+    /// there. The rule is reported skipped with the warning
+    /// [`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT), and `true`
+    /// returned; `false` when the delete may go.
+    pub(super) fn derived_delete_kept(
+        &mut self,
+        platform: &str,
+        batch: &super::Batch,
+        rule: &Rule,
+        address: &str,
+        log: &mut super::DeployLog<'_>,
+    ) -> bool {
+        let tenant = batch.tenant.name.as_str();
+        let release_tenant = opentide_compile::plan::Tenant::from_config(&batch.table)
+            .strategies
+            .contains(&StatusStrategy::Release);
+        let Some(kept) = self.with_planning(|planning| {
+            planning.address_kept(&rule.uuid, platform, tenant, address, release_tenant)
+        }) else {
+            return false;
+        };
+        self.report_failure(&kept, &rule.uuid, platform, tenant);
+        log.skipped(platform, tenant, &rule.uuid, &rule.name, &kept.message);
+        true
+    }
+
     /// *tenant*'s table in *platform*'s configuration.
     fn tenant_table(&self, platform: &str, tenant: &str) -> Option<&TenantTable> {
         opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform))

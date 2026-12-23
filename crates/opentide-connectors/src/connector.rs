@@ -233,6 +233,14 @@ pub struct DeployRequest {
     /// 591), so Sysdig's name check of a tuning never counts one as taking
     /// the name. Empty on any other platform.
     pub tunings_bound: Vec<String>,
+    /// Whether a delete whose recorded rule the tenant answers gone is done
+    /// there, without the lookup by marker row 3b makes otherwise
+    /// ([`crate::deploy::adopt`]): `opentide deploy` sets it on a run that
+    /// cannot persist state, on a tenant that accepts `RELEASE` (deployment
+    /// 1.20, "In a run that cannot persist state"), where a gone binding is no
+    /// binding and an unbound rule is not looked up to be deleted, since the
+    /// lookup could find the default branch's rule. `false` otherwise.
+    pub no_gone_lookup: bool,
     /// Row 3c (deployment-state 1.22): the rule deployment state binds on
     /// this tenant must stay as it is, because this run cannot persist state
     /// and the tenant accepts `RELEASE`. A deployer that would delete or
@@ -250,6 +258,11 @@ pub struct DeployRequest {
     /// #1657): every one, unless the run cannot persist state
     /// (deployment 1.21, #4587).
     pub rename_cleanup: RenameCleanup,
+    /// With [`DeployRequest::keep_bound`]: the other open changes the
+    /// inflight id record's binding lists beside this run's, as they read
+    /// in a message (`#41`): a rule of this change they also hold is theirs
+    /// too, and is not retired (sysdig-1.1 1.28). Empty when none.
+    pub shared_with: Vec<String>,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -271,6 +284,7 @@ impl DeployRequest {
             recorded: None,
             now: None,
             recreate_refusal: None,
+            no_gone_lookup: false,
             adopt: false,
             uuid: None,
             bound_elsewhere: Vec::new(),
@@ -280,6 +294,7 @@ impl DeployRequest {
             keep_bound: None,
             shard_bound: None,
             rename_cleanup: RenameCleanup::All,
+            shared_with: Vec::new(),
             state: TenantState::none(),
         }
     }
@@ -350,6 +365,14 @@ impl DeployRequest {
         self
     }
 
+    /// The same request with the other changes the record's binding lists
+    /// ([`DeployRequest::shared_with`]).
+    #[must_use]
+    pub fn with_shared_with(mut self, changes: Vec<String>) -> Self {
+        self.shared_with = changes;
+        self
+    }
+
     /// The same request with the `body` of the create it falls back to
     /// ([`DeployRequest::create_body`]).
     #[must_use]
@@ -407,6 +430,15 @@ impl DeployRequest {
     #[must_use]
     pub fn at(mut self, now: jiff::Timestamp) -> Self {
         self.now = Some(now);
+        self
+    }
+
+    /// The same request, a delete of a recorded rule the tenant answers gone
+    /// being done without a lookup by marker
+    /// ([`DeployRequest::no_gone_lookup`]).
+    #[must_use]
+    pub fn without_gone_lookup(mut self) -> Self {
+        self.no_gone_lookup = true;
         self
     }
 
@@ -500,6 +532,11 @@ pub struct DeployOutcome {
     /// progress included. `None` for the other platforms, and when the
     /// binding stays as it was.
     pub(crate) sysdig: Option<opentide_workspace::state::sysdig::SysdigBinding>,
+    /// Whether a pull or merge request run took back the rule the shard
+    /// binds from a rule of its own the inflight id record binds, whose
+    /// binding the record then releases (sysdig-1.1 1.28, `remote_id` the
+    /// shard's id). `false` for the other platforms.
+    pub(crate) released: bool,
 }
 
 /// Equal when what the SDK sees is equal: `id_change`, the crate's own
@@ -514,6 +551,7 @@ impl PartialEq for DeployOutcome {
             events,
             id_change: _,
             sysdig: _,
+            released: _,
         } = self;
         *remote_id == other.remote_id
             && *operation == other.operation
@@ -533,6 +571,7 @@ impl DeployOutcome {
             events: Vec::new(),
             id_change: None,
             sysdig: None,
+            released: false,
         }
     }
 

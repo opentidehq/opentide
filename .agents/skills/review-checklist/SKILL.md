@@ -287,9 +287,9 @@ contract, the files a command writes, exit codes and a small rendering set; the 
    `deploy_retire_staging_platforms.rs`, on recorded fixtures: create, rerun by id, rerun by
    marker, two matches, a failed lookup, and a retire of an owned copy, a foreign one and one
    already gone. A change that refuses a pull-request create (`deployment_state_unpersisted`) on
-   a built-in platform, a platform that does not retire, an entry added to
-   `RETIRES_STAGED_PENDING` or `NAME_KEYED_ADOPTION_PENDING` without an issue, or a doc that
-   tells users to give a platform no staging tenant, is a finding.
+   a built-in platform or a name-keyed state, a platform that does not retire, an exception
+   added to `xtask/tests/platform_docs.rs`'s staging checks (they have none now) without an
+   issue, or a doc that tells users to give a platform no staging tenant, is a finding.
 
 ## Related
 

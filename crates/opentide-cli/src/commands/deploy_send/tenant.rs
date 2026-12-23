@@ -14,7 +14,7 @@ use opentide_connectors::deploy::driver::{
 use opentide_connectors::deploy::outcome::{IdKind, Keeps, keeps};
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::OsFs;
-use opentide_workspace::state::inflight::RecordOwner;
+use opentide_workspace::state::inflight::{Change, RecordOwner};
 
 use super::{At, Connection, DeployLog, Planned, Raised, RuleResult, Sender};
 use crate::commands::deploy_state::StateError;
@@ -136,6 +136,29 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
         self.sender
             .with_planning(|planning| planning.shard_bound(&OsFs, uuid, self.platform, self.tenant))
     }
+
+    /// The other open changes the inflight id record's binding of the rule
+    /// *uuid* lists on this tenant beside *change*, this run's, as a message
+    /// names them: a rule of this change they hold is theirs too.
+    fn shared_with(&self, uuid: &str, change: Option<&Change>) -> Vec<String> {
+        let Some(change) = change else {
+            return Vec::new();
+        };
+        self.sender
+            .with_planning(|planning| {
+                planning.record_changes(&OsFs, uuid, self.platform, self.tenant)
+            })
+            .into_iter()
+            .filter(|held| (held.forge, held.number) != (change.forge, change.number))
+            .map(|held| {
+                if held.url.is_empty() {
+                    format!("#{}", held.number)
+                } else {
+                    held.url
+                }
+            })
+            .collect()
+    }
 }
 
 impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
@@ -178,15 +201,30 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         let uuid = &rule.rule().uuid;
         // Row 3c: a binding this run may not change, whatever the request.
         let kept = out.stored.as_ref().and(self.keep_bound(uuid));
+        let change = self.sender.inflight_change(rule.rule());
         let request = match kept {
             Some(warning) => {
-                let request = out.request.keeping_bound(warning);
+                let request = out
+                    .request
+                    .keeping_bound(warning)
+                    .with_shared_with(self.shared_with(uuid, change.as_ref()));
                 match self.shard_bound(uuid) {
                     Some(id) => request.with_shard_bound(id),
                     None => request,
                 }
             }
             None => out.request,
+        };
+        // deployment 1.20: on a tenant that accepts RELEASE, a run that
+        // cannot persist state takes a gone binding for no binding, and does
+        // not look an unbound rule up to delete it.
+        let request = if request.operation == opentide_connectors::connector::Operation::Delete
+            && self.release_tenant
+            && !self.sender.with_planning(|planning| planning.persists())
+        {
+            request.without_gone_lookup()
+        } else {
+            request
         };
         let request = if self.adopts {
             let elsewhere = self
@@ -230,7 +268,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             uuid: rule.rule().uuid.clone(),
             platform: self.platform.to_owned(),
             tenant: self.tenant.to_owned(),
-            change: self.sender.inflight_change(rule.rule()),
+            change,
         })))
     }
 

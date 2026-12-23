@@ -790,6 +790,51 @@ fn sysdig_leaves_a_copy_with_another_rules_marker() {
     assert_eq!(tenant.calls(), [format!("GET {SYSDIG_RULE}")]);
 }
 
+/// #4534 review: a pull request's rerun can record a binding of the id the
+/// shard binds (a take back whose `DELETE` of the change's own rule landed
+/// but went unanswered adopts the shard's rule by its marker). When that
+/// change closes, the shard's rule is production's: nothing is sent, and the
+/// record's binding is forgotten without a delete.
+#[test]
+fn sysdig_never_deletes_the_rule_the_shard_binds_through_a_record() {
+    let tenant = sysdig(UUID);
+    let ws = workspace(
+        "sysdig",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            tenant.server.uri()
+        ),
+    );
+    let shards = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(
+        shards.join(format!("{UUID}.json")),
+        format!(
+            "{{\"schema\": \"deployment.state::1.0\", \"object_uuid\": \"{UUID}\", \
+             \"platforms\": {{\"sysdig\": {{\"lab\": {{\"id\": \"{SYSDIG_COPY}\", \
+             \"name\": \"Staged rule\", \"policies\": [7]}}}}}}}}\n"
+        ),
+    )
+    .unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "shard"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    let record = write_binding(ws.path(), "sysdig", &sysdig_binding());
+    let report = retire(
+        ws.path(),
+        &[("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())],
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(tenant.calls().is_empty(), "{:?}", tenant.calls());
+    assert!(!record.exists());
+    for entry in entries(&report, "staging_retired") {
+        assert_ne!(field(entry, "outcome"), "deleted", "{report:?}");
+    }
+}
+
 /// A Sysdig tuning, which carries no marker, is checked by its binding,
 /// which says it is one, and only deleted.
 #[test]

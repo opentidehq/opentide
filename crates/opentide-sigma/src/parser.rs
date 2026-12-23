@@ -58,6 +58,7 @@ const UNCLOSED_SEQUENCE: &str = "the flow sequence is never closed: missing `]`"
 const UNCLOSED_MAPPING: &str = "the flow mapping is never closed: missing `}`";
 const EXPECTED_SEPARATOR_SEQUENCE: &str = "expected `,` or `]`";
 const EXPECTED_SEPARATOR_MAPPING: &str = "expected `,` or `}`";
+const ALIAS_PROPERTIES: &str = "an alias takes no tag or anchor of its own";
 const EXPECTED_CONDITION: &str = "expected a condition";
 const MISSING_PAREN: &str = "missing `)`";
 
@@ -486,6 +487,9 @@ fn node(p: &mut P<'_>, ctx: Ctx, parent: i64, how: How) {
         K::L_BRACE => flow_mapping(p, m, ctx),
         K::BLOCK_HEADER => block_scalar(p, m),
         K::ALIAS => {
+            if props {
+                p.error(ALIAS_PROPERTIES);
+            }
             p.alias();
             p.complete(m, K::ALIAS_REF);
         }
@@ -576,6 +580,7 @@ fn key_ctx(ctx: Ctx, kind: K, text: &str) -> (Option<K>, Ctx) {
 /// condition here as in the checks.
 fn key(p: &mut P<'_>, ctx: Ctx) -> (Option<K>, Ctx) {
     let m = p.start();
+    let props = matches!(p.k(0), K::ANCHOR | K::TAG);
     p.properties(|_| false);
     let fields = ctx == Ctx::Search;
     let mut value = child_ctx(ctx, "");
@@ -598,7 +603,12 @@ fn key(p: &mut P<'_>, ctx: Ctx) -> (Option<K>, Ctx) {
             }
             p.bump();
         }
-        K::ALIAS => p.alias(),
+        K::ALIAS => {
+            if props {
+                p.error(ALIAS_PROPERTIES);
+            }
+            p.alias();
+        }
         K::UNCLOSED_QUOTED => {
             p.error("the quoted string is never closed");
             p.bump();

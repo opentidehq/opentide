@@ -757,6 +757,38 @@ pub fn pull_request(change: &Json) -> Option<PullRequest> {
     })
 }
 
+/// The pull or merge request the run's CI metadata names (*env*, and
+/// GitHub's event file at `GITHUB_EVENT_PATH`), as the inflight id record
+/// lists it; `None` when it names none (such a run records nothing either).
+#[must_use]
+pub fn this_change(env: Env<'_>) -> Option<(opentide_workspace::state::inflight::Forge, u64)> {
+    let ci = crate::git::ci(env);
+    let event = env("GITHUB_EVENT_PATH")
+        .filter(|path| !path.is_empty())
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let meta = change(env, ci, "", event.as_deref(), "");
+    pull_request(&meta).map(|pull| (pull.forge, pull.number))
+}
+
+/// Whether *record*'s binding of *platform* and *tenant* is held by
+/// *change* alone: the copy only that pull or merge request made, which its
+/// own run may delete. One another change lists too, open or merged, stays
+/// for that change and for `opentide deploy retire-staging`.
+#[must_use]
+pub fn held_alone(
+    record: &opentide_workspace::state::inflight::DeploymentRecord,
+    platform: &str,
+    tenant: &str,
+    change: Option<(opentide_workspace::state::inflight::Forge, u64)>,
+) -> bool {
+    change.is_some_and(|change| {
+        matches!(
+            record.changes_of(platform, tenant),
+            [only] if (only.forge, only.number) == change
+        )
+    })
+}
+
 /// Why *change* (a pull or merge request run's [`change`] metadata, made
 /// in *ci*) names no pull or merge request, in the reader's words: the
 /// values the CI platform did not give. `None` when it names one, or the run

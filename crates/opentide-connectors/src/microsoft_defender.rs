@@ -1291,6 +1291,7 @@ impl Deployer for MicrosoftDefender {
                     Sent::Updated | Sent::Unchanged | Sent::Absent => request.operation,
                 },
                 warnings,
+                released: false,
             })
         })
     }

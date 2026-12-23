@@ -10,6 +10,8 @@
 //! smallest Rust commands (`rules unreviewed`) peak under. This one holds a
 //! few hundred KiB. It repeats `measure::spawn`'s steps on purpose, and
 //! shares no code with the `xtask` library, which would bring that memory back.
+//! It does not wait for the child's exec as `spawn` does: all it touches before
+//! the child's floor is settled is its read of `/proc/self/status`.
 
 use std::process::{Command, ExitCode};
 use std::time::Instant;
