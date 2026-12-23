@@ -920,6 +920,28 @@ fn tip_deploys(
     Ok(false)
 }
 
+/// What the platform is asked to delete for *retirement*, a copy of the rule
+/// *uuid*: the marker requirement, and the `name` and `tuning` its binding
+/// records (Sysdig's; a bare id records neither).
+fn staged_delete(retirement: &retire::Retirement, uuid: &str) -> StagedDelete {
+    let request = if retirement.marker_required {
+        StagedDelete::new(&retirement.id, uuid)
+    } else {
+        StagedDelete::displaced(&retirement.id, uuid)
+    };
+    let binding = &retirement.binding;
+    let request = request.tuning(
+        binding
+            .get("tuning")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or_default(),
+    );
+    match binding.get("name").and_then(serde_json::Value::as_str) {
+        Some(name) => request.named(name),
+        None => request,
+    }
+}
+
 /// The tenants the run opened, each begun once, or why it could not be.
 struct Tenants<'a> {
     cx: &'a Context<'a>,
@@ -960,11 +982,7 @@ impl Tenants<'_> {
             Some(Err(why)) => return (Outcome::Failed, Some(why.clone())),
             None => return (Outcome::Failed, Some("not opened".to_owned())),
         };
-        let request = if retirement.marker_required {
-            StagedDelete::new(&retirement.id, uuid)
-        } else {
-            StagedDelete::displaced(&retirement.id, uuid)
-        };
+        let request = staged_delete(retirement, uuid);
         let cx = TenantContext {
             tenant,
             http,
