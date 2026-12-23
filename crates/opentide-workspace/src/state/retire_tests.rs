@@ -728,7 +728,7 @@ fn a_sysdig_binding_beside_another_shard_rule_is_guarded_by_its_name() {
 fn a_closed_sysdig_binding_beside_production_is_deleted_only_on_a_tip_that_was_read() {
     for tuning in [false, true] {
         let mut record = record();
-        let own = SysdigBinding::new("43", Recorded::new("New", [7]).with_tuning(tuning));
+        let own = SysdigBinding::new("43", Recorded::new("New", []).with_tuning(tuning));
         record.bind_sysdig(T, &own, change(7)).expect("binds");
         let same_kind = |_: &str, _: &str, copy: TipCopy<'_>| {
             Ok(copy
