@@ -549,6 +549,96 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     assert_eq!(sent.result.exit, ExitCode::Success);
 }
 
+/// #4399: the push that merges pull request 41 folds the record's YARA file id
+/// into the shard of a tenant that takes RELEASE, not into the record's
+/// `duplicates`, where `retire-staging` would delete production's file; the
+/// rule is then updated at that id, with no create and no delete.
+#[test]
+fn harfanglab_a_merged_yara_binding_folds_into_the_shard() {
+    use wiremock::matchers::{method, path};
+    const YARA: &str = "00000000-0000-4000-8003-000000000008";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("PUT"))
+            .and(path(format!("{YARA_FILES}17/")))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for write in ["POST", "DELETE"] {
+            wiremock::Mock::given(method(write))
+                .respond_with(wiremock::ResponseTemplate::new(204))
+                .expect(0)
+                .mount(&server)
+                .await;
+        }
+    });
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+            server.uri()
+        ),
+        &[(
+            "a-loader.yaml",
+            rule(
+                "HarfangLab YARA Loader",
+                YARA,
+                "Merged.",
+                "  harfanglab:\n    status: PRODUCTION\n    yara:\n      meta:\n        \
+                 context: [file]\n        os: Windows\n      strings: '$a = \"loader\"'\n      \
+                 condition: $a\n",
+            ),
+        )],
+    );
+    let inflight = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&inflight).unwrap();
+    let record = inflight.join(format!("{YARA}.json"));
+    std::fs::write(
+        &record,
+        format!(
+            "{{\"changes\": {{\"harfanglab\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{YARA}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \"17\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let states = ws.path().join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+    let env = Env::from_pairs([
+        ("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+    ]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("harfanglab".to_owned()),
+        change_states: Some(states.to_str().unwrap().to_owned()),
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)], "{err}");
+    assert_eq!(sent.result.exit, ExitCode::Success, "{err}");
+    assert_eq!(
+        harfanglab_id(ws.path(), YARA).as_deref(),
+        Some("17"),
+        "{err}"
+    );
+    // Nothing is left in the record, under `duplicates` or elsewhere, for the
+    // staging cleanup to delete.
+    assert!(
+        !record.exists(),
+        "{}",
+        std::fs::read_to_string(&record).unwrap_or_default()
+    );
+}
+
 /// #4224: deploys one HarfangLab YARA rule to a stub tenant whose `SigmaRule/{uuid}/` answers
 /// `status` with `body`, through the command line with `json` or not: the YARA PUT is sent once
 /// and the Sigma rule read once, never retried, and the run exits 0. Its stdout and stderr.
