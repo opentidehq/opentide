@@ -258,7 +258,7 @@ const fn own_source_key(kind: Kind) -> &'static str {
     }
 }
 
-/// What a tenant's answer to a read of a source shows (platform-harfanglab 1.36, Doctor; #4217).
+/// What a tenant's answer to a read of a source shows (platform-harfanglab 1.33, Doctor; #4217).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceRead {
     /// A `2xx` whose body is a JSON object: the source is there, of the kind read.
@@ -951,7 +951,7 @@ impl<'a> Client<'a> {
     }
 
     /// Whether the source of *kind* the tenant setup names is a source of that kind on the
-    /// tenant (platform-harfanglab 1.36, Doctor; #4217). A kind with no source is not checked:
+    /// tenant (platform-harfanglab 1.33, Doctor; #4217). A kind with no source is not checked:
     /// validation reports it. A missing source is the error `harfanglab_source_missing`, and the
     /// same id is then read at the other kind's endpoint to name a source of the other kind;
     /// any answer that neither shows the source nor says it is missing is the warning

@@ -433,7 +433,7 @@ async fn source_reads(server: &MockServer) -> Vec<String> {
 
 const JSON: &str = "application/json";
 
-/// #4217 (platform-harfanglab 1.36): each source the tenant setup names is read at its kind's
+/// #4217 (platform-harfanglab 1.33): each source the tenant setup names is read at its kind's
 /// endpoint, `SigmaSource/{id}/` or `YaraSource/{id}/`; a JSON object answered `200` passes.
 /// A tenant that names no source sends no read of one.
 #[tokio::test]
