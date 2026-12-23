@@ -11,11 +11,13 @@
 //! CQL's its event warnings to the catalog and its function names to the lexer
 //! (#3603), and Falco's fields to its tokens and its list expansion to the
 //! parse of the expanded text (#4167), and S1QL's OCSF hints to what their
-//! suggestions read as (#4479).
+//! suggestions read as (#4479). S1QL's and Sigma's trees are held to their grammars
+//! (`shape`).
 
 use opentide_analysis::{AnalyzeResponse, HighlightToken, LanguageId};
 
 use super::{Setting, extra_max_input};
+use crate::known;
 
 mod cql;
 mod datadog;
@@ -27,6 +29,7 @@ mod falco;
 mod kql;
 mod lucene;
 mod s1ql;
+mod shape;
 mod spl;
 mod yara;
 mod yaral;
@@ -41,7 +44,11 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
         LanguageId::Esql => esql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Kql => kql::exercise(text, &response.diagnostics, &response.tokens),
         LanguageId::Spl => spl::exercise(text, &response.diagnostics, &response.tokens),
-        LanguageId::S1ql => s1ql::exercise(text, &response.diagnostics),
+        LanguageId::S1ql => {
+            s1ql::exercise(text, &response.diagnostics);
+            hold_shape("s1ql_shape", text, shape::s1ql);
+        }
+        LanguageId::Sigma => hold_shape("sigma_shape", text, shape::sigma),
         LanguageId::Lucene => lucene::exercise(text, &response.tokens),
         LanguageId::Exabeam => exabeam::exercise(text, &response.tokens),
         LanguageId::Falco => falco::exercise(text, &response.tokens),
@@ -52,6 +59,19 @@ pub fn exercise(language: LanguageId, text: &str, response: &AnalyzeResponse, se
             yara::exercise(text, &response.diagnostics, &response.tokens);
         }
         _ => {}
+    }
+}
+
+/// Fails the input when `fault` finds something in `text`, one within `shape`'s bound.
+fn hold_shape(check: &'static str, text: &str, fault: fn(&str) -> Option<String>) {
+    if text.len() > shape::MAX_INPUT {
+        return;
+    }
+    if let Some(why) = fault(text) {
+        known::fail(
+            check,
+            &format!("{check}: {why} in `{}`", text.escape_debug()),
+        );
     }
 }
 

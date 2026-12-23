@@ -1,0 +1,155 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:\n    f0: 2024-01-31\n    f1: 2024-1-3 10:00:00\n    f2: 2024-01-31T10:00:00Z\n    f3: 2024-01-31 10:00:00.5 +05:30\n    f4: '2024-01-31'\n    f5: 2024-1-31\n    f6: 2024-13-45\n    f7: 2023-02-29\n    f8: 2024-02-29\n    f9: 2000-02-29\n    f10: 1900-02-29\n    f11: 0000-04-01\n    f12: 2024-01-31T24:00:00\n    f13: 2024-01-31 10:00:00 +24:00\n    f14: 2024-01-31T10:00\n    f15: 2024-01-31T10:00:00 x\n  condition: s\n",
+    "diagnostics": [
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "6:8-6:18",
+        "message": "`2024-01-31` is a date to YAML, and Sigma compares no date: quote it to match the text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "7:8-7:25",
+        "message": "`2024-1-3 10:00:00` is a date to YAML, and Sigma compares no date: quote it to match the text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "8:8-8:28",
+        "message": "`2024-01-31T10:00:00Z` is a date to YAML, and Sigma compares no date: quote it to match the text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "9:8-9:36",
+        "message": "`2024-01-31 10:00:00.5 +05:30` is a date to YAML, and Sigma compares no date: quote it to match the text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "12:8-12:18",
+        "message": "`2024-13-45` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "13:8-13:18",
+        "message": "`2023-02-29` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "14:8-14:18",
+        "message": "`2024-02-29` is a date to YAML, and Sigma compares no date: quote it to match the text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "15:8-15:18",
+        "message": "`2000-02-29` is a date to YAML, and Sigma compares no date: quote it to match the text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "16:9-16:19",
+        "message": "`1900-02-29` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "17:9-17:19",
+        "message": "`0000-04-01` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "18:9-18:28",
+        "message": "`2024-01-31T24:00:00` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text"
+      },
+      {
+        "code": "sigma_attribute_type",
+        "severity": "error",
+        "range": "19:9-19:35",
+        "message": "`2024-01-31 10:00:00 +24:00` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text"
+      }
+    ],
+    "tokens": [
+      "0:0-0:5 property",
+      "0:5-0:6 punctuation.delimiter",
+      "0:7-0:8 string",
+      "1:0-1:9 property",
+      "1:9-1:10 punctuation.delimiter",
+      "2:2-2:9 property",
+      "2:9-2:10 punctuation.delimiter",
+      "2:11-2:18 string",
+      "3:2-3:9 property",
+      "3:9-3:10 punctuation.delimiter",
+      "3:11-3:19 string",
+      "4:0-4:9 property",
+      "4:9-4:10 punctuation.delimiter",
+      "5:2-5:3 constant",
+      "5:3-5:4 punctuation.delimiter",
+      "6:4-6:6 variable",
+      "6:6-6:7 punctuation.delimiter",
+      "6:8-6:18 string",
+      "7:4-7:6 variable",
+      "7:6-7:7 punctuation.delimiter",
+      "7:8-7:25 string",
+      "8:4-8:6 variable",
+      "8:6-8:7 punctuation.delimiter",
+      "8:8-8:28 string",
+      "9:4-9:6 variable",
+      "9:6-9:7 punctuation.delimiter",
+      "9:8-9:36 string",
+      "10:4-10:6 variable",
+      "10:6-10:7 punctuation.delimiter",
+      "10:8-10:20 string",
+      "11:4-11:6 variable",
+      "11:6-11:7 punctuation.delimiter",
+      "11:8-11:17 string",
+      "12:4-12:6 variable",
+      "12:6-12:7 punctuation.delimiter",
+      "12:8-12:18 string",
+      "13:4-13:6 variable",
+      "13:6-13:7 punctuation.delimiter",
+      "13:8-13:18 string",
+      "14:4-14:6 variable",
+      "14:6-14:7 punctuation.delimiter",
+      "14:8-14:18 string",
+      "15:4-15:6 variable",
+      "15:6-15:7 punctuation.delimiter",
+      "15:8-15:18 string",
+      "16:4-16:7 variable",
+      "16:7-16:8 punctuation.delimiter",
+      "16:9-16:19 string",
+      "17:4-17:7 variable",
+      "17:7-17:8 punctuation.delimiter",
+      "17:9-17:19 string",
+      "18:4-18:7 variable",
+      "18:7-18:8 punctuation.delimiter",
+      "18:9-18:28 string",
+      "19:4-19:7 variable",
+      "19:7-19:8 punctuation.delimiter",
+      "19:9-19:35 string",
+      "20:4-20:7 variable",
+      "20:7-20:8 punctuation.delimiter",
+      "20:9-20:25 string",
+      "21:4-21:7 variable",
+      "21:7-21:8 punctuation.delimiter",
+      "21:9-21:30 string",
+      "22:2-22:11 property",
+      "22:11-22:12 punctuation.delimiter",
+      "22:13-22:14 constant"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
