@@ -19,7 +19,6 @@ pub mod layers;
 pub mod lsp;
 pub mod parallel;
 pub mod pymodels;
-pub(crate) mod recorded;
 #[cfg(unix)]
 pub mod script;
 pub mod spec_fields;

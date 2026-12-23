@@ -3,32 +3,15 @@
 The inputs that make the verifier near-perfect (plan §5.3; UC-0.6, #804): a deterministic heavy
 workspace for performance and scale, a fault catalogue in which every diagnostic code has a fault
 kind that triggers it, and the process for adding real-world repositories. The tooling is
-`cargo xtask corpus` (`xtask/src/corpus/`); the oracle is the Python CLI at the frozen tag,
-opentide 0.28.1 (0.23.0 until O2 of the 0.28 catch-up train).
+`cargo xtask corpus` (`xtask/src/corpus/`), which runs this checkout's command line in process.
 
 | File | What it is | Written by |
 |------|------------|------------|
-| [`faults.toml`](faults.toml) | The fault catalogue: kinds, their targets, mutations and expected codes; codes no workspace can produce, with the evidence | hand, reviewed; expectations adjusted to what the oracle reports. `[[pending]]` names each code in scope whose kind a unit of the 0.28 catch-up train still owes, with its owner; it only shrinks, and is empty outside the train |
-| [`codes.toml`](codes.toml) | The codes in scope: `VALIDATION_CODES`, `LINT_CODES`, the configuration check's codes, the analysis engine's codes, and the compile check's codes (its `compile_*` explain pages); `out_of_scope` lists the other 112 `opentide explain` codes (usage errors, failure codes, doctor checks, sharing and deploy outcomes), which no workspace finding carries | `cargo xtask corpus codes --engine python --write` |
+| [`faults.toml`](faults.toml) | The fault catalogue: kinds, their targets, mutations and expected codes; codes no workspace can produce, with the evidence | hand, reviewed; `[[known_failure]]` names the kinds that fail because of a defect in the product; it only shrinks. `[[pending]]` names each code in scope whose kind a unit of the 0.28 catch-up train still owes, with its owner; it only shrinks, and is empty outside the train |
+| [`codes.toml`](codes.toml) | The codes in scope: `VALIDATION_CODES`, `LINT_CODES`, the configuration check's codes, the analysis engine's codes, and the compile check's codes (its `compile_*` explain pages); `out_of_scope` lists the other 112 `opentide explain` codes (usage errors, failure codes, doctor checks, sharing and deploy outcomes), which no workspace finding carries | hand: opentide 0.28.1's codes, and those added since |
 | [`COVERAGE.md`](COVERAGE.md) | Every code in scope mapped to its fault kinds | `cargo xtask corpus coverage --write` |
-| [`KNOWN_GAPS.md`](KNOWN_GAPS.md) | Faults the oracle misses or reports surprisingly; each has a fault kind; UC-2.2 decides each | hand |
+| [`KNOWN_GAPS.md`](KNOWN_GAPS.md) | Faults that are missed or reported surprisingly, and what was decided for each; each has a fault kind | hand |
 | [`INTAKE.md`](INTAKE.md) | How a shared real-world repository joins the corpora | hand |
-| [`oracle.in`](oracle.in), [`oracle-requirements.txt`](oracle-requirements.txt) | The oracle and its dependencies, every wheel hash-pinned | `uv pip compile` (command in the file's header) |
-
-## The oracle
-
-```bash
-uv venv --python 3.12 /tmp/oracle
-uv pip install --python /tmp/oracle/bin/python --require-hashes -r tests/corpora/oracle-requirements.txt
-export OPENTIDE_ORACLE=/tmp/oracle/bin/opentide      # or pass --oracle to each command
-```
-
-Never the working tree's `opentide`: the commands check that the oracle prints
-`opentide 0.28.1` (the `oracle` key of `faults.toml`). The Linux x86_64 wheel's SHA-256 is
-`1f145603aae07b3b23727ed5ee9dc6069cbf35d9a5fd41a5857e70d562e8b3a9`, as PyPI publishes it.
-
-`--repo` is a global option of 0.28.1: `opentide --json --repo DIR validate`, not
-`opentide --json validate --repo DIR` (a usage error, exit 2).
 
 ## The heavy workspace
 
@@ -37,8 +20,7 @@ cargo xtask corpus generate --seed 20261107 --out /tmp/heavy        # 300 threat
 cargo xtask corpus generate --seed 20261107 --scale 10 --out /tmp/x10
 cargo xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --out /tmp/small
 cargo xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --digest
-cargo xtask corpus clean --engine python --repo /tmp/heavy           # validate and lint: zero findings
-cargo xtask corpus clean --engine rust --repo /tmp/heavy             # the same, on this checkout's command line
+cargo xtask corpus clean --repo /tmp/heavy                          # validate and lint: no error, no warning
 ```
 
 - **Deterministic by seed.** The generator has its own SplitMix64 and YAML emitter, reads no clock,
@@ -62,10 +44,8 @@ cargo xtask corpus clean --engine rust --repo /tmp/heavy             # the same,
   default: a `paths.toml` that restates the default folders), `custom` (objects under
   `detection/`, docs under `documentation/`). See `KNOWN_GAPS.md` KG-07: `opentide lint` ignores
   `paths.toml`.
-- **Clean.** Seed 1 (30/30/50) and seed 20261107 (300/300/500) have zero findings in the
-  oracle's `validate` and `lint`; ci.yml's `corpus` job checks the heavy one.
-  Under `--engine rust`, `lint` reports info notes on both
-  (`microsoft_defender_unprojected_output`), a check the oracle does not have.
+- **Clean.** Seed 1 (30/30/50) and seed 20261107 (300/300/500) have no error and no warning in
+  `validate` and `lint`; `lint` gives info notes on both (`microsoft_defender_unprojected_output`).
 
 Consumers: the CLI snapshots run the small workspace (seed 1, 30/30/50) and the fault workspace as
 fixtures (`OPENTIDE_REPLAY_FIXTURES`, tests/golden/README.md); `xtask bench` (UC-0.8) generates seed 20261107 with `--scale`. The library
@@ -75,15 +55,15 @@ API is `xtask::corpus::generate::{generate, Options, Counts, Layout}` and
 ## The fault catalogue
 
 ```bash
-cargo xtask corpus faults --check --engine python            # every kind, against the oracle
-cargo xtask corpus faults --check --engine python --only uuid-invalid-rule --keep /tmp/faults
+cargo xtask corpus faults --check                             # every kind (about 2 minutes)
+cargo xtask corpus faults --check --only uuid-invalid-rule --keep /tmp/faults
 cargo xtask corpus faults --out /tmp/faults-ws                # one workspace, every kind applied
 cargo xtask corpus coverage --check
 ```
 
-`--check` generates the base workspace (`[base]`), checks it has no finding under every command
-the kinds use, then gives each kind its own copy: it selects the targets, applies the mutation,
-runs the oracle (reading `report`, `findings`, a failure's `diagnostics`, and `deploy
+`--check` generates the base workspace (`[base]`), checks it has no error and no warning under every
+command the kinds use (lint's info notes on it are left out of each kind's run), then gives each kind its own copy: it selects the targets, applies the mutation,
+runs the command (reading `report`, `findings`, a failure's `diagnostics`, and `deploy
 migrate-state`'s `errors`) and requires
 **exactly** the expected codes (no other code, none missing), each
 finding with the expected severity, and (unless `per_target = false`) a finding on every target
@@ -95,8 +75,8 @@ check, KG-10, stays silent), so it is recorded, not checked against them. Sharin
 that change how the whole workspace loads are `isolated`.
 
 A configuration file is one file (`deployment.toml`, `visibility.toml`, `sharing.toml`): kinds
-aimed at one (`target.path`) put five faulty entries in it and pin the oracle's number of
-findings with `counts` (five, or one where the oracle reports a code once per file, such as
+aimed at one (`target.path`) put five faulty entries in it and pin the number of
+findings with `counts` (five, or one where a code is reported once per file, such as
 `unknown_connector` or `config_parse`); every other kind takes at least five files.
 
 A kind:
@@ -105,7 +85,7 @@ A kind:
 [[kind]]
 id = "uuid-invalid-rule"          # unique, kebab-case
 class = "single"                  # single | combination (two faults in one file) | cross-file
-codes = ["invalid_uuid"]          # exactly what the oracle reports; [] only for a known gap it is silent on
+codes = ["invalid_uuid"]          # exactly what the run reports; [] only for a known gap it is silent on
 severity = "error"                # or { invalid_uuid = "error", other = "warning" }
 command = ["validate"]            # after `opentide --json --repo DIR`; ["lint"], ["validate", "--check", "cve"]
 target = { family = "rule", platform = "sentinel", tags = ["rule::1.1"], without = [], skip = 0 }
@@ -115,7 +95,7 @@ per_target = true                 # every target carries a finding (both codes, 
 counts = { invalid_uuid = 5 }     # exact numbers of findings, when they matter
 covers = ["sysdig_source"]        # codes proven by an expected finding's message naming them
 baseline = true                   # the clean base is checked under this command too
-env = { HTTPS_PROXY = "http://127.0.0.1:9" }   # for the oracle (a dead proxy: lookups fail alike)
+env = { HTTPS_PROXY = "http://127.0.0.1:9" }   # for the run (a dead proxy: lookups fail alike)
 isolated = false                  # left out of the combined workspace
 gap = "KG-01"                     # its KNOWN_GAPS.md entry
 note = "why"
@@ -134,14 +114,16 @@ re-serialised), YAML objects as trees, text operations on the rendered file.
 ### Adding or changing a kind
 
 1. Write the kind with the codes you expect.
-2. Run it alone: `cargo xtask corpus faults --check --engine python --only <id> --keep /tmp/f`.
-3. When the oracle reports something else, the oracle is the truth: adjust `codes` and
-   `severity` to what it reports. When that is surprising (a fault it misses, a code it should not
-   report, a severity that disagrees with the code's page), add a `KNOWN_GAPS.md` entry and link
-   it with `gap`.
+2. Run it alone: `cargo xtask corpus faults --check --only <id> --keep /tmp/f`.
+3. When the run reports something else, decide which is right. The expectation: change it, with the
+   reason in `note`. The product: keep the expectation, add a `[[known_failure]]` entry with what
+   the product does instead, and open an issue; the check fails once the kind passes, so the entry
+   goes with the fix. A fault that is missed on purpose, or reported surprisingly, gets a
+   `KNOWN_GAPS.md` entry, linked with `gap`.
 4. `cargo xtask corpus coverage --write` and commit `COVERAGE.md`.
 
 A code that no workspace mutation makes the commands the runner uses offline report (`validate`,
 `lint`, `deploy migrate-state`; the language server's own codes, a lookup that needs the network)
 gets an `[[unreachable]]` entry with the evidence instead; `COVERAGE.md` lists it as "no fault
-kind".
+kind". An entry whose evidence is 0.28.1's Python code (most `cql_*` ones) was not checked on the
+Rust command line since: replace it with a kind when you touch the code.

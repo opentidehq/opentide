@@ -11,8 +11,7 @@ xtask --`): the repository's Rust tooling, as a workspace member that is never p
 | `coverage gate --report FILE [--policy FILE] [--metadata FILE]` | Line coverage per workspace crate (cargo-llvm-cov's JSON export) against the gates of [`coverage.toml`](coverage.toml): 90% for opentide-schema, -workspace, -compile and -cli once they exist, 80% for every other member; prints a Markdown table. UC-X.2 (#844) |
 | `coverage fuzz [--out DIR] [--corpus DIR] [--target NAME ...]`, `coverage gate --fuzz FILE [--previous FILE]`, `coverage gaps --reach FILE --suite FILE [--top N]` | Fuzz reach per crate and per target (#2763, `src/coverage/fuzz.rs`): `fuzz` replays `opentide-fuzz`'s saved inputs under `cargo llvm-cov nextest` (`ARBTEST_BUDGET_MS=0`, `OPENTIDE_FUZZ_CORPUS` when a corpus is given) once per target (only that target's `<target>_saved` and `<target>_random` tests, so a map holds nothing the all-target checks of the replay binary run, #3056) and once for all, and writes `reach.json` and `reach-by-target/<target>.json`; `gate --fuzz` holds `reach.json` to the floors and the ratchet of coverage.toml's `[fuzz]` table (a fall of more than `ratchet` points below `--previous`, or a floor above the reach, fails; the crates that fell are printed); `gaps` prints, per crate, the top files by lines the test suite runs and the replay does not. [`docs/internal/test-strength.md`](../docs/internal/test-strength.md), "Fuzz reach" |
 | `conformance [--runners rust,python,node] [--corpus NAME,...] [--diverge RUNNER] [--keep]` | The cross-SDK conformance suite (UC-5.4, #839, `src/conformance/`): lays out the corpora of `tests/conformance/manifest.json`, runs the Rust, Python and Node runners on them and requires their documents byte-identical, the first difference of each named by its JSON pointer; `--diverge` is its own test, a runner diverging on purpose that it must catch ([`tests/conformance/README.md`](../tests/conformance/README.md)). CI's `conformance` job |
-| `corpus generate\|faults\|clean\|codes\|coverage` | The corpora of UC-0.6 (#804): the seeded heavy workspace, the fault catalogue run against the oracle (and, `--engine rust`, the Rust engine against the oracle), `clean` on either engine, the oracle's code inventory and coverage report ([`tests/corpora/README.md`](../tests/corpora/README.md)) |
-| `corpus faults --check --engine rust --only objects\|structural\|configuration` | The fault kinds the Rust model covers today, against the oracle finding for finding: the object files' findings outside the platform blocks (UC-1.3; `structural` is UC-1.2's subset, `src/corpus/structural.rs`) and the configuration files' findings (UC-1.5, `src/corpus/configuration.rs`) |
+| `corpus generate\|faults\|clean\|coverage` | The corpora of UC-0.6 (#804): the seeded heavy workspace, the fault catalogue run through this checkout's command line in process (`faults --check`: exactly the expected codes for each kind, except the `[[known_failure]]` ones), `clean` on a workspace that must have no error and no warning, and the coverage report ([`tests/corpora/README.md`](../tests/corpora/README.md)) |
 | `codegen [--check]` | The artifacts generated from the Rust model (`opentide_schema::generate`, UC-1.8 #814; `src/codegen.rs`): writes the committed platform templates (`src/opentide/schemas/data/platform_templates`), each revision's editor schema in `data/catalogs/tide/schemas/` (bundled configuration, no workspace objects, enum essays shortened), each model's derived schema in `data/catalogs/tide/models/` (compiled in: programs read it instead of deriving it, #4263), the language server's catalogs and the diagnostics reference; `--check` fails when one is stale. It also generates the typed AST of every `crates/opentide-<lang>/src/<lang>.ungram` (and the toolkit's test grammar) into `src/generated/ast.rs` beside it (`src/astgen.rs`, `ungrammar` 1.16.1, formatted by the pinned rustfmt; epic #1219): see `crates/opentide-parse/AGENTS.md`. CI's `Engine lint` job runs it. The comparisons with the oracle's recordings (`--oracle`) were retired with them (#1142); `src/verdict.rs` stays for the schema probes' test |
 | `cassettes check`, `cassettes list` | The recorded-HTTP cassettes (UC-4.1, #831, `src/cassettes.rs`) of `tests/cassettes/scenarios.toml`, recorded from the oracle (`cassettes record` was retired with it, #1142): `check` fails on a digest that does not match (a hand edit), on anything redaction would still change and on a scenario without its cassette. A snapshot case with `cassette = "<scenario>"` is served from it by a replaying proxy, and fails unless its requests are the cassette's |
 | `bench [--scale 1\|10] [--json]`, `bench --check BUDGETS BENCH.json [--previous FILE]` | Runs the plan section 11 benchmarks on the heavy workspace and holds the result to [`tests/bench/budgets.toml`](../tests/bench/budgets.toml) and the base branch's last result (below) |
@@ -161,15 +160,13 @@ of it): a command that failed early would measure nothing, so the bench stops wi
 
 - The library (`src/lib.rs`, `src/layers.rs`) computes; `src/main.rs` reads files, runs cargo and
   prints. `src/corpus/` follows the same split inside its module: `generate`, `yaml`, `rng`,
-  `workspace`, `faults` and `coverage` compute; `corpus/cli.rs` writes workspaces, runs the oracle
-  and prints (main.rs only dispatches to it). `bench` keeps the same split inside `src/bench/`:
+  `workspace`, `faults` and `coverage` compute; `corpus/cli.rs` writes workspaces, runs the
+  command line and prints (main.rs only dispatches to it). `bench` keeps the same split inside `src/bench/`:
   `report` and `check` compute, the other modules run processes. Tests drive the library with
   synthetic metadata, no workspace needed.
 - The corpus generator's output is a function of its options alone (own PRNG and YAML emitter, no
   clock, environment or file); `tests/corpus_generate.rs` records its digests.
-- `src/corpus/approved.rs` holds the approved classes of difference `corpus faults --check --engine
-  rust` applies (moved from the retired `validate diff` and `lint diff`, #1142); `src/files.rs` the
-  file helpers the kept commands share.
+- `src/files.rs` holds the file helpers the kept commands share.
 - The workspace to check is found at run time (`CARGO_MANIFEST_DIR` as `cargo run` sets it, else
   the working directory), and the table is `xtask/layers.toml` under the root `cargo metadata`
   prints. Never compile a path in with `env!`: a target pool that last served another worktree can
@@ -222,9 +219,8 @@ cargo xtask check-languages
 - `tests/corpus_generate.rs`: the generator's recorded digests, counts, coverage of platforms and
   features, layouts, slug file names, no literal secret. `src/corpus/*` unit tests: the YAML
   emitter, the PRNG's reference values, the catalogue's parser, selectors, operations and verdicts.
-  The oracle runs only in `cargo xtask corpus faults --check` (ci.yml's `corpus` job).
 - `tests/corpus_runner.rs`: the runner's pass/fail guards (a mismatch, a dirty base, a silence
-  that checked nothing, `clean`, `coverage --check`) through a fake oracle script (Unix only).
+  that checked nothing, `clean`, `coverage --check`) on a small workspace (Unix only).
 - `src/lsp.rs` unit tests run `lsp parity` in-process on a few fault kinds; `src/codegen.rs` unit
   tests write the committed artifacts and the engine catalog into a scratch layout and check them.
 - `tests/bench.rs`: `bench` end to end on a stand-in `opentide`: a measured run, then an injected

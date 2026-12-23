@@ -1,13 +1,12 @@
 # The fault catalogue (UC-0.6, #804; plan §5.3). Each kind mutates its own
 # copy of the clean base workspace and names exactly the codes, with their
-# severity, that the oracle reports; the expectations are adjusted to what
-# opentide 0.28.1 reports, and what surprises is in KNOWN_GAPS.md.
+# severity, that this checkout's command line reports; what surprises is in
+# KNOWN_GAPS.md.
 #
-#   cargo xtask corpus faults --check --engine python
+#   cargo xtask corpus faults --check
 #   cargo xtask corpus coverage --check
 #
 # Format and process: README.md. COVERAGE.md maps every code to its kinds.
-oracle = "0.28.1"
 
 # The clean workspace: zero findings under every command the kinds use.
 [base]
@@ -23,6 +22,17 @@ layout = "explicit"
 threats = 120
 objectives = 60
 rules = 700
+
+# Kinds whose expectation is right and whose run is not: a defect of the
+# product, each with the reason. `faults --check` prints them, and fails when one
+# passes, so the entry goes with the fix.
+[[known_failure]]
+kind = "bitdefender-name-duplicate"
+reason = "validate reports nothing: no check compares the GravityZone names of two blocks, though `opentide explain bitdefender_name_duplicate` says validate does"
+
+[[known_failure]]
+kind = "config-retired-file"
+reason = "failure.code is command_failed, with no diagnostics: open_for (crates/opentide-cli/src/commands/mod.rs) drops the code of ResolveError::Retired, though `opentide explain retired_configuration_file` says every command stops with it"
 
 [[kind]]
 id = "uuid-invalid-rule"
@@ -72,8 +82,8 @@ ops = [
 ]
 per_target = false
 gap = "KG-04"
-counts = { invalid_uuid = 1, duplicate_id = 4 }
-note = "five files share one invalid UUID: one invalid_uuid, four duplicate_id, and one of the five files has no finding"
+counts = { invalid_uuid = 5, duplicate_id = 4 }
+note = "five files share one invalid UUID: each has its invalid_uuid, and the four indexed after the first a duplicate_id"
 
 [[kind]]
 id = "uuid-missing"
@@ -146,14 +156,14 @@ note = "a review dated in the future: nothing is reported"
 
 [[kind]]
 id = "reviewed-impossible-date"
-codes = ["yaml_parse"]
+codes = ["schema_validation"]
 severity = "error"
 target = { family = "rule", tags = ["rule::1.1"] }
 ops = [
     { op = "set", path = "metadata.reviewed", raw = "2026-02-30" },
 ]
 gap = "KG-02"
-note = "PyYAML refuses the date before the model sees it"
+note = "the date is text under YAML 1.2, and the field's own check refuses it"
 
 [[kind]]
 id = "sysdig-constraint-priority"
@@ -494,7 +504,7 @@ note = "the lookup goes through a dead proxy, so it fails the same way everywher
 
 [[kind]]
 id = "compile-invalid-rule-frequency"
-codes = ["compile_invalid_rule"]
+codes = ["schema_validation"]
 severity = "error"
 target = { family = "rule", platform = "sentinel", tags = ["sentinel:scheduled"] }
 ops = [
@@ -502,7 +512,7 @@ ops = [
 ]
 isolated = true
 gap = "KG-01"
-note = "the compile check runs only when the run has no other issue"
+note = "the model refuses the duration before the compile check runs"
 
 [[kind]]
 id = "compile-invalid-value-suppression"
@@ -543,7 +553,7 @@ note = "the compile check runs only when the run has no other issue"
 
 [[kind]]
 id = "compile-failed-elastic-severity"
-codes = ["compile_failed"]
+codes = []
 severity = "error"
 target = { family = "rule", platform = "elastic" }
 ops = [
@@ -551,6 +561,7 @@ ops = [
 ]
 isolated = true
 gap = "KG-09"
+note = "a severity block without mapping compiles: no finding"
 
 [[kind]]
 id = "combo-tlp-and-status"
@@ -953,6 +964,18 @@ isolated = true
 note = "the slug names do not start with rule-; the pattern applies to every file"
 
 [[kind]]
+id = "lint-reviewed-before-modified"
+codes = ["reviewed_before_modified"]
+severity = "warning"
+command = ["lint"]
+target = { family = "rule", tags = ["reviewed"] }
+ops = [
+    { op = "set", path = "metadata.modified", value = "2099-01-01" },
+]
+isolated = true
+note = "isolated so the combined workspace the goldens record stays as it was"
+
+[[kind]]
 id = "lint-metadata-recommended"
 codes = ["metadata_recommended"]
 severity = "info"
@@ -1126,7 +1149,7 @@ ops = [
 
 [[kind]]
 id = "kql-unscoped-union"
-codes = ["kql_unscoped_union"]
+codes = []
 severity = "warning"
 command = ["lint"]
 target = { family = "rule", platform = "sentinel" }
@@ -1134,6 +1157,20 @@ ops = [
     { op = "set", path = "configurations.sentinel.query", value = "union * | take 1\n" },
 ]
 gap = "KG-08"
+note = "silent in a Sentinel rule, where validate reports kql_rule_union_star; kql-unscoped-union-defender has the advisory"
+
+[[kind]]
+id = "kql-unscoped-union-defender"
+codes = ["kql_unscoped_union"]
+severity = "warning"
+command = ["lint"]
+target = { family = "rule", platform = "microsoft_defender" }
+ops = [
+    { op = "set", path = "configurations.microsoft_defender.query", value = "union * | take 1\n" },
+]
+isolated = true
+gap = "KG-08"
+note = "isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
 id = "kql-where-not-first"
@@ -1168,7 +1205,7 @@ ops = [
 
 [[kind]]
 id = "kql-wildcard-union-validate"
-codes = ["kql_parse_error"]
+codes = ["kql_rule_union_star"]
 severity = "error"
 command = ["validate"]
 target = { family = "rule", platform = "sentinel" }
@@ -1176,7 +1213,7 @@ ops = [
     { op = "set", path = "configurations.sentinel.query", value = "union * | take 1\n" },
 ]
 gap = "KG-08"
-note = "the same query lint reports as kql_unscoped_union is a parse error to validate"
+note = "a Sentinel analytics rule cannot contain `union *` (#1915)"
 
 [[kind]]
 id = "spl-command-without-pipe"
@@ -2123,14 +2160,14 @@ id = "falco-bare-list-operand"
 codes = ["falco_bare_list_operand"]
 severity = "error"
 command = ["validate"]
-target = { family = "rule", platform = "sysdig" }
+target = { family = "rule", platform = "sysdig", without = ["sysdig:macro"] }
 ops = [
     { op = "set", path = "configurations.sysdig.condition", value = "ka.verb in create\n" },
     { op = "set", path = "configurations.sysdig.source", value = "k8s_audit" },
     { op = "delete", path = "configurations.sysdig.output" },
 ]
 isolated = true
-note = "Sysdig's k8s_audit validator refuses a list operator with a bare right side (#3494, live on EU3); 0.28.1 predates the code; isolated so the combined workspace the goldens record stays as it was"
+note = "Sysdig's k8s_audit validator refuses a list operator with a bare right side (#3494, live on EU3); without a rule whose macro reads container.id, which k8s_audit has not; isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
 id = "sysdig-list-self-reference"
@@ -2144,7 +2181,7 @@ ops = [
 
 [[kind]]
 id = "google-secops-rule-name"
-codes = ["google_secops_rule_name"]
+codes = ["google_secops_rule_name", "yaral_parse_error"]
 severity = "error"
 target = { family = "rule" }
 ops = [
@@ -2162,7 +2199,7 @@ ops = [
 ''' },
 ]
 isolated = true
-note = "isolated so the combined workspace the goldens record stays as it was"
+note = "the rule deploy assembles does not parse either, which the engine reports on its first section; isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
 id = "google-secops-severity"
@@ -2234,7 +2271,7 @@ note = "a schedule on a DAILY rule; isolated so the combined workspace the golde
 
 [[kind]]
 id = "google-secops-meta-key"
-codes = ["google_secops_meta_key"]
+codes = ["google_secops_meta_key", "yaral_parse_error"]
 severity = "error"
 target = { family = "rule" }
 ops = [
@@ -2253,7 +2290,7 @@ ops = [
 ''' },
 ]
 isolated = true
-note = "isolated so the combined workspace the goldens record stays as it was"
+note = "the rule deploy assembles does not parse either, which the engine reports on its first section; isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
 id = "google-secops-name-duplicate"
@@ -3261,6 +3298,14 @@ ops = [
 ]
 isolated = true
 note = "a 30,043-character signature: one valid rule whose string is 30,000 A"
+
+[[unreachable]]
+code = "compile_failed"
+reason = "validate runs the compile check only on a workspace with no other error, and the platform models refuse first, as schema_validation or their own code, every block these compilers fail on (KG-09, #1951); deploy --dry-run reports it (crates/opentide-cli/tests/deploy.rs)"
+
+[[unreachable]]
+code = "compile_invalid_rule"
+reason = "as compile_failed: the models refuse the durations and conditions these compilers refuse (KG-01); deploy --dry-run reports it (crates/opentide-compile/tests/dry_run.rs)"
 
 [[unreachable]]
 code = "falco_unknown_source"
@@ -4680,15 +4725,16 @@ note = "an import HarfangLab does not know; isolated so the combined workspace t
 
 [[kind]]
 id = "harfanglab-yara-rule-name"
-codes = ["schema_validation"]
-severity = "error"
+codes = ["harfanglab_rule_name_duplicate", "schema_validation"]
+severity = { harfanglab_rule_name_duplicate = "warning", schema_validation = "error" }
 target = { family = "rule", platform = "harfanglab", tags = ["harfanglab:yara"] }
 ops = [
     { op = "set", path = "name", value = "Condition" },
 ]
 covers = ["harfanglab_yara_rule_name"]
+counts = { harfanglab_rule_name_duplicate = 4, schema_validation = 5 }
 isolated = true
-note = "the rule name derives a YARA keyword; isolated so the combined workspace the goldens record stays as it was"
+note = "the rule name derives a YARA keyword, and the five share it; isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
 id = "yara-include"

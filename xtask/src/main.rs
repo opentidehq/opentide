@@ -52,8 +52,8 @@ enum Cmd {
     /// through the Rust, Python and Node SDKs and require byte-identical
     /// documents (UC-5.4, #839)
     Conformance(xtask::conformance::cli::ConformanceArgs),
-    /// Generate the heavy workspace, run the fault catalogue against the
-    /// oracle, report coverage (UC-0.6, #804); `corpus help` lists its commands
+    /// Generate the heavy workspace, run the fault catalogue through the
+    /// command line, report coverage (UC-0.6, #804); `corpus help` lists its commands
     Corpus {
         #[command(subcommand)]
         command: xtask::corpus::cli::Cmd,

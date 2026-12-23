@@ -135,9 +135,8 @@ cargo build -p opentide-schema --target wasm32-unknown-unknown
 cargo nextest run -p opentide-schema vocab                 # the vocabularies, 13k misspellings
 cargo nextest run -p opentide-schema objects::table        # the object models against the retired Python models' table
 cargo nextest run -p opentide-schema platform              # the platform blocks, against the retired Python models' table too
-cargo xtask corpus faults --check --engine rust --only platforms
 cargo nextest run -p opentide-schema revision migration    # the registry, dispatch and migrations (properties)
-cargo xtask corpus faults --check --engine rust --only objects
+cargo xtask corpus faults --check                          # the fault catalogue, on the command line
 cargo nextest run -p opentide-schema generate             # the generated templates, snippets, router
 cargo xtask codegen --check                                # the committed artifacts are current
 ```
