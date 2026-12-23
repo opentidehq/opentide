@@ -51,17 +51,15 @@ baseline lockfile from the currently bundled vocabularies and pins, and
 `--check` validates that lockfile against the bundled files. That baseline
 check cannot tell a synced bundle from a hand edit with a refreshed lockfile.
 
-CI therefore checks out `opentidehq/specifications` at `main` and runs
-`cargo xtask vocab sync --check` against it whenever bundled vocabularies, pins,
-the lockfile or `xtask/src/vocab/sync.rs` change. A bundle that differs from specifications fails, whatever the
-lockfile says. Merge the specifications change first, then re-run the opentide
-PR's CI. A change made only in specifications reaches opentide through the
-weekly vocab-upstream workflow, which syncs from specifications `main` and opens
-the opentide PR. The lockfile's `specifications_git_sha` records which
-specifications commit was checked out for the sync, and `specifications_tag` the tag on
-it. They are provenance only and `--check` does not compare them with the checkout, so
-the check still passes after specifications `main` moves on without a vocabulary
-or pin change.
+CI therefore checks out `opentidehq/specifications` at the commit the lockfile
+records (`specifications_git_sha`), fails when that commit is not on specifications
+`main` or its `specifications_tag` does not exist, and runs `cargo xtask vocab sync --check`
+against it whenever bundled vocabularies, pins, the lockfile or `xtask/src/vocab/sync.rs`
+change, and `cargo xtask spec-fields` whenever the models do. Merge the specifications
+change first, then run `cargo xtask vocab sync` on a checkout of it: the opentide PR
+records the commit it was written against. A change made only in specifications never fails
+a run here. The vocab-upstream workflow compares `development` with the tip of `main` every
+day and files one issue when they differ; its weekly ingest syncs and opens the opentide PR.
 
 ### The specifications tag
 
@@ -80,8 +78,8 @@ It never records the nearest earlier tag: that names another state. To record a
 tag, sync from it (`git -C "$OPENTIDE_SPECIFICATIONS_ROOT" fetch --tags`, then
 check out the tag). `--check` fails on a tag that is not of this form, that has
 no commit beside it, or that the checkout has on another commit. A checkout
-without the tag proves nothing, so CI, whose clone is shallow, fetches the
-recorded tag first; without a checkout, `--check` stays offline. A lockfile
+without the tag proves nothing, so CI clones the whole history, tags included,
+and fails when the recorded tag is missing; without a checkout, `--check` stays offline. A lockfile
 without the key, from before the tags, reads as `null`. The key is optional
 provenance, so `lock_version` stays 2.
 
