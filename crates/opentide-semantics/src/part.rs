@@ -26,7 +26,8 @@ pub ghost enum Part {
 }
 
 /// What a part stands under.
-pub ghost enum Role {
+#[derive(Clone, Copy)]
+pub enum Role {
     /// Its rows "are one of several ways to an alert".
     Branch,
     /// "Add to rows that are there without them."
@@ -87,46 +88,118 @@ pub open spec fn set_terms(of: Seq<(Text, Term)>) -> Parts {
     of.map_values(|s: (Text, Term)| (Part::Term(s.1), Seq::<Role>::empty()))
 }
 
+/// The terms of the keys of an order.
+pub open spec fn key_terms(keys: Seq<OrderKey>) -> Parts {
+    keys.map_values(|k: OrderKey| (Part::Term(k.by), Seq::<Role>::empty()))
+}
+
+/// Of the keys of several.
+pub open spec fn each_order(of: Seq<Seq<OrderKey>>) -> Seq<Parts> {
+    of.map_values(|keys: Seq<OrderKey>| key_terms(keys))
+}
+
 /// The terms of an order, of each candidate where it is open.
 pub open spec fn order_terms(order: Choice<Seq<OrderKey>>) -> Parts {
-    let of = |keys: Seq<OrderKey>|
-        keys.map_values(|k: OrderKey| (Part::Term(k.by), Seq::<Role>::empty()));
     match order {
-        Choice::Set(keys) => of(keys),
+        Choice::Set(keys) => key_terms(keys),
         Choice::Open(open) => match open.candidates {
-            Some(all) => all.map_values(of).flatten(),
+            Some(all) => each_order(all).flatten(),
             None => Seq::empty(),
         },
     }
 }
 
-/// The terms of some aggregates, and their predicates: "an aggregate's
-/// `where`" is `optional`.
+/// The same for an order that may be left out.
+pub open spec fn maybe_order(order: Option<Choice<Seq<OrderKey>>>) -> Parts {
+    match order {
+        Some(order) => order_terms(order),
+        None => Seq::empty(),
+    }
+}
+
+/// The terms of an aggregate, and its predicate: "an aggregate's `where`" is
+/// `optional`.
+pub open spec fn aggregate_own(a: Aggregate) -> Parts {
+    maybe_term(a.of) + (match a.condition {
+        Some(p) => seq![(Part::Predicate(p), seq![Role::Optional])],
+        None => Seq::empty(),
+    }) + maybe_order(a.order)
+}
+
+/// Those of each of some aggregates.
+pub open spec fn each_aggregate(of: Seq<Aggregate>) -> Seq<Parts> {
+    of.map_values(|a: Aggregate| aggregate_own(a))
+}
+
+/// The terms of some aggregates, and their predicates.
 pub open spec fn aggregate_parts(of: Seq<Aggregate>) -> Parts {
-    of.map_values(
-        |a: Aggregate|
-            maybe_term(a.of) + (match a.condition {
-                Some(p) => seq![(Part::Predicate(p), seq![Role::Optional])],
-                None => Seq::empty(),
-            }) + (match a.order {
-                Some(order) => order_terms(order),
-                None => Seq::empty(),
-            }),
-    ).flatten()
+    each_aggregate(of).flatten()
+}
+
+/// The term of an argument.
+pub open spec fn argument_own(a: Argument) -> Parts {
+    match a {
+        Argument::Row => Seq::empty(),
+        Argument::Term(_, x) => one_term(x),
+    }
+}
+
+/// Of each of some arguments.
+pub open spec fn each_argument(of: Seq<Argument>) -> Seq<Parts> {
+    of.map_values(|a: Argument| argument_own(a))
 }
 
 /// The terms of a box's arguments, and what always holds of its answer.
 pub open spec fn call_parts(call: Opaque) -> Parts {
-    call.args.map_values(
-        |a: Argument|
-            match a {
-                Argument::Row => Seq::empty(),
-                Argument::Term(_, x) => one_term(x),
-            },
-    ).flatten() + (match call.holds {
+    each_argument(call.args).flatten() + (match call.holds {
         Some(p) => one_predicate(*p),
         None => Seq::empty(),
     })
+}
+
+/// The predicate and the terms of each step of a scan.
+pub open spec fn each_update(of: Seq<(Predicate, Seq<(Text, Term)>)>) -> Seq<Parts> {
+    of.map_values(|s: (Predicate, Seq<(Text, Term)>)| one_predicate(s.0) + set_terms(s.1))
+}
+
+/// Both terms of each pair a join compares.
+pub open spec fn each_pair(of: Seq<(Term, Term)>) -> Seq<Parts> {
+    of.map_values(|o: (Term, Term)| one_term(o.0) + one_term(o.1))
+}
+
+/// The predicate and the term of each case.
+pub open spec fn each_case(of: Seq<(Predicate, Term)>) -> Seq<Parts> {
+    of.map_values(|c: (Predicate, Term)| one_predicate(c.0) + one_term(c.1))
+}
+
+/// Plans that all stand under the same.
+pub open spec fn plans_under(of: Seq<Plan>, roles: Seq<Role>) -> Parts {
+    of.map_values(|p: Plan| (Part::Plan(p), roles))
+}
+
+/// Steps, of which a forbidden one stops an alert.
+pub open spec fn some_steps(of: Seq<Step>) -> Parts {
+    of.map_values(
+        |s: Step|
+            (
+                Part::Step(s),
+                if s.forbid {
+                    seq![Role::Forbidden]
+                } else {
+                    Seq::empty()
+                },
+            ),
+    )
+}
+
+/// Predicates.
+pub open spec fn some_predicates(of: Seq<Predicate>) -> Parts {
+    of.map_values(|p: Predicate| (Part::Predicate(p), Seq::<Role>::empty()))
+}
+
+/// The terms of each of some rows.
+pub open spec fn each_row(of: Seq<Seq<Term>>) -> Seq<Parts> {
+    of.map_values(|row: Seq<Term>| some_terms(row))
 }
 
 /// The terms of a window.
@@ -134,6 +207,22 @@ pub open spec fn reach_terms(reach: Reach) -> Parts {
     match reach {
         Reach::Between(from, to) => one_term(from) + one_term(to),
         _ => Seq::empty(),
+    }
+}
+
+/// The term of a frame that spans one.
+pub open spec fn frame_terms(frame: Frame) -> Parts {
+    match frame {
+        Frame::Span { of, .. } => one_term(of),
+        _ => Seq::empty(),
+    }
+}
+
+/// "A forbidden step, `until`."
+pub open spec fn until_parts(until: Option<Until>) -> Parts {
+    match until {
+        Some(u) => plan_under(*u.input, Role::Forbidden) + some_terms(u.by),
+        None => Seq::empty(),
     }
 }
 
@@ -161,22 +250,19 @@ pub open spec fn plan_parts(p: Plan) -> Parts {
     match p {
         Plan::Source { window, .. } | Plan::Alerts { window, .. } => reach_terms(window),
         Plan::Reference { .. } | Plan::Ref { .. } => Seq::empty(),
-        Plan::Values { rows, .. } => some_terms(rows.flatten()),
+        Plan::Values { rows, .. } => each_row(rows).flatten(),
         Plan::Filter { input, condition } => plan(*input) + one_predicate(condition),
         Plan::Map { input, set, .. } => plan(*input) + set_terms(set),
         Plan::Expand { input, .. } => plan(*input),
         Plan::Hop { input, time, origin, .. } => plan(*input) + one_term(time) + maybe_term(origin),
         // "An input of a `union` with others."
-        Plan::Union { inputs, .. } => inputs.map_values(
-            |i: Plan|
-                (
-                    Part::Plan(i),
-                    if inputs.len() > 1 {
-                        seq![Role::Branch]
-                    } else {
-                        Seq::empty()
-                    },
-                ),
+        Plan::Union { inputs, .. } => plans_under(
+            inputs,
+            if inputs.len() > 1 {
+                seq![Role::Branch]
+            } else {
+                Seq::empty()
+            },
         ),
         // "The input of a `group` without keys whose `on_empty` is or may be
         // `row`."
@@ -187,19 +273,17 @@ pub open spec fn plan_parts(p: Plan) -> Parts {
             plan(*input)
         }) + some_terms(keys.terms) + aggregate_parts(aggs),
         Plan::Window { input, partition, order, frame, before, after, aggs } => plan(*input)
-            + some_terms(partition.terms) + order_terms(order) + (match frame {
-            Frame::Span { of, .. } => one_term(of),
-            _ => Seq::empty(),
-        }) + maybe_predicate(before) + maybe_predicate(after) + aggregate_parts(aggs),
+            + some_terms(partition.terms) + order_terms(order) + frame_terms(frame)
+            + maybe_predicate(before) + maybe_predicate(after) + aggregate_parts(aggs),
         Plan::Session { input, partition, order, time, starts, ends, .. } => plan(*input)
             + some_terms(partition.terms) + order_terms(order) + one_term(time) + maybe_predicate(
             starts,
         ) + maybe_predicate(ends),
         Plan::Scan { input, partition, order, state, steps, emit } => plan(*input) + some_terms(
             partition.terms,
-        ) + order_terms(order) + set_terms(state) + steps.map_values(
-            |s: (Predicate, Seq<(Text, Term)>)| one_predicate(s.0) + set_terms(s.1),
-        ).flatten() + one_predicate(emit),
+        ) + order_terms(order) + set_terms(state) + each_update(steps).flatten() + one_predicate(
+            emit,
+        ),
         // "A `fill`'s input."
         Plan::Fill { input, from, to, set, .. } => plan_under(*input, Role::Optional) + one_term(
             from,
@@ -212,23 +296,10 @@ pub open spec fn plan_parts(p: Plan) -> Parts {
         Plan::Join { kind, left, right, on, condition, .. } => seq![
             (Part::Plan(*left), left_role(kind)),
             (Part::Plan(*right), right_role(kind)),
-        ] + on.map_values(|o: (Term, Term)| one_term(o.0) + one_term(o.1)).flatten()
-            + maybe_predicate(condition),
+        ] + each_pair(on).flatten() + maybe_predicate(condition),
         // "A forbidden step, `until`."
-        Plan::Sequence { steps, order, until, .. } => steps.map_values(
-            |s: Step|
-                (
-                    Part::Step(s),
-                    if s.forbid {
-                        seq![Role::Forbidden]
-                    } else {
-                        Seq::empty()
-                    },
-                ),
-        ) + order_terms(order) + (match until {
-            Some(u) => plan_under(*u.input, Role::Forbidden) + some_terms(u.by),
-            None => Seq::empty(),
-        }),
+        Plan::Sequence { steps, order, until, .. } => some_steps(steps) + order_terms(order)
+            + until_parts(until),
         Plan::Path { link, from, to, time, start, end, .. } => plan(*link) + one_term(from)
             + one_term(to) + maybe_term(time) + maybe_predicate(start) + maybe_predicate(end),
         // "The plan of an `apply` with `kind: left`."
@@ -238,33 +309,34 @@ pub open spec fn plan_parts(p: Plan) -> Parts {
             plan(*inner)
         }) + set_terms(params),
         // "An input of a box whose `rows` is not `each` or `some`."
-        Plan::Opaque { call, inputs, rows, .. } => inputs.map_values(
-            |i: Plan|
-                (
-                    Part::Plan(i),
-                    if rows is Any {
-                        seq![Role::Optional]
-                    } else {
-                        Seq::empty()
-                    },
-                ),
+        Plan::Opaque { call, inputs, rows, .. } => plans_under(
+            inputs,
+            if rows is Any {
+                seq![Role::Optional]
+            } else {
+                Seq::empty()
+            },
         ) + call_parts(call),
         Plan::Write { input, .. } => plan(*input),
+    }
+}
+
+/// The parts of a function: what it makes of each value, what a value must
+/// be, and where its bins begin.
+pub open spec fn function_parts(f: Function) -> Parts {
+    match f {
+        Function::ListMap { make, .. } => one_term(*make),
+        Function::ListFilter { condition, .. } => one_predicate(*condition),
+        Function::Bin { origin: Some(origin), .. } => one_term(*origin),
+        _ => Seq::empty(),
     }
 }
 
 /// The parts of a term.
 pub open spec fn term_parts(x: Term) -> Parts {
     match x {
-        Term::Call(f, args, _) => some_terms(args) + (match f {
-            Function::ListMap { make, .. } => one_term(*make),
-            Function::ListFilter { condition, .. } => one_predicate(*condition),
-            Function::Bin { origin: Some(origin), .. } => one_term(*origin),
-            _ => Seq::empty(),
-        }),
-        Term::Choose(cases, otherwise) => cases.map_values(
-            |c: (Predicate, Term)| one_predicate(c.0) + one_term(c.1),
-        ).flatten() + (match otherwise {
+        Term::Call(f, args, _) => some_terms(args) + function_parts(f),
+        Term::Choose(cases, otherwise) => each_case(cases).flatten() + (match otherwise {
             Some(x) => one_term(*x),
             None => Seq::empty(),
         }),
@@ -282,17 +354,15 @@ pub open spec fn term_parts(x: Term) -> Parts {
 
 /// The parts of a predicate.
 pub open spec fn predicate_parts(p: Predicate) -> Parts {
-    let some = |of: Seq<Predicate>|
-        of.map_values(|p: Predicate| (Part::Predicate(p), Seq::<Role>::empty()));
     match p {
-        Predicate::All(of) | Predicate::Any(of) => some(of),
+        Predicate::All(of) | Predicate::Any(of) => some_predicates(of),
         Predicate::Not(p) | Predicate::Settle(p) => one_predicate(*p),
         Predicate::Lit(_) => Seq::empty(),
         Predicate::Present(x, _) | Predicate::Truth(x) => one_term(x),
         Predicate::Some(x, _, p) | Predicate::Every(x, _, p) => one_term(x) + one_predicate(*p),
         Predicate::Test(t) => one_term(t.test) + some_terms(t.values),
         Predicate::Open(open) => match open.candidates {
-            Some(of) => some(of),
+            Some(of) => some_predicates(of),
             None => Seq::empty(),
         },
     }
