@@ -1,8 +1,8 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps and Graylog (#4228, #4232, #4233): a git workspace at its
-//! default-branch tip, an inflight id record, and a stand-in tenant of the
-//! platform that makes the ownership check. SentinelOne, Google SecOps and
-//! Graylog are wiremock servers;
+//! Google SecOps, Graylog and Datadog (#4228, #4232, #4233): a git workspace
+//! at its default-branch tip, an inflight id record, and a stand-in tenant of
+//! the platform that makes the ownership check. SentinelOne, Google SecOps,
+//! Graylog and Datadog are wiremock servers;
 //! CrowdStrike talks only to its region's URL, so it is replayed through the
 //! cassette proxy. Every answer is synthetic.
 
@@ -534,4 +534,69 @@ fn graylog_leaves_a_copy_with_another_rules_marker() {
         calls.contains(&format!("GET {GRAYLOG_DEFINITION}")),
         "{calls:?}"
     );
+}
+
+/// The Datadog staging copy.
+const DATADOG_COPY: &str = "q7x-2mf-k9d";
+const DATADOG_RULE: &str = "/api/v2/security_monitoring/rules/q7x-2mf-k9d";
+
+/// A Datadog org holding the custom rule [`DATADOG_COPY`], its marker the
+/// tag `opentide_uuid:<marker>`.
+fn datadog(marker: &str) -> Tenant {
+    let rule = json!({"id": DATADOG_COPY, "name": "Staged rule", "isDefault": false,
+        "isDeleted": false, "tags": [format!("opentide_uuid:{marker}")]});
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", DATADOG_RULE) => ok(&rule),
+            ("DELETE", DATADOG_RULE) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// Runs the command on a Datadog record against *org*.
+fn retire_datadog(org: &Tenant) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \
+             \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
+            org.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "datadog", DATADOG_COPY);
+    let report = retire(
+        ws.path(),
+        &[
+            ("DD_API_KEY".to_owned(), "api".to_owned()),
+            ("DD_APP_KEY".to_owned(), "app".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// A Datadog copy whose tags hold the rule's marker is read by its id, then
+/// deleted, and its record removed.
+#[test]
+fn datadog_deletes_a_closed_changes_marked_copy() {
+    let org = datadog(UUID);
+    let (report, record, _ws) = retire_datadog(&org);
+    assert_deleted(&report, DATADOG_COPY, &record);
+    assert_eq!(
+        org.calls(),
+        [
+            format!("GET {DATADOG_RULE}"),
+            format!("DELETE {DATADOG_RULE}")
+        ]
+    );
+}
+
+/// A Datadog copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn datadog_leaves_a_copy_with_another_rules_marker() {
+    let org = datadog(OTHER);
+    let (report, record, _ws) = retire_datadog(&org);
+    assert_left(&report, DATADOG_COPY, &record);
+    assert_eq!(org.calls(), [format!("GET {DATADOG_RULE}")]);
 }
