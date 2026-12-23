@@ -1793,7 +1793,7 @@ async fn run(
             };
             create(client, rule, &wanted, bound, recorded, outcome).await?;
             // A replacement whose new rule was lost goes on with this one.
-            return finish(client, rule, &rule.name, outcome).await;
+            return finish(client, rule, (&rule.name, rule.tuning), outcome).await;
         }
         Action::Create => return create(client, rule, &wanted, None, &[], outcome).await,
         Action::Update(rule_id) => rule_id,
@@ -1818,14 +1818,14 @@ async fn run(
                     .as_ref()
                     .map_or(&[][..], |recorded| recorded.policies.as_slice());
                 reconcile(client, rule, recorded, outcome).await?;
-                return finish(client, rule, &rule.name, outcome).await;
+                return finish(client, rule, (&rule.name, rule.tuning), outcome).await;
             }
-            finish(client, rule, &rule.name, outcome).await?;
+            finish(client, rule, (&rule.name, rule.tuning), outcome).await?;
             return recreate(client, rule, &wanted, rule_id, outcome).await;
         }
         outcome.ended.gone.push(rule_id.clone());
         recreate(client, rule, &wanted, rule_id, outcome).await?;
-        return finish(client, rule, &rule.name, outcome).await;
+        return finish(client, rule, (&rule.name, rule.tuning), outcome).await;
     };
     let held = remote
         .get("name")
@@ -1861,7 +1861,7 @@ async fn run(
     let back = taking_back(client, rule, outcome.replaces.as_ref(), rule_id);
     // A pending replacement is finished before anything else.
     if back.is_none() {
-        finish(client, rule, &held, outcome).await?;
+        finish(client, rule, (&held, held_tuning), outcome).await?;
     }
     // A disabled tuning back under the shard's tuning's name: the shard's is
     // kept (its removal is a `DELETION` of a binding the shard holds), and
@@ -2931,12 +2931,13 @@ async fn keep_disabled(
 /// `replaces`):
 /// the rule the binding names, which the tenant holds as *name*, joins
 /// each desired policy that still lacks it, and only when every join has
-/// landed is the old rule retired (sysdig-1.1, Replacement). Nothing is done
-/// without one pending.
+/// landed is the old rule retired (sysdig-1.1, Replacement). A *tuning* joins
+/// none, whatever the block is now: its name is the tuned rule's, which would
+/// start to run (#4626). Nothing is done without one pending.
 async fn finish(
     client: &Client<'_>,
     rule: &RuleDeploy,
-    name: &str,
+    (name, tuning): (&str, bool),
     outcome: &mut RuleOutcome,
 ) -> Result<(), Failure> {
     let Some(old) = outcome.replaces.clone() else {
@@ -2953,6 +2954,9 @@ async fn finish(
     let targets = async {
         let wanted = policy_refs(joins(rule))?;
         check_policies(client, rule, &wanted, outcome).await?;
+        if tuning {
+            return Ok(Vec::new());
+        }
         replacement_targets(client, rule).await
     }
     .await
