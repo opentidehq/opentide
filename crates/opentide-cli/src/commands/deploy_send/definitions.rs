@@ -264,7 +264,9 @@ impl Sender<'_, '_> {
     /// settles *result* on it.
     fn settle(&mut self, item: &Item, result: &mut RuleResult, outcome: &DefinitionOutcome) {
         result.action = outcome.action.map(|action| action.as_str().to_owned());
-        match deploy_definitions::record(self.workspace, &item.tenant, &item.key, &outcome.state) {
+        let owned = owned_change(item, outcome);
+        let state = owned.as_ref().unwrap_or(&outcome.state);
+        match deploy_definitions::record(self.workspace, &item.tenant, &item.key, state) {
             Ok(Some(id)) => result.external_id = Some(id),
             Ok(None) => {}
             Err(error) => self.fail_definition(result, item, &error),
@@ -324,6 +326,17 @@ fn rule_failed_on(results: &[super::log::RuleResult], tenant: &str) -> bool {
             && result.tenant.as_deref() == Some(tenant)
             && result.status == "failed"
     })
+}
+
+/// What a production run writes into the state file for an entry it owns by
+/// the inflight record (deployment-state 1.33, "Production reads the records
+/// for ownership"): the record's binding, when the deploy left it as it was
+/// and nothing failed, so ownership is recorded where production keeps it.
+/// `None` for every other item: *outcome*'s own change stands.
+fn owned_change(item: &Item, outcome: &DefinitionOutcome) -> Option<BindingChange> {
+    let recorded = item.recorded.as_ref()?;
+    (item.from_record && outcome.failure.is_none() && matches!(outcome.state, BindingChange::Keep))
+        .then(|| BindingChange::Record(recorded.clone()))
 }
 
 #[cfg(test)]

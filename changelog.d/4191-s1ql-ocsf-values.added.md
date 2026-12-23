@@ -1,0 +1,3 @@
+- **`opentide validate` and the editor hint at an OCSF value that cannot match in S1QL** ([#4191](https://github.com/opentidehq/opentide/issues/4191)). `severity_id = 7` or `class_uid = 9999` in a SentinelOne rule body gets a hint: OCSF gives those attributes a fixed list of numbers, so no OCSF-normalised event carries the value. A caption (`severity_id = 'High'`) gets its number suggested. Hover on the number shows its caption.
+  - `s1ql_ocsf_value`: a hint, never an error or a warning, so it never fails a run
+  - The uids of a vendor's OCSF extension (SentinelOne's alerts, `class_uid = 99602001`) and the name attributes (`class_name`, `severity`) are not checked

@@ -46,7 +46,7 @@ opentide-analysis (`ENGINES`) and the hosts by the language's wiring change, not
   as written. After an operand a `*` is a multiplication unless `contains` or `matches` follows.
 - An unknown field, an unknown `event.type` value, a bare field, a quoted number against a numeric
   field, the arity of a call and `field."key"` are not diagnostics: the catalogues make a finding
-  only for the three the spec names (hyphen field, `event.type` case, unknown function) and two
+  only for the three the spec names (hyphen field, `event.type` case, unknown function) and three
   hints, the first `s1ql_field_near_miss`: a field that is not catalogued and is one edit (two from 16
   characters, `strsim::osa_distance` over the characters as written, case significant) from a
   catalogued one, suggested through `opentide_core::suggest::best`. It is reported only for a
@@ -71,5 +71,14 @@ opentide-analysis (`ENGINES`) and the hosts by the language's wiring change, not
   walk's `field` check (no domain module, no second walk); the cheap rejections come first and the
   near miss is computed only after a miss. Hover and completion read `opentide-ocsf` for an
   uncatalogued path whose first segment is no catalogued root (`assist.rs`).
+- The third hint is `s1ql_ocsf_value` (specs/languages/s1ql-1.0.md 1.3): a literal compared by `=`,
+  `==`, `!=`, `in` or `in:anycase` with an OCSF enum attribute (`check::ocsf_enum`: not under a
+  catalogued root, resolved, not free-form, an integer with an enum; one segment is enough) that no
+  class's enum holds. It is one check of the walk's `comparison`, one finding per literal. A number
+  equals the integer it is worth (`4.0`, `3_002`, `'4'`); a uid of an extension the catalogue lacks
+  is spared by `opentide_ocsf::is_unheld_extension_uid`, which opentide-datadog shares. A caption
+  has its number as the suggestion only when `Resolved::captions` gives it to one number. The name
+  attributes (`class_name`, `severity`) are not checked: the event root is shared with third-party
+  fields. Hover reads the same gate for a number's caption (`assist.rs`).
 - The nesting floor is 1,000 levels on a 1 MB stack, held by `tests/parser_depth.rs`; a change to
   the grammar's recursion is measured there first.

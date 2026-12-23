@@ -545,6 +545,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`s1ql_not_star`](#s1ql_not_star) | `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`. |
 | [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
 | [`s1ql_ocsf_field`](#s1ql_ocsf_field) | A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event. |
+| [`s1ql_ocsf_value`](#s1ql_ocsf_value) | A literal compared with an OCSF enum attribute in an S1QL query (`severity_id`, `class_uid`, any `*_id`) is not one of the numbers OCSF defines for it, so no OCSF-normalised event carries it. |
 | [`s1ql_parse_error`](#s1ql_parse_error) | The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`. |
 | [`s1ql_pipe_in_rule`](#s1ql_pipe_in_rule) | A SentinelOne rule body holds a single `|`: a rule body is one filter expression, and the console refuses a pipeline (`Don't understand [|]`). |
 | [`s1ql_regex_backslash`](#s1ql_regex_backslash) | A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash. |
@@ -10394,6 +10395,26 @@ actor.usr.name = 'alice'
 ### How to fix
 
 Write the attribute the hint names (`actor.user.name`). If the field is the producer's own, it is not an OCSF attribute: leave it, or write it under `unmapped.` where the data source puts its own fields.
+
+## s1ql_ocsf_value
+
+A literal compared with an OCSF enum attribute in an S1QL query (`severity_id`, `class_uid`, any `*_id`) is not one of the numbers OCSF defines for it, so no OCSF-normalised event carries it.
+
+Severity: hint. Reported by the analysis engine on an S1QL 2.0 query (profile `rule`): on a `sentinel_one` block's `single_event.query` and `sub_queries[].query` in `opentide validate` and the editor, and on a `.s1ql` file. A hint never fails a run.
+
+SentinelOne AI SIEM normalises third-party data to the Open Cybersecurity Schema Framework and stores the OCSF attributes at the event root, with no prefix. An OCSF `*_id` attribute holds one number of a fixed list (`severity_id`: 0 to 6 and 99; `class_uid`: the uid of an event class, `3002` for Authentication; `type_uid`: `class_uid * 100 + activity_id`). A rule does not name the class it reads, so at the event root a value is reported only when no class has it. The root is shared with other sources, which may have a field of the same name, so this is a hint and not a warning.
+
+Each literal of `=`, `==`, `!=`, `in` and `in:anycase` is checked, those of a list one by one. A quoted number is the number (`'4'` is `4`). A string that is the caption of one number (`severity_id = 'High'`) has that number suggested. An ordering (`severity_id >= 4`), `true`, `false`, `null`, `*`, another field, a call and arithmetic are not checked, nor is a field with an accessor or one under a root SentinelOne's own fields use (`src`, `tgt`, `event`, `url`, ...). The name attributes (`class_name`, `severity`) are not checked either: other sources write their own text under those names. The uids of a vendor's own OCSF extension (a `class_uid` from 400000, such as SentinelOne's alerts at `99602001`, a `type_uid` from 40000000, a `category_uid` from 30) are not checked, because OCSF's catalog does not hold them.
+
+### Example
+
+```text illustrative
+severity_id = 7
+```
+
+### How to fix
+
+Use a number OCSF lists (`severity_id in (4, 5)`), and write a caption as its number (`severity_id = 4` for High). If the field is the producer's own and not the OCSF attribute, leave it.
 
 ## s1ql_parse_error
 

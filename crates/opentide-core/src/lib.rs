@@ -5059,6 +5059,8 @@ pub mod codes {
             => "A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own.";
         S1QL_OCSF_FIELD = "s1ql_ocsf_field" suggests Replacement
             => "A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event.";
+        S1QL_OCSF_VALUE = "s1ql_ocsf_value" suggests Replacement
+            => "A literal compared with an OCSF enum attribute in an S1QL query (`severity_id = 7`, `class_uid in (3002, 9999)`) is not a number OCSF gives that attribute, so no OCSF-normalised event carries it: a hint, since other sources may have a field of that name. A caption written where its number goes (`severity_id = 'High'`) has the number as its suggestion.";
         // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
 
         // Severity policy: an error is what pySigma refuses, what HarfangLab's tenant refuses
