@@ -194,9 +194,7 @@ fn entity_summary(entity: &str) -> &'static str {
 /// one edit away that is likely another field of its own is not a near miss
 /// (`another_name`), and a name further from every field is custom.
 pub fn near_miss(name: &str) -> Option<&'static Field> {
-    if name.is_empty()
-        || name == "_exists_"
-        || name.contains(['*', '?', '\\'])
+    if name.contains(['*', '?', '\\'])
         || field(name).is_some()
         || MESSAGE_FIELDS.iter().any(|(n, _)| *n == name)
     {
@@ -265,8 +263,8 @@ fn short_or_digit_edit(a: &[u8], b: &[u8]) -> bool {
         &short[prefix..short.len() - suffix],
         &long[prefix..long.len() - suffix],
     );
-    if cut.len() > 1 || kept.len() > 1 {
-        // A swapped pair (or more than one edit): a typo.
+    if cut.len() > 1 {
+        // A swapped pair: a typo.
         return false;
     }
     if cut.iter().chain(kept).any(u8::is_ascii_digit) {
@@ -459,6 +457,12 @@ mod tests {
         assert_eq!(near_miss("source_pi").unwrap().name, "source_ip");
         // Case alone is a near miss: Graylog's field names are case-sensitive.
         assert_eq!(near_miss("Source_IP").unwrap().name, "source_ip");
+    }
+
+    #[test]
+    fn no_name_and_the_exists_operator_are_near_no_field() {
+        assert!(near_miss("").is_none());
+        assert!(near_miss("_exists_").is_none());
     }
 
     #[test]

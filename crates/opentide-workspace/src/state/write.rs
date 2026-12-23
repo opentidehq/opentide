@@ -978,6 +978,33 @@ mod inflight_tests {
         assert_eq!(at(&record), [json!("Rule - A"), json!("Rule - C")]);
     }
 
+    /// A HarfangLab record may list the YARA id it binds under `duplicates`
+    /// too: when the rule turns to Sigma (its address is its uuid), the id
+    /// stays listed, once.
+    #[test]
+    fn a_former_address_already_among_the_duplicates_is_listed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let (yara, other) = (
+            "3a0d6f7e-90ab-4c1d-8e2f-5a6b7c8d9e0f",
+            "9a0d6f7e-90ab-4c1d-8e2f-5a6b7c8d9e0f",
+        );
+        let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        let id = ExternalId::Text(yara.to_owned());
+        record.bind("harfanglab", "lab", &id, change(41)).unwrap();
+        record
+            .set_duplicates("harfanglab", "lab", vec![json!(yara), json!(other)])
+            .unwrap();
+        record.save(&OsFs).unwrap();
+        inflight_derived(&OsFs, ws, UUID, "harfanglab", "lab", UUID, &change(41)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("harfanglab", "lab"), Some(UUID));
+        assert_eq!(
+            record.duplicates["harfanglab"]["lab"],
+            [json!(yara), json!(other)]
+        );
+    }
+
     /// An id or change the record refuses is `deployment_state_write_failed`
     /// naming the id, and nothing is written.
     #[test]

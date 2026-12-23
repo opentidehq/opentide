@@ -421,7 +421,6 @@ pub(crate) fn escape_of(c: char) -> Option<String> {
         '\u{c}' => "\\f".to_owned(),
         '\r' => "\\r".to_owned(),
         '\u{1b}' => "\\e".to_owned(),
-        '\u{FEFF}' => "\\uFEFF".to_owned(),
         '\u{0085}' => "\\N".to_owned(),
         '\u{2028}' => "\\L".to_owned(),
         '\u{2029}' => "\\P".to_owned(),
@@ -490,6 +489,16 @@ mod tests {
             "é",
         ] {
             assert_eq!(style_of(text), Style::Plain, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_signed_infinity_is_ambiguous_to_every_reader() {
+        for yaml_12 in [false, true] {
+            for text in ["inf", "+inf", "-inf", "-INF"] {
+                assert!(is_ambiguous(text, yaml_12), "{text:?} {yaml_12}");
+            }
+            assert!(!is_ambiguous("-info", yaml_12), "{yaml_12}");
         }
     }
 
@@ -590,6 +599,7 @@ mod tests {
         assert_eq!(escape_of('\n').as_deref(), Some("\\n"));
         assert_eq!(escape_of('\u{1}').as_deref(), Some("\\x01"));
         assert_eq!(escape_of('\u{FFFF}').as_deref(), Some("\\uFFFF"));
+        assert_eq!(escape_of('\u{FEFF}').as_deref(), Some("\\uFEFF"));
         assert_eq!(escape_of('\u{2028}').as_deref(), Some("\\L"));
         assert_eq!(escape_of('\u{2029}').as_deref(), Some("\\P"));
         assert_eq!(escape_of('\u{85}').as_deref(), Some("\\N"));
@@ -650,6 +660,10 @@ mod tests {
         // A later part of one digit is a digit.
         assert!(is_sexagesimal("1:5"));
         assert!(!is_sexagesimal("1:x"));
+        // One of two is a digit up to 5, then any digit.
+        assert!(is_sexagesimal("1:59"));
+        assert!(!is_sexagesimal("1:60"));
+        assert!(!is_sexagesimal("1:5x"));
     }
 
     /// A time's zone is `Z`, or a sign and its digits.
