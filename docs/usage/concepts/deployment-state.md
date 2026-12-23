@@ -118,7 +118,7 @@ For each rule and tenant, before any HTTP call:
 | no | absent | Create, then write the returned id into the shard. On a platform that adopts by marker, the rule is first looked up on the tenant by its marker: one rule found is adopted and its id written, as a create's would be ([Rules found by their marker](../../cli/deploy.md#rules-found-by-their-marker)) |
 | no | absent, but git ignores the shard directory | `deployment_state_ignored`. Nothing is called |
 | no | absent, the run cannot keep the new id, and the platform is a platform plugin's, which does not adopt by marker (see below) | `deployment_state_unpersisted`. Nothing is called |
-| no | absent, status is a deletion or disablement | `external_id_missing` warning. Nothing is called (on a platform that adopts by marker, the rule is looked up first, and one rule found is disabled or deleted) |
+| no | absent, status is a deletion or disablement | `external_id_missing` warning. Nothing is called (on a platform that adopts by marker, the rule is looked up first, and one rule found is disabled or deleted; a deletion in a run that cannot persist state, on a tenant that accepts `RELEASE`, is not looked up and is skipped with `deployment_state_shard_kept`, since the lookup could find the rule the default branch deploys) |
 
 A delete removes the tenant entry, then the platform when it has no tenants
 left, then the file when it is empty.
@@ -192,11 +192,12 @@ built-in platform finds such a rule again on the next run:
   one. Such a platform creates, updates, disables and deletes from a pull
   request as the production job does after merge.
   [`opentide deploy retire-staging`](../../cli/deploy.md#deploy-retire-staging)
-  deletes the copy once the change closes without merging, on each platform
-  whose connector can check that the copy is opentide's (its section lists
-  them).
+  deletes the copy once the change closes without merging, after reading it
+  and checking that it is opentide's.
 - **A platform that keeps no id** derives the rule's address from its UUID or
-  its title, so the next run finds it by that address.
+  its title, so the next run finds it by that address, and records the address
+  in the inflight id record: `opentide deploy retire-staging` deletes that copy
+  the same way.
 
 The generated staging job publishes the inflight records it wrote to the
 default branch ([Staging records](../workflows/ci-cd.md#staging-records)),
@@ -209,8 +210,11 @@ shard entry, with `deployment_state_unpersisted` and before any vendor call,
 and exits `1`; the production job creates the rule after merge. Updates,
 disablements and deletions of a rule that already has a shard entry still run.
 Sysdig's [Falco definitions](#sysdig-falco-definitions-state) and Splunk's
-[search macros](#splunk-macros-state) are refused the same way until they are
-looked up by name.
+[search macros](#splunk-macros-state) are found again by name: a pull-request
+run records them in their own inflight records and creates them as a rule, and
+`opentide deploy retire-staging` deletes them once the change closes without
+merging. A Falco append has no name of its own, so only a run that records in
+the inflight record or commits state creates one.
 
 Every platform opentide ships must deploy to a staging tenant from a pull or
 merge request ([#4229](https://github.com/opentidehq/opentide/issues/4229)):

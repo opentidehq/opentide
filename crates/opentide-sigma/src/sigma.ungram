@@ -36,7 +36,8 @@ Value =
 | Logsource | Detection | SearchIdentifier | Correlation | CorrelationCondition | Filter
 | Condition
 
-// Properties come first: `&a !!map` before a collection, a scalar or an alias.
+// Properties come first: `&a !!map` before a collection or a scalar. An alias has
+// none of its own: before one, as a value or a key, they are a syntax error.
 BlockMapping = ('anchor' | 'tag')* MappingEntry*
 
 BlockSequence = ('anchor' | 'tag')* SequenceEntry*

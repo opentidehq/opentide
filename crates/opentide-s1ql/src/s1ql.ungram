@@ -137,7 +137,9 @@ UnionStage = '|' 'command' Branch (',' Branch)*
 
 TransposeStage = '|' 'command' Expr OnClause? 'with_totals'? ('limit' 'number')?
 
-CompareStage = '|' 'command' Assignment
+// SentinelOne's reference allows one `timeshift` a query; no refusal of a second is measured, so a
+// list is read and not reported.
+CompareStage = '|' 'command' Assignment (',' Assignment)*
 
 TopStage = '|' 'command' 'number' Assignment (',' Assignment)* ByClause?
 

@@ -643,6 +643,10 @@ fn finish(
 /// renders as kept, and the bulk guard does not count it
 /// ([`counts_toward_bulk`]). A retirement's row was marked by
 /// [`with_retirements`], which knows the binding it deletes by.
+///
+/// So is each Sysdig disable of a rule under a new name or kind that the run
+/// would keep ([`kept_disable`]), which loses its `replaces`,
+/// `replaces_name` and `policies` and is not counted under `disable`.
 fn with_kept(
     dry: &mut DryRun,
     args: &Args,
@@ -660,33 +664,54 @@ fn with_kept(
     ) else {
         return;
     };
+    // The registry row the plan's `adopt` reads (`dry_run::plan_changes`).
+    let adopts = opentide_schema::platforms::adopts_by_marker;
     let mut touched = false;
+    let mut uncounted = 0;
     let rows: Vec<Json> = rows
         .iter()
         .map(|row| {
-            let kept = change_of(row)
-                .filter(|change| !change.retired)
-                .and_then(|change| {
-                    super::deploy_send::kept_delete(
-                        workspace.fs().as_ref(),
-                        &change,
-                        workspace.root(),
-                        &runs,
-                        false,
-                        cx.env,
-                        &owned.config,
-                    )
-                });
-            match (kept, row) {
-                (Some(kept), Json::Object(members)) => {
-                    touched = true;
-                    let mut members = members.clone();
-                    members.insert("kept".to_owned(), Json::Bool(true));
-                    members.insert("reason".to_owned(), Json::str(&kept.message));
-                    Json::Object(members)
+            // A row that fails is never kept: the run fails the rule.
+            let Some(change) = change_of(row).filter(|change| !change.retired && !change.fails)
+            else {
+                return row.clone();
+            };
+            // The run's own flag: a run that commits the shards itself deletes.
+            let deleted = super::deploy_send::kept_delete(
+                workspace.fs().as_ref(),
+                &change,
+                workspace.root(),
+                (&runs, args.persist_state_externally),
+                cx.env,
+                &owned.config,
+                &adopts,
+                workspace.index(),
+            )
+            .map(|kept| kept.message);
+            let disabled = kept_disable(
+                row,
+                &change,
+                (args, cx, workspace, owned),
+                &runs,
+                dry.result.get("payloads"),
+            );
+            let Json::Object(members) = row else {
+                return row.clone();
+            };
+            let mut members = members.clone();
+            if disabled.is_some() {
+                uncounted += 1;
+                for key in ["replaces", "replaces_name", "policies"] {
+                    members.shift_remove(key);
                 }
-                _ => row.clone(),
             }
+            let Some(reason) = deleted.or(disabled) else {
+                return row.clone();
+            };
+            touched = true;
+            members.insert("kept".to_owned(), Json::Bool(true));
+            members.insert("reason".to_owned(), Json::Str(reason));
+            Json::Object(members)
         })
         .collect();
     if !touched {
@@ -698,6 +723,111 @@ fn with_kept(
         .insert("changes".to_owned(), changes.clone());
     if let Json::Object(members) = &mut dry.result {
         members.insert("changes".to_owned(), changes);
+    }
+    uncount_disables(dry, uncounted);
+}
+
+/// Why a real run would keep the Sysdig disable of plan row *row* (*change*)
+/// and write nothing for it (#4549; sysdig-1.1, deployment-state row 3c):
+/// the shard binds the rule on a tenant that accepts `RELEASE`, the run
+/// cannot persist state, and either
+/// - the row replaces a rule (the block is under a new name or kind), and
+///   the rule replaced is the shard's, or the change's own rule is a tuning
+///   (any other rule replaced is one an earlier run of the change made, which
+///   the run disables); or
+/// - the block is a tuning, which the run never disables (a tuning's disable
+///   is its removal, a `DELETION` of a binding the shard holds).
+///
+/// Neither when the block is back under the name (and kind) of the rule the
+/// binding's pending replacement names: the run takes that rule again
+/// (sysdig-1.1 1.28), disabling it, or for a tuning retiring the change's
+/// own; a tuning only when that rule is the shard's.
+///
+/// An approximation: a dry run reads nothing on the tenant. A rule there
+/// under the new name that carries the rule's marker is one the real run
+/// takes and disables, a name another rule holds fails it, and a bound rule
+/// the tenant lost is created again.
+fn kept_disable(
+    row: &Json,
+    change: &opentide_compile::plan::Change,
+    (args, cx, workspace, owned): (&Args, &Context<'_>, &opentide_workspace::Workspace, &Owned),
+    runs: &[opentide_compile::strategy::StatusStrategy],
+    payloads: Option<&Json>,
+) -> Option<String> {
+    if change.action != "disable" || change.platform != opentide_connectors::sysdig::PLATFORM {
+        return None;
+    }
+    super::deploy_send::kept_binding(
+        workspace.fs().as_ref(),
+        change,
+        workspace.root(),
+        (runs, args.persist_state_externally),
+        cx.env,
+        &owned.config,
+    )?;
+    let tenant = change.tenant.as_deref()?;
+    let shard = opentide_workspace::state::shard::Shard::load(
+        workspace.fs().as_ref(),
+        workspace.root(),
+        &change.uuid,
+    )
+    .ok()?;
+    let bound = shard.get(&change.platform, tenant)?;
+    let (name, tuning) = super::deploy_replace::compiled(payloads, &change.uuid, tenant)?;
+    let seen = opentide_workspace::state::inflight::seen_sysdig(
+        workspace.fs().as_ref(),
+        workspace.root(),
+        &change.uuid,
+        tenant,
+        records_inflight(workspace, cx, args),
+    )
+    .ok()
+    .flatten();
+    let pending = seen
+        .as_ref()
+        .and_then(|held| held.recorded.replaces.as_ref());
+    if pending.is_some_and(|back| {
+        back.name == name && back.tuning == tuning && (!tuning || back.id == bound)
+    }) {
+        return None;
+    }
+    let kept = match row.get("replaces").and_then(Json::as_str) {
+        Some(replaces) => {
+            replaces == bound || seen.as_ref().is_some_and(|held| held.recorded.tuning)
+        }
+        None => tuning,
+    };
+    kept.then(|| {
+        format!(
+            "the rule is disabled, and this run cannot persist state, so it keeps rule {bound}, \
+             which deployment state binds: nothing is written, and the production run retires \
+             it after merge"
+        )
+    })
+}
+
+/// *kept* disables out of the plan's tally: its summary and its message.
+fn uncount_disables(dry: &mut DryRun, kept: i64) {
+    let Some(planned) = dry.outcome.summary.get("disable").and_then(Json::as_i64) else {
+        return;
+    };
+    if kept == 0 {
+        return;
+    }
+    dry.outcome
+        .summary
+        .insert("disable".to_owned(), Json::Int(planned - kept));
+    let (was, now) = (
+        format!(" {planned} to disable"),
+        format!(" {} to disable", planned - kept),
+    );
+    let message = dry.outcome.message.replace(&was, &now);
+    dry.outcome.message.clone_from(&message);
+    if let Some(line) = &mut dry.outcome_line {
+        *line = line.replace(&was, &now);
+    }
+    if let Json::Object(members) = &mut dry.result {
+        members.insert("message".to_owned(), Json::Str(message));
     }
 }
 
@@ -739,9 +869,16 @@ fn with_bulk(dry: &mut DryRun, args: &Args, cx: &Context<'_>, owned: &Owned) {
 /// (one whose state does not read, or that the platform cannot send: a
 /// retired row with a `reason`), as the real run counts what it sends.
 fn counts_toward_bulk(row: &Json) -> bool {
-    !(row.get("kind").is_some() && row.get("action").and_then(Json::as_str) == Some("update"))
-        && row.get("kept") != Some(&Json::Bool(true))
-        && !(row.get("retired") == Some(&Json::Bool(true)) && row.get("reason").is_some())
+    let action = row.get("action").and_then(Json::as_str);
+    if row.get("kind").is_some() && action == Some("update") {
+        return false;
+    }
+    // A kept disable counts, as in the real run: it may find a rule to disable
+    // on the tenant.
+    if row.get("kept") == Some(&Json::Bool(true)) && action == Some("delete") {
+        return false;
+    }
+    !(row.get("retired") == Some(&Json::Bool(true)) && row.get("reason").is_some())
 }
 
 /// `--prune` needs a RELEASE run and no selection; an unknown strategy is
@@ -835,7 +972,14 @@ fn with_retirements(
         .retirements
         .iter()
         .map(|retirement| {
-            retirement_row(retirement, &runs, cx, workspace, owned, &mut dry.warnings)
+            retirement_row(
+                retirement,
+                (&runs, args.persist_state_externally),
+                cx,
+                workspace,
+                owned,
+                &mut dry.warnings,
+            )
         })
         .collect();
     let counted = found
@@ -853,8 +997,8 @@ fn with_retirements(
         })
 }
 
-/// *retirement*'s plan row, as the real run (of the strategies *runs*)
-/// would send it: a shard binding row 3c keeps is marked `kept: true` with
+/// *retirement*'s plan row, as the real run (of the strategies *runs*, and
+/// persisting state itself when *persist*) would send it: a shard binding row 3c keeps is marked `kept: true` with
 /// its warning as `reason`; a record binding whose Sysdig `replaces` row 3c
 /// keeps is a delete, and *warnings* gets why the shard's rule stays; one
 /// whose state does not read `fails`, with the state's `code` and `reason`;
@@ -862,7 +1006,7 @@ fn with_retirements(
 /// with a `reason` sends nothing, and the bulk guard does not count it.
 fn retirement_row(
     retirement: &super::deploy_retire::Retirement,
-    runs: &[opentide_compile::strategy::StatusStrategy],
+    (runs, persist): (&[opentide_compile::strategy::StatusStrategy], bool),
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
@@ -887,14 +1031,31 @@ fn retirement_row(
                 workspace.fs().as_ref(),
                 &change,
                 workspace.root(),
-                runs,
-                false,
+                (runs, persist),
                 cx.env,
                 &owned.config,
+                &|_| false,
+                workspace.index(),
             ) {
                 members.insert("kept".to_owned(), Json::Bool(true));
                 members.insert("reason".to_owned(), Json::str(&kept.message));
             }
+        }
+        // An address the default branch may deploy (deployment 1.20).
+        Request::Delete { .. }
+            if let Some(kept) = retirement.production_address().and_then(|address| {
+                super::deploy_send::kept_address(
+                    &change,
+                    &address,
+                    workspace.root(),
+                    (runs, false),
+                    cx.env,
+                    &owned.config,
+                )
+            }) =>
+        {
+            members.insert("kept".to_owned(), Json::Bool(true));
+            members.insert("reason".to_owned(), Json::str(&kept.message));
         }
         Request::Delete {
             rule_id,
@@ -1569,7 +1730,7 @@ fn plan_row(row: &Json, payloads: Option<&Json>, names: &Names) -> Vec<Text> {
     if let Some((replacing, _)) = replace.as_ref().filter(|_| action == "update") {
         label = replacing;
     }
-    // A delete row 3c leaves to the production run.
+    // A delete or a disable row 3c leaves to the production run.
     if row.get("kept") == Some(&Json::Bool(true)) {
         (glyph, label, style) = (glyphs::SKIP, "kept", Style::new().dimmed());
     }
@@ -1597,7 +1758,7 @@ fn plan_row(row: &Json, payloads: Option<&Json>, names: &Names) -> Vec<Text> {
         }
         _ => String::new(),
     };
-    // Row 3c: the production run deletes it after merge.
+    // Row 3c: the production run deletes or retires it after merge.
     if row.get("kept") == Some(&Json::Bool(true)) {
         if !status.is_empty() {
             status.push_str(&format!(" {} ", glyphs::SEPARATOR));
@@ -1892,6 +2053,26 @@ mod tests {
         );
     }
 
+    /// #4549: a kept disable leaves the summary, the message and the line
+    /// the text view prints.
+    #[test]
+    fn a_kept_disable_is_uncounted_wherever_the_plan_counts_it() {
+        let message = "Plan: 1 to update, 2 to disable, 1 to delete";
+        let mut dry = failed(String::new());
+        dry.outcome
+            .summary
+            .insert("disable".to_owned(), Json::Int(2));
+        dry.outcome.message = message.to_owned();
+        dry.outcome_line = Some(message.to_owned());
+        dry.result = Json::object([("message", Json::str(message))]);
+        uncount_disables(&mut dry, 1);
+        let now = "Plan: 1 to update, 1 to disable, 1 to delete";
+        assert_eq!(dry.outcome.summary.get("disable"), Some(&Json::Int(1)));
+        assert_eq!(dry.outcome.message, now);
+        assert_eq!(dry.outcome_line.as_deref(), Some(now));
+        assert_eq!(dry.result.get("message"), Some(&Json::str(now)));
+    }
+
     #[test]
     fn only_a_definitions_update_is_left_out_of_the_bulk_count() {
         let row = |json: &str| Json::parse(json).unwrap();
@@ -1911,6 +2092,10 @@ mod tests {
         )));
         assert!(counts_toward_bulk(&row(
             r#"{"action":"delete","kept":false}"#
+        )));
+        // A disable it keeps may still find a rule to disable.
+        assert!(counts_toward_bulk(&row(
+            r#"{"action":"disable","kept":true}"#
         )));
         assert!(counts_toward_bulk(&row(r#"{"uuid":"u"}"#)));
     }

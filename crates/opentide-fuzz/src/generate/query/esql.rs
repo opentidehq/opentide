@@ -27,6 +27,7 @@ use opentide_esql::StackTarget;
 
 use super::catalog::{self, Gated};
 use super::combine::{Depth, Flaw, Flaws, length, weighted};
+use super::embedded;
 use crate::generate::Draw;
 use crate::{choose, dispatch};
 
@@ -90,9 +91,10 @@ pub fn query(u: &mut Unstructured<'_>, stack: Option<&str>) -> String {
 }
 
 /// A query drawn from `u` for `stack`, and whether it was drawn something wrong: a
-/// flaw, or a command the catalog does not have (Elasticsearch's grammar has no rule
-/// for one, so what follows its name is the engine's recovery). One drawn neither is
-/// a query the grammar accepts, and the `esql` target holds it to that.
+/// flaw, a command the catalog does not have (Elasticsearch's grammar has no rule
+/// for one, so what follows its name is the engine's recovery), or a `KQL("…")` or
+/// `QSTR("…")` whose query or string is wrong. One drawn none of them is a query the
+/// grammar accepts, and the `esql` target holds it to that.
 pub fn drawn(u: &mut Unstructured<'_>, stack: Option<&str>) -> (String, bool) {
     let mut draw = Draw::new(u);
     let flaws = Flaws::draw(&mut draw, FLAW_PERCENT);
@@ -126,7 +128,8 @@ struct Esql<'u, 'a> {
     d: Draw<'u, 'a>,
     depth: Depth,
     flaws: Flaws,
-    /// Whether a command the catalog does not have was written.
+    /// Whether a command the catalog does not have was written, or a query wrong
+    /// inside its string.
     unknown: bool,
     stack: Option<StackTarget>,
     style: Style,
@@ -286,7 +289,8 @@ impl Esql<'_, '_> {
             3 => self.in_expression(),
             2 => self.is_null(),
             2 => self.like(),
-            2 => format!("{} : {}", self.field(), self.string()),
+            1 => format!("{} : {}", self.field(), self.string()),
+            1 => self.full_text(),
             1 => self.in_subquery(),
             else 1 => self.tuple_in_subquery(),
         );
@@ -319,6 +323,20 @@ impl Esql<'_, '_> {
             String::new()
         };
         format!("{field} {} {negated}{}", self.kw("is"), self.kw("null"))
+    }
+
+    /// `KQL("…")` or `QSTR("…")`, a query of its own in the string.
+    fn full_text(&mut self) -> String {
+        let name = *self.d.pick_ref(&["kql", "qstr"]);
+        let name = self.kw(name);
+        self.query_call(&name)
+    }
+
+    /// A call of `name` with a query in its string ([`embedded::call`]).
+    fn query_call(&mut self, name: &str) -> String {
+        let (text, wrong) = embedded::call(&mut self.d, name);
+        self.unknown |= wrong;
+        text
     }
 
     /// `field in (<subquery>)`.
@@ -466,6 +484,9 @@ impl Esql<'_, '_> {
         let mut arguments = function.function.arity(|n| self.d.below(n));
         if self.flaws.take(Flaw::MissingArgument) {
             arguments = 0;
+        }
+        if arguments > 0 && embedded::takes_a_query(&name) {
+            return self.query_call(&name);
         }
         let mut list: Vec<String> = (0..arguments).map(|_| self.boolean()).collect();
         if arguments > 0 && self.d.chance(1, 14) {
@@ -1202,7 +1223,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("esql.rs"),
-            0x4ef3_7f3c_2b10_0808,
+            0x1453_f1c4_095f_2999,
             |written| {
                 let stacks = [
                     None,

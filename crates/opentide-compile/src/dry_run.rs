@@ -873,7 +873,12 @@ fn preview_deployment(
                 .iter()
                 .filter(|_| !deletes)
                 .find_map(|tenant| crate::exclusions::unsupported(&cx, &rule, platform, tenant));
-            let refusal = unreadable_record(fs, &workspace_root, &canonical, platform, records)
+            // A rule addressed by its uuid (a HarfangLab Sigma rule) reads no
+            // state: its deploy never reads the record either.
+            let reads_state = !plan::keeps_no_id(platform, rule.block(platform));
+            let refusal = reads_state
+                .then(|| unreadable_record(fs, &workspace_root, &canonical, platform, records))
+                .flatten()
                 .or_else(|| {
                     opentide_workspace::state::stores_ids(platform)
                         .then(|| refused.get(&canonical).cloned())

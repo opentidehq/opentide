@@ -132,12 +132,15 @@ impl Sender<'_, '_> {
         Ok(())
     }
 
-    /// Row 3c: *retirements* of *platform* without those a run that cannot
-    /// persist state leaves to the production run. A retirement by an id
-    /// deployment state binds, on a tenant that accepts `RELEASE`
-    /// (*release_tenant*), is skipped with the
-    /// [`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT) warning, and
-    /// its binding stays.
+    /// Row 3c and deployment 1.20: *retirements* of *platform* without those
+    /// a run that cannot persist state leaves to the production run, on a
+    /// tenant that accepts `RELEASE` (*release_tenant*): a retirement by an
+    /// id deployment state binds, whose binding stays, and one of an address
+    /// the default branch may deploy there
+    /// ([`Retirement::production_address`](super::deploy_retire::Retirement::production_address)).
+    /// Each is skipped with the
+    /// [`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT) warning. A
+    /// record binding of an id the tenant gave this change's copy is sent.
     fn unless_kept<'r>(
         &mut self,
         retirements: Vec<&'r super::deploy_retire::Retirement>,
@@ -147,21 +150,25 @@ impl Sender<'_, '_> {
     ) -> Vec<&'r super::deploy_retire::Retirement> {
         let mut sendable = Vec::new();
         for retirement in retirements {
-            // Only the shard's binding is kept: a record's is this run's own.
-            let binds = retirement.binding() == Some(&Binding::Shard);
-            let kept = binds
-                .then(|| {
-                    self.with_planning(|planning| {
-                        planning.bound_kept(
-                            &opentide_workspace::OsFs,
-                            &retirement.uuid,
-                            platform,
-                            &retirement.tenant,
-                            release_tenant,
-                        )
-                    })
-                })
-                .flatten();
+            let kept = self.with_planning(|planning| {
+                if retirement.binding() == Some(&Binding::Shard) {
+                    return planning.bound_kept(
+                        &opentide_workspace::OsFs,
+                        &retirement.uuid,
+                        platform,
+                        &retirement.tenant,
+                        release_tenant,
+                    );
+                }
+                let address = retirement.production_address()?;
+                planning.address_kept(
+                    &retirement.uuid,
+                    platform,
+                    &retirement.tenant,
+                    &address,
+                    release_tenant,
+                )
+            });
             let Some(error) = kept else {
                 sendable.push(retirement);
                 continue;
@@ -211,6 +218,15 @@ impl Sender<'_, '_> {
             .marked(retirement.uuid.clone(), elsewhere);
         if let Some(why) = bound.unknown {
             request = request.bound_unknown(why);
+        }
+        // deployment 1.20: a gone binding is no binding, and an unbound rule
+        // is not looked up, on a tenant that accepts RELEASE in a run that
+        // cannot persist state (an unbound file is kept before it is sent).
+        let tables = plan::tenants(self.compile.config, &PlatformKey::new(platform));
+        if accepts_release(tables, &retirement.tenant)
+            && !self.with_planning(|planning| planning.persists())
+        {
+            request = request.without_gone_lookup();
         }
         if state { request } else { request.adopting() }
     }

@@ -306,8 +306,10 @@ fn refused_on<T>(
 ///
 /// - A production run (deployment-state 1.33, "Production reads the records
 ///   for ownership"; splunk-macros 1.2) reads a tenant that accepts
-///   `RELEASE`, for the macros a change not known to be closed holds; it
-///   updates them and writes them into the state file, never the record.
+///   `RELEASE`, for the macros a change not known to be closed holds, and
+///   those whose identity the run's file (*mine*, the tenant's enabled
+///   macros) defines, which retire hands to production (splunk-macros 1.3);
+///   it updates them and writes them into the state file, never the record.
 /// - A pull-request run reads every tenant, every macro: the record is where
 ///   it records what it creates, and how a rerun finds it (splunk-macros 1.2,
 ///   "Pull-request staging").
@@ -320,6 +322,7 @@ fn refused_on<T>(
 fn owned_by_record(
     search: &Search<'_>,
     tenant: &str,
+    mine: &[wire::Macro],
 ) -> Result<BTreeMap<Identity, StateEntry>, opentide_workspace::state::shard::StateError> {
     let tables = plan::tenants(&search.owned.config, &PlatformKey::new(PLATFORM));
     let ownership = search.ownership;
@@ -337,13 +340,19 @@ fn owned_by_record(
     Ok(record
         .entries
         .iter()
-        .filter(|entry| ownership.binds(&entry.changes))
         .map(|entry| {
             let identity = Identity::new(
                 entry.key.app.clone(),
                 entry.key.name.clone(),
                 usize::try_from(entry.key.arity).unwrap_or(usize::MAX),
             );
+            (entry, identity)
+        })
+        .filter(|(entry, identity)| {
+            let defined = mine.iter().any(|want| want.identity() == *identity);
+            ownership.binds(&entry.changes, defined)
+        })
+        .map(|(entry, identity)| {
             // The two crates name the same two words.
             let sharing = wire::Sharing::parse(entry.sharing.as_str()).unwrap_or_default();
             let recorded = StateEntry::new(&identity, sharing, entry.updated.clone());
@@ -549,7 +558,10 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             continue;
         }
         // So is a record out of shape: the tenant's ownership is unknown.
-        let Some(owned) = refused_on(&mut run.issues, owned_by_record(search, &tenant.name)) else {
+        let Some(owned) = refused_on(
+            &mut run.issues,
+            owned_by_record(search, &tenant.name, &mine),
+        ) else {
             continue;
         };
         let called: Option<BTreeSet<Identity>> = (!full).then(|| {

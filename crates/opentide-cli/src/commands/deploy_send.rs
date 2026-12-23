@@ -556,7 +556,9 @@ pub(crate) enum Ownership<'a> {
     StateFile,
     /// A run that can persist state reads each `RELEASE` tenant's record for
     /// ownership only: an entry binds while a change not known to be closed
-    /// holds it, as the forge (*ask*) says (deployment-state 1.33).
+    /// holds it, as the forge (*ask*) says (deployment-state 1.33), or when
+    /// the run's own file defines its key for the tenant, whatever the forge
+    /// says (deployment-state 1.40).
     Production(&'a Owning<'a>),
     /// A pull or merge request run: every tenant's record is its state, and
     /// each entry it names binds, whatever its changes.
@@ -591,11 +593,27 @@ impl<'a> Ownership<'a> {
         }
     }
 
-    /// Whether a record's entry held by *changes* binds.
-    pub(crate) fn binds(self, changes: &[opentide_workspace::state::inflight::Change]) -> bool {
+    /// Whether a record's entry held by *changes* binds; *defined* says
+    /// whether the run's own definitions or macros file defines its key for
+    /// the tenant.
+    ///
+    /// A production run also binds an entry whose changes all closed when
+    /// it deploys the key (deployment-state 1.40, sysdig-falco 1.4,
+    /// splunk-macros 1.3): retire hands it such an entry, one whose key
+    /// reached the default branch without its change merging, and it writes
+    /// it into the state file.
+    pub(crate) fn binds(
+        self,
+        changes: &[opentide_workspace::state::inflight::Change],
+        defined: bool,
+    ) -> bool {
         match self {
+            // Production reads the bound map only for the keys its own file
+            // defines for the tenant, where `defined` holds: the forge's
+            // answer cannot change a name-keyed outcome today. The check
+            // stays as the spec words it, for any later reader of the map.
             Self::Production(ask) => {
-                opentide_workspace::state::fold_named::production_owns(changes, ask)
+                defined || opentide_workspace::state::fold_named::production_owns(changes, ask)
             }
             Self::StateFile => false,
             Self::PullRequest | Self::PreviewOnly => true,
@@ -745,20 +763,99 @@ fn splunk_macros_pending(
 /// shard through *fs*: the disk for the deploy, the folded scratch for its
 /// dry run.
 ///
+/// A status-driven delete no shard binds is kept too in such a run on such a
+/// tenant (deployment 1.20, "In a run that cannot persist state"), as the
+/// run's own planning decides, from the rule's block in *index*: a HarfangLab
+/// Sigma rule, deleted by its UUID whatever the record binds; an address
+/// derived from the rule, which the default branch may deploy there; a
+/// HarfangLab record binding that is the rule's UUID (a Sigma rule's
+/// address); a binding the inflight id record holds for another change too;
+/// and the rule's marker, on a platform that adopts by it (*adopts*), when
+/// nothing binds the rule. Only a copy the record binds for this change
+/// alone is deleted. A record that cannot be read marks nothing: the run
+/// fails the rule on it. A retirement's address is its own
+/// ([`kept_address`]).
+///
 /// [`DeployRequest::keep_bound`]: opentide_connectors::connector::DeployRequest::keep_bound
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the run's settings, as the plan and the send read them"
+)]
 pub(crate) fn kept_delete(
     fs: &dyn opentide_workspace::FileSystem,
     change: &plan::Change,
     root: &Path,
-    runs: &[StatusStrategy],
-    persist: bool,
+    (runs, persist): (&[StatusStrategy], bool),
     env: &Env,
     config: &opentide_compile::config::Config,
+    adopts: &dyn Fn(&str) -> bool,
+    index: &opentide_workspace::Index,
 ) -> Option<StateError> {
     let tenant = change
         .tenant
         .as_deref()
         .filter(|_| change.action == "delete")?;
+    let platform = change.platform.as_str();
+    let release_tenant =
+        retire::accepts_release(plan::tenants(config, &PlatformKey::new(platform)), tenant);
+    with_settings(root, runs, persist, env, |settings| {
+        let uuid = change.uuid.as_str();
+        if let Some(kept) = settings.bound_kept(fs, uuid, platform, tenant, release_tenant) {
+            return Some(kept);
+        }
+        if change.retired || settings.shard_bound(fs, uuid, platform, tenant).is_some() {
+            return None;
+        }
+        let data = index
+            .get("rule", uuid)
+            .and_then(opentide_workspace::index::Object::root)
+            .map(opentide_compile::Json::from_node);
+        let block = data
+            .as_ref()
+            .and_then(|data| data.get("configurations"))
+            .and_then(|configurations| configurations.get(platform));
+        let kept =
+            |address: &str| settings.address_kept(uuid, platform, tenant, address, release_tenant);
+        if plan::keeps_no_id(platform, block) {
+            return kept(uuid);
+        }
+        if !opentide_workspace::state::stores_ids(platform) {
+            return kept("its derived address");
+        }
+        let record = if settings.records_inflight() {
+            match opentide_workspace::state::inflight::DeploymentRecord::load(fs, root, uuid) {
+                Ok(record) => Some(record),
+                Err(_) => return None,
+            }
+        } else {
+            None
+        };
+        let harfanglab = platform == opentide_compile::harfanglab::PLATFORM;
+        match record
+            .as_ref()
+            .and_then(|record| record.get(platform, tenant).map(|id| (record, id)))
+        {
+            Some((_, id)) if harfanglab && id == uuid => kept(id),
+            Some((record, _)) if settings.held_by_this_change(record, platform, tenant) => None,
+            Some((_, id)) => settings.record_kept(uuid, platform, tenant, id, release_tenant),
+            None if harfanglab || adopts(platform) => kept("its marker"),
+            None => None,
+        }
+    })
+}
+
+/// [`kept_delete`]'s row 3c check of the shard's binding alone, for the rule
+/// of *change* whatever its action: why the run keeps that binding on the
+/// tenant, or `None`.
+pub(crate) fn kept_binding(
+    fs: &dyn opentide_workspace::FileSystem,
+    change: &plan::Change,
+    root: &Path,
+    (runs, persist): (&[StatusStrategy], bool),
+    env: &Env,
+    config: &opentide_compile::config::Config,
+) -> Option<StateError> {
+    let tenant = change.tenant.as_deref()?;
     let release_tenant = retire::accepts_release(
         plan::tenants(config, &PlatformKey::new(&change.platform)),
         tenant,
@@ -768,6 +865,29 @@ pub(crate) fn kept_delete(
     }
     with_settings(root, runs, persist, env, |settings| {
         settings.bound_kept(fs, &change.uuid, &change.platform, tenant, release_tenant)
+    })
+}
+
+/// deployment 1.20, "In a run that cannot persist state", for a `--prune`
+/// retirement's *change* that deletes *address*, one the default branch may
+/// deploy on its tenant
+/// ([`Retirement::production_address`](deploy_retire::Retirement::production_address)):
+/// the `deployment_state_shard_kept` warning when the tenant accepts
+/// `RELEASE` and the run (as [`kept_delete`] reads it) cannot persist state.
+pub(crate) fn kept_address(
+    change: &plan::Change,
+    address: &str,
+    root: &Path,
+    (runs, persist): (&[StatusStrategy], bool),
+    env: &Env,
+    config: &opentide_compile::config::Config,
+) -> Option<StateError> {
+    let tenant = change.tenant.as_deref()?;
+    let platform = change.platform.as_str();
+    let release_tenant =
+        retire::accepts_release(plan::tenants(config, &PlatformKey::new(platform)), tenant);
+    with_settings(root, runs, persist, env, |settings| {
+        settings.address_kept(&change.uuid, platform, tenant, address, release_tenant)
     })
 }
 
@@ -1024,17 +1144,33 @@ fn deploy(
                 &OsFs,
                 change,
                 workspace.root(),
-                &runs,
-                args.persist_state_externally,
+                (&runs, args.persist_state_externally),
                 cx.env,
                 &owned.config,
+                &adopts,
+                workspace.index(),
             )
             .is_some()
         };
         let retired = found.retirements.iter().filter_map(|retirement| {
             let change = retirement.change();
+            let address = retirement.production_address();
             match retirement.binding()? {
                 super::deploy_retire::Binding::Shard if kept(&change) => None,
+                _ if address.is_some_and(|address| {
+                    kept_address(
+                        &change,
+                        &address,
+                        workspace.root(),
+                        (&runs, args.persist_state_externally),
+                        cx.env,
+                        &owned.config,
+                    )
+                    .is_some()
+                }) =>
+                {
+                    None
+                }
                 _ => Some(change),
             }
         });
@@ -1098,6 +1234,16 @@ fn deploy(
         );
         let (deployed, failure) = send_all(cx, &mut sender, &order, &found, &mut log, promoted);
         let mut results = log.results.clone();
+        super::deploy_replace::without_kept(
+            &mut replacing,
+            results.iter().filter(|result| result.kept).map(|result| {
+                (
+                    result.platform.as_str(),
+                    result.tenant.as_deref(),
+                    result.id.as_str(),
+                )
+            }),
+        );
         // Every platform was sent to: each rule the run wrote is read back (an
         // interrupted run reads nothing more).
         let verification = (args.verify && !sender.interrupted()).then(|| {

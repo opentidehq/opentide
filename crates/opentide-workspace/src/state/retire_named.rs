@@ -28,6 +28,12 @@
 //! 5. A delete that fails keeps the entry (its list the changes that
 //!    retired it) or the id, for the next run; a check that fails leaves the
 //!    entry on the tenant and removes it from the record.
+//! 6. An entry the `RELEASE`-tenant guard leaves is handed to production
+//!    (deployment-state 1.40; sysdig-falco 1.4, splunk-macros 1.3): its key
+//!    reached the default branch without its change merging, and the state
+//!    file never named it, so the record keeps it, its list the closed
+//!    changes, for production to bind and write into the state file. The
+//!    next retire then finds the state file naming it and removes it.
 //!
 //! Sysdig appends are retired before bases, so a base is not refused for an
 //! append the same run deletes. A fact that cannot be read fails the whole
@@ -283,10 +289,12 @@ pub fn plan_macros(
     })
 }
 
-/// Whether *outcome* removes what it retired from the record: deleted, or
-/// left by a check that failed. A failure keeps it for the next run.
-fn removes(outcome: Option<&Outcome>) -> bool {
-    matches!(outcome, Some(Outcome::Deleted | Outcome::Left))
+/// Whether *retirement*'s *outcome* removes it from the record: deleted, or
+/// left by a check that failed. A failure keeps it for the next run, and an
+/// entry handed to production ([`Left::Production`]) stays for production.
+fn removes<K>(retirement: &NamedRetirement<K>, outcome: Option<&Outcome>) -> bool {
+    retirement.action != Action::Leave(Left::Production)
+        && matches!(outcome, Some(Outcome::Deleted | Outcome::Left))
 }
 
 /// The record *plan* leaves once its retirements came to *outcomes* (one
@@ -295,7 +303,7 @@ fn removes(outcome: Option<&Outcome>) -> bool {
 pub fn settle_falco(plan: NamedPlan<FalcoRecord, Key>, outcomes: &[Outcome]) -> FalcoRecord {
     let mut record = plan.record;
     for (at, retirement) in plan.retirements.iter().enumerate() {
-        if !removes(outcomes.get(at)) {
+        if !removes(retirement, outcomes.get(at)) {
             continue;
         }
         let id = retirement.id.as_deref().unwrap_or_default();
@@ -323,7 +331,7 @@ pub fn settle_macros(
 ) -> MacrosRecord {
     let mut record = plan.record;
     for (at, retirement) in plan.retirements.iter().enumerate() {
-        if removes(outcomes.get(at)) {
+        if removes(retirement, outcomes.get(at)) {
             record.unbind(&retirement.key);
         }
     }
