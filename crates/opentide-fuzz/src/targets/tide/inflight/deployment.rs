@@ -882,11 +882,23 @@ pub(super) fn retire(draw: &mut Draw<'_, '_>) {
 
 fn nothing_left(plan: Result<Result<Plan, StateError>, StateError>) -> Verdict {
     match plan {
-        // A listed rule that stays keeps naming the rule it replaces.
-        Ok(Ok(plan)) => ensure(
-            (plan.retirements.iter()).all(|again| again.held == Held::Replaced),
-            || format!("a retired record retires again: {:?}", plan.retirements),
-        ),
+        // A listed rule that stays keeps naming the rule it replaces, and what
+        // waits for production stays, with the entry that replaces it.
+        Ok(Ok(plan)) => {
+            let waits = |again: &Retirement| again.action == Action::Leave(Left::Unfinished);
+            let stays = |again: &Retirement| {
+                again.held == Held::Replaced
+                    || waits(again)
+                    || (plan.retirements.iter()).any(|old| {
+                        waits(old)
+                            && (&old.platform, &old.tenant) == (&again.platform, &again.tenant)
+                            && again.replaces.as_ref() == Some(&old.id)
+                    })
+            };
+            ensure(plan.retirements.iter().all(stays), || {
+                format!("a retired record retires again: {:?}", plan.retirements)
+            })
+        }
         Ok(Err(error)) | Err(error) => Err(format!("a retired record: {error}")),
     }
 }
@@ -1109,6 +1121,8 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
             Action::Leave(Left::OwnedElsewhere)
         } else if production {
             Action::Leave(Left::Production)
+        } else if unfinished(shard, answers, platform, tenant) {
+            Action::Leave(Left::Unfinished)
         } else {
             Action::Delete
         };
@@ -1117,6 +1131,18 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
         })?;
     }
     Ok(())
+}
+
+/// Whether production has not finished replacing a Sysdig rule on `tenant`,
+/// which accepts `RELEASE`: the shard's binding still names the older one
+/// (deployment-state 1.43).
+fn unfinished(shard: &Shard, answers: &Answers, platform: &str, tenant: &str) -> bool {
+    platform == sysdig::PLATFORM
+        && answers.release(platform, tenant) == Some(true)
+        && shard
+            .sysdig
+            .get(tenant)
+            .is_some_and(|bound| bound.get("replaces").is_some())
 }
 
 /// A plan retires what it should and nothing else: a binding once no open and
@@ -1437,7 +1463,7 @@ mod tests {
             of(&left),
             "Binding Delete, Binding OwnedElsewhere, Binding Production, Displaced Delete, \
              Displaced OwnedElsewhere, Duplicate Delete, Duplicate OwnedElsewhere, \
-             Duplicate Production, Replaced Delete"
+             Duplicate Production, Replaced Delete, Replaced Unfinished"
         );
     }
 
