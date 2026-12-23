@@ -1295,7 +1295,10 @@ fn settles(
     for (index, retirement) in plan.retirements.iter().enumerate() {
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
         let id = retirement.id.as_str();
-        let failed = retirement.action == Action::Delete && keeps(outcomes.get(index));
+        let failed = match retirement.action {
+            Action::Delete => keeps(outcomes.get(index)),
+            Action::Leave(left) => left == Left::Unfinished,
+        };
         let waits = retirement
             .replaces
             .as_deref()

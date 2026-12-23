@@ -337,6 +337,16 @@ fn fold_one(
 fn log(uuid: &str, folded: &Folded, events: Events) {
     for binding in &folded.bindings {
         let (platform, tenant) = (binding.platform.as_str(), binding.tenant.as_str());
+        if let Some(old) = &binding.unfinished {
+            tracing::warn!(
+                object_uuid = uuid,
+                platform,
+                tenant,
+                duplicate = %old,
+                "{}",
+                events.duplicate
+            );
+        }
         let outcome = match &binding.outcome {
             Outcome::Kept => continue,
             Outcome::Moved => "moved",

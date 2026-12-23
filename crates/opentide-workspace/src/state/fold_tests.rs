@@ -547,6 +547,55 @@ fn a_sysdig_replacement_moves_into_an_empty_shard_with_its_replaces() {
     assert_eq!(object["replaces_tuning"], json!(true));
 }
 
+/// deployment-state 1.43: the shard's binding was still replacing 42 when a
+/// merged one took its place with a `replaces` of its own. 42 is listed, in
+/// the record saved before the shard too, unless something else names it.
+#[test]
+fn a_rule_the_former_binding_was_replacing_is_listed() {
+    let replacing = |id: &str, name: &str, old: &str| {
+        let recorded = Recorded::new(name, [7]).replacing(Some(Replaced::new(old, "Before")));
+        SysdigBinding::new(id, recorded)
+    };
+    for (own, displaced, listed) in [
+        ("44", false, true),
+        ("44", true, false),
+        ("42", false, false),
+    ] {
+        let mut record = record();
+        record
+            .bind_sysdig(T, &replacing(own, "Third", "43"), change(1, 2))
+            .expect("binds");
+        if displaced {
+            let entry = json!({"id": "42", "name": "Before", "policies": []});
+            record
+                .set_displaced(sysdig::PLATFORM, T, vec![entry])
+                .expect("lists");
+        }
+        let mut shard = shard();
+        shard
+            .set_sysdig(T, &replacing("43", "New", "42"))
+            .expect("sets");
+        let before = record.clone();
+        let answers = [(1, Merged::MergedIntoDefault)];
+        let folded = run(&mut record, &mut shard, &answers, true, None);
+        assert_eq!(outcome(&folded), Outcome::Moved, "{own} {displaced}");
+        assert_eq!(shard.get(sysdig::PLATFORM, T), Some(own));
+        let list = |record: &DeploymentRecord| -> Vec<Value> {
+            let tenants = record.duplicates.get(sysdig::PLATFORM);
+            tenants.and_then(|t| t.get(T)).cloned().unwrap_or_default()
+        };
+        let entry = json!({"id": "42", "name": "Before", "policies": []});
+        let expected = if listed { vec![entry] } else { Vec::new() };
+        assert_eq!(list(&record), expected, "{own} {displaced}");
+        let staged = with_displaced(&before, &folded).expect("stages");
+        assert_eq!(staged.is_some(), listed, "{own} {displaced}");
+        if let Some(staged) = staged {
+            assert_eq!(list(&staged), expected);
+            assert_eq!(staged.get(sysdig::PLATFORM, T), Some(own));
+        }
+    }
+}
+
 #[test]
 fn a_sysdig_duplicate_is_the_records_object() {
     let mut record = record();
@@ -655,7 +704,8 @@ fn a_rule_a_sysdig_duplicate_replaced_is_named_once() {
 /// A Sysdig binding that replaces the very rule the shard binds (row 3c:
 /// {20, replaces 10} over 10) is production's replacement once the forge
 /// says it merged: the shard takes it, `replaces` and all, and 10 is not
-/// displaced, so the cleanup never deletes what production retires.
+/// displaced, so the cleanup never deletes what production retires. The rule
+/// that 10 was itself replacing, 3, is listed: nothing names it any more.
 #[test]
 fn a_merged_sysdig_replacement_of_the_shards_rule_moves_with_nothing_displaced() {
     for tuning in [false, true] {
@@ -683,7 +733,8 @@ fn a_merged_sysdig_replacement_of_the_shards_rule_moves_with_nothing_displaced()
         assert_eq!(outcome(&folded), Outcome::Moved, "{tuning}");
         assert_eq!(shard.sysdig_binding(T), Some(replacing));
         assert!(record.displaced.is_empty(), "{tuning}");
-        assert!(record.duplicates.is_empty(), "{tuning}");
+        let listed = &record.duplicates[sysdig::PLATFORM][T];
+        assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["3"]);
         assert!(record.sysdig.is_empty(), "{tuning}");
         // Without the forge (the version fallback), production's rule is
         // never acted on: the shard keeps 10, and 20 is only listed to be
@@ -1222,7 +1273,10 @@ fn a_merged_sysdig_binding_production_does_not_deploy_leaves_the_shard() {
             .unwrap_or_default();
         if moves {
             assert_eq!(bound, binding, "{case}");
-            assert!(listed.is_empty(), "{case}: {listed:?}");
+            // The rule the former binding was replacing: listed, unless that
+            // binding went to `displaced` with it.
+            let expected: &[&str] = if old == "10" { &["3"] } else { &[] };
+            assert_eq!(listed, expected, "{case}");
         } else {
             assert_eq!(bound, former, "{case}");
             assert!(

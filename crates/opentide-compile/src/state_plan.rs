@@ -414,6 +414,17 @@ impl Settings<'_> {
         shard.get(platform, tenant).map(str::to_owned)
     }
 
+    /// The id of the Sysdig rule that the shard's binding of *uuid* on
+    /// *tenant* still `replaces`, read through *fs*: production's too, until
+    /// a run that persists state retires it. `None` without one, or when the
+    /// shard cannot be read.
+    #[must_use]
+    pub fn shard_replaces(&self, fs: &dyn FileSystem, uuid: &str, tenant: &str) -> Option<String> {
+        let shard = Shard::load(fs, self.root, uuid).ok()?;
+        let replaced = shard.sysdig_binding(tenant)?.recorded.replaces?;
+        Some(replaced.id)
+    }
+
     /// The id the inflight id record of *uuid* binds on *tenant* of
     /// *platform*, read through *fs*, whatever the shard binds. `None`
     /// without one, or when the record cannot be read.
@@ -1089,6 +1100,29 @@ mod tests {
             .unwrap();
         record.save(&OsFs).unwrap();
         dir
+    }
+
+    /// The rule a shard's Sysdig binding replaces is read by tenant; none
+    /// where nothing is pending, where nothing is bound, or in another rule.
+    #[test]
+    fn the_rule_a_shard_still_replaces_is_read_by_tenant() {
+        let dir = tempfile::tempdir().unwrap();
+        let shards = dir.path().join(".opentide/states/deployment");
+        std::fs::create_dir_all(&shards).unwrap();
+        std::fs::write(
+            shards.join(format!("{UUID}.json")),
+            format!(
+                r#"{{"object_uuid":"{UUID}","platforms":{{"sysdig":{{"lab":{{"id":"43","name":"New","policies":[],"replaces":"42","replaces_name":"Old"}},"done":{{"id":"44","name":"New","policies":[]}}}}}},"schema":"deployment.state::1.0"}}"#
+            ),
+        )
+        .unwrap();
+        let cx = settings(dir.path(), &[], &none);
+        let replaces = |tenant| cx.shard_replaces(&OsFs, UUID, tenant);
+        assert_eq!(replaces("lab").as_deref(), Some("42"));
+        assert_eq!(replaces("done"), None);
+        assert_eq!(replaces("other"), None);
+        let other = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9c";
+        assert_eq!(cx.shard_replaces(&OsFs, other, "lab"), None);
     }
 
     /// deployment 1.20, on a tenant that accepts RELEASE: a pull request's

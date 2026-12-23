@@ -2186,6 +2186,64 @@ fn sysdig_a_kept_rename_taken_back_leaves_a_rule_another_change_holds() {
     assert!(shared[0].contains("#52"), "{}", shared[0]);
 }
 
+/// sysdig-1.1 1.31: the shard binds 42 and its binding still replaces 43,
+/// which this change's record binds. Back under 42's name, the run leaves 43,
+/// production's to retire, in its policy, and says so, whatever other change
+/// lists it. A shard that replaces another rule changes nothing: 43 is retired.
+#[test]
+fn sysdig_a_kept_rename_taken_back_leaves_the_rule_the_shard_still_replaces() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for operation in [Operation::Update, Operation::Disable] {
+        for tuning in [false, true] {
+            for (replaces, shared, left) in [
+                (Some("43"), false, true),
+                (Some("43"), true, true),
+                // Another rule production has not retired: 43 may run too.
+                (Some("41"), false, true),
+                (None, false, false),
+            ] {
+                let held: &[&str] = if tuning { &[] } else { &[NEW] };
+                let stand = Stand::new(held, &[]);
+                stand.hold(42, OLD, tuning).hold(43, NEW, tuning);
+                let mut request = taken_back(Some("42"))
+                    .with_recorded(Some(
+                        Recorded::new(NEW, if tuning { vec![] } else { vec![7] })
+                            .with_tuning(tuning)
+                            .replacing(Some(old().with_tuning(tuning))),
+                    ))
+                    .with_shard_replaces(replaces.map(str::to_owned));
+                request.operation = operation;
+                request.body = serde_json::to_vec(&body(OLD, tuning)).unwrap();
+                if tuning {
+                    request = request.with_policies(None);
+                }
+                if shared {
+                    request = request.with_shared_with(vec!["#52".to_owned()]);
+                }
+                let (done, sent) = deploy_with(&stand, |cx| {
+                    block_on(deployer.deploy(cx, &request)).unwrap()
+                });
+                let case = format!("{operation:?} {tuning} {replaces:?} {shared}: {sent:?}");
+                let done = done.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+                let rules: &[i64] = if left { &[42, 43] } else { &[42] };
+                assert_eq!(stand.rules(), rules, "{case}");
+                let in_policy = stand.names(7).as_array().unwrap().contains(&json!(NEW));
+                assert_eq!(in_policy, left && !tuning, "{case}");
+                assert_eq!(done.remote_id.as_deref(), Some("42"), "{case}");
+                assert!(done.sysdig().is_none(), "{case}");
+                let told = done
+                    .warnings
+                    .iter()
+                    .filter(|warning| warning.code == "deployment_state_shard_kept")
+                    .filter(|warning| warning.message.contains("leaves rule 43"))
+                    .count();
+                assert_eq!(told, usize::from(left), "{case}: {:?}", done.warnings);
+            }
+        }
+    }
+}
+
 /// sysdig-1.1 1.29: a rename of the shard's rule while the record binds
 /// another open change's older copy would push that copy to the cleanup's
 /// list: nothing is written. With no other change it is made, and so is one
@@ -2414,6 +2472,41 @@ fn sysdig_a_kept_disable_renamed_again_disables_the_rule_the_change_made() {
         assert_eq!(done.warnings.len(), 1, "{:?}", done.warnings);
         let last = &done.warnings[0].message;
         assert!(last.contains("creates no further rule"), "{last}");
+    }
+}
+
+/// sysdig-1.1 1.31: the record binds 43, which the shard's binding of 42 still
+/// replaces: 43 is no rule of this change, so a disable under a third name
+/// writes nothing. When the shard replaces another rule, 43 leaves policy 7.
+#[test]
+fn sysdig_a_kept_disable_renamed_again_leaves_the_rule_the_shard_still_replaces() {
+    const NEWER: &str = "opentide-scratch rule renamed twice";
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (replaces, told) in [
+        (Some("43"), "still replaces: nothing was written"),
+        (Some("41"), "binds: nothing was written"),
+        (None, "it disables rule 43"),
+    ] {
+        let left = replaces.is_some();
+        let case = format!("{replaces:?}");
+        let stand = Stand::new(&[NEW], &[]);
+        stand.hold(42, OLD, false).hold(43, NEW, false);
+        let mut request = taken_back(Some("42")).with_shard_replaces(replaces.map(str::to_owned));
+        request.operation = Operation::Disable;
+        request.body = serde_json::to_vec(&body(NEWER, false)).unwrap();
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        assert_eq!(stand.rules(), [42, 43], "{case}: {sent:?}");
+        let wrote = sent.iter().any(|line| !line.starts_with("GET"));
+        assert_eq!(wrote, !left, "{case}: {sent:?}");
+        let in_policy = stand.names(7).as_array().unwrap().contains(&json!(NEW));
+        assert_eq!(in_policy, left, "{case}: {sent:?}");
+        assert_eq!(done.remote_id.as_deref(), Some("43"), "{case}");
+        let last = &done.warnings.last().unwrap().message;
+        assert!(last.contains(told), "{case}: {last}");
     }
 }
 

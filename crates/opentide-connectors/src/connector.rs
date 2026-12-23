@@ -259,6 +259,11 @@ pub struct DeployRequest {
     /// A binding the run read from the shard is that rule; one it read from
     /// the inflight id record is the change's own. `None` when not known.
     pub shard_bound: Option<String>,
+    /// With [`DeployRequest::keep_bound`]: the id of the Sysdig rule that the
+    /// shard's binding still `replaces`: until production finishes, any
+    /// earlier rule may be the one that runs, so the run retires none.
+    /// `None` without one.
+    pub shard_replaces: Option<String>,
     /// Which of a renamed rule's earlier names the deployer may delete after
     /// it writes the rule under its name now (a Splunk rename's cleanup,
     /// #1657): every one, unless the run cannot persist state
@@ -304,6 +309,7 @@ impl DeployRequest {
             tunings_listed: Vec::new(),
             keep_bound: None,
             shard_bound: None,
+            shard_replaces: None,
             rename_cleanup: RenameCleanup::All,
             record_bound: None,
             shared_with: Vec::new(),
@@ -382,6 +388,14 @@ impl DeployRequest {
     #[must_use]
     pub fn with_shard_bound(mut self, id: impl Into<String>) -> Self {
         self.shard_bound = Some(id.into());
+        self
+    }
+
+    /// The same request with the id of the rule that the shard's binding
+    /// still replaces ([`DeployRequest::shard_replaces`]).
+    #[must_use]
+    pub fn with_shard_replaces(mut self, id: Option<String>) -> Self {
+        self.shard_replaces = id;
         self
     }
 

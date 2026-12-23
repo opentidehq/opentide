@@ -83,6 +83,9 @@ pub struct FoldedBinding {
     pub tenant: String,
     /// What became of the binding.
     pub outcome: Outcome,
+    /// The rule the shard's former Sysdig binding was replacing, listed under
+    /// `duplicates` because the binding moved there no longer names it.
+    pub unfinished: Option<Value>,
     /// The closed changes taken out of its list.
     pub closed: Vec<(Forge, u64)>,
 }
@@ -197,7 +200,9 @@ fn with_binding(
 /// id it replaced listed nowhere when the record's final save then fails.
 /// The staging cleanup leaves an id the shard binds alone (`release_bound`
 /// takes it out again at the next fold), so the intermediate state is safe
-/// whichever later write fails. `None` when nothing was displaced.
+/// whichever later write fails. The rule a former binding was replacing
+/// ([`FoldedBinding::unfinished`]) is added to its `duplicates` the same way.
+/// `None` when neither happened.
 ///
 /// # Errors
 ///
@@ -208,6 +213,12 @@ pub fn with_displaced(
 ) -> Result<Option<DeploymentRecord>, StateError> {
     let mut staged = None;
     for binding in &folded.bindings {
+        if let Some(old) = &binding.unfinished {
+            let next = staged.get_or_insert_with(|| record.clone());
+            let (platform, tenant) = (&binding.platform, &binding.tenant);
+            let list = with_binding(&next.duplicates, platform, tenant, old.clone());
+            next.set_duplicates(platform, tenant, list)?;
+        }
         let Outcome::Displaced(former) = &binding.outcome else {
             continue;
         };
@@ -405,6 +416,31 @@ fn set_aside(
     Ok(Outcome::Duplicate(own))
 }
 
+/// Lists under the record's `duplicates` *pending*, the rule the shard's
+/// former Sysdig binding was replacing, once the record's took its place with
+/// a `replaces` of its own: production had not retired it, and nothing else
+/// names it now (deployment-state 1.43). The entry, `None` when the shard
+/// still names the rule or `displaced` lists it.
+fn list_unfinished(
+    record: &mut DeploymentRecord,
+    shard: &Shard,
+    platform: &str,
+    tenant: &str,
+    pending: Option<(String, Value)>,
+) -> Result<Option<Value>, StateError> {
+    let Some((old, entry)) = pending else {
+        return Ok(None);
+    };
+    if shard_holds(shard, (platform, tenant, &old))
+        || without_id(&record.displaced, platform, tenant, &old).is_some()
+    {
+        return Ok(None);
+    }
+    let list = with_binding(&record.duplicates, platform, tenant, entry.clone());
+    record.set_duplicates(platform, tenant, list)?;
+    Ok(Some(entry))
+}
+
 /// Step 2 for one binding a merged change holds, on a `RELEASE` tenant.
 fn into_shard(
     record: &mut DeploymentRecord,
@@ -557,6 +593,9 @@ pub fn fold(
             {
                 *held = marked.list;
             }
+            let pending = (platform == sysdig::PLATFORM)
+                .then(|| next_shard.sysdig.get(tenant).and_then(replaced))
+                .flatten();
             let outcome = if marked.abandoned {
                 Outcome::Abandoned
             } else if release && merged {
@@ -571,10 +610,18 @@ pub fn fold(
             } else {
                 Outcome::Kept
             };
+            // A displaced binding goes to `displaced` with its `replaces`,
+            // which the cleanup retires first.
+            let unfinished = if outcome == Outcome::Moved {
+                list_unfinished(&mut next, &next_shard, platform, tenant, pending)?
+            } else {
+                None
+            };
             folded.bindings.push(FoldedBinding {
                 platform: platform.clone(),
                 tenant: tenant.clone(),
                 outcome,
+                unfinished,
                 closed: marked.closed,
             });
         }
