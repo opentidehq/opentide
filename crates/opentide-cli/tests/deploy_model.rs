@@ -1,0 +1,249 @@
+//! Random histories of deploys, against tenants that remember.
+//!
+//! **What is checked.** People open, push, merge and close pull requests on a
+//! rules repository, and each time the job that `opentide setup ci github`
+//! writes runs: the real `opentide deploy` and `opentide deploy
+//! retire-staging`, with the real connectors, on a git repository. Only the
+//! tenants are not real: each is a vendor in memory
+//! (`crates/testdata/vendors/`) that keeps the rules it is sent, so that what
+//! one job leaves behind, the next one finds. After every job the laws of
+//! `deploy_model/laws.rs` must hold, in short:
+//!
+//! 1. a rule a person made is left alone;
+//! 2. a pull request never stops a rule production runs;
+//! 3. a tenant has one copy of a rule for each branch that deploys it;
+//! 4. the deployment state names every copy;
+//! 5. production holds what an empty tenant would, deployed from the default
+//!    branch;
+//! 6. a job run again changes nothing;
+//! 7. staging holds nothing of a closed pull request;
+//! 8. after a crash, one more run reaches what a run that never crashed
+//!    does;
+//! 9. the report says what happened.
+//!
+//! Law 8 has no code of its own: `next job: request 2 killed` cuts a job off
+//! in the middle, the history ends by running it again, and the other laws
+//! must then hold.
+//!
+//! **When it fails**, the message holds the shortest history that still
+//! fails, one step a line, and what every job of it sent and said. It can be
+//! pasted into `deploy_model/pinned.rs` as it is: under `KNOWN` while the bug
+//! is open (the entry must then fail, so it cannot outlive its bug), under
+//! `FIXED` once it is not.
+//!
+//! **How many.** A pull request plays the same few histories each time
+//! ([`HISTORIES`] for each platform and layout). The nightly plays others:
+//! `OPENTIDE_DEPLOY_MODEL_HISTORIES` is their number, and
+//! `OPENTIDE_DEPLOY_MODEL_SEED` the seed of the first.
+//!
+//! **To add a platform**: a vendor in `crates/testdata/vendors/`, written
+//! from what the vendor answers and never from what its connector reads, a
+//! row in `deploy_model/platforms.rs`, and a test below.
+//!
+//! **What it cannot find**, since the model leaves it out: jobs that run at
+//! once, GitLab's and Azure's pipelines, a pull request that edits the
+//! configuration, Sysdig's bindings and the name-keyed definitions, and whatever a vendor does that its recordings and
+//! specification do not say.
+//!
+//! **Whether it finds bugs** was checked by putting fixed ones back, one at a
+//! time: `deploy_model/pinned.rs`, `FIXED`.
+
+#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a test: a failed set-up is a failure"
+)]
+
+#[path = "common/isolate.rs"]
+mod isolate;
+#[path = "../../testdata/vendors/mod.rs"]
+mod vendors;
+
+#[path = "deploy_model/laws.rs"]
+mod laws;
+#[path = "deploy_model/ops.rs"]
+mod ops;
+#[path = "deploy_model/pinned.rs"]
+mod pinned;
+#[path = "deploy_model/pipeline.rs"]
+mod pipeline;
+#[path = "deploy_model/platforms.rs"]
+mod platforms;
+#[path = "deploy_model/repository.rs"]
+mod repository;
+#[path = "deploy_model/rules.rs"]
+mod rules;
+#[path = "deploy_model/wire.rs"]
+mod wire;
+#[path = "deploy_model/world.rs"]
+mod world;
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Mutex, PoisonError};
+
+use ops::{Dice, Op, draw, text};
+use pinned::{FIXED, KNOWN};
+use pipeline::Layout;
+use platforms::{ELASTIC, GRAYLOG, Platform, SENTINEL_ONE, SPLUNK};
+use world::World;
+
+/// Histories played for each platform and layout, unless the environment
+/// says otherwise.
+const HISTORIES: u64 = 10;
+/// Steps of a random history.
+const STEPS: usize = 8;
+
+/// A law a history broke.
+struct Broken {
+    /// How.
+    law: String,
+    /// What every job of the history did, up to there.
+    story: String,
+}
+
+impl std::fmt::Display for Broken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}\n\nwhat happened:\n{}", self.law, self.story)
+    }
+}
+
+/// Held while a history plays: its wire is every connector's of the process.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// Plays *history*, brings it to rest, and checks the laws after each job:
+/// the first law broken, if any. A panic of the code under test, or of a
+/// vendor asked something it does not model, breaks them all.
+fn broken(platform: &'static Platform, layout: Layout, history: &[Op]) -> Option<Broken> {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut story = String::new();
+    let played = catch_unwind(AssertUnwindSafe(|| {
+        let mut world = World::new(platform, layout);
+        for op in history {
+            // A step that does not apply is skipped.
+            if let Ok(Some(ran)) = world.play(*op) {
+                story.push_str(&format!("{op}, {ran}"));
+                laws::after_a_job(&world, &ran)?;
+            }
+        }
+        while let Some(ran) = world.rest() {
+            story.push_str(&format!("at the end, {ran}"));
+            laws::after_a_job(&world, &ran)?;
+        }
+        laws::at_rest(&world)
+    }));
+    let law = match played {
+        Ok(verdict) => verdict.err()?,
+        Err(panic) => {
+            let text = panic.downcast_ref::<String>().cloned();
+            let text = text.or_else(|| panic.downcast_ref::<&str>().map(ToString::to_string));
+            format!("panicked: {}", text.unwrap_or_default())
+        }
+    };
+    Some(Broken { law, story })
+}
+
+/// The shortest history found by dropping steps one at a time while it still
+/// breaks a law.
+fn shrink(platform: &'static Platform, layout: Layout, mut history: Vec<Op>) -> Vec<Op> {
+    let mut at = 0;
+    while at < history.len() {
+        let mut shorter = history.clone();
+        shorter.remove(at);
+        if broken(platform, layout, &shorter).is_some() {
+            history = shorter;
+            at = 0;
+        } else {
+            at += 1;
+        }
+    }
+    history
+}
+
+/// The number the environment's *variable* holds, or *otherwise*.
+fn number(variable: &str, otherwise: u64) -> u64 {
+    let given = std::env::var(variable).ok();
+    given.map_or(otherwise, |text| text.parse().unwrap())
+}
+
+/// Plays random histories of *platform*, and fails on the first that breaks
+/// a law for a reason [`KNOWN`] does not hold.
+fn random_histories_keep_the_laws(platform: &'static Platform) {
+    let first = number("OPENTIDE_DEPLOY_MODEL_SEED", 0);
+    let count = number("OPENTIDE_DEPLOY_MODEL_HISTORIES", HISTORIES);
+    for layout in Layout::ALL {
+        for seed in first..first + count {
+            let history = draw(&mut Dice::new(seed), layout, STEPS);
+            if broken(platform, layout, &history).is_none() {
+                continue;
+            }
+            let history = shrink(platform, layout, history);
+            let broken = broken(platform, layout, &history).unwrap();
+            let mut known = KNOWN.iter();
+            match known.find(|known| known.explains(platform, &history, &broken.law)) {
+                Some(known) => println!("{layout:?}, seed {seed}: known. {}", known.bug),
+                None => panic!(
+                    "{}, {layout:?}, seed {seed}: this history breaks a law\n\n{}\n{broken}",
+                    platform.id,
+                    text(&history)
+                ),
+            }
+        }
+    }
+}
+
+#[test]
+fn random_histories_of_sentinel_one() {
+    random_histories_keep_the_laws(&SENTINEL_ONE);
+}
+
+#[test]
+fn random_histories_of_elastic() {
+    random_histories_keep_the_laws(&ELASTIC);
+}
+
+#[test]
+fn random_histories_of_splunk() {
+    random_histories_keep_the_laws(&SPLUNK);
+}
+
+#[test]
+fn random_histories_of_graylog() {
+    random_histories_keep_the_laws(&GRAYLOG);
+}
+
+#[test]
+fn known_failures_still_fail() {
+    for known in &KNOWN {
+        for platform in known.platforms {
+            let history = ops::history(known.history);
+            let broken = broken(platform, known.layout, &history);
+            let as_known = |broken: &Broken| known.explains(platform, &history, &broken.law);
+            assert!(
+                broken.as_ref().is_some_and(as_known),
+                "{}: fixed? Then move this entry of `KNOWN` to `FIXED`: {}\n\n{}",
+                platform.id,
+                known.bug,
+                broken.map_or("no law is broken".to_owned(), |broken| broken.to_string())
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_bugs_stay_fixed() {
+    for fixed in &FIXED {
+        let history = ops::history(fixed.history);
+        if let Some(broken) = broken(fixed.platform, fixed.layout, &history) {
+            panic!("back again: {}\n\n{broken}", fixed.bug);
+        }
+    }
+}
+
+#[test]
+fn a_history_reads_back_from_its_text() {
+    for seed in 0..500 {
+        let history = draw(&mut Dice::new(seed), Layout::Separate, 40);
+        assert_eq!(ops::history(&text(&history)), history);
+    }
+}
