@@ -367,6 +367,10 @@ fn every_resource_answers_on_the_corpus() {
         read(&server, "opentide://vocabularies/att%26ck.groups")["metadata"]["field"],
         "att&ck.groups"
     );
+    // How a vocabulary's values are written: `Host::Process`, or the bare `T1059`.
+    let extra = |field: &str| vocabularies[field]["metadata"]["extra"]["scoped"].clone();
+    assert_eq!(extra("signal.entities"), true);
+    assert!(extra("att&ck").is_null());
     assert!(read(&server, "opentide://vocabularies/nope")["available"].is_array());
     let platforms = read(&server, "opentide://platforms");
     assert_eq!(

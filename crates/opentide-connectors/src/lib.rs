@@ -367,6 +367,7 @@ mod tests {
                     | "exabeam"
                     | "sysdig"
                     | "harfanglab"
+                    | "elastic"
             );
             let deployer = registry
                 .get(platform)

@@ -4,9 +4,8 @@
 //! never stall, leave no token unconsumed, build one root and open few nodes.
 //! What the toolkit does for the others is its promise to all of them, so this
 //! target drives it directly: its tokens, errors and guards are held to a
-//! reference of its documented rules. How the nodes nest is held only to the
-//! depth limit, and `Parse::depth` is not compared: it is too low for a tree
-//! that took a repair (#4336).
+//! reference of its documented rules. How the nodes nest is held to the depth
+//! limit, and to what `Parse::depth` says.
 //! The first byte picks the part:
 //!
 //! | Byte % 3 | Part |
@@ -409,6 +408,7 @@ fn grammar(u: &mut Unstructured<'_>) -> Result<()> {
         deepest <= MAX_TREE_DEPTH,
         "a tree {deepest} nodes deep, past the limit"
     );
+    assert_eq!(parse.depth, deepest, "`Parse::depth`");
     let count = |wanted: fn(ErrorKind) -> bool| {
         parse
             .errors

@@ -478,23 +478,57 @@ fn a_recorded_rule_that_is_gone_is_replaced_by_the_one_that_carries_the_marker()
     let done = result.unwrap();
     assert_eq!(done.id_change, Some(IdChange::Forget));
     assert_eq!(done.events, [adopted_event("r-7")]);
-    // The recorded rule's own "no such rule" comes first, and the adopted
-    // copy was still deleted: not gone, a delete.
-    let recorded_gone = gone(Operation::Delete).with_events(vec![DeployEvent::new(RULE_GONE)]);
-    let deleted = DeployOutcome::with_id_change(IdChange::Forget, "r-7", Operation::Delete);
+}
+
+/// #4345: the recorded rule's `rule_gone` says nothing was deleted, and its
+/// marked copy was: it is dropped, the gone rule's other events kept first.
+#[test]
+fn a_delete_of_the_marked_copy_drops_the_recorded_rules_gone_event() {
+    let note = DeployEvent::new("acme_rule_noted");
+    let recorded_gone = gone(Operation::Delete).with_events(vec![
+        DeployEvent::new(RULE_GONE).with_field("rule_id", "old"),
+        note.clone(),
+    ]);
+    let own = DeployEvent::new("acme_rule_deleted");
+    let deleted = DeployOutcome::with_id_change(IdChange::Forget, "r-7", Operation::Delete)
+        .with_events(vec![own.clone()]);
     let (result, _, _) = run_all(
         &recorded(Operation::Delete),
         ids(&["r-7"]),
-        vec![Ok(Sent::Gone(recorded_gone)), Ok(Sent::Done(deleted))],
+        vec![
+            Ok(Sent::Gone(recorded_gone.clone())),
+            Ok(Sent::Done(deleted)),
+        ],
     );
     let done = result.unwrap();
-    assert_eq!(
-        done.events,
-        [DeployEvent::new(RULE_GONE), adopted_event("r-7")]
-    );
-    assert!(done.adopted());
+    assert_eq!(done.events, [note, adopted_event("r-7"), own]);
+    assert_eq!(done.warnings, gone(Operation::Delete).warnings);
     assert!(!done.gone(), "the adopted copy was deleted");
     assert_eq!(Applied::of(&done), Applied::Deleted);
+    // With no copy found, nothing was deleted: the event stays.
+    let (result, _, _) = run_all(
+        &recorded(Operation::Delete),
+        ids(&[]),
+        vec![Ok(Sent::Gone(recorded_gone.clone()))],
+    );
+    let done = result.unwrap();
+    assert_eq!(done, recorded_gone);
+    assert_eq!(Applied::of(&done), Applied::Gone);
+}
+
+/// An outcome that adopted a rule is never "already gone", whatever its
+/// connector's own events say.
+#[test]
+fn an_outcome_that_adopted_is_not_gone() {
+    let gone =
+        DeployOutcome::new(None, Operation::Delete).with_events(vec![DeployEvent::new(RULE_GONE)]);
+    assert!(gone.gone() && !gone.adopted());
+    let done = adopted(&CODES, "r-7", gone);
+    assert_eq!(
+        done.events,
+        [adopted_event("r-7"), DeployEvent::new(RULE_GONE)]
+    );
+    assert!(done.adopted() && !done.gone());
 }
 
 #[test]
