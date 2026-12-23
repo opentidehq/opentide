@@ -23,6 +23,7 @@
 pub mod address;
 pub mod aggregate;
 pub mod alert;
+pub mod alike;
 pub mod canonical;
 pub mod env;
 pub mod explained;
@@ -32,6 +33,7 @@ pub mod function;
 pub mod given;
 pub mod grammar;
 pub mod json;
+pub mod kept;
 pub mod keys;
 pub mod meaning;
 pub mod module;
