@@ -27,8 +27,8 @@ use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
-    BoxFuture, DeployError, DeployOutcome, DeployRequest, Deployer, Operation, Platform,
-    TenantContext,
+    BoxFuture, DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, Operation,
+    Platform, TenantContext,
 };
 
 const UUID: &str = "00000000-0000-4000-8099-000000000501";
@@ -46,17 +46,24 @@ const PULL_REQUEST: &[(&str, &str)] = &[
 ];
 const PUSH: &[(&str, &str)] = &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")];
 
-/// A `sentinel_one` deployer that records each request.
+/// A deployer of the platform `id` that records each request, and fails
+/// each when `fails`.
 struct Fake {
+    id: &'static str,
     seen: Arc<Mutex<Vec<(String, Operation)>>>,
     calls: Arc<AtomicUsize>,
     /// Each request's row 3c warning code ([`DeployRequest::keep_bound`]).
     kept: Arc<Mutex<Vec<Option<String>>>>,
+    /// Each request's body, as text.
+    bodies: Arc<Mutex<Vec<String>>>,
+    /// Each request's recorded Sysdig `replaces` id, if any.
+    replaces: Arc<Mutex<Vec<Option<String>>>>,
+    fails: bool,
 }
 
 impl Platform for Fake {
     fn id(&self) -> &'static str {
-        "sentinel_one"
+        self.id
     }
 
     fn deployer(&self) -> Option<&dyn Deployer> {
@@ -81,8 +88,28 @@ impl Deployer for Fake {
                 .as_ref()
                 .map(|warning| warning.code.clone()),
         );
+        self.bodies
+            .lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(&request.body).into_owned());
+        self.replaces.lock().unwrap().push(
+            request
+                .recorded
+                .as_ref()
+                .and_then(|recorded| recorded.replaces.as_ref())
+                .map(|replaced| replaced.id.clone()),
+        );
         let operation = request.operation;
-        Box::pin(async move { Ok(DeployOutcome::new(None, operation)) })
+        let fails = self.fails;
+        Box::pin(async move {
+            if fails {
+                return Err(DeployError::rule(
+                    DeployFailure::new("stand_in_refused", "the stand-in refused the delete")
+                        .with_status(500),
+                ));
+            }
+            Ok(DeployOutcome::new(None, operation))
+        })
     }
 }
 
@@ -164,6 +191,8 @@ struct Outcome {
     seen: Vec<(String, Operation)>,
     calls: usize,
     kept: Vec<Option<String>>,
+    bodies: Vec<String>,
+    replaces: Vec<Option<String>>,
     shard_before: String,
 }
 
@@ -227,22 +256,43 @@ impl Outcome {
 }
 
 fn deploy(ws: tempfile::TempDir, place: &[(&str, &str)], args: &Args) -> Outcome {
+    deploy_failing(ws, place, args, false)
+}
+
+/// [`deploy`], each request refused when *fails*.
+fn deploy_failing(
+    ws: tempfile::TempDir,
+    place: &[(&str, &str)],
+    args: &Args,
+    fails: bool,
+) -> Outcome {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let calls = Arc::new(AtomicUsize::new(0));
     let kept = Arc::new(Mutex::new(Vec::new()));
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let replaces = Arc::new(Mutex::new(Vec::new()));
     let mut registry = Registry::new();
-    registry
-        .register(Box::new(Fake {
-            seen: Arc::clone(&seen),
-            calls: Arc::clone(&calls),
-            kept: Arc::clone(&kept),
-        }))
-        .unwrap();
+    for id in ["sentinel_one", "sysdig", "harfanglab"] {
+        registry
+            .register(Box::new(Fake {
+                id,
+                seen: Arc::clone(&seen),
+                calls: Arc::clone(&calls),
+                kept: Arc::clone(&kept),
+                bodies: Arc::clone(&bodies),
+                replaces: Arc::clone(&replaces),
+                fails,
+            }))
+            .unwrap();
+    }
     let env = Env::from_pairs(
         place
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .chain([("S1_API_TOKEN".to_owned(), "token".to_owned())]),
+            .chain(
+                ["S1_API_TOKEN", "SYSDIG_TOKEN", "HARFANGLAB_API_TOKEN"]
+                    .map(|name| (name.to_owned(), "token".to_owned())),
+            ),
     );
     let shard_before = std::fs::read_to_string(
         ws.path()
@@ -297,6 +347,8 @@ fn deploy(ws: tempfile::TempDir, place: &[(&str, &str)], args: &Args) -> Outcome
         seen,
         calls: calls.load(Ordering::SeqCst),
         kept: kept.lock().unwrap().clone(),
+        bodies: bodies.lock().unwrap().clone(),
+        replaces: replaces.lock().unwrap().clone(),
         shard_before,
     }
 }
@@ -472,45 +524,479 @@ fn an_update_of_a_bound_rule_carries_keep_bound_only_where_row_3c_applies() {
     }
 }
 
-/// *uuid* bound to `BOUND` on `lab` by its inflight id record alone (pull
-/// request 41's), its shard gone.
-fn bind_in_record(ws: &Path, uuid: &str) -> std::path::PathBuf {
-    std::fs::remove_file(ws.join(format!(".opentide/states/deployment/{uuid}.json"))).unwrap();
+/// Pull request 41's CI, its change named as the inflight id record lists it.
+const PR_41: &[(&str, &str)] = &[
+    ("GITHUB_ACTIONS", "true"),
+    ("GITHUB_EVENT_NAME", "pull_request"),
+    (
+        "INFLIGHT_CHANGE_JSON",
+        r#"{"platform": "github", "number": 41, "url": "https://github.com/o/r/pull/41"}"#,
+    ),
+];
+
+/// The record's list of *changes* (pull request numbers).
+fn changes(numbers: &[u64]) -> String {
+    let items: Vec<String> = numbers
+        .iter()
+        .map(|number| {
+            format!(
+                "{{\"number\": {number}, \"platform\": \"github\", \"recorded_at\": \
+                 \"2026-12-21T10:15:00+00:00\", \"url\": \"https://github.com/o/r/pull/{number}\", \
+                 \"version\": 1}}"
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// Writes *uuid*'s inflight id record: *platform*'s tenant `lab` bound to
+/// *binding* (JSON), held by the pull requests *numbers*.
+fn write_record(
+    ws: &Path,
+    uuid: &str,
+    platform: &str,
+    binding: &str,
+    numbers: &[u64],
+) -> std::path::PathBuf {
     let record = ws.join(format!(".opentide/inflight/deployment/{uuid}.json"));
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     std::fs::write(
         &record,
         format!(
-            "{{\"changes\": {{\"sentinel_one\": {{\"lab\": [{{\"number\": 41, \"platform\": \
-             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
-             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
-             \"{uuid}\", \"platforms\": {{\"sentinel_one\": {{\"lab\": \"{BOUND}\"}}}}, \
-             \"schema\": \"inflight.deployment::1.0\"}}\n"
+            "{{\"changes\": {{\"{platform}\": {{\"lab\": {}}}}}, \"object_uuid\": \"{uuid}\", \
+             \"platforms\": {{\"{platform}\": {{\"lab\": {binding}}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n",
+            changes(numbers)
         ),
     )
     .unwrap();
     record
 }
 
-/// A `PREVIEW`-only tenant holding the rule `UUID` only in its record; its
-/// file is gone and another rule's file is there.
-fn recorded_orphan() -> (tempfile::TempDir, std::path::PathBuf) {
+/// *uuid* bound to `BOUND` on `lab` by its inflight id record alone, held by
+/// the pull requests *numbers*; its shard gone.
+fn bind_in_record(ws: &Path, uuid: &str, numbers: &[u64]) -> std::path::PathBuf {
+    std::fs::remove_file(ws.join(format!(".opentide/states/deployment/{uuid}.json"))).unwrap();
+    write_record(ws, uuid, "sentinel_one", &format!("\"{BOUND}\""), numbers)
+}
+
+/// A `PREVIEW`-only tenant holding the rule `UUID` only in its record, held
+/// by *numbers*; its file is gone and another rule's file is there.
+fn recorded_orphan(numbers: &[u64]) -> (tempfile::TempDir, std::path::PathBuf) {
     let ws = workspace(
         "strategies = [\"PREVIEW\"]",
         &[("b.yaml", bystander(OTHER))],
     );
-    let record = bind_in_record(ws.path(), UUID);
+    let record = bind_in_record(ws.path(), UUID, numbers);
     (ws, record)
 }
 
 /// #4350 (deployment-state 1.23): on a `PREVIEW`-only tenant the inflight id
 /// record is that tenant's state. A pull request's `--prune` retires a rule
-/// only its record binds, by the record's id, and the record, not the shard,
-/// forgets it (here the file goes, holding nothing more).
+/// only its own record binding binds, by the record's id, and the record,
+/// not the shard, forgets it (here the file goes, holding nothing more).
 #[test]
 fn a_pull_request_prune_retires_a_rule_only_its_record_binds() {
-    let (ws, record) = recorded_orphan();
+    let (ws, record) = recorded_orphan(&[41]);
+    let run = deploy(ws, PR_41, &pruning("RELEASE"));
+    assert_eq!(
+        run.seen,
+        [(BOUND.to_owned(), Operation::Delete)],
+        "{}",
+        run.log
+    );
+    assert_eq!(run.bodies, [""]);
+    assert_eq!(run.text("status"), Some("deployed"));
+    assert_eq!(run.row().get("retired"), Some(&Json::Bool(true)));
+    assert_eq!(run.sent.result.exit, ExitCode::Success);
+    assert!(!record.exists());
+    assert_eq!(run.shard(), "");
+}
+
+/// A delete the tenant refuses fails the retirement, and the record keeps
+/// the binding for the next run.
+#[test]
+fn a_failed_retirement_keeps_the_record_binding() {
+    let (ws, record) = recorded_orphan(&[41]);
+    let before = std::fs::read_to_string(&record).unwrap();
+    let run = deploy_failing(ws, PR_41, &pruning("RELEASE"), true);
+    assert_eq!(run.seen, [(BOUND.to_owned(), Operation::Delete)]);
+    assert_eq!(run.text("status"), Some("failed"));
+    assert_eq!(run.sent.result.exit, ExitCode::Failure);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// B2: a record binding another open change lists too is that change's
+/// staging copy as well: the run leaves it, and says so; the record is left
+/// as it was.
+#[test]
+fn a_pull_request_prune_leaves_a_record_binding_another_change_holds_too() {
+    let (ws, record) = recorded_orphan(&[41, 99]);
+    let before = std::fs::read_to_string(&record).unwrap();
+    let run = deploy(ws, PR_41, &pruning("RELEASE"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    assert_eq!(run.sent.result.exit, ExitCode::Success);
+    assert!(
+        run.sent.result.warnings.iter().any(|warning| {
+            warning.contains(&format!(
+            "rule {UUID} has no file and the inflight id record binds it on sentinel_one tenant \
+             \"lab\" for another pull or merge request, so this run does not retire it"
+        ))
+        }),
+        "{:?}",
+        run.sent.result.warnings
+    );
+}
+
+/// B2: another change's own rule (pull request 99 added a file this
+/// checkout does not hold) is not this run's to retire, nor to warn about.
+#[test]
+fn a_pull_request_prune_never_retires_another_changes_rule() {
+    let (ws, record) = recorded_orphan(&[99]);
+    let before = std::fs::read_to_string(&record).unwrap();
+    let run = deploy(ws, PR_41, &pruning("RELEASE"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    assert!(
+        !run.sent.result.warnings.iter().any(|w| w.contains(UUID)),
+        "{:?}",
+        run.sent.result.warnings
+    );
+}
+
+/// A pull request run whose CI metadata names no change records nothing,
+/// and retires no record binding.
+#[test]
+fn a_pull_request_naming_no_change_retires_no_record_binding() {
+    let (ws, record) = recorded_orphan(&[41]);
+    let before = std::fs::read_to_string(&record).unwrap();
     let run = deploy(ws, PULL_REQUEST, &pruning("RELEASE"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// A run that does not record reads the shard alone: a push's `--prune`
+/// does not see the pull request's record, and retires nothing.
+#[test]
+fn a_push_prune_does_not_retire_what_only_a_record_binds() {
+    let (ws, record) = recorded_orphan(&[41]);
+    let before = std::fs::read_to_string(&record).unwrap();
+    let run = deploy(ws, PUSH, &pruning("RELEASE"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// Without `--prune`, a rule only this change's record binds is retirable;
+/// the warning says the change's own `--prune` run or retire-staging retires
+/// it, not a production run, which never reads the record.
+#[test]
+fn a_rule_only_this_changes_record_binds_is_retirable_by_this_change() {
+    let (ws, _) = recorded_orphan(&[41]);
+    let run = deploy(ws, PR_41, &all("RELEASE"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(
+        run.sent.result.warnings,
+        [format!(
+            "1 rule deployed earlier has no rule file any more and is not retired from 1 \
+             tenant: {UUID}; only this pull or merge request's inflight id record binds it, so \
+             its own --strategy RELEASE run with --prune retires it, and opentide deploy \
+             retire-staging does once the change closes (a production run never reads the \
+             record)"
+        )]
+    );
+}
+
+/// Row 2 (S5): a record that does not read, for a rule no file and no shard
+/// holds, refuses the retirement on every configured tenant of each
+/// platform that keeps state, with the state's code; nothing is sent and the
+/// record is left as it was.
+#[test]
+fn a_pull_request_prune_refuses_a_rule_whose_record_does_not_read() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{UUID}.json")),
+    )
+    .unwrap();
+    let record = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{UUID}.json"));
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, "{}").unwrap();
+    let run = deploy(ws, PR_41, &pruning("RELEASE"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(run.text("status"), Some("failed"), "{:?}", run.row());
+    assert_eq!(run.text("platform"), Some("sentinel_one"));
+    assert_eq!(run.text("tenant"), Some("lab"));
+    assert!(run.log.contains("deployment_state_shape"), "{}", run.log);
+    assert_eq!(run.sent.result.exit, ExitCode::Failure);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "{}");
+    assert_eq!(run.shard(), "");
+}
+
+/// S8: where the shard and the record bind different ids, the shard's wins
+/// (on a `PREVIEW`-only tenant, the delete goes through it); the record's id
+/// is never sent.
+#[test]
+fn the_shards_id_wins_over_a_different_record_id() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    write_record(
+        ws.path(),
+        UUID,
+        "sentinel_one",
+        "\"1900000000000000099\"",
+        &[41],
+    );
+    let run = deploy(ws, PR_41, &pruning("RELEASE"));
+    assert_eq!(
+        run.seen,
+        [(BOUND.to_owned(), Operation::Delete)],
+        "{}",
+        run.log
+    );
+}
+
+/// Pull request 41's Sysdig tenant `lab`, accepting both strategies, with a
+/// bystander rule; the rule `UUID`'s file is gone. Its shard binds Sysdig
+/// rule `7`; its record binds rule `9`, which replaces `7` (a rename row 3c
+/// kept), for pull request 41 alone.
+fn sysdig_rename() -> (tempfile::TempDir, std::path::PathBuf) {
+    let ws = workspace(BOTH, &[("b.yaml", bystander(OTHER))]);
+    std::fs::write(
+        ws.path()
+            .join(".opentide/configurations/platforms/sysdig.toml"),
+        format!(
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\n{BOTH}\n\
+             [tenants.setup]\nssl = true\nurl = \"https://s.invalid\"\napi_token = \
+             \"$SYSDIG_TOKEN\"\npolicies = [{{ id = 7 }}]\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{UUID}.json")),
+        format!(
+            "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"sysdig\": {{\"lab\": {{\"id\": \
+             \"7\", \"name\": \"Old\", \"policies\": [7]}}}}}}, \"schema\": \
+             \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let record = write_record(
+        ws.path(),
+        UUID,
+        "sysdig",
+        "{\"id\": \"9\", \"name\": \"New\", \"policies\": [7], \"replaces\": \"7\", \
+         \"replaces_name\": \"Old\"}",
+        &[41],
+    );
+    (ws, record)
+}
+
+/// B1: a pull request's `--prune` of a renamed Sysdig rule on a tenant that
+/// accepts `RELEASE` deletes the rule its record binds, without the
+/// `replaces` it records: the shard's rule `7`, which production deploys,
+/// stays, with its binding, and the run warns `deployment_state_shard_kept`.
+/// The record forgets its binding.
+#[test]
+fn a_pull_request_prune_of_a_sysdig_rename_keeps_the_shards_rule() {
+    let (ws, record) = sysdig_rename();
+    let mut args = pruning("RELEASE");
+    args.platform = Some("sysdig".to_owned());
+    let run = deploy(ws, PR_41, &args);
+    assert_eq!(
+        run.seen,
+        [("9".to_owned(), Operation::Delete)],
+        "{}",
+        run.log
+    );
+    assert_eq!(run.replaces, [None]);
+    assert_eq!(run.text("status"), Some("deployed"));
+    assert!(run.log.contains(KEPT_CODE), "{}", run.log);
+    assert!(
+        run.log.contains("leaves rule 7 and its binding"),
+        "{}",
+        run.log
+    );
+    assert_eq!(run.sent.result.exit, ExitCode::Success);
+    assert_eq!(run.shard(), run.shard_before);
+    assert!(!record.exists());
+}
+
+/// B1, the other side: on a `PREVIEW`-only tenant row 3c does not apply,
+/// and the retirement carries the `replaces` the record names.
+#[test]
+fn a_pull_request_prune_of_a_sysdig_rename_on_a_preview_tenant_retires_both() {
+    let (ws, _) = sysdig_rename();
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text.replace(BOTH, "strategies = [\"PREVIEW\"]")).unwrap();
+    let mut args = pruning("RELEASE");
+    args.platform = Some("sysdig".to_owned());
+    let run = deploy(ws, PR_41, &args);
+    assert_eq!(
+        run.seen,
+        [("9".to_owned(), Operation::Delete)],
+        "{}",
+        run.log
+    );
+    assert_eq!(run.replaces, [Some("7".to_owned())]);
+    assert!(!run.log.contains(KEPT_CODE), "{}", run.log);
+}
+
+/// A HarfangLab tenant `lab` (`PREVIEW` only) beside the SentinelOne one.
+fn with_harfanglab(ws: &Path) {
+    std::fs::write(
+        ws.join(".opentide/configurations/platforms/harfanglab.toml"),
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\nstrategies = \
+         [\"PREVIEW\"]\n[tenants.setup]\nurl = \"https://hl.invalid\"\napi_token = \
+         \"$HARFANGLAB_API_TOKEN\"\nyara_source_id = \"yara-src\"\n",
+    )
+    .unwrap();
+}
+
+/// B3: a HarfangLab record binding that is the rule's own UUID is a Sigma
+/// rule's derived address: it is retired as a Sigma rule, by that UUID, and
+/// the record forgets it only after the delete.
+#[test]
+fn a_harfanglab_record_binding_of_the_rules_uuid_is_retired_as_sigma() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{UUID}.json")),
+    )
+    .unwrap();
+    with_harfanglab(ws.path());
+    let record = write_record(ws.path(), UUID, "harfanglab", &format!("\"{UUID}\""), &[41]);
+    let mut args = pruning("RELEASE");
+    args.platform = Some("harfanglab".to_owned());
+    let run = deploy(ws, PR_41, &args);
+    assert_eq!(
+        run.seen,
+        [(UUID.to_owned(), Operation::Delete)],
+        "{}",
+        run.log
+    );
+    assert_eq!(run.bodies, [r#"{"kind":"Sigma"}"#]);
+    assert_eq!(run.text("status"), Some("deployed"));
+    assert!(!record.exists());
+}
+
+/// B3: a failed Sigma delete keeps the record's binding.
+#[test]
+fn a_failed_sigma_retirement_keeps_the_record_binding() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{UUID}.json")),
+    )
+    .unwrap();
+    with_harfanglab(ws.path());
+    let record = write_record(ws.path(), UUID, "harfanglab", &format!("\"{UUID}\""), &[41]);
+    let before = std::fs::read_to_string(&record).unwrap();
+    let mut args = pruning("RELEASE");
+    args.platform = Some("harfanglab".to_owned());
+    let run = deploy_failing(ws, PR_41, &args, true);
+    assert_eq!(run.bodies, [r#"{"kind":"Sigma"}"#]);
+    assert_eq!(run.text("status"), Some("failed"));
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// Runs git in *ws*, with no user configuration; its output.
+fn git(ws: &Path, args: &[&str]) -> String {
+    let output = isolate::command(&mut std::process::Command::new("git"))
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(ws)
+        .envs([
+            ("GIT_AUTHOR_NAME", "t"),
+            ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
+            ("GIT_COMMITTER_NAME", "t"),
+            ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// *ws* as pull request 41's checkout: `main` holds what *ws* holds, and the
+/// branch `feature` adds *file* (holding *text*) in one commit and deletes
+/// it in the next, so the request's diff shows no rule file; `origin/main`
+/// and `origin/feature` name both.
+fn added_then_deleted(ws: &Path, file: &str, text: &str) {
+    git(ws, &["init", "-q"]);
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "-m", "base"]);
+    git(ws, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(ws.join("objects/rules").join(file), text).unwrap();
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "-m", "add"]);
+    git(ws, &["rm", "-q", &format!("objects/rules/{file}")]);
+    git(ws, &["commit", "-q", "-m", "delete"]);
+    git(ws, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(
+        ws,
+        &["update-ref", "refs/remotes/origin/feature", "feature"],
+    );
+}
+
+/// Pull request 41's CI, with the branches its diff is drawn between.
+const PR_41_DIFF: &[(&str, &str)] = &[
+    ("GITHUB_ACTIONS", "true"),
+    ("GITHUB_EVENT_NAME", "pull_request"),
+    ("GITHUB_HEAD_REF", "feature"),
+    ("GITHUB_BASE_REF", "main"),
+    (
+        "INFLIGHT_CHANGE_JSON",
+        r#"{"platform": "github", "number": 41, "url": "https://github.com/o/r/pull/41"}"#,
+    ),
+];
+
+/// `--strategy RELEASE --prune` on the changed rules of *platform*.
+fn pruning_changes(platform: &str) -> Args {
+    Args {
+        strategies: vec!["RELEASE".into()],
+        platform: Some(platform.to_owned()),
+        keep_deprecated: Some(true),
+        prune: true,
+        ..Args::default()
+    }
+}
+
+/// B4, the headline case of #4350, in a change-detection run: pull request
+/// 41 added a rule, deployed it to a `PREVIEW`-only tenant (its record binds
+/// it), then deleted the file. Its diff shows no rule file; its own record
+/// binding says the rule was deployed, and the run retires it.
+#[test]
+fn a_change_detection_prune_retires_what_this_change_added_then_deleted() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    let record = bind_in_record(ws.path(), UUID, &[41]);
+    added_then_deleted(ws.path(), "a.yaml", &rule(UUID, "STAGING"));
+    let run = deploy(ws, PR_41_DIFF, &pruning_changes("sentinel_one"));
     assert_eq!(
         run.seen,
         [(BOUND.to_owned(), Operation::Delete)],
@@ -519,41 +1005,184 @@ fn a_pull_request_prune_retires_a_rule_only_its_record_binds() {
     );
     assert_eq!(run.text("status"), Some("deployed"));
     assert_eq!(run.row().get("retired"), Some(&Json::Bool(true)));
-    assert_eq!(run.sent.result.exit, ExitCode::Success);
     assert!(!record.exists());
-    assert_eq!(run.shard(), "");
 }
 
-/// A run that does not record reads the shard alone: a push's `--prune`
-/// does not see the pull request's record, and retires nothing.
+/// B4 with B2: in a change-detection run, a record binding of another
+/// change's rule is never retired, though no file holds the rule.
 #[test]
-fn a_push_prune_does_not_retire_what_only_a_record_binds() {
-    let (ws, record) = recorded_orphan();
-    let before = std::fs::read_to_string(&record).unwrap();
-    let run = deploy(ws, PUSH, &pruning("RELEASE"));
-    assert_eq!(run.calls, 0, "{:?}", run.seen);
-    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
-}
-
-/// Row 2: a record a pull request's run cannot read refuses the rule's
-/// retirement with the state's code; nothing is sent and the record is
-/// left as it was.
-#[test]
-fn a_pull_request_prune_refuses_a_rule_whose_record_does_not_read() {
+fn a_change_detection_prune_never_retires_another_changes_record_binding() {
     let ws = workspace(
         "strategies = [\"PREVIEW\"]",
         &[("b.yaml", bystander(OTHER))],
     );
+    let record = bind_in_record(ws.path(), UUID, &[99]);
+    let before = std::fs::read_to_string(&record).unwrap();
+    added_then_deleted(
+        ws.path(),
+        "c.yaml",
+        &bystander("00000000-0000-4000-8099-000000000503"),
+    );
+    let run = deploy(ws, PR_41_DIFF, &pruning_changes("sentinel_one"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// A HarfangLab Sigma rule, `STAGING`.
+fn sigma_rule(uuid: &str) -> String {
+    format!(
+        "name: Sigma {uuid}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Rule.\n\
+         response:\n  alert_severity: High\nconfigurations:\n  harfanglab:\n    status: STAGING\n    \
+         sigma:\n      logsource:\n        category: process_creation\n        product: windows\n      \
+         selections:\n        - name: s\n          field: Image\n          value: x.exe\n      \
+         condition: s\n"
+    )
+}
+
+/// B3 in a change-detection run: a deleted Sigma rule whose record binds its
+/// UUID on the tenant is retired once, as a Sigma rule, never as a YARA file
+/// by that UUID; the record forgets it.
+#[test]
+fn a_deleted_sigma_rule_its_record_binds_is_retired_once_as_sigma() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{UUID}.json")),
+    )
+    .unwrap();
+    with_harfanglab(ws.path());
+    std::fs::write(ws.path().join("objects/rules/a.yaml"), sigma_rule(UUID)).unwrap();
+    let record = write_record(ws.path(), UUID, "harfanglab", &format!("\"{UUID}\""), &[41]);
+    git(ws.path(), &["init", "-q"]);
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "base"]);
+    git(ws.path(), &["checkout", "-q", "-b", "feature"]);
+    git(ws.path(), &["rm", "-q", "objects/rules/a.yaml"]);
+    git(ws.path(), &["commit", "-q", "-m", "delete"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "main"],
+    );
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/feature", "feature"],
+    );
+    let run = deploy(ws, PR_41_DIFF, &pruning_changes("harfanglab"));
+    assert_eq!(
+        run.seen,
+        [(UUID.to_owned(), Operation::Delete)],
+        "{}",
+        run.log
+    );
+    assert_eq!(run.bodies, [r#"{"kind":"Sigma"}"#]);
+    assert!(!record.exists());
+}
+
+/// `deploy --json` and *args* in *ws* through the command line, with *place*'s
+/// CI: the exit code and the document.
+fn dry_run(ws: &Path, args: &[&str], place: &[(&str, &str)]) -> (i32, Json, String) {
+    let mut words: Vec<String> = vec!["--json".to_owned(), "deploy".to_owned()];
+    words.extend(args.iter().map(|arg| (*arg).to_owned()));
+    let env = Env::from_pairs(
+        isolate::env().into_iter().chain(
+            place
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        ),
+    );
+    let stderr = Buffer::default();
+    let host = opentide_cli::Host {
+        version: "0.28.1".into(),
+        stdout_tty: false,
+        stderr_tty: false,
+        log_sink: Arc::new(Mutex::new(stderr.clone())),
+        cwd: Some(ws.to_path_buf()),
+        width: None,
+        interrupt: opentide_cli::app::Interrupt::default(),
+    };
+    let mut out = Vec::new();
+    let mut err = stderr.clone();
+    let exit = opentide_cli::run(&words, &env, &host, &mut out, &mut err);
+    let stdout = String::from_utf8(out).unwrap();
+    let document = Json::parse(&stdout).unwrap_or_else(|error| panic!("{error:?}: {stdout}"));
+    (exit, document, stdout)
+}
+
+/// The dry run's plan row of the rule `UUID`.
+fn planned(document: &Json) -> Json {
+    let Some(Json::Array(rows)) = document.get("changes") else {
+        panic!("no changes: {document:?}")
+    };
+    rows.iter()
+        .find(|row| row.get("uuid").and_then(Json::as_str) == Some(UUID))
+        .unwrap_or_else(|| panic!("no row of {UUID}: {rows:?}"))
+        .clone()
+}
+
+const DRY_PRUNE: &[&str] = &[
+    "--strategy",
+    "RELEASE",
+    "--all",
+    "--prune",
+    "--keep-deprecated",
+    "--dry-run",
+];
+
+/// S6 for B1: the dry run plans what the real run sends, the record's own
+/// Sysdig rule deleted, not kept, and says the shard's rule stays.
+#[test]
+fn a_dry_run_plans_a_sysdig_renames_retirement_as_the_run_sends_it() {
+    let (ws, _) = sysdig_rename();
+    let mut args = DRY_PRUNE.to_vec();
+    args.extend(["--platform", "sysdig"]);
+    let (exit, document, stdout) = dry_run(ws.path(), &args, PR_41);
+    assert_eq!(exit, 0, "{stdout}");
+    let row = planned(&document);
+    assert_eq!(row.get("action").and_then(Json::as_str), Some("delete"));
+    assert_eq!(row.get("retired"), Some(&Json::Bool(true)));
+    assert_eq!(row.get("kept"), None, "{row:?}");
+    assert!(stdout.contains("leaves rule 7 and its binding"), "{stdout}");
+}
+
+/// S6 for row 2: a retirement refused for a record that does not read fails
+/// the dry run as it fails the real run, the row marked `fails` with the
+/// state's code.
+#[test]
+fn a_dry_run_fails_a_retirement_whose_record_does_not_read() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{UUID}.json")),
+    )
+    .unwrap();
     let record = ws
         .path()
         .join(format!(".opentide/inflight/deployment/{UUID}.json"));
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     std::fs::write(&record, "{}").unwrap();
-    let run = deploy(ws, PULL_REQUEST, &pruning("RELEASE"));
-    assert_eq!(run.calls, 0, "{:?}", run.seen);
-    assert_eq!(run.text("status"), Some("failed"), "{:?}", run.row());
-    assert!(run.log.contains("deployment_state_shape"), "{}", run.log);
-    assert_eq!(run.sent.result.exit, ExitCode::Failure);
-    assert_eq!(std::fs::read_to_string(&record).unwrap(), "{}");
-    assert_eq!(run.shard(), run.shard_before);
+    let mut args = DRY_PRUNE.to_vec();
+    args.extend(["--platform", "sentinel_one"]);
+    let (exit, document, stdout) = dry_run(ws.path(), &args, PR_41);
+    assert_eq!(exit, 1, "{stdout}");
+    let row = planned(&document);
+    assert_eq!(row.get("fails"), Some(&Json::Bool(true)), "{row:?}");
+    assert_eq!(
+        row.get("code").and_then(Json::as_str),
+        Some("deployment_state_shape")
+    );
+    assert_eq!(
+        document
+            .get("failure")
+            .and_then(|failure| failure.get("code"))
+            .and_then(Json::as_str),
+        Some("deployment_state_shape"),
+        "{stdout}"
+    );
 }

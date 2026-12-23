@@ -11,6 +11,12 @@
 //!   platforms that keep vendor ids. A change-detection run reads the shards
 //!   of the deleted files' rules; an `--all` run reads every shard, and a
 //!   shard whose rule is in no file is an orphan.
+//! - **This change's inflight id record** (#4350): in a pull or merge
+//!   request run that records, a record that lists the run's own change for
+//!   a rule no file holds, which no diff shows when the change added the
+//!   file and deleted it again. Only a binding that change alone holds is
+//!   retired; another change's never is (deployment-state 1.23, "Who reads
+//!   it").
 //!
 //! A UUID that any rule of the workspace still holds (a file moved or
 //! renamed) is never retired. A platform that keeps ids retires only the
@@ -28,7 +34,7 @@ use opentide_compile::Json as CJson;
 use opentide_compile::plan::{self, Change};
 use opentide_compile::strategy::{DEPLOYABLE, StatusStrategy};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
-use opentide_workspace::state::inflight::{DeploymentRecord, record_dir, seen_id};
+use opentide_workspace::state::inflight::{DeploymentRecord, Forge, record_dir, seen_id};
 use opentide_workspace::state::shard::StateError;
 use opentide_workspace::{OsFs, Workspace};
 
@@ -61,7 +67,10 @@ struct Orphan {
     description: String,
     /// The deleted file's `configurations`, when the diff gave it.
     blocks: Option<CJson>,
-    /// Its deployment state shard, when it has one.
+    /// Its deployment state shard, when it is evidence of the rule: the
+    /// shard of a file the diff deleted, or an orphan shard of an `--all`
+    /// run. `None` for a rule found by its inflight id record alone, whose
+    /// shard this run does not retire from.
     shard: Option<deploy_state::Shard>,
     /// Its inflight id record, in a run that records ([`Search::records`]):
     /// the record (`exists` false when there is none), or why it does not
@@ -69,23 +78,45 @@ struct Orphan {
     record: Option<Result<DeploymentRecord, StateError>>,
 }
 
+/// The pull or merge request a run that records runs for, from its CI
+/// metadata: the change whose own record bindings its `--prune` retires.
+type ChangeId = (Forge, u64);
+
+/// Where the id a retirement deletes comes from, and so which file forgets
+/// it once the rule is deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Binding {
+    /// No binding: an address derived from the rule, or a HarfangLab YARA
+    /// file found by its marker. Nothing is forgotten.
+    None,
+    /// The deployment shard's binding: the shard forgets it. In a run that
+    /// cannot persist state, row 3c keeps it on a tenant that accepts
+    /// `RELEASE`.
+    Shard,
+    /// The inflight id record's binding, which only this run's change holds:
+    /// the record forgets it, and the shard is not touched.
+    Record {
+        /// A Sysdig binding whose `replaces` is the id the shard binds, on a
+        /// tenant that accepts `RELEASE` (a rename row 3c kept): that id. The
+        /// record's own rule is deleted without its `replaces`, and the
+        /// shard's rule and binding stay for the production run
+        /// (`deployment_state_shard_kept`).
+        keeps_replaced: Option<String>,
+    },
+}
+
 /// What retiring a rule on one tenant sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
-    /// A delete of `rule_id` with `body`; `state`: the id is a shard's, to
-    /// forget once deleted.
+    /// A delete of `rule_id` with `body`, by the id `binding` holds.
     Delete {
         /// The id the platform knows the rule by.
         rule_id: String,
         /// What the platform reads beside the id (Splunk's description,
         /// HarfangLab's kind); empty for most.
         body: Vec<u8>,
-        /// Whether the id comes from deployment state.
-        state: bool,
-        /// Whether that id is the inflight id record's (a pull or merge
-        /// request run's own binding): the record, not the shard, forgets
-        /// it once deleted.
-        record: bool,
+        /// Where the id comes from, and which file forgets it once deleted.
+        binding: Binding,
     },
     /// The platform cannot retire it: why.
     Unsupported(String),
@@ -112,7 +143,8 @@ pub struct Retirement {
 }
 
 impl Retirement {
-    /// The plan's row.
+    /// The plan's row: one whose state does not read fails, as the real
+    /// run's retirement does.
     pub fn change(&self) -> Change {
         Change {
             platform: self.platform.clone(),
@@ -121,8 +153,16 @@ impl Retirement {
             name: self.name.clone(),
             status: self.status.clone(),
             action: "delete",
-            fails: false,
+            fails: matches!(self.request, Request::Refused(_)),
             retired: true,
+        }
+    }
+
+    /// The binding the retirement deletes by; `None` when it sends nothing.
+    pub fn binding(&self) -> Option<&Binding> {
+        match &self.request {
+            Request::Delete { binding, .. } => Some(binding),
+            Request::Unsupported(_) | Request::Refused(_) => None,
         }
     }
 }
@@ -213,7 +253,8 @@ pub struct Search<'a> {
     /// pull or merge request run that does not persist state,
     /// [`Settings::records_inflight`](opentide_compile::state_plan::Settings::records_inflight)):
     /// it sees what a record binds, after the shard (deployment-state 1.23),
-    /// and retires it.
+    /// and retires a record binding only its own change holds (the change
+    /// its CI metadata names).
     pub records: bool,
 }
 
@@ -231,7 +272,8 @@ pub fn find(search: &Search<'_>) -> Found {
         .rules()
         .map(|object| opentide_compile::rule::canonical_uuid(&object.uuid))
         .collect();
-    let orphans = match search.mode {
+    let change = search.records.then(|| this_change(search.env)).flatten();
+    let mut orphans = match search.mode {
         Mode::Changes => deleted_orphans(search, &present, &mut found.warnings),
         Mode::All => {
             if present.is_empty() {
@@ -254,6 +296,16 @@ pub fn find(search: &Search<'_>) -> Found {
         }
         Mode::Selected => Vec::new(),
     };
+    // A rule this change deployed and whose file is gone, which no diff
+    // shows when the change added the file and deleted it again: its own
+    // record bindings say so. Another change's never do.
+    if search.records {
+        for orphan in recorded_orphans(&root, &present, change) {
+            if !orphans.iter().any(|held| held.uuid == orphan.uuid) {
+                orphans.push(orphan);
+            }
+        }
+    }
     if orphans.is_empty() {
         return found;
     }
@@ -272,42 +324,86 @@ pub fn find(search: &Search<'_>) -> Found {
     }
     let enabled = plan::enabled_with(&search.owned.config, &crate::plugins::plugin_ids());
     for orphan in &orphans {
-        retire_orphan(search, &enabled, orphan, &mut found);
+        retire_orphan(search, (&enabled, change), orphan, &mut found);
     }
     if !search.prune && !found.retirements.is_empty() {
-        let mut rules: Vec<String> = Vec::new();
-        for retirement in &found.retirements {
-            // A rule known only from deployment state has no name.
-            let label = if retirement.name == retirement.uuid {
-                retirement.uuid.clone()
-            } else {
-                format!("{} ({})", retirement.name, retirement.uuid)
-            };
-            if !rules.contains(&label) {
-                rules.push(label);
-            }
-        }
-        found.warnings.push(format!(
-            "{} deployed earlier {} no rule file any more and {} not retired from {}: {}; a \
-             --strategy RELEASE run with --prune retires {}",
-            plan::plural(rules.len(), "rule"),
-            if rules.len() == 1 { "has" } else { "have" },
-            if rules.len() == 1 { "is" } else { "are" },
-            plan::plural(
-                found
-                    .retirements
-                    .iter()
-                    .map(|r| (&r.platform, &r.tenant))
-                    .collect::<HashSet<_>>()
-                    .len(),
-                "tenant"
-            ),
-            rules.join(", "),
-            if rules.len() == 1 { "it" } else { "them" }
-        ));
+        warn_retirable(&mut found);
         found.retirable = std::mem::take(&mut found.retirements);
     }
     found
+}
+
+/// The warnings of a run without `--prune` that found *found*'s
+/// retirements: which rules a `--prune` run would retire. A rule only this
+/// pull or merge request's record binds is retired by this change's own
+/// `--strategy RELEASE --prune` run, or by `opentide deploy retire-staging`
+/// once the change closes: a production run never reads the record.
+fn warn_retirable(found: &mut Found) {
+    let recorded = |uuid: &str| {
+        found
+            .retirements
+            .iter()
+            .filter(|retirement| retirement.uuid == uuid)
+            .all(|retirement| matches!(retirement.binding(), Some(Binding::Record { .. })))
+    };
+    let (staged, production): (Vec<&Retirement>, Vec<&Retirement>) = found
+        .retirements
+        .iter()
+        .partition(|retirement| recorded(&retirement.uuid));
+    let mut warnings = Vec::new();
+    let tails: [fn(&str) -> String; 2] = [
+        |it| format!("a --strategy RELEASE run with --prune retires {it}"),
+        |it| {
+            format!(
+                "only this pull or merge request's inflight id record binds {it}, so its own \
+                 --strategy RELEASE run with --prune retires {it}, and opentide deploy \
+                 retire-staging does once the change closes (a production run never reads the \
+                 record)"
+            )
+        },
+    ];
+    for (group, tail) in [production, staged].into_iter().zip(tails) {
+        if let Some(warning) = retirable_warning(&group, tail) {
+            warnings.push(warning);
+        }
+    }
+    found.warnings.extend(warnings);
+}
+
+/// One warning naming *group*'s rules and tenants, then *tail* of "it" or
+/// "them"; `None` for an empty group.
+fn retirable_warning(group: &[&Retirement], tail: fn(&str) -> String) -> Option<String> {
+    if group.is_empty() {
+        return None;
+    }
+    let mut rules: Vec<String> = Vec::new();
+    for retirement in group {
+        // A rule known only from deployment state has no name.
+        let label = if retirement.name == retirement.uuid {
+            retirement.uuid.clone()
+        } else {
+            format!("{} ({})", retirement.name, retirement.uuid)
+        };
+        if !rules.contains(&label) {
+            rules.push(label);
+        }
+    }
+    Some(format!(
+        "{} deployed earlier {} no rule file any more and {} not retired from {}: {}; {}",
+        plan::plural(rules.len(), "rule"),
+        if rules.len() == 1 { "has" } else { "have" },
+        if rules.len() == 1 { "is" } else { "are" },
+        plan::plural(
+            group
+                .iter()
+                .map(|r| (&r.platform, &r.tenant))
+                .collect::<HashSet<_>>()
+                .len(),
+            "tenant"
+        ),
+        rules.join(", "),
+        tail(if rules.len() == 1 { "it" } else { "them" })
+    ))
 }
 
 /// The rule files the run's diff deleted whose rule no file holds now.
@@ -380,42 +476,96 @@ fn deleted_orphans(
     orphans
 }
 
-/// The deployment state shards whose rule no file holds, and, in a run that
-/// records, the inflight id records whose rule no file holds.
+/// The deployment state shards whose rule no file holds. Their inflight id
+/// records are read too, in a run that records (*records*), for the
+/// bindings this change holds there; a record is never by itself evidence
+/// of a deleted rule ([`recorded_orphans`] says when it is).
 fn state_orphans(root: &Path, present: &HashSet<String>, records: bool) -> Vec<Orphan> {
-    let mut uuids = deploy_state::recorded_uuids(&OsFs, root);
-    if records {
-        for uuid in record_uuids(root) {
-            if !uuids.contains(&uuid) {
-                uuids.push(uuid);
-            }
-        }
-    }
-    uuids
+    deploy_state::recorded_uuids(&OsFs, root)
         .into_iter()
         .filter(|uuid| !present.contains(uuid))
         .filter_map(|uuid| {
-            let shard = deploy_state::Shard::load(&OsFs, root, &uuid)
-                .ok()
-                .filter(|shard| shard.exists);
-            let record = record_of(root, &uuid, records);
-            if shard.is_none() && !matches!(&record, Some(Ok(record)) if record.exists) {
-                // Neither reads as holding anything: an unreadable record
-                // alone is not evidence of a rule.
-                if !matches!(record, Some(Err(_))) {
-                    return None;
-                }
-            }
+            let shard = deploy_state::Shard::load(&OsFs, root, &uuid).ok()?;
             Some(Orphan {
                 name: uuid.clone(),
                 description: String::new(),
                 blocks: None,
+                record: record_of(root, &uuid, records),
                 uuid,
-                shard,
-                record,
+                shard: Some(shard),
             })
         })
         .collect()
+}
+
+/// The rules whose inflight id record lists *change* on a tenant, and which
+/// no file holds: what this change deployed and then deleted, which no diff
+/// shows when the change added the file and deleted it again (#4350). Only
+/// a binding *change* alone holds is retired ([`held_by`]); the others are
+/// warned about. A record that does not read is one too, since what it
+/// binds is not known: its retirement is refused (row 2). Nothing without
+/// *change*.
+fn recorded_orphans(
+    root: &Path,
+    present: &HashSet<String>,
+    change: Option<ChangeId>,
+) -> Vec<Orphan> {
+    let Some(change) = change else {
+        return Vec::new();
+    };
+    record_uuids(root)
+        .into_iter()
+        .filter(|uuid| !present.contains(uuid))
+        .filter_map(|uuid| {
+            let record = DeploymentRecord::load(&OsFs, root, &uuid);
+            let evidence = match &record {
+                Ok(record) => record.platforms.iter().any(|(platform, tenants)| {
+                    tenants.keys().any(|tenant| {
+                        record
+                            .changes_of(platform, tenant)
+                            .iter()
+                            .any(|held| (held.forge, held.number) == change)
+                    })
+                }),
+                Err(_) => true,
+            };
+            evidence.then(|| Orphan {
+                name: uuid.clone(),
+                description: String::new(),
+                blocks: None,
+                uuid,
+                shard: None,
+                record: Some(record),
+            })
+        })
+        .collect()
+}
+
+/// Whether *record*'s binding of *platform* and *tenant* is held by
+/// *change* alone: the only binding a pull or merge request run's
+/// `--prune` retires. One that another change lists too, open or merged,
+/// stays for that change, and `opentide deploy retire-staging` removes it
+/// once no open change lists it.
+fn held_by(record: &DeploymentRecord, platform: &str, tenant: &str, change: ChangeId) -> bool {
+    matches!(
+        record.changes_of(platform, tenant),
+        [only] if (only.forge, only.number) == change
+    )
+}
+
+/// The pull or merge request the run's CI metadata names, as the inflight
+/// id record lists it; `None` when it names none (such a run records
+/// nothing either).
+fn this_change(env: &Env) -> Option<ChangeId> {
+    use opentide_compile::generate::inflight;
+    let text = |name: &str| env.get(name).map(str::to_owned);
+    let ci = opentide_compile::git::ci(&text);
+    let event = env
+        .get("GITHUB_EVENT_PATH")
+        .filter(|path| !path.is_empty())
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let meta = inflight::change(&text, ci, "", event.as_deref(), "");
+    inflight::pull_request(&meta).map(|pull| (pull.forge, pull.number))
 }
 
 /// The inflight id record of *uuid*, in a run that records (*records*).
@@ -451,18 +601,33 @@ pub(super) fn yara_delete_body() -> Vec<u8> {
     serde_json::to_vec(&request_body(Kind::Yara, None)).unwrap_or_default()
 }
 
-/// Each tenant `orphan` is on, and what retiring it there sends.
-fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found: &mut Found) {
+/// Each tenant `orphan` is on, and what retiring it there sends: on the
+/// *enabled* platforms, a record binding only *change* holds.
+fn retire_orphan(
+    search: &Search<'_>,
+    (enabled, change): (&[String], Option<ChangeId>),
+    orphan: &Orphan,
+    found: &mut Found,
+) {
     let config = &search.owned.config;
     let mut platforms: Vec<String> = Vec::new();
     if let Some(shard) = &orphan.shard {
         platforms.extend(shard.platforms.keys().cloned());
     }
-    if let Some(Ok(record)) = &orphan.record {
-        for platform in record.platforms.keys() {
-            if !platforms.contains(platform) {
-                platforms.push(platform.clone());
-            }
+    let recorded: Vec<String> = match &orphan.record {
+        Some(Ok(record)) => record.platforms.keys().cloned().collect(),
+        // What it binds is not known: every platform that keeps state is
+        // refused (row 2).
+        Some(Err(_)) => enabled
+            .iter()
+            .filter(|platform| opentide_workspace::state::stores_ids(platform))
+            .cloned()
+            .collect(),
+        None => Vec::new(),
+    };
+    for platform in recorded {
+        if !platforms.contains(&platform) {
+            platforms.push(platform);
         }
     }
     if let Some(CJson::Object(blocks)) = &orphan.blocks {
@@ -496,11 +661,11 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
         // HarfangLab keeps a YARA file's id alone: its recorded tenants go by
         // id, and the deleted block says where else the rule went.
         let harfanglab = platform == opentide_compile::harfanglab::PLATFORM;
-        let mut by_id: Vec<String> = Vec::new();
+        let mut by_id: Vec<(String, bool)> = Vec::new();
         if opentide_workspace::state::stores_ids(&platform) {
             // Deployment state is the only proof: its tenants and ids alone,
             // the record's after the shard's in a run that records.
-            by_id = state_retirements(search, orphan, (&platform, tables), &row, found);
+            by_id = state_retirements(search, (orphan, change), (&platform, tables), &row, found);
             if !harfanglab {
                 continue;
             }
@@ -519,10 +684,12 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
         let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
         for tenant in plan::rule_tenants(&tenants, block, strategy, &DEPLOYABLE, false) {
             // Its recorded YARA file is retired by id above. A block that is `sigma` now
-            // left a Sigma rule at its uuid as well.
-            if by_id.iter().any(|bound| bound == tenant.name.trim())
-                && !opentide_compile::plan::keeps_no_id(&platform, Some(block))
-            {
+            // left a Sigma rule at its uuid as well, unless the record's binding of that
+            // address retires it above.
+            let bound = by_id.iter().find(|(bound, _)| bound == tenant.name.trim());
+            if bound.is_some_and(|(_, sigma)| {
+                *sigma || !opentide_compile::plan::keeps_no_id(&platform, Some(block))
+            }) {
                 continue;
             }
             let table = tables.iter().find(|table| table.name == tenant.name);
@@ -533,23 +700,25 @@ fn retire_orphan(search: &Search<'_>, enabled: &[String], orphan: &Orphan, found
 }
 
 /// The retirements of *orphan* on *platform* (with its *tables*) by the ids
-/// deployment state binds ([`state_bindings`]), each made by *row*; the
-/// tenants they are on.
+/// deployment state binds ([`state_bindings`], a record's only where
+/// *change* alone holds it), each made by *row*; the tenants they are on,
+/// each with whether it was retired as a HarfangLab Sigma rule (a record
+/// binding of the rule's own UUID, the Sigma rule's derived address).
 fn state_retirements(
     search: &Search<'_>,
-    orphan: &Orphan,
+    (orphan, change): (&Orphan, Option<ChangeId>),
     (platform, tables): (&str, &[opentide_compile::config::Tenant]),
     row: &dyn Fn(&str, Request) -> Retirement,
     found: &mut Found,
-) -> Vec<String> {
+) -> Vec<(String, bool)> {
     let harfanglab = platform == opentide_compile::harfanglab::PLATFORM;
     let mut by_id = Vec::new();
-    for (tenant, seen) in state_bindings(search, orphan, platform, tables) {
-        // A tenant refused below is not retired another way either.
-        by_id.push(tenant.clone());
+    for (tenant, seen) in state_bindings(search, (orphan, change), platform, tables) {
         let tenant = tenant.as_str();
         let configured = tables.iter().any(|table| table.name.trim() == tenant);
         if !configured {
+            // A tenant refused below is not retired another way either.
+            by_id.push((tenant.to_owned(), false));
             found.warnings.push(format!(
                 "rule {} has no file and deployment state records it on {platform} tenant \
                  {tenant:?}, which is no longer configured: remove it there by hand",
@@ -557,14 +726,36 @@ fn state_retirements(
             ));
             continue;
         }
-        let (id, record) = match seen {
-            Ok(bound) => bound,
+        let (id, binding) = match seen {
+            Ok(Some(bound)) => bound,
+            Ok(None) => {
+                // Another change holds the record's binding, with this one or
+                // without it: its run, or retire-staging once no open change
+                // lists it, removes it.
+                by_id.push((tenant.to_owned(), false));
+                found.warnings.push(format!(
+                    "rule {} has no file and the inflight id record binds it on {platform} \
+                     tenant {tenant:?} for another pull or merge request, so this run does not \
+                     retire it: opentide deploy retire-staging does once no open change lists \
+                     it",
+                    orphan.uuid
+                ));
+                continue;
+            }
             Err(error) => {
+                by_id.push((tenant.to_owned(), false));
                 found.retirements.push(row(tenant, Request::Refused(error)));
                 continue;
             }
         };
-        let body = if harfanglab {
+        // A HarfangLab record binding that is the rule's own UUID is a Sigma
+        // rule's derived address, never an id the tenant gave a YARA file.
+        let sigma = harfanglab && matches!(binding, Binding::Record { .. }) && id == orphan.uuid;
+        by_id.push((tenant.to_owned(), sigma));
+        let body = if sigma {
+            use opentide_compile::harfanglab::{Kind, request_body};
+            request_body(Kind::Sigma, None).to_compact().into_bytes()
+        } else if harfanglab {
             yara_delete_body()
         } else {
             Vec::new()
@@ -574,26 +765,27 @@ fn state_retirements(
             Request::Delete {
                 rule_id: id,
                 body,
-                state: true,
-                record,
+                binding,
             },
         ));
     }
     by_id
 }
 
-/// The id a run sees on a tenant and whether it is the inflight id
-/// record's, or why it cannot be known.
-type Seen = Result<(String, bool), StateError>;
+/// The id a run retires on a tenant and the binding it comes from;
+/// `Ok(None)` when it is a record binding another change holds too; or why
+/// it cannot be known.
+type Seen = Result<Option<(String, Binding)>, StateError>;
 
 /// The tenants of *platform* deployment state binds *orphan* on, each with
 /// the id the run sees there ([`seen_id`]: the shard's, then, in a run that
-/// records, the record's) and whether it is the record's; or why it cannot
-/// be known: the record does not read, in which case every tenant of
-/// *tables* is one, refused (row 2).
+/// records, the record's) and the binding it is: the shard's when the shard
+/// is evidence of the orphan, the record's when *change* alone holds it.
+/// A record that does not read makes every tenant of *tables* one, refused
+/// (row 2).
 fn state_bindings(
     search: &Search<'_>,
-    orphan: &Orphan,
+    (orphan, change): (&Orphan, Option<ChangeId>),
     platform: &str,
     tables: &[opentide_compile::config::Tenant],
 ) -> Vec<(String, Seen)> {
@@ -610,34 +802,70 @@ fn state_bindings(
     {
         bound.keys().for_each(|tenant| add(tenant));
     }
-    match &orphan.record {
+    let record = match &orphan.record {
         Some(Ok(record)) => {
             if let Some(bound) = record.platforms.get(platform) {
                 bound.keys().for_each(|tenant| add(tenant));
             }
+            Some(record)
         }
-        Some(Err(_)) => tables.iter().for_each(|table| add(table.name.trim())),
-        None => {}
-    }
+        Some(Err(_)) => {
+            for table in tables {
+                add(table.name.trim());
+            }
+            None
+        }
+        None => None,
+    };
     let root = search.workspace.root();
     tenants
         .into_iter()
         .filter_map(|tenant| {
             let seen = match seen_id(&OsFs, root, &orphan.uuid, platform, &tenant, search.records) {
-                Ok(Some(id)) => {
-                    let shards = orphan
-                        .shard
-                        .as_ref()
-                        .and_then(|shard| shard.get(platform, &tenant));
-                    let record = shards != Some(id.as_str());
-                    Ok((id, record))
-                }
+                Ok(Some(id)) => seen_binding(
+                    (root, orphan, record, change),
+                    (platform, &tenant, tables),
+                    id,
+                )?,
                 Ok(None) => return None,
                 Err(error) => Err(error),
             };
             Some((tenant, seen))
         })
         .collect()
+}
+
+/// Which binding *id*, the one the run sees for *orphan* (of the workspace
+/// at *root*) on *tenant* of *platform*, is: the shard's, when the shard is evidence of the orphan and
+/// binds it; else the record's, `Ok(None)` when a change other than *change*
+/// holds it too. `None` when neither is the run's to retire: a shard binding
+/// of a rule found by its record alone.
+fn seen_binding(
+    (root, orphan, record, change): (&Path, &Orphan, Option<&DeploymentRecord>, Option<ChangeId>),
+    (platform, tenant, tables): (&str, &str, &[opentide_compile::config::Tenant]),
+    id: String,
+) -> Option<Seen> {
+    let shard = orphan.shard.as_ref();
+    if shard.and_then(|shard| shard.get(platform, tenant)) == Some(id.as_str()) {
+        return Some(Ok(Some((id, Binding::Shard))));
+    }
+    let record = record.filter(|record| record.get(platform, tenant) == Some(id.as_str()))?;
+    if !change.is_some_and(|change| held_by(record, platform, tenant, change)) {
+        return Some(Ok(None));
+    }
+    // Row 3c: a rename's record binding replaces the shard's rule, which
+    // production deploys on a tenant that accepts RELEASE; that rule stays.
+    let keeps_replaced = (platform == opentide_workspace::state::sysdig::PLATFORM
+        && super::deploy_send::accepts_release(tables, tenant))
+    .then(|| {
+        let shard = deploy_state::Shard::load(&OsFs, root, &orphan.uuid).ok()?;
+        record
+            .replaces_shards(&shard, platform, tenant)
+            .then(|| shard.get(platform, tenant).map(str::to_owned))
+            .flatten()
+    })
+    .flatten();
+    Some(Ok(Some((id, Binding::Record { keeps_replaced }))))
 }
 
 /// What retiring `orphan` sends to a platform that keeps no state.
@@ -650,8 +878,7 @@ fn stateless_request(
     let delete = |rule_id: String, body: Vec<u8>| Request::Delete {
         rule_id,
         body,
-        state: false,
-        record: false,
+        binding: Binding::None,
     };
     match PlatformId::parse(platform) {
         Some(PlatformId::Splunk) => {
@@ -726,15 +953,13 @@ mod tests {
         let Request::Delete {
             rule_id,
             body,
-            state,
-            record,
+            binding,
         } = request
         else {
             panic!("a delete")
         };
         assert_eq!(rule_id, "Gone - Rule");
-        assert!(!state);
-        assert!(!record);
+        assert_eq!(binding, Binding::None);
         assert_eq!(
             String::from_utf8(body).unwrap_or_default(),
             r#"{"description":"Old.\n\nopentide rule 00000000-0000-4000-8003-000000000001"}"#
@@ -750,8 +975,7 @@ mod tests {
             Request::Delete {
                 rule_id: "00000000-0000-4000-8003-000000000001".into(),
                 body: br#"{"kind":"YARA"}"#.to_vec(),
-                state: false,
-                record: false,
+                binding: Binding::None,
             }
         );
     }
@@ -775,8 +999,7 @@ mod tests {
             Request::Delete {
                 rule_id: "opentide-00000000-0000-4000-8003-000000000001".into(),
                 body: Vec::new(),
-                state: false,
-                record: false,
+                binding: Binding::None,
             }
         );
     }
@@ -790,8 +1013,7 @@ mod tests {
                 Request::Delete {
                     rule_id: "00000000-0000-4000-8003-000000000001".into(),
                     body: Vec::new(),
-                    state: false,
-                    record: false,
+                    binding: Binding::None,
                 }
             );
         }

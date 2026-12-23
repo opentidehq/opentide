@@ -6,6 +6,7 @@ use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 
+use super::deploy_retire::Binding;
 use super::tenant::bound_on;
 use super::{
     Connection, DeployLog, Raised, RuleResult, Sender, coded_failure, raised, tenant_batch,
@@ -69,9 +70,8 @@ impl Sender<'_, '_> {
                     Request::Delete {
                         rule_id,
                         body,
-                        state,
-                        record,
-                    } => sendable.push((retirement, rule_id, body, (*state, *record))),
+                        binding,
+                    } => sendable.push((retirement, rule_id, body, binding)),
                 }
             }
             if sendable.is_empty() {
@@ -101,13 +101,14 @@ impl Sender<'_, '_> {
             // HarfangLab: one YARA listing.
             let listing = opentide_connectors::sysdig::tenant_state();
             let yara = opentide_connectors::harfanglab::yara::tenant_state();
-            for (retirement, rule_id, body, (state, record)) in sendable {
+            for (retirement, rule_id, body, binding) in sendable {
                 let mut result = row(retirement);
                 connection.rule_begins();
+                let state = *binding != Binding::None;
                 let request = DeployRequest::new(rule_id.clone(), Operation::Delete, body.clone())
                     .at(self.cx.now);
                 let request =
-                    self.sysdig_retirement(platform, retirement, state, &listing, request);
+                    self.sysdig_retirement(platform, retirement, binding, &listing, request);
                 let request =
                     self.yara_retirement(platform, retirement, (body, state), &yara, request);
                 let outcome = self.retire_rule(
@@ -116,7 +117,7 @@ impl Sender<'_, '_> {
                     deployer,
                     &connection,
                     &request,
-                    (state, record),
+                    binding,
                     &mut result,
                 );
                 if self.raised_before_any_rule(&connection, platform, tenant, log, &outcome) {
@@ -144,18 +145,10 @@ impl Sender<'_, '_> {
         release_tenant: bool,
         log: &mut DeployLog<'_>,
     ) -> Vec<&'r super::deploy_retire::Retirement> {
-        use super::deploy_retire::Request;
         let mut sendable = Vec::new();
         for retirement in retirements {
             // Only the shard's binding is kept: a record's is this run's own.
-            let binds = matches!(
-                retirement.request,
-                Request::Delete {
-                    state: true,
-                    record: false,
-                    ..
-                }
-            );
+            let binds = retirement.binding() == Some(&Binding::Shard);
             let kept = binds
                 .then(|| {
                     self.with_planning(|planning| {
@@ -223,22 +216,33 @@ impl Sender<'_, '_> {
     }
 
     /// *request* for a Sysdig retirement: on the tenant's one policy
-    /// *listing*, with the name and policies the rule's binding records
-    /// (`state`: deployment state holds it). Another platform's as it is.
+    /// *listing*, with the name and policies the rule's *binding* records.
+    /// A record binding whose `replaces` row 3c keeps goes without it: the
+    /// record's own rule is deleted, the shard's stays, and the run warns
+    /// `deployment_state_shard_kept`. Another platform's as it is.
     fn sysdig_retirement(
-        &self,
+        &mut self,
         platform: &str,
         retirement: &super::deploy_retire::Retirement,
-        state: bool,
+        binding: &Binding,
         listing: &opentide_connectors::connector::TenantState,
         request: DeployRequest,
     ) -> DeployRequest {
         if PlatformId::parse(platform) != Some(PlatformId::Sysdig) {
             return request;
         }
-        let recorded = state
+        let mut recorded = (*binding != Binding::None)
             .then(|| self.sysdig_recorded(&retirement.uuid, &retirement.tenant))
             .flatten();
+        if let Binding::Record {
+            keeps_replaced: Some(kept),
+        } = binding
+            && let Some(recorded) = &mut recorded
+        {
+            recorded.replaces = None;
+            let warning = replaced_kept(retirement, &request.rule_id, kept);
+            self.report_failure(&warning, &retirement.uuid, platform, &retirement.tenant);
+        }
         request.with_state(listing.clone()).with_recorded(recorded)
     }
 
@@ -296,7 +300,7 @@ impl Sender<'_, '_> {
         deployer: &dyn Deployer,
         connection: &Connection,
         request: &DeployRequest,
-        (state, record): (bool, bool),
+        binding: &Binding,
         result: &mut RuleResult,
     ) -> Result<(), Raised> {
         let context = self.context(connection);
@@ -339,12 +343,35 @@ impl Sender<'_, '_> {
             }
             Err(failed) => return Err(coded_failure(failed)),
         }
-        if record {
-            self.forget_recorded(result, platform, tenant);
-        } else if state {
-            self.forget(result, platform, tenant);
+        match binding {
+            Binding::Record { .. } => self.forget_recorded(result, platform, tenant),
+            Binding::Shard => self.forget(result, platform, tenant),
+            Binding::None => {}
         }
         Ok(())
+    }
+}
+
+/// Row 3c's warning for *retirement*'s Sysdig record binding *id* whose
+/// `replaces` is *kept*, the rule the shard binds on a tenant that accepts
+/// `RELEASE`: the record's own rule is deleted, and the shard's rule and
+/// binding stay for the production run.
+pub(crate) fn replaced_kept(
+    retirement: &super::deploy_retire::Retirement,
+    id: &str,
+    kept: &str,
+) -> opentide_workspace::state::shard::StateError {
+    opentide_workspace::state::shard::StateError {
+        code: opentide_compile::state_plan::SHARD_KEPT,
+        message: format!(
+            "rule {} has no file; its inflight id record binds sysdig id {id} on tenant {:?}, \
+             which replaces id {kept} that the deployment shard binds, and this pull or merge \
+             request run cannot persist state: it deletes rule {id} alone and leaves rule \
+             {kept} and its binding. The production run (--strategy RELEASE on the default \
+             branch) deletes it after merge.",
+            retirement.uuid,
+            retirement.tenant.trim(),
+        ),
     }
 }
 

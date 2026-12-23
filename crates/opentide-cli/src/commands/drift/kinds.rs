@@ -764,6 +764,55 @@ mod tests {
         assert_eq!(request.input.get("disabled"), Some(&Json::Bool(true)));
     }
 
+    /// The rule `UUID` bound on Sysdig tenant `eu3` by its inflight id record
+    /// alone (pull request 41's), recording the policies *policies*.
+    fn recorded_root(policies: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let records = dir.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&records).unwrap();
+        std::fs::write(
+            records.join(format!("{UUID}.json")),
+            format!(
+                "{{\"changes\": {{\"sysdig\": {{\"eu3\": [{{\"number\": 41, \"platform\": \
+                 \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+                 \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+                 \"{UUID}\", \"platforms\": {{\"sysdig\": {{\"eu3\": {{\"id\": \"43\", \"name\": \
+                 \"Recorded name\", \"policies\": {policies}}}}}}}, \"schema\": \
+                 \"inflight.deployment::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    /// #4350: on a tenant whose state is the inflight id record too (a
+    /// `PREVIEW`-only one), a rule the record alone binds has memberships, read
+    /// from the record's policies; elsewhere the record is not read, and the
+    /// rule has none.
+    #[test]
+    fn a_sysdig_rule_only_the_record_binds_has_memberships_where_the_record_is_read() {
+        let dir = recorded_root("[9]");
+        let preview = |tenant: &str| tenant == "eu3";
+        let found = memberships(
+            dir.path(),
+            &[rule("sysdig", "eu3", "update")],
+            &["eu3"],
+            &preview,
+        );
+        assert_eq!(found.len(), 1);
+        let request = found[0].request.as_ref().unwrap();
+        assert_eq!(request.input.get("recorded").unwrap().to_compact(), "[9]");
+        assert!(
+            memberships(
+                dir.path(),
+                &[rule("sysdig", "eu3", "update")],
+                &["eu3"],
+                &|_| false,
+            )
+            .is_empty()
+        );
+    }
+
     /// What is not a Sysdig rule in scope, or is to be deleted, or is a
     /// tuning, or has no binding, has no membership to read.
     #[test]
