@@ -197,6 +197,7 @@ target! {
     semantic: semantic_saved, semantic_random;
     sysdig_falco: sysdig_falco_saved, sysdig_falco_random;
     splunk_macros: splunk_macros_saved, splunk_macros_random;
+    inflight: inflight_saved, inflight_random;
     protocol: protocol_saved, protocol_random;
     framing: framing_saved, framing_random;
     session: session_saved, session_random;

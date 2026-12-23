@@ -629,6 +629,79 @@ fn a_set_aside_sysdig_rename_lists_the_rule_it_was_replacing() {
 }
 
 #[test]
+fn the_same_sysdig_rule_on_both_sides_keeps_the_rule_the_tip_says_it_replaces() {
+    use crate::state::sysdig::{Recorded, Replaced, SysdigBinding};
+    // Rule 200 with one policy, replacing `replaces`, held by change `number`.
+    let sysdig = |replaces: Option<&str>, policy: i64, number: u64| {
+        let mut record = record();
+        let mut recorded = Recorded::new("rule", vec![policy]);
+        if let Some(replaced) = replaces {
+            recorded.replaces = Some(Replaced::new(replaced, "former"));
+        }
+        record
+            .bind_sysdig(
+                T,
+                &SysdigBinding::new("200".to_owned(), recorded),
+                change(number),
+            )
+            .unwrap();
+        record
+    };
+    let replayed = |base: &DeploymentRecord, ours: &DeploymentRecord, tip: DeploymentRecord| {
+        let mut tip = tip;
+        let conflicts = replay_deployment(base, ours, &mut tip, PATH).unwrap();
+        assert!(conflicts.is_empty(), "{conflicts:?}");
+        let recorded = tip.sysdig_binding(T).unwrap().recorded;
+        let replaces = recorded.replaces.map(|former| (former.id, former.name));
+        (replaces, recorded.policies, tip)
+    };
+    let fifty = Some(("50".to_owned(), "former".to_owned()));
+    // This run adopted 200 before the record of the rename was published: its
+    // policies are set, and 50 is still the rule 200 replaces.
+    let (replaces, policies, tip) =
+        replayed(&record(), &sysdig(None, 2, 1), sysdig(Some("50"), 1, 2));
+    assert_eq!((replaces, policies), (fifty.clone(), vec![2]));
+    assert_eq!(numbers(tip.changes_of(S1_SYSDIG, T)), [1, 2]);
+    assert!(tip.duplicates.is_empty(), "{:?}", tip.duplicates);
+    // It changed the policies alone, of a base that named no rule.
+    let (replaces, policies, _) = replayed(
+        &sysdig(None, 1, 1),
+        &sysdig(None, 2, 1),
+        sysdig(Some("50"), 1, 1),
+    );
+    assert_eq!((replaces, policies), (fifty, vec![2]));
+    // It finished the replacement itself: 50 is gone.
+    let (replaces, _, _) = replayed(
+        &sysdig(Some("50"), 1, 1),
+        &sysdig(None, 1, 1),
+        sysdig(Some("50"), 1, 1),
+    );
+    assert_eq!(replaces, None);
+    // Each side says it replaces another: the run's stays, the tip's is listed.
+    let (replaces, _, tip) = replayed(
+        &record(),
+        &sysdig(Some("60"), 1, 1),
+        sysdig(Some("50"), 1, 2),
+    );
+    assert_eq!(replaces, Some(("60".to_owned(), "former".to_owned())));
+    assert_eq!(
+        tip.duplicates[S1_SYSDIG][T],
+        [json!({"id": "50", "policies": [], "name": "former"})]
+    );
+    // This run retired 50 from its own list: it does not come back.
+    let mut base = record();
+    base.set_duplicates(
+        S1_SYSDIG,
+        T,
+        vec![json!({"id": "50", "name": "former", "policies": []})],
+    )
+    .unwrap();
+    let (replaces, _, tip) = replayed(&base, &sysdig(None, 1, 1), sysdig(Some("50"), 1, 2));
+    assert_eq!(replaces, None);
+    assert!(tip.duplicates.is_empty(), "{:?}", tip.duplicates);
+}
+
+#[test]
 fn a_binding_the_tips_run_rebound_keeps_the_changes_it_renewed() {
     // Change 1 open and 3 merged on 100; this run is production's fold (it
     // took the binding), while change 1's own run rebound to 200.

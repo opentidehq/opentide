@@ -487,34 +487,49 @@ pub fn tenant_names(
 }
 
 /// The entries of `.opentide/states/sysdig-falco/<tenant>.json` (sysdig-falco
-/// 1.0, Deployment state) as the snapshot's resolution reads them: kind, name,
-/// append flag and id. A state file that is missing or does not read records
-/// nothing.
+/// 1.0, Deployment state), then those of the tenant's inflight record
+/// `.opentide/inflight/sysdig-falco/<tenant>.json` (sysdig-falco 1.3,
+/// "Pull-request staging"), as the snapshot's resolution reads them: kind,
+/// name, append flag and id. An entry a pull request created is the
+/// workspace's, as deploy binds it, whatever its changes: validate is
+/// offline, and asks no forge. A file that is missing or does not read
+/// records nothing.
 fn recorded_entries(
     fs: &dyn FileSystem,
     root: &Path,
     tenant: &str,
 ) -> Vec<opentide_core::sysdig::RecordedEntry> {
     use opentide_core::sysdig::{DefinitionKind, RecordedEntry};
-    let Ok(state) = crate::sysdig_falco::load_state(fs, root, tenant) else {
-        return Vec::new();
-    };
-    state
-        .entries
-        .iter()
-        .filter_map(|entry| {
-            let kind = match crate::sysdig_falco::Kind::parse(&entry.kind)? {
-                crate::sysdig_falco::Kind::Macro => DefinitionKind::Macro,
-                crate::sysdig_falco::Kind::List => DefinitionKind::List,
-            };
-            Some(RecordedEntry {
-                kind,
-                name: entry.name.clone(),
-                append: entry.append,
-                id: entry.id.parse().ok()?,
-            })
+    let entry_of = |kind: crate::sysdig_falco::Kind, name: &str, append: bool, id: &str| {
+        let kind = match kind {
+            crate::sysdig_falco::Kind::Macro => DefinitionKind::Macro,
+            crate::sysdig_falco::Kind::List => DefinitionKind::List,
+        };
+        Some(RecordedEntry {
+            kind,
+            name: name.to_owned(),
+            append,
+            id: id.parse().ok()?,
         })
-        .collect()
+    };
+    let mut recorded: Vec<RecordedEntry> = crate::sysdig_falco::load_state(fs, root, tenant)
+        .map(|state| {
+            state
+                .entries
+                .iter()
+                .filter_map(|entry| {
+                    let kind = crate::sysdig_falco::Kind::parse(&entry.kind)?;
+                    entry_of(kind, &entry.name, entry.append, &entry.id)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Ok(record) = crate::state::inflight::FalcoRecord::load(fs, root, tenant) {
+        recorded.extend(record.entries.iter().filter_map(|entry| {
+            entry_of(entry.key.kind, &entry.key.name, entry.key.append, &entry.id)
+        }));
+    }
+    recorded
 }
 
 /// `tenant`'s snapshot in the workspace at `root`, `None` when it has none
@@ -945,6 +960,37 @@ mod tests {
                 .recorded
                 .is_empty()
         );
+    }
+
+    /// sysdig-falco 1.3, "Pull-request staging": what the tenant's inflight
+    /// record binds is the workspace's too, after the state file's; a record
+    /// that does not read adds nothing, and the state file still counts.
+    #[test]
+    fn the_inflight_record_records_what_a_pull_request_created() {
+        let root = Path::new("/ws");
+        let fs = written(&snapshot(), "eu3");
+        fs.write(
+            "/ws/.opentide/states/sysdig-falco/eu3.json",
+            r#"{"entries":[{"append":false,"id":"9","kind":"list","name":"l"}],"schema":"sysdig.falco.state::1.0","tenant":"eu3"}"#,
+        );
+        let record = "/ws/.opentide/inflight/sysdig-falco/eu3.json";
+        fs.write(
+            record,
+            r#"{"entries":[{"append":false,"changes":[{"number":4,"platform":"github","recorded_at":"2026-12-21T10:15:00+00:00","url":"https://github.com/o/r/pull/4"}],"id":"12","kind":"macro","name":"m","version":1}],"schema":"sysdig.falco.inflight::1.0","tenant":"eu3"}"#,
+        );
+        let recorded = |fs: &crate::fs::MemoryFs| -> Vec<(String, bool, i64)> {
+            tenant_names(fs, root, |_, _| {})["eu3"]
+                .recorded
+                .iter()
+                .map(|r| (r.name.clone(), r.append, r.id))
+                .collect()
+        };
+        assert_eq!(
+            recorded(&fs),
+            [("l".to_owned(), false, 9), ("m".to_owned(), false, 12)]
+        );
+        fs.write(record, "{");
+        assert_eq!(recorded(&fs), [("l".to_owned(), false, 9)]);
     }
 
     #[test]

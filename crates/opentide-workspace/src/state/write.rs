@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::inflight::{Change, DeploymentRecord};
+use super::inflight::{Change, DeploymentRecord, FalcoRecord, MacrosRecord};
 use super::shard::{ExternalId, Shard, StateError};
 use super::sysdig::SysdigBinding;
 use crate::fs::WriteFs;
@@ -418,6 +418,25 @@ pub fn inflight_deleted(
     if shard_wins(fs, workspace, object_uuid, platform, tenant) {
         return Ok(());
     }
+    inflight_unbound(fs, workspace, object_uuid, platform, tenant)
+}
+
+/// The inflight id record's binding of *tenant* goes, with its changes (the
+/// file when nothing is left), whatever the shard binds: a delete made
+/// through the record's id, such as a `--prune` retirement of a rule only
+/// the record binds, or whose record binding replaces the shard's. The
+/// shard is never touched.
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`: the record cannot be used or written.
+pub fn inflight_unbound(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+) -> Result<(), StateError> {
     // The id the delete unbinds, as the record held it: named when the
     // record read but could not be saved; one that did not read names none.
     let mut unbound = None;
@@ -433,6 +452,38 @@ pub fn inflight_deleted(
             format!(
                 "{platform} deleted {rule} for {object_uuid} on tenant {:?}, but the inflight \
                  id record could not be updated ({})",
+                tenant.trim(),
+                write_error_text(&error)
+            ),
+        )
+    })
+}
+
+/// A pull or merge request run that took the shard's rule back from the rule
+/// of its own the inflight id record binds (sysdig-1.1 1.28) takes *change*
+/// off that binding's list, and the binding with it once no change is left
+/// ([`DeploymentRecord::release`]); the id it held, `None` when the record
+/// lists no such change there.
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`: the record cannot be used or written.
+pub fn inflight_released(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+    change: &Change,
+) -> Result<Option<String>, StateError> {
+    inflight_write(fs, workspace, object_uuid, |record| {
+        Ok(record.release(platform, tenant, change))
+    })
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "{platform} took back the rule the shard binds for {object_uuid} on tenant {:?},                  but the inflight id record could not be updated ({})",
                 tenant.trim(),
                 write_error_text(&error)
             ),
@@ -513,6 +564,61 @@ where
         })?;
     }
     Ok(changed)
+}
+
+/// Reads *tenant*'s Sysdig Falco inflight record, applies *change* and
+/// writes it back, under the writers' lock (deployment-state "Name-keyed
+/// state in pull requests"): a deploy sends to several tenants at once, and a
+/// record is one file per tenant, but the lock keeps every inflight write in
+/// one order, as [`inflight_created`]'s do. The record is written only when
+/// *change* succeeds.
+///
+/// # Errors
+///
+/// The record does not read or *change* refuses (`deployment_state_shape`),
+/// or the file cannot be written (`deployment_state_write_failed`, naming
+/// the file and the system's error).
+pub fn falco_record_write<T>(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    tenant: &str,
+    change: impl FnOnce(&mut FalcoRecord) -> Result<T, StateError>,
+) -> Result<T, StateError> {
+    let _writing = writing();
+    let mut record = FalcoRecord::load(fs, workspace, tenant)?;
+    let changed = change(&mut record)?;
+    record
+        .save(fs)
+        .map_err(|error| io_failed(&record.path, &error))?;
+    Ok(changed)
+}
+
+/// [`falco_record_write`] for *tenant*'s Splunk macros inflight record.
+///
+/// # Errors
+///
+/// As [`falco_record_write`].
+pub fn macros_record_write<T>(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    tenant: &str,
+    change: impl FnOnce(&mut MacrosRecord) -> Result<T, StateError>,
+) -> Result<T, StateError> {
+    let _writing = writing();
+    let mut record = MacrosRecord::load(fs, workspace, tenant)?;
+    let changed = change(&mut record)?;
+    record
+        .save(fs)
+        .map_err(|error| io_failed(&record.path, &error))?;
+    Ok(changed)
+}
+
+/// A record write the system refused, as `deployment_state_write_failed`.
+fn io_failed(path: &Path, error: &std::io::Error) -> StateError {
+    StateError::new(
+        "deployment_state_write_failed",
+        format!("{}: {error}", path.display()),
+    )
 }
 
 /// Whether an [`inflight_write`] change changed the record.
@@ -928,7 +1034,7 @@ mod inflight_tests {
 
     use super::super::inflight::{Change, DeploymentRecord, Forge, record_dir};
     use super::super::shard::{ExternalId, Shard};
-    use super::{inflight_created, inflight_deleted, inflight_derived};
+    use super::{inflight_created, inflight_deleted, inflight_derived, inflight_unbound};
     use serde_json::{Value, json};
 
     const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
@@ -972,6 +1078,33 @@ mod inflight_tests {
         assert!(
             !record_dir(ws).exists() || std::fs::read_dir(record_dir(ws)).unwrap().count() == 0
         );
+    }
+
+    /// A retirement through the record's binding (#4350) unbinds the record
+    /// even where the shard binds the tenant too, which a delete through the
+    /// shard's binding (`inflight_deleted`) leaves alone; the shard is not
+    /// touched.
+    #[test]
+    fn an_unbind_removes_the_records_binding_whatever_the_shard_binds() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let id = ExternalId::Text("4241".to_owned());
+        inflight_created(&OsFs, ws, UUID, "sentinel_one", "lab", &id, &change(41)).unwrap();
+        inflight_created(&OsFs, ws, UUID, "sentinel_one", "other", &id, &change(41)).unwrap();
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard
+            .set("sentinel_one", "lab", &ExternalId::Text("99".to_owned()))
+            .unwrap();
+        shard.save(&OsFs).unwrap();
+        let shard_before = Shard::load(&OsFs, ws, UUID).unwrap();
+        inflight_deleted(&OsFs, ws, UUID, "sentinel_one", "lab").unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("sentinel_one", "lab"), Some("4241"));
+        inflight_unbound(&OsFs, ws, UUID, "sentinel_one", "lab").unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("sentinel_one", "lab"), None);
+        assert_eq!(record.get("sentinel_one", "other"), Some("4241"));
+        assert_eq!(Shard::load(&OsFs, ws, UUID).unwrap(), shard_before);
     }
 
     /// A derived address that differs from the one the record held for the
@@ -1179,6 +1312,47 @@ mod inflight_tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 
+    /// sysdig-1.1 1.28 (#4534): a pull request that took the shard's rule
+    /// back leaves the record's binding: with another change listed, only
+    /// its own change goes and the binding stays whole; the last change
+    /// takes the binding, and the file, with it. A change the binding does
+    /// not list, even with the shard binding the tenant, changes nothing.
+    #[test]
+    fn a_released_sysdig_binding_keeps_the_other_changes() {
+        use super::{inflight_released, inflight_sysdig};
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let bound = sysdig("43", vec![101]);
+        inflight_sysdig(&OsFs, ws, UUID, "lab", &bound, &change(41)).unwrap();
+        inflight_sysdig(&OsFs, ws, UUID, "lab", &bound, &change(52)).unwrap();
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard.set_sysdig("lab", &sysdig("42", vec![101])).unwrap();
+        shard.save(&OsFs).unwrap();
+        let path = record_dir(ws).join(format!("{UUID}.json"));
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            inflight_released(&OsFs, ws, UUID, "sysdig", "lab", &change(7)).unwrap(),
+            None
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        assert_eq!(
+            inflight_released(&OsFs, ws, UUID, "sysdig", " lab ", &change(41))
+                .unwrap()
+                .as_deref(),
+            Some("43")
+        );
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.sysdig_binding("lab"), Some(bound));
+        assert_eq!(record.changes_of("sysdig", "lab"), [change(52)]);
+        assert_eq!(
+            inflight_released(&OsFs, ws, UUID, "sysdig", "lab", &change(52))
+                .unwrap()
+                .as_deref(),
+            Some("43")
+        );
+        assert!(!path.exists());
+    }
+
     /// A pull request's rename of the rule the shard binds is the binding a
     /// run uses (deployment-state row 3c): the run is listed on it, what it
     /// left is recorded, `replaces` stays while the shard binds the old rule,
@@ -1286,6 +1460,83 @@ mod inflight_tests {
         fn same_file(&self, a: &Path, b: &Path) -> bool {
             OsFs.same_file(a, b)
         }
+    }
+
+    fn record_change(number: u64) -> Change {
+        Change {
+            version: None,
+            ..change(number)
+        }
+    }
+
+    /// A pull request's name-keyed writes land in the tenant's inflight
+    /// record and nowhere else; a change the record refuses leaves the file
+    /// as it was; a file that cannot be written is
+    /// `deployment_state_write_failed` naming it.
+    #[test]
+    fn the_name_keyed_records_are_written_whole_or_not_at_all() {
+        use super::{falco_record_write, macros_record_write};
+        use crate::sysdig_falco::{Key, Kind};
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let key = Key {
+            kind: Kind::Macro,
+            name: "noisy_shell".to_owned(),
+            append: false,
+        };
+        let bound = falco_record_write(&OsFs, ws, "eu3", |record| {
+            record.bind(&key, "7", Some(1), record_change(41))?;
+            Ok(record.entries.len())
+        })
+        .unwrap();
+        assert_eq!(bound, 1);
+        let path = ws.join(".opentide/inflight/sysdig-falco/eu3.json");
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(before.contains("\"noisy_shell\""), "{before}");
+        // A change with a version is not a change of this record.
+        let refused = falco_record_write(&OsFs, ws, "eu3", |record| {
+            record.bind(&key, "8", Some(1), change(42))
+        })
+        .unwrap_err();
+        assert_eq!(refused.code, "deployment_state_shape");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let failed = falco_record_write(&Unwritable, ws, "eu3", |record| {
+            record.bind(&key, "7", Some(2), record_change(42))
+        })
+        .unwrap_err();
+        assert_eq!(failed.code, "deployment_state_write_failed");
+        assert!(failed.message.contains("eu3.json"), "{}", failed.message);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        let key = super::super::inflight::MacroKey {
+            app: "search".to_owned(),
+            name: "noisy".to_owned(),
+            arity: 0,
+        };
+        macros_record_write(&OsFs, ws, "prod", |record| {
+            record.bind(
+                &key,
+                opentide_core::splunk_macros::Sharing::App,
+                Some("2026-12-01T00:00:00+00:00"),
+                record_change(41),
+            )
+        })
+        .unwrap();
+        let macros = ws.join(".opentide/inflight/splunk-macros/prod.json");
+        let text = std::fs::read_to_string(&macros).unwrap();
+        assert!(text.contains("\"noisy\""), "{text}");
+        let failed = macros_record_write(&Unwritable, ws, "prod", |record| {
+            record.bind(
+                &key,
+                opentide_core::splunk_macros::Sharing::App,
+                None,
+                record_change(42),
+            )
+        })
+        .unwrap_err();
+        assert_eq!(failed.code, "deployment_state_write_failed");
+        assert!(failed.message.contains("prod.json"), "{}", failed.message);
+        assert_eq!(std::fs::read_to_string(&macros).unwrap(), text);
     }
 
     /// A delete the record cannot save names the id it unbound, read once;

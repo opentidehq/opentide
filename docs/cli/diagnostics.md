@@ -63,6 +63,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_yara_size`](#bitdefender_yara_size) | A Bitdefender YARA signature is longer than 30,000 characters. |
 | [`carbon_black_report_collision`](#carbon_black_report_collision) | Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach. |
 | [`carbon_black_report_removed`](#carbon_black_report_removed) | A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name. |
+| [`carbon_black_tenant_watchlist_shared`](#carbon_black_tenant_watchlist_shared) | A Carbon Black Cloud block deploys to one watchlist on two tenants of one organization, so both would write one report. |
 | [`cbc_unknown_field`](#cbc_unknown_field) | A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field. |
 | [`chaining_relation_deprecated`](#chaining_relation_deprecated) | A threat's chaining relation is a spelling its schema revision still accepts and a later one removes: `preceeds`, a misspelling of `precedes`, on `threat::1.0`. |
 | [`chaining_relation_unknown`](#chaining_relation_unknown) | A threat's chaining relation is not a relation of the `chaining_relations` contract its schema revision pins. |
@@ -282,12 +283,12 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exclusion_invalid`](#exclusion_invalid) | An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list. |
 | [`exclusion_let`](#exclusion_let) | A `let` of an exclusion cannot be written into the query. |
 | [`exclusion_lifetime`](#exclusion_lifetime) | An exclusion's `expires` is too far ahead to be reviewed. |
-| [`exclusion_missing_expiry`](#exclusion_missing_expiry) | An exclusion limited to some tenants has no `expires`. |
+| [`exclusion_missing_expiry`](#exclusion_missing_expiry) | An exclusion limited to some tenants, or an entry of `exclusions.toml`, has no `expires`. |
 | [`exclusion_not_a_filter`](#exclusion_not_a_filter) | The `raw` text of an exclusion does more than remove rows from the query. |
 | [`exclusion_query`](#exclusion_query) | The query compiled with an exclusion fails the KQL check, and the query without it passes. |
 | [`exclusion_state_unreadable`](#exclusion_state_unreadable) | A record of applied exclusions is not the JSON shape opentide writes, or its name is not its `object_uuid`. |
 | [`exclusion_targets`](#exclusion_targets) | An entry of `.opentide/configurations/exclusions.toml` names no rule: its `conditions` has neither `rules` nor `flags`. An exclusion for every rule of a platform would name a field many of their queries do not have. |
-| [`exclusion_unknown_tenant`](#exclusion_unknown_tenant) | An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. |
+| [`exclusion_unknown_tenant`](#exclusion_unknown_tenant) | An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. For an entry of `exclusions.toml`, each name of `conditions.tenants` must be a tenant of at least one platform of `match`. |
 | [`exclusion_unsupported`](#exclusion_unsupported) | An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it. |
 | [`exclusion_unused`](#exclusion_unused) | An entry of `.opentide/configurations/exclusions.toml` targets no rule block: no rule has a block for a platform of its `match` that meets its `rules`, `flags` and `status` conditions, so the entry removes nothing. |
 | [`external_id_in_rule`](#external_id_in_rule) | A rule still carries a vendor rule id key, which belongs in deployment state. |
@@ -601,7 +602,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
 | [`sigma_aggregation`](#sigma_aggregation) | A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented. |
 | [`sigma_all_of_them`](#sigma_all_of_them) | A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`. |
-| [`sigma_attribute_type`](#sigma_attribute_type) | A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is `.inf` or `.nan`, or a `timespan` that is not `<n>[smhdMy]`. |
+| [`sigma_attribute_type`](#sigma_attribute_type) | A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is an unquoted date, `.inf`, `.nan`, a number too large for a float or `!!binary` data, a `timespan` that is not `<n>[smhdMy]`, or, anywhere in the file, what YAML cannot load: a date the calendar does not have, or a tag it does not know or that does not fit its value. |
 | [`sigma_comparison_decimal`](#sigma_comparison_decimal) | A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only). |
 | [`sigma_duplicate_key`](#sigma_duplicate_key) | A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test. |
 | [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block, or is one with host bits set (`10.0.0.1/8` for `10.0.0.0/8`). |
@@ -632,6 +633,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
 | [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
 | [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
+| [`splunk_macro_adopted`](#splunk_macro_adopted) | A pull-request run bound a Splunk search macro the tenant's inflight record lists. |
 | [`splunk_macro_args`](#splunk_macro_args) | An argument name of a `[[macros]]` entry is not valid, or is given twice. |
 | [`splunk_macro_arity`](#splunk_macro_arity) | A Splunk rule calls a macro with an argument count that no macro of that name has. |
 | [`splunk_macro_call`](#splunk_macro_call) | A backtick in a Splunk search starts a macro call that is not `name` or `name(arguments)`. |
@@ -644,6 +646,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`splunk_macro_expansion`](#splunk_macro_expansion) | With its macro calls expanded, a Splunk rule's search does not parse. |
 | [`splunk_macro_failed`](#splunk_macro_failed) | Splunk refused a search macro's write, so the saved searches that call it are held back. |
 | [`splunk_macro_in_use`](#splunk_macro_in_use) | A Splunk search macro to retire is still called. |
+| [`splunk_macro_lookup_failed`](#splunk_macro_lookup_failed) | A pull-request run could not read the stanza of a Splunk search macro it would create, so it did not create it. |
 | [`splunk_macro_managed`](#splunk_macro_managed) | A Splunk search macro to retire is shipped by an app, so it is not deleted. |
 | [`splunk_macro_name`](#splunk_macro_name) | A `[[macros]]` entry's `name` is not a Splunk macro name. |
 | [`splunk_macro_name_taken`](#splunk_macro_name_taken) | A Splunk search macro deploy would create is already on the tenant, and the state file does not record it. |
@@ -669,6 +672,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_falco_changed`](#sysdig_falco_changed) | A Falco entry on the tenant was changed since the last deploy, and deploy overwrites it. |
 | [`sysdig_falco_config`](#sysdig_falco_config) | A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` has a shape the entry does not allow. |
 | [`sysdig_falco_duplicate`](#sysdig_falco_duplicate) | Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant. |
+| [`sysdig_falco_entry_adopted`](#sysdig_falco_entry_adopted) | A pull-request run bound a Falco macro or list by the id the tenant's inflight record names. |
+| [`sysdig_falco_entry_duplicated`](#sysdig_falco_entry_duplicated) | A pull-request run found more than one Falco entry it could take for a macro or list, and wrote nothing. |
+| [`sysdig_falco_entry_lookup_failed`](#sysdig_falco_entry_lookup_failed) | A pull-request run could not look a Falco macro or list up by name, so it did not create it. |
 | [`sysdig_falco_failed`](#sysdig_falco_failed) | Sysdig refused a Falco entry's write, so the rules that name it are held back. |
 | [`sysdig_falco_file_moved`](#sysdig_falco_file_moved) | The workspace still has `platforms/sysdig-falco.toml`, whose Falco macros and lists now belong in `platforms/sysdig.toml`. |
 | [`sysdig_falco_in_use`](#sysdig_falco_in_use) | A Falco base to delete is still named, or Sysdig refused the delete. |
@@ -1863,6 +1869,37 @@ configurations:
 ### How to fix
 
 Run `opentide migrate carbon-black-report --apply`, or delete the key. On its next deploy the rule creates its own report and takes its IOC out of the report it shared, which is deleted once its last IOC has left.
+
+## carbon_black_tenant_watchlist_shared
+
+A Carbon Black Cloud block deploys to one watchlist on two tenants of one organization, so both would write one report.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on the rule's `carbon_black_cloud` block (carbon-black-cloud-1.0, 1.10). Two tenants of `platforms/carbon_black_cloud.toml` are of one organization when their `setup.url` (scheme and host in any case; a trailing `/`, surrounding white space, the default port and a host's trailing `.` ignored) and `setup.org_key` are equal; `validate` compares them as written, so two tenants that name the same `$VARIABLE` are equal. A tenant's watchlist is the block's `watchlist`, else its `setup.watchlist`, after the platform's modifiers. A pull-request run on the staging tenant would overwrite production's report, and retiring its copy would delete it. One finding per rule names the first two such tenants and the watchlist. `opentide deploy` refuses the rule on both tenants with the same code, before any write; it compares `url` and `org_key` as the run resolves them, else as written.
+
+### Example
+
+```toml
+# platforms/carbon_black_cloud.toml
+[[tenants]]
+name = "production"
+
+[tenants.setup]
+url = "https://defense.conferdeploy.net"
+org_key = "$CBC_ORG_KEY"
+watchlist = "opentide"
+
+[[tenants]]
+name = "staging"
+
+[tenants.setup]
+url = "https://defense.conferdeploy.net"
+org_key = "$CBC_ORG_KEY"
+watchlist = "opentide"          # the same watchlist
+```
+
+### How to fix
+
+Give one of the tenants its own watchlist (its `setup.watchlist`, or a modifier that sets the block's `watchlist` there), or limit the block's `tenants` to one of them.
 
 ## cbc_unknown_field
 
@@ -5757,11 +5794,11 @@ Set a date within a year, and renew it when it comes if the exclusion is still n
 
 ## exclusion_missing_expiry
 
-An exclusion limited to some tenants has no `expires`.
+An exclusion limited to some tenants, or an entry of `exclusions.toml`, has no `expires`.
 
-Severity: error. Reported by `opentide validate` (check `schema`).
+Severity: error. Reported by `opentide validate`: check `schema` for a rule's entry, `configuration` for an entry of `exclusions.toml`.
 
-A tenant-scoped exclusion is temporary by definition. One without `tenants` may stay without a date.
+A tenant-scoped exclusion is temporary by definition. One of a rule block without `tenants` may stay without a date; an entry of `exclusions.toml` always needs one.
 
 ### Example
 
@@ -5873,7 +5910,7 @@ flags = ["network-scan"]
 
 ## exclusion_unknown_tenant
 
-An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there.
+An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. For an entry of `exclusions.toml`, each name of `conditions.tenants` must be a tenant of at least one platform of `match`.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
@@ -11554,7 +11591,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_attribute_type
 
-A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is `.inf` or `.nan`, or a `timespan` that is not `<n>[smhdMy]`.
+A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is an unquoted date, `.inf`, `.nan`, a number too large for a float or `!!binary` data, a `timespan` that is not `<n>[smhdMy]`, or, anywhere in the file, what YAML cannot load: a date the calendar does not have, or a tag it does not know or that does not fit its value.
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -12084,6 +12121,22 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
+## splunk_macro_adopted
+
+A pull-request run bound a Splunk search macro the tenant's inflight record lists.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml`, in a pull or merge request run (splunk-macros 1.2, "Pull-request staging"). The tenant's state file does not record the macro's identity (app, name, arity), and its inflight record (`.opentide/inflight/splunk-macros/<tenant>.json`) does, whatever change put it there. Deploy read the stanza in its app, updated it when it differed, and added this run's change to the record's entry. The state file was not written.
+
+### Example
+
+```text illustrative
+splunk_macro_adopted: the macro 'corp_hosts' in app search on tenant prod is bound by the inflight record; this run's change is listed on it
+```
+
+### How to fix
+
+Nothing: this is how a staging run finds what an earlier run staged. The macro is folded into the state file after the merge, and `opentide deploy retire-staging` deletes it once no open or merged change holds it.
+
 ## splunk_macro_args
 
 An argument name of a `[[macros]]` entry is not valid, or is given twice.
@@ -12277,6 +12330,22 @@ splunk_macro_in_use: the macro 'corp_old' in app search is still called by: save
 
 Change or remove each caller, deploy, then retire the macro.
 
+## splunk_macro_lookup_failed
+
+A pull-request run could not read the stanza of a Splunk search macro it would create, so it did not create it.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` entry of `.opentide/configurations/platforms/splunk.toml`, in a pull or merge request run (splunk-macros 1.2, "Pull-request staging"), for a macro that neither the tenant's state file nor its inflight record lists. The read of its stanza in its app, which tells whether the tenant already holds it, failed with an answer other than not-found. A create sent without it could take a stanza that is someone else's, so none is sent and nothing is written.
+
+### Example
+
+```text illustrative
+splunk_macro_lookup_failed: the read of the macro 'corp_hosts' in app search on tenant prod failed (HTTP 500); nothing was created
+```
+
+### How to fix
+
+Rerun once the tenant answers. A refused token or an unreachable tenant is reported by its own code on the tenant's other calls too.
+
 ## splunk_macro_managed
 
 A Splunk search macro to retire is shipped by an app, so it is not deleted.
@@ -12324,6 +12393,8 @@ splunk_macro_name_taken: the macro 'corp_hosts' in app search is on tenant prod 
 ### How to fix
 
 Rename the entry, or adopt the macro: record it by hand in `.opentide/states/splunk-macros/<tenant>.json` as `{app, name, arity, owner, sharing}`. The next deploy then updates it like any macro it wrote.
+
+In a pull or merge request run, a macro the tenant's inflight record lists is the workspace's, not this code (`splunk_macro_adopted`). A stanza neither file names is still this code, and the message names the tenant and says what to do: it may be one an earlier run of this change created without publishing its record, from a fork's pipeline for example. Rerun from a branch of the repository instead of a fork, or delete the macro on the staging tenant and rerun.
 
 ## splunk_macro_not_deployed
 
@@ -12677,6 +12748,54 @@ sysdig_falco_duplicate: the list 'ci_runners' is defined for tenant 'sysdig-eu3'
 
 Give each variant of a name its own tenants (`tenants = ["sysdig-eu3"]` in one entry, `["sysdig-us2"]` in the other), merge the two, or set `enabled = false` on the one you do not want.
 
+## sysdig_falco_entry_adopted
+
+A pull-request run bound a Falco macro or list by the id the tenant's inflight record names.
+
+Severity: warning, logged only: it does not raise the warnings exit code. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml`, in a pull or merge request run (sysdig-falco 1.3, "Pull-request staging"). The tenant's state file does not bind the entry, and its inflight record (`.opentide/inflight/sysdig-falco/<tenant>.json`) does, whatever change put it there: a rerun of this change, or another open change that staged the same entry. Deploy read the entry by that id, checked it is the same kind, name and append flag and not managed by Sysdig, updated it when it differed, and added this run's change to the entry's `changes`. The state file was not written.
+
+### Example
+
+```text illustrative
+sysdig_falco_entry_adopted: the macro 'noisy_shell' on tenant eu3 is bound by the inflight record (id 7); this run's change is listed on it
+```
+
+### How to fix
+
+Nothing: this is how a staging run finds what an earlier run staged. The entry is folded into the state file after the merge, and `opentide deploy retire-staging` deletes it once no open or merged change holds it.
+
+## sysdig_falco_entry_duplicated
+
+A pull-request run found more than one Falco entry it could take for a macro or list, and wrote nothing.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml`, in a pull or merge request run (sysdig-falco 1.3, "Pull-request staging"), for an entry that neither the tenant's state file nor its inflight record binds. Before its create, the lookup (`GET /api/secure/falco/macros/groups?name=<name>`, or `lists`) found two or more bases of the name, or, for an append, an append of the same text that no file binds. The run cannot tell which is this change's, so it neither creates another nor takes one. The message names every id.
+
+### Example
+
+```text illustrative
+sysdig_falco_entry_duplicated: the tenant eu3 holds more than one macro 'noisy_shell' that no state binds (ids 9, 10); nothing was written
+```
+
+### How to fix
+
+Delete the extra entries in Sysdig on the staging tenant, keeping the one to use, and rerun. To keep one, write its id into the tenant's state file, or let the next run create a fresh one once none is left.
+
+## sysdig_falco_entry_lookup_failed
+
+A pull-request run could not look a Falco macro or list up by name, so it did not create it.
+
+Severity: error. Reported by `opentide deploy` on a `[[macros]]` or `[[lists]]` entry of `.opentide/configurations/platforms/sysdig.toml`, in a pull or merge request run (sysdig-falco 1.3, "Pull-request staging"), for an entry that neither the tenant's state file nor its inflight record binds. The lookup that tells whether the tenant already holds the entry (`GET /api/secure/falco/macros/groups?name=<name>`, or `lists`) failed. A create sent without it could make a second entry, so none is sent and nothing is written.
+
+### Example
+
+```text illustrative
+sysdig_falco_entry_lookup_failed: the lookup of the macro 'noisy_shell' on tenant eu3 failed (HTTP 502); nothing was created
+```
+
+### How to fix
+
+Rerun once the tenant answers. A refused token or an unreachable tenant is reported by its own code on the tenant's other calls too.
+
 ## sysdig_falco_failed
 
 Sysdig refused a Falco entry's write, so the rules that name it are held back.
@@ -12756,6 +12875,8 @@ sysdig_falco_name_taken: the list 'ci_runners' is already defined on the tenant 
 ### How to fix
 
 Make the entry an append (`append = true`) to the base the tenant has, rename it, or adopt the existing entry by writing it into the tenant's state file `.opentide/states/sysdig-falco/<tenant>.json` as `{"append": false, "id": "5120", "kind": "list", "name": "ci_runners"}`; the next deploy reads it and updates it from then on.
+
+In a pull or merge request run, an entry the tenant's inflight record binds is the workspace's, not this code (`sysdig_falco_entry_adopted`). A base neither file binds is still this code, and the message names the tenant and says what to do: it may be one an earlier run of this change created without publishing its record, from a fork's pipeline for example. Rerun from a branch of the repository instead of a fork, or delete it in Sysdig on the staging tenant and rerun.
 
 ## sysdig_falco_not_deployed
 

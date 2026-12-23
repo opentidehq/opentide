@@ -6,8 +6,8 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, the `exclusion_*` errors (warnings `exclusion_expiring`, `exclusion_expired`), every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
-//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `carbon_black_tenant_watchlist_shared`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, the `exclusion_*` errors (warnings `exclusion_expiring`, `exclusion_expired`, `exclusion_unused`), every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
+//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `exclusions.toml`'s `exclusion_invalid`, `exclusion_targets`, `exclusion_duplicate`, `exclusion_missing_expiry`, `exclusion_field`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
 //! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
@@ -142,6 +142,7 @@ impl Check {
                 "signal_tlp",
                 opentide_schema::objects::platform::carbon_black::REPORT_REMOVED,
                 opentide_schema::objects::platform::carbon_black::REPORT_COLLISION,
+                opentide_schema::objects::platform::carbon_black::TENANT_WATCHLIST_SHARED,
                 "exabeam_name_duplicate",
                 "google_secops_name_duplicate",
                 "deployment_state_uuid_mismatch",
@@ -182,6 +183,12 @@ impl Check {
                 "unknown_key",
                 "schema_validation",
                 "promotion_target_unknown",
+                // What `exclusions.toml` gets wrong on its own.
+                codes::EXCLUSION_INVALID,
+                codes::EXCLUSION_TARGETS,
+                codes::EXCLUSION_DUPLICATE,
+                codes::EXCLUSION_MISSING_EXPIRY,
+                codes::EXCLUSION_FIELD,
                 "modifier_legacy_syntax",
                 "modifier_invalid",
                 // A `[[modifiers]]` entry of `platforms/carbon_black_cloud.toml`
@@ -223,6 +230,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "binding_requires_1_1",
     "carbon_black_report_collision",
     "carbon_black_report_removed",
+    "carbon_black_tenant_watchlist_shared",
     "chaining_relation_deprecated",
     "chaining_relation_unknown",
     "compile_empty_block",
@@ -246,14 +254,17 @@ pub const VALIDATION_CODES: &[&str] = &[
     "exclusion_duplicate",
     "exclusion_expired",
     "exclusion_expiring",
+    "exclusion_field",
     "exclusion_invalid",
     "exclusion_let",
     "exclusion_lifetime",
     "exclusion_missing_expiry",
     "exclusion_not_a_filter",
     "exclusion_query",
+    "exclusion_targets",
     "exclusion_unknown_tenant",
     "exclusion_unsupported",
+    "exclusion_unused",
     "external_id_in_rule",
     "external_id_shape",
     "falco_append_condition",
@@ -1049,32 +1060,6 @@ fn harfanglab_name_duplicates(
         .collect()
 }
 
-/// The `[[modifiers]]` of `platforms/carbon_black_cloud.toml` that load
-/// (`platforms` the resolved configuration's table), for the tenants
-/// `tenants`: a modifier may set the block's `watchlist` per tenant.
-fn carbon_black_modifiers(
-    platforms: Option<opentide_schema::tree::Node<'_>>,
-    tenants: &[opentide_schema::objects::platform::carbon_black::ConfiguredTenant],
-) -> Vec<opentide_schema::configuration::modifiers::Modifier> {
-    use opentide_schema::configuration::modifiers::{Scope, read};
-    let Some(listed) = platforms
-        .and_then(|platforms| platforms.get("carbon_black_cloud"))
-        .and_then(|platform| platform.get("modifiers"))
-    else {
-        return Vec::new();
-    };
-    let names: Vec<String> = tenants.iter().map(|tenant| tenant.name.clone()).collect();
-    read(
-        &opentide_core::json::Json::from_node(listed),
-        Scope {
-            platform: Some(opentide_schema::platforms::PlatformId::CarbonBlackCloud),
-            statuses: None,
-            tenants: Some(&names),
-        },
-    )
-    .0
-}
-
 /// `carbon_black_report_collision`: each rule in `work` whose Carbon Black
 /// Cloud report another rule deploys onto too (the same title, the same
 /// watchlist on a tenant both reach, `tenants` the configured ones, after the
@@ -1114,6 +1099,50 @@ fn report_collisions(
             .at(["configurations".to_owned(), "carbon_black_cloud".to_owned()])
             .suggest(Some(suggestion))
             .with("value", target.title.as_str());
+            diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
+            Some(diagnostic)
+        })
+        .collect()
+}
+
+/// `carbon_black_tenant_watchlist_shared`: each rule in `work` whose Carbon
+/// Black Cloud block resolves to one watchlist on two of the `tenants` that
+/// are one of the `organizations` (the same console `url` and `org_key`), on
+/// its block: both would write one report. One finding per rule, naming the
+/// first such pair. A tenant without both as text is not counted; deploy
+/// decides with the resolved values.
+fn shared_watchlists(
+    index: &Index,
+    work: &[Subject<'_>],
+    tenants: &[opentide_schema::objects::platform::carbon_black::ConfiguredTenant],
+    modifiers: &[opentide_schema::configuration::modifiers::Modifier],
+    organizations: &HashMap<String, opentide_schema::objects::platform::carbon_black::Organization>,
+) -> Vec<Diagnostic> {
+    use opentide_schema::objects::platform::carbon_black::{
+        TENANT_WATCHLIST_SHARED, report_target, shared_watchlist_message,
+    };
+    let Some(rules) = index.objects.get("rule") else {
+        return Vec::new();
+    };
+    let one_org = |tenant: &str, other: &str| {
+        organizations
+            .get(tenant)
+            .zip(organizations.get(other))
+            .is_some_and(|(mine, theirs)| mine.same(theirs))
+    };
+    work.iter()
+        .filter(|subject| subject.family == "rule")
+        .filter_map(|subject| {
+            let target = report_target(rules.get(subject.uuid)?.root()?)?;
+            let shared = target.shared_watchlists(tenants, modifiers, one_org);
+            let first = shared.first()?;
+            let (message, suggestion) = shared_watchlist_message(first);
+            let mut diagnostic = Diagnostic::error(TENANT_WATCHLIST_SHARED, message)
+                .object(subject.uuid, "rule")
+                .file(subject.path)
+                .at(["configurations".to_owned(), "carbon_black_cloud".to_owned()])
+                .suggest(Some(suggestion))
+                .with("value", first.watchlist.as_str());
             diagnostic.yaml_line = subject.document.locator().yaml_line(&diagnostic.field_path);
             Some(diagnostic)
         })
@@ -2941,8 +2970,19 @@ impl<'a> Run<'a> {
             let platforms = self.ws.configuration().resolved.get("platforms");
             let tenants =
                 opentide_schema::objects::platform::carbon_black::configured_tenants(platforms);
-            let modifiers = carbon_black_modifiers(platforms, &tenants);
+            let modifiers = opentide_schema::objects::platform::carbon_black::configured_modifiers(
+                platforms, &tenants,
+            );
             issues.extend(report_collisions(index, groups, work, &tenants, &modifiers));
+            let organizations =
+                opentide_schema::objects::platform::carbon_black::organizations(platforms);
+            issues.extend(shared_watchlists(
+                index,
+                work,
+                &tenants,
+                &modifiers,
+                &organizations,
+            ));
             issues.extend(datadog_rule_references(index, work));
         }
     }

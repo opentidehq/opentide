@@ -230,7 +230,7 @@ fn attribute(ctx: &Ctx, kind: Document, top: &Top, sink: &mut Sink) {
                 sink.error(
                     codes::SIGMA_ATTRIBUTE_TYPE,
                     s.span,
-                    format!("`id` must be a UUID, not `{}`", s.text),
+                    format!("`id` must be a UUID, not `{}`", s.shown()),
                 );
             }
         }
@@ -266,8 +266,10 @@ fn attribute(ctx: &Ctx, kind: Document, top: &Top, sink: &mut Sink) {
         "tags" => {
             for tag in strings(top, &shape, false, sink) {
                 if !has_namespace(&tag.text) {
-                    let message =
-                        format!("the tag `{}` has no namespace (`namespace.name`)", tag.text);
+                    let message = format!(
+                        "the tag `{}` has no namespace (`namespace.name`)",
+                        tag.shown()
+                    );
                     // pySigma refuses such a tag; HarfangLab's model takes free-form
                     // tags (`ransomware`) and its own loader is not public, so under
                     // its dialect the departure is a warning (sigma-1.0, diagnostics).
@@ -304,7 +306,7 @@ fn enumerated(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Si
             format!(
                 "`{}` is `{}`, which is not one of {}",
                 top.name,
-                s.text,
+                s.shown(),
                 allowed.join(", ")
             ),
         );
@@ -328,15 +330,8 @@ fn boolean(top: &Top, shape: &Shape, sink: &mut Sink) {
 /// text `YYYY/M/D`, which pySigma also accepts, is a warning.
 fn date(top: &Top, shape: &Shape, sink: &mut Sink) {
     match shape {
-        Shape::Scalar(s) if s.ty == Type::Timestamp => {
-            if !valid_calendar_date(&s.text) {
-                sink.error(
-                    codes::SIGMA_ATTRIBUTE_TYPE,
-                    s.span,
-                    format!("`{}` is not a calendar date: `{}`", top.name, s.text),
-                );
-            }
-        }
+        // One the calendar does not have is the walk's finding (`model::load_fault`).
+        Shape::Scalar(s) if s.ty == Type::Timestamp => {}
         Shape::Scalar(s) if s.ty == Type::Str => {
             if iso_date(&s.text) {
                 return;
@@ -347,7 +342,8 @@ fn date(top: &Top, shape: &Shape, sink: &mut Sink) {
                     s.span,
                     format!(
                         "`{}` is `{}`: the specification's form is YYYY-MM-DD",
-                        top.name, s.text
+                        top.name,
+                        s.shown()
                     ),
                 );
             } else {
@@ -356,7 +352,8 @@ fn date(top: &Top, shape: &Shape, sink: &mut Sink) {
                     s.span,
                     format!(
                         "`{}` must be a date, YYYY-MM-DD, not `{}`",
-                        top.name, s.text
+                        top.name,
+                        s.shown()
                     ),
                 );
             }
@@ -381,10 +378,9 @@ fn iso_date(text: &str) -> bool {
     b.len() == 10 && valid_calendar_date(text) && b.get(4) == Some(&b'-') && b.get(7) == Some(&b'-')
 }
 
-/// The year, month and day of `YYYY-M-D` (YAML's timestamp, a time after it ignored) exist.
+/// The year, month and day of `YYYY-M-D` exist.
 fn valid_calendar_date(text: &str) -> bool {
-    let date = text.split([' ', 'T']).next().unwrap_or("");
-    let mut parts = date.split('-');
+    let mut parts = text.split('-');
     let (Some(y), Some(m), Some(d), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
@@ -393,15 +389,7 @@ fn valid_calendar_date(text: &str) -> bool {
     let (Ok(y), Ok(m), Ok(d)) = (y.parse::<u32>(), m.parse::<u32>(), d.parse::<u32>()) else {
         return false;
     };
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let days = match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=days).contains(&d)
+    (1..=resolve::days_in_month(y, m)).contains(&d)
 }
 
 /// `YYYY/M/D`.
@@ -484,7 +472,7 @@ fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink)
                         sink.error(
                             codes::SIGMA_ATTRIBUTE_TYPE,
                             s.span,
-                            format!("a related `id` must be a UUID, not `{}`", s.text),
+                            format!("a related `id` must be a UUID, not `{}`", s.shown()),
                         );
                     }
                 }
@@ -500,7 +488,7 @@ fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink)
                             s.span,
                             format!(
                                 "a related `type` is derived, obsolete, merged, renamed or similar, not `{}`",
-                                s.text
+                                s.shown()
                             ),
                         );
                     }
@@ -621,7 +609,7 @@ fn correlation(ctx: &Ctx, top: &Top, sink: &mut Sink) {
                     s.span,
                     format!(
                         "the correlation `type` `{}` is not one of {}",
-                        s.text,
+                        s.shown(),
                         allowed.join(", ")
                     ),
                 );
@@ -708,7 +696,7 @@ fn timespan(top: &Top, sink: &mut Sink) {
             sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 s.span,
-                format!("the correlation `timespan` is above zero: `{}`", s.text),
+                format!("the correlation `timespan` is above zero: `{}`", s.shown()),
             );
         }
         Shape::Alias(_) => {}
@@ -782,10 +770,11 @@ fn condition(top: &Top, needs_field: bool, sink: &mut Sink) {
             n if COMPARISONS.contains(&n) => {
                 comparisons += 1;
                 match &value {
-                    Shape::Scalar(s) if s.is_not_finite() => sink.error(
+                    // An integer past what a float holds is a count: pySigma keeps it as one.
+                    Shape::Scalar(s) if s.ty == Type::Float && s.is_not_finite() => sink.error(
                         codes::SIGMA_ATTRIBUTE_TYPE,
                         s.span,
-                        format!("`{n}` compares with a finite number, not `{}`", s.text),
+                        format!("`{n}` compares with a finite number, not `{}`", s.shown()),
                     ),
                     Shape::Scalar(s) if s.ty.is_number() => {}
                     Shape::Alias(_) => {}
@@ -1047,7 +1036,12 @@ mod tests {
         for text in ["1900-02-29", "2023-02-29"] {
             assert_eq!(
                 typed(&format!("date: {text}")),
-                one(&format!("`date` is not a calendar date: `{text}`"), text),
+                one(
+                    &format!(
+                        "`{text}` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text"
+                    ),
+                    text
+                ),
                 "{text}"
             );
         }

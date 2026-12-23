@@ -9,6 +9,10 @@
 //! through [`WriteFs`]: a file is replaced only while it still holds what was
 //! read, through a temporary file renamed over it.
 
+mod scratch;
+
+pub use scratch::Scratch;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io;

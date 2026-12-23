@@ -33,6 +33,7 @@ use opentide_connectors::drift::policy::{Direction, Policy};
 use opentide_connectors::{Environment, Registry};
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::state::shard::StateError;
 use opentide_workspace::{OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
 
@@ -46,6 +47,7 @@ use crate::render::text::Text;
 
 pub mod inflight;
 mod kinds;
+pub(crate) use kinds::STAGED;
 pub mod markdown;
 pub mod split;
 
@@ -404,9 +406,40 @@ fn body_for(item: &Json, tenant: &str) -> Json {
 
 /// The id a deploy addresses the rule by on the tenant: the vendor id
 /// deployment state records, for a platform that keeps one; the rule's
-/// UUID otherwise.
+/// UUID otherwise. The shard alone: [`seen_remote_id`] reads the inflight
+/// id record too.
 pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
-    let recorded = || {
+    seen_remote_id(root, expected, false).unwrap_or_default()
+}
+
+/// [`remote_id`] as a run sees it: on a tenant whose state is the inflight
+/// id record too (*records*: one that accepts only `PREVIEW`,
+/// deployment-state 1.23, "Drift"), the record's binding after the
+/// shard's ([`opentide_workspace::state::inflight::seen_id`]).
+///
+/// # Errors
+///
+/// *records*, and the shard or the record does not read: what the tenant
+/// holds the rule under is not known.
+pub(crate) fn seen_remote_id(
+    root: &Path,
+    expected: &Expected,
+    records: bool,
+) -> Result<Option<String>, StateError> {
+    let uuid = || Some(expected.uuid.clone());
+    if !opentide_workspace::state::stores_ids(&expected.platform) {
+        return Ok(uuid());
+    }
+    let recorded = if records {
+        opentide_workspace::state::inflight::seen_id(
+            &OsFs,
+            root,
+            &expected.uuid,
+            &expected.platform,
+            &expected.tenant,
+            true,
+        )?
+    } else {
         opentide_compile::plan::state_id(
             &OsFs,
             root,
@@ -415,10 +448,7 @@ pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
             &expected.tenant,
         )
     };
-    let uuid = || Some(expected.uuid.clone());
-    if !opentide_workspace::state::stores_ids(&expected.platform) {
-        return uuid();
-    }
+    let recorded = || recorded.clone();
     // HarfangLab keeps a YARA file's id alone: a Sigma rule is addressed by
     // its uuid. A YARA file with no recorded id is read under its uuid, which
     // the tenant never keeps as a file's id, and the auditor finds it by its
@@ -427,14 +457,16 @@ pub(crate) fn remote_id(root: &Path, expected: &Expected) -> Option<String> {
     // write at all, `[]`).
     if expected.platform == opentide_compile::harfanglab::PLATFORM {
         use opentide_compile::harfanglab::Kind;
-        return match opentide_connectors::harfanglab::expectation(&expected.body) {
-            Some((Kind::Sigma, _)) => uuid(),
-            Some((Kind::Yara, _)) => recorded().or_else(uuid),
-            None if expected.action == "delete" => recorded().or_else(uuid),
-            None => recorded(),
-        };
+        return Ok(
+            match opentide_connectors::harfanglab::expectation(&expected.body) {
+                Some((Kind::Sigma, _)) => uuid(),
+                Some((Kind::Yara, _)) => recorded().or_else(uuid),
+                None if expected.action == "delete" => recorded().or_else(uuid),
+                None => recorded(),
+            },
+        );
     }
-    recorded()
+    Ok(recorded())
 }
 
 /// Whether *rule* is a HarfangLab YARA rule read under *id* with no binding: its uuid, which
@@ -1272,10 +1304,25 @@ fn audit_all(
     let host = cx.host();
     let environment = Environment::from_pairs(host.env.iter());
     let mut by_tenant: IndexMap<(String, String), Vec<&Expected>> = IndexMap::new();
+    let mut findings = Vec::new();
     for rule in expected {
+        let records = inflight::takes_shards(owned, &rule.platform, &rule.tenant);
+        let id = match seen_remote_id(root, rule, records) {
+            Ok(id) => id,
+            // What the tenant holds the rule under is not known: nothing is
+            // read for it.
+            Err(error) => {
+                findings.extend(unchecked(
+                    &[rule],
+                    "unreadable",
+                    &format!("{} ({})", error.message, error.code),
+                ));
+                continue;
+            }
+        };
         // A disable or a delete with no id recorded: nothing is known to
         // exist there, and the plan sends nothing.
-        if matches!(rule.action.as_str(), "delete" | "disable") && remote_id(root, rule).is_none() {
+        if matches!(rule.action.as_str(), "delete" | "disable") && id.is_none() {
             continue;
         }
         by_tenant
@@ -1297,7 +1344,6 @@ fn audit_all(
             auditor.begin_run();
         }
     }
-    let mut findings = Vec::new();
     for ((platform, tenant), rules) in by_tenant {
         let auditor = registry
             .get(&platform)
@@ -1314,7 +1360,7 @@ fn audit_all(
             &rules,
             auditor,
             &environment,
-            root,
+            (root, inflight::takes_shards(owned, &platform, &tenant)),
             host,
             shards,
             versions,
@@ -1423,6 +1469,9 @@ impl Opened {
 pub(crate) struct Reads<'a> {
     pub(crate) auditor: &'a dyn Auditor,
     pub(crate) root: &'a Path,
+    /// Whether the tenant's state is the inflight id record too, read after
+    /// the shard ([`seen_remote_id`]); never for a deploy's verification.
+    pub(crate) records: bool,
     pub(crate) host: Host<'a>,
     /// The inflight shards a `drifted` rule is compared with too; none for a
     /// deploy's verification.
@@ -1447,7 +1496,7 @@ fn audit_tenant(
     rules: &[&Expected],
     auditor: &dyn Auditor,
     environment: &Environment,
-    root: &Path,
+    (root, records): (&Path, bool),
     host: Host<'_>,
     shards: &inflight::Inflight,
     versions: &GraylogVersions<'_>,
@@ -1466,12 +1515,14 @@ fn audit_tenant(
         Ok(opened) => opened,
         Err(error) => return unchecked(rules, "not_reached", &error.reason()),
     };
-    let id_of = |rule: &Expected| remote_id(root, rule);
+    // A record that does not read was reported before the tenant was opened.
+    let id_of = |rule: &Expected| seen_remote_id(root, rule, records).unwrap_or_default();
     read_tenant(
         &opened,
         &Reads {
             auditor,
             root,
+            records,
             host,
             shards: Some(shards),
             versions,
@@ -1563,7 +1614,7 @@ fn read_rule(
     id: &str,
 ) -> Result<Finding, AuditError> {
     let context = opened.context();
-    let recorded = recorded_of(reads.root, reads.platform, reads.tenant, rule);
+    let recorded = recorded_of(reads, rule);
     let request = request_for(rule, id);
     let Audit {
         found,
@@ -1601,7 +1652,7 @@ fn read_rule(
             .and_then(|shards| shards.of(rule))
             .filter(|shard| !shard.added)
     {
-        let recorded = recorded_of(reads.root, reads.platform, reads.tenant, &shard.expected);
+        let recorded = recorded_of(reads, &shard.expected);
         let held = read_one(
             reads.auditor,
             context,
@@ -1743,22 +1794,41 @@ fn identifiers(tenant: &opentide_connectors::Tenant) -> Vec<String> {
     found
 }
 
-/// What deployment state records beside the rule's id on the tenant, for the
-/// platform whose verdict needs it (Sysdig: the policies deploy recorded for
-/// the rule); `None` for the others, and when the shard holds no readable
-/// binding. Read only.
+/// What deployment state records beside the rule's id on the tenant of
+/// *reads*, for the platform whose verdict needs it (Sysdig: the policies
+/// deploy recorded for the rule), from the binding the tenant's id is read
+/// from ([`seen_remote_id`]); `None` for the others, and when no readable
+/// binding holds it. Read only.
 fn recorded_of(
+    reads: &Reads<'_>,
+    rule: &Expected,
+) -> Option<opentide_workspace::state::sysdig::Recorded> {
+    recorded_in(
+        reads.root,
+        reads.platform,
+        reads.tenant,
+        rule,
+        reads.records,
+    )
+}
+
+/// [`recorded_of`] *rule* on *tenant* of *platform*, the inflight id record
+/// read after the shard when the tenant's state is the record too
+/// (*records*).
+pub(crate) fn recorded_in(
     root: &Path,
     platform: &str,
     tenant: &str,
     rule: &Expected,
+    records: bool,
 ) -> Option<opentide_workspace::state::sysdig::Recorded> {
     if platform != opentide_workspace::state::sysdig::PLATFORM {
         return None;
     }
-    opentide_workspace::state::shard::Shard::load(&OsFs, root, &rule.uuid)
-        .ok()?
-        .sysdig_recorded(tenant)
+    opentide_workspace::state::inflight::seen_sysdig(&OsFs, root, &rule.uuid, tenant, records)
+        .ok()
+        .flatten()
+        .map(|binding| binding.recorded)
 }
 
 /// One read, on the shared runtime, Ctrl-C watched.

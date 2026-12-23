@@ -453,6 +453,141 @@ fn carbon_black_updates_the_report_with_the_documented_requests() {
     assert_eq!(sent.result.status, Status::Completed);
 }
 
+const CBC_SHARED_UUID: &str = "00000000-0000-4000-8003-000000000006";
+
+/// A Carbon Black Cloud workspace of the tenants `lab` ([`CBC_SETUP`]) and
+/// `prod` (its setup lines *prod*), and one rule whose block adds *block*.
+fn cbc_two_tenants(prod: &str, block: &str) -> tempfile::TempDir {
+    let ws = workspace(
+        "carbon_black_cloud",
+        "lab",
+        CBC_SETUP,
+        &[(
+            "shared.yaml",
+            rule(
+                "Shared watchlist rule",
+                CBC_SHARED_UUID,
+                "A rule.",
+                &format!(
+                    "  carbon_black_cloud:\n    status: STAGING\n    query: process_name:cmd.exe\n{block}"
+                ),
+            ),
+        )],
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/carbon_black_cloud.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[[tenants]]\nname = \"prod\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\
+         [tenants.setup]\nssl = true\ntoken = \"$CBC_TOKEN\"\n{prod}"
+    ));
+    std::fs::write(&config, text).unwrap();
+    ws
+}
+
+/// A block that resolves to one watchlist on two tenants of one organization
+/// (an equal console `url`, scheme and host compared case-insensitively and
+/// a trailing `/` ignored, and an equal `org_key`) is refused on both with
+/// `carbon_black_tenant_watchlist_shared`, before any write
+/// (platform-carbon-black-cloud 1.10): the message names both tenants and
+/// the watchlist, and the run fails.
+#[test]
+fn carbon_black_refuses_a_watchlist_two_tenants_of_one_organization_share() {
+    let env = Env::from_pairs([
+        ("CBC_TOKEN".to_owned(), "token".to_owned()),
+        ("CBC_PROD_URL".to_owned(), "https://cbc.invalid".to_owned()),
+    ]);
+    for (prod, block, watchlist) in [
+        (
+            "url = \"https://cbc.invalid\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+            "",
+            "opentide",
+        ),
+        (
+            "url = \"HTTPS://CBC.Invalid//\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+            "",
+            "opentide",
+        ),
+        // Each tenant's own watchlist, but the block's on both.
+        (
+            "url = \"https://cbc.invalid/\"\norg_key = \"ORGKEY01\"\nwatchlist = \"prod\"\n",
+            "    watchlist: shared\n",
+            "shared",
+        ),
+        // A url only this run resolves, to the same console.
+        (
+            "url = \"$CBC_PROD_URL\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+            "",
+            "opentide",
+        ),
+    ] {
+        let ws = cbc_two_tenants(prod, block);
+        let (registry, seen) = scripted("carbon_black_cloud", Vec::new());
+        let (sent, _) = deploy(ws.path(), "carbon_black_cloud", &env, &registry, CBC_NOW);
+        assert!(seen.seen.lock().unwrap().is_empty(), "{prod}");
+        let rows = rows(&sent);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for (status, error) in &rows {
+            assert_eq!(status, "failed");
+            let error = error.as_deref().unwrap();
+            assert!(
+                error.starts_with("carbon_black_tenant_watchlist_shared: "),
+                "{error}"
+            );
+            for part in [
+                format!("the watchlist \"{watchlist}\""),
+                "the tenants \"lab\" and \"prod\"".to_owned(),
+            ] {
+                assert!(error.contains(&part), "{part}: {error}");
+            }
+        }
+        assert_eq!(sent.result.status, Status::Failed);
+    }
+}
+
+/// Two tenants of one organization with their own watchlists, or one
+/// watchlist name on two organizations (another `org_key`, another console
+/// host or path), deploy the rule on both.
+#[test]
+fn carbon_black_deploys_a_watchlist_name_no_two_tenants_of_one_organization_share() {
+    let env = Env::from_pairs([("CBC_TOKEN".to_owned(), "token".to_owned())]);
+    for prod in [
+        "url = \"https://cbc.invalid\"\norg_key = \"ORGKEY01\"\nwatchlist = \"prod\"\n",
+        "url = \"https://cbc.invalid\"\norg_key = \"ORGKEY02\"\nwatchlist = \"opentide\"\n",
+        "url = \"https://prod.cbc.invalid\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+        "url = \"https://cbc.invalid/eu\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+    ] {
+        let ws = cbc_two_tenants(prod, "");
+        let (registry, seen) = scripted("carbon_black_cloud", Vec::new());
+        let (sent, _) = deploy(ws.path(), "carbon_black_cloud", &env, &registry, CBC_NOW);
+        assert_eq!(seen.seen.lock().unwrap().len(), 2, "{prod}");
+        assert_eq!(
+            rows(&sent),
+            [("deployed".to_owned(), None), ("deployed".to_owned(), None)],
+            "{prod}"
+        );
+    }
+    // A url this run cannot resolve, written unlike `lab`'s, is compared as
+    // written, as `validate` compares it: `lab` deploys, and `prod` fails
+    // only for its unset variable.
+    let ws = cbc_two_tenants(
+        "url = \"$CBC_PROD_URL\"\norg_key = \"ORGKEY01\"\nwatchlist = \"opentide\"\n",
+        "",
+    );
+    let (registry, seen) = scripted("carbon_black_cloud", Vec::new());
+    let (sent, _) = deploy(ws.path(), "carbon_black_cloud", &env, &registry, CBC_NOW);
+    assert_eq!(seen.seen.lock().unwrap().len(), 1);
+    let rows = rows(&sent);
+    assert!(rows.contains(&("deployed".to_owned(), None)), "{rows:?}");
+    assert!(
+        !rows.iter().any(|(_, error)| error
+            .as_deref()
+            .is_some_and(|error| error.contains("carbon_black_tenant_watchlist_shared"))),
+        "{rows:?}"
+    );
+}
+
 /// A HarfangLab write's answer that says it stored the rule: its `status` list's first entry
 /// is `true` (#4193). An answer without one is a refusal, not a deploy.
 const HARFANGLAB_STORED: &str = r#"{"status": [{"status": true}]}"#;
@@ -547,6 +682,118 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
     assert_eq!(harfanglab_id(ws.path(), YARA), None, "the id is forgotten");
     assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
+/// #4399: the push that merges pull request 41 folds the record's YARA file id
+/// into the shard of a tenant that takes RELEASE, displacing production's
+/// earlier id, not into the record's `duplicates`, where `retire-staging`
+/// would delete the file production now runs; the rule is then updated at that
+/// id, with no create and no delete. The record's id is shaped like a uuid but
+/// is not the rule's, and only the forge's answer displaces: the version
+/// fallback would list it as a duplicate.
+#[test]
+fn harfanglab_a_merged_yara_binding_folds_into_the_shard() {
+    use wiremock::matchers::{method, path};
+    const YARA: &str = "00000000-0000-4000-8003-000000000008";
+    // A YARA file id the tenant gave the change's copy.
+    const FILE: &str = "00000000-0000-4000-8003-0000000000f8";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("PUT"))
+            .and(path(format!("{YARA_FILES}{FILE}/")))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for write in ["POST", "DELETE"] {
+            wiremock::Mock::given(method(write))
+                .respond_with(wiremock::ResponseTemplate::new(204))
+                .expect(0)
+                .mount(&server)
+                .await;
+        }
+    });
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+            server.uri()
+        ),
+        &[(
+            "a-loader.yaml",
+            rule(
+                "HarfangLab YARA Loader",
+                YARA,
+                "Merged.",
+                "  harfanglab:\n    status: PRODUCTION\n    yara:\n      meta:\n        \
+                 context: [file]\n        os: Windows\n      strings: '$a = \"loader\"'\n      \
+                 condition: $a\n",
+            ),
+        )],
+    );
+    let shards = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(
+        shards.join(format!("{YARA}.json")),
+        format!(
+            "{{\"object_uuid\": \"{YARA}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \
+             \"16\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let inflight = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&inflight).unwrap();
+    let record = inflight.join(format!("{YARA}.json"));
+    std::fs::write(
+        &record,
+        format!(
+            "{{\"changes\": {{\"harfanglab\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{YARA}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \"{FILE}\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let states = ws.path().join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+    let env = Env::from_pairs([
+        ("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+    ]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("harfanglab".to_owned()),
+        change_states: Some(states.to_str().unwrap().to_owned()),
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)], "{err}");
+    assert_eq!(sent.result.exit, ExitCode::Success, "{err}");
+    assert_eq!(
+        harfanglab_id(ws.path(), YARA).as_deref(),
+        Some(FILE),
+        "{err}"
+    );
+    // The record keeps only production's displaced id, for `retire-staging`
+    // to delete: nothing under `duplicates`, no binding.
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(
+        kept["displaced"],
+        serde_json::json!({"harfanglab": {"lab": ["16"]}}),
+        "{kept}"
+    );
+    let empty = |key: &str| {
+        kept.get(key)
+            .is_none_or(|value| value.as_object().is_some_and(serde_json::Map::is_empty))
+    };
+    assert!(empty("duplicates") && empty("platforms"), "{kept}");
 }
 
 /// #4224: deploys one HarfangLab YARA rule to a stub tenant whose `SigmaRule/{uuid}/` answers
@@ -9537,9 +9784,17 @@ fn first_request_cases_of_the_middle_platforms() -> Vec<Case> {
         (
             "carbon_black_cloud",
             |credential, address| {
+                // The two tenants are one organization: each takes its own
+                // watchlist, or the rule is refused on both before either
+                // fails (`carbon_black_tenant_watchlist_shared`).
+                let watchlist = if credential.contains("UNSET") {
+                    "opentide-unset"
+                } else {
+                    "opentide"
+                };
                 format!(
                     "url = \"{address}\"\norg_key = \"ORG\"\ntoken = \"{credential}\"\nwatchlist \
-                     = \"opentide\"\n"
+                     = \"{watchlist}\"\n"
                 )
             },
             own(
@@ -12923,6 +13178,18 @@ impl SysdigPolicies {
         }
     }
 
+    /// Adds custom rule *id* named *name*, as an earlier run left it.
+    fn add_rule(&self, id: &str, name: &str) {
+        let rule = Json::parse(&format!(
+            r#"{{"id": {id}, "version": 1, "name": "{name}", "tags": []}}"#
+        ))
+        .unwrap();
+        let mut held = self.0.lock().unwrap();
+        if let Json::Object(rules) = &mut held.0 {
+            rules.insert(id.to_owned(), rule);
+        }
+    }
+
     /// Answers the next *times* rule deletes `500`.
     fn fail_deletes(&self, times: u32) {
         *self.1.lock().unwrap() = times;
@@ -13528,6 +13795,144 @@ fn sysdig_a_pull_request_disable_of_a_shard_rule_replacing_another_writes_nothin
     assert!(writes.is_empty(), "{writes:?}");
 }
 
+/// #4534: a pull request run retires only a rule of its own change. A shard
+/// binding with a replacement of its own pending (42 replacing 41, a
+/// production run's not finished) keeps both rules in a pull request run,
+/// enabled or disabled: neither is deleted.
+#[test]
+fn sysdig_a_pull_request_run_keeps_the_rule_the_shards_binding_replaces() {
+    for status in ["STAGING", "DISABLED"] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule", "Older rule"])]);
+        stand.add_rule("41", "Older rule");
+        let server = stand.mount(&rt);
+        let uuid = "00000000-0000-4000-8099-000000000346";
+        let ws = sysdig_bound(
+            &server,
+            uuid,
+            Some(status),
+            r#"{"id": "42", "name": "Old rule", "policies": [102], "replaces": "41", "replaces_name": "Older rule"}"#,
+        );
+        sysdig_rule_named(ws.path(), uuid, "Old rule", status);
+        let committed = shard_of(ws.path(), uuid);
+        let events = tempfile::tempdir().unwrap();
+        let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(
+            rows(&sent),
+            vec![("deployed".to_owned(), None)],
+            "{status}: {err}"
+        );
+        let mut rules = stand.rules();
+        rules.sort();
+        assert_eq!(rules, ["41", "42"], "{status}: {err}");
+        assert_eq!(shard_of(ws.path(), uuid), committed, "{status}");
+        let deletes: Vec<String> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .filter(|request| request.method.as_str() == "DELETE")
+            .map(|request| request.url.path().to_owned())
+            .collect();
+        assert!(deletes.is_empty(), "{status}: {deletes:?}");
+    }
+}
+
+/// #4534 (sysdig-1.1 1.28): rule 43, which pull request 41 created renaming
+/// the shard's rule 42, is listed by pull request 52 too. Pull request 41's
+/// run with the name taken back takes 42 again but leaves 43 to 52: nothing
+/// is deleted, `sysdig_rule_shared` names 52, and the record keeps the
+/// binding, `replaces` and all, for 52 alone.
+#[test]
+fn sysdig_a_pull_request_rename_taken_back_leaves_a_rule_another_change_holds() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule", "Recorded rule"])]);
+    stand.add_rule("43", "Recorded rule");
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000347";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let change = |number: u64| {
+        format!(
+            "{{\"number\": {number}, \"platform\": \"github\", \"recorded_at\": \
+             \"2026-12-21T10:15:00+00:00\", \"url\": \"https://github.com/o/r/pull/{number}\", \
+             \"version\": 1}}"
+        )
+    };
+    let records = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(
+        records.join(format!("{uuid}.json")),
+        format!(
+            "{{\"changes\": {{\"sysdig\": {{\"lab\": [{}, {}]}}}}, \"object_uuid\": \"{uuid}\", \
+             \"platforms\": {{\"sysdig\": {{\"lab\": {{\"id\": \"43\", \"name\": \"Recorded rule\", \
+             \"policies\": [102], \"replaces\": \"42\", \"replaces_name\": \"Old rule\"}}}}}}, \
+             \"schema\": \"inflight.deployment::1.0\"}}\n",
+            change(41),
+            change(52)
+        ),
+    )
+    .unwrap();
+    sysdig_rule_named(ws.path(), uuid, "Old rule", "STAGING");
+    let committed = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let captured = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let (sent, err) = tracing::subscriber::with_default(subscriber(layer), || {
+        deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0)
+    });
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let shared: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("sysdig_rule_shared"))
+        .collect();
+    assert_eq!(shared.len(), 1, "{log}");
+    assert!(
+        shared[0].contains("https://github.com/o/r/pull/52"),
+        "{log}"
+    );
+    let mut rules = stand.rules();
+    rules.sort();
+    assert_eq!(rules, ["42", "43"]);
+    assert_eq!(shard_of(ws.path(), uuid), committed);
+    let record = record_of(ws.path(), uuid);
+    assert!(record.contains(r#""id": "43""#), "{record}");
+    assert!(record.contains(r#""replaces": "42""#), "{record}");
+    assert!(record.contains("pull/52"), "{record}");
+    assert!(!record.contains("pull/41"), "{record}");
+}
+
 /// Row 3c, rerun (#4232): the pull request's run is repeated from the shard as
 /// committed, which still binds rule 42. It finds rule 43, which the first run
 /// created, by its marker: no second `POST`, no `sysdig_rule_name_taken`. The
@@ -13590,6 +13995,79 @@ fn sysdig_a_kept_rename_is_rerun_and_then_finished_by_production() {
     let shard = shard_of(ws.path(), uuid);
     assert!(shard.contains("\"id\": \"43\""), "{shard}");
     assert!(!shard.contains("replaces"), "{shard}");
+}
+
+/// The Sysdig block of [`sysdig_bound`]'s rule, its status *status*, under
+/// the rule name *name*.
+fn sysdig_rule_named(ws: &Path, uuid: &str, name: &str, status: &str) {
+    std::fs::write(
+        ws.join("objects/rules/a.yaml"),
+        rule(
+            name,
+            uuid,
+            "Recorded.",
+            &format!(
+                "  sysdig:\n    schema: platform::sysdig::1.0\n    status: {status}\n    \
+                 condition: spawned_process and container\n    tags: [container]\n    \
+                 policies: [102]\n"
+            ),
+        ),
+    )
+    .unwrap();
+}
+
+/// #4534 (sysdig-1.1 1.28): a pull request renames rule 42, which the shard
+/// binds, so its run creates rule 43 and records it with `replaces` 42; the
+/// next run takes the name back. It takes 42 again, enabled or disabled, and
+/// retires 43, this change's own rule, which no binding would name any more:
+/// out of policy 102, then deleted. The record keeps no binding for the
+/// change (it is deleted, holding nothing else); the shard is never written.
+#[test]
+fn sysdig_a_pull_request_rename_taken_back_retires_the_changes_rule() {
+    for status in ["STAGING", "DISABLED"] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+        let server = stand.mount(&rt);
+        let uuid = "00000000-0000-4000-8099-000000000345";
+        let ws = sysdig_bound(
+            &server,
+            uuid,
+            Some("STAGING"),
+            r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+        );
+        let committed = shard_of(ws.path(), uuid);
+        let events = tempfile::tempdir().unwrap();
+        let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+        let args = Args {
+            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            all: true,
+            platform: Some("sysdig".to_owned()),
+            keep_deprecated: Some(true),
+            ..Args::default()
+        };
+        let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(stand.rules(), ["42", "43"], "{status}");
+        assert!(
+            record_of(ws.path(), uuid).contains("\"replaces\": \"42\""),
+            "{status}"
+        );
+
+        sysdig_rule_named(ws.path(), uuid, "Old rule", status);
+        let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+        assert_eq!(
+            rows(&sent),
+            vec![("deployed".to_owned(), None)],
+            "{status}: {err}"
+        );
+        assert_eq!(stand.rules(), ["42"], "{status}: {err}");
+        assert!(stand.holding("Recorded rule").is_empty(), "{status}");
+        if status == "STAGING" {
+            assert_eq!(stand.holding("Old rule"), ["102"]);
+        }
+        assert_eq!(shard_of(ws.path(), uuid), committed, "{status}");
+        assert_eq!(record_of(ws.path(), uuid), "", "{status}");
+    }
 }
 
 /// A rename the tenant takes is an update: rule 42 is there, so no row says

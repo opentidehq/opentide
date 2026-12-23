@@ -61,7 +61,7 @@ mod workspace;
 pub use config::{ConfigError, Configuration};
 pub use diagnostic::{Diagnostic, Fix, Severity, TextEdit};
 pub use fs::{
-    FileSystem, MemoryFs, OsFs, Stamp, WriteError, WriteFs, check_file_len, read_bounded,
+    FileSystem, MemoryFs, OsFs, Scratch, Stamp, WriteError, WriteFs, check_file_len, read_bounded,
 };
 pub use index::{Index, Object};
 pub use root::RootOptions;

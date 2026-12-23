@@ -118,6 +118,7 @@ fn ok_named(name: &str, state: IdChange, policies: Option<&[i64]>, landed: &[&st
         gone: false,
         marked: Vec::new(),
         lost: false,
+        released: None,
     }
 }
 

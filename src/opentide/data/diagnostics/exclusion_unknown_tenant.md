@@ -1,6 +1,6 @@
 # exclusion_unknown_tenant
 
-An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there.
+An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. For an entry of `exclusions.toml`, each name of `conditions.tenants` must be a tenant of at least one platform of `match`.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 

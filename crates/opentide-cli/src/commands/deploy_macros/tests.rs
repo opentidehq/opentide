@@ -78,7 +78,7 @@ fn plan_of(
         keys,
         rules: &rules,
         env: &env,
-        owning: None,
+        ownership: crate::commands::deploy_send::Ownership::StateFile,
     })
 }
 
@@ -683,7 +683,7 @@ fn a_run_for_another_platform_writes_no_macro() {
             keys: &[],
             rules: &rules,
             env: &env,
-            owning: None,
+            ownership: crate::commands::deploy_send::Ownership::StateFile,
         })
     };
     assert!(search(Some("sentinel")).is_empty());

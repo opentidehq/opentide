@@ -31,7 +31,9 @@ use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::Workspace;
 use tokio_util::sync::CancellationToken;
 
-use super::{Context, Expected, Finding, RULE, identifiers, read_with, recorded_of, remote_id};
+use super::{
+    Context, Expected, Finding, RULE, identifiers, read_with, recorded_in, seen_remote_id,
+};
 use crate::commands::deploy_definitions::{self, PLATFORM, Search};
 use crate::commands::deploy_macros;
 use crate::env::Env;
@@ -54,7 +56,16 @@ pub struct Item {
     /// file or a state file the deploy's plan refuses): the item is not
     /// read, and is `unreadable` with this reason, so the run cannot pass.
     pub unread: Option<String>,
+    /// Bound by the tenant's inflight record alone, not its state file: a
+    /// `PREVIEW`-only tenant's entry a pull request staged (deployment-state
+    /// "Drift"). Its finding, when not in sync, carries [`STAGED`], and
+    /// `drift fix` only reports it: the pull request's staging run owns it.
+    pub staged: bool,
 }
+
+/// The info code of a finding whose object only the tenant's inflight record
+/// binds ([`Item::staged`]).
+pub const STAGED: &str = "inflight_record_staged";
 
 /// An [`Expected`] of *kind*, named by *key*, on *tenant* of Sysdig.
 fn expected(tenant: &str, kind: &'static str, name: &str, key: Json) -> Expected {
@@ -194,7 +205,8 @@ fn sysdig_items(
         found.extend(falco(workspace, owned, &names));
     }
     if wanted(selected, kinds::POLICY_MEMBERSHIP) {
-        found.extend(memberships(root, rules, &names));
+        let records = |tenant: &str| super::inflight::takes_shards(owned, PLATFORM, tenant);
+        found.extend(memberships(root, rules, &names, &records));
     }
     if wanted(selected, kinds::POLICY_NAME) {
         found.extend(policy_names(&in_scope));
@@ -219,8 +231,9 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
         selecting: false,
         keys: &[],
         rules: &none,
-        // Drift compares; it never reads the records for ownership.
-        owning: None,
+        // A `PREVIEW`-only tenant's record is its state, read as a
+        // pull-request run reads it (deployment-state "Drift").
+        ownership: crate::commands::deploy_send::Ownership::PreviewOnly,
     });
     let issues: Vec<(&str, String)> = run
         .issues
@@ -268,6 +281,7 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
                     request: deployed.then_some(request),
                     note: None,
                     unread: None,
+                    staged: item.from_record,
                 })
             }),
     );
@@ -278,16 +292,25 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
 /// that deployment state binds: reconcile would join the desired policies and
 /// leave those recorded and no longer desired, and a rule to disable leaves
 /// them all. A tuning joins none. A rule with no binding is `not_deployed` as
-/// a rule, and has no memberships to read.
-fn memberships(root: &Path, rules: &[Expected], in_scope: &[&str]) -> Vec<Item> {
+/// a rule, and has no memberships to read. On a tenant whose state is the
+/// inflight id record too (*records*), the record's binding is read after
+/// the shard's; a record that does not read leaves the rule's `unreadable`
+/// finding to say so.
+fn memberships(
+    root: &Path,
+    rules: &[Expected],
+    in_scope: &[&str],
+    records: &dyn Fn(&str) -> bool,
+) -> Vec<Item> {
     rules
         .iter()
         .filter(|rule| rule.platform == PLATFORM && rule.kind == RULE)
         .filter(|rule| in_scope.contains(&rule.tenant.as_str()))
         .filter(|rule| rule.action != "delete")
         .filter_map(|rule| {
-            remote_id(root, rule)?;
-            let recorded = recorded_of(root, PLATFORM, &rule.tenant, rule)?;
+            let records = records(&rule.tenant);
+            seen_remote_id(root, rule, records).ok()??;
+            let recorded = recorded_in(root, PLATFORM, &rule.tenant, rule, records)?;
             let details = rule.body.get("details");
             let tuning = recorded.tuning
                 || details.and_then(|details| details.get("append")) == Some(&Json::Bool(true));
@@ -320,6 +343,7 @@ fn memberships(root: &Path, rules: &[Expected], in_scope: &[&str]) -> Vec<Item> 
                 request: Some(request),
                 note: None,
                 unread: None,
+                staged: false,
             })
         })
         .collect()
@@ -348,6 +372,7 @@ fn policy_names(in_scope: &[&opentide_compile::config::Tenant]) -> Vec<Item> {
                 request: Some(request),
                 note: None,
                 unread: None,
+                staged: false,
             });
         }
     }
@@ -375,7 +400,7 @@ fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&s
         keys: &[],
         rules: &none,
         env,
-        owning: None,
+        ownership: crate::commands::deploy_send::Ownership::PreviewOnly,
     });
     let issues: Vec<(&str, String)> = run
         .issues
@@ -419,12 +444,14 @@ fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&s
                             .then(|| splunk_kinds::macro_request(want)),
                         note: None,
                         unread: None,
+                        staged: item.from_record,
                     },
                     None => Item {
                         expected,
                         request: None,
                         note: Some(splunk_kinds::RETIRABLE),
                         unread: None,
+                        staged: false,
                     },
                 }
             }),
@@ -433,8 +460,8 @@ fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&s
 }
 
 /// The plan's *issues* as `unreadable` items of *kind* on *platform*: one
-/// whose state file *state_error* refuses on a tenant in scope is that
-/// tenant's alone; any other (the file breaks a constraint, and nothing is
+/// whose state file *state_error* refuses on a tenant in scope, or whose
+/// inflight record does not read, is that tenant's alone; any other (the file breaks a constraint, and nothing is
 /// planned) is every tenant's in scope.
 fn unplanned(
     platform: &str,
@@ -455,6 +482,7 @@ fn unplanned(
         request: None,
         note: None,
         unread: Some(format!("{code}: {message}")),
+        staged: false,
     };
     let mut found: Vec<Item> = states
         .iter()
@@ -465,6 +493,17 @@ fn unplanned(
         // tenant's.
         let of_a_state = states.iter().any(|(_, (_, held))| held == message) || in_scope.is_empty();
         if of_a_state || message.contains(".opentide/states/") {
+            continue;
+        }
+        // An inflight record's issue (read on a `PREVIEW`-only tenant) is the
+        // issue of the tenant whose record it names.
+        if message.contains(".opentide/inflight/") {
+            found.extend(
+                in_scope
+                    .iter()
+                    .filter(|tenant| message.contains(&format!("/{tenant}.json")))
+                    .map(|tenant| item(tenant, code, message)),
+            );
             continue;
         }
         found.extend(in_scope.iter().map(|tenant| item(tenant, code, message)));
@@ -614,10 +653,11 @@ fn audit_tenant(
 fn finding_of(item: &Item, found: KindFinding, identifiers: &[&str]) -> Finding {
     let mut expected = item.expected.clone();
     expected.key = Some(found.key);
+    let state = found.audit.state.name();
     Finding {
         expected,
         remote_id: found.remote_id,
-        state: found.audit.state.name(),
+        state,
         differences: found
             .audit
             .differences
@@ -625,7 +665,12 @@ fn finding_of(item: &Item, found: KindFinding, identifiers: &[&str]) -> Finding 
             .map(|difference| difference.masked(identifiers))
             .collect(),
         reason: None,
-        info: found.notes,
+        // In sync, a staged object is no finding to list.
+        info: if item.staged && state != "in_sync" {
+            found.notes.into_iter().chain([STAGED]).collect()
+        } else {
+            found.notes
+        },
         inflight: None,
         held: found.audit.held,
     }
@@ -714,7 +759,12 @@ mod tests {
     #[test]
     fn a_bound_sysdig_rule_is_a_membership_to_read() {
         let dir = root("[7]", false);
-        let found = memberships(dir.path(), &[rule("sysdig", "eu3", "update")], &["eu3"]);
+        let found = memberships(
+            dir.path(),
+            &[rule("sysdig", "eu3", "update")],
+            &["eu3"],
+            &|_| false,
+        );
         assert_eq!(found.len(), 1);
         let item = &found[0];
         assert_eq!(item.expected.kind, kinds::POLICY_MEMBERSHIP);
@@ -737,9 +787,63 @@ mod tests {
             Some(Json::object([("rule", Json::str(UUID))]))
         );
         // A rule to disable leaves them all.
-        let found = memberships(dir.path(), &[rule("sysdig", "eu3", "disable")], &["eu3"]);
+        let found = memberships(
+            dir.path(),
+            &[rule("sysdig", "eu3", "disable")],
+            &["eu3"],
+            &|_| false,
+        );
         let request = found[0].request.as_ref().unwrap();
         assert_eq!(request.input.get("disabled"), Some(&Json::Bool(true)));
+    }
+
+    /// The rule `UUID` bound on Sysdig tenant `eu3` by its inflight id record
+    /// alone (pull request 41's), recording the policies *policies*.
+    fn recorded_root(policies: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let records = dir.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&records).unwrap();
+        std::fs::write(
+            records.join(format!("{UUID}.json")),
+            format!(
+                "{{\"changes\": {{\"sysdig\": {{\"eu3\": [{{\"number\": 41, \"platform\": \
+                 \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+                 \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+                 \"{UUID}\", \"platforms\": {{\"sysdig\": {{\"eu3\": {{\"id\": \"43\", \"name\": \
+                 \"Recorded name\", \"policies\": {policies}}}}}}}, \"schema\": \
+                 \"inflight.deployment::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    /// #4350: on a tenant whose state is the inflight id record too (a
+    /// `PREVIEW`-only one), a rule the record alone binds has memberships, read
+    /// from the record's policies; elsewhere the record is not read, and the
+    /// rule has none.
+    #[test]
+    fn a_sysdig_rule_only_the_record_binds_has_memberships_where_the_record_is_read() {
+        let dir = recorded_root("[9]");
+        let preview = |tenant: &str| tenant == "eu3";
+        let found = memberships(
+            dir.path(),
+            &[rule("sysdig", "eu3", "update")],
+            &["eu3"],
+            &preview,
+        );
+        assert_eq!(found.len(), 1);
+        let request = found[0].request.as_ref().unwrap();
+        assert_eq!(request.input.get("recorded").unwrap().to_compact(), "[9]");
+        assert!(
+            memberships(
+                dir.path(),
+                &[rule("sysdig", "eu3", "update")],
+                &["eu3"],
+                &|_| false,
+            )
+            .is_empty()
+        );
     }
 
     /// What is not a Sysdig rule in scope, or is to be deleted, or is a
@@ -747,7 +851,9 @@ mod tests {
     #[test]
     fn only_a_bound_sysdig_rule_in_scope_that_is_not_deleted_or_a_tuning_has_memberships() {
         let dir = root("[7]", false);
-        let read = |rule: Expected, scope: &[&str]| memberships(dir.path(), &[rule], scope).len();
+        let read = |rule: Expected, scope: &[&str]| {
+            memberships(dir.path(), &[rule], scope, &|_| false).len()
+        };
         assert_eq!(read(rule("sysdig", "eu3", "create"), &["eu3"]), 1);
         assert_eq!(read(rule("sysdig", "eu3", "delete"), &["eu3"]), 0);
         assert_eq!(read(rule("sysdig", "eu3", "update"), &["us1"]), 0);
@@ -758,7 +864,13 @@ mod tests {
         assert_eq!(read(other_kind, &["eu3"]), 0);
         let tuning = root("[]", true);
         assert!(
-            memberships(tuning.path(), &[rule("sysdig", "eu3", "update")], &["eu3"]).is_empty()
+            memberships(
+                tuning.path(),
+                &[rule("sysdig", "eu3", "update")],
+                &["eu3"],
+                &|_| false
+            )
+            .is_empty()
         );
     }
 

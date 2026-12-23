@@ -472,3 +472,35 @@ fn validate_warns_on_the_later_of_two_sigma_rules_with_one_name() {
     );
     assert!(duplicates(&["--json", "validate", "--file", "objects/rules/a.yaml"]).is_empty());
 }
+
+/// Deploy writes a block's date in quotes, which makes it text: `validate` finds nothing in it,
+/// not even in one the calendar does not have, that no Sigma file may hold unquoted (#4529).
+#[test]
+fn an_unquoted_date_in_a_block_is_not_failed_by_validate() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+    let folder = dir.path().join("objects/rules");
+    std::fs::create_dir_all(&folder).unwrap();
+    let dates = [
+        "2024-01-31",
+        "2024-13-45",
+        "2024-01-31T10:00:00Z",
+        "2024-1-3 10:00:00",
+        "[2024-01-31, cmd.exe]",
+    ];
+    for (n, date) in (30..).zip(dates) {
+        let text = variant(n, "", "", "selection")
+            .replace("value: cmd.exe", &format!("value: {date}"))
+            // One name each: a shared one has a finding of its own.
+            .replace("name: HarfangLab", &format!("name: Rule {n} HarfangLab"));
+        assert!(text.contains(date));
+        std::fs::write(folder.join(format!("d-{n}.yaml")), text).unwrap();
+    }
+    let document = run(dir.path(), "validate");
+    assert_eq!(document["status"], "passed", "{document:#}");
+    // Each block is a query the Sigma engine read, and none has a finding.
+    assert_eq!(document["summary"]["queries"], 5, "{document:#}");
+    assert_eq!(document["summary"]["errors"], 0, "{document:#}");
+    let text = document.to_string();
+    assert!(!text.contains("sigma_"), "{document:#}");
+}

@@ -6,7 +6,7 @@
 //! `--json` snapshot cases hold; the CLI wraps them in its envelope. Nothing
 //! is sent and nothing is written.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
@@ -30,6 +30,11 @@ pub struct Request {
     /// ([`crate::state_plan::Settings::records_inflight`]): a rule the record
     /// binds is planned an update or a delete by that id, never `adopt`.
     pub records_inflight: bool,
+    /// The rules the run refuses on every platform that keeps state, by
+    /// UUID, with why: those whose inflight record a `RELEASE` push's deploy
+    /// could not fold (deployment-state 1.23, "On merge (fold)"). Each fails
+    /// its preview there, as the deploy fails it.
+    pub refused: BTreeMap<String, opentide_workspace::state::shard::StateError>,
     /// `--strategy` values, as typed.
     pub strategies: Vec<String>,
     /// `--all`: every rule file under the rules folder, not only the changed
@@ -599,7 +604,7 @@ fn plan_outcome(
         &deployment,
         &targets,
         &tenantless.platforms,
-        request.records_inflight,
+        (request.records_inflight, &request.refused),
     );
     mark_failing(&mut planned, &failing);
     let failed = failed_before || !diagnostics.is_empty();
@@ -809,7 +814,10 @@ fn preview_deployment(
     deployment: &IndexMap<String, Vec<String>>,
     targets: &IndexMap<String, IndexMap<String, Vec<String>>>,
     tenantless: &[&String],
-    records: bool,
+    (records, refused): (
+        bool,
+        &BTreeMap<String, opentide_workspace::state::shard::StateError>,
+    ),
 ) -> Previews {
     let fs = workspace.fs().as_ref();
     let index = workspace.index();
@@ -865,8 +873,13 @@ fn preview_deployment(
                 .iter()
                 .filter(|_| !deletes)
                 .find_map(|tenant| crate::exclusions::unsupported(&cx, &rule, platform, tenant));
-            let entry = match unreadable_record(fs, &workspace_root, &canonical, platform, records)
-            {
+            let refusal = unreadable_record(fs, &workspace_root, &canonical, platform, records)
+                .or_else(|| {
+                    opentide_workspace::state::stores_ids(platform)
+                        .then(|| refused.get(&canonical).cloned())
+                        .flatten()
+                });
+            let entry = match refusal {
                 Some(error) => state_failure(&rule, &error),
                 None => match dropped {
                     Some(finding) => preview::failure(

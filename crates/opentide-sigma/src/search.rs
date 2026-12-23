@@ -18,7 +18,7 @@ use crate::wildcard::has_wildcard;
 use crate::{Dialect, SyntaxNode};
 use foldhash::HashMap;
 use opentide_core::{ByteSpan, Severity, codes};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 /// A search identifier of a document: its name, where it is defined, and its entry.
 pub(crate) struct Id {
@@ -125,9 +125,7 @@ fn identifier(id: &Id, sink: &mut Sink) {
             );
         }
         Shape::Scalar(s) => {
-            if s.is_not_finite() {
-                not_finite(&s, sink);
-            }
+            incomparable(&s, sink);
         }
         Shape::Alias(_) | Shape::Condition(_) => {}
         Shape::Map(map) => {
@@ -156,7 +154,7 @@ fn identifier(id: &Id, sink: &mut Sink) {
                 .count();
             for item in &items {
                 match item {
-                    Shape::Scalar(s) if s.is_not_finite() => not_finite(s, sink),
+                    Shape::Scalar(s) => incomparable(s, sink),
                     Shape::Seq(_) => sink.error(
                         code,
                         item.span().unwrap_or(id.span),
@@ -194,16 +192,54 @@ enum Val {
     Alias,
 }
 
-/// A value that is an infinity or not a number: Sigma compares neither.
-fn not_finite(value: &Scalar, sink: &mut Sink) {
-    sink.error(
-        codes::SIGMA_ATTRIBUTE_TYPE,
-        value.span,
-        format!(
-            "`{}` is not a value Sigma compares: write a finite number, or quote it to match the text",
-            value.text
+/// Whether a value is one Sigma has no type for, under any modifier: a number past what a float
+/// holds, an infinity, not a number, binary data. A date is one too, which some modifiers refuse in
+/// their own words ([`refuses_dates`]).
+fn is_incomparable(value: &Scalar) -> bool {
+    value.ty == Type::Binary || value.is_not_finite()
+}
+
+/// Reports a value Sigma has no type for, or a date.
+fn incomparable(value: &Scalar, sink: &mut Sink) {
+    if value.ty != Type::Timestamp && !is_incomparable(value) {
+        return;
+    }
+    let text = model::one_line(value.text.trim());
+    let fix = if value.tagged {
+        "remove the tag"
+    } else {
+        "quote it"
+    };
+    let message = match value.ty {
+        Type::Timestamp => format!(
+            "`{text}` is a date to YAML, and Sigma compares no date: {fix} to match the text"
         ),
-    );
+        Type::Binary => {
+            "`!!binary` data is not a value Sigma compares: write the text itself, without the tag"
+                .to_owned()
+        }
+        // Hundreds of digits: the number is not worth repeating.
+        _ if text.len() > 40 => {
+            format!(
+                "a number this large is not a value Sigma compares: keep it within 1.8e308 of zero, or {fix} to match the text"
+            )
+        }
+        _ => format!(
+            "`{text}` is not a value Sigma compares: write a finite number, or {fix} to match the text"
+        ),
+    };
+    sink.error(codes::SIGMA_ATTRIBUTE_TYPE, value.span, message);
+}
+
+/// Whether a chain of modifiers reports a date itself: `exists` and a number's modifier take
+/// another type, HarfangLab's `version` has a warning for it, and `re` and `fieldref` take a string.
+fn refuses_dates(mods: &[(&str, ByteSpan)]) -> bool {
+    mods.iter()
+        .any(|(m, _)| matches!(*m, "exists" | "version") || reads_number(m))
+        || mods
+            .iter()
+            .find(|(m, _)| reads_text(m))
+            .is_some_and(|(m, _)| !takes_text(m, Type::Timestamp))
 }
 
 /// The pySigma long names of the regular expression flags.
@@ -231,6 +267,7 @@ fn values(entry_key: ByteSpan, shape: &Shape, sink: &mut Sink) -> Vec<Val> {
             ty: Type::Null,
             text: String::new(),
             span: entry_key,
+            tagged: false,
         })],
         Shape::Scalar(s) => vec![Val::Scalar(s.clone())],
         Shape::Alias(_) | Shape::Condition(_) => vec![Val::Alias],
@@ -249,6 +286,7 @@ fn values(entry_key: ByteSpan, shape: &Shape, sink: &mut Sink) -> Vec<Val> {
                         ty: Type::Null,
                         text: String::new(),
                         span: entry_key,
+                        tagged: false,
                     })),
                     Shape::Map(_) => bad(sink, item.span().unwrap_or(entry_key), "a mapping"),
                     Shape::Seq(_) => {
@@ -303,17 +341,21 @@ fn field(ctx: &Ctx, ls: &Logsource, entry: &ast::MappingEntry, sink: &mut Sink) 
     }
     for value in &vals {
         let Val::Scalar(s) = value else { continue };
-        if !s.is_not_finite() {
-            continue;
-        }
-        // One finding each: HarfangLab's own code where its tenant refuses any decimal.
-        if ctx.dialect == Dialect::HarfangLab
+        if s.ty == Type::Timestamp {
+            // An unknown modifier's combinations are not checked.
+            if unknown || !refuses_dates(&mods) {
+                incomparable(s, sink);
+            }
+        } else if s.ty == Type::Float
+            && ctx.dialect == Dialect::HarfangLab
             && comparison(&mods).is_some()
             && !mods.iter().any(|(m, _)| *m == "version")
+            && s.is_not_finite()
         {
+            // One finding each: HarfangLab's own code where its tenant refuses any decimal.
             comparison_decimal(&mods, s, sink);
         } else {
-            not_finite(s, sink);
+            incomparable(s, sink);
         }
     }
     if !unknown {
@@ -338,7 +380,7 @@ fn comparison_decimal(mods: &[(&str, ByteSpan)], value: &Scalar, sink: &mut Sink
             value.span,
             format!(
                 "HarfangLab's tenant refuses a decimal with `{name}`: `{}`",
-                value.text
+                value.shown()
             ),
         );
     }
@@ -428,8 +470,8 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
     let any_of = |names: &[&str]| names.iter().any(|n| has(n));
     let scalars = || {
         vals.iter().filter_map(|v| match v {
-            // `.inf` and `.nan` have their finding already (`field`).
-            Val::Scalar(s) if !s.is_not_finite() => Some(s),
+            // `.inf` and the like have their finding already (`field`).
+            Val::Scalar(s) if !is_incomparable(s) => Some(s),
             Val::Scalar(_) | Val::Alias => None,
         })
     };
@@ -574,7 +616,7 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
             let message = if s.ty == Type::Str {
                 format!(
                     "`version` compares versions, digits separated by dots such as `'3.2.1'`: `{}` is not one",
-                    s.text
+                    s.shown()
                 )
             } else {
                 format!(
@@ -603,11 +645,14 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
             if has("cidr")
                 && let Err(fault) = network(&s.text)
             {
+                let text = s.shown();
                 let message = match fault {
-                    NotNetwork::Form => format!("`{}` is not an IPv4 or IPv6 network", s.text),
+                    NotNetwork::Form => format!("`{text}` is not an IPv4 or IPv6 network"),
+                    NotNetwork::Zone => format!(
+                        "`{text}` has a zone (`%`), which names an interface of one host: a network has none"
+                    ),
                     NotNetwork::HostBits(network) => format!(
-                        "`{}` is an address in a network, not a network: write `{network}`",
-                        s.text
+                        "`{text}` is an address in a network, not a network: write `{network}`"
                     ),
                 };
                 sink.error(codes::SIGMA_INVALID_CIDR, s.span, message);
@@ -648,8 +693,8 @@ fn reads_text(modifier: &str) -> bool {
 }
 
 /// Whether a modifier that reads text takes a value of this type. A date is let through but for
-/// `re` and `fieldref`: a date is refused as any field value, with or without a modifier, which
-/// is a check of its own (#4529).
+/// `re` and `fieldref`: it is refused as any field value, with or without a modifier, which is a
+/// check of its own ([`incomparable`]).
 fn takes_text(modifier: &str, ty: Type) -> bool {
     match ty {
         Type::Str => true,
@@ -827,6 +872,8 @@ fn has_lazy_quantifier(pattern: &str) -> bool {
 enum NotNetwork {
     /// It is no address, or its prefix length is none.
     Form,
+    /// It is an IPv6 address with a zone id (`fe80::1%eth0`), with or without a prefix length.
+    Zone,
     /// The address has bits set after the prefix (`10.0.0.1/8`): the network it is in.
     HostBits(String),
 }
@@ -838,7 +885,10 @@ fn network(text: &str) -> Result<(), NotNetwork> {
         Some((a, l)) => (a, Some(l)),
         None => (text, None),
     };
-    let ip: IpAddr = address.parse().map_err(|_| NotNetwork::Form)?;
+    let ip: IpAddr = address.parse().map_err(|_| match address.split_once('%') {
+        Some((before, _)) if before.parse::<Ipv6Addr>().is_ok() => NotNetwork::Zone,
+        _ => NotNetwork::Form,
+    })?;
     let Some(length) = length else {
         return Ok(());
     };
@@ -1351,6 +1401,7 @@ mod tests {
                 ty: Type::Str,
                 text: pattern,
                 span: ByteSpan::new(0, 1),
+                tagged: false,
             };
             regex(Dialect::Standard, &value, &mut sink);
             sink.findings
@@ -1472,6 +1523,51 @@ mod tests {
             ("10.0.0.1", true),
         ] {
             assert_eq!(network(text).is_ok(), is_one, "{text}");
+        }
+    }
+
+    /// An IPv6 zone names an interface of one host, so no network has one. pySigma loads some of
+    /// these and drops the zone (sigma-1.0, "The pySigma oracle").
+    #[test]
+    fn a_network_has_no_zone() {
+        for text in [
+            "fe80::1%eth0",
+            "fe80::%eth0",
+            "fe80::%eth0/64",
+            "fe80::1%eth0/64",
+            "fe80::1%eth0/128",
+            "fe80::1%1",
+            "fe80::%25eth0/64",
+            "::%eth0/0",
+            "::ffff:1.2.3.4%eth0",
+            "fe80::1%",
+            "fe80::%a%b/64",
+        ] {
+            assert_eq!(
+                coded(
+                    &format!("\n    a|cidr: '{text}'"),
+                    codes::SIGMA_INVALID_CIDR
+                ),
+                one(
+                    &format!(
+                        "`{text}` has a zone (`%`), which names an interface of one host: a network has none"
+                    ),
+                    &format!("'{text}'")
+                )
+            );
+        }
+        // Not an address before the `%`, or no zone of one.
+        for text in ["fe80::/64%eth0", "%eth0", "10.0.0.0%eth0/8", "x%y"] {
+            assert_eq!(
+                coded(
+                    &format!("\n    a|cidr: '{text}'"),
+                    codes::SIGMA_INVALID_CIDR
+                ),
+                one(
+                    &format!("`{text}` is not an IPv4 or IPv6 network"),
+                    &format!("'{text}'")
+                )
+            );
         }
     }
 
