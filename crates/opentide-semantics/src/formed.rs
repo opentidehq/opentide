@@ -20,6 +20,7 @@ use crate::words::*;
 verus! {
 
 /// Whether no name stands twice.
+#[verifier::opaque]
 pub open spec fn each_once(names: Seq<Text>) -> bool {
     forall|i: int, j: int| 0 <= i < j < names.len() ==> #[trigger] names[i] != #[trigger] names[j]
 }
@@ -65,8 +66,9 @@ pub open spec fn arity(f: Function) -> (nat, Option<nat>) {
 }
 
 /// The tokenizers the specification names.
-pub open spec fn known_tokenizer(m: Module, name: Text) -> bool {
-    ||| m.tokenizers.contains_key(name)
+#[verifier::opaque]
+pub open spec fn known_tokenizer(own: Map<Text, Text>, name: Text) -> bool {
+    ||| own.contains_key(name)
     ||| name == "letters_digits"@
     ||| name == "ascii"@
     ||| name == "letters_digits_underscore"@
@@ -85,14 +87,99 @@ pub open spec fn always<T>(c: Choice<T>, of: spec_fn(T) -> bool) -> bool {
     }
 }
 
+/// Whether a length is above 0, whatever it is.
+#[verifier::opaque]
+pub open spec fn positive(c: Choice<int>) -> bool {
+    always(c, |n: int| n > 0)
+}
+
+/// Whether a step leads to a next point.
+pub open spec fn leads_on(v: Value) -> bool {
+    (v is Int || v is Real || v is Duration) && fraction(v).0 > 0
+}
+
+/// Whether it does, whatever it is.
+#[verifier::opaque]
+pub open spec fn always_leads_on(c: Choice<Value>) -> bool {
+    always(c, |v: Value| leads_on(v))
+}
+
+/// "An order whose first term is a time": whether there is a first.
+#[verifier::opaque]
+pub open spec fn is_ordered(c: Choice<Seq<OrderKey>>) -> bool {
+    always(c, |of: Seq<OrderKey>| of.len() > 0)
+}
+
+/// Whether an option is `true`, or `false`, whatever it is.
+#[verifier::opaque]
+pub open spec fn always_is(c: Choice<bool>, b: bool) -> bool {
+    always(c, |v: bool| v == b)
+}
+
+/// Whether `pick` is never `pending`.
+#[verifier::opaque]
+pub open spec fn never_pending(c: Choice<PickKind>) -> bool {
+    always(c, |k: PickKind| !(k is Pending))
+}
+
+/// Whether a word is cut by a tokenizer that is known.
+#[verifier::opaque]
+pub open spec fn always_known(own: Map<Text, Text>, c: Choice<Text>) -> bool {
+    always(c, |name: Text| known_tokenizer(own, name))
+}
+
+/// Whether a percentile is one: from 0 to 100.
+#[verifier::opaque]
+pub open spec fn is_percent(p: Value) -> bool {
+    (p is Int || p is Real) && 0 <= fraction(p).0 <= 100 * fraction(p).1
+}
+
+/// Whether each of some rows has so many terms.
+#[verifier::opaque]
+pub open spec fn rows_well(rows: Seq<Seq<Term>>, many: nat) -> bool {
+    forall|i: int| 0 <= i < rows.len() ==> (#[trigger] rows[i]).len() == many
+}
+
+/// Whether no step of a scan sets a name twice.
+#[verifier::opaque]
+pub open spec fn updates_well(steps: Seq<(Predicate, Seq<(Text, Term)>)>) -> bool {
+    forall|i: int| 0 <= i < steps.len() ==> each_once(set_names((#[trigger] steps[i]).1))
+}
+
+/// Whether some step is not a forbidden one.
+#[verifier::opaque]
+pub open spec fn some_wanted(steps: Seq<Step>) -> bool {
+    exists|i: int| 0 <= i < steps.len() && !(#[trigger] steps[i]).forbid
+}
+
+/// Whether some step has a key.
+#[verifier::opaque]
+pub open spec fn some_keyed(steps: Seq<Step>) -> bool {
+    exists|i: int| 0 <= i < steps.len() && (#[trigger] steps[i]).by.len() > 0
+}
+
+/// Whether the keys of all steps have as many terms.
+#[verifier::opaque]
+pub open spec fn keys_agree(steps: Seq<Step>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < steps.len() && 0 <= j < steps.len() ==> (#[trigger] steps[i]).by.len() == (
+        #[trigger] steps[j]).by.len()
+}
+
 /// "`missing_key` is required where there is a key."
 pub open spec fn keyed_well(k: Keyed) -> bool {
     k.terms.len() > 0 ==> k.missing is Some
 }
 
 /// "`each`, on `group`, `join` and `sequence` only."
+#[verifier::opaque]
 pub open spec fn never_each(k: Keyed) -> bool {
     always(k.list, |l: ListKey| !(l is Each))
+}
+
+/// The names of some aggregates.
+pub open spec fn aggregate_names(of: Seq<Aggregate>) -> Seq<Text> {
+    of.map_values(|a: Aggregate| a.name)
 }
 
 /// Whether an aggregate has what it needs. "In a `window` only":
@@ -103,16 +190,16 @@ pub open spec fn aggregate_well(a: Aggregate, in_window: bool) -> bool {
         Agg::RowNumber | Agg::Rank => in_window,
         Agg::Lag(n) | Agg::Lead(n) => in_window && n > 0 && a.of is Some,
         Agg::First | Agg::Last => a.of is Some && a.order is Some,
-        Agg::Percentile(p, _) => a.of is Some && (p is Int || p is Real) && 0 <= fraction(p).0
-            <= 100 * fraction(p).1,
+        Agg::Percentile(p, _) => a.of is Some && is_percent(p),
         _ => a.of is Some,
     }
 }
 
 /// Whether all of some aggregates have.
+#[verifier::opaque]
 pub open spec fn aggregates_well(of: Seq<Aggregate>, in_window: bool) -> bool {
     &&& forall|i: int| 0 <= i < of.len() ==> aggregate_well(#[trigger] of[i], in_window)
-    &&& each_once(of.map_values(|a: Aggregate| a.name))
+    &&& each_once(aggregate_names(of))
 }
 
 /// Whether a constant's numbers fit their types.
@@ -139,16 +226,12 @@ pub open spec fn in_range(v: Value) -> bool
 pub open spec fn plan_well(m: Module, p: Plan) -> bool {
     match p {
         Plan::Source { names, .. } => names.len() > 0,
-        Plan::Values { columns, rows } => each_once(columns) && forall|i: int|
-            0 <= i < rows.len() ==> (#[trigger] rows[i]).len() == columns.len(),
+        Plan::Values { columns, rows } => each_once(columns) && rows_well(rows, columns.len()),
         Plan::Ref { plan } => m.plans.contains_key(plan),
         Plan::Map { set, keep, drop, .. } => each_once(set_names(set)) && (keep is Some
             ==> drop.len() == 0),
         Plan::Expand { columns, .. } => columns.len() > 0,
-        Plan::Hop { size, step, .. } => always(size, |n: int| n > 0) && always(
-            step,
-            |n: int| n > 0,
-        ),
+        Plan::Hop { size, step, .. } => positive(size) && positive(step),
         Plan::Union { inputs, .. } => inputs.len() > 0,
         // "With no keys, all rows are one group, and `on_empty` (required
         // then)."
@@ -168,33 +251,25 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
             &&& keyed_well(partition)
             &&& never_each(partition)
             &&& each_once(set_names(state))
-            &&& forall|i: int|
-                0 <= i < steps.len() ==> each_once(set_names((#[trigger] steps[i]).1))
+            &&& updates_well(steps)
         },
         Plan::Fill { keys, step, set, on_empty, .. } => {
             &&& keys.len() == 0 ==> on_empty is Some
             &&& each_once(set_names(set))
-            &&& always(
-                step,
-                |v: Value| (v is Int || v is Real || v is Duration) && fraction(v).0 > 0,
-            )
+            &&& always_leads_on(step)
         },
         Plan::Keep { per, .. } => keyed_well(per) && never_each(per),
         Plan::Join { on, missing, .. } => on.len() > 0 ==> missing is Some,
         // "An order whose first term is a time."
         Plan::Sequence { steps, order, in_order, reuse, within, edge, pick, missing, .. } => {
-            &&& exists|i: int| 0 <= i < steps.len() && !(#[trigger] steps[i]).forbid
+            &&& some_wanted(steps)
             &&& each_once(sequence_names(steps))
-            &&& always(order, |of: Seq<OrderKey>| of.len() > 0)
+            &&& is_ordered(order)
             &&& within is Some ==> edge is Some
-            &&& (exists|i: int| 0 <= i < steps.len() && (#[trigger] steps[i]).by.len() > 0)
-                ==> missing is Some
-            &&& forall|i: int, j: int|
-                0 <= i < steps.len() && 0 <= j < steps.len() ==> (#[trigger] steps[i]).by.len() == (
-                #[trigger] steps[j]).by.len()
+            &&& some_keyed(steps) ==> missing is Some
+            &&& keys_agree(steps)
             // "It needs `in_order` and no `reuse`."
-            &&& !always(pick, |k: PickKind| !(k is Pending)) ==> always(in_order, |b: bool| b)
-                && always(reuse, |b: bool| !b)
+            &&& !never_pending(pick) ==> always_is(in_order, true) && always_is(reuse, false)
         },
         Plan::Apply { params, max, past, .. } => each_once(set_names(params)) && (max is Some
             ==> past is Some),
@@ -213,7 +288,7 @@ pub open spec fn step_well(s: Step) -> bool {
 pub open spec fn predicate_well(m: Module, p: Predicate) -> bool {
     match p {
         Predicate::Test(t) => match t.op {
-            Op::Word(tokenizer, _) => always(tokenizer, |name: Text| known_tokenizer(m, name)),
+            Op::Word(tokenizer, _) => always_known(m.tokenizers, tokenizer),
             _ => true,
         },
         _ => true,
@@ -253,21 +328,32 @@ pub open spec fn call_of(of: Part) -> Option<Opaque> {
     }
 }
 
-/// Whether what always holds of a box's answer can be said of the answer
-/// alone: it reads `{\"param\": \"answer\"}`, constants and functions, and no row,
+/// Whether a part can be judged with an answer alone: it is `{\"param\":
+/// \"answer\"}`, a constant, a function or a predicate on them, and no row,
 /// run, plan, box or open value.
+pub open spec fn tells_of_the_answer(of: Part) -> bool {
+    opens(of).len() == 0 && match of {
+        Part::Term(Term::Param(name)) => name == "answer"@,
+        Part::Term(x) => !(x is Field || x is Scalar || x is Now || x is Start || x is End
+            || x is Row || x is Opaque || x is Open),
+        Part::Predicate(p) => !(p is Open),
+        _ => false,
+    }
+}
+
+/// Whether what always holds of a box's answer can be said of the answer
+/// alone.
+#[verifier::opaque]
 pub open spec fn speaks_of_the_answer(holds: Predicate) -> bool {
     forall|way: Way|
-        match #[trigger] part_at(Part::Predicate(holds), way) {
-            None => true,
-            Some(of) => opens(of).len() == 0 && match of {
-                Part::Term(Term::Param(name)) => name == "answer"@,
-                Part::Term(x) => !(x is Field || x is Scalar || x is Now || x is Start || x is End
-                    || x is Row || x is Opaque || x is Open),
-                Part::Predicate(p) => !(p is Open),
-                _ => false,
-            },
-        }
+        #[trigger] part_at(Part::Predicate(holds), way) matches Some(of) ==> tells_of_the_answer(of)
+}
+
+/// Whether a part meets its own rules, and the box in it, if there is one,
+/// vouches for nothing but its answer.
+pub open spec fn part_holds(m: Module, of: Part) -> bool {
+    part_well(m, of) && (call_of(of) matches Some(call) ==> (call.holds matches Some(p)
+        ==> speaks_of_the_answer(*p)))
 }
 
 /// The terms of a cap's order.
@@ -396,7 +482,7 @@ pub open spec fn is_height(m: Module, height: Map<Text, nat>) -> bool {
 /// The rules of the alert level.
 pub open spec fn alert_well(m: Module, rule: Alert) -> bool {
     &&& rule.unit is Group <==> rule.group_by.len() > 0
-    &&& always(rule.schedule.snap, |n: int| n > 0)
+    &&& positive(rule.schedule.snap)
     &&& rule.schedule.every is Some ==> rule.schedule.lookback is Some
     &&& forall|i: int|
         0 <= i < rule.guardrails.len() ==> ((#[trigger] rule.guardrails[i]).2 matches Some(plan)
@@ -411,10 +497,7 @@ pub open spec fn well_formed(m: Module) -> bool {
     &&& no_plan_refers_to_itself(m)
     &&& names_are_given(m)
     &&& forall|of: Part| #[trigger]
-        holds_part(m, of) ==> part_well(m, of) && (call_of(of) matches Some(call) ==> (
-        call.holds matches Some(p) ==> speaks_of_the_answer(
-            *p,
-        )))
+        holds_part(m, of) ==> part_holds(m, of)
         // "So their lists have the same length."
     &&& forall|a: (Text, Option<nat>), b: (Text, Option<nat>)| #[trigger]
         holds_open(m, a) && #[trigger] holds_open(m, b) && a.0 == b.0 ==> a.1 == b.1
