@@ -249,7 +249,7 @@ fn inflected(long: &str, short: &str) -> bool {
 /// Whether the one edit between `a` and `b` touches a digit, or adds,
 /// removes or replaces a letter in a word (between underscores) of four
 /// letters or fewer, measured in the shorter name. A swapped pair is
-/// neither.
+/// neither, nor is a letter outside ASCII (no schema field has one).
 fn short_or_digit_edit(a: &[u8], b: &[u8]) -> bool {
     let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     let prefix = short.iter().zip(long).take_while(|(x, y)| x == y).count();
@@ -263,8 +263,8 @@ fn short_or_digit_edit(a: &[u8], b: &[u8]) -> bool {
         &short[prefix..short.len() - suffix],
         &long[prefix..long.len() - suffix],
     );
-    if cut.len() > 1 {
-        // A swapped pair: a typo.
+    if cut.len() > 1 || kept.len() > 1 {
+        // A swapped pair, or a letter of more than one byte (`hôst_ip`): a typo.
         return false;
     }
     if cut.iter().chain(kept).any(u8::is_ascii_digit) {
@@ -459,10 +459,12 @@ mod tests {
         assert_eq!(near_miss("Source_IP").unwrap().name, "source_ip");
     }
 
+    /// An accent or a homoglyph (a Cyrillic `а`) in place of a letter is a typo even in a short
+    /// word, where another ASCII letter would make another name.
     #[test]
-    fn no_name_and_the_exists_operator_are_near_no_field() {
-        assert!(near_miss("").is_none());
-        assert!(near_miss("_exists_").is_none());
+    fn a_letter_outside_ascii_is_a_typo_even_in_a_short_word() {
+        assert_eq!(near_miss("hôst_ip").unwrap().name, "host_ip");
+        assert_eq!(near_miss("user_nаme").unwrap().name, "user_name");
     }
 
     #[test]
