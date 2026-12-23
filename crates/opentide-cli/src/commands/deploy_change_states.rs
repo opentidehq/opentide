@@ -22,7 +22,7 @@
 //! `--change-states` reads ([`ChangeStates::parse`]) before it is written,
 //! and written whole, by a rename.
 //!
-//! Only the job's own read token is sent: GitHub's `GITHUB_TOKEN` (the
+//! Only a read token is sent, the job's own where it has one: GitHub's `GITHUB_TOKEN` (the
 //! workflow grants `pull-requests: read`), GitLab's `CI_JOB_TOKEN`
 //! (`JOB-TOKEN`, which may read the project's merge requests), or the
 //! `OPENTIDE_FORGE_TOKEN` a project sets in its place (`PRIVATE-TOKEN`, a
@@ -780,8 +780,7 @@ impl Asker {
             404 => return Ok(Asked::NotFound),
             _ => {
                 let hint = match (self.forge, status) {
-                    (Forge::GitLab, 401 | 403) => self.token_hint(),
-                    (Forge::GitHub, 401 | 403) if self.github_from_azure => self.token_hint(),
+                    (Forge::GitLab | Forge::GitHub, 401 | 403) => self.token_hint(),
                     _ => String::new(),
                 };
                 return Err(format!(

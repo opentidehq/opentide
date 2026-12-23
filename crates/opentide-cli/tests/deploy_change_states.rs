@@ -178,8 +178,9 @@ fn ask_with(
 }
 
 /// The GitHub job's variables, its API at *api*.
-fn github_env(api: &str) -> [(&str, &str); 4] {
+fn github_env(api: &str) -> [(&str, &str); 5] {
     [
+        ("GITHUB_ACTIONS", "true"),
         ("GITHUB_API_URL", api),
         ("GITHUB_REPOSITORY", "acme/detections"),
         ("GITHUB_TOKEN", "gh-token"),
@@ -524,6 +525,56 @@ fn an_azure_pipeline_that_cannot_ask_github_says_what_it_needs() {
     }
 }
 
+/// GitHub is asked with `GITHUB_REPOSITORY` and `GITHUB_TOKEN` in GitHub
+/// Actions, and for `--forge github` on a pipeline of an Azure Repos
+/// repository; a refused token there names the job's permission.
+#[test]
+fn github_is_asked_with_its_own_variables_everywhere_else() {
+    let on_azure_repos = [
+        ("TF_BUILD", "True"),
+        ("BUILD_REPOSITORY_PROVIDER", "TfsGit"),
+        ("BUILD_REPOSITORY_NAME", "rules"),
+        ("OPENTIDE_FORGE_TOKEN", "other"),
+    ];
+    for (flag, on_azure) in [(None, false), (Some("github"), true)] {
+        for (status, expected) in [
+            (200, None),
+            (403, Some("the job needs pull-requests: read")),
+        ] {
+            let ws = workspace();
+            write_record(ws.path(), UUID, &[change("github", 41)]);
+            let forge = Stand::new();
+            forge.mount(
+                Mock::given(method("GET"))
+                    .and(path("/repos/acme/detections/pulls/41"))
+                    .and(header("authorization", "Bearer gh-token"))
+                    .respond_with(
+                        ResponseTemplate::new(status)
+                            .set_body_json(github_pr(41, "closed", false, "main")),
+                    )
+                    .expect(1),
+            );
+            let api = forge.server.uri();
+            let mut env = github_env(&api).to_vec();
+            if on_azure {
+                env.retain(|(name, _)| *name != "GITHUB_ACTIONS");
+                env.extend(on_azure_repos);
+            }
+
+            let report = ask(ws.path(), flag, &env);
+
+            forge.verify();
+            match expected {
+                None => assert_eq!(written(ws.path()), json!({"github": {"41": "closed"}})),
+                Some(hint) => {
+                    let message = assert_no_file(&report, ws.path());
+                    assert!(message.contains(hint), "{message}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn one_failed_request_writes_no_file_and_removes_the_stale_one() {
     let ws = workspace();
@@ -795,7 +846,7 @@ fn the_default_branch_is_the_one_retire_staging_reads() {
 
     let api = forge.server.uri();
     let env = github_env(&api);
-    let report = ask(ws.path(), Some("github"), &env[..3]);
+    let report = ask(ws.path(), Some("github"), &env[..4]);
 
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     assert_eq!(
@@ -820,7 +871,7 @@ fn a_merge_into_an_unknown_default_branch_writes_no_file() {
 
     let api = forge.server.uri();
     let env = github_env(&api);
-    let report = ask(ws.path(), Some("github"), &env[..3]);
+    let report = ask(ws.path(), Some("github"), &env[..4]);
 
     let message = assert_no_file(&report, ws.path());
     assert!(message.contains("default branch is not known"), "{message}");
