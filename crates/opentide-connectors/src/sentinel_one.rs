@@ -1590,10 +1590,16 @@ fn list_url(setup: &Setup, cursor: Option<&str>) -> String {
     format!("{}{RULES_PATH}?{}", setup.url, query.finish())
 }
 
-/// The id of the scope a listed rule sits in: its `siteId`, else its
-/// `accountId`, as text.
+/// The id of the site or account a listed rule sits in, as text: its
+/// `siteId`, else its `accountId`. `None` for a rule in a group, which carries
+/// its site's and its account's ids too ([`SCOPES`]): a tenant is a site or an
+/// account, so a group's rule is never one deploy wrote (sentinel-one-1.0,
+/// "Pull-request staging", #4375).
 fn item_scope(item: &Object) -> Option<String> {
     let held = |key: &str| item.get(key).filter(|value| !value.is_null());
+    if held("groupId").is_some() {
+        return None;
+    }
     held("siteId")
         .or_else(|| held("accountId"))
         .and_then(id_text)
@@ -1927,7 +1933,7 @@ impl Deployer for SentinelOne {
     /// zero, no sign) is [`Retired::Left`], with nothing sent. The rule is read by its id
     /// (`GET ?ids=<id>`, [`held_rule`]): one the read does not find is
     /// [`Retired::Gone`]; one outside the tenant's scope (its `siteId`, else
-    /// `accountId`) is [`Retired::Left`]; one whose description's last non-empty line is not
+    /// `accountId`; a group's rule is outside) is [`Retired::Left`]; one whose description's last non-empty line is not
     /// the marker `opentide: <uuid>`, compared exactly, is [`Retired::Left`].
     /// Then the delete a deploy makes, read back
     /// ([`SentinelOne::delete_unless_gone`]): a rule the read-back shows gone
@@ -3361,6 +3367,21 @@ mod tests {
             Ok(Some(marked("2", &[])))
         );
         assert_eq!(marked_item(&json(account), "77"), Ok(None));
+        // A group's rule carries its site's and account's ids, and is neither's
+        // (#4375), nor a tenant's named by the group's own id.
+        for group in [
+            r#"{"id":"4","groupId":"5","siteId":"77","accountId":"4242"}"#,
+            r#"{"id":"4","groupId":5,"siteId":null,"accountId":"4242"}"#,
+        ] {
+            for tenant in ["77", "4242", "5"] {
+                assert_eq!(marked_item(&json(group), tenant), Ok(None), "{group}");
+            }
+        }
+        let no_group = r#"{"id":"1","groupId":null,"siteId":"77","accountId":"4242"}"#;
+        assert_eq!(
+            marked_item(&json(no_group), "77"),
+            Ok(Some(marked("1", &[])))
+        );
         for none in [
             r#"{"id":"3"}"#,
             r#"{"id":"3","siteId":null,"accountId":null}"#,
