@@ -395,6 +395,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_sigma_group_mixed`](#harfanglab_sigma_group_mixed) | A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does. |
 | [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule. |
 | [`harfanglab_source_id_deprecated`](#harfanglab_source_id_deprecated) | A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace. |
+| [`harfanglab_source_missing`](#harfanglab_source_missing) | `opentide doctor --live` found that a HarfangLab tenant setup names a source that is not on the tenant, or is a source of the other kind. |
+| [`harfanglab_source_unchecked`](#harfanglab_source_unchecked) | `opentide doctor --live` could not check a source a HarfangLab tenant setup names. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
@@ -7673,6 +7675,38 @@ Set `sigma_source_id` to the id of the source that takes Sigma rules and `yara_s
 sigma_source_id = "3f1c2a54"
 yara_source_id = "9b07d6e1"
 ```
+
+## harfanglab_source_missing
+
+`opentide doctor --live` found that a HarfangLab tenant setup names a source that is not on the tenant, or is a source of the other kind.
+
+Severity: error, which fails `tenant_setup`, except for the deprecated `source_id`: it stands for both kinds, so a `source_id` that is a source of the other kind is a warning naming the kind's own key, since a workspace of the other kind alone deploys with it. Reported by `opentide doctor --live` (its `tenant_setup` check) after the tenant's `connectivity` passed. The check reads the Sigma source (`sigma_source_id`, else `source_id`) at `GET /api/data/threat_intelligence/SigmaSource/{id}/` and the YARA source (`yara_source_id`, else `source_id`) at `GET /api/data/threat_intelligence/YaraSource/{id}/`, and never writes. A JSON `404` with a `detail` is this error, reported at the key that named the source. HarfangLab answers the same way for a source of the other kind, so the check then reads the id at the other kind's endpoint. When a source is found there, the message names it with the key that takes it. `opentide deploy` of that kind to the tenant is refused (a YARA file whose source is a Sigma source is answered with an HTTP `500`).
+
+### Example
+
+```text illustrative
+harfanglab_source_missing: yara_source_id = "1d0c…" names no YARA source on the tenant: a deploy of YARA files to it would be refused; it is a Sigma source, which sigma_source_id names
+```
+
+### How to fix
+
+Set the key to the id of a source of its kind, as the HarfangLab console lists it. For a source of the other kind, move the id to the key the message names and set the key it was in to the right source. Then run `opentide doctor --live` again.
+
+## harfanglab_source_unchecked
+
+`opentide doctor --live` could not check a source a HarfangLab tenant setup names.
+
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) when the read of a source (`GET /api/data/threat_intelligence/SigmaSource/{id}/` or `.../YaraSource/{id}/`) answers anything other than the source (a `2xx` JSON object) or a JSON `404` that says it is missing (`harfanglab_source_missing`). That includes a refusal (`401`, `403`), a `404` that is not JSON (a route the tenant does not serve), `429` once the retries are spent, and a server error. It is never a pass: the source may or may not be there. What HarfangLab answers a token without permission to read a source is not yet recorded.
+
+### Example
+
+```text illustrative
+harfanglab_source_unchecked: the YARA source yara_source_id = "1d0c…" could not be checked: reading it answered HTTP 403
+```
+
+### How to fix
+
+Check that the source is listed in the HarfangLab console under the id the tenant setup names. If the answer was a refusal, give the API token's user a role that may read the sources ("YARA, Sigma EDR, IOC & driver block list engines", under "Threat intelligence"). Then run `opentide doctor --live` again.
 
 ## harfanglab_write_unconfirmed
 

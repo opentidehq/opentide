@@ -2437,14 +2437,16 @@ fn tenant_setup(subject: &str, found: &[SetupFinding]) -> Check {
 /// order found (a token that may read no YARA files and has no confirmed write permission needs
 /// both, #4217), and one change of the tenant setup, named by the first other code.
 fn setup_fixes(found: &[SetupFinding]) -> String {
-    use opentide_core::codes::{HARFANGLAB_WRITE_UNCONFIRMED, HARFANGLAB_YARA_UNREADABLE};
+    use opentide_core::codes::{
+        HARFANGLAB_SOURCE_UNCHECKED, HARFANGLAB_WRITE_UNCONFIRMED, HARFANGLAB_YARA_UNREADABLE,
+    };
     let mut codes: Vec<&str> = Vec::new();
     let mut generic = false;
     for finding in found {
         let code = finding.code;
         let token = matches!(
             code,
-            HARFANGLAB_WRITE_UNCONFIRMED | HARFANGLAB_YARA_UNREADABLE
+            HARFANGLAB_WRITE_UNCONFIRMED | HARFANGLAB_YARA_UNREADABLE | HARFANGLAB_SOURCE_UNCHECKED
         );
         if codes.contains(&code) || (!token && generic) {
             continue;
@@ -2472,6 +2474,12 @@ fn setup_fix(code: &str) -> String {
         return format!(
             "give the API token read and write permission on YARA files, or leave it for a \
              workspace with no YARA rules (opentide explain {code})"
+        );
+    }
+    if code == opentide_core::codes::HARFANGLAB_SOURCE_UNCHECKED {
+        return format!(
+            "check the source in the HarfangLab console, or give the API token read permission \
+             on it (opentide explain {code})"
         );
     }
     format!("change the tenant setup to name what the tenant holds (opentide explain {code})")
@@ -2523,6 +2531,39 @@ mod tests {
             super::setup_fix("sysdig_policy_missing"),
             "change the tenant setup to name what the tenant holds (opentide explain \
              sysdig_policy_missing)"
+        );
+        // A missing source is the tenant setup's to fix; one that could not be read, the
+        // token's or the console's (#4217, platform-harfanglab 1.37).
+        assert_eq!(
+            super::setup_fix(opentide_core::codes::HARFANGLAB_SOURCE_MISSING),
+            "change the tenant setup to name what the tenant holds (opentide explain \
+             harfanglab_source_missing)"
+        );
+        assert_eq!(
+            super::setup_fix(opentide_core::codes::HARFANGLAB_SOURCE_UNCHECKED),
+            "check the source in the HarfangLab console, or give the API token read permission \
+             on it (opentide explain harfanglab_source_unchecked)"
+        );
+        // Both at once: each fix once, the unchecked source's beside the setup's.
+        let found = [
+            opentide_connectors::connector::SetupFinding {
+                code: opentide_core::codes::HARFANGLAB_SOURCE_MISSING,
+                error: true,
+                message: String::new(),
+            },
+            opentide_connectors::connector::SetupFinding {
+                code: opentide_core::codes::HARFANGLAB_SOURCE_UNCHECKED,
+                error: false,
+                message: String::new(),
+            },
+        ];
+        assert_eq!(
+            super::setup_fixes(&found),
+            [
+                super::setup_fix(opentide_core::codes::HARFANGLAB_SOURCE_MISSING),
+                super::setup_fix(opentide_core::codes::HARFANGLAB_SOURCE_UNCHECKED),
+            ]
+            .join("; ")
         );
     }
 
