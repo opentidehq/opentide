@@ -3230,6 +3230,9 @@ fn a_value_s_text_is_the_one_yaml_loads() {
         (">+ # c\n  \n", "\\n"),
         ("|2\n     \n", "   \\n"),
         ("|\n\n\n", ""),
+        // What follows it is no part of it.
+        ("|+\n\nauthor: x\n", "\\n"),
+        ("|+\n\n# c\nauthor: x\n", "\\n"),
         ("|-", ""),
         ("'a\n  b'", "a b"),
         ("'a  \n\n \n  b  c'", "a\\n\\nb  c"),
@@ -3286,6 +3289,10 @@ fn a_wrong_block_scalar_is_reported_whole() {
     let rule = search_rule("\n    a: b");
     for (source, block) in [
         (
+            format!("{rule}related:\n  - id: |-\n      1234\n    type: derived\n"),
+            "|-\n      1234",
+        ),
+        (
             format!("{rule}level: |-\n  severe\nauthor: x\n"),
             "|-\n  severe",
         ),
@@ -3323,6 +3330,7 @@ fn a_wrong_block_scalar_is_reported_whole() {
 #[test]
 fn a_block_scalar_of_line_breaks_is_text() {
     for (value, text) in [
+        ("! |+\n", true),
         ("! |+\n\n", true),
         ("! |3\n         ", true),
         ("! |\n\n", false),
