@@ -12,9 +12,10 @@
 //! `404` too): only a complete listing that holds the id in no source is.
 //!
 //! Not verified on a tenant (harfanglab-1.0, "Unverified"): that the list pages in Django REST
-//! Framework's form (`count`, `next`, `results`), that it returns `id`, `content` and
-//! `source_id` for each file, and that a create's answer carries the file's `id` at its top
-//! level. An answer in another form fails the lookup or the create, never passes it.
+//! Framework's form (`count`, `next`, `results`), and that it returns `id`, `content` and
+//! `source_id` for each file. An answer in another form fails the lookup, never passes it. A
+//! create's answer is known: HarfangLab 6.3.25 gives the id in its `status` entry
+//! (`created_id`).
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -506,13 +507,7 @@ impl Client<'_> {
             "the YARA file",
             settle(answer.status, status_entry(&answer)),
         )?;
-        Ok(
-            match answer.json().as_ref().and_then(|body| body.get("id")) {
-                Some(Json::Str(id)) if !id.trim().is_empty() => Some(id.clone()),
-                Some(number @ (Json::Int(_) | Json::UInt(_))) => Some(number.to_text()),
-                _ => None,
-            },
-        )
+        Ok(answer.json().as_ref().and_then(created_id))
     }
 
     /// Puts the YARA file of *id* from its compiled *body*: `false` for the vendor's own `404`.
@@ -534,6 +529,19 @@ impl Client<'_> {
         )?;
         Ok(true)
     }
+}
+
+/// The id a create's answer gives the file (harfanglab-1.0 1.31, "Id"): the text `id` of the
+/// first `status` entry, the one that decides the write, or, in an answer with no `status`, the
+/// top-level `id` of the file echoed back. A blank id is none, and an entry without one is never
+/// made up for by a top-level `id`.
+fn created_id(answer: &Json) -> Option<String> {
+    let holder = match answer.get("status") {
+        Some(status) => status.as_array()?.first()?,
+        None => answer,
+    };
+    let id = holder.get("id")?.as_str()?;
+    (!id.trim().is_empty()).then(|| id.to_owned())
 }
 
 /// The `content` of a compiled body.
