@@ -57,7 +57,7 @@ impl Sender<'_, '_> {
             )
             .with_recorded(item.recorded.clone())
             .with_base_in_run(item.base_in_run)
-            .with_create_refusal(self.create_refusal(tenant))
+            .with_create_refusal(self.create_refusal(tenant, item.key.append))
             .with_staging(staging.clone());
             let indexed = PolicyIndex::default();
             let outcome = self.block(async {
@@ -200,19 +200,34 @@ impl Sender<'_, '_> {
 
     /// Why a create on *tenant* is refused before any vendor call: the state
     /// is ignored by git, or this run in CI cannot keep the id it would return
-    /// (deployment-state 1.16, "The run cannot persist state").
-    fn create_refusal(&self, tenant: &str) -> Option<(&'static str, String)> {
+    /// (deployment-state 1.16, "The run cannot persist state"). A base is
+    /// found again by its name, so a run that records nowhere (a push run
+    /// without `RELEASE`) may create one: its next run is
+    /// `sysdig_falco_name_taken`. An *append* has no name of its own to be
+    /// found by, so only a run that persists state or records in the
+    /// inflight record creates one; anywhere else each run would add
+    /// another copy.
+    fn create_refusal(&self, tenant: &str, append: bool) -> Option<(&'static str, String)> {
         let Some(error) = self.with_planning(|planning| {
-            planning.name_keyed_refusal(
-                "sysdig-falco",
-                PLATFORM,
-                tenant,
-                opentide_schema::platforms::SYSDIG_FALCO_ADOPTS_BY_NAME,
-            )
+            let adopts = opentide_schema::platforms::SYSDIG_FALCO_ADOPTS_BY_NAME
+                && !(append && !planning.records_inflight());
+            planning.name_keyed_refusal("sysdig-falco", PLATFORM, tenant, adopts)
         }) else {
             return self.unrecordable(tenant, "Sysdig Falco entry", "sysdig-falco");
         };
-        let message = if error.code == "deployment_state_unpersisted" {
+        let message = if error.code != "deployment_state_unpersisted" {
+            error.message
+        } else if append {
+            format!(
+                "a create of a Sysdig Falco append on tenant {tenant:?} in this CI run cannot be \
+                 kept anywhere: an append cannot be found again by its name, the run does not \
+                 commit .opentide/states/, and it is no pull or merge request run that records \
+                 in the inflight record, so each run would add another copy. The create was \
+                 refused before any vendor call. Deploy it from a pull request or the \
+                 production job (--strategy RELEASE on the default branch), or pass \
+                 --persist-state-externally if this pipeline commits .opentide/states/ itself."
+            )
+        } else {
             format!(
                 "a create of a Sysdig Falco entry on tenant {tenant:?} in this CI run cannot \
                  keep its id: only the generated production job (--strategy RELEASE on the \
@@ -220,8 +235,6 @@ impl Sender<'_, '_> {
                  vendor call. Deploy it from the production job, or pass \
                  --persist-state-externally if this pipeline commits .opentide/states/ itself."
             )
-        } else {
-            error.message
         };
         Some((error.code, message))
     }

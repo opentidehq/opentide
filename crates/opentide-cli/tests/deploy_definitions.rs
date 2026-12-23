@@ -2765,3 +2765,178 @@ fn on_a_preview_only_tenant_drift_reads_the_entry_the_inflight_record_holds() {
         );
     }
 }
+
+/// A run that neither persists state nor records in the inflight record (a
+/// push run without `RELEASE`) creates a base, which its next run finds by
+/// name, but never an append: nothing would find that copy again, and each
+/// run would add another (#4571's review, S2).
+#[test]
+fn a_push_run_that_records_nowhere_refuses_an_append_create_but_not_a_base() {
+    let tenant = Tenant::new();
+    tenant.hold("macro", 5, "hook", false, json!({"condition": "a"}));
+    let (rt, server) = serve(&tenant);
+    let file = format!(
+        "{CI_RUNNERS}\n[[macros]]\nname = \"hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"or b\"\n"
+    );
+    // A rule the PREVIEW run deploys, so that it opens the tenant at all.
+    let staged = tuning_rule("STAGING").replace("(ci_runners)", "(ci_runners) and not hook");
+    let ws = workspace(&server.uri(), &file, &[("staged.yaml", staged)]);
+    let (code, out, err) = cli_in(
+        ws.path(),
+        &[
+            "--json", "deploy", "--platform", "sysdig", "--strategy", "PREVIEW", "--all",
+        ],
+        &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")],
+    );
+    assert_eq!(code, 1, "{out}\n{err}");
+    let document = Json::parse(&out).unwrap();
+    let results = rows(&document, "results");
+    let hook = results
+        .iter()
+        .find(|row| text(row, "name") == "hook")
+        .unwrap();
+    let error = text(hook, "error");
+    assert!(
+        error.starts_with("deployment_state_unpersisted:"),
+        "{error}"
+    );
+    assert!(
+        error.contains("Sysdig Falco append on tenant \"eu3\" in this CI run cannot be kept"),
+        "{error}"
+    );
+    assert_eq!(
+        writes(&rt, &server),
+        ["POST /api/secure/falco/lists"],
+        "the base is created, the append is not"
+    );
+    assert!(state(ws.path()).is_none());
+    assert!(!ws.path().join(INFLIGHT).exists());
+}
+
+/// #4571's review, S1: on a `PREVIEW`-only tenant, an entry only the
+/// inflight record binds is a pull request's staging copy. `drift` compares
+/// it and marks it `inflight_record_staged`; `drift fix --to tenant` only
+/// reports it, since a deploy that reads the state file alone would create a
+/// second copy.
+#[test]
+fn drift_fix_only_reports_an_entry_the_inflight_record_alone_binds() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let toml = std::fs::read_to_string(&config).unwrap().replace(
+        "name = \"eu3\"\n[tenants.setup]",
+        "name = \"eu3\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]",
+    );
+    std::fs::write(&config, toml).unwrap();
+    let record = inflight(ws.path());
+    let kind = ["--kind", "sysdig_falco_definition"];
+    let (code, out, err) = cli(
+        ws.path(),
+        &[&["--json", "drift", "--platform", "sysdig"][..], &kind].concat(),
+    );
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    assert_eq!(code, 1, "{out}\n{err}");
+    let findings = rows(&document, "findings");
+    assert_eq!(findings.len(), 1, "{out}");
+    assert_eq!(text(findings[0], "state"), "drifted", "{out}");
+    assert!(out.contains("inflight_record_staged"), "{out}");
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            &["--json", "drift", "fix", "--to", "tenant", "--yes", "--platform", "sysdig"][..],
+            &kind,
+        ]
+        .concat(),
+    );
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    assert_ne!(code, 0, "{out}\n{err}");
+    let fixes = rows(&document, "fixes");
+    assert_eq!(fixes.len(), 1, "{out}");
+    assert_eq!(text(fixes[0], "result"), "reported", "{out}");
+    assert_eq!(text(fixes[0], "reason_code"), "held_by_inflight_record", "{out}");
+    assert!(
+        writes(&rt, &server).is_empty(),
+        "{:?}",
+        writes(&rt, &server)
+    );
+    assert!(state(ws.path()).is_none());
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+}
+
+/// An update of the entry the record binds that Sysdig refuses lists no
+/// change: the run holds nothing it did not write (#4571's review).
+#[test]
+fn a_pull_request_run_whose_update_fails_does_not_list_its_change() {
+    let tenant = holding(7, "proc.name = sh");
+    tenant.fail("PUT", "/api/secure/falco/macros/7", 400);
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let record = inflight(ws.path());
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+    assert!(state(ws.path()).is_none());
+}
+
+/// An inflight record that does not read on one `PREVIEW`-only tenant makes
+/// that tenant's definitions `unreadable`, not every tenant's (#4571's
+/// review): `lab` is compared as usual.
+#[test]
+fn an_unreadable_inflight_record_is_its_own_tenants_alone_in_drift() {
+    let tenant = holding(7, OWNED_CONDITION);
+    let (_rt, server) = serve(&tenant);
+    let both = OWNED.replace("tenants = [\"eu3\"]", "tenants = [\"eu3\", \"lab\"]");
+    let ws = workspace(&server.uri(), &both, &[]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let url = server.uri();
+    let toml = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace(
+            "name = \"eu3\"\n[tenants.setup]",
+            "name = \"eu3\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]",
+        )
+        .replace(
+            ENTRIES,
+            &format!(
+                "\n[[tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\n\
+                 url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{ENTRIES}"
+            ),
+        );
+    std::fs::write(&config, toml).unwrap();
+    std::fs::create_dir_all(ws.path().join(INFLIGHT).parent().unwrap()).unwrap();
+    std::fs::write(ws.path().join(INFLIGHT), "{").unwrap();
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "drift",
+            "--platform",
+            "sysdig",
+            "--kind",
+            "sysdig_falco_definition",
+        ],
+    );
+    assert_eq!(code, 1, "{out}\n{err}");
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    let findings: Vec<(&str, &str)> = rows(&document, "findings")
+        .into_iter()
+        .map(|row| (text(row, "tenant"), text(row, "state")))
+        .collect();
+    assert_eq!(
+        findings,
+        [("eu3", "unreadable"), ("lab", "not_deployed")],
+        "{out}"
+    );
+}

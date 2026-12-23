@@ -1,6 +1,5 @@
 ---
 source: crates/opentide-cli/tests/common/snapshot.rs
-assertion_line: 1291
 description: validate/plain/tide-corpus/sarif-stdout
 ---
 args: opentide validate --format sarif

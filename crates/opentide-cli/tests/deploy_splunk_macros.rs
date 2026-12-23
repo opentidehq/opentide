@@ -1388,3 +1388,22 @@ fn a_pull_request_never_adopts_an_unrecorded_macro_and_says_what_to_do() {
     assert!(macros_record(ws.path()).is_none());
     assert!(state(ws.path()).is_none());
 }
+
+/// #4571's review, S3: a run that finds the recorded macro already as the
+/// file has it sends nothing, and still lists its change on the record's
+/// entry: else closing change 41 would let `retire-staging` delete a macro
+/// change 42 still deploys.
+#[test]
+fn a_pull_request_run_that_leaves_the_recorded_macro_unchanged_still_lists_its_change() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=main");
+    let ws = workspace(OWNED);
+    inflight(ws.path());
+    let (code, document, err) = pull_request_run(&stand, ws.path(), 42);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
+    assert!(state(ws.path()).is_none());
+    let record = macros_record(ws.path()).unwrap();
+    assert_eq!(holders(&record), [41, 42]);
+    assert_eq!(record["entries"][0]["updated"], HELD_UPDATED, "{record}");
+}

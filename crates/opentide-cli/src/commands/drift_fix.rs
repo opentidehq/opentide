@@ -588,6 +588,18 @@ fn by_state(index: usize, finding: &Finding, direction: Direction, args: &Args) 
             .with_reason(code, reason)
     };
     match (direction, finding.state) {
+        // An object only the tenant's inflight record binds is a pull
+        // request's staging copy: a deploy from here, which reads the state
+        // file alone, would create a second one (deployment-state "Drift").
+        (Direction::Tenant, "drifted" | "missing")
+            if finding.info.contains(&super::drift::STAGED) =>
+        {
+            only_reported(
+                "held_by_inflight_record",
+                "the inflight record holds it, not the state file: the pull request's staging \
+                 run fixes it",
+            )
+        }
         (Direction::Tenant, "drifted" | "missing") => {
             Fix::new(index, Some(direction), Action::Deploy, Resolved::Planned)
         }
