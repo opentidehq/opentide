@@ -810,7 +810,9 @@ block lacks is a typed `Unsupported::Kind` naming it, not a default made up here
   `splunk::splunk_timerange`, so the tenant's `allow_skew` and `schedule_offset` stretch and move it exactly as
   deploy writes `dispatch.earliest_time`; an explicit `earliest` is the block's own and wins. A frequency is an
   interval (the minute deploy draws is the run's anchor, which `--phases` varies); a cron is a `Cron` schedule in
-  UTC. A time modifier with no fixed length (`-1mon`), an absolute time, `number of hosts` and `drops by` /
+  UTC. A snap with nothing before it is an offset of zero (`@m` is `-0m@m`) and an offset with no count counts one
+  (`-h` is `-1h`), as Splunk reads them. A range that starts at a boundary (`@d` to `now`), a time modifier with no
+  fixed length (`-1mon`), an absolute time, `number of hosts` and `drops by` /
   `rises by` are `Unsupported::Kind`.
   A `Real Time` search (or an `rt` earliest time) has no runs, so its unit is per event whatever `trigger.type` says: the simulator walks a streaming rule only per event, and a per-run or per-result unit counted no alert at all. `trigger.throttling` is applied to it; a trigger condition is not (it counts results in a rolling window), and `unverified` says so.
   An unset `trigger.type` is one notable per run that returns a result, like `once` (specs/backtest.md 1.10): a deploy sets no `alert.digest_mode`, so Splunk's default of 1 applies; the plan no longer lists it as unverified. Any other type is one per result.

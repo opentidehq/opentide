@@ -108,9 +108,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    env:
-      AZ_SECRET: ${{ secrets.AZ_SECRET }}
-      AZ_TENANT: ${{ secrets.AZ_TENANT }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -121,6 +118,9 @@ jobs:
       - run: pip install "opentide==$OPENTIDE_VERSION"
       - name: Deploy staging to reviewed tenants
         id: deploy
+        env:
+          AZ_SECRET: ${{ secrets.AZ_SECRET }}
+          AZ_TENANT: ${{ secrets.AZ_TENANT }}
         run: |
           rm -f "$(git rev-parse --git-path opentide-record-base)" "$(git rev-parse --git-path opentide-deploy-started)" "$(git rev-parse --git-path opentide-publish-done)" "$(git rev-parse --git-path opentide-writeback-done)"
           rm -rf -- .opentide/configurations
@@ -358,9 +358,6 @@ jobs:
       queue: max
     permissions:
       contents: write
-    env:
-      AZ_SECRET: ${{ secrets.AZ_SECRET }}
-      AZ_TENANT: ${{ secrets.AZ_TENANT }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -387,9 +384,17 @@ jobs:
             state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
           fi
           echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
+      # The tenants' secrets reach the dry run and the deploy alone: the
+      # checkout, the install and the write-back never see them.
       - run: opentide deploy --dry-run --strategy RELEASE --prune
+        env:
+          AZ_SECRET: ${{ secrets.AZ_SECRET }}
+          AZ_TENANT: ${{ secrets.AZ_TENANT }}
       - name: Deploy
         id: deploy
+        env:
+          AZ_SECRET: ${{ secrets.AZ_SECRET }}
+          AZ_TENANT: ${{ secrets.AZ_TENANT }}
         run: opentide deploy --strategy RELEASE --prune --skip-unconfigured
       - name: Commit deployment write-backs
         if: ${{ always() && steps.deploy.outcome != 'skipped' }}
