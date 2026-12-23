@@ -109,6 +109,7 @@ The staging job deploys each pull request with `--strategy PREVIEW`, and [`gener
 - A rule that exists only in a shard (a new rule of an open pull request) is expected on those tenants, and is `inflight` when held. When it is not held, it is no finding.
 - A tenant that accepts `RELEASE`, or both strategies, takes no shard, and neither does a rule whose status maps to `UNIVERSAL`: the pull request's version found there is `drifted`.
 - A shard whose `written_at` is more than `inflight_max_age` days old (14 unless set) is stale: it is not applied, the rule is compared with the committed object alone, and the finding carries the note `stale_inflight`, as a rule that is in sync does. A pull request that closed without merging leaves such a shard until `opentide generate inflight prune` removes it. A `written_at` that does not read counts as stale.
+- On a tenant that accepts only `PREVIEW`, the [inflight id record](./deploy.md#pull-request-runs-the-inflight-id-record) is that tenant's state too: a rule is read under the record's id where the shard binds none there (or where the record replaces the shard's binding), and its finding's `remote_id` is that id. A record that does not read leaves the rule `unreadable` on those tenants, its `reason` the state's message and code; nothing is read for it there. A tenant that accepts `RELEASE` reads the shard alone.
 - Drift only reads shards: it never writes or removes one.
 - The platform's read-back runs again for the shard's expectation, only for a rule the committed expectation rejects.
 

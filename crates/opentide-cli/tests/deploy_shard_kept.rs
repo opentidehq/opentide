@@ -471,3 +471,89 @@ fn an_update_of_a_bound_rule_carries_keep_bound_only_where_row_3c_applies() {
         assert!(run.shard().contains(BOUND), "{}", run.shard());
     }
 }
+
+/// *uuid* bound to `BOUND` on `lab` by its inflight id record alone (pull
+/// request 41's), its shard gone.
+fn bind_in_record(ws: &Path, uuid: &str) -> std::path::PathBuf {
+    std::fs::remove_file(ws.join(format!(".opentide/states/deployment/{uuid}.json"))).unwrap();
+    let record = ws.join(format!(".opentide/inflight/deployment/{uuid}.json"));
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(
+        &record,
+        format!(
+            "{{\"changes\": {{\"sentinel_one\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{uuid}\", \"platforms\": {{\"sentinel_one\": {{\"lab\": \"{BOUND}\"}}}}, \
+             \"schema\": \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    record
+}
+
+/// A `PREVIEW`-only tenant holding the rule `UUID` only in its record; its
+/// file is gone and another rule's file is there.
+fn recorded_orphan() -> (tempfile::TempDir, std::path::PathBuf) {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    let record = bind_in_record(ws.path(), UUID);
+    (ws, record)
+}
+
+/// #4350 (deployment-state 1.23): on a `PREVIEW`-only tenant the inflight id
+/// record is that tenant's state. A pull request's `--prune` retires a rule
+/// only its record binds, by the record's id, and the record, not the shard,
+/// forgets it (here the file goes, holding nothing more).
+#[test]
+fn a_pull_request_prune_retires_a_rule_only_its_record_binds() {
+    let (ws, record) = recorded_orphan();
+    let run = deploy(ws, PULL_REQUEST, &pruning("RELEASE"));
+    assert_eq!(
+        run.seen,
+        [(BOUND.to_owned(), Operation::Delete)],
+        "{}",
+        run.log
+    );
+    assert_eq!(run.text("status"), Some("deployed"));
+    assert_eq!(run.row().get("retired"), Some(&Json::Bool(true)));
+    assert_eq!(run.sent.result.exit, ExitCode::Success);
+    assert!(!record.exists());
+    assert_eq!(run.shard(), "");
+}
+
+/// A run that does not record reads the shard alone: a push's `--prune`
+/// does not see the pull request's record, and retires nothing.
+#[test]
+fn a_push_prune_does_not_retire_what_only_a_record_binds() {
+    let (ws, record) = recorded_orphan();
+    let before = std::fs::read_to_string(&record).unwrap();
+    let run = deploy(ws, PUSH, &pruning("RELEASE"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// Row 2: a record a pull request's run cannot read refuses the rule's
+/// retirement with the state's code; nothing is sent and the record is
+/// left as it was.
+#[test]
+fn a_pull_request_prune_refuses_a_rule_whose_record_does_not_read() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    let record = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{UUID}.json"));
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, "{}").unwrap();
+    let run = deploy(ws, PULL_REQUEST, &pruning("RELEASE"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(run.text("status"), Some("failed"), "{:?}", run.row());
+    assert!(run.log.contains("deployment_state_shape"), "{}", run.log);
+    assert_eq!(run.sent.result.exit, ExitCode::Failure);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "{}");
+    assert_eq!(run.shard(), run.shard_before);
+}

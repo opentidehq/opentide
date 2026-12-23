@@ -31,7 +31,9 @@ use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::Workspace;
 use tokio_util::sync::CancellationToken;
 
-use super::{Context, Expected, Finding, RULE, identifiers, read_with, recorded_of, remote_id};
+use super::{
+    Context, Expected, Finding, RULE, identifiers, read_with, recorded_in, seen_remote_id,
+};
 use crate::commands::deploy_definitions::{self, PLATFORM, Search};
 use crate::commands::deploy_macros;
 use crate::env::Env;
@@ -194,7 +196,8 @@ fn sysdig_items(
         found.extend(falco(workspace, owned, &names));
     }
     if wanted(selected, kinds::POLICY_MEMBERSHIP) {
-        found.extend(memberships(root, rules, &names));
+        let records = |tenant: &str| super::inflight::takes_shards(owned, PLATFORM, tenant);
+        found.extend(memberships(root, rules, &names, &records));
     }
     if wanted(selected, kinds::POLICY_NAME) {
         found.extend(policy_names(&in_scope));
@@ -276,16 +279,25 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
 /// that deployment state binds: reconcile would join the desired policies and
 /// leave those recorded and no longer desired, and a rule to disable leaves
 /// them all. A tuning joins none. A rule with no binding is `not_deployed` as
-/// a rule, and has no memberships to read.
-fn memberships(root: &Path, rules: &[Expected], in_scope: &[&str]) -> Vec<Item> {
+/// a rule, and has no memberships to read. On a tenant whose state is the
+/// inflight id record too (*records*), the record's binding is read after
+/// the shard's; a record that does not read leaves the rule's `unreadable`
+/// finding to say so.
+fn memberships(
+    root: &Path,
+    rules: &[Expected],
+    in_scope: &[&str],
+    records: &dyn Fn(&str) -> bool,
+) -> Vec<Item> {
     rules
         .iter()
         .filter(|rule| rule.platform == PLATFORM && rule.kind == RULE)
         .filter(|rule| in_scope.contains(&rule.tenant.as_str()))
         .filter(|rule| rule.action != "delete")
         .filter_map(|rule| {
-            remote_id(root, rule)?;
-            let recorded = recorded_of(root, PLATFORM, &rule.tenant, rule)?;
+            let records = records(&rule.tenant);
+            seen_remote_id(root, rule, records).ok()??;
+            let recorded = recorded_in(root, PLATFORM, &rule.tenant, rule, records)?;
             let details = rule.body.get("details");
             let tuning = recorded.tuning
                 || details.and_then(|details| details.get("append")) == Some(&Json::Bool(true));
@@ -711,7 +723,12 @@ mod tests {
     #[test]
     fn a_bound_sysdig_rule_is_a_membership_to_read() {
         let dir = root("[7]", false);
-        let found = memberships(dir.path(), &[rule("sysdig", "eu3", "update")], &["eu3"]);
+        let found = memberships(
+            dir.path(),
+            &[rule("sysdig", "eu3", "update")],
+            &["eu3"],
+            &|_| false,
+        );
         assert_eq!(found.len(), 1);
         let item = &found[0];
         assert_eq!(item.expected.kind, kinds::POLICY_MEMBERSHIP);
@@ -734,7 +751,12 @@ mod tests {
             Some(Json::object([("rule", Json::str(UUID))]))
         );
         // A rule to disable leaves them all.
-        let found = memberships(dir.path(), &[rule("sysdig", "eu3", "disable")], &["eu3"]);
+        let found = memberships(
+            dir.path(),
+            &[rule("sysdig", "eu3", "disable")],
+            &["eu3"],
+            &|_| false,
+        );
         let request = found[0].request.as_ref().unwrap();
         assert_eq!(request.input.get("disabled"), Some(&Json::Bool(true)));
     }
@@ -744,7 +766,9 @@ mod tests {
     #[test]
     fn only_a_bound_sysdig_rule_in_scope_that_is_not_deleted_or_a_tuning_has_memberships() {
         let dir = root("[7]", false);
-        let read = |rule: Expected, scope: &[&str]| memberships(dir.path(), &[rule], scope).len();
+        let read = |rule: Expected, scope: &[&str]| {
+            memberships(dir.path(), &[rule], scope, &|_| false).len()
+        };
         assert_eq!(read(rule("sysdig", "eu3", "create"), &["eu3"]), 1);
         assert_eq!(read(rule("sysdig", "eu3", "delete"), &["eu3"]), 0);
         assert_eq!(read(rule("sysdig", "eu3", "update"), &["us1"]), 0);
@@ -755,7 +779,13 @@ mod tests {
         assert_eq!(read(other_kind, &["eu3"]), 0);
         let tuning = root("[]", true);
         assert!(
-            memberships(tuning.path(), &[rule("sysdig", "eu3", "update")], &["eu3"]).is_empty()
+            memberships(
+                tuning.path(),
+                &[rule("sysdig", "eu3", "update")],
+                &["eu3"],
+                &|_| false
+            )
+            .is_empty()
         );
     }
 

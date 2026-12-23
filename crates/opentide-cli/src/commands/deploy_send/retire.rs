@@ -61,17 +61,17 @@ impl Sender<'_, '_> {
             let mut sendable = Vec::new();
             for retirement in mine {
                 match &retirement.request {
-                    Request::Unsupported(reason) => {
+                    Request::Unsupported(_) | Request::Refused(_) => {
                         let mut result = row(retirement);
-                        result.skip(reason);
-                        result.seconds = Some(0.0);
+                        self.unsendable(&mut result, &retirement.request, platform, tenant);
                         log.finished(result);
                     }
                     Request::Delete {
                         rule_id,
                         body,
                         state,
-                    } => sendable.push((retirement, rule_id, body, *state)),
+                        record,
+                    } => sendable.push((retirement, rule_id, body, (*state, *record))),
                 }
             }
             if sendable.is_empty() {
@@ -101,7 +101,7 @@ impl Sender<'_, '_> {
             // HarfangLab: one YARA listing.
             let listing = opentide_connectors::sysdig::tenant_state();
             let yara = opentide_connectors::harfanglab::yara::tenant_state();
-            for (retirement, rule_id, body, state) in sendable {
+            for (retirement, rule_id, body, (state, record)) in sendable {
                 let mut result = row(retirement);
                 connection.rule_begins();
                 let request = DeployRequest::new(rule_id.clone(), Operation::Delete, body.clone())
@@ -116,7 +116,7 @@ impl Sender<'_, '_> {
                     deployer,
                     &connection,
                     &request,
-                    state,
+                    (state, record),
                     &mut result,
                 );
                 if self.raised_before_any_rule(&connection, platform, tenant, log, &outcome) {
@@ -147,7 +147,15 @@ impl Sender<'_, '_> {
         use super::deploy_retire::Request;
         let mut sendable = Vec::new();
         for retirement in retirements {
-            let binds = matches!(retirement.request, Request::Delete { state: true, .. });
+            // Only the shard's binding is kept: a record's is this run's own.
+            let binds = matches!(
+                retirement.request,
+                Request::Delete {
+                    state: true,
+                    record: false,
+                    ..
+                }
+            );
             let kept = binds
                 .then(|| {
                     self.with_planning(|planning| {
@@ -234,6 +242,46 @@ impl Sender<'_, '_> {
         request.with_state(listing.clone()).with_recorded(recorded)
     }
 
+    /// *result* of a retirement that sends nothing: a platform that cannot
+    /// retire the rule skips it with why; a rule whose state does not read
+    /// fails with the state's code, since what it binds there is not known.
+    fn unsendable(
+        &mut self,
+        result: &mut RuleResult,
+        request: &super::deploy_retire::Request,
+        platform: &str,
+        tenant: &str,
+    ) {
+        use super::deploy_retire::Request;
+        match request {
+            Request::Unsupported(reason) => result.skip(reason),
+            Request::Refused(error) => {
+                let uuid = result.id.clone();
+                self.report_failure(error, &uuid, platform, tenant);
+                result.fail(&error.message);
+            }
+            Request::Delete { .. } => {}
+        }
+        result.seconds = Some(0.0);
+    }
+
+    /// The inflight id record's binding of the rule on *tenant* goes, once
+    /// a retirement deleted the rule through it (the shard is not touched);
+    /// a record that cannot be written fails *result*.
+    fn forget_recorded(&mut self, result: &mut RuleResult, platform: &str, tenant: &str) {
+        let uuid = result.id.clone();
+        if let Err(error) = opentide_workspace::state::inflight_unbound(
+            &opentide_workspace::OsFs,
+            self.workspace.root(),
+            &uuid,
+            platform,
+            tenant,
+        ) {
+            self.report_failure(&error, &uuid, platform, tenant);
+            result.fail(&error.message);
+        }
+    }
+
     /// One retirement's delete on an open tenant: a recorded id is forgotten
     /// once the tenant deleted the rule, or once it says it has none (`404`,
     /// skipped as already gone).
@@ -248,7 +296,7 @@ impl Sender<'_, '_> {
         deployer: &dyn Deployer,
         connection: &Connection,
         request: &DeployRequest,
-        state: bool,
+        (state, record): (bool, bool),
         result: &mut RuleResult,
     ) -> Result<(), Raised> {
         let context = self.context(connection);
@@ -291,7 +339,9 @@ impl Sender<'_, '_> {
             }
             Err(failed) => return Err(coded_failure(failed)),
         }
-        if state {
+        if record {
+            self.forget_recorded(result, platform, tenant);
+        } else if state {
             self.forget(result, platform, tenant);
         }
         Ok(())

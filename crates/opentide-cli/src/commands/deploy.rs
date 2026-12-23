@@ -625,6 +625,7 @@ fn retirements(
         },
         platform: args.platform.as_deref(),
         prune: args.prune,
+        records: records_inflight(workspace, cx, args),
     })
 }
 
