@@ -140,15 +140,28 @@ pub fn record_sysdig(
         // for the first time, with the policies its entry lists. A record that
         // cannot be read refused the rule before.
         let mut taken_back = binding.clone();
-        if shard.get(super::sysdig::PLATFORM, tenant) != Some(binding.id.as_str())
-            && let Ok(record) = DeploymentRecord::load(fs, workspace, object_uuid)
-        {
-            keep_listed_policies(&mut taken_back, sysdig_duplicates(&record, tenant));
+        let former = shard
+            .get(super::sysdig::PLATFORM, tenant)
+            .map(str::to_owned);
+        let record = (former.as_deref() != Some(binding.id.as_str()))
+            .then(|| DeploymentRecord::load(fs, workspace, object_uuid).ok())
+            .flatten()
+            .filter(|record| lists(sysdig_duplicates(record, tenant), &binding.id));
+        if let Some(record) = &record {
+            keep_listed_policies(&mut taken_back, sysdig_duplicates(record, tenant));
         }
         let stored = shard
             .set_sysdig(tenant, &taken_back)
             .map_err(WriteError::State)?;
         save(fs, &mut shard)?;
+        if let Some(mut record) = record {
+            release_taken_back(&mut record, tenant, &binding.id, former.as_deref())
+                .map_err(WriteError::State)?;
+            let path = record.path.clone();
+            record
+                .save(fs)
+                .map_err(|error| WriteError::Io { error, path })?;
+        }
         Ok(stored)
     })();
     written.map_err(|error| {
@@ -391,6 +404,31 @@ fn sysdig_duplicates<'r>(record: &'r DeploymentRecord, tenant: &str) -> &'r [Val
         .get(super::sysdig::PLATFORM)
         .and_then(|tenants| tenants.get(tenant.trim()))
         .map_or(&[], Vec::as_slice)
+}
+
+/// Whether *list* holds the rule *id*.
+fn lists(list: &[Value], id: &str) -> bool {
+    list.iter().any(|entry| id_of(entry) == id)
+}
+
+/// Takes the rule *id*, which the shard binds now, out of the *record*'s
+/// `duplicates`. A record binding of *former*, the rule the shard bound
+/// before and replaces, goes too: another change's run used the shard's rule,
+/// which is retired, so that change's merge would bring it back.
+fn release_taken_back(
+    record: &mut DeploymentRecord,
+    tenant: &str,
+    id: &str,
+    former: Option<&str>,
+) -> Result<(), StateError> {
+    let platform = super::sysdig::PLATFORM;
+    let mut list = sysdig_duplicates(record, tenant).to_vec();
+    list.retain(|entry| id_of(entry) != id);
+    record.set_duplicates(platform, tenant.trim(), list)?;
+    if former.is_some() && record.get(platform, tenant) == former {
+        record.unbind(platform, tenant);
+    }
+    Ok(())
 }
 
 /// Adds to *binding* the policies its entry in *listed* names, if it has one:
@@ -754,6 +792,50 @@ mod tests {
         assert_eq!(shard.get("sentinel_one", "s1"), Some("9"));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains(r#""name": "Other""#), "{text}");
+    }
+
+    /// A rule production takes back from the record's `duplicates` leaves the
+    /// list as the shard binds it, with the policies its entry names. The
+    /// record's binding of the rule the shard bound before goes with it;
+    /// another stays, as do the other entries, and a rule not listed changes
+    /// nothing of the record.
+    #[test]
+    fn a_sysdig_rule_taken_back_leaves_the_record_with_the_shards_former() {
+        let entry = |id: &str| serde_json::json!({"id": id, "name": "Rule", "policies": [9]});
+        let change = Change {
+            forge: crate::state::inflight::Forge::GitHub,
+            number: 52,
+            url: "https://example.test/52".to_owned(),
+            version: Some(1),
+            recorded_at: "2026-12-21T10:00:00+00:00".to_owned(),
+            merged: false,
+        };
+        for (former, bound, listed, left, policies) in [
+            (Some("42"), "42", true, None, vec![7, 9]),
+            (Some("42"), "44", true, Some("44"), vec![7, 9]),
+            (None, "42", true, Some("42"), vec![7, 9]),
+            (Some("42"), "42", false, Some("42"), vec![7]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            if let Some(former) = former {
+                record_sysdig(&OsFs, ws, UUID, "eu", &binding(former, &[7])).unwrap();
+            }
+            let mut record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            record
+                .bind_sysdig("eu", &binding(bound, &[]), change.clone())
+                .unwrap();
+            let mut list = Vec::from_iter(listed.then(|| entry("43")));
+            list.push(entry("45"));
+            record.set_duplicates("sysdig", "eu", list).unwrap();
+            record.save(&OsFs).unwrap();
+            record_sysdig(&OsFs, ws, UUID, " eu ", &binding("43", &[7])).unwrap();
+            let shard = Shard::load(&OsFs, ws, UUID).unwrap();
+            assert_eq!(shard.sysdig_binding("eu"), Some(binding("43", &policies)));
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            assert_eq!(record.get("sysdig", "eu"), left, "{former:?} {bound}");
+            assert_eq!(record.duplicates["sysdig"]["eu"], [entry("45")]);
+        }
     }
 
     #[test]
@@ -1535,14 +1617,23 @@ mod inflight_tests {
     /// no tuning, or replaces one, is found by its marker.
     #[test]
     fn a_tuning_found_gone_is_still_replaced_in_the_record() {
-        for (shards, binds) in [(true, true), (true, false), (false, true)] {
+        for (shards, binds, pending) in [
+            (true, true, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, true),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let ws = dir.path();
             let of = |id: &str, tuning: bool| {
                 SysdigBinding::new(id, Recorded::new("Base", vec![]).with_tuning(tuning))
             };
             let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
-            shard.set_sysdig("lab", &of("42", shards)).unwrap();
+            // A shard whose own replacement is pending goes on naming it.
+            let mut held = of("42", shards);
+            held.recorded.replaces =
+                pending.then(|| Replaced::new("41", "Older").with_tuning(true));
+            shard.set_sysdig("lab", &held).unwrap();
             shard.save(&OsFs).unwrap();
             let ended = OffTenant {
                 retired: vec![],
@@ -1552,9 +1643,64 @@ mod inflight_tests {
             inflight_sysdig(&OsFs, ws, UUID, "lab", &bound, &ended, &change(7)).unwrap();
             let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
             let mut expected = bound;
-            expected.recorded.replaces =
-                (shards && binds).then(|| Replaced::new("42", "Base").with_tuning(true));
+            expected.recorded.replaces = (shards && binds && !pending)
+                .then(|| Replaced::new("42", "Base").with_tuning(true));
             assert_eq!(record.sysdig_binding("lab"), Some(expected));
+        }
+    }
+
+    /// The rule a pull request's run took back (43, listed; 44 joins the
+    /// list), replayed with a cleanup of the same moment, whichever published
+    /// first: 43 is bound and not listed, 44 not forgotten, and the next
+    /// cleanup deletes 44 only. The same for a tuning.
+    #[test]
+    fn a_rule_taken_back_survives_a_cleanups_replay() {
+        use super::super::replay::replay_deployment;
+        use super::super::retire::{Action, Facts, Outcome, plan, settle};
+        for tuning in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let of = |id: &str, name: &str| {
+                let old = Replaced::new("42", "Old").with_tuning(tuning);
+                let recorded = Recorded::new(name, vec![]).with_tuning(tuning);
+                SysdigBinding::new(id, recorded.replacing(Some(old)))
+            };
+            let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+            let old = Recorded::new("Old", vec![]).with_tuning(tuning);
+            shard
+                .set_sysdig("lab", &SysdigBinding::new("42", old))
+                .unwrap();
+            shard.save(&OsFs).unwrap();
+            let write = |id: &str, name: &str| {
+                let none = OffTenant::default();
+                inflight_sysdig(&OsFs, ws, UUID, "lab", &of(id, name), &none, &change(7)).unwrap();
+                DeploymentRecord::load(&OsFs, ws, UUID).unwrap()
+            };
+            write("43", "New");
+            let base = write("44", "Third");
+            let facts = Facts {
+                closed: &|_| false,
+                release_tenant: &|_, _| Ok(true),
+                tip_deploys: &|_, _, _| Ok(false),
+                tip_targets: &|_, _| Ok(true),
+                tip_derives: &|_, _, _| Ok(false),
+                owned_elsewhere: &|_, _, _| Ok(false),
+            };
+            let retired = |record: &DeploymentRecord| -> Vec<String> {
+                let planned = plan(record, &shard, &facts).unwrap().retirements;
+                assert!(planned.iter().all(|r| r.action == Action::Delete));
+                planned.into_iter().map(|r| r.id).collect()
+            };
+            assert_eq!(retired(&base), ["43"]);
+            let cleanup = settle(&plan(&base, &shard, &facts).unwrap(), &[Outcome::Deleted]);
+            let cleanup = cleanup.unwrap();
+            let run = write("43", "New");
+            for (ours, theirs) in [(&run, &cleanup), (&cleanup, &run)] {
+                let mut tip = theirs.clone();
+                replay_deployment(&base, ours, &mut tip, "r.json").unwrap();
+                assert_eq!(tip.sysdig_binding("lab"), Some(of("43", "New")));
+                assert_eq!(retired(&tip), ["44"], "{tuning}");
+            }
         }
     }
 

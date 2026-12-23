@@ -349,6 +349,20 @@ pub(super) fn candidates(
         .collect()
 }
 
+/// The ids of the custom tunings (`details.append`, `origin` not `Sysdig`)
+/// of the rule *name* among *rules*.
+pub(super) fn custom_tunings(rules: &[&Object], name: &str) -> Vec<String> {
+    rules
+        .iter()
+        .filter(|rule| {
+            rule.get("name").and_then(Json::as_str) == Some(name)
+                && appends(rule)
+                && !sysdig_own(rule)
+        })
+        .filter_map(|rule| rule.get("id").map(Json::to_text))
+        .collect()
+}
+
 /// The preflight of a tuning with no binding (sysdig-1.1, Pull-request
 /// staging, "A tuning carries no marker and is never adopted"): `Ok` when no
 /// custom tuning (`details.append`, `origin` not `Sysdig`) is named *name*
@@ -364,16 +378,8 @@ pub(super) fn check_tuning_name(
     elsewhere: &BTreeSet<String>,
     tenant: &str,
 ) -> Result<(), ApiError> {
-    let holders: Vec<String> = rules
-        .iter()
-        .filter(|rule| {
-            rule.get("name").and_then(Json::as_str) == Some(name)
-                && appends(rule)
-                && !sysdig_own(rule)
-        })
-        .filter_map(|rule| rule.get("id").map(Json::to_text))
-        .filter(|id| !elsewhere.contains(id))
-        .collect();
+    let mut holders = custom_tunings(rules, name);
+    holders.retain(|id| !elsewhere.contains(id));
     if holders.is_empty() {
         return Ok(());
     }

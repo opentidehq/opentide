@@ -1389,15 +1389,14 @@ pub struct RecordBinding {
     /// `tuning`, sysdig-1.1, line 591). `false` for a `displaced` or
     /// `duplicates` entry, which is no binding, and on any other platform.
     pub tuning: bool,
-    /// The rule whose record lists a Sysdig id under `duplicates`: a pull or
-    /// merge request run of that rule may take the id back by its marker
-    /// (deployment-state 1.38). `None` for any other id, and for one whose
-    /// name the record's binding there has: that one is the rule's own.
+    /// The rule whose record lists a Sysdig id under `duplicates`: a run of
+    /// that rule may take the id back (deployment-state 1.38). `None` for
+    /// any other id, and for one whose name the record's binding there has:
+    /// that one is the rule's own.
     pub duplicate_of: Option<String>,
-    /// Whether the record of [`Self::duplicate_of`] binds another rule on
-    /// the tenant: a later run took the binding, so a run that persists
-    /// state may take this id back too, as one no record names.
-    pub beside_binding: bool,
+    /// With [`Self::duplicate_of`], the name of an id listed as a tuning,
+    /// which carries no marker: it is taken back by this name.
+    pub listed_tuning: Option<String>,
 }
 
 /// Every id the inflight id records of *workspace* bind, in file then
@@ -1437,7 +1436,7 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                     owner: RecordOwner::Rule(record.object_uuid.clone()),
                     tuning,
                     duplicate_of: None,
-                    beside_binding: false,
+                    listed_tuning: None,
                 });
             }
         }
@@ -1452,6 +1451,7 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                         if !id.is_empty() {
                             let own = record.sysdig.get(tenant);
                             let name = |of: &Value| of.get("name").cloned();
+                            let listed = sysdig::read(binding).ok().map(|(_, listed)| listed);
                             let back = duplicates
                                 && platform == sysdig::PLATFORM
                                 && own.is_none_or(|own| name(own) != name(binding));
@@ -1462,7 +1462,9 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                                 owner: RecordOwner::Retiring,
                                 tuning: false,
                                 duplicate_of: back.then(|| record.object_uuid.clone()),
-                                beside_binding: back && own.is_some(),
+                                listed_tuning: listed
+                                    .filter(|listed| back && listed.tuning)
+                                    .map(|listed| listed.name),
                             });
                         }
                     }

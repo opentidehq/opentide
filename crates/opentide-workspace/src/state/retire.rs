@@ -179,10 +179,15 @@ pub enum TipCopy<'n> {
     /// HarfangLab Sigma rule's address is asked through
     /// [`Facts::tip_derives`], which only a `sigma` block answers.
     YaraFile,
-    /// A Sysdig custom rule of this name: the tip deploys it only when its
-    /// block has the name, since a rename makes another rule
-    /// (deployment-state 1.38).
-    SysdigRule(&'n str),
+    /// A Sysdig rule of this name, or a tuning of the rule so named: the tip
+    /// deploys it only when its block, not one to delete, is of that name and
+    /// kind, since a rename makes another rule (deployment-state 1.38).
+    SysdigRule {
+        /// The name the copy has on the tenant.
+        name: &'n str,
+        /// Whether it is a tuning.
+        tuning: bool,
+    },
 }
 
 /// An answer [`plan`] asks for, or why it cannot be given.
@@ -283,29 +288,91 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
     !stores_ids(platform)
 }
 
-/// The name of the Sysdig rule *id* the record lists under `duplicates`, when
-/// a production run that deploys that name would take it back by its marker
-/// (deployment-state 1.38): a custom rule, beside another the record binds,
-/// neither that one nor the shard's of the same name.
+/// Whether the record goes on listing *retirement*, a Sysdig rule under
+/// `duplicates`, which is then not retired (deployment-state 1.38):
+///
+/// - a production run is about to take it back ([`to_take_back`]): the
+///   tenant accepts `RELEASE`, and the tip deploys its name. Deleted now, the
+///   run that has just taken it would lose it; forgotten, a tuning, which
+///   carries no marker, could never be taken;
+/// - the shard binds it while the record binds another rule, which
+///   *retired*, the record's bindings to retire, does not hold: the list is
+///   how the fold knows that binding is older than the shard's.
+///
+/// # Errors
+///
+/// `staging_retire_failed`: a fact cannot be told.
+fn stays_listed(
+    facts: &Facts<'_>,
+    shard: &Shard,
+    record: &DeploymentRecord,
+    retirement: &Retirement,
+    retired: &[Retirement],
+) -> Result<bool, StateError> {
+    let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
+    let id = retirement.id.as_str();
+    if retirement.held != Held::Duplicate || platform != sysdig::PLATFORM {
+        return Ok(false);
+    }
+    if shard.get(platform, tenant) == Some(id) {
+        let bound = record.get(platform, tenant).filter(|bound| *bound != id);
+        return Ok(bound.is_some_and(|bound| {
+            !retired
+                .iter()
+                .any(|other| other.held == Held::Binding && at(other) == (platform, tenant, bound))
+        }));
+    }
+    if retirement.action != Action::Delete {
+        return Ok(false);
+    }
+    let Some((name, tuning)) = to_take_back(shard, record, tenant, id) else {
+        return Ok(false);
+    };
+    let copy = TipCopy::SysdigRule {
+        name: &name,
+        tuning,
+    };
+    (facts.release_tenant)(platform, tenant)
+        .and_then(|release| Ok(release && (facts.tip_deploys)(platform, tenant, copy)?))
+        .map_err(|why| unread(record, (platform, tenant, id), why))
+}
+
+/// Where *retirement*'s id is: its platform, tenant and the id.
+fn at(retirement: &Retirement) -> (&str, &str, &str) {
+    (&retirement.platform, &retirement.tenant, &retirement.id)
+}
+
+/// The name of the Sysdig rule *id* the record lists under `duplicates`, and
+/// whether it is a tuning, when a production run that deploys that name takes
+/// it back: neither the record's binding nor the shard's has the name, and no
+/// other entry, of which the run could not tell it.
 fn to_take_back(
     shard: &Shard,
     record: &DeploymentRecord,
     tenant: &str,
     id: &str,
-) -> Option<String> {
-    let entry = record
+) -> Option<(String, bool)> {
+    let entries: Vec<_> = record
         .duplicates
         .get(sysdig::PLATFORM)?
         .get(tenant)?
         .iter()
-        .find(|entry| id_of(entry) == id)?;
-    let (_, listed) = sysdig::read(entry).ok()?;
-    let own = record.sysdig_binding(tenant)?.recorded.name;
-    let shards = shard
-        .sysdig_binding(tenant)
-        .map(|binding| binding.recorded.name);
-    (!listed.tuning && own != listed.name && shards.as_ref() != Some(&listed.name))
-        .then_some(listed.name)
+        .filter_map(|entry| sysdig::read(entry).ok())
+        .collect();
+    let (_, listed) = entries.iter().find(|(held, _)| held == id)?;
+    let bound = [record.sysdig_binding(tenant), shard.sysdig_binding(tenant)];
+    let taken = entries
+        .iter()
+        .filter(|(held, _)| held != id)
+        .map(|(_, other)| other.name.as_str())
+        .chain(
+            bound
+                .iter()
+                .flatten()
+                .map(|held| held.recorded.name.as_str()),
+        )
+        .any(|name| name == listed.name);
+    (!taken).then(|| (listed.name.clone(), listed.tuning))
 }
 
 /// Whether the `RELEASE`-tenant guard protects *id* on *platform*'s
@@ -328,9 +395,7 @@ fn to_take_back(
 /// One exception (harfanglab-1.0 1.25): a HarfangLab `duplicates` entry that
 /// is a YARA file's id is guarded as a binding is while no shard binds the
 /// rule on that tenant. Production adopts a YARA file by its marker, so with
-/// no shard binding the duplicate can be the file it binds. Another
-/// (deployment-state 1.38): a Sysdig `duplicates` entry the next production
-/// run takes back ([`to_take_back`]), while the tip deploys its name.
+/// no shard binding the duplicate can be the file it binds.
 fn guarded(
     facts: &Facts<'_>,
     shard: &Shard,
@@ -354,12 +419,6 @@ fn guarded(
     if held == Held::Duplicate && platform == "harfanglab" && shard.get(platform, tenant).is_none()
     {
         return (facts.tip_deploys)(platform, tenant, copy);
-    }
-    if held == Held::Duplicate
-        && platform == sysdig::PLATFORM
-        && let Some(name) = to_take_back(shard, record, tenant, id)
-    {
-        return (facts.tip_deploys)(platform, tenant, TipCopy::SysdigRule(&name));
     }
     if held != Held::Binding && held != Held::Replaced {
         return Ok(false);
@@ -497,7 +556,9 @@ pub fn plan(
         }
     }
     for retirement in listed(facts, shard, record)? {
-        add(retirement, &mut retirements);
+        if !stays_listed(facts, shard, record, &retirement, &retirements)? {
+            add(retirement, &mut retirements);
+        }
     }
     Ok(Plan {
         record: next,

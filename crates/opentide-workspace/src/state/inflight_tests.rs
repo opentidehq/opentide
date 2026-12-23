@@ -1576,6 +1576,8 @@ fn record_bindings_flag_a_sysdig_tuning_binding_only() {
         .map(|bound| bound.duplicate_of.as_deref())
         .collect();
     assert_eq!(back, [None, None, None, Some(UUID)]);
+    let named: Vec<_> = ids.iter().map(|b| b.listed_tuning.as_deref()).collect();
+    assert_eq!(named, [None, None, None, Some("Old")]);
     assert!(unusable.is_empty());
 }
 

@@ -1710,6 +1710,97 @@ fn sysdig_a_kept_rename_taken_back_after_its_rule_is_gone_creates_it() {
     }
 }
 
+/// The same, but the tenant still lists the rule it answers not found: it is
+/// not known to be gone, so nothing is written.
+#[test]
+fn sysdig_a_kept_rename_taken_back_keeps_a_rule_still_listed() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::new(&[NEW], &[]);
+    stand.hold(42, OLD, false).hold(43, NEW, false);
+    stand.fail("GET", "/api/secure/rules/42", 404, "{}", 1);
+    let request = DeployRequest::new(
+        "43",
+        Operation::Update,
+        serde_json::to_vec(&body(OLD, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["7".to_owned()]))
+    .with_recorded(Some(pending(&[7])))
+    .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+        "deployment_state_shard_kept",
+        "this run cannot persist state: the bound rule is kept",
+    ));
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    assert_eq!(done.unwrap_err().failure.code, "sysdig_rule_lookup_failed");
+    assert!(sent.iter().all(|line| line.starts_with("GET")), "{sent:?}");
+}
+
+/// A tuning its rule's own record lists is taken back by a rename and by a
+/// deploy with no id: when the tenant holds that id as a custom tuning of the
+/// listed name that no other rule holds, and only for that name. Any other
+/// tuning of the name stays a clash (deployment-state 1.38).
+#[test]
+fn sysdig_a_listed_tuning_is_taken_back_by_its_id_name_and_kind() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let listed = |id: &str, name: &str| vec![(id.to_owned(), name.to_owned())];
+    // The binding: held, none, or of a tuning the tenant lost.
+    for (bound, held) in [(true, true), (false, false), (true, false)] {
+        for (list, elsewhere, tuning, taken) in [
+            (listed("50", NEW), None, true, Ok("50")),
+            (vec![], None, true, Err("sysdig_rule_name_taken")),
+            (listed("51", NEW), None, true, Err("sysdig_rule_name_taken")),
+            (listed("50", OLD), None, true, Err("sysdig_rule_name_taken")),
+            (
+                listed("50", NEW),
+                Some("50"),
+                true,
+                Err("sysdig_rule_name_taken"),
+            ),
+            // The id is a rule now, whose name a tuning shares.
+            (listed("50", NEW), None, false, Ok("60")),
+        ] {
+            let stand = Stand::new(&[], &[]);
+            stand.hold(50, NEW, tuning);
+            if held {
+                stand.hold(42, OLD, true);
+            }
+            stand.0.lock().unwrap().next_id = 60;
+            let case = format!("{bound} {held} {list:?} {elsewhere:?} {tuning}");
+            let sent = serde_json::to_vec(&body(NEW, true)).unwrap();
+            let request = if bound {
+                DeployRequest::new("42", Operation::Update, sent)
+                    .with_recorded(Some(Recorded::new(OLD, Vec::new()).with_tuning(true)))
+            } else {
+                DeployRequest::new("", Operation::Create, sent).adopting()
+            }
+            .marked(
+                "00000000-0000-4000-8099-000000000042",
+                elsewhere.map(str::to_owned).into_iter().collect(),
+            )
+            .with_tunings_listed(list);
+            let (done, sent) = deploy_with(&stand, |cx| {
+                block_on(deployer.deploy(cx, &request)).unwrap()
+            });
+            match taken {
+                Ok(id) => {
+                    let done = done.unwrap();
+                    assert_eq!(done.sysdig().unwrap().id, id, "{case}: {sent:?}");
+                    assert!(done.sysdig().unwrap().recorded.tuning, "{case}");
+                    let created = sent.iter().any(|line| line.starts_with("POST"));
+                    assert_eq!(created, id == "60", "{case}: {sent:?}");
+                }
+                Err(code) => {
+                    assert_eq!(done.unwrap_err().failure.code, code, "{case}");
+                    assert!(sent.iter().all(|line| line.starts_with("GET")), "{case}");
+                }
+            }
+        }
+    }
+}
+
 /// sysdig-1.26 (deployment-state 1.35, row 3c): the rule this change made, renamed again while disabled,
 /// leaves its policies under the name it holds, and no third rule is made.
 /// Where this change made a tuning, its name is the tuned rule's: nothing is

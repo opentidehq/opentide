@@ -204,6 +204,12 @@ pub struct DeployRequest {
     /// 591), so Sysdig's name check of a tuning never counts one as taking
     /// the name. Empty on any other platform.
     pub tunings_bound: Vec<String>,
+    /// The Sysdig tunings this rule's own inflight id record lists under
+    /// `duplicates` on the tenant, each as its id and the name it is listed
+    /// by: a tuning carries no marker, so the rule takes one back
+    /// (deployment-state 1.38) by this list and the name the tenant holds it
+    /// under. Empty on any other platform.
+    pub tunings_listed: Vec<(String, String)>,
     /// Row 3c (deployment-state 1.22): the rule deployment state binds on
     /// this tenant must stay as it is, because this run cannot persist state
     /// and the tenant accepts `RELEASE`. A deployer that would delete or
@@ -243,6 +249,7 @@ impl DeployRequest {
             bound_unknown: None,
             retiring: Vec::new(),
             tunings_bound: Vec::new(),
+            tunings_listed: Vec::new(),
             keep_bound: None,
             shard_bound: None,
             state: TenantState::none(),
@@ -280,6 +287,14 @@ impl DeployRequest {
     #[must_use]
     pub fn with_tunings_bound(mut self, ids: Vec<String>) -> Self {
         self.tunings_bound = ids;
+        self
+    }
+
+    /// The same request with the tunings its rule may take back
+    /// ([`DeployRequest::tunings_listed`]).
+    #[must_use]
+    pub fn with_tunings_listed(mut self, tunings: Vec<(String, String)>) -> Self {
+        self.tunings_listed = tunings;
         self
     }
 

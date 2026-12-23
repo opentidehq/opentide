@@ -872,12 +872,21 @@ impl Retiring<'_> {
         })
     }
 
-    /// Whether the tip deploys the rule *uuid* to the Sysdig tenant as a
-    /// custom rule named *name*.
-    fn routes_named(&self, uuid: &str, at: (&str, &str), name: &str) -> Answer {
+    /// Whether the tip deploys the rule *uuid* to the Sysdig tenant under
+    /// *name*, as a tuning of it when *tuning*. One to delete is not: its run
+    /// deletes the rule the shard binds.
+    fn routes_named(&self, uuid: &str, at: (&str, &str), (name, tuning): (&str, bool)) -> Answer {
         self.routes_as(uuid, at, |sent| {
-            opentide_compile::sysdig::custom_rule_name(sent)
-                .map(|held| held.as_deref() == Some(name))
+            let status = sent
+                .block(at.0)
+                .and_then(opentide_compile::deploy::status)
+                .unwrap_or_default();
+            let strategy = self.compile.statuses.strategy(&status);
+            if strategy.is_ok_and(|strategy| strategy == StatusStrategy::Deletion) {
+                return Ok(false);
+            }
+            opentide_compile::sysdig::deployed_name(sent)
+                .map(|(held, tunes)| held == name && tunes == tuning)
                 .map_err(|error| error.to_string())
         })
     }
@@ -952,7 +961,9 @@ impl Retiring<'_> {
             let deploys = |platform: &str, tenant: &str, copy: TipCopy<'_>| match copy {
                 TipCopy::Any => self.routes(uuid, (platform, tenant), StatusStrategy::Release),
                 TipCopy::YaraFile => self.routes_yara(uuid, (platform, tenant)),
-                TipCopy::SysdigRule(name) => self.routes_named(uuid, (platform, tenant), name),
+                TipCopy::SysdigRule { name, tuning } => {
+                    self.routes_named(uuid, (platform, tenant), (name, tuning))
+                }
             };
             let derives = |platform: &str, tenant: &str, address: &str| {
                 self.derives(platform, tenant, address)

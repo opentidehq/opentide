@@ -817,22 +817,25 @@ fn sysdig_deletes_a_closed_changes_tuning() {
 }
 
 /// On a tenant that accepts `RELEASE`, a rule under `duplicates` that the
-/// next production run takes back is left: the tip deploys its name, by the
-/// rule's own name or the block's, and the record binds another rule. Under
-/// another name, or as a tuning, the tip does not deploy it, and it is
+/// next production run takes back is neither deleted nor forgotten: the tip
+/// deploys its name, by the rule's own name or the block's. Under another
+/// name, as a tuning, or to delete, the tip does not deploy it, and it is
 /// deleted (deployment-state 1.38).
 #[test]
-fn sysdig_leaves_a_duplicate_production_is_about_to_take_back() {
-    for (name, block, outcome) in [
-        ("Staged rule", "", "left"),
-        ("Other rule", "    name: Staged rule\n", "left"),
-        ("Staged rule", "    name: Other rule\n", "deleted"),
+fn sysdig_keeps_a_duplicate_production_is_about_to_take_back() {
+    for (name, status, block, kept) in [
+        ("Staged rule", "PRODUCTION", "", true),
+        ("Staged rule", "DISABLED", "", true),
+        ("Staged rule", "REMOVED", "", false),
+        ("Other rule", "PRODUCTION", "    name: Staged rule\n", true),
+        ("Staged rule", "PRODUCTION", "    name: Other rule\n", false),
         (
             "Staged rule",
+            "PRODUCTION",
             "    append_to_rule: Staged rule\n",
-            "deleted",
+            false,
         ),
-        ("Other rule", "", "deleted"),
+        ("Other rule", "PRODUCTION", "", false),
     ] {
         let tenant = sysdig(UUID);
         let ws = workspace(
@@ -859,7 +862,7 @@ fn sysdig_leaves_a_duplicate_production_is_about_to_take_back() {
                 "name: {name}\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
                  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A \
                  rule.\nresponse:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    \
-                 status: PRODUCTION\n    condition: spawned_process\n{block}"
+                 status: {status}\n    condition: spawned_process\n{block}"
             ),
         )
         .unwrap();
@@ -884,11 +887,20 @@ fn sysdig_leaves_a_duplicate_production_is_about_to_take_back() {
             &[("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())],
         );
         let retired = entries(&report, "staging_retired");
-        assert_eq!(retired.len(), 1, "{name} {block}: {report:?}");
-        assert_eq!(field(&retired[0], "id"), SYSDIG_COPY);
-        assert_eq!(field(&retired[0], "outcome"), outcome, "{name} {block}");
+        assert_eq!(
+            retired.len(),
+            usize::from(!kept),
+            "{name} {status} {block}: {report:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&record)
+                .unwrap()
+                .contains(SYSDIG_COPY),
+            kept,
+            "{name} {status} {block}"
+        );
         let deleted = tenant.calls().contains(&format!("DELETE {SYSDIG_RULE}"));
-        assert_eq!(deleted, outcome == "deleted", "{name} {block}");
+        assert_eq!(deleted, !kept, "{name} {status} {block}");
     }
 }
 

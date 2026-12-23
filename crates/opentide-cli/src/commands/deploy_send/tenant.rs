@@ -200,7 +200,8 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             let request = request
                 .marked(uuid.clone(), elsewhere)
                 .with_retiring(self.bound.retiring_ids())
-                .with_tunings_bound(self.bound.tunings.clone());
+                .with_tunings_bound(self.bound.tunings.clone())
+                .with_tunings_listed(self.bound.own_tunings(uuid));
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
                 None => request,
@@ -451,6 +452,7 @@ pub(super) fn bound_on(
     // deletes, which no rule adopts.
     let (records, unreadable) = opentide_workspace::state::inflight::record_bindings(&OsFs, root);
     let mut retiring = Vec::new();
+    let mut listed_tunings = Vec::new();
     for bound in records {
         if bound.platform != platform || tenant_key(&bound.tenant) != tenant {
             continue;
@@ -460,12 +462,11 @@ pub(super) fn bound_on(
         }
         match bound.owner {
             RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
-            // A run that persists state takes an id back only when another
-            // change's run took the binding from it, not when the fold set it
-            // aside: a merge it could not confirm.
             RecordOwner::Retiring => {
-                let back = staging || bound.beside_binding;
-                retiring.push((bound.id, bound.duplicate_of.filter(|_| back)));
+                if let (Some(uuid), Some(name)) = (&bound.duplicate_of, bound.listed_tuning) {
+                    listed_tunings.push((uuid.clone(), bound.id.clone(), name));
+                }
+                retiring.push((bound.id, bound.duplicate_of));
             }
         }
     }
@@ -491,6 +492,7 @@ pub(super) fn bound_on(
     Bound {
         ids,
         retiring,
+        listed_tunings,
         tunings,
         unknown,
     }
@@ -504,9 +506,11 @@ pub(super) struct Bound {
     pub ids: Vec<(String, String)>,
     /// The ids under a record's `displaced` or `duplicates`, which no rule
     /// adopts, each with the one rule that may: a Sysdig rule takes back an
-    /// id under its own record's `duplicates`, in a run that persists state
-    /// only when the record binds another there (deployment-state 1.38).
+    /// id under its own record's `duplicates` (deployment-state 1.38).
     pub retiring: Vec<(String, Option<String>)>,
+    /// Of [`Self::retiring`], those listed as tunings, which carry no marker:
+    /// the rule that may take each back, its id and the name it is listed by.
+    pub listed_tunings: Vec<(String, String, String)>,
     /// The ids a shard's or a record's binding names as a Sysdig tuning,
     /// every rule's (this one's included): a binding names its tuning
     /// (sysdig-1.1, line 591), so none takes a tuning's name.
@@ -529,6 +533,15 @@ impl Bound {
             .iter()
             .filter(move |(_, back)| back.as_deref() != Some(uuid))
             .map(|(id, _)| id.clone())
+    }
+
+    /// The tunings the rule *uuid* takes back, by id and name.
+    fn own_tunings(&self, uuid: &str) -> Vec<(String, String)> {
+        self.listed_tunings
+            .iter()
+            .filter(|(owner, _, _)| owner == uuid)
+            .map(|(_, id, name)| (id.clone(), name.clone()))
+            .collect()
     }
 }
 
@@ -572,8 +585,7 @@ mod tests {
 
     /// A Sysdig rule takes back an id only its own record lists under
     /// `duplicates`: one another record lists too, any `displaced` one, and
-    /// one named as the rule the record binds stay excluded. A run that
-    /// persists state takes it only from a record that binds another rule.
+    /// one named as the rule the record binds stay excluded, in every run.
     #[test]
     fn only_the_rule_whose_record_lists_a_duplicate_takes_it_back() {
         const ONE: &str = "00000000-0000-4000-8099-000000000001";
@@ -605,19 +617,17 @@ mod tests {
             ids.dedup();
             ids
         };
-        let staging = bound_on(ws.path(), "sysdig", "lab", true);
-        assert_eq!(staging.unknown, None);
-        assert_eq!(staging.retiring_ids(), ["43", "44", "45", "46", "47"]);
-        assert_eq!(others(&staging, ONE), ["44", "45", "46", "47"]);
-        assert_eq!(others(&staging, TWO), ["43", "44", "45", "47"]);
-        let production = bound_on(ws.path(), "sysdig", "lab", false);
-        assert_eq!(production.retiring_ids(), staging.retiring_ids());
-        assert_eq!(others(&production, ONE), production.retiring_ids());
-        // The record binds 48, which another change's run made.
+        for staging in [true, false] {
+            let bound = bound_on(ws.path(), "sysdig", "lab", staging);
+            assert_eq!(bound.unknown, None);
+            assert_eq!(bound.retiring_ids(), ["43", "44", "45", "46", "47"]);
+            assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
+            assert_eq!(others(&bound, TWO), ["43", "44", "45", "47"]);
+        }
         record(ONE, Some("48"), &["43", "44"], "45");
-        let production = bound_on(ws.path(), "sysdig", "lab", false);
-        assert_eq!(production.unknown, None);
-        assert_eq!(others(&production, ONE), ["44", "45", "46", "47"]);
+        let bound = bound_on(ws.path(), "sysdig", "lab", false);
+        assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
+        assert_eq!(bound.own_tunings(ONE), []);
         // 43 and the bound rule of one name: two runs created it at once.
         let path = records.join(format!("{ONE}.json"));
         let text = std::fs::read_to_string(&path).unwrap();
@@ -626,6 +636,17 @@ mod tests {
             let bound = bound_on(ws.path(), "sysdig", "lab", staging);
             assert_eq!(others(&bound, ONE), bound.retiring_ids());
         }
+        // Listed as tunings, they are named: by their own rule's record only.
+        std::fs::write(
+            &path,
+            text.replace(r#""N44", "#, r#""N44", "tuning": true, "#)
+                .replace(r#""N45", "#, r#""N45", "tuning": true, "#),
+        )
+        .unwrap();
+        let bound = bound_on(ws.path(), "sysdig", "lab", false);
+        let own = vec![("44".to_owned(), "N44".to_owned())];
+        assert_eq!(bound.own_tunings(ONE), own);
+        assert_eq!(bound.own_tunings(TWO), []);
     }
 
     fn asked(operation: Operation) -> DeployRequest {

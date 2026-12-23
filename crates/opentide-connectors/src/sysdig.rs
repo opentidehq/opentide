@@ -582,6 +582,9 @@ pub struct Client<'a> {
     /// 591), so none takes a tuning's name, unless it is also in
     /// [`Client::retiring`].
     tunings: BTreeSet<String>,
+    /// The tunings the rule may take back, by id and name
+    /// ([`DeployRequest::tunings_listed`]).
+    listed: Vec<(String, String)>,
     /// The rule's marker tag, for a request that names it: a replacement
     /// looks the new name up by it before it creates.
     marker: Option<String>,
@@ -624,6 +627,7 @@ impl<'a> Client<'a> {
             elsewhere: None,
             retiring: BTreeSet::new(),
             tunings: BTreeSet::new(),
+            listed: Vec::new(),
             marker: None,
             owner: String::new(),
             unknown: None,
@@ -1991,8 +1995,9 @@ async fn named_answer(client: &Client<'_>, name: &str) -> Result<Arc<Json>, Fail
 
 /// The lookup by marker of a rule with no binding ([`adopt::deploy`]'s
 /// `find`): the ids [`marked_ids`] answers. A tuning carries no marker and is
-/// never adopted: *marker* `None` finds none, and sends nothing (its create
-/// checks the name by itself, [`check_name`]).
+/// not looked for by one: *marker* `None` finds only a tuning the rule's own
+/// record lists ([`listed_tuning`]), and sends nothing when it lists none (a
+/// create checks the name by itself, [`check_name`]).
 /// [`Listing::StillListed`](adopt::Listing::StillListed) when the tenant still
 /// lists *gone*, the recorded id it answered not found, by the name or by
 /// *recorded*, the name it was deployed under; a tuning too.
@@ -2014,7 +2019,7 @@ async fn find_marked(
     }
     let ids = match marker {
         Some(marker) => marked_ids(client, name, marker).await?,
-        None => Vec::new(),
+        None => listed_tuning(client, name).await?.into_iter().collect(),
     };
     Ok(adopt::Listing::Complete(ids))
 }
@@ -2086,6 +2091,33 @@ async fn marked_ids(client: &Client<'_>, name: &str, marker: &str) -> Result<Vec
     Ok(preflight::candidates(&rules, name, marker, &elsewhere))
 }
 
+/// The tuning of the rule *name* that the rule being deployed takes back: one
+/// its own record lists under `duplicates` by that name (deployment-state
+/// 1.38), which no other rule holds and which the tenant holds as a custom
+/// tuning of the name. The first when the record lists several: the rest stay
+/// listed. Nothing is sent when it lists none.
+///
+/// # Errors
+///
+/// As [`marked_ids`].
+async fn listed_tuning(client: &Client<'_>, name: &str) -> Result<Option<String>, Failure> {
+    let elsewhere = client.elsewhere.clone().unwrap_or_default();
+    let listed: BTreeSet<&str> = client
+        .listed
+        .iter()
+        .filter(|(id, held)| held == name && !elsewhere.contains(id))
+        .map(|(id, _)| id.as_str())
+        .collect();
+    if listed.is_empty() {
+        return Ok(None);
+    }
+    let answer = named_answer(client, name).await?;
+    let rules = preflight::identified_rules(&answer).ok_or_else(|| unidentified(name))?;
+    Ok(preflight::custom_tunings(&rules, name)
+        .into_iter()
+        .find(|id| listed.contains(id.as_str())))
+}
+
 /// [`RULE_LOOKUP_FAILED`] for *client*'s rule: *why*. Nothing was written.
 fn lookup_failed(client: &Client<'_>, status: Option<u16>, why: &str) -> Failure {
     ApiError {
@@ -2131,8 +2163,9 @@ async fn refuse_still_listed(
 
 /// The rule a replacement of rule *old_id* takes as its new one instead of
 /// creating it: the one rule of the new name that carries the marker, as a
-/// run that could not record it (row 3c) left it. `None` for a tuning, a
-/// request that names no marker, or when no rule of the name carries it.
+/// run that could not record it (row 3c) left it; for a tuning, which carries
+/// none, the one its record lists ([`listed_tuning`]). `None` for a request
+/// that names no marker, or when there is no such rule.
 /// What carries it is kept in *outcome* ([`RuleOutcome::marked`]).
 ///
 /// # Errors
@@ -2146,9 +2179,14 @@ async fn marked_copy(
     old_id: &str,
     outcome: &mut RuleOutcome,
 ) -> Result<Option<String>, Failure> {
-    let Some(marker) = client.marker.as_deref().filter(|_| !rule.tuning) else {
+    let Some(marker) = client.marker.as_deref() else {
         return Ok(None);
     };
+    // Sends nothing for a tuning with none listed, whatever is known of the
+    // other rules' ids.
+    if rule.tuning && client.listed.is_empty() {
+        return Ok(None);
+    }
     let failed = |status, why: &str| lookup_failed(client, status, why);
     if let Some(why) = &client.unknown {
         return Err(failed(
@@ -2156,7 +2194,14 @@ async fn marked_copy(
             &format!("the ids other rules bind on this tenant are not known ({why})"),
         ));
     }
-    let mut ids = match marked_ids(client, &rule.name, marker).await {
+    let found = if rule.tuning {
+        listed_tuning(client, &rule.name)
+            .await
+            .map(|id| id.into_iter().collect())
+    } else {
+        marked_ids(client, &rule.name, marker).await
+    };
+    let mut ids: Vec<String> = match found {
         Ok(ids) => ids,
         Err(Failure::Rule(error)) => return Err(failed(error.status, &error.message)),
         Err(tenant) => return Err(tenant),
@@ -2377,6 +2422,7 @@ async fn replace(
         .map(|kept| kept.id.clone());
     let back = match back {
         Some(id) if client.get_rule(&id).await?.is_none() => {
+            refuse_still_listed(client, rule, &id).await?;
             outcome.ended.gone.push(id);
             None
         }
@@ -3388,6 +3434,7 @@ impl Deployer for Sysdig {
                     request.bound_unknown.as_deref(),
                 );
             }
+            client.listed.clone_from(&request.tunings_listed);
             if request.keep_bound.is_some() {
                 client = client.keeping(request.shard_bound.clone());
             }
@@ -3745,13 +3792,16 @@ impl Sender<'_, '_> {
         let request = self.request;
         let sent_to_recorded = matches!(&target, adopt::Target::Existing(id)
             if !request.adopt && *id == request.rule_id);
-        // A rule found by its marker is never a tuning, whatever a stale
-        // binding says of the rule it replaces in state.
+        // A rule found is of the kind it was looked up as (a marker, or a
+        // tuning the record lists), whatever a stale binding says of the rule
+        // it replaces in state. A tuning needs a binding to say so: a rule
+        // with none is not held as one.
         let recorded = match &target {
             adopt::Target::Existing(_) if !sent_to_recorded => request
                 .recorded
                 .clone()
-                .map(|recorded| recorded.with_tuning(false)),
+                .or_else(|| self.tuning.then(|| Recorded::new(&*self.name, Vec::new())))
+                .map(|recorded| recorded.with_tuning(self.tuning)),
             _ => request.recorded.clone(),
         };
         let (action, rule_id, operation, stance) = match target {

@@ -464,8 +464,8 @@ fn a_sysdig_binding_moves_and_displaces_as_an_object() {
 /// Production took 43 back from `duplicates` and retired 42, which the
 /// record still binds for another change (deployment-state 1.38). That
 /// change's merge displaces nothing: the shard keeps 43, which leaves the
-/// list, and 42 joins it. A binding that replaces the former rule, or a
-/// shard's rule the record does not list, is displaced as ever.
+/// list, and 42 joins it, whatever it says it replaces. A shard's rule the
+/// record does not list is displaced as ever.
 #[test]
 fn a_sysdig_rule_production_took_back_is_not_displaced_by_a_stale_binding() {
     let of = |id: &str, replaces: Option<&str>| {
@@ -475,8 +475,9 @@ fn a_sysdig_rule_production_took_back_is_not_displaced_by_a_stale_binding() {
     let entry = |id: &str| json!({"id": id, "name": "Rule", "policies": [7]});
     for (replaces, listed, shards, displaced, duplicates) in [
         (None, "43", "43", None, "42"),
-        (Some("41"), "43", "42", Some("43"), "43"),
+        (Some("41"), "43", "43", None, "42"),
         (None, "44", "42", Some("43"), "44"),
+        (Some("41"), "44", "42", Some("43"), "44"),
     ] {
         let mut record = record();
         record

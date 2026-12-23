@@ -267,13 +267,13 @@ fn replaces<'r>(record: &'r DeploymentRecord, platform: &str, tenant: &str) -> O
     record.sysdig.get(tenant)?.get("replaces")?.as_str()
 }
 
-/// Whether production took *former*, the Sysdig rule the shard binds, back
-/// from the record's `duplicates` (deployment-state 1.38) after the record's
-/// binding was written: one that replaces nothing named the rule the shard
-/// bound then, which production has retired. It displaces nothing.
+/// Whether the record lists *former*, the Sysdig rule the shard binds, under
+/// `duplicates` (deployment-state 1.38): production took it back while a pull
+/// request's run, which knew only the shard before, wrote the record's
+/// binding, and the two were replayed together. That binding displaces
+/// nothing.
 fn taken_back(record: &DeploymentRecord, platform: &str, tenant: &str, former: &str) -> bool {
     platform == sysdig::PLATFORM
-        && replaces(record, platform, tenant).is_none()
         && without_id(&record.duplicates, platform, tenant, former).is_some()
 }
 
