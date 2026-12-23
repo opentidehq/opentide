@@ -5,7 +5,7 @@ description: opentide.Workspace — open a Tide workspace once, then validate an
 
 # Workspace
 
-`opentide.Workspace` is a Tide workspace: its configuration, resolved once, and every object file, read and parsed once into one index. Opening is the expensive step; each method then reads the index, so keep the `Workspace` and call as many methods on it as you need. Every `Workspace` method runs synchronously and releases the GIL while it runs, so threads can share one `Workspace`. The operations on a tenant, which wait on the network, are `async` methods of a [`Connection`](#tenant-operations).
+`opentide.Workspace` is a Tide workspace: its configuration, resolved once, and every object file, read and parsed once into one index. Opening is the expensive step; each method then reads the index, so keep the `Workspace` and call as many methods on it as you need. `validate` and `lint` report the object files as they were when the workspace was opened. Every `Workspace` method runs synchronously and releases the GIL while it runs, so threads can share one `Workspace`. The operations on a tenant, which wait on the network, are `async` methods of a [`Connection`](#tenant-operations).
 
 ## Open a workspace
 
