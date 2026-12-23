@@ -53,6 +53,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
 
     #query: |
       #...
@@ -77,13 +99,6 @@ configurations:
       #dynamic_properties:
         #- property: 
           #column: 
-    #exclusions:
-      #- query: |
-          #...
-        #reason: 
-        #tenant: 
-        #let:
-          #key: 
     #template:
       #uuid: 
       #version: 
@@ -119,6 +134,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
 
     #query: |
       #...
@@ -246,13 +283,6 @@ configurations:
         #- 
     #incident:
       #exclude_from_correlation: false
-    #exclusions:
-      #- query: |
-          #...
-        #reason: 
-        #tenant: 
-        #let:
-          #key: 
   #splunk:
     #enabled: false
     #name: 
@@ -264,6 +294,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
 
     #query: |
       #...
@@ -339,6 +391,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
     #condition:
       #type: "Single Event"
       #single_event:
@@ -373,6 +447,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
     #details:
       #trigger: 
       #outcome: 
@@ -401,6 +497,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
     #maturity: Experimental
     #confidence: Moderate
     #action: Alert
@@ -449,6 +567,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
 
     #query: |
       #...
@@ -468,6 +608,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
     #type: query
     #query: |
       #...
@@ -586,6 +748,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
 
     #condition: |
       #...
@@ -625,6 +809,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
     #severity: Low
     #tags:
       #- 
@@ -669,6 +875,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
 
     #query: |
       #...
@@ -712,6 +940,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
     #sequences:
       #- query: |
           #...
@@ -762,6 +1012,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
     #setup: |
       #...
     #events: |
@@ -802,6 +1074,28 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: 
+        #reason: 
+        #owner: 
+        #expires: YYYY-MM-DD
+        #ticket: 
+        #enabled: true
+        #tenants:
+          #- 
+        #match:
+          #- field: 
+            #is:
+              #- 
+            #contains: 
+            #starts_with: 
+            #ends_with: 
+            #cidr:
+              #- 
+        #raw: |
+          #...
+        #let:
+          #key: 
     #queries:
       #- query: |
           #...

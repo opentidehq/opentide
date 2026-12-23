@@ -482,104 +482,46 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     ]
   },
   "platform-defender-full": {
-    "value": {
-      "configurations": {
-        "microsoft_defender": {
-          "actions": {
-            "block_files": [
-              {
-                "device_groups": [
-                  "g"
-                ],
-                "sha1": "SHA1"
-              }
-            ],
-            "collect_investigation_packages": [
-              {
-                "device_id": "DeviceId"
-              }
-            ],
-            "disable_users": [
-              {
-                "account_sid": "AccountSid"
-              }
-            ],
-            "isolate_devices": [
-              {
-                "device_id": "DeviceId",
-                "isolation_type": "full"
-              }
-            ],
-            "stop_and_quarantine_files": [
-              {
-                "device_id": "DeviceId",
-                "sha1": "SHA1"
-              }
-            ]
-          },
-          "alert": {
-            "custom_details": {
-              "C": "ProcessCommandLine"
-            },
-            "grouping": "single_alert",
-            "severity": "Critical",
-            "techniques": [
-              "T1059.001"
-            ],
-            "title": "t"
-          },
-          "enabled": false,
-          "entities": {
-            "accounts": [
-              {
-                "sid": "AccountSid"
-              }
-            ],
-            "hosts": [
-              {
-                "device_id": "DeviceId"
-              }
-            ]
-          },
-          "exclusions": [
-            {
-              "let": {
-                "a": 1
-              },
-              "query": "| where 1",
-              "reason": "r"
-            }
-          ],
-          "incident": {
-            "exclude_from_correlation": true
-          },
-          "name": "",
-          "query": "DeviceProcessEvents | take 1",
-          "schedule": {
-            "frequency": "1H",
-            "lookback": "4H"
-          },
-          "scope": {
-            "device_groups": [
-              "g"
-            ]
-          },
-          "status": "STAGING"
-        }
+    "errors": [
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "microsoft_defender",
+          "exclusions",
+          "0"
+        ],
+        "input": null,
+        "msg": "`name` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "span": [
+          25,
+          18,
+          62,
+          true
+        ],
+        "type": "exclusion_invalid",
+        "yaml_line": 24
       },
-      "description": "d",
-      "metadata": {
-        "created": "2026-01-01",
-        "modified": "2026-01-02",
-        "schema": "rule::1.1",
-        "tlp": "clear",
-        "uuid": "00000000-0000-4000-8000-000000000001",
-        "version": 1
-      },
-      "name": "Rule",
-      "platforms": {},
-      "techniques": []
-    }
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "microsoft_defender",
+          "exclusions",
+          "0"
+        ],
+        "input": null,
+        "msg": "`owner` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "span": [
+          25,
+          18,
+          62,
+          true
+        ],
+        "type": "exclusion_invalid",
+        "yaml_line": 24
+      }
+    ]
   },
   "platform-defender-literals": {
     "errors": [
@@ -3740,83 +3682,84 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     ]
   },
   "platform-sentinel-full": {
-    "value": {
-      "configurations": {
-        "sentinel": {
-          "alert": {
-            "create_incident": true,
-            "suppression": false,
-            "title": "t"
-          },
-          "enabled": false,
-          "entities": [
-            {
-              "entity": "Host",
-              "mappings": [
-                {
-                  "column": "Computer",
-                  "identifier": "HostName"
-                }
-              ]
-            }
-          ],
-          "exclusions": [
-            {
-              "let": {
-                "a": 1,
-                "b": "x",
-                "c": true
-              },
-              "query": "| where x",
-              "reason": "r",
-              "tenant": "t"
-            },
-            {
-              "query": "",
-              "reason": "empty"
-            }
-          ],
-          "grouping": {
-            "alert": {
-              "enabled": true,
-              "group_by_entities": [
-                "Host"
-              ],
-              "grouping_lookback": "PT5H",
-              "matching": "Selected"
-            },
-            "event": "SingleAlert"
-          },
-          "name": "",
-          "query": "SecurityEvent | take 1",
-          "scheduling": {
-            "frequency": "PT1H",
-            "lookback": "PT2H"
-          },
-          "status": "STAGING",
-          "template": {
-            "uuid": "u",
-            "version": "1.0"
-          },
-          "trigger": {
-            "operator": "GreaterThan",
-            "threshold": 0
-          }
-        }
+    "errors": [
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "0"
+        ],
+        "input": null,
+        "msg": "`name` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "span": [
+          17,
+          7,
+          77,
+          true
+        ],
+        "type": "exclusion_invalid",
+        "yaml_line": 16
       },
-      "description": "d",
-      "metadata": {
-        "created": "2026-01-01",
-        "modified": "2026-01-02",
-        "schema": "rule::1.1",
-        "tlp": "clear",
-        "uuid": "00000000-0000-4000-8000-000000000001",
-        "version": 1
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "0"
+        ],
+        "input": null,
+        "msg": "`owner` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "span": [
+          17,
+          7,
+          77,
+          true
+        ],
+        "type": "exclusion_invalid",
+        "yaml_line": 16
       },
-      "name": "Rule",
-      "platforms": {},
-      "techniques": []
-    }
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "1"
+        ],
+        "input": null,
+        "msg": "`name` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "span": [
+          18,
+          7,
+          33,
+          true
+        ],
+        "type": "exclusion_invalid",
+        "yaml_line": 17
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "1"
+        ],
+        "input": null,
+        "msg": "`owner` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "span": [
+          18,
+          7,
+          33,
+          true
+        ],
+        "type": "exclusion_invalid",
+        "yaml_line": 17
+      }
+    ]
   },
   "platform-sentinel-missing": {
     "errors": [
@@ -3866,18 +3809,55 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "configurations",
           "sentinel",
           "exclusions",
-          "0",
-          "query"
+          "0"
         ],
         "input": null,
-        "msg": "Input should be a valid string",
+        "msg": "`name` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
         "span": [
           16,
-          26,
-          27,
+          18,
+          28,
           true
         ],
-        "type": "string_type",
+        "type": "exclusion_invalid",
+        "yaml_line": 15
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "0"
+        ],
+        "input": null,
+        "msg": "`reason` is required",
+        "span": [
+          16,
+          18,
+          28,
+          true
+        ],
+        "type": "exclusion_invalid",
+        "yaml_line": 15
+      },
+      {
+        "ctx": {},
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "0"
+        ],
+        "input": null,
+        "msg": "`owner` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "span": [
+          16,
+          18,
+          28,
+          true
+        ],
+        "type": "exclusion_invalid",
         "yaml_line": 15
       },
       {
@@ -3887,17 +3867,17 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "sentinel",
           "exclusions",
           "0",
-          "reason"
+          "raw"
         ],
         "input": null,
-        "msg": "Field required",
+        "msg": "`raw` is text",
         "span": [
           16,
           18,
           28,
           false
         ],
-        "type": "missing",
+        "type": "exclusion_invalid",
         "yaml_line": null
       },
       {

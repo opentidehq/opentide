@@ -616,3 +616,44 @@ fn a_host_without_the_hook_reports_no_catalogue_code() {
     });
     assert_eq!(backtest_findings(&validation), vec![]);
 }
+
+/// RFC 0025: what only the compiled query shows of an exclusion fails
+/// validate, on the key it is in.
+#[test]
+fn an_exclusion_the_compiled_query_refuses_fails_validate() {
+    let excluding = |entry: &str| {
+        let find = "    scheduling:\n      frequency: PT1H";
+        let replace = format!(
+            "    exclusions:\n      - name: a\n        reason: r\n        owner: o\n{entry}{find}"
+        );
+        corpus(&[(SENTINEL_RULE, find, &replace)])
+    };
+    let found = |entry: &str| {
+        let validation = validate(&excluding(entry), None);
+        validation
+            .report
+            .issues
+            .iter()
+            .map(|issue| (issue.code.clone(), issue.field_path.join(".")))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found("        raw: '| where EventID != 1'\n"), []);
+    for (entry, code, key) in [
+        ("        raw: '| take 1'\n", "exclusion_not_a_filter", "raw"),
+        (
+            "        query: '| take 1'\n",
+            "exclusion_not_a_filter",
+            "query",
+        ),
+        ("        raw: '| where ('\n", "exclusion_query", "raw"),
+    ] {
+        assert_eq!(
+            found(entry),
+            [(
+                code.to_owned(),
+                format!("configurations.sentinel.exclusions.0.{key}")
+            )],
+            "{entry}"
+        );
+    }
+}

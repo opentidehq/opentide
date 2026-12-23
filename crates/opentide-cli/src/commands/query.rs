@@ -905,7 +905,22 @@ fn run_tenants(
             if (cx.interrupted)() {
                 break 'tenants;
             }
-            let text = item.text_for(&tenant.name);
+            let today = opentide_compile::exclusions::day(cx.now);
+            let text = match item.text_for(&tenant.name, today) {
+                Ok(text) => text,
+                Err(findings) => {
+                    outcomes.push(TenantResult {
+                        tenant: tenant.name.clone(),
+                        label: item.label.clone(),
+                        warnings: Vec::new(),
+                        result: None,
+                        error: Some(opentide_compile::exclusions::described(&findings)),
+                        detail: None,
+                        elapsed_ms: 0,
+                    });
+                    continue;
+                }
+            };
             let language = item.language.as_deref().unwrap_or(default_language);
             let mut request = QueryRequest::new(text.clone(), language, window);
             request.limit = usize::try_from(args.limit).unwrap_or(1);

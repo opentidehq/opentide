@@ -111,6 +111,9 @@ pub const FIXTURES: &[&str] = &[
     "tide-corpus-bad-values",
     "tide-corpus-defender-entity-identifier",
     "tide-corpus-defender-limits",
+    "tide-corpus-exclusions",
+    "tide-corpus-exclusions-dated",
+    "tide-corpus-exclusions-filter",
     "tide-corpus-harfanglab-sigma",
     "tide-corpus-lint-code-note",
     "tide-corpus-lint-unknown-code",
@@ -407,6 +410,9 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "tide-corpus-bad-values"
         | "tide-corpus-defender-entity-identifier"
         | "tide-corpus-defender-limits"
+        | "tide-corpus-exclusions"
+        | "tide-corpus-exclusions-dated"
+        | "tide-corpus-exclusions-filter"
         | "tide-corpus-harfanglab-sigma"
         | "tide-corpus-sysdig-upstream-source"
         | "tide-corpus-splunk-macros"

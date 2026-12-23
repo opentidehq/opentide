@@ -187,6 +187,24 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus-compile-missing-field with an unrelated error in another rule (`tlp: clearr`): the compile check runs only when the run has no other error, so validate reports the `vocab_unknown` alone (KG-10)"
 edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "\n      alert:\n        enabled: false\n", replace = "\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "  tlp: clear\n", replace = "  tlp: clearr\n" }]
 
+[fixtures.tide-corpus-exclusions]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with exclusions on its Sentinel rule that validate refuses (RFC 0025): a condition with two operators, a repeated name, a tenant the file does not have with no `expires`, an `expires` centuries away and a `let` that is a list"
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: two-operators\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab, contains: l}]\n      - name: twice\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n      - name: twice\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n      - name: scoped\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        tenants: [nowhere]\n      - name: forever\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        expires: 2999-01-01\n      - name: listed\n        reason: Lab\n        owner: soc\n        raw: '| where Computer != L'\n        let: {L: [1]}\n    scheduling:\n      frequency: PT1H\n" }]
+
+[fixtures.tide-corpus-exclusions-dated]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with an expired and a disabled exclusion on its Sentinel rule, which validate warns about and passes (RFC 0025)"
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: gone\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        expires: 2020-01-01\n      - name: off\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        enabled: false\n    scheduling:\n      frequency: PT1H\n" }]
+
+[fixtures.tide-corpus-exclusions-filter]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with a Sentinel exclusion whose `raw` is no filter and one that breaks the query, which validate's compile check refuses (RFC 0025)"
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: limited\n        reason: Lab\n        owner: soc\n        raw: '| take 1'\n      - name: broken\n        reason: Lab\n        owner: soc\n        raw: '| where ('\n    scheduling:\n      frequency: PT1H\n" }]
+
 [fixtures.vscode-unscoped]
 kind = "copy"
 source = "tests/golden/fixtures/vscode-workspace"
@@ -4078,6 +4096,20 @@ command = "validate"
 variant = "defender-limits"
 args = ["validate", "--strict"]
 fixtures = ["tide-corpus-defender-limits"]
+
+# RFC 0025: an exclusion's shape, names, tenants, dates and `let`.
+[[case]]
+command = "validate"
+variant = "exclusions"
+args = ["validate"]
+fixtures = ["tide-corpus-exclusions", "tide-corpus-exclusions-filter"]
+
+# RFC 0025: a date only warns, `--strict` included.
+[[case]]
+command = "validate"
+variant = "exclusions-dated"
+args = ["validate", "--strict"]
+fixtures = ["tide-corpus-exclusions-dated"]
 
 # #1703, #1561: a HarfangLab Sigma condition that names a selection the block
 # does not define is `sigma_unknown_identifier`, an error `validate` fails on

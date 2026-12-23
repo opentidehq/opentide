@@ -275,6 +275,17 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_unknown_value`](#exabeam_unknown_value) | An Exabeam `activity_type`, `subject` or `outcome` value is not one the Common Information Model lists. |
 | [`exabeam_unquoted_value`](#exabeam_unquoted_value) | An Exabeam field value is a bare word that is not a number, boolean, null, IP address or @field; Exabeam documents string values in double quotes. |
 | [`exabeam_wildcard_in_phrase`](#exabeam_wildcard_in_phrase) | A quoted Exabeam value with a space holds * or ?, which Exabeam does not expand inside a phrase. |
+| [`exclusion_duplicate`](#exclusion_duplicate) | Two entries of one block's `exclusions` have the same `name`, so a finding or a deployment record could not say which one it means. |
+| [`exclusion_expired`](#exclusion_expired) | An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it. |
+| [`exclusion_expiring`](#exclusion_expiring) | An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it. |
+| [`exclusion_invalid`](#exclusion_invalid) | An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list. |
+| [`exclusion_let`](#exclusion_let) | A `let` of an exclusion cannot be written into the query. |
+| [`exclusion_lifetime`](#exclusion_lifetime) | An exclusion's `expires` is too far ahead to be reviewed. |
+| [`exclusion_missing_expiry`](#exclusion_missing_expiry) | An exclusion limited to some tenants has no `expires`. |
+| [`exclusion_not_a_filter`](#exclusion_not_a_filter) | The `raw` text of an exclusion does more than remove rows from the query. |
+| [`exclusion_query`](#exclusion_query) | The query compiled with an exclusion fails the KQL check, and the query without it passes. |
+| [`exclusion_unknown_tenant`](#exclusion_unknown_tenant) | An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. |
+| [`exclusion_unsupported`](#exclusion_unsupported) | An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it. |
 | [`external_id_in_rule`](#external_id_in_rule) | A rule still carries a vendor rule id key, which belongs in deployment state. |
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
 | [`falco_append_condition`](#falco_append_condition) | An appended condition has to start with `and` or `or`; a new rule's condition must not. |
@@ -5518,6 +5529,273 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
+
+## exclusion_duplicate
+
+Two entries of one block's `exclusions` have the same `name`, so a finding or a deployment record could not say which one it means.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match: [{field: Account, is: scanner}]
+  - name: scanner
+    reason: Second
+    owner: soc-platform
+    match: [{field: Account, is: probe}]
+```
+
+### How to fix
+
+Rename one, or merge them: `is` takes a list.
+
+## exclusion_expired
+
+An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it.
+
+Severity: warning. Reported by `opentide validate` (check `schema`).
+
+It does not fail `opentide validate`, with `--strict` either.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    expires: 2020-01-01
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Delete the entry, or renew `expires` if the exclusion is still needed.
+
+## exclusion_expiring
+
+An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it.
+
+Severity: warning. Reported by `opentide validate` (check `schema`).
+
+It does not fail `opentide validate`, with `--strict` either.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    expires: 2027-01-05
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Renew `expires` if the exclusion is still needed, or delete the entry.
+
+## exclusion_invalid
+
+An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list.
+
+Severity: error. Reported by `opentide validate` (check `schema`) and the language server.
+
+An entry is refused when:
+
+- **A key is missing or unknown.** `name`, `reason`, `owner` and one of `match` and `raw` are required.
+- **`name` does not match `^[a-z0-9][a-z0-9_-]{0,62}$`.**
+- **It has both `match` and `raw`, or neither;** or both a legacy key and its new one (`query` and `raw`, `tenant` and `tenants`).
+- **A condition does not have exactly one of `is`, `contains`, `starts_with`, `ends_with` and `cidr`,** or a value or list is empty.
+- **`let` stands without `raw`,** or on a block whose language is not KQL.
+- **`expires` is not a `YYYY-MM-DD` date,** or `tenants` is an empty list.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match:
+      - field: Account
+        is: scanner
+        contains: svc   # two operators
+```
+
+### How to fix
+
+Follow the message: give each condition one operator and the entry exactly one of `match` and `raw`. A Sentinel or Defender entry written with `query` or `tenant` needs `name` and `owner` added.
+
+## exclusion_let
+
+A `let` of an exclusion cannot be written into the query.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+A binding is refused when:
+
+- its name is not a KQL identifier;
+- its value is not a string, number or boolean;
+- two entries that can apply to the same tenant bind the name to different values;
+- the query already declares the name.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    let: {Limit: [1, 2]}
+    raw: "| where Count > Limit"
+```
+
+### How to fix
+
+Give each binding one name and one scalar value.
+
+## exclusion_lifetime
+
+An exclusion's `expires` is too far ahead to be reviewed.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+The limit is 365 days after the date of the workspace's HEAD commit, or after today where there is none, as in the language server.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    expires: 2999-01-01
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Set a date within a year, and renew it when it comes if the exclusion is still needed.
+
+## exclusion_missing_expiry
+
+An exclusion limited to some tenants has no `expires`.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+A tenant-scoped exclusion is temporary by definition. One without `tenants` may stay without a date.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    tenants: [prod]
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Add `expires: YYYY-MM-DD`, the last day the exclusion applies.
+
+## exclusion_not_a_filter
+
+The `raw` text of an exclusion does more than remove rows from the query.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+Each stage must be `where`, `filter`, `search` or `join kind=leftanti`, and the text starts with `|`. No `let`, control command or second statement.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    raw: |
+      | project-away Account
+```
+
+### How to fix
+
+Write the exclusion as a filter stage, such as `| where Account != "scanner"`, or use `match`.
+
+## exclusion_query
+
+The query compiled with an exclusion fails the KQL check, and the query without it passes.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+The message names the entry, the tenants and the first error of the compiled query.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    raw: "| where Account =="
+```
+
+### How to fix
+
+Fix the `raw` text so the query followed by it is valid KQL.
+
+## exclusion_unknown_tenant
+
+An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+Judged for enabled platforms only.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    expires: 2027-03-31
+    tenants: [prdo]   # the file lists `prod`
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Name a `[[tenants]]` entry of the platform's file, or leave `tenants` out to apply the exclusion to every tenant.
+
+## exclusion_unsupported
+
+An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+Exclusions are compiled for Microsoft Sentinel and Microsoft Defender.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match: [{field: user, is: scanner}]
+```
+
+### How to fix
+
+Write the filter in the block's `query`, or set `enabled: false` on the entry to keep it as a record.
 
 ## external_id_in_rule
 

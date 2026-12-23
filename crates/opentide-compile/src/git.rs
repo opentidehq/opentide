@@ -1540,6 +1540,17 @@ pub fn changed_rules(
     Ok((rules, range.note))
 }
 
+/// The committer date (UTC) of the checkout's HEAD commit; `None` without a
+/// checkout or a commit.
+pub fn head_date(workspace: &Path, env: Env<'_>) -> Option<jiff::civil::Date> {
+    let os = os_env(env);
+    let repo = open_with(workspace, &os).ok()?;
+    let head = head_commit(&repo)?;
+    let seconds = repo.seconds(head);
+    let at = jiff::Timestamp::from_second(seconds).ok()?;
+    (seconds > 0).then(|| crate::exclusions::day(at))
+}
+
 /// One revision of a file on the branch: the commit that made the file what it
 /// is.
 #[derive(Debug, Clone, PartialEq, Eq)]

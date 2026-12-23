@@ -257,13 +257,21 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
                 .first()
                 .and_then(|query| language_of(platform, query.language.as_deref()))
                 .ok_or_else(no_language)?;
+            let today = opentide_compile::exclusions::day(input.now);
             let texts = found
                 .iter()
-                .map(|query| LabeledText {
-                    label: query.label.clone(),
-                    text: query.text_for(input.tenant),
+                .map(|query| {
+                    let text = query.text_for(input.tenant, today).map_err(|findings| {
+                        PlanRuleError::Unsupported(opentide_compile::exclusions::described(
+                            &findings,
+                        ))
+                    })?;
+                    Ok(LabeledText {
+                        label: query.label.clone(),
+                        text,
+                    })
                 })
-                .collect();
+                .collect::<Result<_, PlanRuleError>>()?;
             (texts, language)
         }
         Err(RuleQueryError::DetectionRule { .. }) => {

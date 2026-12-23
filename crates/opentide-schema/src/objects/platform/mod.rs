@@ -35,6 +35,7 @@ pub mod microsoft_defender;
 pub use opentide_core::duration as durations;
 pub mod elastic;
 pub mod exabeam;
+pub mod exclusion;
 pub mod falco_text;
 pub mod google_secops;
 pub mod graylog;
@@ -67,6 +68,7 @@ pub use crowdstrike::CrowdstrikeConfig;
 pub use datadog::DatadogConfig;
 pub use elastic::ElasticConfig;
 pub use exabeam::ExabeamConfig;
+pub use exclusion::Exclusion;
 pub use google_secops::GoogleSecopsConfig;
 pub use google_secops::advisories::Advisory;
 pub use graylog::GraylogConfig;
@@ -79,7 +81,7 @@ pub use sysdig::SysdigConfig;
 
 /// Declares a platform block: the shared fields of `PlatformConfigBase`
 /// (`enabled`, `name`, `schema`, `status`, `flags`, `tenants`,
-/// `contributors`), in its order, then the block's own. `$identifier` is the
+/// `contributors`, `exclusions`), in its order, then the block's own. `$identifier` is the
 /// block's registered schema (`platform::sentinel::1.0`); the module declares
 /// `fn platform_schema_field`, the field's conversion, with
 /// [`platform_schema_field!`].
@@ -124,6 +126,10 @@ macro_rules! platform_block {
             /// Platform contributors.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub contributors: Option<Vec<String>>,
+            /// Matches this block's query leaves out, per tenant and until a date.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[from_node(with = "exclusions_field")]
+            pub exclusions: Option<Vec<crate::objects::platform::Exclusion>>,
             $($body)*
         }
 
@@ -142,6 +148,15 @@ macro_rules! platform_block {
             fn tenants(&self) -> Option<&[String]> {
                 self.tenants.as_deref()
             }
+        }
+
+        /// `exclusions`, read for this block's platform.
+        fn exclusions_field(
+            node: $crate::tree::Node<'_>,
+            cx: &mut $crate::from_node::Context,
+        ) -> Option<Option<Vec<$crate::objects::platform::Exclusion>>> {
+            let platform = <$name as $crate::objects::platform::PlatformBlock>::platform();
+            $crate::objects::platform::exclusion::from_block(node, cx, platform)
         }
 
         /// `schema`: the block's registered identifier, an earlier one it
@@ -490,6 +505,7 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
         .chain(exabeam::constraint_codes())
         .chain(datadog::constraint_codes())
         .chain(microsoft_defender::CONSTRAINT_CODES)
+        .chain([exclusion::INVALID])
         .chain(sentinel::CONSTRAINT_CODES)
         .chain(sysdig::CONSTRAINT_CODES)
         .chain(harfanglab::CONSTRAINT_CODES)

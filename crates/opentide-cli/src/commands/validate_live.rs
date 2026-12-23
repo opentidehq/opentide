@@ -1841,8 +1841,19 @@ impl Asking<'_> {
                 }
             };
             for item in queries {
+                let today = opentide_compile::exclusions::day(self.cx.now);
+                let text = match item.text_for(&tenant.name, today) {
+                    Ok(text) => text,
+                    Err(findings) => {
+                        met.push(Met::Unreadable {
+                            rule,
+                            error: opentide_compile::exclusions::described(&findings),
+                        });
+                        continue;
+                    }
+                };
                 let mut request = QueryRequest::new(
-                    item.text_for(&tenant.name),
+                    text,
                     item.language.as_deref().unwrap_or_default(),
                     self.window,
                 );
@@ -3328,7 +3339,7 @@ mod tests {
             "name: R\nmetadata: {uuid: 00000000-0000-4000-8000-000000000001}\nconfigurations:\n  \
              carbon_black_cloud: {query: \"a\n  b   c \"}\n  sentinel_one:\n    condition:\n      \
              type: Correlation\n      correlation:\n        sub_queries: [{query: x}, {query: ' y '}]\n  \
-             sentinel: {query: '  '}\n  microsoft_defender:\n    query: T\n    exclusions: [{query: '| where a', tenant: lab}]\n",
+             sentinel: {query: '  '}\n  microsoft_defender:\n    query: T\n    exclusions: [{name: a, owner: o, reason: r, query: '| where a', tenant: lab, expires: 2999-01-01}]\n",
         );
         let cb = rule_queries(&r, "carbon_black_cloud").unwrap();
         assert_eq!(cb[0].text, "a b c");
@@ -3345,8 +3356,9 @@ mod tests {
             "rule \"R\" has no splunk configuration"
         );
         let defender = rule_queries(&r, "microsoft_defender").unwrap();
-        assert_eq!(defender[0].text_for("lab"), "T\n| where a");
-        assert_eq!(defender[0].text_for("prod"), "T");
+        let day = jiff::civil::date(2026, 1, 1);
+        assert_eq!(defender[0].text_for("lab", day).unwrap(), "T\n| where a");
+        assert_eq!(defender[0].text_for("prod", day).unwrap(), "T");
         let graylog = rule(
             "name: G\nmetadata: {uuid: 00000000-0000-4000-8000-000000000002}\nconfigurations:\n  \
              graylog: {query: 'source:host', streams: [sysmon, dns]}\n",

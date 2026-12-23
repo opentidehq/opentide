@@ -58,6 +58,8 @@ pub struct Graph<'a> {
     /// The enabled platforms' `[[modifiers]]`, which a rule's blocks are
     /// checked under as each tenant receives them ([`super::modified`]).
     pub modifiers: Vec<super::modified::PlatformModifiers>,
+    /// What the exclusion checks read: the dates and the configured tenants.
+    pub exclusions: super::exclusions::Context,
     /// What each vocabulary selector accepts, resolved once per run
     /// ([`Graph::resolve`]): every object's fields ask the same few.
     resolved: std::sync::Mutex<HashMap<Selector, std::sync::Arc<Resolved>>>,
@@ -104,6 +106,7 @@ impl<'a> Graph<'a> {
             platform_files: HashMap::new(),
             graylog_tenants: Vec::new(),
             modifiers: Vec::new(),
+            exclusions: super::exclusions::Context::default(),
             resolved: std::sync::Mutex::default(),
         }
     }
@@ -435,6 +438,9 @@ pub fn check_object(
         schema_checks(subject, graph, root, &mut found);
         if subject.family == "rule" {
             rule_checks(subject, graph, checks, fs, workspace, &mut found);
+            let (issues, warnings) = super::exclusions::issues(subject, root, &graph.exclusions);
+            found.issues.extend(issues);
+            found.warnings.extend(warnings);
         }
         if subject.family == "rule" {
             use opentide_schema::objects::platform::google_secops::advisories::{

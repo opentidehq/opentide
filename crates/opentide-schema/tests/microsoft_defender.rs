@@ -949,9 +949,10 @@ fn every_key() -> BTreeSet<String> {
         "incident",
         "incident.exclude_from_correlation",
         "exclusions",
-        "exclusions.query",
+        "exclusions.name",
         "exclusions.reason",
-        "exclusions.tenant",
+        "exclusions.owner",
+        "exclusions.expires",
         "exclusions.let",
     ]
     .into_iter()
@@ -977,7 +978,10 @@ fn the_complete_block_sets_every_key_of_the_field_tables() {
     found.retain(|path| {
         !path.starts_with("alert.custom_details.") && !path.starts_with("exclusions.let.")
     });
-    assert_eq!(found, every_key());
+    // The fixture writes the legacy `query` and `tenant`, which are read.
+    let mut keys = every_key();
+    keys.extend(["exclusions.query", "exclusions.tenant"].map(str::to_owned));
+    assert_eq!(found, keys);
 }
 
 /// The template with each commented line uncommented, its marks dropped.
@@ -1034,7 +1038,20 @@ fn the_template_carries_every_key_and_marks_the_beta_ones() {
     found.retain(|path| {
         !path.starts_with("alert.custom_details.") && !path.starts_with("exclusions.let.")
     });
-    assert_eq!(found, every_key(), "{text}");
+    let mut keys = every_key();
+    keys.extend(
+        [
+            "ticket",
+            "enabled",
+            "tenants",
+            "match",
+            "match.field",
+            "match.is",
+            "raw",
+        ]
+        .map(|key| format!("exclusions.{key}")),
+    );
+    assert_eq!(found, keys, "{text}");
     let (value, errors) = convert(root.node());
     assert!(errors.is_empty(), "{errors:?}\n{text}");
     assert!(value.is_some());

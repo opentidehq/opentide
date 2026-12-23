@@ -112,17 +112,33 @@ pub struct RuleQuery {
     /// The KQL exclusions deploy compiles into the query per tenant
     /// (Sentinel, Microsoft Defender).
     pub exclusions: Option<Json>,
+    /// The platform of `exclusions`.
+    pub platform: Option<PlatformId>,
 }
 
 impl RuleQuery {
-    /// The query as deploy sends it to `tenant`: with that tenant's
-    /// exclusions.
-    pub fn text_for(&self, tenant: &str) -> String {
-        match &self.exclusions {
-            Some(Json::Array(items)) if !items.is_empty() => {
-                crate::kql::compile_query(&self.text, self.exclusions.as_ref(), tenant)
-            }
-            _ => self.text.clone(),
+    /// The query as deploy sends it to `tenant` on `date`: with the
+    /// exclusions that apply there.
+    ///
+    /// # Errors
+    ///
+    /// What the exclusions cannot be compiled for
+    /// ([`crate::exclusions::compile`]): the query is then not sent without
+    /// them.
+    pub fn text_for(
+        &self,
+        tenant: &str,
+        date: jiff::civil::Date,
+    ) -> Result<String, Vec<crate::exclusions::Finding>> {
+        match (&self.exclusions, self.platform) {
+            (Some(exclusions), Some(platform)) => crate::exclusions::compile_written(
+                &self.text,
+                Some(exclusions),
+                platform,
+                tenant,
+                date,
+            ),
+            _ => Ok(self.text.clone()),
         }
     }
 }
@@ -175,6 +191,7 @@ pub fn rule_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, RuleQ
     match platform_id {
         PlatformId::Sentinel | PlatformId::MicrosoftDefender => Ok(vec![RuleQuery {
             exclusions: field(block, "exclusions").cloned(),
+            platform: Some(platform_id),
             ..plain(required(block.get("query"), rule, platform)?)
         }]),
         PlatformId::Crowdstrike => Ok(vec![plain(required(block.get("query"), rule, platform)?)]),
@@ -492,18 +509,24 @@ mod tests {
     fn kql_takes_each_tenants_exclusions() {
         let sentinel = rule(&format!(
             "{HEAD}configurations:\n  sentinel:\n    query: |\n      SecurityEvent\n    \
-             exclusions:\n      - query: Account == 'svc'\n        tenant: lab\n"
+             exclusions:\n      - name: svc\n        reason: r\n        owner: o\n        \
+             query: \"| where Account != 'svc'\"\n        tenant: lab\n"
         ));
         let queries = rule_queries(&sentinel, "sentinel").unwrap();
         assert_eq!(queries[0].text, "SecurityEvent");
-        assert_ne!(queries[0].text_for("lab"), "SecurityEvent");
-        assert!(queries[0].text_for("lab").contains("svc"));
-        assert_eq!(queries[0].text_for("prod"), queries[0].text_for("prod"));
+        let day = jiff::civil::date(2026, 1, 1);
+        assert_eq!(
+            queries[0].text_for("lab", day).unwrap(),
+            "SecurityEvent\n| where Account != 'svc'"
+        );
+        assert_eq!(queries[0].text_for("prod", day).unwrap(), "SecurityEvent");
         let bare = rule(&format!(
             "{HEAD}configurations:\n  microsoft_defender:\n    query: DeviceEvents\n"
         ));
         assert_eq!(
-            rule_queries(&bare, "microsoft_defender").unwrap()[0].text_for("lab"),
+            rule_queries(&bare, "microsoft_defender").unwrap()[0]
+                .text_for("lab", day)
+                .unwrap(),
             "DeviceEvents"
         );
     }

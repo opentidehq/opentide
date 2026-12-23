@@ -16,6 +16,7 @@ use opentide_schema::objects::platform::SentinelConfig;
 use opentide_schema::objects::platform::sentinel::{
     SentinelAlert, SentinelAlertGrouping, SentinelEntityMapping, Suppression,
 };
+use opentide_schema::platforms::PlatformId;
 use opentide_schema::vocab::sentinel::SentinelAttack;
 #[cfg(verus_keep_ghost)]
 use opentide_schema::vocab::technique::{has_dot, parent_spec};
@@ -26,7 +27,6 @@ use crate::Context;
 use crate::deploy;
 use crate::duration;
 use crate::json::{Json, Object};
-use crate::kql;
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed;
@@ -724,16 +724,6 @@ fn block_of(rule: &Rule) -> Result<SentinelConfig, CompileError> {
     typed::read_block(block, "sentinel", DISPLAY)
 }
 
-/// The block's exclusions as written (`[{query, tenant, let}]`), which
-/// [`kql::compile_query`] reads, once the model has read them. A `let`
-/// value is taken from the rule, not the model: through serde a non-finite
-/// float (`.inf`, `.nan`) would become `null`, and its `let` statement be
-/// dropped.
-fn exclusions<'a>(rule: &'a Rule, block: &SentinelConfig) -> Option<&'a Json> {
-    block.exclusions.as_ref()?;
-    rule.block("sentinel")?.get("exclusions")
-}
-
 /// [`compile`], with the warnings the body earned.
 pub fn compile_with_warnings(
     cx: &Context<'_>,
@@ -756,11 +746,10 @@ pub fn compile_with_warnings(
     };
     let mut properties = Object::new();
     properties.insert("enabled".into(), Json::Bool(true));
-    let exclusions = exclusions(rule, &block);
-    properties.insert(
-        "query".into(),
-        Json::Str(kql::compile_query(&block.query, exclusions, tenant)),
-    );
+    let query =
+        crate::exclusions::compile_block(cx, rule, &block.query, PlatformId::Sentinel, tenant)
+            .map_err(|findings| crate::exclusions::refused(DISPLAY, "sentinel", &findings))?;
+    properties.insert("query".into(), Json::Str(query));
     let strategy = cx
         .statuses
         .strategy(&block.status)
@@ -1060,20 +1049,28 @@ mod tests {
     #[test]
     fn the_block_is_read_by_its_model_in_its_order() {
         let block = format!(
-            "{VALID}    exclusions:\n      - query: '| where A != zeta'\n        reason: é\n        \
+            "{VALID}    exclusions:\n      - query: '| where A != zeta'\n        name: a\n        owner: o\n        reason: é\n        \
              let:\n          zeta: \"é😀\"\n          alpha: 1\n"
         );
         let rule = rule_of(&block);
         let config = block_of(&rule).unwrap();
-        let exclusions = exclusions(&rule, &config);
         assert_eq!(
-            exclusions.map(Json::to_compact).as_deref(),
-            Some(r#"[{"query":"| where A != zeta","reason":"é","let":{"zeta":"é😀","alpha":1}}]"#)
-        );
-        assert_eq!(
-            kql::compile_query(&config.query, exclusions, "t"),
+            compiled(&rule, &config.query),
             "let zeta = \"é😀\";\nlet alpha = 1;\nSecurityEvent\n| where A != zeta"
         );
+    }
+
+    /// The rule's query with its exclusions, for tenant `t`.
+    fn compiled(rule: &Rule, base: &str) -> String {
+        crate::exclusions::compile_written(
+            base,
+            rule.block("sentinel")
+                .and_then(|block| block.get("exclusions")),
+            PlatformId::Sentinel,
+            "t",
+            jiff::civil::date(2026, 1, 1),
+        )
+        .unwrap()
     }
 
     /// The refusal of a block the model refuses: its code, field and reason.
@@ -1184,13 +1181,13 @@ mod tests {
     #[test]
     fn non_finite_let_values_are_kept() {
         let block = format!(
-            "{VALID}    exclusions:\n      - query: '| where A != a'\n        reason: r\n        \
+            "{VALID}    exclusions:\n      - query: '| where A != a'\n        name: a\n        owner: o\n        reason: r\n        \
              let:\n          a: .inf\n          b: -.inf\n          c: .nan\n          d: -0.0\n          \
              f: 2024-01-01T00:00:00Z\n"
         );
         let rule = rule_of(&block);
         let config = block_of(&rule).unwrap();
-        let old = kql::compile_query(&config.query, exclusions(&rule, &config), "t");
+        let old = compiled(&rule, &config.query);
         assert!(
             old.starts_with(
                 "let a = real(+inf);\nlet b = real(-inf);\nlet c = real(nan);\nlet d = -0.0;\n"

@@ -66,9 +66,11 @@ pub const TEXT: CodeLanguage = language("Text", "text");
 /// they stay with the one generator that reads them.
 const fn languages(platform: PlatformId) -> &'static [(&'static str, CodeLanguage)] {
     match platform {
-        PlatformId::Sentinel | PlatformId::MicrosoftDefender => {
-            &[("query", KQL), ("exclusions.query", KQL)]
-        }
+        PlatformId::Sentinel | PlatformId::MicrosoftDefender => &[
+            ("query", KQL),
+            ("exclusions.raw", KQL),
+            ("exclusions.query", KQL),
+        ],
         PlatformId::Splunk => &[("query", SPL), ("actions.notable.drilldown.search", SPL)],
         PlatformId::SentinelOne => &[
             ("condition.single_event.query", S1QL),
@@ -232,6 +234,10 @@ mod tests {
         assert_eq!(code_language("elastic", "name", &json("{}")), None);
         assert_eq!(
             code_language("sentinel", "exclusions.query", &json("{}")),
+            Some(KQL)
+        );
+        assert_eq!(
+            code_language("sentinel", "exclusions.raw", &json("{}")),
             Some(KQL)
         );
         assert_eq!(code_language("sentinel", "name", &json("{}")), None);

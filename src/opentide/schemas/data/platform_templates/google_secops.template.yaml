@@ -8,6 +8,28 @@
     #- 
   #contributors:
     #- 
+  #exclusions:
+    #- name: 
+      #reason: 
+      #owner: 
+      #expires: YYYY-MM-DD
+      #ticket: 
+      #enabled: true
+      #tenants:
+        #- 
+      #match:
+        #- field: 
+          #is:
+            #- 
+          #contains: 
+          #starts_with: 
+          #ends_with: 
+          #cidr:
+            #- 
+      #raw: |
+        #...
+      #let:
+        #key: 
   #setup: |
     #...
   events: |

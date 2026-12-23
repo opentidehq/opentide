@@ -6764,11 +6764,11 @@ fn dry_run_requests(ws: &Path, platform: &str) -> Vec<(String, Option<String>)> 
 #[test]
 fn a_sentinel_deploy_sends_the_body_its_dry_run_shows() {
     let block = format!(
-        "{SENTINEL_STAGING}    exclusions:\n      - query: '| where Account != \"é😀\"'\n        \
-         reason: Everywhere\n        let:\n          allowed: \"svc é\"\n      - query: '| \
+        "{SENTINEL_STAGING}    exclusions:\n      - name: everywhere\n        owner: soc\n        query: '| where Account != \"é😀\"'\n        \
+         reason: Everywhere\n        let:\n          allowed: \"svc é\"\n      - name: elsewhere\n        owner: soc\n        query: '| \
          where Computer != \"elsewhere\"'\n        reason: Another tenant\n        tenant: \
-         elsewhere\n      - query: '| where Computer != \"soc-only é\"'\n        reason: The \
-         SOC\n        tenant: soc\n      - query: '| where Computer != \"lab-only 😀\"'\n        \
+         elsewhere\n      - name: soc\n        owner: soc\n        query: '| where Computer != \"soc-only é\"'\n        reason: The \
+         SOC\n        tenant: soc\n      - name: lab\n        owner: soc\n        query: '| where Computer != \"lab-only 😀\"'\n        \
          reason: The lab\n        tenant: lab\n"
     )
     .replace(

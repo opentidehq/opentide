@@ -4420,4 +4420,163 @@ configurations:
             "{found:?}"
         );
     }
+
+    /// A rule whose `platform` block holds `entries`, on a workspace whose
+    /// Sentinel file configures the tenant `prod`.
+    fn excluding(platform: &str, entries: &str) -> Arc<MemoryFs> {
+        let fs = workspace();
+        fs.write(
+            format!("/ws/.opentide/configurations/platforms/{platform}.toml"),
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n",
+        );
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  {platform}:\n    status: X\n    query: T\n    \
+                 exclusions:\n{entries}",
+                rule(U1, "A")
+            ),
+        );
+        fs
+    }
+
+    /// One entry, `name`, with `extra` keys beside the required ones.
+    fn entry(name: &str, extra: &str) -> String {
+        format!(
+            "      - name: {name}\n        reason: r\n        owner: o\n        \
+             match: [{{field: A, is: b}}]\n{extra}"
+        )
+    }
+
+    /// Strict validation on a pinned day.
+    fn on_pinned_day(fs: &Arc<MemoryFs>) -> Validation {
+        run(
+            fs,
+            &Options {
+                strict: true,
+                today: Some(jiff::civil::date(2026, 6, 1)),
+                ..Options::default()
+            },
+        )
+    }
+
+    fn exclusion_codes(validation: &Validation) -> Vec<(&str, Severity, String)> {
+        all(validation)
+            .into_iter()
+            .filter(|d| d.code.starts_with("exclusion_"))
+            .map(|d| (d.code.as_str(), d.severity, d.field_path.join(".")))
+            .collect()
+    }
+
+    /// RFC 0025: what the block, the configuration and the date show of an
+    /// entry, each at its key.
+    #[test]
+    fn exclusion_findings_name_their_entry_and_key() {
+        const AT: &str = "configurations.sentinel.exclusions";
+        for (entries, code, key) in [
+            (
+                [entry("a", ""), entry("a", "")].concat(),
+                "exclusion_duplicate",
+                "1.name",
+            ),
+            (
+                entry(
+                    "a",
+                    "        tenants: [prdo]\n        expires: 2026-12-01\n",
+                ),
+                "exclusion_unknown_tenant",
+                "0.tenants",
+            ),
+            (
+                entry("a", "        tenant: prdo\n        expires: 2026-12-01\n"),
+                "exclusion_unknown_tenant",
+                "0.tenant",
+            ),
+            (
+                entry("a", "        tenants: [prod]\n"),
+                "exclusion_missing_expiry",
+                "0",
+            ),
+            (
+                entry("a", "        expires: 2027-06-02\n"),
+                "exclusion_lifetime",
+                "0.expires",
+            ),
+            (
+                "      - name: a\n        reason: r\n        owner: o\n        \
+                 raw: \"| where A\"\n        let: {L: [1]}\n"
+                    .to_owned(),
+                "exclusion_let",
+                "0.let",
+            ),
+        ] {
+            let validation = on_pinned_day(&excluding("sentinel", &entries));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{entries}"
+            );
+        }
+        // 365 days after the reference date is the last that is allowed.
+        let last = entry("a", "        expires: 2027-06-01\n");
+        assert_eq!(
+            exclusion_codes(&on_pinned_day(&excluding("sentinel", &last))),
+            []
+        );
+    }
+
+    /// RFC 0025: a date only ever warns, and `--strict` does not fail on the
+    /// warning.
+    #[test]
+    fn an_expiring_or_expired_exclusion_warns_without_failing_strict() {
+        for (expires, code) in [
+            ("2026-05-31", Some("exclusion_expired")),
+            ("2026-06-01", Some("exclusion_expiring")),
+            ("2026-06-15", Some("exclusion_expiring")),
+            ("2026-06-16", None),
+        ] {
+            let entries = entry("a", &format!("        expires: {expires}\n"));
+            let validation = on_pinned_day(&excluding("sentinel", &entries));
+            let want: Vec<_> = code
+                .into_iter()
+                .map(|code| {
+                    let path = "configurations.sentinel.exclusions.0.expires";
+                    (code, Severity::Warning, path.to_owned())
+                })
+                .collect();
+            assert_eq!(exclusion_codes(&validation), want, "{expires}");
+            for diagnostic in &validation.report.warnings {
+                if diagnostic.code.starts_with("exclusion_") {
+                    assert!(
+                        opentide_workspace::validate::STRICT_EXEMPT_WARNINGS
+                            .contains(&diagnostic.code.as_str())
+                    );
+                }
+            }
+        }
+    }
+
+    /// An entry on a platform that compiles none would be dropped at deploy,
+    /// unless it is off or past.
+    #[test]
+    fn a_live_exclusion_on_a_platform_without_a_compiler_is_refused() {
+        let live = on_pinned_day(&excluding("splunk", &entry("a", "")));
+        assert_eq!(
+            exclusion_codes(&live),
+            [(
+                "exclusion_unsupported",
+                Severity::Error,
+                "configurations.splunk.exclusions.0".to_owned()
+            )]
+        );
+        for extra in ["        enabled: false\n", "        expires: 2026-05-31\n"] {
+            let validation = on_pinned_day(&excluding("splunk", &entry("a", extra)));
+            assert!(
+                all(&validation)
+                    .iter()
+                    .all(|d| d.code != "exclusion_unsupported"),
+                "{extra}"
+            );
+        }
+    }
 }

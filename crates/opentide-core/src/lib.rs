@@ -4850,6 +4850,30 @@ pub mod codes {
         SENTINEL_LOOKBACK = "sentinel_lookback"
             => "`scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than `frequency`.";
 
+        // --- Exclusions, `configurations.<platform>.exclusions` (RFC 0025).
+        EXCLUSION_INVALID = "exclusion_invalid"
+            => "An exclusion's shape is wrong: a missing or unknown key, a bad `name`, a condition with no operator or two, an empty list, both or neither of `match` and `raw`, or `let` without `raw` or outside KQL.";
+        EXCLUSION_DUPLICATE = "exclusion_duplicate"
+            => "Two exclusions of a block have the same `name`.";
+        EXCLUSION_UNKNOWN_TENANT = "exclusion_unknown_tenant"
+            => "An exclusion's `tenants` names a tenant that is not configured for the block's platform.";
+        EXCLUSION_UNSUPPORTED = "exclusion_unsupported"
+            => "An applicable exclusion is on a platform that does not compile exclusions, so it would be dropped.";
+        EXCLUSION_NOT_A_FILTER = "exclusion_not_a_filter"
+            => "An exclusion's `raw` does more than remove rows: only `where`, `filter`, `search` and `join kind=leftanti` stages are filters.";
+        EXCLUSION_LET = "exclusion_let"
+            => "A `let` of an exclusion has a name that is no identifier or is bound to different values, a value that is not a string, number or boolean, or shadows one the query declares.";
+        EXCLUSION_QUERY = "exclusion_query"
+            => "The query compiled with an exclusion fails the language check, and the query without it does not.";
+        EXCLUSION_MISSING_EXPIRY = "exclusion_missing_expiry"
+            => "A tenant-scoped exclusion has no `expires`.";
+        EXCLUSION_LIFETIME = "exclusion_lifetime"
+            => "An exclusion's `expires` is more than 365 days after the reference date (the HEAD commit's, else today).";
+        EXCLUSION_EXPIRING = "exclusion_expiring"
+            => "An exclusion expires within 14 days.";
+        EXCLUSION_EXPIRED = "exclusion_expired"
+            => "An exclusion's `expires` is past, so deploy no longer applies it.";
+
         // --- Microsoft Defender rule blocks.
         DEFENDER_OUTPUT_COLUMNS = "defender_output_columns"
             => "A Defender custom detection must return the columns Defender requires.";

@@ -1,0 +1,813 @@
+//! The exclusion entry every platform block takes as `exclusions` (RFC 0025,
+//! "The entry"): a predicate that removes a rule's matches on some tenants,
+//! for a stated reason, until a date.
+//!
+//! [`read`] is the one reader of an entry: the block models and the compiler
+//! both call it, so a shape `validate` refuses is one a deploy refuses. It
+//! reports shape faults only (`exclusion_invalid`); what takes the whole
+//! block, the configuration or a date into account (a repeated name, an
+//! unknown tenant, a missing or distant expiry, a `let`) is `validate`'s and
+//! the compiler's.
+//!
+//! Two legacy keys of the Sentinel and Defender entries are still read:
+//! `query` as `raw`, and `tenant` (one name; empty or `null` for every
+//! tenant) as `tenants`.
+//!
+//! Verus: out of scope (rule 3): a finite table of keys and operators, each tested
+
+use std::borrow::Cow;
+use std::fmt;
+
+use indexmap::IndexMap;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::ser::{SerializeMap, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, de};
+
+use crate::FromNode;
+use crate::error::{ErrorKind, PathSegment};
+use crate::from_node::{Context, Shape};
+use crate::objects::any::Any;
+use crate::tree::{Entries, Node, Value};
+
+/// The code of an entry whose shape is wrong.
+pub const INVALID: &str = opentide_core::codes::EXCLUSION_INVALID;
+
+/// The pattern of an entry's `name`.
+pub const NAME_PATTERN: &str = "^[a-z0-9][a-z0-9_-]{0,62}$";
+
+/// The keys an entry may hold, legacy spellings included.
+const KEYS: [&str; 12] = [
+    "name", "reason", "owner", "expires", "ticket", "enabled", "tenants", "match", "raw", "let",
+    "query", "tenant",
+];
+
+/// An entry's fields as declared, each legacy spelling beside its field: what
+/// the generators read the field order from.
+const FIELDS: [&str; 12] = [
+    "name", "reason", "owner", "expires", "ticket", "enabled", "tenants", "tenant", "match", "raw",
+    "query", "let",
+];
+
+/// A condition's fields, in the same way.
+const CONDITION_FIELDS: [&str; 6] = [
+    "field",
+    "is",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "cidr",
+];
+
+/// The operators of a condition, in the order a message lists them.
+const OPERATORS: [&str; 5] = ["is", "contains", "starts_with", "ends_with", "cidr"];
+
+/// The legacy-entry hint: what `name` and `owner` a legacy entry lacks.
+const LEGACY_HINT: &str = "an entry written with `query` or `tenant` now needs `name` and \
+                           `owner`; see `opentide migrate`";
+
+/// One exclusion of a block.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, FromNode)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "Exclusion", description = "")]
+#[from_node(model = "Exclusion")]
+pub struct Exclusion {
+    /// Unique among the block's exclusions: it names the exclusion in plans, findings and
+    /// deployment records.
+    #[schemars(extend("pattern" = NAME_PATTERN))]
+    pub name: String,
+    /// Why the matches are expected. Never sent to the platform.
+    pub reason: String,
+    /// The team or person accountable for the exclusion.
+    pub owner: String,
+    /// The last day it applies (`YYYY-MM-DD`, inclusive, UTC). Required when `tenants` is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("format" = "date"))]
+    pub expires: Option<String>,
+    /// A reference (URL or key) to the decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    /// `false` keeps the entry without applying it.
+    #[serde(default = "enabled_default")]
+    pub enabled: bool,
+    /// The tenants it applies to; every tenant the block reaches when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenants: Option<Vec<String>>,
+    /// The conditions that must all hold. Exactly one of `match` and `raw`.
+    #[serde(rename = "match", default, skip_serializing_if = "Option::is_none")]
+    pub r#match: Option<Vec<Condition>>,
+    /// A filter in the block's language, appended to the query (KQL: `| where`, `filter`,
+    /// `search` or `join kind=leftanti` stages).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("tide.template.multiline" = true))]
+    pub raw: Option<String>,
+    /// KQL `let` bindings, with `raw` only. Values are strings, numbers or booleans.
+    #[serde(rename = "let", default, skip_serializing_if = "Option::is_none")]
+    pub r#let: Option<IndexMap<String, Any>>,
+}
+
+fn enabled_default() -> bool {
+    true
+}
+
+/// A scalar a condition compares with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Literal {
+    /// `true` or `false`.
+    Bool(bool),
+    /// An integer.
+    Int(i64),
+    /// A finite number.
+    Float(f64),
+    /// A string.
+    Str(String),
+}
+
+/// The operator of a condition and its value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Operator {
+    /// `is`: the field equals the value, or one of them (never empty).
+    Is(Vec<Literal>),
+    /// `contains`.
+    Contains(String),
+    /// `starts_with`.
+    StartsWith(String),
+    /// `ends_with`.
+    EndsWith(String),
+    /// `cidr`: the field is an address within one of the ranges.
+    Cidr(Vec<String>),
+}
+
+impl Operator {
+    /// The operator's key.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::Is(_) => "is",
+            Self::Contains(_) => "contains",
+            Self::StartsWith(_) => "starts_with",
+            Self::EndsWith(_) => "ends_with",
+            Self::Cidr(_) => "cidr",
+        }
+    }
+}
+
+/// One condition of `match`: a field and exactly one operator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Condition {
+    /// The field, as the block's language names it.
+    pub field: String,
+    /// What must hold of it.
+    pub operator: Operator,
+}
+
+impl Serialize for Condition {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(2))?;
+        map.serialize_entry("field", &self.field)?;
+        let key = self.operator.key();
+        match &self.operator {
+            Operator::Is(values) => match values.as_slice() {
+                [one] => map.serialize_entry(key, one)?,
+                many => map.serialize_entry(key, many)?,
+            },
+            Operator::Cidr(ranges) => match ranges.as_slice() {
+                [one] => map.serialize_entry(key, one)?,
+                many => map.serialize_entry(key, many)?,
+            },
+            Operator::Contains(text) | Operator::StartsWith(text) | Operator::EndsWith(text) => {
+                map.serialize_entry(key, text)?;
+            }
+        }
+        map.end()
+    }
+}
+
+/// The mapping a struct named `name` is written as, asked for as a struct so
+/// that the generators see its `fields`.
+fn mapping<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    name: &'static str,
+    fields: &'static [&'static str],
+) -> Result<serde_json::Value, D::Error> {
+    struct Mapping;
+    impl<'de> de::Visitor<'de> for Mapping {
+        type Value = serde_json::Value;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a mapping")
+        }
+
+        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            serde_json::Value::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    deserializer.deserialize_struct(name, fields, Mapping)
+}
+
+impl<'de> Deserialize<'de> for Condition {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = mapping(deserializer, "ExclusionCondition", &CONDITION_FIELDS)?;
+        let node = super::json_node(&value);
+        let mut faults = Vec::new();
+        condition(node.node(), &[], &mut faults).ok_or_else(|| de::Error::custom(Faults(&faults)))
+    }
+}
+
+struct Faults<'a>(&'a [Fault]);
+
+impl fmt::Display for Faults<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (at, fault) in self.0.iter().enumerate() {
+            if at > 0 {
+                f.write_str("; ")?;
+            }
+            f.write_str(&fault.message)?;
+        }
+        Ok(())
+    }
+}
+
+impl FromNode for Condition {
+    fn from_node(node: Node<'_>, cx: &mut Context) -> Option<Self> {
+        let mut faults = Vec::new();
+        let read = condition(node, &[], &mut faults);
+        report(cx, node, &faults);
+        read
+    }
+
+    fn shape() -> Shape {
+        Shape::Mapping
+    }
+}
+
+impl JsonSchema for Condition {
+    fn schema_name() -> Cow<'static, str> {
+        "ExclusionCondition".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        let text = || serde_json::json!({"type": "string", "minLength": 1});
+        let scalar = serde_json::json!({"type": ["string", "number", "boolean"]});
+        json_schema!({
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string",
+                    "description": "The field, as the block's language names it."
+                },
+                "is": {
+                    "anyOf": [scalar, {"type": "array", "items": scalar, "minItems": 1}],
+                    "description": "Equals the value, or one of them."
+                },
+                "contains": text(),
+                "starts_with": text(),
+                "ends_with": text(),
+                "cidr": {
+                    "anyOf": [text(), {"type": "array", "items": text(), "minItems": 1}],
+                    "description": "An IP address within one of the ranges."
+                }
+            },
+            "required": ["field"],
+            "oneOf": OPERATORS.map(|key| serde_json::json!({"required": [key]})),
+            "additionalProperties": false
+        })
+    }
+}
+
+/// One shape fault: where, from the entry or the list it is read in, and what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fault {
+    /// The path below what was read.
+    pub path: Vec<PathSegment>,
+    /// The sentence.
+    pub message: String,
+}
+
+/// An entry that read, and its place in the list it was read from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// Its index in `exclusions`.
+    pub index: usize,
+    /// The entry.
+    pub exclusion: Exclusion,
+}
+
+/// What [`read`] found in an `exclusions` value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Read {
+    /// The entries with no fault, in the list's order.
+    pub entries: Vec<Entry>,
+    /// Every fault, in the list's order.
+    pub faults: Vec<Fault>,
+}
+
+/// Whether a block of `platform` is written in KQL, the one language `raw`
+/// bindings (`let`) and the compiler read today.
+pub fn is_kql(platform: &str) -> bool {
+    matches!(platform, "sentinel" | "microsoft_defender")
+}
+
+/// The entries of an `exclusions` value of a block of `platform`: `null`
+/// holds none; anything but a list is one fault.
+pub fn read(node: Node<'_>, platform: &str) -> Read {
+    let mut read = Read::default();
+    let Some(items) = node.items() else {
+        if !matches!(node.value(), Value::Null) {
+            read.faults.push(fault(&[], "`exclusions` is a list"));
+        }
+        return read;
+    };
+    for (index, item) in items.into_iter().enumerate() {
+        let at = [PathSegment::Index(index)];
+        let before = read.faults.len();
+        let exclusion = entry(item, &at, platform, &mut read.faults);
+        if let Some(exclusion) = exclusion
+            && read.faults.len() == before
+        {
+            read.entries.push(Entry { index, exclusion });
+        }
+    }
+    read
+}
+
+fn fault(path: &[PathSegment], message: impl Into<String>) -> Fault {
+    Fault {
+        path: path.to_vec(),
+        message: message.into(),
+    }
+}
+
+fn below(path: &[PathSegment], segment: PathSegment) -> Vec<PathSegment> {
+    let mut path = path.to_vec();
+    path.push(segment);
+    path
+}
+
+fn key(path: &[PathSegment], name: &str) -> Vec<PathSegment> {
+    below(path, PathSegment::Key(name.to_owned()))
+}
+
+fn entry_keys(entries: Entries<'_>) -> Vec<(&str, Node<'_>)> {
+    entries
+        .iter()
+        .filter_map(|pair| Some((pair.key.as_str()?, pair.value)))
+        .collect()
+}
+
+/// An entry's keys, as written.
+struct Keys<'n>(Vec<(&'n str, Node<'n>)>);
+
+impl<'n> Keys<'n> {
+    fn get(&self, name: &str) -> Option<Node<'n>> {
+        self.0
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|(_, value)| *value)
+    }
+
+    /// A key that is `null` is a key that is not set.
+    fn set(&self, name: &str) -> Option<Node<'n>> {
+        self.get(name)
+            .filter(|value| !matches!(value.value(), Value::Null))
+    }
+
+    /// Whether the entry is written with a legacy key.
+    fn legacy(&self) -> bool {
+        self.get("query").is_some() || self.get("tenant").is_some()
+    }
+
+    fn required(&self, name: &str, at: &[PathSegment], faults: &mut Vec<Fault>) -> Option<String> {
+        match self.set(name).map(Node::value) {
+            Some(Value::Str(text)) if !text.trim().is_empty() => Some(text.to_owned()),
+            Some(_) => {
+                faults.push(fault(&key(at, name), format!("`{name}` is non-blank text")));
+                None
+            }
+            None => {
+                let hint = if self.legacy() && name != "reason" {
+                    format!(": {LEGACY_HINT}")
+                } else {
+                    String::new()
+                };
+                faults.push(fault(at, format!("`{name}` is required{hint}")));
+                None
+            }
+        }
+    }
+}
+
+/// The keys no entry has, and a legacy key beside the one it is read as.
+fn key_faults(pairs: Entries<'_>, keys: &Keys<'_>, at: &[PathSegment], faults: &mut Vec<Fault>) {
+    for pair in pairs {
+        let name = pair.key.to_string();
+        if !KEYS.contains(&name.as_str()) {
+            faults.push(fault(&key(at, &name), format!("unknown key `{name}`")));
+        }
+    }
+    for (old, new) in [("query", "raw"), ("tenant", "tenants")] {
+        if keys.get(old).is_some() && keys.get(new).is_some() {
+            faults.push(fault(
+                &key(at, old),
+                format!("`{old}` is read as `{new}`: write `{new}` only"),
+            ));
+        }
+    }
+}
+
+fn entry(
+    node: Node<'_>,
+    at: &[PathSegment],
+    platform: &str,
+    faults: &mut Vec<Fault>,
+) -> Option<Exclusion> {
+    let Value::Map(pairs) = node.value() else {
+        faults.push(fault(at, "an exclusion is a mapping"));
+        return None;
+    };
+    let keys = Keys(entry_keys(pairs));
+    key_faults(pairs, &keys, at, faults);
+    let name = keys.required("name", at, faults);
+    if let Some(name) = &name
+        && !is_name(name)
+    {
+        faults.push(fault(
+            &key(at, "name"),
+            format!("`name` must match {NAME_PATTERN}"),
+        ));
+    }
+    let reason = keys.required("reason", at, faults);
+    let owner = keys.required("owner", at, faults);
+    let expires = keys.set("expires").and_then(|value| {
+        let text = value.as_str().filter(|text| date(text).is_some());
+        if text.is_none() {
+            faults.push(fault(
+                &key(at, "expires"),
+                "`expires` is a date, `YYYY-MM-DD`",
+            ));
+        }
+        text.map(str::to_owned)
+    });
+    let ticket = keys.set("ticket").and_then(|value| {
+        let text = value.as_str();
+        if text.is_none() {
+            faults.push(fault(&key(at, "ticket"), "`ticket` is text"));
+        }
+        text.map(str::to_owned)
+    });
+    let enabled = match keys.get("enabled").map(Node::value) {
+        None => true,
+        Some(Value::Bool(flag)) => flag,
+        Some(_) => {
+            faults.push(fault(&key(at, "enabled"), "`enabled` is `true` or `false`"));
+            true
+        }
+    };
+    let tenants = tenants(keys.set("tenants"), keys.set("tenant"), at, faults);
+    let raw = raw(&keys, at, faults);
+    let has_raw = keys.set("raw").is_some() || keys.set("query").is_some();
+    let conditions = keys
+        .set("match")
+        .and_then(|value| conditions(value, &key(at, "match"), faults));
+    match (keys.set("match").is_some(), has_raw) {
+        (true, true) => faults.push(fault(at, "write `match` or `raw`, not both")),
+        (false, false) => faults.push(fault(at, "`match` or `raw` is required")),
+        _ => {}
+    }
+    let bindings = keys
+        .set("let")
+        .and_then(|value| bindings(value, &key(at, "let"), platform, has_raw, faults));
+    if is_kql(platform)
+        && let Some(conditions) = &conditions
+    {
+        for (index, condition) in conditions.iter().enumerate() {
+            kql_condition(
+                condition,
+                &below(&key(at, "match"), PathSegment::Index(index)),
+                faults,
+            );
+        }
+    }
+    Some(Exclusion {
+        name: name?,
+        reason: reason?,
+        owner: owner?,
+        expires,
+        ticket,
+        enabled,
+        tenants,
+        r#match: conditions,
+        raw,
+        r#let: bindings,
+    })
+}
+
+fn raw(keys: &Keys<'_>, at: &[PathSegment], faults: &mut Vec<Fault>) -> Option<String> {
+    let value = keys.set("raw").or_else(|| keys.set("query"))?;
+    let text = value.as_str();
+    if text.is_none() {
+        faults.push(fault(&key(at, "raw"), "`raw` is text"));
+    }
+    text.map(str::to_owned)
+}
+
+/// The `let` of an entry, at `at`.
+fn bindings(
+    value: Node<'_>,
+    at: &[PathSegment],
+    platform: &str,
+    has_raw: bool,
+    faults: &mut Vec<Fault>,
+) -> Option<IndexMap<String, Any>> {
+    if !platform.is_empty() && !is_kql(platform) {
+        faults.push(fault(at, "`let` is KQL: it is not read on this platform"));
+    } else if !has_raw {
+        faults.push(fault(at, "`let` is read with `raw` only"));
+    }
+    let Value::Map(pairs) = value.value() else {
+        faults.push(fault(at, "`let` is a mapping of names to values"));
+        return None;
+    };
+    Some(
+        entry_keys(pairs)
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), Any(value.to_ref())))
+            .collect(),
+    )
+}
+
+/// `name` against [`NAME_PATTERN`].
+fn is_name(name: &str) -> bool {
+    let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    name.len() <= 63
+        && name.chars().next().is_some_and(word)
+        && name.chars().all(|c| word(c) || c == '_' || c == '-')
+}
+
+/// `YYYY-MM-DD` as a date.
+pub fn date(text: &str) -> Option<jiff::civil::Date> {
+    (text.len() == 10 && text.bytes().filter(|byte| *byte == b'-').count() == 2)
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+fn tenants(
+    tenants: Option<Node<'_>>,
+    tenant: Option<Node<'_>>,
+    at: &[PathSegment],
+    faults: &mut Vec<Fault>,
+) -> Option<Vec<String>> {
+    if let Some(tenants) = tenants {
+        let names: Option<Vec<String>> = tenants.items().map(|items| {
+            items
+                .into_iter()
+                .filter_map(|item| item.as_str().filter(|name| !name.is_empty()))
+                .map(str::to_owned)
+                .collect()
+        });
+        let count = tenants.items().map_or(0, |items| items.len());
+        return match names {
+            Some(names) if !names.is_empty() && names.len() == count => Some(names),
+            _ => {
+                faults.push(fault(
+                    &key(at, "tenants"),
+                    "`tenants` is a non-empty list of tenant names",
+                ));
+                None
+            }
+        };
+    }
+    match tenant?.value() {
+        Value::Str("") => None,
+        Value::Str(name) => Some(vec![name.to_owned()]),
+        _ => {
+            faults.push(fault(&key(at, "tenant"), "`tenant` is one tenant name"));
+            None
+        }
+    }
+}
+
+fn conditions(
+    node: Node<'_>,
+    at: &[PathSegment],
+    faults: &mut Vec<Fault>,
+) -> Option<Vec<Condition>> {
+    let Some(items) = node.items() else {
+        faults.push(fault(at, "`match` is a list of conditions"));
+        return None;
+    };
+    let mut found = Vec::new();
+    let mut count = 0_usize;
+    for (index, item) in items.into_iter().enumerate() {
+        count += 1;
+        found.extend(condition(
+            item,
+            &below(at, PathSegment::Index(index)),
+            faults,
+        ));
+    }
+    if count == 0 {
+        faults.push(fault(at, "`match` needs at least one condition"));
+    }
+    Some(found)
+}
+
+fn condition(node: Node<'_>, at: &[PathSegment], faults: &mut Vec<Fault>) -> Option<Condition> {
+    let Value::Map(pairs) = node.value() else {
+        faults.push(fault(
+            at,
+            "a condition is a mapping of `field` and one operator",
+        ));
+        return None;
+    };
+    let mut field = None;
+    let mut operators = Vec::new();
+    for pair in pairs {
+        match pair.key.as_str() {
+            Some("field") => field = Some(pair.value),
+            Some(name) if OPERATORS.contains(&name) => operators.push((name, pair.value)),
+            _ => {
+                let name = pair.key.to_string();
+                faults.push(fault(&key(at, &name), format!("unknown key `{name}`")));
+            }
+        }
+    }
+    let field = field
+        .and_then(Node::as_str)
+        .filter(|field| !field.trim().is_empty() && !field.chars().any(char::is_control));
+    if field.is_none() {
+        faults.push(fault(at, "`field` is required: a field name on one line"));
+    }
+    let [(name, value)] = operators.as_slice() else {
+        faults.push(fault(
+            at,
+            format!(
+                "a condition has exactly one operator ({}), found {}",
+                OPERATORS.join(", "),
+                operators.len()
+            ),
+        ));
+        return None;
+    };
+    let at = key(at, name);
+    let operator = operator(name, *value, &at, faults)?;
+    Some(Condition {
+        field: field?.to_owned(),
+        operator,
+    })
+}
+
+fn operator(
+    name: &str,
+    value: Node<'_>,
+    at: &[PathSegment],
+    faults: &mut Vec<Fault>,
+) -> Option<Operator> {
+    let mut text = |value: Node<'_>| match value.as_str() {
+        Some(text) if !text.is_empty() => Some(text.to_owned()),
+        _ => {
+            faults.push(fault(at, format!("`{name}` takes non-empty text")));
+            None
+        }
+    };
+    match name {
+        "contains" => text(value).map(Operator::Contains),
+        "starts_with" => text(value).map(Operator::StartsWith),
+        "ends_with" => text(value).map(Operator::EndsWith),
+        "cidr" => match value.items() {
+            None => text(value).map(|range| Operator::Cidr(vec![range])),
+            Some(items) => {
+                let ranges: Vec<Option<String>> = items.into_iter().map(&mut text).collect();
+                if ranges.is_empty() {
+                    faults.push(fault(at, "`cidr` needs at least one range"));
+                    return None;
+                }
+                ranges
+                    .into_iter()
+                    .collect::<Option<_>>()
+                    .map(Operator::Cidr)
+            }
+        },
+        _ => {
+            let values: Vec<Node<'_>> = match value.items() {
+                Some(items) => items.into_iter().collect(),
+                None => vec![value],
+            };
+            if values.is_empty() {
+                faults.push(fault(at, "`is` needs at least one value"));
+                return None;
+            }
+            let literals: Option<Vec<Literal>> = values.into_iter().map(literal).collect();
+            if literals.is_none() {
+                faults.push(fault(
+                    at,
+                    "`is` takes a string, a finite number or a boolean, or a list of them",
+                ));
+            }
+            literals.map(Operator::Is)
+        }
+    }
+}
+
+fn literal(value: Node<'_>) -> Option<Literal> {
+    match value.value() {
+        Value::Bool(flag) => Some(Literal::Bool(flag)),
+        Value::Int(integer) => Some(Literal::Int(integer)),
+        Value::Float(float) if float.is_finite() => Some(Literal::Float(float)),
+        Value::Str(text) => Some(Literal::Str(text.to_owned())),
+        _ => None,
+    }
+}
+
+/// What KQL asks of a condition beyond its shape: `in~` and `in` take values
+/// of one kind, and `ipv4_is_in_any_range` takes IPv4 ranges.
+fn kql_condition(condition: &Condition, at: &[PathSegment], faults: &mut Vec<Fault>) {
+    match &condition.operator {
+        Operator::Is(values) => {
+            let texts = values
+                .iter()
+                .filter(|value| matches!(value, Literal::Str(_)))
+                .count();
+            if texts != 0 && texts != values.len() {
+                faults.push(fault(
+                    &key(at, "is"),
+                    "a KQL list holds text only, or numbers and booleans only",
+                ));
+            }
+        }
+        Operator::Cidr(ranges) => {
+            for range in ranges.iter().filter(|range| !is_ipv4_range(range)) {
+                faults.push(fault(
+                    &key(at, "cidr"),
+                    format!("{range:?} is not an IPv4 address or range (`10.0.0.0/24`)"),
+                ));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_ipv4_range(text: &str) -> bool {
+    let (address, prefix) = match text.split_once('/') {
+        Some((address, prefix)) => (address, Some(prefix)),
+        None => (text, None),
+    };
+    address.parse::<std::net::Ipv4Addr>().is_ok()
+        && prefix.is_none_or(|prefix| {
+            !prefix.starts_with('+') && prefix.parse::<u8>().is_ok_and(|bits| bits <= 32)
+        })
+}
+
+/// Reports `faults`, found below `input`, at their paths.
+fn report(cx: &mut Context, input: Node<'_>, faults: &[Fault]) {
+    fn at(cx: &mut Context, path: &[PathSegment], message: &str, input: Node<'_>) {
+        match path.split_first() {
+            None => cx.error(ErrorKind::Constraint(INVALID), message, input),
+            Some((head, rest)) => cx.at(head.clone(), |cx| at(cx, rest, message, input)),
+        }
+    }
+    for found in faults {
+        at(cx, &found.path, &found.message, input);
+    }
+}
+
+/// A block's `exclusions` field, for the model's conversion.
+#[expect(
+    clippy::option_option,
+    reason = "a derived field's reader: the outer `None` is a refused value"
+)]
+pub(crate) fn from_block(
+    node: Node<'_>,
+    cx: &mut Context,
+    platform: &str,
+) -> Option<Option<Vec<Exclusion>>> {
+    if matches!(node.value(), Value::Null) {
+        return Some(None);
+    }
+    let found = read(node, platform);
+    report(cx, node, &found.faults);
+    found.faults.is_empty().then(|| {
+        Some(
+            found
+                .entries
+                .into_iter()
+                .map(|entry| entry.exclusion)
+                .collect(),
+        )
+    })
+}
+
+/// Serde's reading of one entry is [`read`]'s, legacy keys included. The
+/// platform is not known here, so no KQL-only check runs.
+impl<'de> Deserialize<'de> for Exclusion {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = mapping(deserializer, "Exclusion", &FIELDS)?;
+        let node = super::json_node(&value);
+        let mut faults = Vec::new();
+        entry(node.node(), &[], "", &mut faults)
+            .filter(|_| faults.is_empty())
+            .ok_or_else(|| de::Error::custom(Faults(&faults)))
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -3999,7 +3999,6 @@ dependencies = [
 name = "opentide-kql"
 version = "1.4.1"
 dependencies = [
- "arbtest",
  "foldhash",
  "hashbrown 0.17.2",
  "insta",
@@ -4259,6 +4258,7 @@ dependencies = [
  "jiff",
  "notify",
  "opentide-core",
+ "opentide-kql",
  "opentide-schema",
  "opentide-spec",
  "proptest",

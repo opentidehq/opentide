@@ -6,7 +6,7 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, the `exclusion_*` errors (warnings `exclusion_expiring`, `exclusion_expired`), every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
 //! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
@@ -22,6 +22,7 @@
 
 pub mod annotate;
 pub mod backtest;
+pub mod exclusions;
 pub mod modified;
 pub(crate) mod names;
 pub mod objects;
@@ -35,6 +36,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use indexmap::IndexMap;
+use opentide_core::codes;
 use opentide_schema::configuration::{self, Finding};
 use opentide_schema::node::Document;
 use opentide_schema::tree::{Node, Value};
@@ -124,6 +126,15 @@ impl Check {
                 "chaining_relation_unknown",
                 "external_id_in_rule",
                 "external_id_shape",
+                codes::EXCLUSION_INVALID,
+                codes::EXCLUSION_DUPLICATE,
+                codes::EXCLUSION_UNKNOWN_TENANT,
+                codes::EXCLUSION_UNSUPPORTED,
+                codes::EXCLUSION_NOT_A_FILTER,
+                codes::EXCLUSION_LET,
+                codes::EXCLUSION_QUERY,
+                codes::EXCLUSION_MISSING_EXPIRY,
+                codes::EXCLUSION_LIFETIME,
                 "binding_requires_1_1",
                 "self_signal",
                 "duplicate_signal",
@@ -231,6 +242,17 @@ pub const VALIDATION_CODES: &[&str] = &[
     "duplicate_signal",
     "engine_unavailable",
     "exabeam_name_duplicate",
+    "exclusion_duplicate",
+    "exclusion_expired",
+    "exclusion_expiring",
+    "exclusion_invalid",
+    "exclusion_let",
+    "exclusion_lifetime",
+    "exclusion_missing_expiry",
+    "exclusion_not_a_filter",
+    "exclusion_query",
+    "exclusion_unknown_tenant",
+    "exclusion_unsupported",
     "external_id_in_rule",
     "external_id_shape",
     "falco_append_condition",
@@ -394,6 +416,17 @@ pub struct CompileFailure {
     pub field_path: Vec<String>,
 }
 
+/// What the compile check finds wrong with an exclusion's compiled query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExclusionFailure {
+    /// `exclusion_not_a_filter`, `exclusion_query` or `exclusion_let`.
+    pub code: &'static str,
+    /// The reason, naming the entry.
+    pub message: String,
+    /// The key at fault, from the rule's root.
+    pub field_path: Vec<String>,
+}
+
 /// The compile check (#660), which the host supplies: the platform compilers
 /// sit above this crate (`opentide-compile`'s `validate::Compilers`, UC-2.2,
 /// #817). What a deploy would compile must compile.
@@ -407,6 +440,27 @@ pub trait CompileCheck: Sync {
         rules: &[CompileRule<'_>],
         enabled: &BTreeSet<String>,
     ) -> Vec<Vec<CompileFailure>>;
+
+    /// The date of the workspace's HEAD commit (UTC), which an exclusion's
+    /// longest lifetime counts from; `None` (today is used) without a git
+    /// checkout, or for a host that reads none.
+    fn reference_date(&self, ws: &Workspace) -> Option<jiff::civil::Date> {
+        let _ = ws;
+        None
+    }
+
+    /// For each of `rules`, in order, what only the compiled query shows of
+    /// its exclusions (`exclusion_not_a_filter`, `exclusion_query`, a `let`
+    /// the query declares), on `today`.
+    fn exclusions(
+        &self,
+        ws: &Workspace,
+        rules: &[CompileRule<'_>],
+        today: jiff::civil::Date,
+    ) -> Vec<Vec<ExclusionFailure>> {
+        let _ = (ws, today);
+        rules.iter().map(|_| Vec::new()).collect()
+    }
 
     /// The findings of `backtest.toml` that need the catalogue
     /// (`backtest_unknown_selector`, `backtest_peak_below_mean`,
@@ -682,13 +736,19 @@ pub struct Summary {
     pub fixable: usize,
 }
 
-/// Warning codes `--strict` reports without failing: `platform_not_enabled`.
+/// Warning codes `--strict` reports without failing: `platform_not_enabled`,
+/// `exclusion_expiring` and `exclusion_expired`.
 /// Microsoft Defender's advisories (`microsoft_defender_no_entities`,
 /// `microsoft_defender_impacted_asset_identifier`) fail it as any warning
 /// does (microsoft-defender-1.0, Advisories, 1.6; #3500).
 ///
 /// A slice, not an array, so a code made exempt does not change its type.
-pub const STRICT_EXEMPT_WARNINGS: &[&str] = &["platform_not_enabled"];
+pub const STRICT_EXEMPT_WARNINGS: &[&str] = &[
+    "platform_not_enabled",
+    // A date passing never fails a run (RFC 0025, "Dates").
+    codes::EXCLUSION_EXPIRING,
+    codes::EXCLUSION_EXPIRED,
+];
 
 /// The object families `validate --type` takes.
 pub const OBJECT_TYPES: [&str; 3] = ["rule", "threat", "objective"];
@@ -1450,6 +1510,54 @@ fn plugin_blocks(
     }
 }
 
+/// [`CompileCheck::exclusions`] of the rules in `work` that write any.
+fn exclusion_findings(
+    ws: &Workspace,
+    compile: &dyn CompileCheck,
+    work: &[Subject<'_>],
+    today: jiff::civil::Date,
+) -> Vec<Diagnostic> {
+    let rules: Vec<(&Subject<'_>, CompileRule<'_>)> = work
+        .iter()
+        .filter(|subject| subject.family == "rule")
+        .filter_map(|subject| {
+            let root = subject.document.root_node()?;
+            let written = root
+                .get("configurations")
+                .and_then(Node::entries)
+                .is_some_and(|blocks| {
+                    blocks
+                        .iter()
+                        .any(|block| block.value.get("exclusions").is_some())
+                });
+            written.then_some((
+                subject,
+                CompileRule {
+                    path: subject.path,
+                    root,
+                },
+            ))
+        })
+        .collect();
+    if rules.is_empty() {
+        return Vec::new();
+    }
+    let inputs: Vec<CompileRule<'_>> = rules.iter().map(|(_, rule)| *rule).collect();
+    let found = compile.exclusions(ws, &inputs, today);
+    let mut findings = Vec::new();
+    for ((subject, _), failures) in rules.iter().zip(found) {
+        for failure in failures {
+            let mut diagnostic = Diagnostic::error(failure.code, failure.message)
+                .object(subject.uuid, "rule")
+                .file(subject.path)
+                .at(failure.field_path);
+            diagnostic.yaml_line = nearest_key_line(root_of(subject), &diagnostic.field_path);
+            findings.push(diagnostic);
+        }
+    }
+    findings
+}
+
 /// The compile check's findings (`_compile_issues`, `compile_issues`): one
 /// error per rule and platform whose compiler refuses it, at the key at
 /// fault, else the platform's block, its line the deepest key of that path
@@ -1795,6 +1903,13 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     );
     graph.graylog_tenants =
         opentide_schema::objects::platform::graylog::configured_tenants(resolved.get("platforms"));
+    if let Some(today) = options.today {
+        graph.exclusions.today = today;
+    }
+    graph.exclusions.reference = options
+        .compile_check
+        .and_then(|compile| compile.reference_date(ws))
+        .unwrap_or(graph.exclusions.today);
     let work = run.work();
     let object_workers = workers(work.len());
     let id_workers = if run.has(Check::IdUniqueness) {
@@ -2642,6 +2757,10 @@ impl<'a> Run<'a> {
             &enabled,
             &graph.statuses,
         );
+        graph.exclusions.tenants = exclusions::configured_tenants(
+            self.ws.configuration().resolved.get("platforms"),
+            &enabled,
+        );
         graph.enabled = Some(enabled);
         for platform in misspelled.keys() {
             let file = root
@@ -2698,6 +2817,18 @@ impl<'a> Run<'a> {
         // object a later file with the same UUID displaced (KG-04).
         if checks.uuid_format {
             self.displaced_uuid_issues(graph, issues);
+        }
+        // What only the compiled query shows of an exclusion, whatever else
+        // failed: deploy would refuse the rule's tenants for it.
+        if checks.schema
+            && let Some(compile) = options.compile_check
+        {
+            issues.extend(exclusion_findings(
+                self.ws,
+                compile,
+                work,
+                graph.exclusions.today,
+            ));
         }
         // What a deploy would compile must compile (#660), checked only once
         // nothing else failed: a malformed rule, or one naming an object

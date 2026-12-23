@@ -134,9 +134,21 @@
   #incident:  # beta-only
     #exclude_from_correlation: true
   #exclusions:
-    #- query: |
-        #...
+    #- name: known-scanner
       #reason: 
-      #tenant: 
+      #owner: 
+      #expires: 2027-03-31  # required with `tenants`
+      #ticket: 
+      #enabled: true
+      #tenants:
+        #- 
+      #match:  # or `raw`, never both
+        #- field: AccountName
+          #is: scanner
+    #- name: known-build-agent
+      #reason: 
+      #owner: 
+      #raw: |
+        #| where ...
       #let:
         #key: 
