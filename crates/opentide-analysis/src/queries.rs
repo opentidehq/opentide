@@ -1811,7 +1811,7 @@ mod tests {
     /// Tide objects, the configuration files and the platform blocks, errors and warnings, which
     /// other checks report. A prefix a query language's findings use is never here: it goes in
     /// [`ENGINE_REFERENCES`].
-    const NOT_LINTS: [&str; 23] = [
+    const NOT_LINTS: [&str; 24] = [
         // Tide objects.
         "schema_validation",
         "vocab_unknown",
@@ -1825,6 +1825,8 @@ mod tests {
         "invalid_ref",
         "chaining_relation_",
         "deprecated_field",
+        // `validate`'s exclusion findings.
+        "exclusion_",
         // Configuration files, macros and budgets.
         "config_check_failed",
         "splunk_macro_",
