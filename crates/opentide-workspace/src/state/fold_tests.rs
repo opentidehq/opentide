@@ -1412,6 +1412,8 @@ fn a_sysdig_binding_stays_whole_while_productions_rule_cannot_be_read() {
         assert_eq!(kept, Outcome::Kept, "{numbers:?}");
         let held: Vec<u64> = list.iter().map(|change| change.number).collect();
         assert_eq!(held, numbers);
+        // Marked merged, 1 would never be asked of the forge again.
+        assert!(list.iter().all(|change| !change.merged), "{list:?}");
         assert!(unlisted, "{numbers:?}");
         assert_eq!(bound, former);
         let (moved, list, _, bound) = folds(Some(true));

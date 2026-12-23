@@ -448,11 +448,18 @@ fn by_the_rules(
             answers.facts.tip_version,
         );
         let expected = fate(before, (platform, tenant), &marked, answers);
-        if expected == "Kept"
-            && marked.folds(release)
-            && left_to_open(before, (platform, tenant), &marked, answers)
-        {
-            marked.list.retain(|change| !change.merged);
+        if expected == "Kept" && marked.folds(release) {
+            if left_to_open(before, (platform, tenant), &marked, answers) {
+                marked.list.retain(|change| !change.merged);
+            } else {
+                // Undecided: no change is marked merged by this fold.
+                for change in &mut marked.list {
+                    let was = |old: &Change| {
+                        old.merged && (old.forge, old.number) == (change.forge, change.number)
+                    };
+                    change.merged &= list.iter().any(was);
+                }
+            }
         }
         ensure(named(&binding.outcome) == expected, || {
             wrong(&format!("not {expected}"))

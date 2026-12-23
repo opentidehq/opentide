@@ -18452,6 +18452,12 @@ fn sysdig_a_tuning_rename_merged_with_an_unreadable_rule_finishes_once_it_reads(
         let holds = after["changes"]["sysdig"]["lab"].as_array().unwrap();
         let holds: Vec<_> = holds.iter().map(|change| &change["number"]).collect();
         assert_eq!(holds, [41, 52], "{block}");
+        // The next push's `change-states` asks for both again.
+        let forge = opentide_workspace::state::inflight::Forge::GitHub;
+        let asked =
+            opentide_cli::commands::deploy_change_states::recorded_changes(run.ws.path(), forge)
+                .unwrap();
+        assert_eq!(asked.into_keys().collect::<Vec<_>>(), [41, 52], "{block}");
 
         run.production(
             "New name",
