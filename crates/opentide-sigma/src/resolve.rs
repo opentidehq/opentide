@@ -32,6 +32,16 @@ pub(crate) fn resolve(text: &str) -> K {
     }
 }
 
+/// What `!` makes of a quoted or a block scalar that holds `text`, as [`resolve`] does of a plain
+/// one. A text with a line break in it is a string: only a plain scalar's is folded.
+pub(crate) fn resolve_text(text: &str) -> K {
+    if text.contains(['\n', '\r']) {
+        K::PLAIN
+    } else {
+        resolve(text)
+    }
+}
+
 /// The end of the run of bytes from `i` that `pred` holds for.
 fn run(b: &[u8], i: usize, pred: impl Fn(u8) -> bool) -> usize {
     let mut j = i;
@@ -211,7 +221,8 @@ fn byte(b: &[u8], at: &mut usize, any: &[u8]) -> Option<()> {
 
 /// The end of the blanks at `from`. A plain scalar may continue on the next line, and YAML reads
 /// that line break and the blanks around it as one space; `None` past two breaks, which it reads
-/// as a line break.
+/// as a line break. (A line break in the text of a quoted or a block scalar is one:
+/// [`resolve_text`].)
 fn blanks(b: &[u8], from: usize) -> Option<usize> {
     let end = run(b, from, |c| matches!(c, b' ' | b'\t' | b'\r' | b'\n'));
     let mut breaks = b.get(from..end)?.iter().filter(|&&c| c == b'\n');
@@ -295,9 +306,10 @@ pub(crate) fn float(text: &str) -> Number {
     if body.eq_ignore_ascii_case(".inf") || body.eq_ignore_ascii_case(".nan") {
         return Number::NotFinite;
     }
-    // Sexagesimal (`1:30.5`), its last group the units; or one group, a decimal. PyYAML's power of
-    // 60 is an integer and this one rounds, so the two may differ in the last bit at the limit.
-    let mut unit = 1.0;
+    // Sexagesimal (`1:30.5`), its last group the units; or one group, a decimal.
+    // PyYAML's power of 60 is an integer and this one rounds, so the sum is kept 1,024 times
+    // smaller, where it cannot overflow first, and one at the limit counts as finite.
+    let mut unit = 1.0 / 1024.0;
     let mut value = 0.0;
     for group in body.rsplit(':') {
         // PyYAML reads the texts Rust does, and drops the blanks around them.
@@ -307,7 +319,7 @@ pub(crate) fn float(text: &str) -> Number {
         value += digits * unit;
         unit *= 60.0;
     }
-    if f64::is_finite(value) {
+    if f64::abs(value) <= f64::MAX / 1024.0 * (1.0 + 1e-12) {
         Number::Finite
     } else {
         Number::NotFinite
@@ -591,6 +603,12 @@ mod tests {
         assert_eq!(float("5e304:0:0"), Number::NotFinite);
         assert_eq!(float("4e304:0:0"), Number::Finite);
         assert_eq!(float("0:3e306"), Number::Finite);
+        // The largest float in base 60, whose sum rounds up, and a number clearly past it.
+        assert_eq!(float(&past_in(60, 11)), Number::Finite);
+        assert_eq!(
+            float(&past_in(60, 12).replacen("4:", "5:", 1)),
+            Number::NotFinite
+        );
         assert_eq!(float("\u{0665}"), Number::Finite);
     }
 

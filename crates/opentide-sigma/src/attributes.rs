@@ -766,7 +766,7 @@ fn condition(top: &Top, needs_field: bool, sink: &mut Sink) {
             n if COMPARISONS.contains(&n) => {
                 comparisons += 1;
                 match &value {
-                    // An integer of any size is a count: pySigma keeps it as one.
+                    // An integer past what a float holds is a count: pySigma keeps it as one.
                     Shape::Scalar(s) if s.ty == Type::Float && s.is_not_finite() => sink.error(
                         codes::SIGMA_ATTRIBUTE_TYPE,
                         s.span,

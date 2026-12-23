@@ -2642,7 +2642,7 @@ fn a_correlation_reads_its_timespan_as_text_and_compares_finite_numbers() {
             "{source}"
         );
     }
-    // A count is an integer of any size.
+    // A count may be an integer past what a float holds.
     for value in [&"9".repeat(400), "!!int '5'", "!!float '5'"] {
         let source = rule("5m", value);
         assert_eq!(found_at(&source, Dialect::Standard), [], "{source}");
@@ -2801,7 +2801,7 @@ fn an_integer_past_a_float_is_no_value_to_compare() {
             // `contains` refuses any number in its own words, and that one is left to this check.
             assert_eq!(
                 one_type_error(&source, &value),
-                "a number this large is not a value Sigma compares: write one below 1.8e308, or quote it to match the text"
+                "a number this large is not a value Sigma compares: keep it within 1.8e308 of zero, or quote it to match the text"
             );
         }
     }
@@ -2894,8 +2894,11 @@ fn a_tagged_value_is_judged_as_what_the_tag_makes_of_it() {
 /// PyYAML's safe loader stops at a tag it has no constructor for, and at one that does not fit.
 #[test]
 fn a_tag_yaml_cannot_read_is_reported_wherever_it_is() {
-    let unknown =
-        |tag: &str| format!("YAML has no tag `{tag}`, so it cannot load the file: remove the tag");
+    let unknown = |tag: &str| {
+        format!(
+            "Sigma's YAML loader does not know the tag `{tag}`, so it cannot load the file: remove the tag"
+        )
+    };
     let misfit = |tag: &str| {
         format!(
             "`{tag}` does not fit the value it is on, so the rule does not load: remove the tag, or correct the value"
@@ -3012,5 +3015,160 @@ fn the_tags_of_a_document_that_renames_them_are_not_judged() {
     assert_eq!(
         refused(&format!("%YAML 1.1\n---\n{rule}"), Dialect::Standard),
         [(codes::SIGMA_ATTRIBUTE_TYPE, "!e!int")]
+    );
+}
+
+/// The properties of a mapping's first key are the key's, though the mapping has its own on the
+/// line above.
+#[test]
+fn a_mappings_properties_leave_its_first_keys_to_the_key() {
+    for own in ["&q", "!!map", "!", "&q !!map", "!!map\n    &q"] {
+        for first in ["!!str a", "&k a", "! a", "&k !!str a"] {
+            for second in ["", "\n    c: d", "\n    !!str c: d"] {
+                for source in [
+                    search_rule(&format!(" {own}\n    {first}: b{second}")),
+                    format!("{}x: {own}\n    {first}: b{second}\n", search_rule(" b")),
+                ] {
+                    assert!(parses(&source), "{source}");
+                    assert_eq!(refused(&source, Dialect::Standard), [], "{source}");
+                }
+            }
+        }
+    }
+    // The mapping's own tag is judged, whatever its first key has; and so is the key's.
+    let top = |value: &str| format!("{}x: {value}\n", search_rule(" b"));
+    one_type_error(&top("!!str\n  ! k: b"), "!!str");
+    one_type_error(&top("&q\n  !!int k: b"), "!!int");
+    // Properties alone, and the next key's.
+    let source = format!("{}x: &q\n!!str y: b\n", search_rule(" b"));
+    assert!(parses(&source));
+    assert_eq!(refused(&source, Dialect::Standard), []);
+}
+
+/// `!` types the text YAML loads: a line break or a blank in it makes it a string.
+#[test]
+fn a_block_or_an_escaped_text_is_typed_as_yaml_loads_it() {
+    let field = |value: &str| search_rule(&format!("\n    a: {value}"));
+    for value in [
+        "! |-\n      2024-01-31\n      10:00:00",
+        "! |\r\n      2024-01-31\r\n      10:00:00",
+        "! \"2024-01-31\\n10:00:00\"",
+        "! \"2024-01-31\\r10:00:00\"",
+        "! \"2024-01-31\\n\\n\"",
+        "! |-\n\n      2024-01-31",
+        "! >-\n\n      2024-01-31",
+        "! |2-\n        2024-01-31",
+        "! |+\n      2024-01-31\n\n",
+        "! >-\n      2024-01-31\n        10:00:00",
+        "!!timestamp x",
+    ] {
+        let source = field(value);
+        if value == "!!timestamp x" {
+            one_type_error(&source, "!!timestamp");
+            continue;
+        }
+        assert_eq!(found_at(&source, Dialect::Standard), [], "{source}");
+    }
+    for value in [
+        "! |-\n      2024-01-31",
+        "! |\n      2024-01-31",
+        "! |+\n      2024-01-31",
+        "! >-\n      2024-01-31\n      10:00:00",
+        "!!timestamp >\n      2024-01-31\n      10:00:00",
+        "!!timestamp |2\n        2024-01-31",
+        "! \"2024-01-31\\n\"",
+    ] {
+        let source = field(value);
+        let found = found_at(&source, Dialect::Standard);
+        assert_eq!(found.len(), 1, "{source}");
+        assert_eq!(found[0].0, codes::SIGMA_ATTRIBUTE_TYPE, "{source}");
+    }
+    // PyYAML's booleans and infinities take no line break, and its numbers do.
+    for value in [
+        "! |\n      yes",
+        "!!bool |\n      yes",
+        "!!float |\n      .inf",
+        "!!timestamp |-\n      2024-01-31\n      10:00:00",
+    ] {
+        let tag = value.split(' ').next().unwrap_or_default();
+        one_type_error(&field(value), tag);
+    }
+    for value in ["! |-\n      yes", "!!int |\n      5", "!!float |\n      5"] {
+        assert_eq!(found_at(&field(value), Dialect::Standard), [], "{value}");
+    }
+    let compared = |value: &str| {
+        let source = search_rule(&format!("\n    a|gt: {value}"));
+        found_at(&source, Dialect::Standard).len()
+    };
+    assert_eq!(compared("! |\n      5"), 0);
+    assert_eq!(compared("! |-\n\n      5"), 1);
+}
+
+/// A collection or a condition its tag stops is one finding, as a scalar is.
+#[test]
+fn a_tag_that_stops_the_load_is_the_one_finding_of_its_value() {
+    let field = |value: &str| search_rule(&format!("\n    a: {value}"));
+    for (source, at) in [
+        (field("!foo {}"), "!foo"),
+        (field("!!str {a: b}"), "!!str"),
+        (field("!!omap [a: b]"), "!!omap"),
+        (field("[!foo [b]]"), "!foo"),
+        (field("!foo\n      b: c"), "!foo"),
+        (field("[!foo {b: c}]"), "!foo"),
+        (search_rule(" !foo {a: b}"), "!foo"),
+        (
+            search_rule(" b").replace("title: t", "title: !foo {a: b}"),
+            "!foo",
+        ),
+        (format!("{}tags: !!map [x]\n", search_rule(" b")), "!!map"),
+        ("!foo x\n".to_owned(), "!foo"),
+        ("2024-13-45\n".to_owned(), "2024-13-45"),
+    ] {
+        one_type_error(&source, at);
+    }
+    for condition in [
+        "!!int 5",
+        "[s, !!int 5]",
+        "!!timestamp 2024-01-31",
+        "!foo |\n    nope",
+        "!foo x | count() > 5",
+        "!!omap [s: a]",
+    ] {
+        let source = search_rule(" b").replace("condition: s", &format!("condition: {condition}"));
+        let tag = condition.split('!').next_back().unwrap_or_default();
+        let tag = tag.split(' ').next().unwrap_or_default();
+        let found = found_at(&source, Dialect::Standard);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        assert!(found[0].1.trim_start_matches('!') == tag, "{found:?}");
+    }
+    // The next condition's names are checked.
+    let source = search_rule(" b").replace("condition: s", "condition: [!foo x, s, nope]");
+    assert_eq!(
+        found_at(&source, Dialect::Standard),
+        [
+            (codes::SIGMA_ATTRIBUTE_TYPE, "!foo"),
+            (codes::SIGMA_UNKNOWN_IDENTIFIER, "nope")
+        ]
+    );
+    // An empty `!!omap` is an empty list.
+    assert_eq!(found_at(&field("!!omap []"), Dialect::Standard), []);
+}
+
+/// What the messages tell to do is what makes the value text.
+#[test]
+fn a_message_says_to_remove_the_tag_that_types_a_quoted_value() {
+    let message =
+        |value: &str, at: &str| one_type_error(&search_rule(&format!("\n    a: {value}")), at);
+    assert_eq!(
+        message("! '2024-01-31'", "'2024-01-31'"),
+        "`2024-01-31` is a date to YAML, and Sigma compares no date: remove the tag to match the text"
+    );
+    assert_eq!(
+        message("!!float '.inf'", "'.inf'"),
+        "`.inf` is not a value Sigma compares: write a finite number, or remove the tag to match the text"
+    );
+    assert_eq!(
+        message("2024-01-31\n      10:00:00", "2024-01-31\n      10:00:00"),
+        "`2024-01-31 10:00:00` is a date to YAML, and Sigma compares no date: quote it to match the text"
     );
 }

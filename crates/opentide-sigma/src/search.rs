@@ -201,10 +201,15 @@ fn is_incomparable(value: &Scalar) -> bool {
 
 /// Reports a value Sigma has no type for, or a date.
 fn incomparable(value: &Scalar, sink: &mut Sink) {
-    let text = value.text.as_str();
+    let text = model::one_line(value.text.trim());
+    let fix = if value.tagged {
+        "remove the tag"
+    } else {
+        "quote it"
+    };
     let message = match value.ty {
         Type::Timestamp => format!(
-            "`{text}` is a date to YAML, and Sigma compares no date: quote it to match the text"
+            "`{text}` is a date to YAML, and Sigma compares no date: {fix} to match the text"
         ),
         Type::Binary => {
             "`!!binary` data is not a value Sigma compares: write the text itself, without the tag"
@@ -213,11 +218,12 @@ fn incomparable(value: &Scalar, sink: &mut Sink) {
         _ if !value.is_not_finite() => return,
         // Hundreds of digits: the number is not worth repeating.
         _ if text.len() > 40 => {
-            "a number this large is not a value Sigma compares: write one below 1.8e308, or quote it to match the text"
-                .to_owned()
+            format!(
+                "a number this large is not a value Sigma compares: keep it within 1.8e308 of zero, or {fix} to match the text"
+            )
         }
         _ => format!(
-            "`{text}` is not a value Sigma compares: write a finite number, or quote it to match the text"
+            "`{text}` is not a value Sigma compares: write a finite number, or {fix} to match the text"
         ),
     };
     sink.error(codes::SIGMA_ATTRIBUTE_TYPE, value.span, message);
@@ -259,6 +265,7 @@ fn values(entry_key: ByteSpan, shape: &Shape, sink: &mut Sink) -> Vec<Val> {
             ty: Type::Null,
             text: String::new(),
             span: entry_key,
+            tagged: false,
         })],
         Shape::Scalar(s) => vec![Val::Scalar(s.clone())],
         Shape::Alias(_) | Shape::Condition(_) => vec![Val::Alias],
@@ -277,6 +284,7 @@ fn values(entry_key: ByteSpan, shape: &Shape, sink: &mut Sink) -> Vec<Val> {
                         ty: Type::Null,
                         text: String::new(),
                         span: entry_key,
+                        tagged: false,
                     })),
                     Shape::Map(_) => bad(sink, item.span().unwrap_or(entry_key), "a mapping"),
                     Shape::Seq(_) => {
@@ -1383,6 +1391,7 @@ mod tests {
                 ty: Type::Str,
                 text: pattern,
                 span: ByteSpan::new(0, 1),
+                tagged: false,
             };
             regex(Dialect::Standard, &value, &mut sink);
             sink.findings

@@ -92,7 +92,8 @@ pub(crate) fn key_text(text: &str) -> String {
     unquote(kind, text).into_owned()
 }
 
-/// What a scalar is, as PyYAML's `safe_load` gives it. A quoted scalar is always a string.
+/// What a scalar is, as PyYAML's `safe_load` gives it. A quoted scalar is a string,
+/// unless a tag makes another type of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Type {
     /// `null`, `~` or no value.
@@ -140,6 +141,17 @@ pub(crate) struct Scalar {
     pub(crate) ty: Type,
     pub(crate) text: String,
     pub(crate) span: ByteSpan,
+    /// Whether a tag gives it its type: quotes do not make it text.
+    pub(crate) tagged: bool,
+}
+
+/// `text`, which a message quotes, on one line: a plain scalar's line breaks are blanks.
+pub(crate) fn one_line(text: &str) -> Cow<'_, str> {
+    if text.contains(['\n', '\r']) {
+        Cow::Owned(text.split_whitespace().collect::<Vec<_>>().join(" "))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 impl Scalar {
@@ -162,8 +174,9 @@ pub(crate) enum Shape {
     Missing,
     /// A scalar.
     Scalar(Scalar),
-    /// An alias (`*a`): it has no known type, and no check looks through it. So has a scalar YAML
-    /// cannot load (`!foo x`, `2024-13-45`), which the walk reports ([`load_fault`]).
+    /// An alias (`*a`): it has no known type, and no check looks through it. So has a value YAML
+    /// cannot load (`!foo x`, `2024-13-45`, `!!int [a]`), which the walk reports
+    /// ([`load_fault`]).
     Alias(ByteSpan),
     /// A block or flow mapping.
     Map(SyntaxNode),
@@ -183,11 +196,11 @@ impl Shape {
             ast::Value::Scalar(s) => Shape::of_scalar(s.syntax()),
             ast::Value::BlockScalar(b) => Shape::of_scalar(b.syntax()),
             ast::Value::AliasRef(a) => Shape::Alias(span(a.syntax().text_range())),
-            ast::Value::BlockSequence(n) => Shape::Seq(n.syntax().clone()),
-            ast::Value::FlowSequence(n) => Shape::Seq(n.syntax().clone()),
-            ast::Value::BlockMapping(n) => Shape::Map(n.syntax().clone()),
-            ast::Value::FlowMapping(n) => Shape::Map(n.syntax().clone()),
-            ast::Value::Condition(c) => Shape::Condition(c.syntax().clone()),
+            ast::Value::BlockSequence(n) => Shape::of_node(n.syntax(), Shape::Seq),
+            ast::Value::FlowSequence(n) => Shape::of_node(n.syntax(), Shape::Seq),
+            ast::Value::BlockMapping(n) => Shape::of_node(n.syntax(), Shape::Map),
+            ast::Value::FlowMapping(n) => Shape::of_node(n.syntax(), Shape::Map),
+            ast::Value::Condition(c) => Shape::of_node(c.syntax(), Shape::Condition),
             // The structural wrappers hold one value: the mapping, the sequence or the scalar.
             ast::Value::Logsource(n) => Shape::of(n.value()),
             ast::Value::Detection(n) => Shape::of(n.value()),
@@ -219,6 +232,15 @@ impl Shape {
 }
 
 impl Shape {
+    /// The shape of a collection or a condition, `Alias` when YAML cannot load it for its tag.
+    fn of_node(node: &SyntaxNode, shape: impl FnOnce(SyntaxNode) -> Shape) -> Shape {
+        if is_unloadable(node) {
+            Shape::Alias(span(node.text_range()))
+        } else {
+            shape(node.clone())
+        }
+    }
+
     /// The shape of a `SCALAR` or a `BLOCK_SCALAR` node: the scalar as its tag types it (`!!str`
     /// with nothing after it is the empty string), `Missing` when it holds no value and no tag
     /// that makes one, `Alias` when YAML cannot load it ([`load_fault`] reports it).
@@ -237,32 +259,101 @@ impl Shape {
                 tag = Some(resolve::tag(token.text()));
             }
         }
-        // A block scalar is reported whole, its text as written.
+        // A block scalar is reported whole.
         let block = node.kind() == K::BLOCK_SCALAR;
-        let (kind, text, at) = match &body {
-            Some(t) if !block => (
-                t.kind(),
-                unquote(t.kind(), t.text()).into_owned(),
-                span(t.text_range()),
-            ),
-            // The number, the date or the word a tag makes of it, without the blanks around it.
-            Some(t) if tag.is_some_and(|t| t != Tag::Str) => (
-                t.kind(),
-                t.text().trim().to_owned(),
-                span(node.text_range()),
-            ),
-            Some(t) => (t.kind(), t.text().to_owned(), span(node.text_range())),
-            None if block => (K::BLOCK_BODY, String::new(), span(node.text_range())),
+        let at = match &body {
+            Some(t) if !block => span(t.text_range()),
+            _ => span(node.text_range()),
+        };
+        let (kind, text) = match &body {
+            Some(t) if block && matches!(tag, None | Some(Tag::Str)) => {
+                (t.kind(), Cow::Borrowed(t.text()))
+            }
+            Some(t) => (t.kind(), loaded(t, tag)),
+            None if block => (K::BLOCK_BODY, Cow::Borrowed("")),
             None if matches!(tag, None | Some(Tag::NonSpecific | Tag::Null)) => {
                 return Shape::Missing;
             }
-            None => (K::PLAIN, String::new(), span(node.text_range())),
+            None => (K::PLAIN, Cow::Borrowed("")),
         };
-        match typed(tag, kind, &text) {
-            Some(ty) => Shape::Scalar(Scalar { ty, text, span: at }),
-            None => Shape::Alias(at),
-        }
+        let Some(ty) = typed(tag, kind, &text) else {
+            return Shape::Alias(at);
+        };
+        Shape::Scalar(Scalar {
+            ty,
+            text: text.into_owned(),
+            span: at,
+            tagged: tag.is_some(),
+        })
     }
+}
+
+/// The text YAML loads from a scalar's token: its quotes and escapes read, or a block scalar's
+/// indentation, folding and last line breaks.
+fn loaded(token: &SyntaxToken, tag: Option<Tag>) -> Cow<'_, str> {
+    if token.kind() == K::BLOCK_BODY {
+        Cow::Owned(block_text(token, tag))
+    } else {
+        unquote(token.kind(), token.text())
+    }
+}
+
+/// The text of the block scalar whose body `token` is. Where its header gives the
+/// indentation in digits, the blanks past it are text: which they are is not worked out, so `!`,
+/// which types the text, finds them all in it (a string), and any other tag none.
+fn block_text(token: &SyntaxToken, tag: Option<Tag>) -> String {
+    let header = std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
+        .find(|t| t.kind() == K::BLOCK_HEADER);
+    let header = header.as_ref().map_or("", |t| t.text());
+    let body = token.text().replace("\r\n", "\n").replace('\r', "\n");
+    let indent = |line: &str| line.len() - line.trim_start_matches(' ').len();
+    // The first line that holds text gives the indentation.
+    let digits = header.contains(|c: char| c.is_ascii_digit());
+    let base = body
+        .lines()
+        .filter(|_| !(digits && tag == Some(Tag::NonSpecific)))
+        .find(|line| !line.trim_start_matches(' ').is_empty())
+        .map_or(0, indent);
+    let lines: Vec<&str> = body
+        .lines()
+        .map(|line| line.get(base..).unwrap_or(""))
+        .collect();
+    // Folding joins the lines of one paragraph; a blank or an indented line keeps its breaks.
+    let folds = header.starts_with('>')
+        && !lines
+            .iter()
+            .any(|line| line.is_empty() || line.starts_with([' ', '\t']));
+    let mut text = lines.join(if folds { " " } else { "\n" });
+    // The line breaks after it: none kept (`-`), one, or all (`+`: two stand for any number).
+    let kept = match header {
+        h if h.contains('-') => 0,
+        h if h.contains('+') => 2,
+        _ => 1,
+    };
+    let breaks = std::iter::successors(token.next_token(), SyntaxToken::next_token)
+        .take_while(|t| matches!(t.kind(), K::NEWLINE | K::WHITESPACE))
+        .filter(|t| t.kind() == K::NEWLINE)
+        .take(kept)
+        .count();
+    text.extend(std::iter::repeat_n('\n', breaks));
+    text
+}
+
+/// Whether YAML cannot load a collection or a condition for the tag on it ([`load_fault`]
+/// reports it).
+pub(crate) fn is_unloadable(node: &SyntaxNode) -> bool {
+    let tag = node
+        .children_with_tokens()
+        .map_while(rowan::NodeOrToken::into_token)
+        .take_while(|t| {
+            matches!(
+                t.kind(),
+                K::TAG | K::ANCHOR | K::WHITESPACE | K::NEWLINE | K::COMMENT
+            )
+        })
+        .filter(|t| t.kind() == K::TAG)
+        .last();
+    tag.is_some_and(|tag| load_fault(&tag).is_some())
 }
 
 /// Whether a token is the body of a scalar (not an anchor, a tag, a block scalar's header or
@@ -288,9 +379,19 @@ fn is_scalar_token(kind: K) -> bool {
 /// `None` when it cannot, which stops the load.
 fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
     let number = |read: Number, ty| (read != Number::Unreadable).then_some(ty);
+    let raw = !matches!(
+        kind,
+        K::SQUOTED | K::DQUOTED | K::UNCLOSED_QUOTED | K::BLOCK_BODY
+    );
+    // PyYAML's patterns let one line break end a text, and its table of booleans does not.
+    let line = match text.strip_suffix('\n') {
+        Some(line) if !raw => line,
+        _ => text,
+    };
     let kind = match tag {
         None => kind,
-        Some(Tag::NonSpecific) => resolve::resolve(text),
+        Some(Tag::NonSpecific) if raw => resolve::resolve(text),
+        Some(Tag::NonSpecific) => resolve::resolve_text(line),
         Some(Tag::Null) => K::NULL,
         Some(Tag::Bool) => return resolve::is_bool(text).then_some(Type::Bool),
         Some(Tag::Int) => K::INT,
@@ -302,12 +403,13 @@ fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
     };
     match kind {
         K::NULL => Some(Type::Null),
-        K::BOOL => Some(Type::Bool),
+        K::BOOL => (line.len() == text.len()).then_some(Type::Bool),
         K::INT => number(resolve::int(text), Type::Int),
-        // A plain float is always one.
+        // A plain one loads, but for a base 60 of over 170 groups, which `is_not_finite` answers.
         K::FLOAT if tag.is_none() => Some(Type::Float),
         K::FLOAT => number(resolve::float(text), Type::Float),
-        K::TIMESTAMP => resolve::timestamp(text.as_bytes())
+        K::TIMESTAMP if !raw && line.contains(['\n', '\r']) => None,
+        K::TIMESTAMP => resolve::timestamp(line.as_bytes())
             .is_some_and(|stamp| stamp.exists)
             .then_some(Type::Timestamp),
         K::DURATION => Some(Type::Duration),
@@ -318,9 +420,8 @@ fn typed(tag: Option<Tag>, kind: K, text: &str) -> Option<Type> {
 /// Why YAML cannot load the value or the key that `token` (a `TAG`, an `INT` or a `TIMESTAMP`)
 /// is part of, wherever it stands in the document: a tag PyYAML's safe loader has no constructor
 /// for or that does not fit what follows it, a date the calendar does not have. pySigma stops at
-/// the first. `search` is whether it is in a `detection` or a `filter`, where Sigma takes no
-/// `!!set`, `!!omap` or `!!pairs`.
-pub(crate) fn load_fault(token: &SyntaxToken, search: bool) -> Option<String> {
+/// the first.
+pub(crate) fn load_fault(token: &SyntaxToken) -> Option<String> {
     let node = token.parent()?;
     if token.kind() != K::TAG {
         let tagged =
@@ -333,7 +434,7 @@ pub(crate) fn load_fault(token: &SyntaxToken, search: bool) -> Option<String> {
         return Some(if token.kind() == K::TIMESTAMP {
             format!(
                 "`{}` is not a calendar date, so YAML cannot load the file: correct it, or quote it if it is text",
-                token.text()
+                one_line(token.text())
             )
         } else {
             format!(
@@ -358,29 +459,32 @@ pub(crate) fn load_fault(token: &SyntaxToken, search: bool) -> Option<String> {
         }
     }
     let tag = resolve::tag(token.text());
+    // Sigma takes no set and no pairs in a `detection` or a `filter`.
+    let search = || {
+        node.ancestors()
+            .any(|n| matches!(n.kind(), K::DETECTION | K::FILTER))
+    };
     let loads = match node.kind() {
         // Text cut into its pieces: Sigma reads a string (and a null key as no field's name).
         K::CONDITION => matches!(tag, Tag::NonSpecific | Tag::Str),
         K::FIELD_KEY => matches!(tag, Tag::NonSpecific | Tag::Str | Tag::Null | Tag::Key),
         K::BLOCK_SEQUENCE | K::FLOW_SEQUENCE => {
-            matches!(tag, Tag::NonSpecific | Tag::Seq) || (tag == Tag::Pairs && !search)
+            matches!(tag, Tag::NonSpecific | Tag::Seq)
+                || (tag == Tag::Pairs && (node.first_child().is_none() || !search()))
         }
         K::BLOCK_MAPPING | K::FLOW_MAPPING => {
-            matches!(tag, Tag::NonSpecific | Tag::Map) || (tag == Tag::Set && !search)
+            matches!(tag, Tag::NonSpecific | Tag::Map) || (tag == Tag::Set && !search())
         }
         K::KEY if tag == Tag::Key => true,
         _ => match body {
-            Some(t) if t.kind() == K::BLOCK_BODY => {
-                typed(Some(tag), t.kind(), t.text().trim()).is_some()
-            }
-            Some(t) => typed(Some(tag), t.kind(), &unquote(t.kind(), t.text())).is_some(),
+            Some(t) => typed(Some(tag), t.kind(), &loaded(&t, Some(tag))).is_some(),
             None => tag == Tag::NonSpecific || typed(Some(tag), K::PLAIN, "").is_some(),
         },
     };
     (!loads).then(|| {
         if tag == Tag::Unknown {
             format!(
-                "YAML has no tag `{:.60}`, so it cannot load the file: remove the tag",
+                "Sigma's YAML loader does not know the tag `{:.60}`, so it cannot load the file: remove the tag",
                 token.text()
             )
         } else {
@@ -437,11 +541,11 @@ impl Shape {
     fn of_item(item: ast::FlowItem) -> Shape {
         match item {
             ast::FlowItem::MappingEntry(e) => Shape::Map(e.syntax().clone()),
-            ast::FlowItem::FlowMapping(m) => Shape::Map(m.syntax().clone()),
-            ast::FlowItem::FlowSequence(s) => Shape::Seq(s.syntax().clone()),
+            ast::FlowItem::FlowMapping(m) => Shape::of_node(m.syntax(), Shape::Map),
+            ast::FlowItem::FlowSequence(s) => Shape::of_node(s.syntax(), Shape::Seq),
             ast::FlowItem::Scalar(s) => Shape::of(Some(ast::Value::Scalar(s))),
             ast::FlowItem::AliasRef(a) => Shape::Alias(span(a.syntax().text_range())),
-            ast::FlowItem::Condition(c) => Shape::Condition(c.syntax().clone()),
+            ast::FlowItem::Condition(c) => Shape::of_node(c.syntax(), Shape::Condition),
         }
     }
 }

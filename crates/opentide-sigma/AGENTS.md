@@ -87,10 +87,16 @@ is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one 
   an int), not YAML 1.2: rules are loaded by pySigma with PyYAML.
 - A tag types its scalar, quoted or not (`model::typed`). What stops PyYAML's load is one
   `sigma_attribute_type` at the date, the number or the tag, wherever it is in the document
-  (`model::load_fault`, asked by the walk for each such token); the other checks read that scalar
-  as they do an alias (`Shape::Alias`), so nothing is reported twice. The tags of a document with a
-  `%TAG` directive are not judged. Not judged either: the base64 of a `!!binary` outside a search,
-  and a plain key PyYAML cannot load.
+  (`model::load_fault`, asked by the walk for each such token); the other checks read that value
+  as they do an alias (`Shape::Alias`; a condition's names are not checked), so nothing is reported
+  twice. `!` and the tags type the text YAML loads, line breaks and all (`model::loaded`). The tags
+  of a document with a `%TAG` directive are not judged. pySigma also refuses, and the engine does
+  not report: the base64 of a `!!binary` outside a search, a plain key PyYAML cannot load or a field
+  key that is no string (`2024-01-31:`), a plain `=` or `<<` as a value, a decimal of over 4,300
+  digits or a base 60 float of over 170 groups outside a search, and `!!set` where Sigma has a
+  mapping.
+- Properties at the start of a key's line are the key's, not those of the mapping it starts
+  (`parser::P::properties`): in `s: &a` and then `!!str b: c`, the anchor is the mapping's.
 - Errors are recorded once per piece of broken input, and recovery never nests: a line the
   grammar cannot place is an `ERROR` node holding the rest of the line, never a deeper level (a
   `a: b: c: …` line is one error). The file's diagnostic is the first error only.
