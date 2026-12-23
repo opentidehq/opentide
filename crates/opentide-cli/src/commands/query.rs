@@ -496,7 +496,7 @@ pub(crate) fn configured_in(
 /// workspace that does not open has refused the command already.
 fn file_exclusions(cx: &Context<'_>) -> std::sync::Arc<WorkspaceExclusions> {
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
-    let Ok(workspace) = open(options) else {
+    let Ok(workspace) = super::open(options) else {
         return std::sync::Arc::default();
     };
     let found = std::sync::Arc::clone(&workspace.configuration().resolved.exclusions);
