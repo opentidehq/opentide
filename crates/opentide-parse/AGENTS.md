@@ -11,7 +11,7 @@ names the few the toolkit needs in a `Grammar`. I/O-free, no `unsafe`, no worksp
 | `quote.rs` | `QuoteRule`, `ByteSet`, `quote_end`, `Skip`: the quoted-string scanner every lexer shares (#2903, #2910), proved equal to the plain scan `quoted_ref` whatever its memo holds, its end a char boundary, its reads counted in the loop and paid with two bytes per token byte (`Skip::decline` for a string the lexer declines, `Skip::pass` past a token of its own; `quoted_body` alone over a slice for a scan bounded before the text's end) |
 | `memo.rs` | `LastParse`: the last parse of a text, which a language keeps in a `thread_local!` of its own so the highlighting, fields and diagnostics of one text share one parse (`parse_memo` in Falco, Exabeam and Kibana KQL); a text past `MEMO_MAX` (64 KiB) is not kept |
 | `parser.rs` | `Parser` (`nth`/`at`/`eat`/`expect`/`bump_as`/`err_*`/`enter`/`exit`), `Marker`/`CompletedMarker::precede`, `Event`, `ErrorKind` |
-| `tree.rs` | `build`: events to a lossless rowan `GreenNode` and `SyntaxError`s, iteratively, no deeper than `MAX_TREE_DEPTH` |
+| `tree.rs` | `build`: events to a lossless rowan `GreenNode` and `SyntaxError`s, iteratively, no deeper than `MAX_TREE_DEPTH` (one more for the error node of a repair) |
 | `green.rs` | The green tree builder `build` uses in place of rowan's `GreenNodeBuilder` (#1616): token and node caches hashed with foldhash's per-map seed and capped at 4,096 entries each (a full one is no longer consulted), so names crafted to collide under rowan's Fx hash cannot make a parse quadratic. Trees are built through `build`; rowan's builder appears only in tests |
 | `ast.rs` | `AstNode` and `support`: the runtime of the typed AST `cargo xtask codegen` generates from a language's `.ungram` (below) |
 | `conformance.rs` | `check`/`assert_conforms`: every node's children against its `.ungram` rule (`NodeRule`s, data the generated `RULES` holds), every mismatch reported with its range; `Probe`/`Visits`/`assert_accessors`: what the generated `exercise` uses to check every accessor against the grammar and the tree |
@@ -36,8 +36,8 @@ stood: it depends on no workspace crate but `opentide-spec`, and the query engin
     the limit are not opened and their tokens go to the node at the limit: `TreeTooDeep`;
   - a grammar loop that looks ahead without consuming runs out of fuel (2²⁴ lookups between two
     consumed tokens): `Stalled`, and debug builds panic in `Parser::finish`;
-  - events that are not one balanced root become one error node over the source: `Unbalanced`,
-    and debug builds panic in `build`.
+  - events that are not one balanced root are repaired in place (`repairs()` counts them): a stray
+    close is dropped, and one error node at most opens around the tree, one node past the limit.
 - **No recursion in the toolkit.** `build`, `debug_tree` and the guards are iterative. A
   language keeps its own recursion bounded with `enter`, and keeps chains flat (`a or b or c` is
   one n-ary node): rowan drops a green tree recursively, a few stack frames per level, and

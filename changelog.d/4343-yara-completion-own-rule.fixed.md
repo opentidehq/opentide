@@ -1,0 +1,1 @@
+- **YARA completion no longer offers the rule you are editing** ([#4343](https://github.com/opentidehq/opentide/issues/4343)). A rule whose name ends in `rule`, or with `rule` in a comment or a string, was offered in its own condition. After `$`, `#`, `@` or `!`, only that rule's own strings are offered, also when a neighbouring rule is `private` or starts with `rule` and a tab.
