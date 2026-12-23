@@ -370,6 +370,7 @@ mod tests {
                     | "elastic"
                     | "splunk"
                     | "sentinel"
+                    | "microsoft_defender"
                     | "carbon_black_cloud"
             );
             let deployer = registry

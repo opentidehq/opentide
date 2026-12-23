@@ -22,8 +22,11 @@
 //! (a concurrent create) is followed by one more `PATCH`, and when that one
 //! finds no rule either, the `409` was another rule holding the name
 //! ([`RULE_CONFLICT`]). A DISABLEMENT reads the same way and writes
-//! `status: disabled`; a `404` there creates nothing ([`RULE_ABSENT`]).
-//! A DELETION is a `DELETE`, whose `404` is the rule already gone.
+//! `status: disabled`; the rule's not-found there creates nothing
+//! ([`RULE_ABSENT`]). A DELETION is a `DELETE`, whose not-found is the rule
+//! already gone. Under a DISABLEMENT, a DELETION and a retire, any other
+//! `404` (a route's, or not JSON) fails the rule ([`ROUTE_NOT_FOUND`],
+//! microsoft-defender 1.11).
 
 use std::sync::Arc;
 
@@ -651,6 +654,12 @@ pub const RULE_ABSENT: &str = "microsoft_defender_rule_absent";
 /// or one created by hand), which Graph keeps reserved for a disabled rule
 /// too (#1886).
 pub const RULE_CONFLICT: &str = "microsoft_defender_rule_conflict";
+/// The failure of a `404` that is not the rule's not-found (`names_rule`):
+/// a route's, or not JSON, under a DELETION, a retire or a DISABLEMENT's read
+/// or `PATCH`. The rule may still run, so it is never read as gone or
+/// absent: nothing is written and the rule fails on the tenant
+/// (microsoft-defender 1.11).
+pub const ROUTE_NOT_FOUND: &str = "microsoft_defender_route_not_found";
 
 /// What one rule's deploy did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -945,6 +954,24 @@ impl MicrosoftDefender {
         )
     }
 
+    /// A `404` to *verb* that is not *id*'s not-found (`names_rule`): the
+    /// route's, or not JSON, so never the rule gone or absent
+    /// ([`ROUTE_NOT_FOUND`]).
+    fn route_not_found(
+        cx: TenantContext<'_>,
+        verb: &str,
+        id: &str,
+        answer: &Answer,
+    ) -> crate::connector::DeployError {
+        let mut error = Self::refused(cx, verb, id, answer);
+        error.failure.code = ROUTE_NOT_FOUND;
+        error.failure.message.push_str(
+            "; the answer is not Graph's JSON not-found naming the rule, so it is the \
+             route's: the rule is kept",
+        );
+        error
+    }
+
     /// One Graph call of a deploy; a failure to send fails the tenant.
     async fn send(
         &self,
@@ -963,19 +990,25 @@ impl MicrosoftDefender {
     /// `404`, the only signal that the rule is absent; a `200` whose body is
     /// not JSON is `Json::Null`, which [`changes`] reads as a difference.
     /// Any other answer fails the rule on the tenant, and nothing is written
-    /// (microsoft-defender-1.3, Deploy).
+    /// (microsoft-defender-1.3, Deploy). When *disabling* (a DISABLEMENT,
+    /// which creates nothing), only the rule's not-found (`names_rule`) is
+    /// `None`, and any other `404` is [`ROUTE_NOT_FOUND`]: a rule that may
+    /// still run is never skipped as absent (microsoft-defender 1.11). An
+    /// upsert's `404` goes on to the create whatever its body.
     async fn stored(
         &self,
         cx: TenantContext<'_>,
         id: &str,
         url: &str,
+        disabling: bool,
     ) -> Result<Option<Json>, crate::connector::DeployError> {
         let answer = self
             .send(cx, crate::transport::Method::GET, url, None)
             .await?;
         match answer.status {
             200 => Ok(Some(answer.json().unwrap_or_default())),
-            404 => Ok(None),
+            404 if !disabling || names_rule(&answer, id) => Ok(None),
+            404 => Err(Self::route_not_found(cx, "read", id, &answer)),
             _ => Err(Self::refused(cx, "read", id, &answer)),
         }
     }
@@ -1012,7 +1045,7 @@ impl MicrosoftDefender {
     ) -> Result<Deployed, crate::connector::DeployError> {
         use crate::transport::Method;
         let url = opentide_compile::microsoft_defender::rule_url(id);
-        if let Some(held) = self.stored(cx, id, &url).await? {
+        if let Some(held) = self.stored(cx, id, &url, false).await? {
             let changed = changes(&held, body);
             if changed.is_empty() {
                 return Ok(Deployed::just(Sent::Unchanged));
@@ -1077,8 +1110,9 @@ impl MicrosoftDefender {
 
     /// A DISABLEMENT: `GET {base}/{id}`, then, unless the tenant holds the
     /// rule as *body* (`status: disabled`) has it ([`Sent::Unchanged`]),
-    /// `PATCH {base}/{id}` with *body*. A `404` on either creates nothing and
-    /// is [`Sent::Absent`].
+    /// `PATCH {base}/{id}` with *body*. The rule's not-found (`names_rule`)
+    /// on either creates nothing and is [`Sent::Absent`]; any other `404` is
+    /// [`ROUTE_NOT_FOUND`] (microsoft-defender 1.11).
     pub async fn disable(
         &self,
         cx: TenantContext<'_>,
@@ -1086,7 +1120,7 @@ impl MicrosoftDefender {
         body: &Json,
     ) -> Result<Deployed, crate::connector::DeployError> {
         let url = opentide_compile::microsoft_defender::rule_url(id);
-        let Some(held) = self.stored(cx, id, &url).await? else {
+        let Some(held) = self.stored(cx, id, &url, true).await? else {
             return Ok(Deployed::just(Sent::Absent));
         };
         let changed = changes(&held, body);
@@ -1101,7 +1135,8 @@ impl MicrosoftDefender {
                 sent: Sent::Updated,
                 changed,
             }),
-            404 => Ok(Deployed::just(Sent::Absent)),
+            404 if names_rule(&answer, id) => Ok(Deployed::just(Sent::Absent)),
+            404 => Err(Self::route_not_found(cx, "disable", id, &answer)),
             _ => Err(Self::refused(cx, "disable", id, &answer)),
         }
     }
@@ -1109,8 +1144,9 @@ impl MicrosoftDefender {
     /// What a deploy of *body* to the rule *id* would do, read and never
     /// written (microsoft-defender-1.5, Dry run): `GET {base}/{id}` alone, a
     /// `GET`, so the retry policy sends it again after a transient answer.
-    /// A `404` is [`Sent::Created`], or [`Sent::Absent`] for a *disabling*
-    /// (DISABLEMENT) body; a stored rule that is the body ([`changes`]) is
+    /// A `404` is [`Sent::Created`], or, for a *disabling* (DISABLEMENT)
+    /// body, [`Sent::Absent`] when it is the rule's not-found and
+    /// [`ROUTE_NOT_FOUND`] otherwise; a stored rule that is the body ([`changes`]) is
     /// [`Sent::Unchanged`]; any other is [`Sent::Updated`], with the paths a
     /// write would replace. Any other answer is the read's failure, as a
     /// deploy's (`tenant_refused`, verb `read`).
@@ -1127,7 +1163,7 @@ impl MicrosoftDefender {
         disabling: bool,
     ) -> Result<Deployed, crate::connector::DeployError> {
         let url = opentide_compile::microsoft_defender::rule_url(id);
-        let Some(held) = self.stored(cx, id, &url).await? else {
+        let Some(held) = self.stored(cx, id, &url, disabling).await? else {
             return Ok(Deployed::just(if disabling {
                 Sent::Absent
             } else {
@@ -1145,8 +1181,12 @@ impl MicrosoftDefender {
         })
     }
 
-    /// A DELETION: `DELETE {base}/{id}`. A `404` (the rule already gone) is a
-    /// failure with status `404`, which `opentide deploy` reports as skipped.
+    /// A DELETION: `DELETE {base}/{id}`. The rule's not-found
+    /// (`names_rule`: the rule already gone) is a failure with status `404`,
+    /// which `opentide deploy` reports as skipped; any other `404` (an empty
+    /// body, HTML, a route that echoes the URL) is the route's,
+    /// [`ROUTE_NOT_FOUND`], and fails the rule (microsoft-defender 1.11,
+    /// #4435).
     pub async fn delete(
         &self,
         cx: TenantContext<'_>,
@@ -1158,6 +1198,9 @@ impl MicrosoftDefender {
             .await?;
         if succeeded(answer.status) {
             return Ok(Deployed::just(Sent::Deleted));
+        }
+        if answer.status == 404 && !names_rule(&answer, id) {
+            return Err(Self::route_not_found(cx, "delete", id, &answer));
         }
         Err(Self::refused(cx, "delete", id, &answer))
     }
@@ -1251,6 +1294,69 @@ impl Deployer for MicrosoftDefender {
             })
         })
     }
+
+    /// A closed change's staging copy (microsoft-defender 1.9, retiring a
+    /// closed pull request): `DELETE {base}/{id}`, with no read first, and
+    /// only when *id* is opentide's own, `opentide-` and the lower-case uuid
+    /// of the rule: the id is the proof, as Graph holds no other opentide
+    /// object under it. The rule's not-found (`names_rule`) is gone, as a
+    /// `DELETION`'s is; any other `404` is the route's and fails the copy
+    /// with [`ROUTE_NOT_FOUND`] (microsoft-defender 1.11).
+    ///
+    /// # Errors
+    ///
+    /// Any other answer to the `DELETE` (the rule's failure: the caller
+    /// keeps the binding), or a sign-in or send that fails (the tenant's).
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::StagedDelete,
+    ) -> BoxFuture<'a, Result<crate::connector::Retired, crate::connector::DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+}
+
+impl MicrosoftDefender {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &crate::connector::StagedDelete,
+    ) -> Result<crate::connector::Retired, crate::connector::DeployError> {
+        use crate::connector::Retired;
+        let id = request.id();
+        let own = format!(
+            "{}{}",
+            opentide_compile::microsoft_defender::RULE_ID_PREFIX,
+            request.uuid().to_ascii_lowercase()
+        );
+        if id != own {
+            return Ok(Retired::Left(format!(
+                "Defender rule {id:?} is not proven opentide's: retire deletes only {own}, \
+                 the id deploy writes for the rule"
+            )));
+        }
+        let tenant = cx.tenant.label.tenant.clone();
+        self.token(cx).await.map_err(|error| {
+            let mut failed = crate::connector::DeployError::from(error.into_connector(&tenant));
+            failed.scope = crate::connector::DeployScope::Tenant;
+            failed
+        })?;
+        let url = opentide_compile::microsoft_defender::rule_url(id);
+        let answer = self
+            .send(cx, crate::transport::Method::DELETE, &url, None)
+            .await?;
+        match answer.status {
+            status if succeeded(status) => Ok(Retired::Deleted),
+            404 if names_rule(&answer, id) => Ok(Retired::Gone),
+            404 => Err(Self::route_not_found(cx, "delete", id, &answer)),
+            _ => Err(Self::refused(cx, "delete", id, &answer)),
+        }
+    }
 }
 
 /// What Graph does to a custom detection rule between the `PATCH` and the
@@ -1295,22 +1401,36 @@ fn drift_seconds(text: &str) -> Option<i64> {
 }
 
 /// Whether a `404` of the rule `id` is Graph's answer for a rule that does
-/// not exist: an error that names the rule. Any other `404` (an empty body, a
-/// route Graph does not know) is the tenant's route, and every rule of the
-/// tenant would read alike.
+/// not exist (microsoft-defender 1.11, the rule's not-found): a JSON object
+/// whose `error.message` is a string that contains the id and not `/<id>`,
+/// both compared case-insensitively. The request path ends in `/<id>`, so a
+/// route's `404` that echoes the request URI or path (ASP.NET's `No HTTP
+/// resource was found that matches the request URI '…'`, a proxy's `The
+/// requested URL /beta/…/<id> was not found`) is not it, nor is an HTML or
+/// other non-JSON body, nor one with no `error.message`: every rule of the
+/// tenant would read alike behind that route.
 fn names_rule(answer: &Answer, id: &str) -> bool {
-    answer
-        .text()
-        .to_ascii_lowercase()
-        .contains(&id.to_ascii_lowercase())
+    let Some(body) = answer.json() else {
+        return false;
+    };
+    let Some(message) = body
+        .get("error")
+        .and_then(|error| error.get("message"))
+        .and_then(Json::as_str)
+    else {
+        return false;
+    };
+    let message = message.to_lowercase();
+    let id = id.to_lowercase();
+    message.contains(&id) && !message.contains(&format!("/{id}"))
 }
 
 impl crate::connector::Auditor for MicrosoftDefender {
     /// The `GET {base}/{id}` a deploy makes before it writes, and the verdict
     /// of the deploy's own check ([`changes`]): the rule is in sync when a
-    /// deploy would not write it. [`DRIFT`] lists the fields that differ. A
-    /// `404` that names the rule is a missing rule; any other `404`, and a
-    /// `401` or `403`, fail the tenant.
+    /// deploy would not write it. [`DRIFT`] lists the fields that differ. The
+    /// rule's not-found (`names_rule`) is a missing rule; any other `404`,
+    /// and a `401` or `403`, fail the tenant (microsoft-defender 1.11).
     fn audit<'a>(
         &'a self,
         cx: TenantContext<'a>,

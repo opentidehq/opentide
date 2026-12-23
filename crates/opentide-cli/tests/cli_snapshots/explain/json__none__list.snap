@@ -1881,6 +1881,10 @@ exit: 0
       "meaning": "A Microsoft Defender query's output lacks a column a custom detection needs."
     },
     {
+      "code": "microsoft_defender_route_not_found",
+      "meaning": "Graph answered `404` to a Microsoft Defender rule call, but not with its own not-found for the rule, so the rule was not read as gone or absent and nothing was written."
+    },
+    {
       "code": "microsoft_defender_rule_absent",
       "meaning": "A Microsoft Defender rule to disable is not on the tenant, so nothing was disabled or created."
     },

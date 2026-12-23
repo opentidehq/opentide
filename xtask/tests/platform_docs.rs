@@ -1024,7 +1024,7 @@ fn a_name_keyed_state_refuses_pull_request_creates_only_when_it_does_not_adopt()
 /// platform that deploys.
 ///
 /// [`retires_staged`]: opentide_connectors::connector::Deployer::retires_staged
-const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[("microsoft_defender", "#4434")];
+const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[];
 
 /// What is wrong with `deploying` (each built-in platform that deploys, and
 /// whether its connector retires staging copies) against `pending`, the
