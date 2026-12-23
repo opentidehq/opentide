@@ -477,13 +477,10 @@ pub(crate) mod tests {
     /// answer is a failed connection.
     #[test]
     fn a_bracketed_ipv6_loopback_origin_is_this_machine() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let url =
-            format!("http://[::1]:{port}/api/v4/projects/7/resource_groups/opentide-production");
+        // Port 1: no other test's server is ever given it.
+        let url = "http://[::1]:1/api/v4/projects/7/resource_groups/opentide-production";
         let environment = Environment::from_pairs([("NO_PROXY", "*")]);
-        let error = fetch(&url, "glpat-secret", &environment, None).unwrap_err();
+        let error = fetch(url, "glpat-secret", &environment, None).unwrap_err();
         assert!(!error.contains("over http"), "{error}");
         assert!(!error.contains("glpat-secret"), "{error}");
         // Another IPv6 host is still another host.

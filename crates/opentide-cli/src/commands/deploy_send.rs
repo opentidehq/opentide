@@ -81,7 +81,7 @@ mod verify;
 
 pub(crate) use derived::{Deployed, production as derived_production};
 use ending::{Ran, ending, stopped_by};
-pub(crate) use fold::change_states;
+pub(crate) use fold::{Events, FOLD_FAILED, Folds, change_states};
 use log::{DeployLog, LogPlan, RuleResult, bounded, counts_text, outcome_message, run_summary};
 use planning::{Unpromote, plan_changes, reached, run_deploy};
 use raised::{
@@ -90,7 +90,7 @@ use raised::{
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
-pub(crate) use retire::accepts_release;
+pub(crate) use retire::{accepts_release, replaced_kept};
 pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
@@ -472,6 +472,56 @@ pub fn retire_definitions_refusal(
     }
 }
 
+/// A `RELEASE` run on a push folds every inflight record into the
+/// deployment state before it plans (deployment-state 1.23, "On merge
+/// (fold)"), writing through *fs*: the disk for the deploy, a
+/// [`Scratch`](opentide_workspace::Scratch) for its dry run, which plans
+/// alike and writes nothing, its log naming what the deploy would fold
+/// ([`fold::Events::WOULD`]). Any other run folds nothing.
+pub(crate) fn fold_before_planning(
+    fs: &dyn opentide_workspace::WriteFs,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    runs: &[StatusStrategy],
+    states: &opentide_workspace::state::fold::ChangeStates,
+    env: &Env,
+    events: fold::Events,
+) -> fold::Folds {
+    if !fold::folds(env, runs) {
+        return fold::Folds::default();
+    }
+    // What the workspace a push deploys derives under the push's strategies,
+    // read once, when a derived binding first asks (deployment-state 1.26).
+    // A rule that cannot be routed fails closed: every address counts as
+    // production's, so the fold drops it rather than hand production's copy
+    // to the staging cleanup.
+    let compile_cx = owned.context(workspace.index());
+    let production = std::cell::OnceCell::new();
+    let production_derives = |platform: &str, tenant: &str, address: &str| match production
+        .get_or_init(|| {
+            let read = derived::workspace_production(&compile_cx, workspace, runs);
+            // Said once, with the reason: a staging copy the fold then drops
+            // is left on its tenant, and this is how it is traced.
+            if let Err(why) = &read {
+                tracing::warn!(detail = why.as_str(), "derived_address_production_unread");
+            }
+            read
+        }) {
+        Ok(deployed) => deployed
+            .get(&(platform.to_owned(), tenant.to_owned()))
+            .is_some_and(|addresses| addresses.contains(address)),
+        Err(_) => true,
+    };
+    fold::fold_records(
+        fs,
+        workspace,
+        &owned.config,
+        &|change| states.ask(change),
+        &production_derives,
+        events,
+    )
+}
+
 /// *error* of the record of *tenant* in *dir*, naming the record by its path
 /// under *root* with `/` separators on every OS, not as the OS writes it.
 pub(crate) fn slashed_record(
@@ -690,10 +740,13 @@ fn splunk_macros_pending(
 /// [`PERSIST_EXTERNALLY_ENV`] also sets) that cannot persist state. Such a delete is never
 /// sent, so the bulk guard does not count it, and a dry run shows it kept.
 /// The predicate planning, `--prune` and [`DeployRequest::keep_bound`]
-/// use ([`opentide_compile::state_plan::Settings::bound_kept`]).
+/// use ([`opentide_compile::state_plan::Settings::bound_kept`]), reading the
+/// shard through *fs*: the disk for the deploy, the folded scratch for its
+/// dry run.
 ///
 /// [`DeployRequest::keep_bound`]: opentide_connectors::connector::DeployRequest::keep_bound
 pub(crate) fn kept_delete(
+    fs: &dyn opentide_workspace::FileSystem,
     change: &plan::Change,
     root: &Path,
     runs: &[StatusStrategy],
@@ -713,13 +766,7 @@ pub(crate) fn kept_delete(
         return None;
     }
     with_settings(root, runs, persist, env, |settings| {
-        settings.bound_kept(
-            &OsFs,
-            &change.uuid,
-            &change.platform,
-            tenant,
-            release_tenant,
-        )
+        settings.bound_kept(fs, &change.uuid, &change.platform, tenant, release_tenant)
     })
 }
 
@@ -902,38 +949,15 @@ fn deploy(
         .map_err(|message| Box::new(refusal("change_states_invalid".to_owned(), &message, None)))?;
     // A RELEASE run on a push folds every inflight id record into the shards
     // before it plans (deployment-state 1.23, "On merge (fold)").
-    let folds = if fold::folds(cx.env, &runs) {
-        // What the workspace a push deploys derives under the push's
-        // strategies, read once, when a derived binding first asks
-        // (deployment-state 1.26). A rule that cannot be routed fails
-        // closed: every address counts as production's, so the fold drops
-        // it rather than hand production's copy to the staging cleanup.
-        let compile_cx = owned.context(workspace.index());
-        let production = std::cell::OnceCell::new();
-        let production_derives = |platform: &str, tenant: &str, address: &str| match production
-            .get_or_init(|| {
-                let read = derived::workspace_production(&compile_cx, workspace, &runs);
-                // Said once, with the reason: a staging copy the fold then
-                // drops is left on its tenant, and this is how it is traced.
-                if let Err(why) = &read {
-                    tracing::warn!(detail = why.as_str(), "derived_address_production_unread");
-                }
-                read
-            }) {
-            Ok(deployed) => deployed
-                .get(&(platform.to_owned(), tenant.to_owned()))
-                .is_some_and(|addresses| addresses.contains(address)),
-            Err(_) => true,
-        };
-        fold::fold_records(
-            workspace,
-            &owned.config,
-            &|change| states.ask(change),
-            &production_derives,
-        )
-    } else {
-        fold::Folds::default()
-    };
+    let folds = fold_before_planning(
+        &OsFs,
+        workspace,
+        &owned,
+        &runs,
+        &states,
+        cx.env,
+        fold::Events::DONE,
+    );
     // Everything after the fold, whichever way it ends: a record the fold
     // could not fold fails the run then, even one that deploys nothing.
     let mut rest = || -> Result<CommandResult, Box<CommandResult>> {
@@ -987,28 +1011,40 @@ fn deploy(
             warn_unnamed_change(cx.env);
         }
         let mut changes = plan_changes(workspace, &owned, &deployment, &targets, &adopts, records);
+        // A delete row 3c keeps is never sent: the guard does not count it. A
+        // retirement says which binding it deletes by: only the shard's is
+        // kept, and one that sends nothing is not counted.
+        let kept = |change: &plan::Change| {
+            kept_delete(
+                &OsFs,
+                change,
+                workspace.root(),
+                &runs,
+                args.persist_state_externally,
+                cx.env,
+                &owned.config,
+            )
+            .is_some()
+        };
+        let retired = found.retirements.iter().filter_map(|retirement| {
+            let change = retirement.change();
+            match retirement.binding()? {
+                super::deploy_retire::Binding::Shard if kept(&change) => None,
+                _ => Some(change),
+            }
+        });
+        let sent: Vec<plan::Change> = changes
+            .iter()
+            .filter(|change| !kept(change))
+            .cloned()
+            .chain(retired)
+            .collect();
         changes.extend(
             found
                 .retirements
                 .iter()
                 .map(super::deploy_retire::Retirement::change),
         );
-        // A delete row 3c keeps is never sent: the guard does not count it.
-        let sent: Vec<plan::Change> = changes
-            .iter()
-            .filter(|change| {
-                kept_delete(
-                    change,
-                    workspace.root(),
-                    &runs,
-                    args.persist_state_externally,
-                    cx.env,
-                    &owned.config,
-                )
-                .is_none()
-            })
-            .cloned()
-            .collect();
         let guarded = [sent, definitions.bulk_changes(), macros.bulk_changes()].concat();
         changes.extend(definitions.changes());
         changes.extend(macros.changes());

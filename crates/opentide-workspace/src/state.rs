@@ -29,8 +29,8 @@ mod write;
 
 pub use write::{
     falco_record_write, inflight_created, inflight_deleted, inflight_derived, inflight_sysdig,
-    inflight_sysdig_used, inflight_used, macros_record_write, record_created, record_deleted,
-    record_sysdig,
+    inflight_sysdig_used, inflight_unbound, inflight_used, macros_record_write, record_created,
+    record_deleted, record_sysdig,
 };
 
 /// The `schema` a shard declares.
