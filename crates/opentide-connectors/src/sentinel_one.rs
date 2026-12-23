@@ -2132,6 +2132,7 @@ impl SentinelOne {
                         remote_id: None,
                         operation: request.operation,
                         warnings: Vec::new(),
+                        released: false,
                     }));
                 }
                 None
@@ -2166,6 +2167,7 @@ impl SentinelOne {
             remote_id,
             operation: request.operation,
             warnings: Vec::new(),
+            released: false,
         }))
     }
 }

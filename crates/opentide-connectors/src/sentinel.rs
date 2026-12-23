@@ -1097,6 +1097,7 @@ impl Deployer for Sentinel {
                     remote_id: None,
                     operation: request.operation,
                     warnings: Vec::new(),
+                    released: false,
                 });
             }
             let body: Json =
@@ -1127,6 +1128,7 @@ impl Deployer for Sentinel {
                 remote_id: Some(request.rule_id.clone()),
                 operation: request.operation,
                 warnings: Vec::new(),
+                released: false,
             })
         })
     }
