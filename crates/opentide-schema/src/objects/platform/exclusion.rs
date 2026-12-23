@@ -4,14 +4,14 @@
 //!
 //! [`read`] is the one reader of an entry: the block models and the compiler
 //! both call it, so a shape `validate` refuses is one a deploy refuses. It
-//! reports shape faults only (`exclusion_invalid`); what takes the whole
+//! reports what one entry alone gets wrong (`exclusion_invalid`, and
+//! `exclusion_field` for a KQL field that is no name); what takes the whole
 //! block, the configuration or a date into account (a repeated name, an
 //! unknown tenant, a missing or distant expiry, a `let`) is `validate`'s and
 //! the compiler's.
 //!
-//! Two legacy keys of the Sentinel and Defender entries are still read:
-//! `query` as `raw`, and `tenant` (one name; empty or `null` for every
-//! tenant) as `tenants`.
+//! The form before exclusions 1.0 (`query`, `tenant`) is not read: an entry
+//! that writes either key is one `exclusion_invalid` with the rewrite.
 //!
 //! Verus: out of scope (rule 3): a finite table of keys and operators, each tested
 
@@ -33,19 +33,11 @@ use crate::tree::{Entries, Node, Value};
 pub const INVALID: &str = opentide_core::codes::EXCLUSION_INVALID;
 
 /// The pattern of an entry's `name`.
-pub const NAME_PATTERN: &str = "^[a-z0-9][a-z0-9_-]{0,62}$";
+pub const NAME_PATTERN: &str = "^[a-z0-9][a-z0-9-]{0,62}$";
 
-/// The keys an entry may hold, legacy spellings included.
-const KEYS: [&str; 12] = [
+/// The keys an entry may hold, in the order the generators read them.
+const FIELDS: [&str; 10] = [
     "name", "reason", "owner", "expires", "ticket", "enabled", "tenants", "match", "raw", "let",
-    "query", "tenant",
-];
-
-/// An entry's fields as declared, each legacy spelling beside its field: what
-/// the generators read the field order from.
-const FIELDS: [&str; 12] = [
-    "name", "reason", "owner", "expires", "ticket", "enabled", "tenants", "tenant", "match", "raw",
-    "query", "let",
 ];
 
 /// A condition's fields, in the same way.
@@ -61,9 +53,10 @@ const CONDITION_FIELDS: [&str; 6] = [
 /// The operators of a condition, in the order a message lists them.
 const OPERATORS: [&str; 5] = ["is", "contains", "starts_with", "ends_with", "cidr"];
 
-/// The legacy-entry hint: what `name` and `owner` a legacy entry lacks.
-const LEGACY_HINT: &str = "an entry written with `query` or `tenant` now needs `name` and \
-                           `owner`; see `opentide migrate`";
+/// What an entry written before exclusions 1.0 is told: the rewrite.
+const LEGACY: &str = "`query` and `tenant` are the form before exclusions 1.0, which is not \
+                      read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add \
+                      `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`";
 
 /// One exclusion of a block.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, FromNode)]
@@ -274,9 +267,11 @@ impl JsonSchema for Condition {
     }
 }
 
-/// One shape fault: where, from the entry or the list it is read in, and what.
+/// One fault: where, from the entry or the list it is read in, and what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
+    /// [`INVALID`], or `exclusion_field`.
+    pub code: &'static str,
     /// The path below what was read.
     pub path: Vec<PathSegment>,
     /// The sentence.
@@ -332,6 +327,7 @@ pub fn read(node: Node<'_>, platform: &str) -> Read {
 
 fn fault(path: &[PathSegment], message: impl Into<String>) -> Fault {
     Fault {
+        code: INVALID,
         path: path.to_vec(),
         message: message.into(),
     }
@@ -371,11 +367,6 @@ impl<'n> Keys<'n> {
             .filter(|value| !matches!(value.value(), Value::Null))
     }
 
-    /// Whether the entry is written with a legacy key.
-    fn legacy(&self) -> bool {
-        self.get("query").is_some() || self.get("tenant").is_some()
-    }
-
     fn required(&self, name: &str, at: &[PathSegment], faults: &mut Vec<Fault>) -> Option<String> {
         match self.set(name).map(Node::value) {
             Some(Value::Str(text)) if !text.trim().is_empty() => Some(text.to_owned()),
@@ -384,32 +375,19 @@ impl<'n> Keys<'n> {
                 None
             }
             None => {
-                let hint = if self.legacy() && name != "reason" {
-                    format!(": {LEGACY_HINT}")
-                } else {
-                    String::new()
-                };
-                faults.push(fault(at, format!("`{name}` is required{hint}")));
+                faults.push(fault(at, format!("`{name}` is required")));
                 None
             }
         }
     }
 }
 
-/// The keys no entry has, and a legacy key beside the one it is read as.
-fn key_faults(pairs: Entries<'_>, keys: &Keys<'_>, at: &[PathSegment], faults: &mut Vec<Fault>) {
+/// The keys no entry has.
+fn key_faults(pairs: Entries<'_>, at: &[PathSegment], faults: &mut Vec<Fault>) {
     for pair in pairs {
         let name = pair.key.to_string();
-        if !KEYS.contains(&name.as_str()) {
+        if !FIELDS.contains(&name.as_str()) {
             faults.push(fault(&key(at, &name), format!("unknown key `{name}`")));
-        }
-    }
-    for (old, new) in [("query", "raw"), ("tenant", "tenants")] {
-        if keys.get(old).is_some() && keys.get(new).is_some() {
-            faults.push(fault(
-                &key(at, old),
-                format!("`{old}` is read as `{new}`: write `{new}` only"),
-            ));
         }
     }
 }
@@ -425,7 +403,14 @@ fn entry(
         return None;
     };
     let keys = Keys(entry_keys(pairs));
-    key_faults(pairs, &keys, at, faults);
+    if let Some(legacy) = ["query", "tenant"]
+        .into_iter()
+        .find(|name| keys.get(name).is_some())
+    {
+        faults.push(fault(&key(at, legacy), LEGACY));
+        return None;
+    }
+    key_faults(pairs, at, faults);
     let name = keys.required("name", at, faults);
     if let Some(name) = &name
         && !is_name(name)
@@ -462,9 +447,11 @@ fn entry(
             true
         }
     };
-    let tenants = tenants(keys.set("tenants"), keys.set("tenant"), at, faults);
+    let tenants = keys
+        .set("tenants")
+        .and_then(|value| tenants(value, at, faults));
     let raw = raw(&keys, at, faults);
-    let has_raw = keys.set("raw").is_some() || keys.set("query").is_some();
+    let has_raw = keys.set("raw").is_some();
     let conditions = keys
         .set("match")
         .and_then(|value| conditions(value, &key(at, "match"), faults));
@@ -502,10 +489,10 @@ fn entry(
 }
 
 fn raw(keys: &Keys<'_>, at: &[PathSegment], faults: &mut Vec<Fault>) -> Option<String> {
-    let value = keys.set("raw").or_else(|| keys.set("query"))?;
-    let text = value.as_str();
+    let value = keys.set("raw")?;
+    let text = value.as_str().filter(|text| !text.trim().is_empty());
     if text.is_none() {
-        faults.push(fault(&key(at, "raw"), "`raw` is text"));
+        faults.push(fault(&key(at, "raw"), "`raw` is non-blank text"));
     }
     text.map(str::to_owned)
 }
@@ -540,7 +527,7 @@ fn is_name(name: &str) -> bool {
     let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     name.len() <= 63
         && name.chars().next().is_some_and(word)
-        && name.chars().all(|c| word(c) || c == '_' || c == '-')
+        && name.chars().all(|c| word(c) || c == '-')
 }
 
 /// `YYYY-MM-DD` as a date.
@@ -550,37 +537,22 @@ pub fn date(text: &str) -> Option<jiff::civil::Date> {
         .flatten()
 }
 
-fn tenants(
-    tenants: Option<Node<'_>>,
-    tenant: Option<Node<'_>>,
-    at: &[PathSegment],
-    faults: &mut Vec<Fault>,
-) -> Option<Vec<String>> {
-    if let Some(tenants) = tenants {
-        let names: Option<Vec<String>> = tenants.items().map(|items| {
-            items
-                .into_iter()
-                .filter_map(|item| item.as_str().filter(|name| !name.is_empty()))
-                .map(str::to_owned)
-                .collect()
-        });
-        let count = tenants.items().map_or(0, |items| items.len());
-        return match names {
-            Some(names) if !names.is_empty() && names.len() == count => Some(names),
-            _ => {
-                faults.push(fault(
-                    &key(at, "tenants"),
-                    "`tenants` is a non-empty list of tenant names",
-                ));
-                None
-            }
-        };
-    }
-    match tenant?.value() {
-        Value::Str("") => None,
-        Value::Str(name) => Some(vec![name.to_owned()]),
+fn tenants(tenants: Node<'_>, at: &[PathSegment], faults: &mut Vec<Fault>) -> Option<Vec<String>> {
+    let names: Option<Vec<String>> = tenants.items().map(|items| {
+        items
+            .into_iter()
+            .filter_map(|item| item.as_str().filter(|name| !name.is_empty()))
+            .map(str::to_owned)
+            .collect()
+    });
+    let count = tenants.items().map_or(0, |items| items.len());
+    match names {
+        Some(names) if !names.is_empty() && names.len() == count => Some(names),
         _ => {
-            faults.push(fault(&key(at, "tenant"), "`tenant` is one tenant name"));
+            faults.push(fault(
+                &key(at, "tenants"),
+                "`tenants` is a non-empty list of tenant names",
+            ));
             None
         }
     }
@@ -663,9 +635,12 @@ fn operator(
     faults: &mut Vec<Fault>,
 ) -> Option<Operator> {
     let mut text = |value: Node<'_>| match value.as_str() {
-        Some(text) if !text.is_empty() => Some(text.to_owned()),
+        Some(text) if is_value(text) => Some(text.to_owned()),
         _ => {
-            faults.push(fault(at, format!("`{name}` takes non-empty text")));
+            faults.push(fault(
+                at,
+                format!("`{name}` takes non-empty text with no control character"),
+            ));
             None
         }
     };
@@ -673,20 +648,28 @@ fn operator(
         "contains" => text(value).map(Operator::Contains),
         "starts_with" => text(value).map(Operator::StartsWith),
         "ends_with" => text(value).map(Operator::EndsWith),
-        "cidr" => match value.items() {
-            None => text(value).map(|range| Operator::Cidr(vec![range])),
-            Some(items) => {
-                let ranges: Vec<Option<String>> = items.into_iter().map(&mut text).collect();
-                if ranges.is_empty() {
-                    faults.push(fault(at, "`cidr` needs at least one range"));
-                    return None;
-                }
-                ranges
-                    .into_iter()
-                    .collect::<Option<_>>()
-                    .map(Operator::Cidr)
+        "cidr" => {
+            let ranges: Vec<Option<String>> = match value.items() {
+                Some(items) => items.into_iter().map(&mut text).collect(),
+                None => vec![text(value)],
+            };
+            if ranges.is_empty() {
+                faults.push(fault(at, "`cidr` needs at least one range"));
+                return None;
             }
-        },
+            let ranges: Vec<String> = ranges.into_iter().collect::<Option<_>>()?;
+            let before = faults.len();
+            for range in ranges.iter().filter(|range| !is_network(range)) {
+                faults.push(fault(
+                    at,
+                    format!(
+                        "{range:?} is not an IPv4 or IPv6 network (`10.0.0.0/24`) with no host \
+                         bits set and a prefix above 0"
+                    ),
+                ));
+            }
+            (faults.len() == before).then_some(Operator::Cidr(ranges))
+        }
         _ => {
             let values: Vec<Node<'_>> = match value.items() {
                 Some(items) => items.into_iter().collect(),
@@ -700,7 +683,8 @@ fn operator(
             if literals.is_none() {
                 faults.push(fault(
                     at,
-                    "`is` takes a string, a finite number or a boolean, or a list of them",
+                    "`is` takes a string (not empty, no control character), a finite number or \
+                     a boolean, or a list of them",
                 ));
             }
             literals.map(Operator::Is)
@@ -708,65 +692,71 @@ fn operator(
     }
 }
 
+/// Whether `text` can be compared with: an empty string is in every string.
+fn is_value(text: &str) -> bool {
+    !text.is_empty() && !text.chars().any(char::is_control)
+}
+
 fn literal(value: Node<'_>) -> Option<Literal> {
     match value.value() {
         Value::Bool(flag) => Some(Literal::Bool(flag)),
         Value::Int(integer) => Some(Literal::Int(integer)),
         Value::Float(float) if float.is_finite() => Some(Literal::Float(float)),
-        Value::Str(text) => Some(Literal::Str(text.to_owned())),
+        Value::Str(text) if is_value(text) => Some(Literal::Str(text.to_owned())),
         _ => None,
     }
 }
 
-/// What KQL asks of a condition beyond its shape: `in~` and `in` take values
-/// of one kind, and `ipv4_is_in_any_range` takes IPv4 ranges.
+/// What KQL asks of a condition beyond its shape: a field name, or a
+/// property of a dynamic column (`a.b`).
 fn kql_condition(condition: &Condition, at: &[PathSegment], faults: &mut Vec<Fault>) {
-    match &condition.operator {
-        Operator::Is(values) => {
-            let texts = values
-                .iter()
-                .filter(|value| matches!(value, Literal::Str(_)))
-                .count();
-            if texts != 0 && texts != values.len() {
-                faults.push(fault(
-                    &key(at, "is"),
-                    "a KQL list holds text only, or numbers and booleans only",
-                ));
-            }
-        }
-        Operator::Cidr(ranges) => {
-            for range in ranges.iter().filter(|range| !is_ipv4_range(range)) {
-                faults.push(fault(
-                    &key(at, "cidr"),
-                    format!("{range:?} is not an IPv4 address or range (`10.0.0.0/24`)"),
-                ));
-            }
-        }
-        _ => {}
+    if !condition.field.split('.').all(is_kql_name) {
+        faults.push(Fault {
+            code: opentide_core::codes::EXCLUSION_FIELD,
+            ..fault(
+                &key(at, "field"),
+                format!("{:?} is not a KQL field", condition.field),
+            )
+        });
     }
 }
 
-fn is_ipv4_range(text: &str) -> bool {
+fn is_kql_name(part: &str) -> bool {
+    part.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Whether `text` is an address, or a network with no host bits set and a
+/// prefix above 0 (`/0` holds every address).
+fn is_network(text: &str) -> bool {
     let (address, prefix) = match text.split_once('/') {
         Some((address, prefix)) => (address, Some(prefix)),
         None => (text, None),
     };
-    address.parse::<std::net::Ipv4Addr>().is_ok()
-        && prefix.is_none_or(|prefix| {
-            !prefix.starts_with('+') && prefix.parse::<u8>().is_ok_and(|bits| bits <= 32)
+    let (bits, width) = match address.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(address)) => (u128::from(u32::from(address)), 32_u32),
+        Ok(std::net::IpAddr::V6(address)) => (u128::from(address), 128),
+        Err(_) => return false,
+    };
+    let Some(prefix) = prefix else { return true };
+    !prefix.starts_with('+')
+        && prefix.parse::<u32>().is_ok_and(|length| {
+            (1..=width).contains(&length) && bits.trailing_zeros().min(width) >= width - length
         })
 }
 
 /// Reports `faults`, found below `input`, at their paths.
 fn report(cx: &mut Context, input: Node<'_>, faults: &[Fault]) {
-    fn at(cx: &mut Context, path: &[PathSegment], message: &str, input: Node<'_>) {
+    fn at(cx: &mut Context, path: &[PathSegment], found: &Fault, input: Node<'_>) {
         match path.split_first() {
-            None => cx.error(ErrorKind::Constraint(INVALID), message, input),
-            Some((head, rest)) => cx.at(head.clone(), |cx| at(cx, rest, message, input)),
+            None => cx.error(ErrorKind::Constraint(found.code), &found.message, input),
+            Some((head, rest)) => cx.at(head.clone(), |cx| at(cx, rest, found, input)),
         }
     }
     for found in faults {
-        at(cx, &found.path, &found.message, input);
+        at(cx, &found.path, found, input);
     }
 }
 
@@ -796,7 +786,7 @@ pub(crate) fn from_block(
     })
 }
 
-/// Serde's reading of one entry is [`read`]'s, legacy keys included. The
+/// Serde's reading of one entry is [`read`]'s. The
 /// platform is not known here, so no KQL-only check runs.
 impl<'de> Deserialize<'de> for Exclusion {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

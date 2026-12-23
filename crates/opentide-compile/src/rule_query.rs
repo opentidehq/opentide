@@ -510,7 +510,7 @@ mod tests {
         let sentinel = rule(&format!(
             "{HEAD}configurations:\n  sentinel:\n    query: |\n      SecurityEvent\n    \
              exclusions:\n      - name: svc\n        reason: r\n        owner: o\n        \
-             query: \"| where Account != 'svc'\"\n        tenant: lab\n"
+             raw: \"| where Account != 'svc'\"\n        tenants: [lab]\n"
         ));
         let queries = rule_queries(&sentinel, "sentinel").unwrap();
         assert_eq!(queries[0].text, "SecurityEvent");

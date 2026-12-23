@@ -259,7 +259,7 @@ fn a_query_compiled_from_parts_is_never_written() {
         &[(
             SENTINEL,
             "    scheduling:\n",
-            "    exclusions:\n      - name: noise\n        owner: soc\n        query: \"| where x == 1\"\n        reason: noise\n    scheduling:\n",
+            "    exclusions:\n      - name: noise\n        owner: soc\n        raw: \"| where x == 1\"\n        reason: noise\n    scheduling:\n",
         )],
         &[],
     );
@@ -2394,7 +2394,7 @@ fn a_defender_query_with_exclusions_is_compiled_from_parts() {
         &[(
             "/ws/objects/rules/rule-0002-defender-kql.yaml",
             "    status: STAGING\n",
-            "    status: STAGING\n    exclusions:\n      - name: noise\n        owner: soc\n        query: \"| where x == 1\"\n        reason: noise\n",
+            "    status: STAGING\n    exclusions:\n      - name: noise\n        owner: soc\n        raw: \"| where x == 1\"\n        reason: noise\n",
         )],
         &[],
     );

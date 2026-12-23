@@ -278,6 +278,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exclusion_duplicate`](#exclusion_duplicate) | Two entries of one block's `exclusions` have the same `name`, so a finding or a deployment record could not say which one it means. |
 | [`exclusion_expired`](#exclusion_expired) | An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it. |
 | [`exclusion_expiring`](#exclusion_expiring) | An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it. |
+| [`exclusion_field`](#exclusion_field) | A condition's `field` is not a field name of the block's language. |
 | [`exclusion_invalid`](#exclusion_invalid) | An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list. |
 | [`exclusion_let`](#exclusion_let) | A `let` of an exclusion cannot be written into the query. |
 | [`exclusion_lifetime`](#exclusion_lifetime) | An exclusion's `expires` is too far ahead to be reviewed. |
@@ -5601,6 +5602,30 @@ exclusions:
 
 Renew `expires` if the exclusion is still needed, or delete the entry.
 
+## exclusion_field
+
+A condition's `field` is not a field name of the block's language.
+
+Severity: error. Reported by `opentide validate` (check `schema`) and the language server.
+
+In a Sentinel or Defender block a field is a column of the query's result (`DeviceName`), or a property of a dynamic column (`AdditionalFields.user_agent`): letters, digits and `_`, not starting with a digit, with `.` between a column and its properties.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match:
+      - field: "DeviceName) or (1==1"   # not a field name
+        is: scanner-01
+```
+
+### How to fix
+
+Name one column or property. A condition on an expression is a `raw` filter.
+
 ## exclusion_invalid
 
 An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list.
@@ -5610,9 +5635,11 @@ Severity: error. Reported by `opentide validate` (check `schema`) and the langua
 An entry is refused when:
 
 - **A key is missing or unknown.** `name`, `reason`, `owner` and one of `match` and `raw` are required.
-- **`name` does not match `^[a-z0-9][a-z0-9_-]{0,62}$`.**
-- **It has both `match` and `raw`, or neither;** or both a legacy key and its new one (`query` and `raw`, `tenant` and `tenants`).
-- **A condition does not have exactly one of `is`, `contains`, `starts_with`, `ends_with` and `cidr`,** or a value or list is empty.
+- **`name` does not match `^[a-z0-9][a-z0-9-]{0,62}$`.**
+- **It has both `match` and `raw`, or neither.**
+- **It is written in the form before exclusions 1.0,** with `query` or `tenant`. Neither key is read, and the rule does not deploy while it holds one.
+- **A condition does not have exactly one of `is`, `contains`, `starts_with`, `ends_with` and `cidr`,** or a value or list is empty. A string value holds no control character.
+- **A `cidr` network has host bits set (`10.20.0.7/24`) or is a `/0`.**
 - **`let` stands without `raw`,** or on a block whose language is not KQL.
 - **`expires` is not a `YYYY-MM-DD` date,** or `tenants` is an empty list.
 
@@ -5631,7 +5658,17 @@ exclusions:
 
 ### How to fix
 
-Follow the message: give each condition one operator and the entry exactly one of `match` and `raw`. A Sentinel or Defender entry written with `query` or `tenant` needs `name` and `owner` added.
+Follow the message: give each condition one operator and the entry exactly one of `match` and `raw`.
+
+Rewrite a Sentinel or Defender entry that has `query` or `tenant` (see `opentide migrate`):
+
+| Before | After |
+|--------|-------|
+| `query` | `raw`, the same text |
+| `tenant: a` | `tenants: [a]` |
+| `let` | `let`, unchanged |
+| no `name`, `owner` | add both |
+| no `expires` | add one when the entry has `tenants` |
 
 ## exclusion_let
 

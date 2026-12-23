@@ -2,10 +2,10 @@
 //! exclusion"): the one KQL compiler, which deploy, the dry run, `opentide
 //! query --rule` and `validate` all call.
 //!
-//! The entries that apply to a tenant on a date are written as: the `let`
-//! statements of the `raw` entries, the query, each `raw` text in the block's
-//! order, then one `| where not((E1) or (E2))` of the `match` entries in name
-//! order. The date is an argument: nothing here reads a clock.
+//! The entries that apply to a tenant on a date, in name order, are written
+//! as: the `let` statements of the `raw` entries, the query, one
+//! `| where not((E1) or (E2))` of the `match` entries, then each `raw` text.
+//! The date is an argument: nothing here reads a clock.
 //!
 //! Verus: out of scope (rule 1): lays out filter text; the quoting is `kql_string`'s, on the proved escape table, and what the query keeps is Kusto's to say
 
@@ -22,8 +22,8 @@ use crate::json::Json;
 /// What is wrong with a block's exclusions for one tenant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
-    /// `exclusion_invalid`, `exclusion_let`, `exclusion_not_a_filter` or
-    /// `exclusion_query`.
+    /// `exclusion_invalid`, `exclusion_field`, `exclusion_let`,
+    /// `exclusion_not_a_filter` or `exclusion_query`.
     pub code: &'static str,
     /// The entry at fault, by its index in `exclusions`, when one is.
     pub index: Option<usize>,
@@ -67,7 +67,7 @@ pub fn applies(entry: &Exclusion, tenant: &str, date: jiff::civil::Date) -> bool
 ///
 /// # Errors
 ///
-/// One `exclusion_invalid` per shape fault: nothing is compiled from a list
+/// One `exclusion_invalid` or `exclusion_field` per fault: nothing is compiled from a list
 /// that has one, so an entry is never dropped without a word.
 pub fn read(written: Option<&Json>, platform: PlatformId) -> Result<Vec<Exclusion>, Vec<Finding>> {
     let Some(written) = written else {
@@ -92,7 +92,7 @@ pub fn read(written: Option<&Json>, platform: PlatformId) -> Result<Vec<Exclusio
         .faults
         .into_iter()
         .map(|fault| Finding {
-            code: codes::EXCLUSION_INVALID,
+            code: fault.code,
             index: None,
             message: fault.message,
         })
@@ -163,7 +163,7 @@ pub fn compile(
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Result<String, Vec<Finding>> {
-    let applicable: Vec<(usize, &Exclusion)> = exclusions
+    let mut applicable: Vec<(usize, &Exclusion)> = exclusions
         .iter()
         .enumerate()
         .filter(|(_, entry)| applies(entry, tenant, date))
@@ -171,6 +171,7 @@ pub fn compile(
     if applicable.is_empty() {
         return Ok(base.to_owned());
     }
+    applicable.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
     let mut findings = let_findings(&applicable);
     findings.extend(shadowed_lets(base, &applicable));
     findings.extend(raw_faults(&applicable));
@@ -259,65 +260,106 @@ fn assemble(
     for (name, value) in lets {
         query.push_str(&format!("let {name} = {value};\n"));
     }
-    query.push_str(base);
-    for (_, entry) in applicable {
-        if let Some(raw) = &entry.raw {
-            query.push('\n');
-            query.push_str(raw);
-        }
-    }
-    let mut matched: Vec<(&str, &[Condition])> = applicable
+    query.push_str(base.trim_end());
+    let terms: Vec<String> = applicable
         .iter()
-        .filter_map(|(_, entry)| Some((entry.name.as_str(), entry.r#match.as_deref()?)))
+        .filter_map(|(_, entry)| entry.r#match.as_deref())
+        .map(|conditions| {
+            let conditions: Vec<String> = conditions.iter().map(predicate).collect();
+            format!("({})", conditions.join(" and "))
+        })
         .collect();
-    matched.sort_by_key(|(name, _)| *name);
-    if !matched.is_empty() {
-        let terms: Vec<String> = matched
-            .iter()
-            .map(|(_, conditions)| {
-                let conditions: Vec<String> = conditions.iter().map(predicate).collect();
-                format!("({})", conditions.join(" and "))
-            })
-            .collect();
+    if !terms.is_empty() {
         query.push_str(&format!("\n| where not({})", terms.join(" or ")));
+    }
+    for raw in applicable
+        .iter()
+        .filter_map(|(_, entry)| entry.raw.as_deref())
+    {
+        query.push('\n');
+        query.push_str(raw.trim());
     }
     query
 }
 
 /// One condition in KQL. Text compares without case (`=~`, `in~`); numbers
 /// and booleans, which have none and which `=~` does not take, with `==` and
-/// `in`.
+/// `in`. A comparison that answers null on a missing value (a number, a
+/// boolean, an address) is in `coalesce(..., false)`, since `not(null)` is null
+/// and `where` drops the row.
 fn predicate(condition: &Condition) -> String {
     let field = field(&condition.field);
+    // A property of a dynamic column is compared as text.
+    let text = if condition.field.contains('.') {
+        format!("tostring({field})")
+    } else {
+        field.clone()
+    };
     match &condition.operator {
         Operator::Is(values) => {
-            let text = values.iter().all(|value| matches!(value, Literal::Str(_)));
-            let written: Vec<String> = values.iter().map(literal).collect();
-            match written.as_slice() {
-                [one] if text => format!("{field} =~ {one}"),
-                [one] => format!("{field} == {one}"),
-                many if text => format!("{field} in~ ({})", many.join(", ")),
-                many => format!("{field} in ({})", many.join(", ")),
+            let (strings, others): (Vec<&Literal>, Vec<&Literal>) = values
+                .iter()
+                .partition(|value| matches!(value, Literal::Str(_)));
+            let strings: Vec<String> = strings.into_iter().map(literal).collect();
+            let others: Vec<String> = others.into_iter().map(literal).collect();
+            let mut parts = Vec::new();
+            match strings.as_slice() {
+                [] => {}
+                [one] => parts.push(format!("{text} =~ {one}")),
+                many => parts.push(format!("{text} in~ ({})", many.join(", "))),
             }
+            match others.as_slice() {
+                [] => {}
+                [one] => parts.push(format!("coalesce({field} == {one}, false)")),
+                many => parts.push(format!("coalesce({field} in ({}), false)", many.join(", "))),
+            }
+            any_of(&parts)
         }
-        Operator::Contains(text) => format!("{field} contains {}", kql_string(text)),
-        Operator::StartsWith(text) => format!("{field} startswith {}", kql_string(text)),
-        Operator::EndsWith(text) => format!("{field} endswith {}", kql_string(text)),
+        Operator::Contains(value) => format!("{text} contains {}", kql_string(value)),
+        Operator::StartsWith(value) => format!("{text} startswith {}", kql_string(value)),
+        Operator::EndsWith(value) => format!("{text} endswith {}", kql_string(value)),
         Operator::Cidr(ranges) => {
-            let ranges: Vec<String> = ranges.iter().map(|range| kql_string(range)).collect();
-            format!("ipv4_is_in_any_range({field}, {})", ranges.join(", "))
+            // KQL has one function per address family.
+            let (v6, v4): (Vec<&String>, Vec<&String>) =
+                ranges.iter().partition(|range| range.contains(':'));
+            let parts: Vec<String> = [("ipv4_is_in_any_range", v4), ("ipv6_is_in_any_range", v6)]
+                .into_iter()
+                .filter(|(_, ranges)| !ranges.is_empty())
+                .map(|(function, ranges)| {
+                    let ranges: Vec<String> =
+                        ranges.into_iter().map(|range| kql_string(range)).collect();
+                    format!("coalesce({function}({text}, {}), false)", ranges.join(", "))
+                })
+                .collect();
+            any_of(&parts)
         }
     }
 }
 
-/// A field name as KQL takes it: bare when it is a plain identifier, else
-/// bracketed (`['a.b']`).
-fn field(name: &str) -> String {
-    if filters::is_identifier(name) {
-        name.to_owned()
-    } else {
-        format!("['{}']", name.replace('\\', "\\\\").replace('\'', "\\'"))
+/// `parts` as one predicate that holds when any does.
+fn any_of(parts: &[String]) -> String {
+    match parts {
+        [one] => one.clone(),
+        many => format!("({})", many.join(" or ")),
     }
+}
+
+/// A field as KQL takes it: a column, then the properties read of it. Each
+/// name is bare when it is a plain identifier, else bracketed (`['where']`).
+fn field(name: &str) -> String {
+    let mut written = String::new();
+    for (at, part) in name.split('.').enumerate() {
+        if filters::is_identifier(part) {
+            if at > 0 {
+                written.push('.');
+            }
+            written.push_str(part);
+        } else {
+            let part = part.replace('\\', "\\\\").replace('\'', "\\'");
+            written.push_str(&format!("['{part}']"));
+        }
+    }
+    written
 }
 
 fn literal(value: &Literal) -> String {

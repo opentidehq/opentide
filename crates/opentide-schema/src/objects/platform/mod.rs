@@ -505,7 +505,7 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
         .chain(exabeam::constraint_codes())
         .chain(datadog::constraint_codes())
         .chain(microsoft_defender::CONSTRAINT_CODES)
-        .chain([exclusion::INVALID])
+        .chain([exclusion::INVALID, opentide_core::codes::EXCLUSION_FIELD])
         .chain(sentinel::CONSTRAINT_CODES)
         .chain(sysdig::CONSTRAINT_CODES)
         .chain(harfanglab::CONSTRAINT_CODES)

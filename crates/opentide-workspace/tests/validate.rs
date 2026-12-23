@@ -4489,7 +4489,7 @@ configurations:
             ),
             (
                 entry("a", "        tenant: prdo\n        expires: 2026-12-01\n"),
-                "exclusion_unknown_tenant",
+                "exclusion_invalid",
                 "0.tenant",
             ),
             (

@@ -177,9 +177,9 @@ impl Block<'_> {
         self.warnings.push(diagnostic);
     }
 
-    /// The tenants `entry` names that the platform does not have, written at
-    /// `key`, and a tenant scope with no `expires`.
-    fn tenants(&mut self, entry: &Entry, key: &str, context: &Context) {
+    /// The tenants `entry` names that the platform does not have, and a tenant
+    /// scope with no `expires`.
+    fn tenants(&mut self, entry: &Entry, context: &Context) {
         let Entry { index, exclusion } = entry;
         let (name, platform) = (&exclusion.name, self.platform);
         let Some(tenants) = &exclusion.tenants else {
@@ -195,7 +195,7 @@ impl Block<'_> {
                 self.error(
                     codes::EXCLUSION_UNKNOWN_TENANT,
                     *index,
-                    Some(key),
+                    Some("tenants"),
                     format!(
                         "exclusion `{name}` names tenant {}, which {platform} does not have \
                          ({configured})",
@@ -312,13 +312,7 @@ pub(super) fn issues(
                     format!("exclusion `{name}` is written twice in this block"),
                 );
             }
-            // The key the file writes, so the finding is on its line.
-            let key = if written_key(written, entry.index, "tenants") {
-                "tenants"
-            } else {
-                "tenant"
-            };
-            found.tenants(entry, key, context);
+            found.tenants(entry, context);
             found.dates(entry, context);
         }
         let enabled: Vec<(usize, &Exclusion)> = read
@@ -332,14 +326,6 @@ pub(super) fn issues(
         }
     }
     (errors, warnings)
-}
-
-/// Whether entry `index` of `written` sets `key`.
-fn written_key(written: Node<'_>, index: usize, key: &str) -> bool {
-    written
-        .items()
-        .and_then(|items| items.into_iter().nth(index))
-        .is_some_and(|item| item.get(key).is_some())
 }
 
 /// The days from `from` to `to`, negative when `to` is earlier.

@@ -308,7 +308,8 @@ The `schema` check holds each block's [`exclusions`](../usage/concepts/platforms
 
 | Code | Severity | When |
 |------|----------|------|
-| `exclusion_invalid` | error | An entry's shape is wrong: a missing or unknown key, a condition without exactly one operator, both or neither of `match` and `raw` |
+| `exclusion_invalid` | error | An entry's shape is wrong: a missing or unknown key, a condition without exactly one operator, both or neither of `match` and `raw`, a `cidr` network with host bits or a `/0`, or the form before exclusions 1.0 (`query`, `tenant`) |
+| `exclusion_field` | error | A condition's `field` is not a KQL field name |
 | `exclusion_duplicate` | error | Two entries of a block have one `name` |
 | `exclusion_unknown_tenant` | error | `tenants` names a tenant the enabled platform does not configure |
 | `exclusion_missing_expiry` | error | An entry with `tenants` has no `expires` |

@@ -83,9 +83,9 @@ configurations:
       - name: service-accounts
         owner: soc-platform
         expires: 2999-01-01
-        query: "| where Account !in (allowed)"
+        raw: "| where Account !in (allowed)"
         reason: Tenant one's service accounts
-        tenant: one
+        tenants: [one]
         let:
           allowed: "svc\\one\t\"x\""
           limit: 7
@@ -93,7 +93,7 @@ configurations:
           strict: true
       - name: lab-computers
         owner: soc-platform
-        query: "| where Computer != \"lab\""
+        raw: "| where Computer != \"lab\""
         reason: Everywhere
         let:
           limit: 7

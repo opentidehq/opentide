@@ -640,9 +640,10 @@ fn an_exclusion_the_compiled_query_refuses_fails_validate() {
     assert_eq!(found("        raw: '| where EventID != 1'\n"), []);
     for (entry, code, key) in [
         ("        raw: '| take 1'\n", "exclusion_not_a_filter", "raw"),
+        // The form before exclusions 1.0 is not read as `raw`.
         (
-            "        query: '| take 1'\n",
-            "exclusion_not_a_filter",
+            "        query: '| where EventID != 1'\n",
+            "exclusion_invalid",
             "query",
         ),
         ("        raw: '| where ('\n", "exclusion_query", "raw"),

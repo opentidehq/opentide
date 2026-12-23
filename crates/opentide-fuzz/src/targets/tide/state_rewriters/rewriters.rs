@@ -840,13 +840,16 @@ fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) -> Option<String
     let out =
         opentide_compile::exclusions::compile(base, exclusions, PlatformId::Sentinel, tenant, date)
             .ok()?;
-    assert!(out.contains(base), "the query is not in the compiled one");
+    assert!(
+        out.contains(base.trim_end()),
+        "the query is not in the compiled one"
+    );
     let mut names = std::collections::BTreeSet::new();
     for exclusion in exclusions {
         let applies = opentide_compile::exclusions::applies(exclusion, tenant, date);
         if let Some(raw) = &exclusion.raw {
             assert_eq!(
-                out.contains(raw.as_str()),
+                out.contains(raw.trim()),
                 applies,
                 "{exclusion:?} for {tenant}: wrong in\n{out}"
             );

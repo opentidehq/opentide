@@ -39,42 +39,79 @@ fn an_entry_reads_with_every_field() {
     );
 }
 
-/// `query` is `raw`, `tenant` is `tenants`, and an empty or `null` tenant
-/// is every tenant.
+/// The form before exclusions 1.0 is one fault with the rewrite, never `raw`.
 #[test]
-fn legacy_keys_are_read() {
-    let legacy = |tenant: &str| {
-        let found = read_yaml(
-            &format!("{HEAD}  query: '| where A'\n  tenant: {tenant}\n"),
-            "sentinel",
-        );
-        assert_eq!(found.faults, []);
-        let entry = found.entries[0].exclusion.clone();
-        assert_eq!(entry.raw.as_deref(), Some("| where A"));
-        entry.tenants
-    };
-    assert_eq!(legacy("lab"), Some(vec!["lab".to_owned()]));
-    assert_eq!(legacy("''"), None);
-    assert_eq!(legacy("null"), None);
+fn the_legacy_form_is_refused_with_the_rewrite() {
+    for yaml in [
+        "- {query: '| where A', reason: r}\n",
+        "- {query: '| where A', reason: r, tenant: lab, let: {a: 1}}\n",
+        &format!("{HEAD}  query: '| where A'\n"),
+        &format!("{HEAD}  raw: '| where A'\n  tenant: lab\n"),
+        &format!("{HEAD}  raw: '| where A'\n  tenant: ''\n"),
+    ] {
+        let found = read_yaml(yaml, "sentinel");
+        assert_eq!(found.entries, [], "{yaml}");
+        assert_eq!(found.faults.len(), 1, "{yaml}: {:?}", found.faults);
+        assert_eq!(found.faults[0].code, INVALID);
+        for part in ["`raw`", "`tenants: [a]`", "`opentide migrate`"] {
+            assert!(found.faults[0].message.contains(part), "{yaml}: {found:?}");
+        }
+    }
 }
 
 #[test]
-fn a_legacy_entry_without_name_and_owner_is_told_what_to_do() {
-    let found = messages("- {query: '| where A', reason: r}\n", "sentinel");
-    assert_eq!(found.len(), 2, "{found:?}");
-    assert!(found[0].contains("`name` is required"), "{found:?}");
-    assert!(found[0].contains("opentide migrate"), "{found:?}");
-    assert!(found[1].contains("`owner` is required"), "{found:?}");
+fn a_kql_field_is_a_name_or_a_property() {
+    for (field, valid) in [
+        ("A", true),
+        ("_a.b_1", true),
+        ("where", true),
+        ("1a", false),
+        ("a.", false),
+        ("a..b", false),
+        ("a b", false),
+        ("a-b", false),
+        ("A) or (1==1", false),
+        ("é", false),
+    ] {
+        let yaml = format!("{HEAD}  match: [{{field: '{field}', is: 1}}]\n");
+        let found = read_yaml(&yaml, "sentinel");
+        let codes: Vec<&str> = found.faults.iter().map(|fault| fault.code).collect();
+        let expected: &[&str] = if valid { &[] } else { &["exclusion_field"] };
+        assert_eq!(codes, expected, "{field}");
+    }
+}
+
+#[test]
+fn a_network_has_no_host_bits_and_is_never_everything() {
+    for (range, valid) in [
+        ("10.0.0.0/24", true),
+        ("10.0.0.7/32", true),
+        ("10.0.0.7", true),
+        ("128.0.0.0/1", true),
+        ("0.0.0.0", true),
+        ("10.0.0.7/24", false),
+        ("0.0.0.0/0", false),
+        ("10.0.0.0/33", false),
+        ("10.0.0.0/+8", false),
+        ("10.0.0.0/", false),
+        ("2001:db8::/32", true),
+        ("fe80::1", true),
+        ("::1/128", true),
+        ("2001:db8::1/32", false),
+        ("::/0", false),
+        ("::/129", false),
+        ("host", false),
+    ] {
+        let yaml = format!("{HEAD}  match: [{{field: ip, cidr: '{range}'}}]\n");
+        let found = messages(&yaml, "sentinel");
+        assert_eq!(found.is_empty(), valid, "{range}: {found:?}");
+    }
 }
 
 #[test]
 fn shape_faults() {
     for (yaml, expected) in [
-        ("  raw: x\n  query: y\n", "`query` is read as `raw`"),
-        (
-            "  raw: x\n  tenant: a\n  tenants: [a]\n",
-            "`tenant` is read as `tenants`",
-        ),
+        ("  raw: '  '\n", "non-blank"),
         ("  raw: x\n  match: [{field: A, is: 1}]\n", "not both"),
         ("", "`match` or `raw` is required"),
         ("  match: []\n", "at least one condition"),
@@ -85,12 +122,22 @@ fn shape_faults() {
         ),
         ("  match: [{field: A, is: []}]\n", "at least one value"),
         ("  match: [{field: A, is: .inf}]\n", "finite number"),
-        ("  match: [{field: A, is: [a, 1]}]\n", "text only"),
+        ("  match: [{field: A, is: ''}]\n", "not empty"),
+        (
+            "  match: [{field: A, is: [a, \"b\\n\"]}]\n",
+            "control character",
+        ),
+        (
+            "  match: [{field: A, ends_with: \"b\\t\"}]\n",
+            "control character",
+        ),
         ("  match: [{field: A, contains: ''}]\n", "non-empty text"),
         ("  match: [{field: A, starts_with: 1}]\n", "non-empty text"),
         ("  match: [{field: A, cidr: []}]\n", "at least one range"),
-        ("  match: [{field: A, cidr: 'fe80::/10'}]\n", "not an IPv4"),
-        ("  match: [{field: A, cidr: 10.0.0.0/33}]\n", "not an IPv4"),
+        (
+            "  match: [{field: A, cidr: 10.0.0.0/33}]\n",
+            "not an IPv4 or IPv6",
+        ),
         ("  match: [{is: 1}]\n", "`field` is required"),
         ("  match: [{field: A, regex: x}]\n", "unknown key `regex`"),
         ("  raw: x\n  scope: all\n", "unknown key `scope`"),
@@ -117,7 +164,8 @@ fn names_follow_the_pattern() {
     let long = "a".repeat(63);
     for (name, valid) in [
         ("a", true),
-        ("0-a_b", true),
+        ("0-a-b", true),
+        ("a_b", false),
         (long.as_str(), true),
         (&"a".repeat(64), false),
         ("-a", false),

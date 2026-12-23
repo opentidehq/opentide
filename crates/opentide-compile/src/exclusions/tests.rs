@@ -39,10 +39,30 @@ fn each_operator() {
             "{field: Computer, is: [a, b]}",
             "Computer in~ (\"a\", \"b\")",
         ),
-        ("{field: EventID, is: 4688}", "EventID == 4688"),
-        ("{field: EventID, is: [1, 2]}", "EventID in (1, 2)"),
-        ("{field: EventID, is: 1.5}", "EventID == 1.5"),
-        ("{field: EventID, is: true}", "EventID == true"),
+        (
+            "{field: EventID, is: 4688}",
+            "coalesce(EventID == 4688, false)",
+        ),
+        (
+            "{field: EventID, is: [1, 2]}",
+            "coalesce(EventID in (1, 2), false)",
+        ),
+        (
+            "{field: EventID, is: 1.5}",
+            "coalesce(EventID == 1.5, false)",
+        ),
+        (
+            "{field: EventID, is: true}",
+            "coalesce(EventID == true, false)",
+        ),
+        (
+            "{field: Custom, is: [a, b, 1, 2]}",
+            "(Custom in~ (\"a\", \"b\") or coalesce(Custom in (1, 2), false))",
+        ),
+        (
+            "{field: Custom, is: [a, false]}",
+            "(Custom =~ \"a\" or coalesce(Custom == false, false))",
+        ),
         (
             "{field: Account, contains: svc}",
             "Account contains \"svc\"",
@@ -57,13 +77,31 @@ fn each_operator() {
         ),
         (
             "{field: IpAddress, cidr: 10.0.0.0/24}",
-            "ipv4_is_in_any_range(IpAddress, \"10.0.0.0/24\")",
+            "coalesce(ipv4_is_in_any_range(IpAddress, \"10.0.0.0/24\"), false)",
         ),
         (
             "{field: IpAddress, cidr: [10.0.0.0/24, 192.168.0.1]}",
-            "ipv4_is_in_any_range(IpAddress, \"10.0.0.0/24\", \"192.168.0.1\")",
+            "coalesce(ipv4_is_in_any_range(IpAddress, \"10.0.0.0/24\", \"192.168.0.1\"), false)",
         ),
-        ("{field: a.b, is: x}", "['a.b'] =~ \"x\""),
+        (
+            "{field: IpAddress, cidr: '2001:db8::/32'}",
+            "coalesce(ipv6_is_in_any_range(IpAddress, \"2001:db8::/32\"), false)",
+        ),
+        (
+            "{field: IpAddress, cidr: ['2001:db8::/32', 10.0.0.0/8, 'fe80::1']}",
+            "(coalesce(ipv4_is_in_any_range(IpAddress, \"10.0.0.0/8\"), false) or \
+             coalesce(ipv6_is_in_any_range(IpAddress, \"2001:db8::/32\", \"fe80::1\"), false))",
+        ),
+        ("{field: a.b, is: x}", "tostring(a.b) =~ \"x\""),
+        ("{field: a.b, is: 1}", "coalesce(a.b == 1, false)"),
+        (
+            "{field: a.where.c, contains: x}",
+            "tostring(a['where'].c) contains \"x\"",
+        ),
+        (
+            "{field: a.b, cidr: 10.0.0.0/8}",
+            "coalesce(ipv4_is_in_any_range(tostring(a.b), \"10.0.0.0/8\"), false)",
+        ),
         ("{field: where, is: x}", "['where'] =~ \"x\""),
     ] {
         assert_eq!(
@@ -90,23 +128,26 @@ fn conditions_are_anded_and_entries_ored_in_name_order() {
 #[test]
 fn text_is_escaped() {
     assert_eq!(
-        matched("[{field: C, is: \"q\\\"u\\\\o\\nte\"}]"),
-        "| where not((C =~ \"q\\\"u\\\\o\\nte\"))"
+        matched("[{field: C, is: \"q\\\"u\\\\onte\"}]"),
+        "| where not((C =~ \"q\\\"u\\\\onte\"))"
     );
 }
 
-/// Raw texts go where they did, before the one line of the `match` entries,
-/// and the `let`s of the applicable ones before the query.
+/// Name order everywhere: the `let`s of the applicable entries, the query,
+/// the one line of the `match` entries, then each `raw` text.
 #[test]
-fn lets_then_query_then_raw_then_match() {
-    let query = ok(
+fn lets_then_query_then_match_then_raw() {
+    let query = run(
+        "SecurityEvent\n",
         "- {name: m, reason: r, owner: o, match: [{field: A, is: a}]}\n\
-         - {name: z, reason: r, owner: o, raw: '| where B != x', let: {x: \"y\"}}\n\
+         - {name: z, reason: r, owner: o, raw: \"| where B != x\\n\", let: {x: \"y\"}}\n\
          - {name: c, reason: r, owner: o, raw: '| where C', let: {x: \"y\", n: 1}}\n",
-    );
+        "lab",
+    )
+    .unwrap();
     assert_eq!(
         query,
-        "let x = \"y\";\nlet n = 1;\nSecurityEvent\n| where B != x\n| where C\n| where not((A =~ \"a\"))"
+        "let x = \"y\";\nlet n = 1;\nSecurityEvent\n| where not((A =~ \"a\"))\n| where C\n| where B != x"
     );
 }
 
@@ -122,7 +163,7 @@ fn the_last_day_applies_and_the_next_does_not() {
 #[test]
 fn tenants_and_enabled_select_entries() {
     let yaml = "- {name: a, reason: r, owner: o, tenants: [lab, dev], raw: '| where A'}\n\
-                - {name: b, reason: r, owner: o, tenant: prod, raw: '| where B'}\n\
+                - {name: b, reason: r, owner: o, tenants: [prod], raw: '| where B'}\n\
                 - {name: c, reason: r, owner: o, enabled: false, raw: '| where C'}\n";
     assert_eq!(ok(yaml), "SecurityEvent\n| where A");
     assert_eq!(
@@ -174,8 +215,8 @@ fn let_faults_are_refused() {
         ["exclusion_let"]
     );
     // Two tenants' bindings never meet.
-    let apart = "- {name: a, reason: r, owner: o, tenant: lab, raw: '| where A', let: {x: 1}}\n\
-                 - {name: b, reason: r, owner: o, tenant: prod, raw: '| where B', let: {x: 2}}\n";
+    let apart = "- {name: a, reason: r, owner: o, tenants: [lab], raw: '| where A', let: {x: 1}}\n\
+                 - {name: b, reason: r, owner: o, tenants: [prod], raw: '| where B', let: {x: 2}}\n";
     assert!(run("SecurityEvent", apart, "lab").is_ok());
 }
 
@@ -222,10 +263,31 @@ fn a_compiled_query_the_check_refuses_names_its_entry() {
 
 #[test]
 fn a_shape_fault_compiles_nothing() {
+    let found = run("SecurityEvent", "- {raw: '| where A', reason: r}\n", "lab");
+    assert_eq!(codes_of(found), ["exclusion_invalid", "exclusion_invalid"]);
+}
+
+/// The form before exclusions 1.0 is not read as `raw`, whatever tenant or
+/// date it is compiled for.
+#[test]
+fn the_legacy_form_does_not_compile() {
+    for legacy in [
+        "- {query: '| where A', reason: r, tenant: prod, let: {x: 1}}\n",
+        "- {name: a, reason: r, owner: o, raw: '| where A', tenant: prod}\n",
+    ] {
+        let found = run("SecurityEvent", legacy, "lab").unwrap_err();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, "exclusion_invalid");
+        assert!(found[0].message.contains("opentide migrate"), "{found:?}");
+    }
+}
+
+#[test]
+fn a_field_that_is_no_name_is_refused() {
     let found = run(
         "SecurityEvent",
-        "- {query: '| where A', reason: r}\n",
+        "- {name: a, reason: r, owner: o, match: [{field: 'A or 1==1', is: x}]}\n",
         "lab",
     );
-    assert_eq!(codes_of(found), ["exclusion_invalid", "exclusion_invalid"]);
+    assert_eq!(codes_of(found), ["exclusion_field"]);
 }

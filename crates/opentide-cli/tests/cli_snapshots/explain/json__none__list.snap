@@ -1073,6 +1073,10 @@ exit: 0
       "meaning": "An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it."
     },
     {
+      "code": "exclusion_field",
+      "meaning": "A condition's `field` is not a field name of the block's language."
+    },
+    {
       "code": "exclusion_invalid",
       "meaning": "An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list."
     },
@@ -3069,13 +3073,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "764 diagnostic codes",
+  "message": "765 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 764
+    "codes": 765
   }
 }
 

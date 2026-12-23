@@ -1049,7 +1049,7 @@ mod tests {
     #[test]
     fn the_block_is_read_by_its_model_in_its_order() {
         let block = format!(
-            "{VALID}    exclusions:\n      - query: '| where A != zeta'\n        name: a\n        owner: o\n        reason: é\n        \
+            "{VALID}    exclusions:\n      - raw: '| where A != zeta'\n        name: a\n        owner: o\n        reason: é\n        \
              let:\n          zeta: \"é😀\"\n          alpha: 1\n"
         );
         let rule = rule_of(&block);
@@ -1181,7 +1181,7 @@ mod tests {
     #[test]
     fn non_finite_let_values_are_kept() {
         let block = format!(
-            "{VALID}    exclusions:\n      - query: '| where A != a'\n        name: a\n        owner: o\n        reason: r\n        \
+            "{VALID}    exclusions:\n      - raw: '| where A != a'\n        name: a\n        owner: o\n        reason: r\n        \
              let:\n          a: .inf\n          b: -.inf\n          c: .nan\n          d: -0.0\n          \
              f: 2024-01-01T00:00:00Z\n"
         );

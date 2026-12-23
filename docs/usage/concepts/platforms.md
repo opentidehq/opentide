@@ -241,20 +241,20 @@ configurations:
 
 | Key | Meaning |
 |-----|---------|
-| `name` | Required, unique in the block: `^[a-z0-9][a-z0-9_-]{0,62}$` |
+| `name` | Required, unique in the block: `^[a-z0-9][a-z0-9-]{0,62}$` |
 | `reason`, `owner` | Required. Why the matches are expected, and who answers for it. Never sent to the platform |
 | `expires` | The last day it applies (`YYYY-MM-DD`, UTC). Required with `tenants`, and at most a year ahead |
 | `ticket` | A reference to the decision |
 | `enabled` | `false` keeps the entry without applying it |
 | `tenants` | The tenants it applies to; every tenant when left out |
-| `match` | Conditions that must all hold: a `field` and one of `is` (a value or a list), `contains`, `starts_with`, `ends_with`, `cidr` (IPv4, one or a list) |
+| `match` | Conditions that must all hold: a `field` and one of `is` (a value or a list), `contains`, `starts_with`, `ends_with`, `cidr` (IPv4 or IPv6 networks, one or a list) |
 | `raw`, `let` | Instead of `match`: KQL filter stages (`where`, `filter`, `search`, `join kind=leftanti`), and the names they bind |
 
-Deploy, the dry run and `opentide query --rule` compile the entries that apply to each tenant on the day of the run: the `let` statements, the query, each `raw` text in the block's order, then one `| where not((...) or (...))` of the `match` entries in name order. Text compares without case. An entry stops applying the day after `expires`; the next deploy of the rule sends the query without it. See [`validate`'s exclusion codes](../../cli/validate.md#exclusions).
+Deploy, the dry run and `opentide query --rule` compile the entries that apply to each tenant on the day of the run: in name order: the `let` statements, the query, one `| where not((...) or (...))` of the `match` entries, then each `raw` text. Text compares without case. A row that lacks a field is never excluded by a condition on it: number, boolean and `cidr` comparisons are wrapped in `coalesce(..., false)`. An entry stops applying the day after `expires`; the next deploy of the rule sends the query without it. See [`validate`'s exclusion codes](../../cli/validate.md#exclusions).
 
 The other platforms read the key but compile nothing from it, so `validate` refuses a live entry there (`exclusion_unsupported`).
 
-An entry written with `query` and `tenant`, as before, is still read (as `raw` and `tenants`), but it now needs `name` and `owner`, and `expires` when it names a tenant.
+An entry written with `query` or `tenant`, the earlier form, is not read: `validate` fails it (`exclusion_invalid`) and it does not deploy. See `opentide migrate`: write `query` as `raw` and `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`.
 
 ## Platform block schemas
 

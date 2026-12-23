@@ -489,33 +489,15 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "configurations",
           "microsoft_defender",
           "exclusions",
-          "0"
+          "0",
+          "query"
         ],
         "input": null,
-        "msg": "`name` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`",
         "span": [
           25,
-          18,
-          62,
-          true
-        ],
-        "type": "exclusion_invalid",
-        "yaml_line": 24
-      },
-      {
-        "ctx": {},
-        "field_path": [
-          "configurations",
-          "microsoft_defender",
-          "exclusions",
-          "0"
-        ],
-        "input": null,
-        "msg": "`owner` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
-        "span": [
-          25,
-          18,
-          62,
+          27,
+          36,
           true
         ],
         "type": "exclusion_invalid",
@@ -3689,14 +3671,15 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "configurations",
           "sentinel",
           "exclusions",
-          "0"
+          "0",
+          "query"
         ],
         "input": null,
-        "msg": "`name` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`",
         "span": [
           17,
-          7,
-          77,
+          16,
+          25,
           true
         ],
         "type": "exclusion_invalid",
@@ -3708,52 +3691,15 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "configurations",
           "sentinel",
           "exclusions",
-          "0"
+          "1",
+          "query"
         ],
         "input": null,
-        "msg": "`owner` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
-        "span": [
-          17,
-          7,
-          77,
-          true
-        ],
-        "type": "exclusion_invalid",
-        "yaml_line": 16
-      },
-      {
-        "ctx": {},
-        "field_path": [
-          "configurations",
-          "sentinel",
-          "exclusions",
-          "1"
-        ],
-        "input": null,
-        "msg": "`name` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
+        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`",
         "span": [
           18,
-          7,
-          33,
-          true
-        ],
-        "type": "exclusion_invalid",
-        "yaml_line": 17
-      },
-      {
-        "ctx": {},
-        "field_path": [
-          "configurations",
-          "sentinel",
-          "exclusions",
-          "1"
-        ],
-        "input": null,
-        "msg": "`owner` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
-        "span": [
-          18,
-          7,
-          33,
+          8,
+          13,
           true
         ],
         "type": "exclusion_invalid",
@@ -3809,76 +3755,19 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "configurations",
           "sentinel",
           "exclusions",
-          "0"
-        ],
-        "input": null,
-        "msg": "`name` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
-        "span": [
-          16,
-          18,
-          28,
-          true
-        ],
-        "type": "exclusion_invalid",
-        "yaml_line": 15
-      },
-      {
-        "ctx": {},
-        "field_path": [
-          "configurations",
-          "sentinel",
-          "exclusions",
-          "0"
-        ],
-        "input": null,
-        "msg": "`reason` is required",
-        "span": [
-          16,
-          18,
-          28,
-          true
-        ],
-        "type": "exclusion_invalid",
-        "yaml_line": 15
-      },
-      {
-        "ctx": {},
-        "field_path": [
-          "configurations",
-          "sentinel",
-          "exclusions",
-          "0"
-        ],
-        "input": null,
-        "msg": "`owner` is required: an entry written with `query` or `tenant` now needs `name` and `owner`; see `opentide migrate`",
-        "span": [
-          16,
-          18,
-          28,
-          true
-        ],
-        "type": "exclusion_invalid",
-        "yaml_line": 15
-      },
-      {
-        "ctx": {},
-        "field_path": [
-          "configurations",
-          "sentinel",
-          "exclusions",
           "0",
-          "raw"
+          "query"
         ],
         "input": null,
-        "msg": "`raw` is text",
+        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`",
         "span": [
           16,
-          18,
-          28,
-          false
+          26,
+          27,
+          true
         ],
         "type": "exclusion_invalid",
-        "yaml_line": null
+        "yaml_line": 15
       },
       {
         "ctx": {},

@@ -1,4 +1,4 @@
 - **Rule exclusions have one shape, and `opentide validate` checks them** ([#4451](https://github.com/opentidehq/opentide/issues/4451)). An entry of a block's `exclusions` has a `name`, `reason`, `owner`, `expires`, `ticket`, `enabled`, `tenants` and either `match` conditions (`is`, `contains`, `starts_with`, `ends_with`, `cidr`) or `raw` text with `let`. Microsoft Sentinel and Defender compile them; a live entry on another platform is refused.
-  - `exclusion_invalid`, `exclusion_duplicate`, `exclusion_unknown_tenant`, `exclusion_missing_expiry`, `exclusion_lifetime`, `exclusion_unsupported`, `exclusion_let`, `exclusion_not_a_filter` and `exclusion_query` are errors.
+  - `exclusion_invalid`, `exclusion_field`, `exclusion_duplicate`, `exclusion_unknown_tenant`, `exclusion_missing_expiry`, `exclusion_lifetime`, `exclusion_unsupported`, `exclusion_let`, `exclusion_not_a_filter` and `exclusion_query` are errors.
   - `exclusion_expiring` and `exclusion_expired` are warnings that never fail a run, `--strict` included.
   - An entry past its `expires` is no longer applied by deploy, the dry run or `opentide query --rule`.

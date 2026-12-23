@@ -3339,7 +3339,7 @@ mod tests {
             "name: R\nmetadata: {uuid: 00000000-0000-4000-8000-000000000001}\nconfigurations:\n  \
              carbon_black_cloud: {query: \"a\n  b   c \"}\n  sentinel_one:\n    condition:\n      \
              type: Correlation\n      correlation:\n        sub_queries: [{query: x}, {query: ' y '}]\n  \
-             sentinel: {query: '  '}\n  microsoft_defender:\n    query: T\n    exclusions: [{name: a, owner: o, reason: r, query: '| where a', tenant: lab, expires: 2999-01-01}]\n",
+             sentinel: {query: '  '}\n  microsoft_defender:\n    query: T\n    exclusions: [{name: a, owner: o, reason: r, raw: '| where a', tenants: [lab], expires: 2999-01-01}]\n",
         );
         let cb = rule_queries(&r, "carbon_black_cloud").unwrap();
         assert_eq!(cb[0].text, "a b c");

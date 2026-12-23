@@ -978,9 +978,9 @@ fn the_complete_block_sets_every_key_of_the_field_tables() {
     found.retain(|path| {
         !path.starts_with("alert.custom_details.") && !path.starts_with("exclusions.let.")
     });
-    // The fixture writes the legacy `query` and `tenant`, which are read.
+    // The fixture's one exclusion is a `raw` entry scoped to a tenant.
     let mut keys = every_key();
-    keys.extend(["exclusions.query", "exclusions.tenant"].map(str::to_owned));
+    keys.extend(["exclusions.raw", "exclusions.tenants"].map(str::to_owned));
     assert_eq!(found, keys);
 }
 
