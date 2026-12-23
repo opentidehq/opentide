@@ -328,7 +328,12 @@ pub(super) fn workspace_production(
     workspace: &opentide_workspace::Workspace,
     strategies: &[StatusStrategy],
 ) -> Result<Deployed, String> {
-    let rules: Vec<Rule> = workspace
+    production(compile, &workspace_rules(workspace), strategies)
+}
+
+/// Every rule of *workspace*.
+pub(super) fn workspace_rules(workspace: &opentide_workspace::Workspace) -> Vec<Rule> {
+    workspace
         .index()
         .rules()
         .filter_map(|object| {
@@ -338,8 +343,7 @@ pub(super) fn workspace_production(
                 Some(object.path.to_string_lossy().into_owned()),
             ))
         })
-        .collect();
-    production(compile, &rules, strategies)
+        .collect()
 }
 
 /// The rule *text* holds, the file *relative* at the tip: `None` for a file

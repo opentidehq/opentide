@@ -44,7 +44,9 @@ use opentide_workspace::state::shard::{Shard, canonical, state_dir};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use super::deploy_send::routes::{routes_as, routes_sysdig, tip_routes};
 use super::result::{ExitCode, Status};
+
 mod named;
 
 use super::{Report, counted};
@@ -885,49 +887,31 @@ impl Retiring<'_> {
     }
 
     /// Whether the tip deploys the rule *uuid* to the Sysdig tenant under
-    /// *name*, as a tuning of it when *tuning*. One to delete is not: its run
-    /// deletes the rule the shard binds. One whose status maps to no strategy
-    /// cannot be told, whatever its name.
-    fn routes_named(&self, uuid: &str, at: (&str, &str), (name, tuning): (&str, bool)) -> Answer {
-        self.routes_as(uuid, at, |sent| {
-            let status = sent
-                .block(at.0)
-                .and_then(opentide_compile::deploy::status)
-                .unwrap_or_default();
-            let strategy = self.compile.statuses.strategy(&status);
-            let strategy = strategy
-                .map_err(|_| format!("the {} status {status:?} maps to no strategy", at.0))?;
-            if strategy == StatusStrategy::Deletion {
-                return Ok(false);
-            }
-            opentide_compile::sysdig::deployed_name(sent)
-                .map(|(held, tunes)| held == name && tunes == tuning)
-                .map_err(|error| error.to_string())
-        })
+    /// *name*, as a tuning of it when *tuning* ([`routes_sysdig`]).
+    fn routes_named(&self, uuid: &str, at: (&str, &str), copy: (&str, bool)) -> Answer {
+        let rules = self.rules.as_ref().map_err(Clone::clone)?;
+        routes_sysdig(
+            &self.compile,
+            rules,
+            uuid,
+            at,
+            copy,
+            &[StatusStrategy::Release],
+        )
     }
 
     /// Whether the tip deploys the rule *uuid* to the tenant in a `RELEASE`
-    /// run, its block *is* the one asked for as that tenant is sent it, its
-    /// `[[modifiers]]` applied.
-    fn routes_as(
-        &self,
-        uuid: &str,
-        (platform, tenant): (&str, &str),
-        is: impl Fn(&Rule) -> Answer,
-    ) -> Answer {
+    /// run, its block *is* the one asked for ([`routes_as`]).
+    fn routes_as(&self, uuid: &str, at: (&str, &str), is: impl Fn(&Rule) -> Answer) -> Answer {
         let rules = self.rules.as_ref().map_err(Clone::clone)?;
-        let key = PlatformKey::new(platform);
-        let modifiers = opentide_compile::modifiers::of_platform(self.compile.config, &key);
-        let mut held = Vec::new();
-        for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
-            let sent = opentide_compile::modifiers::rule_for_tenant(modifiers, &key, rule, tenant)
-                .map_err(|error| error.to_string())?;
-            if sent.block(platform).is_some() && is(&sent)? {
-                held.push(rule.clone());
-            }
-        }
-        let run = [StatusStrategy::Release];
-        tip_routes(&self.compile, &held, uuid, (platform, tenant), &run)
+        routes_as(
+            &self.compile,
+            rules,
+            uuid,
+            at,
+            &[StatusStrategy::Release],
+            is,
+        )
     }
 
     /// Whether *change* closed without merging ([`closed`]); a tip whose
@@ -1218,47 +1202,6 @@ fn rules_of(workspace: &Workspace) -> Result<Vec<Rule>, String> {
                 })
         })
         .collect()
-}
-
-/// Whether the tip routes the rule *uuid* to *tenant* of *platform* in a run
-/// of the strategies *run*: it holds the rule with a block for the platform
-/// whose status maps to a strategy such a run routes to that tenant
-/// (`[RELEASE]`: the tip deploys it there; `[PREVIEW]`: it still targets a
-/// `PREVIEW`-only tenant).
-///
-/// # Errors
-///
-/// The rule's status maps to no strategy: the caller cannot tell, and fails
-/// closed.
-fn tip_routes(
-    compile: &opentide_compile::Context<'_>,
-    rules: &[Rule],
-    uuid: &str,
-    (platform, tenant): (&str, &str),
-    run: &[StatusStrategy],
-) -> Answer {
-    for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
-        let Some(block) = rule.block(platform) else {
-            continue;
-        };
-        let status = opentide_compile::deploy::status(block).unwrap_or_default();
-        let strategy = compile
-            .statuses
-            .strategy(&status)
-            .map_err(|_| format!("the {platform} status {status:?} maps to no strategy"))?;
-        let tables = opentide_compile::plan::tenants(compile.config, &PlatformKey::new(platform));
-        let routed: Vec<_> = tables
-            .iter()
-            .map(opentide_compile::plan::Tenant::from_config)
-            .collect();
-        // As the generated pipelines' runs route it: they never pass
-        // `--wide`, which would take a rule of any status.
-        let reached = opentide_compile::plan::rule_tenants(&routed, block, strategy, run, false);
-        if reached.iter().any(|reached| reached.name == tenant) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// What the platform is asked to delete for *retirement*, a copy of the rule
