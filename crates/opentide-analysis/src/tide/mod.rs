@@ -3818,6 +3818,19 @@ configurations:
         }
     }
 
+    /// An indented comment is coloured from its `#`, not from its line's start.
+    #[test]
+    fn an_indented_comment_is_highlighted_from_its_hash() {
+        let spec = HighlightSpec::shared().expect("spec");
+        let source = "metadata:\n  # why\n  tlp: clear\n";
+        let comments: Vec<ByteSpan> = highlight_tide(spec, source, &[])
+            .into_iter()
+            .filter(|token| token.capture == "comment")
+            .map(|token| token.span)
+            .collect();
+        assert_eq!(comments, [ByteSpan::new(12, 17)]);
+    }
+
     /// #3359: the `name` value is looked for on the key's own line, which a
     /// lone `\r` ends.
     #[test]
