@@ -102,9 +102,12 @@ fn query_codes(uri: &str, language: LanguageId, text: &str) -> Vec<String> {
     .into_iter()
     .filter(|d| {
         language != LanguageId::TideYaml
-            || d.field_path
-                .as_ref()
-                .is_some_and(|p| p.first().map(String::as_str) == Some("configurations"))
+            || d.field_path.as_ref().is_some_and(|p| {
+                matches!(
+                    p.first().map(String::as_str),
+                    Some("configurations" | "response")
+                )
+            })
     })
     .map(|d| d.code)
     .collect();
@@ -167,6 +170,29 @@ fn injected_eql_reports_maxspan_against_the_schedule() {
     let found = query_codes("objects/rules/eql.yaml", LanguageId::TideYaml, &tide);
     assert!(
         found.contains(&codes::EQL_MAXSPAN_WINDOW.to_string()),
+        "{found:?}"
+    );
+}
+
+/// #4487: `METADATA _id` de-duplicates a rule's alerts, so a hunt's query is not told to add it;
+/// the engine's other findings stay.
+#[test]
+fn an_esql_hunt_is_not_told_to_add_metadata_id() {
+    let hunt = |query: &str| {
+        let rule = format!(
+            "name: r\nmetadata:\n  schema: rule::1.1\nresponse:\n  procedure:\n    searches:\n      \
+             - purpose: p\n        system: elastic\n        language: esql\n        query: {query}\n"
+        );
+        query_codes("objects/rules/hunt.yaml", LanguageId::TideYaml, &rule)
+    };
+    let found = hunt("FROM logs-* | LIMIT 5");
+    assert!(
+        !found.contains(&codes::ESQL_METADATA_ID.to_string()),
+        "{found:?}"
+    );
+    let found = hunt("FROM logs-* | WHERE");
+    assert!(
+        found.contains(&codes::ESQL_PARSE_ERROR.to_string()),
         "{found:?}"
     );
 }

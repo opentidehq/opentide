@@ -480,6 +480,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_nrt_query`](#microsoft_defender_nrt_query) | A Microsoft Defender rule runs continuously (`frequency: NRT`), and its query is one Microsoft documents NRT cannot run. |
 | [`microsoft_defender_placeholder_limit`](#microsoft_defender_placeholder_limit) | A Microsoft Defender alert title or description references more than the three columns Graph accepts. |
 | [`microsoft_defender_required_columns`](#microsoft_defender_required_columns) | A Microsoft Defender query's output lacks a column a custom detection needs. |
+| [`microsoft_defender_route_not_found`](#microsoft_defender_route_not_found) | Graph answered `404` to a Microsoft Defender rule call, but not with its own not-found for the rule, so the rule was not read as gone or absent and nothing was written. |
 | [`microsoft_defender_rule_absent`](#microsoft_defender_rule_absent) | A Microsoft Defender rule to disable is not on the tenant, so nothing was disabled or created. |
 | [`microsoft_defender_rule_conflict`](#microsoft_defender_rule_conflict) | Graph refused to create a Microsoft Defender rule because another rule most likely holds its display name or alert title. |
 | [`microsoft_defender_schema`](#microsoft_defender_schema) | A Microsoft Defender block's `schema` names another schema. |
@@ -559,6 +560,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`schema_validation`](#schema_validation) | An object does not match the schema its `metadata.schema` names. |
 | [`schemas_fresh`](#schemas_fresh) | Every JSON schema this opentide version generates exists and matches what `opentide generate schemas` writes now. |
 | [`scope_no_match`](#scope_no_match) | A `--file`, `--uuid` or `--type` selection matched no object, so nothing was validated. |
+| [`search_language`](#search_language) | A search under `response.procedure.searches` sets `language` with a `system` other than `elastic`, or to a value that is not one of Elastic's languages. |
 | [`self_signal`](#self_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries. |
 | [`sentinel_frequency`](#sentinel_frequency) | A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days. |
 | [`sentinel_lookback`](#sentinel_lookback) | A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency. |
@@ -1844,7 +1846,7 @@ Run `opentide migrate carbon-black-report --apply`, or delete the key. On its ne
 
 A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field.
 
-Severity: warning. Reported by the query checks and the language server on `configurations.carbon_black_cloud.query`, and on hunts whose `system` is `carbon_black_cloud`, at the field name, with the field it is close to as the suggestion. The field list is the engine's Carbon Black process search catalog. A field far from every catalog field is not reported, because the catalog may not list it.
+Severity: warning. Reported by `opentide lint` (its `queries` check), the MCP server's `validate_query` and an editor running `opentide lsp start` on `configurations.carbon_black_cloud.query`, and on hunts whose `system` is `carbon_black_cloud`, at the field name, with the field it is close to as the suggestion. The field list is the engine's Carbon Black process search catalog. A field far from every catalog field is not reported, because the catalog may not list it.
 
 ### Example
 
@@ -9208,6 +9210,22 @@ configurations:
 
 Keep the columns the message names in the query's output: `| project Timestamp, ReportId, DeviceId, AccountUpn`.
 
+## microsoft_defender_route_not_found
+
+Graph answered `404` to a Microsoft Defender rule call, but not with its own not-found for the rule, so the rule was not read as gone or absent and nothing was written.
+
+Severity: error. Reported by `opentide deploy` on a `microsoft_defender` tenant (microsoft-defender-1.0, 1.11): a `DELETE` (a `REMOVED` rule, or `--prune`), or a `DISABLEMENT`'s `GET` or `PATCH`, of `{base}/opentide-<uuid>` was answered `404`. `opentide deploy retire-staging` never shows this code: a staging copy's `DELETE` answered the same way is `staging_retire_failed`, whose message is this one's. Only a JSON body whose `error.message` names the rule id, and not its path `/opentide-<uuid>`, is Graph's not-found for the rule. Any other `404` (an empty body, an HTML page, or a message that echoes the request URI, such as ASP.NET's `No HTTP resource was found that matches the request URI '…'`) is a route's: a proxy, a wrong base URL or an API version Graph does not serve there. Behind it the rule may still run, so the rule fails on that tenant instead of being skipped. A staging copy's binding is kept for the next run.
+
+### Example
+
+```text illustrative
+microsoft_defender_route_not_found: Graph refused to delete detection rule opentide-00000000-0000-4000-8003-0000000000d5 on tenant contoso: HTTP 404 (No HTTP resource was found that matches the request URI 'https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8003-0000000000d5'.); the answer is not Graph's JSON not-found naming the rule, so it is the route's: the rule is kept
+```
+
+### How to fix
+
+Check what answers the tenant's Graph requests: a proxy in front of `graph.microsoft.com` that rewrites or blocks the path, or a network that serves its own `404` page. Run the deploy again once Graph itself answers; a rule that is really gone then reads as skipped.
+
 ## microsoft_defender_rule_absent
 
 A Microsoft Defender rule to disable is not on the tenant, so nothing was disabled or created.
@@ -10632,6 +10650,32 @@ opentide validate --file objects/rules/sentinel-kql-rul.yaml
 ### How to fix
 
 Fix the path, file name or UUID. A `--file` path that does not exist on disk is reported as `file_not_found` instead. A path matches only that file; a bare file name matches every object file with that name. Every `--file` target must match. For `share`, name a target `opentide share targets` lists, and enable it in `sharing.toml`.
+
+## search_language
+
+A search under `response.procedure.searches` sets `language` with a `system` other than `elastic`, or to a value that is not one of Elastic's languages.
+
+Severity: error. Reported by `opentide validate` (schema check) and an editor running `opentide lsp start`, at the search's `language`. Elastic is the one system with several query languages, so its searches name theirs: `kuery` (Kibana KQL), `lucene`, `eql` or `esql` (ES|QL). With any other platform the `system` alone gives the language, and a system opentide does not know has none to check.
+
+### Example
+
+```yaml
+response:
+  procedure:
+    searches:
+      - purpose: Parent processes of the alerting process
+        system: elastic
+        language: kql        # Kibana KQL is written `kuery`
+        query: 'process.name : "cmd.exe"'
+      - purpose: The same process in Sentinel
+        system: sentinel
+        language: kuery      # Sentinel searches are always KQL
+        query: DeviceProcessEvents | where FileName == "cmd.exe"
+```
+
+### How to fix
+
+With `system: elastic`, write `kuery`, `lucene`, `eql` or `esql`. With any other `system`, remove `language`. An Elastic search without `language` is valid, but `opentide validate` cannot check its query.
 
 ## self_signal
 

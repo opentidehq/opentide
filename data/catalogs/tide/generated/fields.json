@@ -15939,7 +15939,7 @@
       "path": "configurations.splunk.scheduling.schedule.frequency",
       "name": "frequency",
       "title": "Frequency",
-      "description": "Nm, Nh, or Nd (5m, 1h, 1d). Expected ranges are 1–59 minutes, 1–23 hours, 1–30 days. Values outside the range still convert, with a warning.",
+      "description": "Nm, Nh, or Nd (5m, 1h, 1d). Expected ranges are 1–59 minutes, 1–23 hours, 1–30 days. A whole number of 1 or more outside the range still converts, with no warning.",
       "type": "string",
       "required": false,
       "markdown": false,
@@ -17259,6 +17259,33 @@
       "const": null,
       "array": true,
       "closed": true
+    },
+    {
+      "schema": "rule::1.0",
+      "path": "response.procedure.searches.language",
+      "name": "language",
+      "title": "Language",
+      "description": "Query language, for a system with more than one. Omitted with system: elastic: unknown.",
+      "type": "string",
+      "required": false,
+      "markdown": false,
+      "hidden": false,
+      "capture": "tide.property",
+      "enum": [
+        "kuery",
+        "lucene",
+        "eql",
+        "esql"
+      ],
+      "enum_docs": [
+        "Kibana KQL.",
+        "The Lucene query string syntax.",
+        "Event Query Language.",
+        "ES|QL."
+      ],
+      "ref": null,
+      "const": null,
+      "array": false
     },
     {
       "schema": "rule::1.0",
@@ -30278,7 +30305,7 @@
       "path": "configurations.splunk.scheduling.schedule.frequency",
       "name": "frequency",
       "title": "Frequency",
-      "description": "Nm, Nh, or Nd (5m, 1h, 1d). Expected ranges are 1–59 minutes, 1–23 hours, 1–30 days. Values outside the range still convert, with a warning.",
+      "description": "Nm, Nh, or Nd (5m, 1h, 1d). Expected ranges are 1–59 minutes, 1–23 hours, 1–30 days. A whole number of 1 or more outside the range still converts, with no warning.",
       "type": "string",
       "required": false,
       "markdown": false,
@@ -31615,6 +31642,33 @@
       "const": null,
       "array": true,
       "closed": true
+    },
+    {
+      "schema": "rule::1.1",
+      "path": "response.procedure.searches.language",
+      "name": "language",
+      "title": "Language",
+      "description": "Query language, for a system with more than one. Omitted with system: elastic: unknown.",
+      "type": "string",
+      "required": false,
+      "markdown": false,
+      "hidden": false,
+      "capture": "tide.property",
+      "enum": [
+        "kuery",
+        "lucene",
+        "eql",
+        "esql"
+      ],
+      "enum_docs": [
+        "Kibana KQL.",
+        "The Lucene query string syntax.",
+        "Event Query Language.",
+        "ES|QL."
+      ],
+      "ref": null,
+      "const": null,
+      "array": false
     },
     {
       "schema": "rule::1.1",

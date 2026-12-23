@@ -62,6 +62,10 @@ fn default_help(code: &str) -> Option<&'static str> {
              neither: to reuse a signal keep `reuse` alone, to define one write its fields \
              (`name`, `uuid`, `description`, ...) and no `reuse`"
         }
+        "search_language" => {
+            "keep `language` on a search with `system: elastic` alone, as `kuery`, `lucene`, \
+             `eql` or `esql`; remove it from any other, whose `system` names the language"
+        }
         "self_signal" => {
             "this objective defines the signal itself: remove the binding, the definition counts"
         }
@@ -1130,6 +1134,10 @@ mod tests {
                     && help.contains("never neither"))
         );
         for (code, start) in [
+            (
+                "search_language",
+                "keep `language` on a search with `system: elastic` alone",
+            ),
             ("self_signal", "this objective defines the signal itself"),
             ("duplicate_signal", "remove the repeated binding"),
             ("signal_tlp", "set metadata.tlp to the owner's level"),

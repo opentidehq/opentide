@@ -6,7 +6,7 @@ description: lint/plain/tide-corpus/sarif
 args: opentide lint --format sarif
 exit: 0
 
-━━━ stdout · json, 13384 lines
+━━━ stdout · json, 13420 lines
 {
   "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
   "runs": [
