@@ -2099,6 +2099,21 @@ fn gone(request: &DeployRequest, id: &str) -> DeployOutcome {
     }
 }
 
+/// The warning for the rule *id* of *tenant*, updated but for the stop bound
+/// its block no longer sets.
+fn stop_kept(tenant: &str, id: &str) -> DeployWarning {
+    DeployWarning::new(
+        opentide_compile::state_plan::SHARD_KEPT,
+        format!(
+            "rule {id} on tenant {:?} keeps its stop bound: removing one takes deleting the rule \
+             and creating it again, the deployment shard binds this id for production, and this \
+             run cannot persist state. The rest of the update was sent; the production run \
+             (--strategy RELEASE on the default branch) creates the rule again after merge.",
+            tenant.trim()
+        ),
+    )
+}
+
 /// *request* sent to *target* (the rule found by its marker, or a create):
 /// what [`Deployer::deploy`] reports. A recorded rule the tenant does not
 /// hold is [`Sent::Gone`], nothing written: [`adopt::deploy`] looks it up by
@@ -2109,6 +2124,7 @@ async fn apply(
     target: Target,
 ) -> Result<Sent, DeployError> {
     let mut events = Vec::new();
+    let mut warnings = Vec::new();
     let mut id_change = None;
     let remote_id = match (target, request.operation) {
         (Target::Create, _) => Some(
@@ -2144,7 +2160,17 @@ async fn apply(
                 return Ok(Sent::Gone(gone(request, &id)));
             }
             let body = update_body(&request.body, &id);
-            if let Some(create) = held.as_ref().and_then(|held| recreation(&body, held)) {
+            let recreated = held.as_ref().and_then(|held| recreation(&body, held));
+            // Row 3c (deployment-state 1.45): the rule production's binding
+            // names keeps its id in a run that cannot persist state. The
+            // rest of the update is sent; the stop bound stays.
+            let kept = recreated.is_some()
+                && request.keep_bound.is_some()
+                && request.shard_bound.as_deref() == Some(id.as_str());
+            if kept {
+                warnings.push(stop_kept(&session.cx.tenant.label.tenant, &id));
+            }
+            if let Some(create) = recreated.filter(|_| !kept) {
                 // A stop bound the block no longer sets cannot be cleared by
                 // a `PATCH`: delete the rule, create it again, and hand its
                 // new id to deployment state.
@@ -2174,7 +2200,7 @@ async fn apply(
         events,
         remote_id,
         operation: request.operation,
-        warnings: Vec::new(),
+        warnings,
         released: false,
     }))
 }

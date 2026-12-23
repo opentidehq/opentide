@@ -212,10 +212,9 @@ pub struct Facts<'f> {
     /// turn the guard off.
     pub release_tenant: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the `RELEASE` guard reaches a copy on `(platform, tenant)`:
-    /// the tenant accepts `RELEASE`, or, on a platform whose retire searches
-    /// the whole organization (Carbon Black Cloud), a tenant of one
-    /// organization with it does (platform-carbon-black-cloud 1.10). Only the
-    /// guard asks it; a `PREVIEW`-only tenant's own prune asks
+    /// the tenant accepts `RELEASE`, or a tenant of its backend does
+    /// (deployment-state 1.45, "Tenants of one backend"). Only the guards
+    /// ask it; a `PREVIEW`-only tenant's own prune asks
     /// [`Facts::release_tenant`].
     pub release_in_org: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
@@ -356,7 +355,7 @@ fn stays_listed(
         name: &name,
         tuning,
     };
-    (facts.release_tenant)(platform, tenant)
+    (facts.release_in_org)(platform, tenant)
         .and_then(|release| Ok(release && (facts.tip_deploys)(platform, tenant, copy)?))
         .map_err(|why| unread(record, (platform, tenant, id), why))
 }
@@ -874,7 +873,7 @@ fn action(
                 .sysdig
                 .get(tenant)
                 .is_some_and(|bound| replaced(bound).is_some())
-            && (facts.release_tenant)(platform, tenant)
+            && (facts.release_in_org)(platform, tenant)
                 .map_err(|why| unread(record, (platform, tenant, id), why))?
         {
             Action::Leave(Left::Unfinished)

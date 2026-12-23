@@ -68,6 +68,7 @@ pub(super) fn decide(
     if leaves_production {
         return Rename::Send(RenameCleanup::Nothing {
             own: own().filter(|own| staged(own)),
+            elsewhere: None,
         });
     }
     let Some(record) = record else {
@@ -188,8 +189,8 @@ impl Sender<'_, '_> {
         let release_tenant = opentide_compile::plan::Tenant::from_config(&batch.table)
             .strategies
             .contains(&StatusStrategy::Release);
-        let leaves_production =
-            self.with_planning(|planning| planning.leaves_production(release_tenant));
+        let leaves_production = self
+            .with_planning(|planning| planning.leaves_production(PLATFORM, tenant, release_tenant));
         let record = self
             .records()
             .then(|| DeploymentRecord::load(&OsFs, self.workspace.root(), uuid));
@@ -202,14 +203,30 @@ impl Sender<'_, '_> {
                     self.production_deploys(PLATFORM, table, address).is_some()
                         && self.production_deploys(PLATFORM, table, held) == Some(false)
                 })
+                // Nor one production deploys through another tenant of the
+                // instance and app.
+                && super::release_peers(self.compile.config, PLATFORM, tenant, self.cx.env)
+                    .iter()
+                    .all(|peer| {
+                        self.tenant_table(PLATFORM, &peer.tenant)
+                            .is_some_and(|table| {
+                                self.production_deploys(PLATFORM, table, held) == Some(false)
+                            })
+                    })
         };
-        decide(
+        let mut rename = decide(
             leaves_production,
             record.as_ref().map(Result::as_ref),
             (tenant, uuid, address),
             this_change(self.cx.env),
             (deleting, &staged),
-        )
+        );
+        if let Rename::Send(RenameCleanup::Nothing { elsewhere, .. }) = &mut rename {
+            *elsewhere = self.with_planning(|planning| {
+                planning.production_elsewhere(PLATFORM, tenant, release_tenant)
+            });
+        }
+        rename
     }
 }
 
@@ -241,7 +258,10 @@ pub(crate) fn kept_rename(
         .strategies
         .contains(&StatusStrategy::Release);
     let root = workspace.root();
-    if release_tenant || !super::records_inflight(root, runs, persist, env) {
+    if release_tenant
+        || !super::records_inflight(root, runs, persist, env)
+        || !super::release_peers(&owned.config, PLATFORM, tenant, env).is_empty()
+    {
         return None;
     }
     let record = DeploymentRecord::load(workspace.fs().as_ref(), root, &change.uuid);
@@ -368,7 +388,10 @@ mod tests {
         );
         assert_eq!(
             release(&record, None, &|_| true),
-            Rename::Send(RenameCleanup::Nothing { own: None })
+            Rename::Send(RenameCleanup::Nothing {
+                own: None,
+                elsewhere: None
+            })
         );
     }
 
@@ -406,7 +429,10 @@ mod tests {
         let (_dir, alone) = record_alone();
         assert_eq!(
             release(&alone, pr(41), &|_| true),
-            Rename::Send(RenameCleanup::Nothing { own: None })
+            Rename::Send(RenameCleanup::Nothing {
+                own: None,
+                elsewhere: None
+            })
         );
     }
 
@@ -427,14 +453,18 @@ mod tests {
         assert_eq!(
             release(&record, pr(41), &|_| true),
             Rename::Send(RenameCleanup::Nothing {
-                own: Some("Old".to_owned())
+                own: Some("Old".to_owned()),
+                elsewhere: None,
             })
         );
         // The tip unread, or the name production's: the record keeps it, so
         // the cleanup does not say it moved.
         assert_eq!(
             release(&record, pr(41), &|_| false),
-            Rename::Send(RenameCleanup::Nothing { own: None })
+            Rename::Send(RenameCleanup::Nothing {
+                own: None,
+                elsewhere: None
+            })
         );
         assert_eq!(
             decide(

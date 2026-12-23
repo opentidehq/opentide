@@ -1912,7 +1912,7 @@ fn left_by_cleanup(
     let tenant = cx.tenant.label.tenant.trim();
     match cleanup {
         RenameCleanup::All => None,
-        RenameCleanup::Nothing { own } if own.as_deref() == Some(old) => Some(
+        RenameCleanup::Nothing { own, .. } if own.as_deref() == Some(old) => Some(
             // Said, not raised: the staging cleanup deletes it.
             DeployWarning::new(
                 RENAMED_KEPT,
@@ -1924,13 +1924,16 @@ fn left_by_cleanup(
             )
             .unraised(),
         ),
-        RenameCleanup::Nothing { .. } => Some(DeployWarning::new(
+        RenameCleanup::Nothing { elsewhere, .. } => Some(DeployWarning::new(
             opentide_compile::state_plan::SHARD_KEPT,
             format!(
                 "saved search {old:?} holds rule {uuid} under an earlier name on tenant \
-                 {tenant:?}, which accepts RELEASE, and this run cannot persist state, so it \
-                 was not deleted. The production run (--strategy RELEASE on the default branch) \
-                 deletes it after merge."
+                 {tenant:?}{}, and this run cannot persist state, so it was not deleted. The \
+                 production run (--strategy RELEASE on the default branch) deletes it after merge.",
+                elsewhere.as_ref().map_or_else(
+                    || ", which accepts RELEASE".to_owned(),
+                    |said| format!(" ({said})")
+                )
             ),
         )),
         RenameCleanup::Only { name } if name.as_deref() == Some(old) => None,

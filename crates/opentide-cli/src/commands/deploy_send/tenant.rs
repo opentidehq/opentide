@@ -218,7 +218,11 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         ));
         let uuid = &rule.rule().uuid;
         // Row 3c: a binding this run may not change, whatever the request.
-        let kept = out.stored.as_ref().and(self.keep_bound(uuid));
+        // A rule to look up by its marker may be one the shard binds for
+        // another tenant of the backend.
+        let kept = (out.stored.is_some() || out.request.adopt)
+            .then(|| self.keep_bound(uuid))
+            .flatten();
         let change = self.sender.inflight_change(rule.rule());
         let request = match kept {
             Some(warning) => {
@@ -239,9 +243,9 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         // cannot persist state takes a gone binding for no binding, and does
         // not look an unbound rule up to delete it.
         let request = if request.operation == opentide_connectors::connector::Operation::Delete
-            && self.release_tenant
-            && !self.sender.with_planning(|planning| planning.persists())
-        {
+            && self.sender.with_planning(|planning| {
+                planning.leaves_production(self.platform, self.tenant, self.release_tenant)
+            }) {
             request.without_gone_lookup()
         } else {
             request

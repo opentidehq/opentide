@@ -118,7 +118,8 @@ pub enum RenameCleanup {
     /// Every earlier name the cleanup finds: a run that persists state.
     #[default]
     All,
-    /// None, on a tenant that accepts `RELEASE` in a run that cannot
+    /// None, on a tenant that accepts `RELEASE`, or one of whose backend
+    /// another tenant does, in a run that cannot
     /// persist state: an earlier name is production's, left with
     /// `deployment_state_shard_kept`, except *own*, the name the inflight id
     /// record binds for this change alone, which the record moves to its
@@ -126,6 +127,10 @@ pub enum RenameCleanup {
     Nothing {
         /// The earlier name this change alone recorded, if any.
         own: Option<String>,
+        /// How the tenant and the one that accepts `RELEASE` stand to each
+        /// other, when that is another tenant of its backend (deployment-state
+        /// 1.45), as the warning says it.
+        elsewhere: Option<String>,
     },
     /// Only *name*, on a `PREVIEW`-only tenant in a pull or merge request
     /// run: the name the inflight id record binds for this change alone, if

@@ -320,8 +320,9 @@ impl Sender<'_, '_> {
         // is not looked up to be deleted, in a run that cannot persist state
         // on a tenant that accepts RELEASE.
         if request.operation == opentide_connectors::connector::Operation::Delete
-            && release_tenant
-            && !self.with_planning(|planning| planning.persists())
+            && self.with_planning(|planning| {
+                planning.leaves_production(PLATFORM, &tenant, release_tenant)
+            })
         {
             request = request.without_gone_lookup();
         }

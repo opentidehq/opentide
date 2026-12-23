@@ -530,6 +530,7 @@ fn a_run_that_leaves_production_deletes_no_earlier_name() {
     let fake = holding(&[("Interim", A), ("Old name", A), ("Other rule", B)]);
     let cleanup = RenameCleanup::Nothing {
         own: Some("Interim".to_owned()),
+        elsewhere: None,
     };
     let done = send_outcomes(&fake, &[cleaning("New name", A, cleanup)]);
     assert_eq!(

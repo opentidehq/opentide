@@ -790,6 +790,61 @@ fn sysdig_leaves_a_copy_with_another_rules_marker() {
     assert_eq!(tenant.calls(), [format!("GET {SYSDIG_RULE}")]);
 }
 
+/// #4606: while the shard's binding on a `RELEASE` tenant of the same backend
+/// still replaces a rule, production has not finished a rename there: a copy
+/// a closed change recorded is kept, with nothing sent, until it has.
+#[test]
+fn sysdig_keeps_a_copy_until_production_finishes_a_rename_on_its_backend() {
+    for unfinished in [true, false] {
+        let tenant = sysdig(UUID);
+        let setup = format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            tenant.server.uri()
+        );
+        let ws = workspace(
+            "sysdig",
+            &format!(
+                "{setup}\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n\
+                 [tenants.setup]\n{setup}"
+            ),
+        );
+        let shards = ws.path().join(".opentide/states/deployment");
+        std::fs::create_dir_all(&shards).unwrap();
+        let mut binding = json!({"id": "4300", "name": "Renamed", "policies": [7]});
+        if unfinished {
+            binding["replaces"] = json!("4299");
+            binding["replaces_name"] = json!("Older");
+        }
+        let shard = json!({"schema": "deployment.state::1.0", "object_uuid": UUID,
+            "platforms": {"sysdig": {"production": binding}}});
+        std::fs::write(shards.join(format!("{UUID}.json")), shard.to_string()).unwrap();
+        let rules = ws.path().join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::write(rules.join(".gitkeep"), "").unwrap();
+        git(ws.path(), &["add", "-A"]);
+        git(ws.path(), &["commit", "-q", "-m", "shard"]);
+        git(
+            ws.path(),
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        let record = write_binding(ws.path(), "sysdig", &sysdig_binding());
+        let report = retire(
+            ws.path(),
+            &[("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())],
+        );
+        if unfinished {
+            assert!(record.exists(), "{report:?}");
+            assert_eq!(tenant.calls(), Vec::<String>::new());
+            assert!(
+                format!("{report:?}").contains("production has not finished"),
+                "{report:?}"
+            );
+        } else {
+            assert_deleted(&report, SYSDIG_COPY, &record);
+        }
+    }
+}
+
 /// #4534 review: a pull request's rerun can record a binding of the id the
 /// shard binds (a take back whose `DELETE` of the change's own rule landed
 /// but went unanswered adopts the shard's rule by its marker). When that
@@ -1159,8 +1214,8 @@ fn retire_harfanglab_release(server: &Tenant, body: &str, held: &str, copy: &str
 
 /// Runs the command with the tip's HarfangLab block of *body*, its record
 /// holding *copy* as *held*, on `lab`, which accepts `RELEASE` when *release*.
-/// A second tenant, `other`, accepts both. The report, the record's path and
-/// the workspace.
+/// A second tenant, `other`, of another backend, accepts both. The report,
+/// the record's path and the workspace.
 fn retire_harfanglab_tip(
     server: &Tenant,
     body: &str,
@@ -1185,13 +1240,11 @@ fn retire_harfanglab_tip(
     } else {
         text
     };
-    let other = format!(
-        "\n[[tenants]]\nname = \"other\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\
-         [tenants.setup]\nurl = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n\
-         sigma_source_id = \"sigma-src\"\nyara_source_id = \"yara-src\"\n",
-        server.server.uri()
-    );
-    std::fs::write(&config, text + &other).unwrap();
+    let other = "\n[[tenants]]\nname = \"other\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\
+         [tenants.setup]\nurl = \"https://other.invalid\"\napi_token = \
+         \"$HARFANGLAB_API_TOKEN\"\nsigma_source_id = \"sigma-src\"\nyara_source_id = \
+         \"yara-src\"\n";
+    std::fs::write(&config, text + other).unwrap();
     let rules = ws.path().join("objects/rules");
     std::fs::create_dir_all(&rules).unwrap();
     std::fs::write(
@@ -2826,8 +2879,8 @@ fn retire_lab(ws: &Path, env: &[(&str, &str)]) -> (Report, PathBuf) {
 
 /// Why a copy production deploys on `prod`, of one organization with `lab`,
 /// is left: the production tenant named.
-const CBC_PRODUCTION_NAMED: &str =
-    "deployed by the default branch on the tenant \"prod\", of one organization with \"lab\"";
+const CBC_PRODUCTION_NAMED: &str = "deployed by the default branch on the tenant \"prod\", which reaches the same backend as \
+     \"lab\"";
 
 /// Retire searches every watchlist of the org, so a staging tenant of the
 /// org a `RELEASE` tenant shares (the same `url`, its trailing `/` aside,
@@ -2911,8 +2964,8 @@ fn carbon_black_counts_an_unresolved_release_tenant_as_the_same_org() {
         assert_left_because(&report, UUID, &record, "deployed by the default branch");
         assert_eq!(
             field(&entries(&report, "staging_retired")[0], "reason"),
-            "deployed by the default branch on the tenant \"prod\", which may be of one \
-             organization with \"lab\""
+            "deployed by the default branch on the tenant \"prod\", which may reach the same \
+             backend as \"lab\""
         );
         assert!(org.calls().is_empty(), "{:?}", org.calls());
     }
