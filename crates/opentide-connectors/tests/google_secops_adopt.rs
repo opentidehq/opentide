@@ -966,6 +966,104 @@ fn a_deleted_rule_the_instance_lost_with_one_marked_deletes_that_one() {
     });
 }
 
+/// The recorded rule `ID` held with `text`, enabled, and `archived`, whose
+/// every `update deployment` answers `NOT_FOUND`: lost after its reads.
+async fn lost_after_its_reads(api: &MockServer, text: String, archived: bool) {
+    let held = answer(200, json!({"text": text, "etag": "e1"}));
+    serve(api, on("GET", &format!("/rules/{ID}")), held, 1).await;
+    let deployment = format!("/rules/{ID}/deployment");
+    let state = json!({"enabled": true, "archived": archived});
+    serve(api, on("GET", &deployment), answer(200, state), 1).await;
+    serve(api, on("PATCH", &deployment), not_found(), 1).await;
+}
+
+/// #4345: a recorded rule whose run state update or unarchive answers `404`
+/// is looked up by its marker (row 3b), and the rule found adopted.
+#[test]
+fn a_recorded_rule_lost_at_its_deployment_update_adopts_the_marked_rule() {
+    for archived in [false, true] {
+        runtime().block_on(async {
+            let api = server().await;
+            lost_after_its_reads(&api, text(UUID), archived).await;
+            serve(&api, listing(), page(&[(HELD, text(UUID))]), 1).await;
+            holds(&api, HELD).await;
+            creates(&api, 0).await;
+            let done = deploy(&api, &marked_update(&[])).await.unwrap();
+            assert_eq!(done.remote_id.as_deref(), Some(HELD));
+            assert_eq!(events(&done), [named("google_secops_rule_adopted", HELD)]);
+            assert_eq!(warnings(&done), []);
+            assert_eq!(
+                calls(&api).await,
+                [
+                    format!("GET /rules/{ID}"),
+                    format!("GET /rules/{ID}/deployment"),
+                    format!("PATCH /rules/{ID}/deployment"),
+                    "GET /rules".to_owned(),
+                    format!("GET /rules/{HELD}"),
+                    format!("GET /rules/{HELD}/deployment"),
+                    "POST :verifyRuleText".to_owned(),
+                    format!("PATCH /rules/{HELD}"),
+                ],
+                "archived: {archived}"
+            );
+        });
+    }
+}
+
+/// The same with no rule carrying the marker: created again.
+#[test]
+fn a_recorded_rule_lost_at_its_deployment_update_with_none_marked_is_created_again() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost_after_its_reads(&api, text(UUID), false).await;
+        serve(&api, listing(), page(&[]), 1).await;
+        creates(&api, 1).await;
+        let done = deploy(&api, &marked_update(&[])).await.unwrap();
+        assert_eq!(done.remote_id.as_deref(), Some(NEW));
+        assert_eq!(events(&done), [named("google_secops_rule_created", NEW)]);
+        assert_eq!(
+            warnings(&done),
+            [(
+                "google_secops_rule_recreated",
+                "the recorded rule no longer exists on the instance; creating it again"
+            )]
+        );
+        api.verify().await;
+    });
+}
+
+/// A disable whose text does not compile, and whose rule then answers `404`:
+/// the rule fails with the compile error, never a success, and its lost id
+/// is forgotten, so the next deploy looks it up by its marker.
+#[test]
+fn a_disable_that_failed_before_its_rule_was_found_gone_keeps_the_failure() {
+    runtime().block_on(async {
+        let api = server().await;
+        lost_after_its_reads(&api, "rule old {}".to_owned(), false).await;
+        let error = json!({"message": "bad", "severity": "ERROR", "position": {"startLine": 1}});
+        let refused = answer(200, json!({"compilationDiagnostics": [error]}));
+        serve(&api, on("POST", ":verifyRuleText"), refused, 1).await;
+        serve(&api, listing(), page(&[(HELD, text(UUID))]), 0).await;
+        let disable =
+            DeployRequest::new(ID, Operation::Disable, body(UUID)).marked(UUID, Vec::new());
+        let error = deploy(&api, &disable).await.unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule);
+        assert_eq!(error.failure.code, "google_secops_verify_failed");
+        assert_eq!(error.more, []);
+        let partial = error.partial.as_deref().unwrap();
+        assert_eq!(partial.remote_id, None);
+        assert_eq!(events(partial), []);
+        assert_eq!(
+            warnings(partial),
+            [(
+                "google_secops_rule_missing",
+                "the recorded rule no longer exists on the instance; its id is removed"
+            )]
+        );
+        api.verify().await;
+    });
+}
+
 /// A request that names no rule UUID (the SDK's) whose text does carry a
 /// marker: a recorded rule the instance lost is created again here, as
 /// before, without the seam's lookup.

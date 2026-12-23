@@ -671,8 +671,7 @@ async fn update(
     }
     if archived {
         if let Err(failure) = client.set_archived(rule_id, false).await {
-            outcome.deployment_failed(rule_id, &api(failure)?);
-            return Ok(());
+            return deployment_refused(client, rule, rule_id, outcome, failure).await;
         }
         if let Json::Object(object) = &mut deployment {
             object.insert("archived".into(), Json::Bool(false));
@@ -742,8 +741,28 @@ async fn settle(
         return Ok(());
     };
     if let Err(failure) = client.update_deployment(rule_id, &update).await {
-        outcome.deployment_failed(rule_id, &api(failure)?);
+        return deployment_refused(client, rule, rule_id, outcome, failure).await;
     }
+    Ok(())
+}
+
+/// An `update deployment` of a bound rule that failed: a `404` is the rule
+/// [`gone`], as it is for its other calls (google-secops-1.0, "A recorded
+/// rule gone"); anything else fails the rule, which stays bound. The
+/// deployment of a rule just created is not one: its id is recorded, so a
+/// `404` there is a failure.
+async fn deployment_refused(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    rule_id: &str,
+    outcome: &mut Traced,
+    failure: Failure,
+) -> Result<(), CodedError> {
+    let error = api(failure)?;
+    if error.not_found() {
+        return gone(client, rule, outcome).await;
+    }
+    outcome.deployment_failed(rule_id, &error);
     Ok(())
 }
 
@@ -869,12 +888,18 @@ impl<'s> Lookup<'s> {
 
 /// The bound rule no longer exists: forgotten when retiring it, left
 /// [`RuleOutcome::missing`] for the adoption seam to look up, or else
-/// created again.
+/// created again. A failure raised before (a DISABLEMENT whose text does
+/// not compile) stays, with its warnings: the rule fails, and is not looked
+/// up. Without one, the warnings raised so far are dropped: they are about
+/// the lost rule, or the text, which a create compiles again.
 async fn gone(
     client: &Client<'_>,
     rule: &RuleDeploy,
     outcome: &mut Traced,
 ) -> Result<(), CodedError> {
+    if outcome.failures.is_empty() {
+        outcome.warnings.clear();
+    }
     if rule.adopting {
         // The seam looks the rule up. A retired rule's binding is forgotten
         // with `google_secops_rule_missing` (the spec's Errors row); a create
