@@ -309,14 +309,12 @@ impl Word for PastApply {
     }
 }
 
-/// "Whose value stays" when a column is on both sides.
+/// "Whose value stays" when a column is on both sides, unless it is missing.
 pub ghost enum Clash {
     /// The left's.
     Left,
     /// The right's.
     Right,
-    /// "The left's unless it is missing."
-    Fill,
 }
 
 impl Word for Clash {
@@ -324,7 +322,6 @@ impl Word for Clash {
         match self {
             Clash::Left => Value::Str("left"@),
             Clash::Right => Value::Str("right"@),
-            Clash::Fill => Value::Str("fill"@),
         }
     }
 }

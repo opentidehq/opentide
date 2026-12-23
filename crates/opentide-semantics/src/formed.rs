@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 
 use crate::env::*;
+#[cfg(verus_keep_ghost)]
+use crate::given::names_are_given;
 use crate::meaning::*;
 use crate::module::*;
 #[cfg(verus_keep_ghost)]
@@ -358,6 +360,7 @@ pub open spec fn well_formed(m: Module) -> bool {
     &&& m.plans.contains_key(entry())
     &&& m.once.subset_of(m.plans.dom())
     &&& no_plan_refers_to_itself(m)
+    &&& names_are_given(m)
     &&& forall|of: Part| #[trigger]
         holds_part(m, of) ==> part_well(m, of) && (call_of(of) matches Some(call) ==> (
         call.holds matches Some(p) ==> speaks_of_the_answer(

@@ -41,12 +41,18 @@ pub open spec fn named(names: Seq<Text>, source: Text) -> bool {
         )
 }
 
+/// The columns of a stored row: "a field […] that is null is a column the row
+/// lacks".
+pub open spec fn stored(fields: Record) -> Record {
+    fields.filter(|c: (Text, Value)| !(c.1 is Missing))
+}
+
 /// The row of an event: its fields, "and four columns of the module's own".
 pub open spec fn event_row(v: Event) -> Record {
     with(
         with(
             with(
-                with(v.fields, "$time"@, Value::Time(v.time)),
+                with(stored(v.fields), "$time"@, Value::Time(v.time)),
                 "$arrived"@,
                 Value::Time(v.arrived),
             ),
@@ -1104,16 +1110,18 @@ pub open spec fn renamed(row: Record, names: Map<Text, Text>) -> Record {
     )
 }
 
+/// Two rows as one: where both have a column, the value of the one that wins,
+/// and "where that one is missing, the other's".
+pub open spec fn merged(row: Record, wins: Record) -> Record {
+    over(row, wins.filter(|c: (Text, Value)| !(c.1 is Missing) || !holds(row, c.0)))
+}
+
 /// Both rows as one: "when a column is on both sides […], `clash` says whose
 /// value stays".
 pub open spec fn paired(left: Record, right: Record, clash: Clash) -> Record {
     match clash {
-        Clash::Right => over(left, right),
-        Clash::Left => over(right, left),
-        Clash::Fill => over(
-            right,
-            left.filter(|c: (Text, Value)| !(c.1 is Missing) || !holds(right, c.0)),
-        ),
+        Clash::Right => merged(left, right),
+        Clash::Left => merged(right, left),
     }
 }
 
@@ -1270,7 +1278,7 @@ pub open spec fn apply(
                                     found.map_values(
                                         |r: Tuple|
                                             Tuple {
-                                                row: over(t.row, r.row),
+                                                row: merged(t.row, r.row),
                                                 behind: t.behind.union(r.behind),
                                             },
                                     )

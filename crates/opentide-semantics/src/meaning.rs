@@ -763,7 +763,9 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
     let own = at.part(9);
     match p {
         Plan::Source { names, clock, window } => reached(w, names, clock, window, own),
-        Plan::Reference { name, .. } => Ok(nodes::unbacked((e.references)(name))),
+        Plan::Reference { name, .. } => Ok(
+            nodes::unbacked((e.references)(name).map_values(|row: Record| nodes::stored(row))),
+        ),
         // "The alerts a named rule raised, as events", of the source
         // `alerts:` and its name.
         Plan::Alerts { rule, clock, window } => reached(
