@@ -68,7 +68,8 @@ fn every_documented_command_parses() {
         "| union (x = 1), (y = 1 | limit 3) | limit 5",
         "a = 1 | group n = count() by t, h | transpose h on t with_totals limit 5",
         "a = 1 | group n = count() by t | compare timeshift('-1d')",
-        // Not documented, and not known to be refused.
+        // SentinelOne's reference allows one `timeshift` a query; no refusal of a second is
+        // measured, so a list is read and not reported.
         "a = 1 | group n = count() by t | compare timeshift('-1d'), w = timeshift('-7d')",
         "a = 1 | top 5 count() by b",
         "a = 1 | let x = array_filter(b, func(e) -> e > 1)",

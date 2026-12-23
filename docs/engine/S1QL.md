@@ -135,7 +135,7 @@ stage      = ( "filter" | "where" ) expr
            | [ "sql" ] [ "inner" | "left" | "outer" ] "join" branch,+ [ "on" key,+ ]
            | "union" "(" query ")",+
            | "transpose" expr [ "on" items ] [ "with_totals" ] [ "limit" number ]
-           | "compare" items                                // one is documented; a list is read, as nothing says it is refused
+           | "compare" items                                // see below for a list
            | "top" number items [ "by" items ]
            | any other word, its body skipped to the next pipe
 items      = ( [ name "=" ] expr ),+                         // name = an identifier, or a string for a label
@@ -144,6 +144,8 @@ subquery   = field ( "in" | "in:anycase" ) "(" query ")"     // its parentheses 
 lambda     = "func" "(" name,* ")" "->" expr                 // an argument of a call
 ```
 
+- `compare`: SentinelOne's reference allows one `timeshift` a query; no refusal of a second is
+  measured, so a list is read and not reported.
 - A command word is the word right after a pipe, in any case. Neither it nor `by`, `from`, `on`,
   `where`, `limit`, `with_totals` and the kinds of a `join` is a token of the lexer: `limit`,
   `group` and `filter` stay field names in an expression, and a clause word is one only where its
