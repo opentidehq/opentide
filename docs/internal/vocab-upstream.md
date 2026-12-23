@@ -20,7 +20,8 @@ on Mondays and on `workflow_dispatch`.
 2. Fetch MISP `threat-actor.json` from the galaxy URL in
    [`src/opentide/data/configurations/resources.toml`](../../src/opentide/data/configurations/resources.toml).
 3. Merge into canonical TOML under [opentidehq/specifications](https://github.com/opentidehq/specifications)
-   `vocabularies/`.
+   `vocabularies/`, then regenerate its `vocabularies/index.json`
+   (`scripts/vocabulary_index.py` there): specifications' CI fails on a stale index.
 4. Report the contracts new keys opened (`actors::1.2`) as unpinned, in both PR bodies.
 5. Open a specifications PR, then an opentide PR (bundle + lockfile).
 
@@ -37,6 +38,7 @@ Local equivalent:
 export OPENTIDE_SPECIFICATIONS_ROOT=/path/to/specifications
 cargo xtask vocab ingest --check
 cargo xtask vocab ingest --apply
+python3 "$OPENTIDE_SPECIFICATIONS_ROOT/scripts/vocabulary_index.py"
 ```
 
 Details and bump rules: [`scripts/vocabulary/README.md`](../../scripts/vocabulary/README.md).

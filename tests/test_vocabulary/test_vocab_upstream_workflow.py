@@ -143,6 +143,16 @@ def test_preflight_names_the_missing_secret(secret: str) -> None:
     assert secret in str(preflight["run"])
 
 
+def test_the_ingest_regenerates_the_specifications_index() -> None:
+    """specifications' CI refuses vocabularies whose ``index.json`` is stale (its RFC 0009)."""
+    steps = {step.get("name", ""): str(step.get("run", "")) for step in _steps()}
+    ingest = steps["Fetch and merge upstream vocabularies"]
+    index = "python3 specifications/scripts/vocabulary_index.py"
+    assert index in ingest
+    assert ingest.index("vocab ingest --apply") < ingest.index(index)
+    assert "git add vocabularies\n" in steps["Open specifications PR"]
+
+
 def test_the_ingest_runs_the_rust_port_of_this_checkout() -> None:
     """The ingest is ``cargo xtask vocab ingest`` (UC-6.3), not the removed Python package.
 

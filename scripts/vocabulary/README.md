@@ -58,6 +58,10 @@ for a reproducible run.
 1. `specifications/vocabularies/{att&ck,att&ck.groups,mitigations,datasources,actors}.vocab.toml`
 2. The opentide bundle + `data/specifications.lock.json`
 
+It does not write specifications' generated `vocabularies/index.json`: run
+`python3 scripts/vocabulary_index.py` in that checkout afterwards, as the workflow does, or
+specifications' CI fails on the stale index.
+
 It never writes a schema pin. New keys open the next minor contract (for example
 `actors::1.2`), and the run reports it as an unpinned contract for the vocab
 fields schema pin files reference (`att&ck`, `actors`, `datasources`). A shipped

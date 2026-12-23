@@ -130,6 +130,9 @@ jobs:
         run: |
           set -euo pipefail
           cargo xtask vocab ingest --apply | tee "$RUNNER_TEMP/ingest-summary.txt"
+          # specifications' CI holds vocabularies/index.json (key counts, contracts) to the files
+          # the ingest just wrote (its RFC 0009); the next step commits it with them.
+          python3 specifications/scripts/vocabulary_index.py
 
       - name: Open specifications PR
         if: steps.skip.outputs.skip != 'true' && steps.app.outputs.token != ''
