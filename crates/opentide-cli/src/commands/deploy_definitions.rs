@@ -370,7 +370,12 @@ fn owned_by_record(
         return Ok(BTreeMap::new());
     }
     let workspace = search.workspace;
-    let record = FalcoRecord::load(workspace.fs().as_ref(), workspace.root(), &tenant.name)?;
+    let root = workspace.root();
+    let record =
+        FalcoRecord::load(workspace.fs().as_ref(), root, &tenant.name).map_err(|error| {
+            let dir = opentide_workspace::state::inflight::falco_record_dir(root);
+            crate::commands::deploy_send::slashed_record(error, root, &dir, &tenant.name)
+        })?;
     Ok(record
         .entries
         .iter()

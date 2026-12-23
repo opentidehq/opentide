@@ -2089,3 +2089,239 @@ fn a_broken_file_does_not_refuse_a_full_run_for_another_platform() {
     assert_eq!(text(changes[0], "uuid"), DATADOG_RULE, "{out}");
     assert!(sent(&rt, &server).is_empty(), "nothing is sent");
 }
+
+/// The `[[macros]]` entry of the ownership tests, and its condition.
+const OWNED: &str =
+    "[[macros]]\nname = \"noisy_shell\"\ncondition = \"proc.name = bash\"\ntenants = [\"eu3\"]\n";
+const OWNED_CONDITION: &str = "proc.name = bash";
+const INFLIGHT: &str = ".opentide/inflight/sysdig-falco/eu3.json";
+
+/// The inflight record that lists `noisy_shell` as id 7 at version 1, staged
+/// by change 41, written as the tenant's record; its text.
+fn inflight(ws: &Path) -> String {
+    let text = serde_json::to_string_pretty(&json!({
+        "entries": [{
+            "append": false,
+            "changes": [{
+                "number": 41,
+                "platform": "github",
+                "recorded_at": "2026-12-21T10:15:00+00:00",
+                "url": "https://github.com/o/r/pull/41",
+            }],
+            "id": "7",
+            "kind": "macro",
+            "name": "noisy_shell",
+            "version": 1,
+        }],
+        "schema": "sysdig.falco.inflight::1.0",
+        "tenant": "eu3",
+    }))
+    .unwrap();
+    std::fs::create_dir_all(ws.join(INFLIGHT).parent().unwrap()).unwrap();
+    std::fs::write(ws.join(INFLIGHT), &text).unwrap();
+    text
+}
+
+/// The tenant holds `noisy_shell` as macro *id* with *condition*.
+fn holding(id: i64, condition: &str) -> Tenant {
+    let tenant = Tenant::new();
+    tenant.hold(
+        "macro",
+        id,
+        "noisy_shell",
+        false,
+        json!({"condition": condition}),
+    );
+    tenant
+}
+
+/// The requests that write: everything but the reads.
+fn writes(rt: &tokio::runtime::Runtime, server: &MockServer) -> Vec<String> {
+    sent(rt, server)
+        .into_iter()
+        .filter(|line| !line.starts_with("GET "))
+        .collect()
+}
+
+/// The `error` of the `noisy_shell` row.
+fn owned_error(document: &Json) -> String {
+    let row = rows(document, "results")
+        .into_iter()
+        .find(|row| text(row, "name") == "noisy_shell")
+        .unwrap_or_else(|| panic!("{}", document.to_compact()));
+    text(row, "error").to_owned()
+}
+
+/// deployment-state 1.33: a production run updates an entry the inflight
+/// record lists, by the record's id, records it in the state file, and leaves
+/// the record as it was.
+#[test]
+fn a_record_owned_entry_is_updated_by_the_records_id_and_written_into_the_state_file() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let record = inflight(ws.path());
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["entries"][0]["id"], "7", "{recorded}");
+    assert_eq!(recorded["entries"][0]["version"], 2, "{recorded}");
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+}
+
+/// An owned entry the tenant already holds as the file has it gets no write,
+/// and is still written into the state file.
+#[test]
+fn a_record_owned_entry_that_is_unchanged_is_still_written_into_the_state_file() {
+    let tenant = holding(7, OWNED_CONDITION);
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let record = inflight(ws.path());
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(
+        writes(&rt, &server).is_empty(),
+        "{:?}",
+        writes(&rt, &server)
+    );
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["entries"][0]["id"], "7", "{recorded}");
+    assert_eq!(recorded["entries"][0]["name"], "noisy_shell", "{recorded}");
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+}
+
+/// An entry whose changes the forge reports all closed is not the
+/// workspace's: its name is taken, and nothing is written.
+#[test]
+fn a_record_entry_whose_changes_are_all_closed_is_refused_as_name_taken() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    inflight(ws.path());
+    std::fs::write(
+        ws.path().join("states.json"),
+        r#"{"github": {"41": "closed"}}"#,
+    )
+    .unwrap();
+    let (code, document, err) = json_run(ws.path(), &["--change-states", "states.json"]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let error = owned_error(&document);
+    assert!(error.starts_with("sysdig_falco_name_taken:"), "{error}");
+    assert!(
+        writes(&rt, &server).is_empty(),
+        "{:?}",
+        writes(&rt, &server)
+    );
+    assert!(state(ws.path()).is_none());
+}
+
+/// The record binds by id: the name under another id, the recorded one gone,
+/// is someone else's.
+#[test]
+fn a_record_owned_name_under_another_id_is_refused_as_name_taken() {
+    let tenant = holding(8, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    inflight(ws.path());
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let error = owned_error(&document);
+    assert!(error.starts_with("sysdig_falco_name_taken:"), "{error}");
+    assert!(sent(&rt, &server).contains(&"GET /api/secure/falco/macros/7".to_owned()));
+    assert!(
+        writes(&rt, &server).is_empty(),
+        "{:?}",
+        writes(&rt, &server)
+    );
+    assert!(state(ws.path()).is_none());
+}
+
+/// A pull request's run cannot persist state, so it does not read the record:
+/// the entry is not bound, and its create is refused as unpersisted.
+#[test]
+fn a_run_that_cannot_persist_state_does_not_own_an_entry_by_the_record() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    inflight(ws.path());
+    let mut argv = vec!["--json"];
+    argv.extend(RUN);
+    let (code, out, err) = cli_in(
+        ws.path(),
+        &argv,
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    );
+    assert_eq!(code, 1, "{out}\n{err}");
+    let error = owned_error(&Json::parse(&out).unwrap());
+    assert!(
+        error.starts_with("deployment_state_unpersisted:"),
+        "{error}"
+    );
+    assert!(
+        writes(&rt, &server).is_empty(),
+        "{:?}",
+        writes(&rt, &server)
+    );
+    assert!(state(ws.path()).is_none());
+}
+
+/// A tenant that accepts no `RELEASE` run has no production: its record
+/// makes nothing owned.
+#[test]
+fn a_preview_only_tenant_does_not_own_an_entry_by_the_record() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&config).unwrap().replace(
+        "name = \"eu3\"\n[tenants.setup]",
+        "name = \"eu3\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]",
+    );
+    std::fs::write(&config, text).unwrap();
+    inflight(ws.path());
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let error = owned_error(&document);
+    assert!(error.starts_with("sysdig_falco_name_taken:"), "{error}");
+    assert!(
+        writes(&rt, &server).is_empty(),
+        "{:?}",
+        writes(&rt, &server)
+    );
+    assert!(state(ws.path()).is_none());
+}
+
+/// A record that does not parse leaves the tenant's ownership unknown: the
+/// run is refused before any request.
+#[test]
+fn a_record_out_of_shape_is_refused_and_nothing_is_sent() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    inflight(ws.path());
+    std::fs::write(ws.path().join(INFLIGHT), "{").unwrap();
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
+    let out = document.to_compact();
+    assert!(out.contains("deployment_state_shape"), "{out}");
+    // The record is named under the workspace, with `/` on every OS.
+    assert!(
+        out.contains(" .opentide/inflight/sysdig-falco/eu3.json ")
+            || out.contains("\".opentide/inflight/sysdig-falco/eu3.json "),
+        "{out}"
+    );
+    assert!(sent(&rt, &server).is_empty(), "nothing is sent");
+    assert!(state(ws.path()).is_none());
+}

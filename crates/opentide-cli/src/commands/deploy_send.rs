@@ -470,6 +470,20 @@ pub fn retire_definitions_refusal(
     }
 }
 
+/// *error* of the record of *tenant* in *dir*, naming the record by its path
+/// under *root* with `/` separators on every OS, not as the OS writes it.
+pub(crate) fn slashed_record(
+    mut error: opentide_workspace::state::shard::StateError,
+    root: &Path,
+    dir: &Path,
+    tenant: &str,
+) -> opentide_workspace::state::shard::StateError {
+    let path = dir.join(format!("{tenant}.json"));
+    let shown = crate::tui::text::slashed(path.strip_prefix(root).unwrap_or(&path));
+    error.message = error.message.replace(&path.display().to_string(), &shown);
+    error
+}
+
 /// What the forge says of a change: the answer a run that can persist state
 /// reads the name-keyed records for ownership with (deployment-state 1.33).
 pub(crate) type Owning<'a> = dyn Fn(&opentide_workspace::state::inflight::Change) -> opentide_workspace::state::fold::Merged

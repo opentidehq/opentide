@@ -325,7 +325,11 @@ fn owned_by_record(
         return Ok(BTreeMap::new());
     }
     let workspace = search.workspace;
-    let record = MacrosRecord::load(workspace.fs().as_ref(), workspace.root(), tenant)?;
+    let root = workspace.root();
+    let record = MacrosRecord::load(workspace.fs().as_ref(), root, tenant).map_err(|error| {
+        let dir = opentide_workspace::state::inflight::macros_record_dir(root);
+        crate::commands::deploy_send::slashed_record(error, root, &dir, tenant)
+    })?;
     Ok(record
         .entries
         .iter()
