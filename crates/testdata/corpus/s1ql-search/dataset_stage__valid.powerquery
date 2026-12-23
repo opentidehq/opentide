@@ -1,0 +1,3 @@
+// prod:dataset_stage valid
+| dataset "config://datatables/hosts.csv"
+| filter tier = 1

@@ -13,12 +13,13 @@
 #[path = "src/catalog_model.rs"]
 mod catalog_model;
 
-use catalog_model::{EnumValue, Field, Function, Operator, Shortcut};
+use catalog_model::{Command, EnumValue, Field, Function, Operator, Shortcut};
 use serde::Deserialize;
 
 const FIELDS: &str = "data/catalogs/s1ql/fields.toml";
 const VALUES: &str = "data/catalogs/s1ql/values.toml";
 const FUNCTIONS: &str = "data/catalogs/s1ql/functions.toml";
+const COMMANDS: &str = "data/catalogs/s1ql/commands.toml";
 const SHORTCUTS: &str = "data/catalogs/s1ql/shortcuts.toml";
 const OPERATORS: &str = "data/catalogs/s1ql/operators.toml";
 
@@ -38,6 +39,12 @@ struct ValuesFile {
 #[derive(Deserialize)]
 struct FunctionsFile {
     function: Vec<Function>,
+}
+
+/// `commands.toml`.
+#[derive(Deserialize)]
+struct CommandsFile {
+    command: Vec<Command>,
 }
 
 /// `shortcuts.toml`.
@@ -65,19 +72,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         toml::from_str(&read(VALUES)?).map_err(|error| format!("{VALUES}: {error}"))?;
     let functions: FunctionsFile =
         toml::from_str(&read(FUNCTIONS)?).map_err(|error| format!("{FUNCTIONS}: {error}"))?;
+    let commands: CommandsFile =
+        toml::from_str(&read(COMMANDS)?).map_err(|error| format!("{COMMANDS}: {error}"))?;
     let shortcuts: ShortcutsFile =
         toml::from_str(&read(SHORTCUTS)?).map_err(|error| format!("{SHORTCUTS}: {error}"))?;
     let operators: OperatorsFile =
         toml::from_str(&read(OPERATORS)?).map_err(|error| format!("{OPERATORS}: {error}"))?;
     datasets.value(
         "s1ql-catalog",
-        &[FIELDS, VALUES, FUNCTIONS, SHORTCUTS, OPERATORS],
+        &[FIELDS, VALUES, FUNCTIONS, SHORTCUTS, OPERATORS, COMMANDS],
         &(
             fields.field,
             values.value,
             functions.function,
             shortcuts.shortcut,
             operators.operator,
+            commands.command,
         ),
     )?;
     Ok(())

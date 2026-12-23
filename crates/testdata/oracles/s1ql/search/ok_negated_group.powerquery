@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | filter !(dst.port.number in (80, 443)) and !(src.process.user = *)

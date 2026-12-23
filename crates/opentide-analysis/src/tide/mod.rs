@@ -114,8 +114,8 @@ pub fn language_for_field_path(path: &[&str]) -> Option<LanguageId> {
 /// Elastic's (`type` and `language`, [`elastic_query_language`]), Sysdig's
 /// `output` and macro conditions, HarfangLab's decomposed YARA rule
 /// (the `yara` module) and its Sigma block (the `harfanglab_sigma` module, assembled
-/// into the document deploy sends); SentinelOne's hunts are PowerQuery, which has no
-/// offline engine (its rule bodies are S1QL, below).
+/// into the document deploy sends), and a hunt's of the platforms whose block has no `query`
+/// ([`hunt_query_language`]: SentinelOne's are S1QL, as its rule bodies are).
 pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<LanguageId> {
     match platform {
         PlatformId::Sentinel | PlatformId::MicrosoftDefender => {
@@ -163,7 +163,8 @@ pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<L
         },
         // A SentinelOne STAR rule's bodies are S1QL 2.0 (s1ql-1.0): the
         // single-event query and each correlation sub-query. A hunt's search
-        // is PowerQuery and no field of the block holds one.
+        // is PowerQuery, which no field of the block holds
+        // (`hunt_query_language`).
         PlatformId::SentinelOne => match field {
             ["condition", "single_event", "query"] => Some(LanguageId::S1ql),
             ["condition", "correlation", "sub_queries", item, "query"]
@@ -505,6 +506,26 @@ pub fn shown_suggestion(source: &str, offset: usize, written: &str) -> String {
 }
 
 impl InjectedQuery {
+    /// Whether the query is a rule block's, not a hunt's search (ADR 0015 §4).
+    pub(crate) fn is_rule(&self) -> bool {
+        self.field_path.first().map(String::as_str) == Some("configurations")
+    }
+
+    /// The setting the query is read under: its platform names the dialect,
+    /// and its place the profile, a rule's or a hunt's (ADR 0015 §4). The
+    /// editor hooks read it whole; the checks add the stack.
+    pub(crate) fn editor_setting(&self) -> Setting<'_> {
+        Setting {
+            platform: &self.platform,
+            profile: if self.is_rule() {
+                Profile::Rule
+            } else {
+                Profile::Search
+            },
+            stack: None,
+        }
+    }
+
     /// The host byte right after what produced inner byte `inner`: the end
     /// of the whole escape for a decoded one (`\u00e9` is six bytes, though
     /// `é` maps onto its first two), else one past [`Self::host_map`]'s byte. `None` past the text's end.
@@ -1384,7 +1405,7 @@ fn engine_findings(
     // A block's query is a rule, a hunt's search is not (ADR 0015 §4);
     // the platform (the block's key, the hunt's `system`) names the
     // dialect.
-    let rule = inj.field_path.first().map(String::as_str) == Some("configurations");
+    let rule = inj.is_rule();
     // Hunts have no tenants; only the rule block's ES|QL is targeted, and
     // the Elastic block's Kibana KQL (its embedded `not` is text from 9.6,
     // #3124; OpenSearch's dashboards run no Kibana).
@@ -1398,9 +1419,8 @@ fn engine_findings(
         .flatten()
         .map(|target| target.to_string());
     let setting = Setting {
-        platform: &inj.platform,
-        profile: if rule { Profile::Rule } else { Profile::Search },
         stack: stack.as_deref(),
+        ..inj.editor_setting()
     };
     // `LanguageId` is non-exhaustive: Tide YAML, a configuration file and a language
     // this crate does not analyse yet have no engine, so no findings or tokens.
@@ -1492,8 +1512,9 @@ fn engine_findings(
         // profile (Sentinel's limits), SPL, ES|QL, CQL (a block's query
         // is a Next-Gen SIEM correlation rule), YARA-L (a hunt with
         // `system: google_secops`, a search), Exabeam (a block's
-        // sequence filter is the `rule` profile) and Datadog (a block's
-        // query is a detection rule's, RFC rfc-datadog-cloud-siem §6.1).
+        // sequence filter is the `rule` profile), Datadog (a block's
+        // query is a detection rule's, RFC rfc-datadog-cloud-siem §6.1) and
+        // S1QL (a hunt is a pipeline, profile `search`).
         _ => {
             let mut r = checked();
             block_findings(configurations, inj, rule, &mut r.diagnostics);
@@ -3148,12 +3169,10 @@ threat:
             PlatformId::Exabeam => Some(LanguageId::Exabeam),
             PlatformId::Datadog => Some(LanguageId::Datadog),
             PlatformId::Elastic => Some(LanguageId::Esql),
-            // Sysdig's query is a block's `condition`, never a hunt's, and
-            // SentinelOne's hunts are PowerQuery (its rule bodies are S1QL).
-            PlatformId::Sysdig
-            | PlatformId::Harfanglab
-            | PlatformId::Bitdefender
-            | PlatformId::SentinelOne => None,
+            // PowerQuery, the search profile of S1QL.
+            PlatformId::SentinelOne => Some(LanguageId::S1ql),
+            // Sysdig's query is a block's `condition`, never a hunt's.
+            PlatformId::Sysdig | PlatformId::Harfanglab | PlatformId::Bitdefender => None,
         };
         for platform in PlatformId::ALL {
             assert_eq!(

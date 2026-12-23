@@ -1,0 +1,1 @@
+- **`validate` refuses a SentinelOne hunt that SentinelOne refuses** ([#4106](https://github.com/opentidehq/opentide/issues/4106)). A `system: sentinel_one` search was not checked: one that holds an unknown command, `sort x desc`, `columns *` or another form SentinelOne answers with HTTP 400 passes `validate` today and fails it now. `opentide explain <code>` says how to write it.

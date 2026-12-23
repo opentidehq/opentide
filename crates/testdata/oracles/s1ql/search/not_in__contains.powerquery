@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' not endpoint.name contains 'lab' | limit 5

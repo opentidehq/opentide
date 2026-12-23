@@ -288,14 +288,23 @@ paths = ["crates/testdata/corpus/datadog/range_bound__valid.datadog"]
 # parser); a file with a pipe is compared on the pipe alone; the rules of PowerQuery pipelines
 # and scheduled rules are not a rule body's concern; s1ql_regex_too_long and
 # s1ql_subquery_too_long have no rule in pq_lint.py.
+#
+# The hunts (profile `search`) are compared too: the probes of crates/testdata/oracles/s1ql/search
+# with pq_lint.py (`paths`, as above), and the queries SentinelOne ran on a tenant with what it
+# answered (pq_live_cases.json, same commit, never vendored). An entry with `cases` lists live
+# cases by id: with no `code`, queries the tenant refuses and the engine does not; with one, an
+# error the engine reports on a query that ran.
 # ---------------------------------------------------------------------------
 
 [[s1ql]]
 id = "s1ql-backtick-quoted-text"
-reason = "pq_lint.py's E_BACKTICK is a regular expression for a backtick-quoted field name: word characters and dots only, next to a comparison, comma or parenthesis. The twin's `` ` cl ` `` is backtick-quoted text with spaces, which it does not match. SentinelOne refuses every backtick outside a string (`Don't understand [`]`, live case backtick-400), and the specification's trigger for s1ql_backtick is a backtick outside a string or comment, so the engine reports it."
+reason = "pq_lint.py's E_BACKTICK is a regular expression for a backtick-quoted field name: word characters and dots only, next to a comparison, comma or parenthesis. The twin's `` ` cl ` `` and the hunt's `` `cost centre` `` are backtick-quoted text with spaces, which it does not match. SentinelOne refuses every backtick outside a string (`Don't understand [`]`, live case backtick-400), and the specification's trigger for s1ql_backtick is a backtick outside a string or comment, so the engine reports it."
 code = "s1ql_backtick"
 rule = "E_BACKTICK"
-paths = ["crates/testdata/conformance/external/s1ql/endpoint-recovery-tampering-subquery-3.broken.s1ql"]
+paths = [
+  "crates/testdata/conformance/external/s1ql/endpoint-recovery-tampering-subquery-3.broken.s1ql",
+  "crates/testdata/corpus/s1ql-search/lookup_column__valid.powerquery",
+]
 
 [[s1ql]]
 id = "s1ql-count-presence-is-unknown-function"
@@ -315,6 +324,94 @@ id = "s1ql-unknown-function-catalogue"
 reason = "pq_lint.py's E_UNKNOWN_FUNCTION fires only for a fixed list of commonly mistaken names (`round`, `coalesce`, `substring`, ...), and for `count(distinct` and `sum(if(`. The engine reports a call to any name outside the functions catalogue (specification, \"The oracle\")."
 code = "s1ql_unknown_function"
 paths = ["crates/testdata/oracles/s1ql/unknown_function_unlisted.s1ql"]
+
+[[s1ql]]
+id = "s1ql-search-unknown-command-catalogue"
+reason = "pq_lint.py's E_HEAD knows one wrong command, `head`. SentinelOne answers any other unknown word after a pipe the same way (`Unknown command [...]`), so the engine reports every word the commands catalogue does not list."
+code = "s1ql_unknown_command"
+rule = "E_HEAD"
+paths = [
+  "crates/testdata/corpus/s1ql-search/unknown_stage__valid.powerquery",
+  "crates/testdata/oracles/s1ql/search/engine_unknown_command.powerquery",
+]
+
+[[s1ql]]
+id = "s1ql-search-unknown-function-catalogue"
+reason = "pq_lint.py's E_UNKNOWN_FUNCTION fires only for a fixed list of commonly mistaken names. The engine reports a call to any name outside the functions catalogue, in a hunt as in a rule body."
+code = "s1ql_unknown_function"
+rule = "E_UNKNOWN_FUNCTION"
+paths = ["crates/testdata/oracles/s1ql/search/engine_unknown_function.powerquery"]
+
+[[s1ql]]
+id = "s1ql-search-presence-outside-count"
+reason = "pq_lint.py's E_COUNT_PRESENCE is a regular expression for `count(field = *)`. The tenant refuses the presence test in a `let` too (live case presence-ternary-in-let-rejected, the same `Don't understand [*]`): `= *` is a filter's form, not an expression's, so the engine reports it in every aggregate, `let` and `columns`."
+code = "s1ql_presence_in_expression"
+rule = "E_COUNT_PRESENCE"
+paths = [
+  "crates/testdata/oracles/s1ql/search/engine_presence_in_expression__let.powerquery",
+  "crates/testdata/oracles/s1ql/search/engine_presence_in_expression__sum.powerquery",
+]
+
+[[s1ql]]
+id = "s1ql-search-contradiction-in-a-subquery"
+reason = "pq_lint.py reads the outermost initial filter only. A subquery or a branch has an initial filter of its own, where two values for one field match nothing for the same reason."
+code = "s1ql_contradiction"
+rule = "E_CONTRADICTION"
+paths = ["crates/testdata/oracles/s1ql/search/engine_contradiction__subquery.powerquery"]
+
+[[s1ql]]
+id = "s1ql-search-bare-star-in-a-branch"
+reason = "pq_lint.py looks for a bare `*` at the start of the text only. A branch or a subquery that starts with one has the same initial filter."
+code = "s1ql_bare_star"
+rule = "E_BARE_STAR"
+paths = ["crates/testdata/oracles/s1ql/search/engine_bare_star__branch.powerquery"]
+
+[[s1ql]]
+id = "s1ql-search-sort-direction-of-a-later-key"
+reason = "pq_lint.py's E_SORT_DIRECTION is a regular expression that reads the first sort key only. `desc` after any key is the same refused form."
+code = "s1ql_sort_direction"
+rule = "E_SORT_DIRECTION"
+paths = [
+  "crates/testdata/corpus/s1ql-search/sort_key__valid.powerquery",
+  "crates/testdata/oracles/s1ql/search/engine_sort_direction__second_key.powerquery",
+]
+
+[[s1ql]]
+id = "s1ql-search-two-last-commands"
+reason = "pq_lint.py's E_COMPARE_POSITION and E_TRANSPOSE_POSITION pass a `compare` that another `compare` follows (and a `transpose` that a `transpose` does). The reference says each must be the last command, and one query takes one `timeshift`, so the first of the two is out of place."
+code = "s1ql_command_position"
+rule = "E_COMPARE_POSITION"
+paths = ["crates/testdata/oracles/s1ql/search/engine_command_position__twice.powerquery"]
+
+[[s1ql]]
+id = "s1ql-live-tenant-state"
+reason = "The tenant refuses these for what it holds, not for how they are written: a lookup table that does not exist, a dataset path that matches none, a column the table lacks. The engine reads no tenant."
+cases = [
+  "dataset-unknown-scheme",
+  "dataset-bare-name-no-scheme",
+  "dataset-missing-table",
+  "lk-by-table-column-on-left",
+  "lk-csv-header-space-lookup",
+]
+
+[[s1ql]]
+id = "s1ql-live-columns-of-a-stage"
+reason = "The tenant refuses a field an earlier stage did not hand on (`undefined field`, a subquery that does not output its key). The engine does not yet know the columns of a record set, and pq_lint.py has no error for it either; a finding here needs that model (what `lookup`, `parse` and `transpose` add included) or it is wrong on valid hunts."
+cases = [
+  "sq-inner-column-must-match",
+  "wildcard-accessor-only-before-group",
+  "union-ungrouped-branch-undefined-field",
+]
+
+[[s1ql]]
+id = "s1ql-live-top-limits"
+reason = "`top` takes four scoring functions and reserves the name `rank`. The specification has no code for either limit, and pq_lint.py has no rule."
+cases = ["top-rejects-percentile-scorer", "top-rank-is-reserved"]
+
+[[s1ql]]
+id = "s1ql-live-field-set-in-let"
+reason = "`any(a, b) = 'x'` is a filter's form; in a `let` the tenant reads `any` as the aggregate and refuses it. The specification has no code for an aggregate outside `group`, and pq_lint.py has no rule."
+cases = ["any-not-allowed-in-let"]
 
 # Sigma: pySigma 2.5.x, the conformance reference of the language
 # (scripts/engine/oracles/sigma/oracle.py; specifications `specs/languages/sigma-1.0.md`,

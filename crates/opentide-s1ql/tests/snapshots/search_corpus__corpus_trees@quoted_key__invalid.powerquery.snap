@@ -1,0 +1,20 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/quoted_key__invalid.powerquery
+---
+QUERY@0..24
+  FIELD@0..19
+    IDENT@0..9 "unmapped."
+    QUOTED_KEY@9..19
+      STRING@9..19 "\"event id\""
+  ERROR@19..20
+    R_BRACK@19..20 "]"
+  WHITESPACE@20..21 " "
+  ERROR@21..22
+    EQ@21..22 "="
+  WHITESPACE@22..23 " "
+  LITERAL@23..24
+    NUMBER@23..24 "4"
+19..19: unexpected
+20..21: unexpected

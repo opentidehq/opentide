@@ -1,0 +1,2 @@
+// prod:sort_key valid
+| sort - event.time, +endpoint.name, len(src.process.name) desc

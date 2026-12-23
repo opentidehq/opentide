@@ -1,0 +1,27 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/where_clause__invalid.powerquery
+---
+QUERY@0..38
+  GROUP_STAGE@0..38
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "group"
+    WHITESPACE@7..8 " "
+    ASSIGNMENT@8..38
+      IDENT@8..11 "big"
+      WHITESPACE@11..12 " "
+      EQ@12..13 "="
+      WHITESPACE@13..14 " "
+      CALL@14..38
+        IDENT@14..17 "sum"
+        ARG_LIST@17..38
+          L_PAREN@17..18 "("
+          FIELD@18..31
+            IDENT@18..31 "tgt.file.size"
+          WHITESPACE@31..32 " "
+          WHERE_CLAUSE@32..37
+            WHERE_KW@32..37 "where"
+          R_PAREN@37..38 ")"
+37..37: expected an expression

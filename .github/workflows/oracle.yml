@@ -3,7 +3,7 @@ name: Oracle
 # CI-only differential oracles (scripts/engine/oracles/README.md). The engine is
 # compared with Microsoft Kusto.Language, Splunk's search parser, Falco's own
 # `falco --validate`, YARA-X (the yara-x wheel), pySigma, VRL's Datadog search grammar, SentinelOne's
-# `pq_lint.py` (S1QL), and the Elastic and
+# `pq_lint.py` and live cases (S1QL), and the Elastic and
 # Lucene parsers (@elastic/esql, EqlBase.g4, Kibana's kuery grammar, Lucene's QueryParser). A disagreement not
 # listed in crates/testdata/oracles/exceptions.toml is a red build, and so is a
 # listed one that is gone. The references never ship: release-pipeline.yml's
@@ -319,9 +319,11 @@ jobs:
 
   s1ql:
     # The corpus, SentinelOne's public rule bodies and the probes through the engine and
-    # SentinelOne's pq_lint.py (Sentinel-One/ai-siem, AGPL-3.0), fetched from
-    # raw.githubusercontent.com at one pinned commit and run only after its SHA-256 checks:
-    # never vendored, never imported (it runs as a child process). No grammar, parser or tenant
+    # SentinelOne's pq_lint.py (Sentinel-One/ai-siem, AGPL-3.0), and the queries SentinelOne ran
+    # on a tenant (pq_live_cases.json, the same repository) through the engine as hunts. Both are
+    # fetched from raw.githubusercontent.com at one pinned commit and used only after their
+    # SHA-256 checks: never vendored, never imported (the linter runs as a child process), and a
+    # report names a case, never its query. No grammar, parser or tenant
     # exists for S1QL, so this linter is the specification's reference
     # (specs/languages/s1ql-1.0.md, "The oracle"). The pins are in
     # scripts/engine/oracles/s1ql/oracle.py and scripts/engine/oracles/README.md.

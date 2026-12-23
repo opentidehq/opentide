@@ -1,0 +1,27 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/by_clause__invalid.powerquery
+---
+QUERY@0..30
+  GROUP_STAGE@0..30
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "group"
+    WHITESPACE@7..8 " "
+    ASSIGNMENT@8..15
+      CALL@8..15
+        IDENT@8..13 "count"
+        ARG_LIST@13..15
+          L_PAREN@13..14 "("
+          R_PAREN@14..15 ")"
+    WHITESPACE@15..16 " "
+    BY_CLAUSE@16..30
+      BY_KW@16..18 "by"
+      WHITESPACE@18..19 " "
+      ASSIGNMENT@19..29
+        FIELD@19..29
+          IDENT@19..29 "event.type"
+      COMMA@29..30 ","
+      ASSIGNMENT@30..30
+30..30: expected a value or `name = value`

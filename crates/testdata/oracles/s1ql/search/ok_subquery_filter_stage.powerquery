@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | filter !(endpoint.name in:anycase (| dataset 'config://datatables/lab_hosts' | columns endpoint.name = host)) | group n = count()

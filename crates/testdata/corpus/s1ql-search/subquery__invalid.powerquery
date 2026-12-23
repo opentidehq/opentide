@@ -1,0 +1,2 @@
+// prod:subquery invalid
+endpoint.name in (event.type = 'Logon' and x = 1)
