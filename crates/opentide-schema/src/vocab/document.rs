@@ -1036,6 +1036,28 @@ seen = 2023-01-02T03:04:05Z
         assert!(!entry.extra.contains_key("name"));
     }
 
+    /// The top-level keys of specifications RFC 0009, a boolean and a table before `[[stages]]`,
+    /// are read whole and item by item, as a user's file and a bundled one are.
+    #[test]
+    fn a_scoped_and_a_deprecated_vocabulary_read_the_same_either_way() {
+        const TEXT: &str = "name = \"V\"\nfield = \"v\"\nscoped = true\n\n[deprecated]\n\
+                            since = \"2026-10-13\"\nsunset = \"2027-04-13\"\nreason = \"r\"\n\n\
+                            [[stages]]\nid = \"a\"\n\n[[keys]]\nname = \"k\"\nversion = \"1.0\"\n\
+                            \"tide.vocab.stages\" = \"a\"\n";
+        static NO_DESCRIPTIONS: Descriptions = Descriptions::new(|| "\n");
+        let whole = Vocabulary::from_file("v.vocab.toml", TEXT).unwrap();
+        assert_eq!(whole.metadata.extra["scoped"], Json::Bool(true));
+        assert_eq!(
+            whole.metadata.extra["deprecated"].to_compact(),
+            r#"{"reason":"r","since":"2026-10-13","sunset":"2027-04-13"}"#
+        );
+        assert_eq!(whole.stage_ids().collect::<Vec<_>>(), ["a"]);
+        assert_eq!(whole.entries["k"].stages, ["a"]);
+        let bundled =
+            Vocabulary::from_bundled_file("v.vocab.toml", TEXT, &NO_DESCRIPTIONS).unwrap();
+        assert_eq!(bundled, whole);
+    }
+
     /// A vocabulary a workspace builds in memory holds a `null` and an integer
     /// past `i64` as they are: a `toml::Table` could hold neither.
     #[test]

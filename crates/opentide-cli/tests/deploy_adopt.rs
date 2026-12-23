@@ -50,6 +50,8 @@ const OTHER: &str = "1900000000000000008";
 const RECORDED: &str = "1900000000000000099";
 /// A recorded id the tenant answers not found.
 const GONE: &str = "1900000000000000066";
+/// A rule the tenant stops answering for once it is written to.
+const DOWN: &str = "1900000000000000055";
 /// Another rule's, bound to it in its own shard.
 const ELSEWHERE_UUID: &str = "00000000-0000-4000-8099-000000000402";
 
@@ -157,6 +159,12 @@ impl Deployer for Fake {
                     (request.rule_id.clone(), request.operation, request.adopt),
                 ));
                 Ok(match target {
+                    Target::Existing(id) if id == DOWN => {
+                        return Err(DeployError::tenant(DeployFailure::new(
+                            "sentinel_one_unreachable",
+                            "the console went away",
+                        )));
+                    }
                     Target::Existing(id) if id == GONE => {
                         Answer::Gone(DeployOutcome::new(None, request.operation))
                     }
@@ -892,6 +900,31 @@ fn an_adoption_is_logged_at_warning_and_leaves_the_exit_code_alone() {
         assert_exit(&run, Status::Completed, ExitCode::Success, place);
         assert_eq!(run.sent.result.get("warnings"), None, "{place}");
     }
+}
+
+/// #4323: a tenant that fails after the rule was adopted still leaves the
+/// adoption in the log, since its id is recorded.
+#[test]
+fn an_adoption_the_tenant_then_fails_on_is_logged_and_recorded() {
+    let run = run_in(
+        &[],
+        ("PREVIEW", "STAGING", None),
+        (true, vec![ids(&[DOWN])]),
+    );
+    let line = line_of(&run.log, "sentinel_one_rule_adopted");
+    assert_eq!(line["level"], "warning", "{line}");
+    assert_eq!(line["rule_id"], DOWN, "{line}");
+    assert_eq!(
+        run.log
+            .lines()
+            .filter(|line| line.contains("sentinel_one_rule_adopted"))
+            .count(),
+        1,
+        "{}",
+        run.log
+    );
+    assert_eq!(run.recorded().as_deref(), Some(DOWN));
+    assert!(run.log.contains("the console went away"), "{}", run.log);
 }
 
 /// A listing that stopped at its page cap is a failed lookup, never "none":
