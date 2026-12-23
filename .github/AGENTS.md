@@ -19,7 +19,7 @@ Each cadence is a workflow of its own (2026-12), so each run's graph shows only 
 |----------|---------|-------|
 | [`ci.yml`](workflows/ci.yml) (**CI**) | a pull request, the merge queue, a push to a base branch, Run workflow | the PR gate and the full tier: `changes`, the Linux jobs, `PR gate`. It calls no other workflow |
 | [`release-check.yml`](workflows/release-check.yml) (**Release check**) | a release pull request, Run workflow, and nightly.yml's call | every package on every target ([`release-pipeline.yml`](workflows/release-pipeline.yml)), Python 3.11-3.15 and the full E2E set |
-| [`nightly.yml`](workflows/nightly.yml) (**Nightly**) | `schedule`, Run workflow | the nightly set, the release check, and the one `report` |
+| [`nightly.yml`](workflows/nightly.yml) (**Nightly**), [`mutants.yml`](workflows/mutants.yml) (**Mutants**), [`engine-fuzz.yml`](workflows/engine-fuzz.yml) (**Fuzzing**), [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) | `schedule`, Run workflow | what no merge waits for ([below](#the-scheduled-workflows)) |
 | [`publish.yml`](workflows/publish.yml) | Run workflow | the release train (below) |
 
 A called workflow's jobs are drawn in the caller's graph on every run, skipped or not: when
@@ -54,7 +54,7 @@ so a failure on a base branch names the pull request that brought it.
 | **PR gate** | `pull_request` into `development`, `train/*`, or the branch below a stacked pull request; `merge_group` (the merge queue, once enabled: below) | Linux only; only the jobs the change needs (below). Budget: 10 minutes; jobs that cannot fit report beside it (`fuzz-pr-select`, `fuzz-pr`, `throughput`) |
 | **Full** | `push` to `main`, `development`, `train/*`; Run workflow on ci.yml | The gate's jobs with every path filter on, Linux only. Target: 10 min |
 | **Release** | A pull request into `development` from `release/*`, or labelled `release`: ci.yml with every path filter on, and **release-check.yml**; Run workflow on release-check.yml | Every package on every target, an install smoke test of each on its OS, the antivirus gate, the publish dry run; Python 3.11-3.15 and the full E2E set. The only pull requests that run macOS and Windows. Not in `PR gate` (below) |
-| **Nightly** | **nightly.yml**: `schedule` (on `development`'s copy); Run workflow on nightly.yml | The nightly set and the release check (below). Never gates; a failure on `development` opens or updates one issue labelled `nightly-failure` (a Run workflow from another branch reports in its summary only), and a pass on `development` closes it |
+| **Scheduled** | nightly.yml, mutants.yml, engine-fuzz.yml, engine-fuzz-weekly.yml: `schedule`, Run workflow | What a push does not: [the scheduled workflows](#the-scheduled-workflows). Never gates |
 
 **What a pull request's change affects.** The files it changes (`git diff base...head`) map to
 areas, first match wins; a file in a workspace crate marks that crate, and the **affected crates**
@@ -172,47 +172,6 @@ on each of 3.11, 3.12, 3.13 and 3.15 (3.14 is ci.yml's `python`), one after anot
 pipeline's own Linux x64 abi3 wheel (`wheels-linux-x64`: nothing else builds one; a uv environment
 each, each Python a log group, a failed one an error annotation naming it), then the `full_set` E2E
 tests on 3.14. It runs whatever else in the pipeline failed, and skips with it.
-
-**The nightly** ([`nightly.yml`](workflows/nightly.yml), its own `schedule`, `11 1 * * *` on
-`development`'s copy; Run workflow on any branch). A push already ran ci.yml's every job on the
-commit, so the nightly runs only what the pushes do not: `engine-test-os` (the workspace's tests on macOS and Windows, built there), `conformance`
-(the cross-SDK suite on three OSes), `elastic-sweep`, `lsp-parity` (`cargo xtask lsp parity --corpus faults`: every fault kind
-through `validate` and the language server, ~4 min of debug binary, so not in `rust-tests`), `lsp-differential`
-(10,000 random edit sequences of `crates/opentide-lsp/tests/incremental_differential.rs`, ~30 min), `clients`
-(informational), `coverage`
-([`coverage.yml`](workflows/coverage.yml)), `benchmarks` ([`bench.yml`](workflows/bench.yml), the
-budgeted Rust benchmarks and the language server's cold start, native and WASI, held to
-`tests/bench/lsp-cold-start.toml`), `throughput-drift` (`scripts/ci/throughput_drift.py`: an instruction count that stayed more than 1% off its budget in each of the last three counted pushes to `development`, the creep the gate's 3% lets through, #2507; it needs `actions: read`), `oracle` ([`oracle.yml`](workflows/oracle.yml): the vendor-parser
-oracles, with the Carbon Black Cloud tenant: its three secrets, passed by name), `platform-e2e` ([`platform-e2e.yml`](workflows/platform-e2e.yml): below, no secret) and `fuzz`
-([`engine-fuzz.yml`](workflows/engine-fuzz.yml): every target on the Rust engine by class, the nightly's one
-fuzz pass: `plan`, a `fuzz` job per shard, `merge` for the corpus, `throughput` (inputs a second per target against its class's `floor_inputs` in `xtask/fuzz.toml`, #2890: a step-summary table and a warning per slow target, never a failure) and `report`, which opens one issue per
-new crash signature and alone holds `issues: write`; below), and the mutation testing of the night's new code (`mutants-plan`, `mutants`,
-`mutants-report`, [`scripts/ci/nightly_mutants.py`](../scripts/ci/nightly_mutants.py),
-[`docs/internal/test-strength.md`](../docs/internal/test-strength.md#every-night): cargo-mutants
-on the Rust lines changed since the commit the last night tested, in up to 16 time-boxed shards,
-the files of the mutants the box did not reach carried to the next night;
-an issue labelled `mutants` per pull request with survivors no issue holds yet; survivors never
-fail the nightly; `mutants-report` writes, `issues`), the **spec gaps** of the proved functions the jobs above leave out (`spec-gaps-plan`, `spec-gaps`, `spec-gaps-report`, `nightly_mutants.py plan|report --kind spec`, #4122, [`docs/internal/test-strength.md`](../docs/internal/test-strength.md): cargo-mutants with `scripts/ci/mutants-spec-cargo.sh` as `$CARGO`, which runs `xtask-verus -p <crate>` before the tests, so a mutant that still verifies and passes them is an issue labelled `mutants` titled "Spec gap"; its own base, `spec-gaps-state`; `spec-gaps-report` writes, `issues`), `verusdoc` (the verified crates' rustdoc with every contract shown, `cargo xtask verusdoc`, uploaded as the `verusdoc` artifact), and `packages`, which calls release-check.yml without the antivirus gate,
-with the job that takes its artifacts: `cli-windows-smoke`
-(the console launcher and Ctrl-C on the `wheels-windows-x64` wheel `packages` built; nothing
-compiles), `!cancelled()` so an unrelated package failure does not skip it. The engine assets
-in vscode-extension are the pipeline's own `vscode-extension` job (the extension's main on this
-run's assets, then its browser tests), so they gate every release, not only the nightly. So every artifact is
-smoke-tested nightly (the pipeline's `smoke` runs the npm local-registry test on the real
-tarballs). `report` waits for every job and opens or comments on the one open issue labelled
-`nightly-failure` with the run's failing jobs, nested ones included (`Packages / Release pipeline
-/ ...`). A nightly on `development` with no failed, timed-out or cancelled job closes that issue,
-with a comment linking the run, when its title is still "Nightly CI failure" (an issue a person
-retitled to track something else stays open); a Run workflow on another branch never closes it.
-
-coverage.yml, bench.yml, oracle.yml and engine-fuzz.yml have
-`workflow_call` and `workflow_dispatch` only (platform-e2e.yml also a `pull_request` on its own paths),
-and release-check.yml no schedule: nightly.yml runs
-them (nightly.yml → release-check.yml → release-pipeline.yml is the deepest, three levels). Each
-job states its own permissions; `mutants-report`, `spec-gaps-report`, `fuzz`, `platform-e2e` and `report` alone hold `issues: write`.
-The engine tests build with a push's features (`changes.py --features`). The schedule runs
-`development`'s copy of the workflows: test a change to the nightly with Run workflow on
-nightly.yml on its branch.
 
 **No byte-for-byte comparison with the Python CLI** (the maintainer's decision, 2026-11-14): golden
 compare and check, golden determinism, the corpora's diffs against the oracle, the MCP replay, the
@@ -341,6 +300,116 @@ Until it is on, the steward's loop in the [`orchestration`](../.agents/skills/or
 skill applies unchanged. Turn it off by unticking **Require merge queue**; the `merge_group`
 trigger stays harmless.
 
+## The scheduled workflows
+
+| Workflow | When (UTC) | What it does | What it files |
+|---|---|---|---|
+| [`nightly.yml`](workflows/nightly.yml) (**Nightly**) | 01:11 every night | What is too slow or too wide for a push: [its jobs](#the-nightlys-jobs) | "Nightly CI failure" |
+| [`mutants.yml`](workflows/mutants.yml) (**Mutants**) | 21:41 every night | Mutates the Rust code that changed since it was last tested | "Mutants CI failure"; survivors, label `mutants` |
+| [`engine-fuzz.yml`](workflows/engine-fuzz.yml) (**Fuzzing**) | 23:11 every night; Sundays 06:23, `weekly` mode | Fuzzes every target; on Sundays the deep run and the bug history | "Fuzzing CI failure"; crashes, label `area:fuzzing` |
+| [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) (**Engine fuzz weekly**) | 04:23 on Sundays | Scores the fuzz replay by mutation; compares the week's corpus with the last release and the vendors' parsers | Labels `fuzz-mutants`, `fuzz-differential` |
+
+The rules, which `tests/test_ci/` holds where it can:
+
+- **They never gate.** No pull request and no push runs them, and `PR gate` checks nothing of
+  theirs. A push ran every job of ci.yml on the commit, so they run only what it does not.
+- **They run `development`'s copy.** Test a change to one with Run workflow on your branch: it
+  reports in its summary, exits red on a failure, and files or closes no issue.
+- **One schedule each.** What nightly.yml calls (`coverage.yml`, `bench.yml`, `oracle.yml`,
+  `platform-e2e.yml`, `release-check.yml`) has none of its own, so its failure is the nightly's.
+- **One issue each for a red run.** The last job, **Report**
+  ([`scripts/ci/run_report.py`](../scripts/ci/run_report.py), label `nightly-failure`), waits for
+  every job. It groups the failed ones by family, called workflows' included, and marks each
+  family new, also failed last time, or did not run last time.
+  It matches the issue by its exact title: retitle one to keep it for something else. A run on
+  `development` that passes closes it; the fuzzing's does so on its schedule only, since a Run
+  workflow may take one target. engine-fuzz-weekly.yml has no such job.
+- **A finding is an issue, not a failure.** A surviving mutant, a crash, a disagreement with
+  another parser: one job files it, deduped by a hidden key, so a known one is never filed twice.
+  A red run means the machinery broke or a floor fell.
+- **Write access is `issues`, for the jobs that file.** Every job states its permissions, and
+  `WRITES` in `tests/test_ci/test_workflows.py` lists each one that writes. A job that runs a
+  corpus's inputs holds no write token.
+- **State is an artifact, never a commit**: the mutants' bases, the corpus, the reach, the bug
+  history. The next run finds it by its artifact's name and branch, so renaming one starts over.
+- **A job that takes another job's artifact runs whatever else in it failed** (`!cancelled()`):
+  the download fails when the artifact is missing.
+
+### The nightly's jobs
+
+| Job | What it checks |
+|---|---|
+| `engine-test-os` | The workspace's tests on macOS and Windows, built there, with a push's features (`changes.py --features`) |
+| `conformance` | The cross-SDK suite on three OSes |
+| `elastic-sweep` | Every public Elastic rule, at a pinned commit: Elasticsearch parses them all, so an engine error is an engine bug |
+| `lsp-parity` | `cargo xtask lsp parity --corpus faults`: every fault kind through `validate` and the language server |
+| `lsp-differential` | 10,000 random edit sequences (`crates/opentide-lsp/tests/incremental_differential.rs`) |
+| `clients` | Real editors' clients against the language server. Informational: never fails the run |
+| `coverage` | [`coverage.yml`](workflows/coverage.yml): [Test strength](#test-strength-uc-x2-844) |
+| `benchmarks` | [`bench.yml`](workflows/bench.yml): the budgeted benchmarks, and the language server's cold start, native and WASI (`tests/bench/lsp-cold-start.toml`) |
+| `throughput-drift` | `scripts/ci/throughput_drift.py`: fails on an instruction count more than 1% over its budget in each of the last three counted pushes (#2507); warns when those off budget are all under |
+| `oracle` | [`oracle.yml`](workflows/oracle.yml): the vendors' own parsers, and the Carbon Black Cloud tenant (its three secrets, passed by name) |
+| `platform-e2e` | [`platform-e2e.yml`](workflows/platform-e2e.yml): Elastic, Splunk and Graylog in containers. No secret. It keeps an issue of its own too |
+| `verusdoc` | The verified crates' rustdoc with every contract shown (`cargo xtask verusdoc`), as an artifact |
+| `packages` | release-check.yml without the antivirus gate: every artifact built, installed and smoke-tested on its OS (npm's from a local registry), and vscode-extension's browser tests on the engine assets. A release runs all of it too |
+| `cli-windows-smoke` | The console launcher and Ctrl-C, on the Windows wheel `packages` built; compiles nothing |
+
+### Mutants
+
+`plan` → `shards` → `survivors`, for two kinds with a base each:
+[`scripts/ci/nightly_mutants.py`](../scripts/ci/nightly_mutants.py). How a night chooses files,
+shards them and files survivors is in
+[`docs/internal/test-strength.md`](../docs/internal/test-strength.md#every-night); how to answer an
+issue, in the [`mutants`](../.agents/skills/mutants/SKILL.md) skill.
+
+- **`tests`** (state `mutants-state`): a mutant that the package's tests do not notice survives.
+- **`spec`** (state `spec-gaps-state`, #4122): the functions Verus proves, which `tests` leaves out.
+  `scripts/ci/mutants-spec-cargo.sh` stands in for cargo and proves the crate before its tests; a
+  mutant that passes both is a "Spec gap".
+- A night takes whole files, the newest code first, in at most 16 shards a kind, 100 minutes each.
+  What does not fit is carried to the next night, for 7 days.
+- `xtask` and the fuzz crates are not mutated (`.cargo/mutants.toml`).
+
+### Fuzzing
+
+[ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md), "The nightly". The logic is in
+[`scripts/ci/nightly_fuzz.py`](../scripts/ci/nightly_fuzz.py); `xtask/fuzz.toml` gives each target
+its class. Run workflow takes `minutes`, `targets`, `mode`, `week` and `history-minutes`.
+
+| Job | What it does |
+|---|---|
+| `plan` | Packs the targets by class into shards of 75 minutes at most (`deep` 4 cores × 30 minutes, `structured` 4 × 20, `decoders` 2 × 10; the last two stop on a plateau); finds the branch's newest `fuzz-corpus` |
+| `engine` | Builds `xtask` and the instrumented engine, once for every shard |
+| `fuzz` | Eight shards at a time: `cargo xtask fuzz run` from the carried corpus, `cmin`, `triage --json`. A crash does not fail its shard |
+| `merge` | The next night's corpus (`fuzz-corpus`, 30 days): a target's from its shard, else the last night's |
+| `throughput` | Inputs a second against each class's `floor_inputs` (#2890). Warns, never fails |
+| `reach` | Replays the corpus under cargo llvm-cov and holds each crate to `xtask/coverage.toml`'s `[fuzz]` floors and the last night's reach (#2763). A fall fails; `fuzz-reach` is uploaded all the same |
+| `report` | One issue per crash signature that no open issue holds |
+| `history` | Weekly mode: puts each fixed bug of `crates/opentide-fuzz/history/*.patch` back in a temporary worktree and times the engine to its first crash, 30 minutes at most (`scripts/ci/fuzz_history.py`) |
+| `history-report` | Weekly mode: adds the times to `fuzz-history` (90 days); one open issue per bug not found, commented on when it repeats |
+
+The weekly mode uses the same `fuzz`, `merge` and `report`, so there is one corpus. It takes the six
+`deep` targets of this week's row of `xtask/fuzz.toml`'s `[weekly] rotation` (4 cores for 4 hours,
+never cut short) and `session`, `serve` and `mcp` (2 hours), a shard each (#2782).
+
+### Engine fuzz weekly
+
+[`scripts/ci/weekly_fuzz.py`](../scripts/ci/weekly_fuzz.py) (#2783) reads the last `fuzz-corpus`. Run
+workflow takes `per-crate`, `crates`, `per-target` and `replay-filter`.
+
+- **The replay's mutation score** (`plan`, `replay`, `replay-report`): 30 mutants a parser crate, drawn
+  by the week, each judged by the fuzz replay alone
+  ([`test-strength.md`](../docs/internal/test-strength.md#every-week-the-replays-own-score)). A
+  shard first runs a canary mutant the replay must catch. One issue per crate with new survivors, at
+  most 3 a run.
+- **The differentials** (`differential`, `oracles`, `differential-report`): the week's new inputs
+  through the last release and this build (`validate query --json`), and through the oracles that
+  read a feed (oracle.yml's `feed` input). A disagreement warns, never fails. One issue per oracle
+  and signature, at most 3 a run.
+- A signature is the language, the engine's verdict and codes, and the reference's verdict, not the
+  query: two bugs can share one issue, and a closed one hides the later ones.
+- A release moves the pin in `scripts/ci/last_release.toml` (release-management, step 5).
+
 ## The other workflows
 
 - [`publish.yml`](workflows/publish.yml): the release train (below).
@@ -352,50 +421,6 @@ trigger stays harmless.
   it on every package, with trusted publishing (no token; each package's `publish.yml` publisher
   needs **Allow npm dist-tag**, `docs/internal/publishing.md`). publish.yml calls it; Run workflow
   with a version runs it alone, which needs a publisher naming `npm-dist-tags.yml`.
-- [`nightly.yml`](workflows/nightly.yml): the nightly (above), on its own schedule; Run workflow
-  on a branch runs it there (its `report` files issues from `development` only).
-- [`engine-fuzz.yml`](workflows/engine-fuzz.yml) fuzzes every target on the engine
-  ([ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md), "The nightly"), in the nightly
-  (nightly.yml calls it) and on demand (`minutes`, `targets`), no schedule of its own and never on a
-  pull request. Its `weekly` mode (`mode`, `week`, `history-minutes`; [`fuzz-weekly.yml`](workflows/fuzz-weekly.yml)
-  is the Sunday schedule that calls it, because what ci.yml calls has none, and a Run workflow here
-  takes `mode: weekly` too) plans the deep run of #2782 and times the bug history. `scripts/ci/nightly_fuzz.py` (tests: `tests/test_ci/test_nightly_fuzz.py`) holds the
-  logic; `xtask/fuzz.toml` gives each target its class.
-- [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) is what the week adds to the nightly's
-  fuzzing (#2783), on Sundays and on demand (`per-crate`, `crates`, `per-target`,
-  `replay-filter`), never on a pull request, and reads the nightly's `fuzz-corpus` artifact without
-  committing anything. **The replay's mutation score**: `plan` samples each parser crate's mutants (30
-  a crate, by the ISO week: 30 at about 180 s fill a shard's 100-minute box) and packs them into shards
-  as the nightly's are; each `replay` shard first runs a canary mutant the replay must catch, then
-  cargo-mutants over its sample (`--shuffle`), judged by `cargo nextest run -p opentide-fuzz --test replay` over the
-  corpus (`--test-package`, with a baseline of its own: cargo-mutants' would run the mutated crate's
-  tests); `replay-report` lists the survivors and, on development, files one issue per crate with new
-  survivors (at most 3 a run; label `fuzz-mutants`, in the nightly's format and with its dedupe keys). **The differentials**: `differential` renders the week's new corpus entries
-  (`fuzz-render`), compares `validate query --json` of the last release (pinned with its SHA-256 in
-  `scripts/ci/last_release.toml`) and of the current build, and feeds the vendor oracles: `oracles`
-  calls oracle.yml with its `feed` input, which runs only the oracles that read a feed (Kusto.Language,
-  the Elastic and Lucene parsers, YARA-X, Falco) and reports, never fails on, a disagreement; each is a `::warning::` and `differential-report` files one
-  issue per oracle and signature (label `fuzz-differential`, deduped by key, at most 3 a run). The signature is coarse (the language, the engine's verdict and codes, the
-  reference's verdict; not the query's words), so two different bugs that share one are a single issue, and
-  a closed one hides the later ones until its key changes. The two report jobs alone hold `issues: write`. A release
-  moves the pin (release-management, step 5). `scripts/ci/weekly_fuzz.py` holds the logic (tests:
-  `tests/test_ci/test_weekly_fuzz.py`); it reuses `nightly_mutants.py`'s shard packing, `mutants.out`
-  reader, survivor keys and issue format.
-
-  | Job | What | Permissions |
-  |---|---|---|
-  | `plan` | `nightly_fuzz.py plan`: packs the targets into shards of at most 75 minutes by class (`deep` 4 cores × 30 min, `structured` 4 × 20, `decoders` 2 × 10; the last two stop on a plateau), names the run of the newest `fuzz-corpus` artifact on the branch | `actions: read` |
-  | `fuzz` (a matrix of shards, 8 at a time, a time box from the plan) | `cargo xtask fuzz run` from the carried corpus, `cmin`, `triage --json`; a crash is a finding, not a failure; uploads the shard's corpus and triage (the engine's build restores the `fuzz-smoke` sccache family) | `actions: read` |
-  | `merge` | the next night's corpus: a target's from its shard, else the last night's; uploads `fuzz-corpus` (30 days). The grown corpus is never committed | `actions: read` |
-  | `reach` | after `merge`: `nightly_fuzz.py reach` replays the merged corpus under cargo llvm-cov on one runner (`cargo xtask coverage fuzz`, #2763), gates each crate's reach with `coverage gate --fuzz` (the floors and the ratchet of `xtask/coverage.toml`'s `[fuzz]`, the last night's `reach.json` as `--previous`; none the first night: the floors alone), puts the gate's table and a per-target summary (files, lines, crates) in the step summary, and uploads `reach.json` and `reach-by-target/` as `fuzz-reach` (30 days, also when the gate fails). A fall fails the job. It runs the corpus's inputs, so it holds no write token | `actions: read` |
-  | `report` | one issue per crash signature no open `area:fuzzing` issue holds (a hidden marker), labelled `area:fuzzing` and `bug`; files only on `development`, a Run workflow elsewhere prints what it would | `issues: write` |
-  | `history` (weekly mode; a matrix of the bugs, one per `crates/opentide-fuzz/history/*.patch`, held to them by `test_workflows.py`) | `scripts/ci/fuzz_history.py run`: the patch applied in a temporary worktree, its saved inputs removed, the engine built, `fuzz run` on 4 cores with seed 1 until the first crash file or 30 minutes; uploads the time | none beyond `contents: read` |
-  | `history-report` (weekly mode) | `fuzz_history.py report`: this week's times added to `history.json`, carried as the `fuzz-history` artifact (90 days; never committed), the times and the last week's in the summary, and one issue per bug not found (marker `<!-- fuzz-history: N -->` on the last line, one open issue per bug, a comment when it repeats; files only on `development`) | `actions: read`, `issues: write` |
-
-  The weekly plan (`nightly_fuzz.py plan --weekly`) takes the six `deep` targets of this week's row of
-  `xtask/fuzz.toml`'s `[weekly] rotation` (the weeks since the epoch, modulo the three rows: 4 cores × 4 hours, never
-  cut short) and `session`, `serve` and `mcp` (4 × 2 hours), a shard each, and shows the rotation in its summary. It uses the same
-  `fuzz`, `merge` and `report` jobs, so the corpus lineage is one. `classes.rs` holds the rotation to the `deep` class.
 - [`platform-e2e.yml`](workflows/platform-e2e.yml) is the nightly platform end-to-end tier (#735,
   [`scripts/platform_e2e/README.md`](../scripts/platform_e2e/README.md), `docs/internal/test-plan.md`):
   the real `opentide` binary through the whole rule lifecycle, the error paths, lost state, `doctor
@@ -409,8 +434,8 @@ trigger stays harmless.
   Graylog 6.3 and 7.2; `start.sh` from digest-pinned images, the generated secrets masked, `stop.sh` in
   an `if: always()` step, the step table and timings in the job summary, container logs on a failure)
   and `report` (`report.py` merges every job's JSON report into the summary; from `development` it opens
-  or comments on **one** issue, "Nightly platform e2e: failures", label `platform-e2e` (not
-  `nightly-failure`: the nightly's own `report` reads the newest open issue of that label as its own), and closes it on a pass).
+  or comments on **one** issue, "Nightly platform e2e: failures", label `platform-e2e`, and closes
+  it on a pass).
   A step listed as a known failure of its target is reported and does not fail; one that passes
   does. The nightly's `report` lists these jobs' failures too, in its own issue. Only `report` holds
   `issues: write`.
@@ -437,8 +462,7 @@ trigger stays harmless.
   (#841). Read-only (`actions: read`), never on a pull request; not a required check.
 - [`rust-audit.yml`](workflows/rust-audit.yml) runs `cargo audit` on every Rust lock file
   (`git ls-files`) every day, with deny.toml's exceptions, and opens or comments on one issue when it finds an advisory.
-  Its issue job is the only job in any workflow with `issues: write`, and it never runs on a pull
-  request (`tests/test_ci/test_workflows.py`).
+  Its issue job never runs on a pull request (`tests/test_ci/test_workflows.py`).
 - [`oracle.yml`](workflows/oracle.yml) checks the query parsers against Kusto.Language, Splunk,
   Elasticsearch, Lucene, Kibana, Falco, YARA-X, pySigma (every SigmaHQ rule at a pinned commit), VRL's Datadog search grammar and SentinelOne's
   `pq_lint.py` for S1QL (fetched at a pinned commit, its SHA-256 checked, run as a child process)
