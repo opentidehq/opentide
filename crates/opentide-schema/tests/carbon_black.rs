@@ -10,8 +10,9 @@ use opentide_schema::FromNode;
 use opentide_schema::from_node::Context;
 use opentide_schema::node;
 use opentide_schema::objects::platform::carbon_black::{
-    CarbonBlackConfig, Collision, ConfiguredTenant, REMOVED_REPORT_KEY, ReportTarget, Reports,
-    collision_message, configured_tenants, is_removed_report, report_target,
+    CarbonBlackConfig, Collision, ConfiguredTenant, Organization, REMOVED_REPORT_KEY, ReportTarget,
+    Reports, SharedWatchlist, TENANT_WATCHLIST_SHARED, collision_message, configured_tenants,
+    console_key, is_removed_report, organizations, report_target, shared_watchlist_message,
 };
 use opentide_schema::objects::platform::is_superseded;
 use opentide_schema::tree::NodeRef;
@@ -359,5 +360,253 @@ fn a_collision_names_the_other_rules_and_where() {
         message,
         "Carbon Black Cloud rule(s) u-3 also deploy to the report \"T\" in the tenant's \
          watchlist: each rule is its own report, titled with its name"
+    );
+}
+
+/// Two console URLs compare by their scheme and host in any case, without
+/// their trailing `/`s; the path, the query and the fragment as written.
+#[test]
+fn a_console_url_is_compared_without_the_case_of_its_host_or_a_trailing_slash() {
+    for (written, key) in [
+        (
+            "HTTPS://Defense.ConferDeploy.NET",
+            "https://defense.conferdeploy.net",
+        ),
+        ("https://host.example//", "https://host.example"),
+        (
+            "https://Host.example/Api/V1/",
+            "https://host.example/Api/V1",
+        ),
+        ("https://Host.example?Org=A", "https://host.example?Org=A"),
+        ("https://Host.example#Top", "https://host.example#Top"),
+        ("Host.example/", "Host.example"),
+        ("$CBC_URL", "$CBC_URL"),
+        // A secret's newline or white space, which the HTTP client ignores.
+        ("https://host.example\n", "https://host.example"),
+        (" https://host.example/ \r\n", "https://host.example"),
+        ("\thttps://host.example", "https://host.example"),
+        // The scheme's default port, and only that one.
+        ("https://host.example:443", "https://host.example"),
+        ("https://host.example:443/api/", "https://host.example/api"),
+        ("http://host.example:80", "http://host.example"),
+        ("http://host.example:443", "http://host.example:443"),
+        ("https://host.example:8443", "https://host.example:8443"),
+        ("https://host.example:", "https://host.example"),
+        // The host's trailing dot, and an empty userinfo.
+        ("https://host.example.", "https://host.example"),
+        ("https://host.example.:443/", "https://host.example"),
+        ("https://@host.example", "https://host.example"),
+        ("https://user@host.example:443", "https://user@host.example"),
+        // An IPv6 literal's colons are not a port's.
+        ("https://[::1]:443", "https://[::1]"),
+        ("https://[::1]", "https://[::1]"),
+        ("https://[::1]:8443", "https://[::1]:8443"),
+    ] {
+        assert_eq!(console_key(written), key, "{written}");
+    }
+}
+
+fn organization(url: &str, org_key: &str) -> Organization {
+    Organization {
+        url: url.to_owned(),
+        org_key: org_key.to_owned(),
+    }
+}
+
+/// One organization is one console and one `org_key`.
+#[test]
+fn an_organization_is_its_console_and_its_org_key() {
+    let mine = organization("https://host.example/api", "K1");
+    assert!(mine.same(&organization("HTTPS://HOST.example/api/", "K1")));
+    assert!(!mine.same(&organization("https://host.example/api", "K2")));
+    assert!(!mine.same(&organization("https://host.example/api", "k1")));
+    assert!(!mine.same(&organization("https://host.example/API", "K1")));
+    assert!(!mine.same(&organization("https://other.example/api", "K1")));
+    assert!(!mine.same(&organization("http://host.example/api", "K1")));
+    // A secret's trailing newline, in either field, is one organization.
+    assert!(mine.same(&organization("https://host.example:443/api\n", "K1\n")));
+    assert!(mine.same(&organization(" https://host.example./api", " K1 ")));
+}
+
+/// A tenant's organization is read from its `setup`, as written; one without
+/// a name, a `url` or an `org_key` as text has none.
+#[test]
+fn a_tenant_with_a_url_and_an_org_key_has_an_organization() {
+    let platforms = yaml(
+        "carbon_black_cloud:\n  tenants:\n    - name: a\n      setup: {url: $CBC_URL, org_key: K}\n    \
+         - name: b\n      setup: {url: 'https://h'}\n    - name: c\n      setup: {org_key: K}\n    \
+         - setup: {url: 'https://h', org_key: K}\n    - name: d\n    \
+         - name: e\n      setup: {url: 'https://h', org_key: 7}\n",
+    );
+    let found = organizations(Some(platforms.node()));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found["a"], organization("$CBC_URL", "K"));
+    assert!(organizations(None).is_empty());
+    assert!(organizations(Some(yaml("carbon_black_cloud: {tenants: x}").node())).is_empty());
+}
+
+/// A variable reference is one text in either form: `${NAME}` reads as
+/// `$NAME`, as the run resolves both; other text is as written.
+#[test]
+fn a_variable_reference_reads_alike_in_either_form() {
+    let platforms = yaml(
+        "carbon_black_cloud:\n  tenants:\n    - name: a\n      setup: {url: '${CBC_URL}', org_key: \
+         '${CBC_ORG}'}\n    - name: b\n      setup: {url: $CBC_URL, org_key: $CBC_ORG}\n    \
+         - name: c\n      setup: {url: 'x${CBC_URL}', org_key: '${CBC_ORG'}\n",
+    );
+    let found = organizations(Some(platforms.node()));
+    assert_eq!(found["a"], organization("$CBC_URL", "$CBC_ORG"));
+    assert!(found["a"].same(&found["b"]));
+    assert_eq!(found["c"], organization("x${CBC_URL}", "${CBC_ORG"));
+}
+
+fn shared(tenant: &str, other: &str, watchlist: &str) -> SharedWatchlist {
+    SharedWatchlist {
+        tenant: tenant.into(),
+        other: other.into(),
+        watchlist: watchlist.into(),
+    }
+}
+
+/// A block is refused on each two tenants of one organization it reaches and
+/// resolves to one watchlist on.
+#[test]
+fn two_tenants_of_one_organization_may_not_share_a_watchlist() {
+    let prod = tenant("prod", false, Some("W"));
+    let stage = tenant("stage", false, Some("W"));
+    let pair = [prod.clone(), stage.clone()];
+    let one = |_: &str, _: &str| true;
+    assert_eq!(
+        target(None, &[]).shared_watchlists(&pair, &[], one),
+        [shared("prod", "stage", "W")]
+    );
+    // The block's watchlist is both tenants', whatever theirs are.
+    let apart = [
+        tenant("prod", false, Some("A")),
+        tenant("stage", false, Some("B")),
+    ];
+    assert!(
+        target(None, &[])
+            .shared_watchlists(&apart, &[], one)
+            .is_empty()
+    );
+    assert_eq!(
+        target(Some("Block"), &[]).shared_watchlists(&apart, &[], one),
+        [shared("prod", "stage", "Block")]
+    );
+    // Another organization is another report.
+    assert!(
+        target(None, &[])
+            .shared_watchlists(&pair, &[], |_, _| false)
+            .is_empty()
+    );
+    // A manual tenant the block does not list is not reached; listed, it is.
+    let manual = [prod.clone(), tenant("stage", true, Some("W"))];
+    assert!(
+        target(None, &[])
+            .shared_watchlists(&manual, &[], one)
+            .is_empty()
+    );
+    assert_eq!(
+        target(None, &["prod", "stage"]).shared_watchlists(&manual, &[], one),
+        [shared("prod", "stage", "W")]
+    );
+    // A block limited to one of them.
+    assert!(
+        target(None, &["stage"])
+            .shared_watchlists(&pair, &[], one)
+            .is_empty()
+    );
+    // No watchlist anywhere, or no tenant: no report to share.
+    let none = [tenant("a", false, None), tenant("b", false, None)];
+    assert!(
+        target(None, &[])
+            .shared_watchlists(&none, &[], one)
+            .is_empty()
+    );
+    assert!(
+        target(Some("W"), &[])
+            .shared_watchlists(&[], &[], one)
+            .is_empty()
+    );
+    // Three tenants: every pair, in the configuration's order.
+    let three = [prod, stage, tenant("test", false, Some("W"))];
+    assert_eq!(
+        target(None, &[]).shared_watchlists(&three, &[], one),
+        [
+            shared("prod", "stage", "W"),
+            shared("prod", "test", "W"),
+            shared("stage", "test", "W")
+        ]
+    );
+    // Only the pairs of one organization.
+    assert_eq!(
+        target(None, &[]).shared_watchlists(&three, &[], |a, b| a != "stage" && b != "stage"),
+        [shared("prod", "test", "W")]
+    );
+}
+
+/// A modifier that sets the watchlist on one tenant moves its report away, or
+/// onto the other's.
+#[test]
+fn a_modifier_decides_whether_two_tenants_share_a_watchlist() {
+    use opentide_core::json::Json;
+    use opentide_schema::configuration::modifiers::{Scope, read};
+    use opentide_schema::platforms::PlatformId;
+    let set = |watchlist: &str| {
+        let text = format!(
+            r#"[{{"conditions": {{"tenants": ["stage"]}}, "set": {{"watchlist": "{watchlist}"}}}}]"#
+        );
+        let (modifiers, findings) = read(
+            &Json::parse(&text).unwrap(),
+            Scope {
+                platform: Some(PlatformId::CarbonBlackCloud),
+                statuses: None,
+                tenants: None,
+            },
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+        modifiers
+    };
+    let pair = [
+        tenant("prod", false, Some("W")),
+        tenant("stage", false, Some("W")),
+    ];
+    let one = |_: &str, _: &str| true;
+    assert!(
+        target(None, &[])
+            .shared_watchlists(&pair, &set("Staging"), one)
+            .is_empty()
+    );
+    assert_eq!(
+        target(None, &[]).shared_watchlists(&pair, &set("W"), one),
+        [shared("prod", "stage", "W")]
+    );
+}
+
+/// What `carbon_black_tenant_watchlist_shared` says: the watchlist and both
+/// tenants.
+#[test]
+fn a_shared_watchlist_names_both_tenants_and_the_watchlist() {
+    assert_eq!(
+        TENANT_WATCHLIST_SHARED,
+        "carbon_black_tenant_watchlist_shared"
+    );
+    let pair = shared("prod é", "stage", "Règle 😀");
+    assert!(pair.names("prod é"));
+    assert!(pair.names("stage"));
+    assert!(!pair.names("test"));
+    let (message, suggestion) = shared_watchlist_message(&pair);
+    assert_eq!(
+        message,
+        "the Carbon Black Cloud block deploys to the watchlist \"Règle 😀\" on the tenants \
+         \"prod é\" and \"stage\", which are one organization (the same console url and \
+         org_key): both would write one report, so a pull-request run on one would overwrite \
+         the other's report, and retiring its copy would delete it"
+    );
+    assert_eq!(
+        suggestion,
+        "Give one of the tenants its own watchlist (its setup.watchlist, or a modifier that sets \
+         the block's watchlist there), or limit the block's tenants to one of them"
     );
 }

@@ -63,6 +63,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_yara_size`](#bitdefender_yara_size) | A Bitdefender YARA signature is longer than 30,000 characters. |
 | [`carbon_black_report_collision`](#carbon_black_report_collision) | Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach. |
 | [`carbon_black_report_removed`](#carbon_black_report_removed) | A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name. |
+| [`carbon_black_tenant_watchlist_shared`](#carbon_black_tenant_watchlist_shared) | A Carbon Black Cloud block deploys to one watchlist on two tenants of one organization, so both would write one report. |
 | [`cbc_unknown_field`](#cbc_unknown_field) | A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field. |
 | [`chaining_relation_deprecated`](#chaining_relation_deprecated) | A threat's chaining relation is a spelling its schema revision still accepts and a later one removes: `preceeds`, a misspelling of `precedes`, on `threat::1.0`. |
 | [`chaining_relation_unknown`](#chaining_relation_unknown) | A threat's chaining relation is not a relation of the `chaining_relations` contract its schema revision pins. |
@@ -1853,6 +1854,37 @@ configurations:
 ### How to fix
 
 Run `opentide migrate carbon-black-report --apply`, or delete the key. On its next deploy the rule creates its own report and takes its IOC out of the report it shared, which is deleted once its last IOC has left.
+
+## carbon_black_tenant_watchlist_shared
+
+A Carbon Black Cloud block deploys to one watchlist on two tenants of one organization, so both would write one report.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on the rule's `carbon_black_cloud` block (carbon-black-cloud-1.0, 1.10). Two tenants of `platforms/carbon_black_cloud.toml` are of one organization when their `setup.url` (scheme and host in any case; a trailing `/`, surrounding white space, the default port and a host's trailing `.` ignored) and `setup.org_key` are equal; `validate` compares them as written, so two tenants that name the same `$VARIABLE` are equal. A tenant's watchlist is the block's `watchlist`, else its `setup.watchlist`, after the platform's modifiers. A pull-request run on the staging tenant would overwrite production's report, and retiring its copy would delete it. One finding per rule names the first two such tenants and the watchlist. `opentide deploy` refuses the rule on both tenants with the same code, before any write; it compares `url` and `org_key` as the run resolves them, else as written.
+
+### Example
+
+```toml
+# platforms/carbon_black_cloud.toml
+[[tenants]]
+name = "production"
+
+[tenants.setup]
+url = "https://defense.conferdeploy.net"
+org_key = "$CBC_ORG_KEY"
+watchlist = "opentide"
+
+[[tenants]]
+name = "staging"
+
+[tenants.setup]
+url = "https://defense.conferdeploy.net"
+org_key = "$CBC_ORG_KEY"
+watchlist = "opentide"          # the same watchlist
+```
+
+### How to fix
+
+Give one of the tenants its own watchlist (its `setup.watchlist`, or a modifier that sets the block's `watchlist` there), or limit the block's `tenants` to one of them.
 
 ## cbc_unknown_field
 
