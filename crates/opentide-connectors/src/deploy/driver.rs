@@ -1257,6 +1257,9 @@ mod tests {
             Some(StateEffect::Recorded(id)) if id == REMOTE
         ));
         assert_eq!(held(), (Some(REMOTE.to_owned()), vec![first.clone()]));
+        let shard =
+            opentide_workspace::state::shard::state_dir(dir.path()).join(format!("{UUID}.json"));
+        assert!(!shard.exists());
         target.change = Some(&second);
         assert!(apply_state(&target, &StateChange::Keep).is_none());
         assert_eq!(
@@ -1268,8 +1271,6 @@ mod tests {
             Some(StateEffect::Forgotten)
         ));
         assert_eq!(held(), (None, Vec::new()));
-        let shard =
-            opentide_workspace::state::shard::state_dir(dir.path()).join(format!("{UUID}.json"));
         assert!(!shard.exists());
     }
 }

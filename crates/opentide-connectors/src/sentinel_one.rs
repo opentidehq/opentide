@@ -2171,9 +2171,10 @@ impl SentinelOne {
                         return Err(answer(error));
                     }
                     Err(SentinelOneError::NotFound { .. }) => {
-                        // Nothing written: the seam looks the rule up. With
-                        // nothing found, it fails a disable
-                        // `external_id_missing`, which forgets the binding.
+                        // Nothing written: the seam fails with the request's
+                        // recreate refusal, or looks the rule up. With nothing
+                        // found, it fails a disable `external_id_missing`,
+                        // which forgets the binding.
                         return Ok(Sent::Gone(DeployOutcome::new(None, request.operation)));
                     }
                     Err(error) => return Err(answer(error)),
@@ -3425,14 +3426,15 @@ mod tests {
     }
 
     #[test]
-    fn a_pages_total_is_any_whole_number_that_is_not_negative() {
+    fn a_pages_total_is_any_integer_that_fits_u64() {
         for (written, total) in [
             ("0", Some(0)),
             ("9223372036854775807", Some(9_223_372_036_854_775_807)),
             ("9223372036854775808", Some(9_223_372_036_854_775_808)),
             ("18446744073709551615", Some(u64::MAX)),
+            ("18446744073709551616", None),
             ("-1", None),
-            ("1.5", None),
+            ("7.0", None),
             (r#""7""#, None),
         ] {
             let page = json(&format!(
