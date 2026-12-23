@@ -33,11 +33,37 @@ pub struct EnumValue {
     pub summary: String,
 }
 
-/// One function or method (`data/catalogs/s1ql/functions.toml`).
+/// Where a function can be called (`data/catalogs/s1ql/functions.toml`'s `kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FunctionKind {
+    /// Anywhere: the only kind a rule body can call.
+    Scalar,
+    /// On the rows of a group: `group` and `top`.
+    Aggregate,
+    /// On the rows of the result, or on the query's own time range.
+    Window,
+    /// On an array, as a method or by its `array_` name.
+    Array,
+}
+
+/// One command of a hunt's pipeline (`data/catalogs/s1ql/commands.toml`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    /// The name, lower case: `filter`.
+    pub name: String,
+    /// What the command does.
+    pub summary: String,
+}
+
+/// One function or method (`data/catalogs/s1ql/functions.toml`). A name can have a row of several
+/// kinds: `min` is a scalar of two values, an aggregate and a method of an array.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Function {
     /// The name, lower case: `net_ipsubnet`.
     pub name: String,
+    /// Where it can be called.
+    pub kind: FunctionKind,
     /// The fewest arguments (the receiver of a method call is not counted).
     pub min_args: i32,
     /// The most arguments; `-1` is variadic.

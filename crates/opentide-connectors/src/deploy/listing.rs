@@ -18,8 +18,8 @@
 //!   one that waited included, loads again: a rule must not inherit another's
 //!   transient failure. A connector that keeps a failure for the run says so.
 //!   Either it is part of what a listing is (`T` is a `Result`, which every
-//!   caller of the run reads; the shape for `HarfangLab`'s capped and short
-//!   listings, which its connector still caches itself), or
+//!   caller of the run reads: `HarfangLab`'s failed, capped and short
+//!   listings), or
 //!   [`Listings::keep_failure`] holds it beside the listing (Datadog's
 //!   refusals and rate limits: they fail the later lookups by marker, while a
 //!   listing that settles a create or a `404` is still tried).
@@ -217,7 +217,7 @@ impl<T: Clone> Listings<T> {
 
     /// Applies *note* to *tenant*'s listing: the kept one, and that of a
     /// load now running.
-    fn note(&self, tenant: &str, note: impl Fn(&mut T) + Send + 'static) {
+    pub(crate) fn note(&self, tenant: &str, note: impl Fn(&mut T) + Send + 'static) {
         let Some(slot) = self.known(tenant) else {
             return;
         };
@@ -248,6 +248,13 @@ impl<T: Clone> Listings<T> {
     /// ([`Deployer::begin`](crate::connector::Deployer::begin)).
     pub fn invalidate(&self, tenant: &str) {
         locked(&self.tenants).remove(tenant);
+    }
+}
+
+impl<T> Listings<T> {
+    /// [`Listings::invalidate`] for every tenant.
+    pub fn clear(&self) {
+        locked(&self.tenants).clear();
     }
 }
 

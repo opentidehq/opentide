@@ -1440,7 +1440,8 @@ mod tests {
         );
         assert_eq!(ran(".show tables", Kind::Cql), control);
         assert_eq!(ran(".show tables", Kind::Esql), control);
-        // PowerQuery has no engine here: its text must be plain, with no quote,
+        // PowerQuery is a profile of S1QL, which this check does not ask
+        // (`language` names none): its text must be plain, with no quote,
         // `/`, `#`, non-ASCII or unclosed bracket.
         let plain = Ran {
             reparsed: false,

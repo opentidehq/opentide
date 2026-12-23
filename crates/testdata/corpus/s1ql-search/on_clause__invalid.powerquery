@@ -1,0 +1,2 @@
+// prod:on_clause invalid
+| join (a = 1 | group 1 by k), (a = 2 | group 1 by k) on

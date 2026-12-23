@@ -1,0 +1,33 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/method_call__invalid.powerquery
+---
+QUERY@0..42
+  LET_STAGE@0..42
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..5 "let"
+    WHITESPACE@5..6 " "
+    ASSIGNMENT@6..42
+      IDENT@6..7 "n"
+      WHITESPACE@7..8 " "
+      EQ@8..9 "="
+      WHITESPACE@9..10 " "
+      METHOD_CALL@10..42
+        PAREN_EXPR@10..37
+          L_PAREN@10..11 "("
+          ADD_EXPR@11..36
+            FIELD@11..30
+              IDENT@11..30 "src.process.cmdline"
+            WHITESPACE@30..31 " "
+            PLUS@31..32 "+"
+            WHITESPACE@32..33 " "
+            LITERAL@33..36
+              STRING@33..36 "' '"
+          R_PAREN@36..37 ")"
+        IDENT@37..41 ".len"
+        ARG_LIST@41..42
+          L_PAREN@41..42 "("
+42..42: expected an argument
+42..42: missing `)` (expected R_PAREN)

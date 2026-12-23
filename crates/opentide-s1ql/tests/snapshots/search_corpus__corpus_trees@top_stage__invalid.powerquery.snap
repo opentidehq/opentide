@@ -1,0 +1,34 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/top_stage__invalid.powerquery
+---
+QUERY@0..57
+  COMPARISON@0..25
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..25
+      STRING@13..25 "'IP Connect'"
+  WHITESPACE@25..26 "\n"
+  TOP_STAGE@26..57
+    PIPE@26..27 "|"
+    WHITESPACE@27..28 " "
+    COMMAND@28..31 "top"
+    WHITESPACE@31..32 " "
+    ASSIGNMENT@32..39
+      CALL@32..39
+        IDENT@32..37 "count"
+        ARG_LIST@37..39
+          L_PAREN@37..38 "("
+          R_PAREN@38..39 ")"
+    WHITESPACE@39..40 " "
+    BY_CLAUSE@40..57
+      BY_KW@40..42 "by"
+      WHITESPACE@42..43 " "
+      ASSIGNMENT@43..57
+        FIELD@43..57
+          IDENT@43..57 "dst.ip.address"
+31..32: expected the number of rows (expected NUMBER)

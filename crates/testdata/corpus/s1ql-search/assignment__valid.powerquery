@@ -1,0 +1,3 @@
+// prod:assignment valid
+| let a = 1, contains = 2, 'b c' = a + 1, `d` = true
+| columns a, "B" = 'b c'

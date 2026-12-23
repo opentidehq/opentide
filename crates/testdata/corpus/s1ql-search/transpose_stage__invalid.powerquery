@@ -1,0 +1,3 @@
+// prod:transpose_stage invalid
+| group n = count() by event.type
+| transpose event.type limit many

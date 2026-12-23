@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | filter !endpoint.name contains 'lab'

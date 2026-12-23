@@ -1,0 +1,3 @@
+// prod:compare_stage invalid
+| group n = count()
+| compare before =

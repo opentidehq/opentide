@@ -1,0 +1,3 @@
+// prod:subquery valid
+endpoint.name in (event.type = 'Logon' | group 1 by endpoint.name)
+and src.process.user in:anycase (| filter a = 1 | columns src.process.user)

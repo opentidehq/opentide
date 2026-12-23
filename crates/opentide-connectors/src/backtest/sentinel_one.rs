@@ -7,8 +7,8 @@
 //! rule, and writes nothing else: the only requests are the PowerQuery start and
 //! its polls.
 //!
-//! There is no query engine for PowerQuery in the workspace (06b), so nothing is
-//! classified: the plan is always an estimate, and `rows` and `source_events` are
+//! The engine checks PowerQuery but does not classify it (06b), so nothing is
+//! classified here: the plan is always an estimate, and `rows` and `source_events` are
 //! the only requests (`bins` and `native` are refused with fixed text).
 //! `would_deactivate` is not reported (the 2,000,000-entity guardrail is
 //! unverified).
@@ -57,7 +57,7 @@
 //!
 //! The rule's own `| limit N` is the rule's semantics and caps what it matches,
 //! so the result reflects it. The `time_relative_query` note (a text that reads
-//! the clock) cannot be derived here: there is no PowerQuery analysis to say it,
+//! the clock) cannot be derived here: the engine's PowerQuery analysis does not say it,
 //! and the result is an estimate whatever the text says.
 //!
 //! # Orphaned jobs
@@ -662,8 +662,8 @@ fn plain(name: &str) -> bool {
 /// The rule's `text` with the stage that names the event's time and the alert
 /// model's columns, when every name is plain; else the text as it is.
 ///
-/// The text is edited as text because the workspace has no PowerQuery parser to
-/// ask (06b: the plan is always an estimate); the one edit is a stage appended
+/// The text is edited as text, whatever the engine's parser makes of it (06b: the
+/// plan is always an estimate); the one edit is a stage appended
 /// after everything the rule says. So a rule that ends in its own `| columns` or
 /// `| group` hides `event.time` and every row is refused (never counted wrong),
 /// and a `| limit N` of the rule's own is the rule's semantics: it caps its

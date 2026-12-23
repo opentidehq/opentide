@@ -1,0 +1,26 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/lookup_column__invalid.powerquery
+---
+QUERY@0..34
+  LOOKUP_STAGE@0..34
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..8 "lookup"
+    WHITESPACE@8..9 " "
+    LOOKUP_COLUMN@9..16
+      IDENT@9..14 "label"
+      WHITESPACE@14..15 " "
+      EQ@15..16 "="
+    WHITESPACE@16..17 " "
+    COMMA@17..18 ","
+    WHITESPACE@18..19 " "
+    LOOKUP_COLUMN@19..23
+      IDENT@19..23 "tier"
+    WHITESPACE@23..24 " "
+    FROM_KW@24..28 "from"
+    WHITESPACE@28..29 " "
+    SOURCE_NAME@29..34
+      IDENT@29..34 "hosts"
+16..17: expected a column name

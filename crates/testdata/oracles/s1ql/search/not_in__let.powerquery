@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | let real = not endpoint.name contains 'lab' | group n = count() by real

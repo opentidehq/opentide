@@ -1,0 +1,49 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/sort_stage__valid.powerquery
+---
+QUERY@0..65
+  GROUP_STAGE@0..36
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "group"
+    WHITESPACE@7..8 " "
+    ASSIGNMENT@8..19
+      IDENT@8..9 "n"
+      WHITESPACE@9..10 " "
+      EQ@10..11 "="
+      WHITESPACE@11..12 " "
+      CALL@12..19
+        IDENT@12..17 "count"
+        ARG_LIST@17..19
+          L_PAREN@17..18 "("
+          R_PAREN@18..19 ")"
+    WHITESPACE@19..20 " "
+    BY_CLAUSE@20..36
+      BY_KW@20..22 "by"
+      WHITESPACE@22..23 " "
+      ASSIGNMENT@23..36
+        FIELD@23..36
+          IDENT@23..36 "endpoint.name"
+  WHITESPACE@36..37 "\n"
+  SORT_STAGE@37..65
+    PIPE@37..38 "|"
+    WHITESPACE@38..39 " "
+    COMMAND@39..43 "sort"
+    WHITESPACE@43..44 " "
+    SORT_KEY@44..46
+      MINUS@44..45 "-"
+      FIELD@45..46
+        IDENT@45..46 "n"
+    COMMA@46..47 ","
+    WHITESPACE@47..48 " "
+    SORT_KEY@48..61
+      FIELD@48..61
+        IDENT@48..61 "endpoint.name"
+    COMMA@61..62 ","
+    WHITESPACE@62..63 " "
+    SORT_KEY@63..65
+      PLUS@63..64 "+"
+      FIELD@64..65
+        IDENT@64..65 "n"

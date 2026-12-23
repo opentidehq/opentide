@@ -352,9 +352,9 @@ fn standalone_s1ql_matches_tide_sentinel_one_condition() {
 }
 
 /// The two checks of a correlation sub-query apply there and only there, and a hunt's
-/// PowerQuery (here with a pipe, which S1QL refuses) is no S1QL.
+/// pipe, which a rule body refuses, is no finding of the hunt.
 #[test]
-fn a_sub_query_has_its_two_checks_and_a_hunt_is_not_s1ql() {
+fn a_sub_query_has_its_two_checks_and_a_hunt_is_not_read_as_a_rule() {
     let leading_not = "!(event.type = 'Login')";
     let found = sentinel_one_findings(&sentinel_one_rule(leading_not, leading_not));
     assert_eq!(found.len(), 1, "{found:?}");
@@ -372,7 +372,7 @@ fn a_sub_query_has_its_two_checks_and_a_hunt_is_not_s1ql() {
             "query"
         ]
     );
-    // Nothing about the hunt: its pipe is PowerQuery's.
+    // Nothing about the hunt: its pipe starts a stage.
     assert!(
         found.iter().all(|(path, _)| path[0] == "configurations"),
         "{found:?}"
@@ -380,6 +380,93 @@ fn a_sub_query_has_its_two_checks_and_a_hunt_is_not_s1ql() {
     // The same text as a single-event body or a file has no such advice.
     let alone = analyze_raw("queries/not.s1ql", LanguageId::S1ql, leading_not);
     assert!(alone.diagnostics.is_empty(), "{:?}", alone.diagnostics);
+}
+
+/// A SentinelOne rule whose one hunt is `hunt`, a block scalar.
+fn sentinel_one_hunt(hunt: &str) -> String {
+    let rule = sentinel_one_rule("event.type = 'Login'", "event.type = 'Login'");
+    rule.replace("event.type = 'Process Creation' | limit 10", hunt)
+}
+
+/// A hunt of `system: sentinel_one` is read as a `PowerQuery` pipeline: its stages parse, a mistake
+/// of one is a finding at its place in the file, and the same text as a rule body is refused.
+#[test]
+fn a_sentinel_one_hunt_is_checked_as_a_pipeline() {
+    let clean = "event.type = 'Login' | group n = count() by src.process.user | sort -n";
+    assert!(sentinel_one_findings(&sentinel_one_hunt(clean)).is_empty());
+    let body = sentinel_one_findings(&sentinel_one_rule(clean, "event.type = 'Login'"));
+    assert_eq!(body.len(), 1, "{body:?}");
+    assert_eq!(body[0].1.code, codes::S1QL_PIPE_IN_RULE);
+
+    let yaml = sentinel_one_hunt("event.type = 'Login' | sort event.time desc | head 5");
+    let found = sentinel_one_findings(&yaml);
+    let line = yaml
+        .lines()
+        .position(|l| l.contains("| head 5"))
+        .expect("the hunt's line");
+    let text = yaml.lines().nth(line).expect("the line");
+    for ((path, diagnostic), (code, word)) in found.iter().zip([
+        (codes::S1QL_SORT_DIRECTION, "desc"),
+        (codes::S1QL_UNKNOWN_COMMAND, "head"),
+    ]) {
+        assert_eq!(diagnostic.code, code);
+        assert_eq!(
+            path.as_slice(),
+            ["response", "procedure", "searches", "0", "query"]
+        );
+        let at = u32::try_from(text.find(word).expect("the word")).expect("a column");
+        assert_eq!(diagnostic.range.start.line as usize, line);
+        assert_eq!(diagnostic.range.start.character, at);
+        assert_eq!(diagnostic.severity, opentide_analysis::Severity::Error);
+    }
+    assert_eq!(found.len(), 2, "{found:?}");
+    // The two checks of a correlation sub-query are not a hunt's.
+    assert!(sentinel_one_findings(&sentinel_one_hunt("!(event.type = 'Login')")).is_empty());
+}
+
+/// The editor reads a hunt as a pipeline too: its commands are completed and hovered, its tokens
+/// coloured. In a rule body nothing of a pipeline is offered.
+#[test]
+fn the_editor_assists_a_sentinel_one_hunt() {
+    let host = MemoryWorkspace::default();
+    let query = "event.type = 'Login' | group count(event.id) by b";
+    let hunt = sentinel_one_hunt(query);
+    let body = sentinel_one_rule(query, "event.type = 'Login'");
+    let offers = |yaml: &str, label: &str| {
+        let at = yaml.find("group count").expect("the stage");
+        opentide_analysis::completions(&host, LanguageId::TideYaml, yaml, at)
+            .iter()
+            .any(|item| item.label == label)
+    };
+    assert!(offers(&hunt, "columns"));
+    assert!(!offers(&body, "columns"));
+    let hover = |yaml: &str, word: &str| {
+        let at = yaml.find(word).expect("the word");
+        opentide_analysis::hover(&host, LanguageId::TideYaml, yaml, at)
+    };
+    let text = hover(&hunt, "count(").expect("a hover");
+    assert!(text.starts_with("**count**("), "{text}");
+    assert_eq!(hover(&body, "count("), None);
+    let signature = |yaml: &str| {
+        let at = yaml.find("event.id)").expect("the argument");
+        opentide_analysis::signature_help(&host, LanguageId::TideYaml, yaml, at)
+    };
+    assert!(signature(&hunt).is_some());
+    assert!(signature(&body).is_none());
+    let result = analyze_doc(
+        "objects/rules/hunt.yaml",
+        LanguageId::TideYaml,
+        &hunt,
+        &host,
+    );
+    let at = hunt.find("group count").expect("the stage");
+    assert!(
+        result
+            .tokens
+            .iter()
+            .any(|t| t.span.start == at && t.capture == "keyword"),
+        "the command is a keyword"
+    );
 }
 
 /// The same finding on a raw `.sigma` file (the standard dialect) and in the Tide HarfangLab

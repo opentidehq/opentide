@@ -25,6 +25,21 @@ fn all_queries() -> Vec<String> {
     out
 }
 
+/// The fixtures of the hunts (profile `search`).
+fn search_queries() -> Vec<String> {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../testdata/corpus/s1ql-search"
+    );
+    std::fs::read_dir(root)
+        .expect("the corpus")
+        .map(|entry| {
+            let text = std::fs::read_to_string(entry.expect("an entry").path()).expect("a file");
+            text.lines().skip(1).collect::<Vec<_>>().join("\n")
+        })
+        .collect()
+}
+
 #[test]
 fn every_tree_that_parses_conforms_to_the_ungram() {
     let (mut checked, mut bad) = (0, Vec::new());
@@ -56,6 +71,13 @@ fn every_accessor_agrees_with_the_grammar_on_the_trees() {
     let mut visits = Visits::default();
     for query in all_queries() {
         let (root, errors) = opentide_s1ql::debug_syntax(&query);
+        if errors == 0 {
+            visits.merge(ast::exercise(&root, opentide_s1ql::debug_grammar()));
+        }
+    }
+    // The nodes of a pipeline stand only in a hunt.
+    for query in search_queries() {
+        let (root, errors) = opentide_s1ql::debug_syntax_as(&query, true);
         if errors == 0 {
             visits.merge(ast::exercise(&root, opentide_s1ql::debug_grammar()));
         }

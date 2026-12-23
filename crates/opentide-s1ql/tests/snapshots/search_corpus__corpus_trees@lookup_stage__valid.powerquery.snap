@@ -1,0 +1,42 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/lookup_stage__valid.powerquery
+---
+QUERY@0..97
+  COMPARISON@0..25
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..25
+      STRING@13..25 "'IP Connect'"
+  WHITESPACE@25..26 "\n"
+  LOOKUP_STAGE@26..97
+    PIPE@26..27 "|"
+    WHITESPACE@27..28 " "
+    COMMAND@28..34 "lookup"
+    WHITESPACE@34..35 " "
+    LOOKUP_COLUMN@35..40
+      IDENT@35..40 "owner"
+    COMMA@40..41 ","
+    WHITESPACE@41..42 " "
+    LOOKUP_COLUMN@42..53
+      STRING@42..53 "\"Asset tag\""
+    WHITESPACE@53..54 " "
+    FROM_KW@54..58 "from"
+    WHITESPACE@58..59 " "
+    SOURCE_NAME@59..69
+      IDENT@59..69 "assets.csv"
+    WHITESPACE@69..70 " "
+    LOOKUP_BY@70..97
+      BY_KW@70..72 "by"
+      WHITESPACE@72..73 " "
+      LOOKUP_KEY@73..97
+        IDENT@73..80 "address"
+        WHITESPACE@80..81 " "
+        EQ@81..82 "="
+        WHITESPACE@82..83 " "
+        FIELD@83..97
+          IDENT@83..97 "dst.ip.address"

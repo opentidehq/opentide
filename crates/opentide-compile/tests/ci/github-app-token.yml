@@ -502,8 +502,11 @@ jobs:
       group: opentide-deploy-production
       cancel-in-progress: false
       queue: max
+    # pull-requests: read lets the job ask which recorded pull requests
+    # merged (`opentide deploy change-states`, #4438).
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - name: Create GitHub App token
         id: app-token
@@ -540,8 +543,13 @@ jobs:
           echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
       # The tenants' secrets reach the dry run and the deploy alone: the
       # checkout, the install and the write-back never see them.
-      - run: opentide deploy --dry-run --strategy RELEASE --prune
+      # The forge's answers (#4438): which recorded pull requests merged, for
+      # the dry run's and the deploy's reading of the records; when GitHub
+      # cannot be asked, both run without them and the RELEASE fold guesses
+      # from the rule versions.
+      - name: Preview the deploy
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
@@ -569,6 +577,14 @@ jobs:
           SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
           SPLUNK_URL: ${{ secrets.SPLUNK_URL }}
           SYSDIG_SECURE_API_TOKEN: ${{ secrets.SYSDIG_SECURE_API_TOKEN }}
+        run: |
+          change_states="$(git rev-parse --git-path opentide-change-states.json)"
+          if ! opentide deploy change-states --output "$change_states"; then
+            rm -f -- "$change_states"
+            change_states=""
+            echo "change_states_unanswered: the forge was not asked which recorded changes merged; the RELEASE deploy runs without --change-states, and its fold guesses from the rule versions (a closed change whose rule version the default branch reached is folded as merged)." >&2
+          fi
+          opentide deploy --dry-run --strategy RELEASE --prune${change_states:+ --change-states "$change_states"}
       - name: Deploy
         id: deploy
         env:
@@ -599,7 +615,10 @@ jobs:
           SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
           SPLUNK_URL: ${{ secrets.SPLUNK_URL }}
           SYSDIG_SECURE_API_TOKEN: ${{ secrets.SYSDIG_SECURE_API_TOKEN }}
-        run: opentide deploy --strategy RELEASE --prune --skip-unconfigured
+        run: |
+          change_states="$(git rev-parse --git-path opentide-change-states.json)"
+          [ -f "$change_states" ] || change_states=""
+          opentide deploy --strategy RELEASE --prune --skip-unconfigured${change_states:+ --change-states "$change_states"}
       - name: Commit deployment write-backs
         if: ${{ always() && steps.deploy.outcome != 'skipped' }}
         run: |

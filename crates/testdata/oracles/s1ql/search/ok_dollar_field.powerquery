@@ -1,0 +1,1 @@
+$serverHost = 'edge-1' | group n = count() by $serverHost

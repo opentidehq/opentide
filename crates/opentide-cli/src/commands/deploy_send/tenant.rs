@@ -129,6 +129,13 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
             })
             .map(|kept| DeployWarning::new(kept.code, kept.message))
     }
+
+    /// The id the shard of the rule *uuid* binds on this tenant, which row 3c
+    /// keeps: a connector tells it from a binding the inflight id record holds.
+    fn shard_bound(&self, uuid: &str) -> Option<String> {
+        self.sender
+            .with_planning(|planning| planning.shard_bound(&OsFs, uuid, self.platform, self.tenant))
+    }
 }
 
 impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
@@ -172,7 +179,13 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         // Row 3c: a binding this run may not change, whatever the request.
         let kept = out.stored.as_ref().and(self.keep_bound(uuid));
         let request = match kept {
-            Some(warning) => out.request.keeping_bound(warning),
+            Some(warning) => {
+                let request = out.request.keeping_bound(warning);
+                match self.shard_bound(uuid) {
+                    Some(id) => request.with_shard_bound(id),
+                    None => request,
+                }
+            }
             None => out.request,
         };
         let request = if self.adopts {

@@ -1,6 +1,6 @@
 ---
 source: crates/opentide-cli/tests/common/snapshot.rs
-description: deploy.change-states/json/tide-corpus/github-unset
+description: deploy.change-states/json/tide-corpus-change-recorded/github-unset
 ---
 args: opentide --json deploy change-states --forge github --output change-states.json
 exit: 1
