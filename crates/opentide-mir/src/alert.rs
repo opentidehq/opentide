@@ -20,21 +20,7 @@ use crate::form::{columns, is_true, keyed, no_columns, no_terms, none, order, pa
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{json, jsons};
-#[cfg_attr(
-    not(test),
-    expect(
-        clippy::wildcard_imports,
-        reason = "all of it: a module's types, or what reads a part"
-    )
-)]
 use crate::module::*;
-#[cfg_attr(
-    not(test),
-    expect(
-        clippy::wildcard_imports,
-        reason = "all of it: a module's types, or what reads a part"
-    )
-)]
 use crate::shape::*;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]

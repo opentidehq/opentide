@@ -79,9 +79,8 @@ pub open spec fn plan_gives(p: Plan, many: nat, nth: int, then: Option<nat>, n: 
         Plan::Apply { params, .. } => nth == 1 && passes(params, n),
         Plan::Join { on, .. } => nth == 2 + 2 * on.len() && (n == Name::Side("left"@) || n
             == Name::Side("right"@)),
-        Plan::Sequence { steps, .. } => nth < steps.len() && then == Some(
-            1 + steps[nth].by.len(),
-        ) && names_step(steps, n),
+        Plan::Sequence { steps, .. } => nth < steps.len() && then == Some(1 + steps[nth].by.len())
+            && names_step(steps, n),
         Plan::Group { aggs, .. } | Plan::Window { aggs, .. } => gives_values(aggs, many, nth, n),
         Plan::Opaque { call, .. } => gives_answer(call, many, nth, n),
         _ => false,

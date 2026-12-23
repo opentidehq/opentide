@@ -26,10 +26,7 @@ verus! {
 
 /// The roots that a module's plans are.
 pub open spec fn plan_roots(plans: Vec<(String, Plan)>) -> Seq<formal::Part> {
-    Seq::new(
-        plans@.len(),
-        |i: int| formal::Part::Plan(named_plans_of(plans)[i].1),
-    )
+    Seq::new(plans@.len(), |i: int| formal::Part::Plan(named_plans_of(plans)[i].1))
 }
 
 /// Those that the terms of the alert level are.
@@ -77,7 +74,8 @@ pub(crate) proof fn lemma_among(
         let (i, way) = choose|i: int, way: formal::Way|
             0 <= i < roots.len() && #[trigger] part_at(roots[i], way) == Some(of);
         assert(has(all[i]@, way));
-        let k = choose|k: int| 0 <= k < all[i]@.len() && way_of((#[trigger] all[i]@[k]).way@) == way;
+        let k = choose|k: int|
+            0 <= k < all[i]@.len() && way_of((#[trigger] all[i]@[k]).way@) == way;
         assert(all[i]@[k].is_at(roots[i]));
     }
 }
@@ -98,8 +96,11 @@ pub(crate) proof fn lemma_at(m: means::Module, plans: Vec<(String, Plan)>, i: in
 }
 
 /// The number of a plan that a module has.
-pub(crate) proof fn lemma_number(m: means::Module, plans: Vec<(String, Plan)>, name: Seq<char>) -> (i:
-    int)
+pub(crate) proof fn lemma_number(
+    m: means::Module,
+    plans: Vec<(String, Plan)>,
+    name: Seq<char>,
+) -> (i: int)
     requires
         m.plans == named(named_plans_of(plans)),
         opentide_semantics::formed::each_once(first_names(named_plans_of(plans))),

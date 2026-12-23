@@ -177,15 +177,21 @@ proof fn lemma_parts(m: Module, all: Seq<Vec<Found<'_>>>, above: Seq<Vec<Found<'
 {
     hide(part_holds);
     let formal_m = module_of(m);
-    assert forall|of: formal::Part| #[trigger] holds_part(formal_m, of) <==> among(all, of)
-        || among(above, of) by {
+    assert forall|of: formal::Part| #[trigger]
+        holds_part(formal_m, of) <==> among(all, of) || among(above, of) by {
         lemma_holds(formal_m, m.plans, all, above, of);
     }
     if parts_hold(formal_m) {
-        assert forall|of: formal::Part| #[trigger] among(all, of) implies part_holds(formal_m, of) by {
+        assert forall|of: formal::Part| #[trigger] among(all, of) implies part_holds(
+            formal_m,
+            of,
+        ) by {
             assert(holds_part(formal_m, of));
         }
-        assert forall|of: formal::Part| #[trigger] among(above, of) implies part_holds(formal_m, of) by {
+        assert forall|of: formal::Part| #[trigger] among(above, of) implies part_holds(
+            formal_m,
+            of,
+        ) by {
             assert(holds_part(formal_m, of));
         }
     }
@@ -234,7 +240,7 @@ fn lists_well(m: &Module, all: &Vec<Vec<Found<'_>>>) -> Result<(), (usize, usize
 fn alert_well(m: &Module, of: &Alert) -> Result<(), Fault> {
     proof! { assert(terms_of(of.group_by).len() == of.group_by@.len()); }
     let grouped = matches!(of.unit, Unit::Group);
-    if grouped != !of.group_by.is_empty() {
+    if grouped == of.group_by.is_empty() {
         return Err(whole(
             "an alert level has a `group_by` exactly when its unit is a group",
         ));
@@ -323,9 +329,8 @@ proof fn lemma_lists_hold(all: Seq<Vec<Found<'_>>>, o: (Seq<char>, Option<nat>))
 /// What is in one of several lists is in all of them together.
 proof fn lemma_flatten(of: Seq<formal::Opens>, o: (Seq<char>, Option<nat>))
     ensures
-        of.flatten().contains(o) <==> exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).contains(
-            o,
-        ),
+        of.flatten().contains(o) <==> exists|i: int|
+            0 <= i < of.len() && (#[trigger] of[i]).contains(o),
     decreases of.len(),
 {
     if of.len() > 0 {
@@ -508,23 +513,18 @@ proof fn lemma_opens_agree(
 {
     hide(holds_open);
     hide(in_all);
-    assert forall|o: (Seq<char>, Option<nat>)| #[trigger] opens.contains(o) <==> holds_open(
-        module_of(m),
-        o,
-    ) by {
+    assert forall|o: (Seq<char>, Option<nat>)| #[trigger]
+        opens.contains(o) <==> holds_open(module_of(m), o) by {
         lemma_all_opens(m, all, above, o);
     }
-    assert forall|o: (Seq<char>, Option<nat>)| #[trigger] holds_open(module_of(m), o) <==> opens.contains(o) by {
+    assert forall|o: (Seq<char>, Option<nat>)| #[trigger]
+        holds_open(module_of(m), o) <==> opens.contains(o) by {
         lemma_all_opens(m, all, above, o);
     }
 }
 
 /// Where every part follows its rules, every plan that one names is there.
-proof fn lemma_refs_are_there(
-    m: Module,
-    all: Seq<Vec<Found<'_>>>,
-    above: Seq<Vec<Found<'_>>>,
-)
+proof fn lemma_refs_are_there(m: Module, all: Seq<Vec<Found<'_>>>, above: Seq<Vec<Found<'_>>>)
     requires
         is_all(m, all, above),
         parts_hold(module_of(m)),
@@ -784,7 +784,8 @@ proof fn lemma_not_given(
     let n = name_of(free[i]@[0]);
     assert(holds(free[i]@, n));
     reveal(least);
-    assert forall|other: Map<Seq<char>, ISet<given::Name>>| #[trigger] is_free(m, other) implies other[plans@[i].0@].contains(n) by {}
+    assert forall|other: Map<Seq<char>, ISet<given::Name>>| #[trigger]
+        is_free(m, other) implies other[plans@[i].0@].contains(n) by {}
 }
 
 /// The same for a term of the alert level.
@@ -819,10 +820,8 @@ proof fn lemma_alert_lacks(
     assert(alert_roots(alert_parts(rule))[i] == root);
     assert(above[i]@[k].is_at(root));
     assert(part_at(root, way) == Some(of));
-    assert forall|other: Map<Seq<char>, ISet<given::Name>>| #[trigger] is_free(
-        formal_m,
-        other,
-    ) implies needs(formal_m, other, of, n) by {
+    assert forall|other: Map<Seq<char>, ISet<given::Name>>| #[trigger]
+        is_free(formal_m, other) implies needs(formal_m, other, of, n) by {
         if given::named(of) != Some(n) {
             let plan = of->Plan_0->Ref_plan;
             assert(of == ref_to(plan));

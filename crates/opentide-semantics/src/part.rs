@@ -604,7 +604,8 @@ pub open spec fn plan_opens(p: Plan) -> Opens {
             ..
         } => order_opens(order) + open_in(in_order) + open_in(reuse) + open_in(ties) + open_if(
             within,
-        ) + open_if(edge) + until_opens(until) + open_if(settled) + open_in(pick) + open_if(missing) + open_in(list),
+        ) + open_if(edge) + until_opens(until) + open_if(settled) + open_in(pick) + open_if(missing)
+            + open_in(list),
         Plan::Path { min, max, .. } => open_in(min) + open_if(max),
         Plan::Apply { max, past, .. } => open_if(max) + open_if(past),
         _ => Seq::empty(),
@@ -625,7 +626,8 @@ pub open spec fn function_opens(f: Function) -> Opens {
         Function::Lower { case } | Function::Upper { case } => open_in(case),
         Function::Length { unit } | Function::Substring { unit } => open_in(unit),
         Function::Trim { side, .. } => open_in(side),
-        Function::Replace { dialect, case, first } => pattern_opens(dialect) + open_in(case) + open_in(first),
+        Function::Replace { dialect, case, first } => pattern_opens(dialect) + open_in(case)
+            + open_in(first),
         Function::Capture { dialect, case, no_match, all, max, .. } => open_in(dialect) + open_in(
             case,
         ) + open_in(no_match) + open_in(all) + open_if(max),

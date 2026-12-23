@@ -13,10 +13,6 @@ use crate::module::*;
 use crate::part::Part;
 #[cfg(verus_keep_ghost)]
 use crate::part::part_of;
-#[cfg_attr(
-    not(test),
-    expect(clippy::wildcard_imports, reason = "all of it: the small rules")
-)]
 use crate::rules::*;
 #[cfg(verus_keep_ghost)]
 use crate::view::*;

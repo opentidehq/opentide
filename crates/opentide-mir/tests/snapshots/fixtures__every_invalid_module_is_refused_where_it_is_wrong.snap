@@ -1,0 +1,28 @@
+---
+source: crates/opentide-mir/tests/fixtures.rs
+expression: "refused.join(\"\\n\")"
+---
+constant-address: this constant is not of its type: "10.0.0.0/8","type":"ip"
+constant-time: this constant is not of its type: "2026-02-30T00:00:00Z","
+cycle: a plan refers to itself, by way of others or not: {"alert":null,"language"
+edge: a longest time without `edge`: {"node":"sequence","orde
+fill-on-empty: a `fill` without keys has no `on_empty`: {"axis":"t","from":{"con
+from: a limit is set by rule, default or engine: "vendor","value":5},"nod
+letter-case: a key is missing `case`: {"missing":false,"op":"c
+missing-key: a key without `missing_key`: {"aggs":[],"input":{"nam
+missing-outcome: a key is missing `missing`: {"op":"eq","test":{"fiel
+no-such-plan: no plan has this name: {"node":"ref","plan":"ba
+on-empty: a `group` without keys has no `on_empty`: {"aggs":[],"input":{"nam
+once-reads-a-parameter: a plan reads a name that nothing gives it `who`: {"input":{"name":"events
+open-lengths: open values with one `id` have lists of different lengths `m`: {"alert":null,"language"
+open-op: the name of a comparison is expected: {"id":"o","open":["eq","
+open-without-reason: a name is missing here: {"id":"x","open":[1,2]},
+parameter-of-nothing: a plan reads a name that nothing gives it `who`: {"input":{"name":"events
+pending-any-order: `pending` needs `in_order` and no `reuse`: {"in_order":false,"node"
+side-outside-a-join: a plan reads a name that nothing gives it `left`: {"input":{"kind":"inner"
+tokenizer: no tokenizer has this name: {"input":{"name":"events
+two-terms: this key has no place here: 1,"field":"a"}]]}},"prof
+unknown-key: this key has no place here: 5,"name":"events","node"
+unknown-node: there is no such node: "sort"}},"profile":"test
+vendor-function: there is no such function: "kql.parse_path"}]]}},"p
+version: this reads mir 1.0: "2.0","plans":{"main":{"

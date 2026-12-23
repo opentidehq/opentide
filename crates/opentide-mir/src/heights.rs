@@ -192,7 +192,8 @@ proof fn lemma_refers(
     let i = lemma_number(m, plans, place.plan);
     lemma_at(m, plans, i, place.way);
     assert(has(all[i]@, place.way));
-    let k = choose|k: int| 0 <= k < all[i]@.len() && way_of((#[trigger] all[i]@[k]).way@) == place.way;
+    let k = choose|k: int|
+        0 <= k < all[i]@.len() && way_of((#[trigger] all[i]@[k]).way@) == place.way;
     assert(all[i]@[k].is_at(plan_roots(plans)[i]));
     assert(part_of(all[i]@[k].part) == ref_to(plan));
     i
@@ -255,17 +256,21 @@ pub(crate) proof fn lemma_heights(
         each_once(first_names(named_plans_of(plans))),
         gathered(plan_roots(plans), all),
         refs.len() == plans@.len() <= usize::MAX,
-        forall|i: int|
-            0 <= i < plans@.len() ==> are_refs(plans@, all[i]@, (#[trigger] refs[i])@),
+        forall|i: int| 0 <= i < plans@.len() ==> are_refs(plans@, all[i]@, (#[trigger] refs[i])@),
         forall|i: int, name: Seq<char>|
-            0 <= i < plans@.len() && #[trigger] refers(all[i]@, name) ==> m.plans.contains_key(name),
+            0 <= i < plans@.len() && #[trigger] refers(all[i]@, name) ==> m.plans.contains_key(
+                name,
+            ),
         is_order(refs, order),
         order.len() == refs.len(),
         forall|i: int| 0 <= i < refs.len() ==> order.contains(#[trigger] (i as usize)),
     ensures
         no_plan_refers_to_itself(m),
 {
-    let height = Map::new(m.plans.dom(), |name: Seq<char>| place_of(order, number(plans@, name)) as nat);
+    let height = Map::new(
+        m.plans.dom(),
+        |name: Seq<char>| place_of(order, number(plans@, name)) as nat,
+    );
     assert(m.plans.dom().len() == order.len()) by {
         lemma_named(named_plans_of(plans));
     }
@@ -277,8 +282,8 @@ pub(crate) proof fn lemma_heights(
         let p = choose|p: int| 0 <= p < order.len() && order[p] == i as usize;
         assert(order[p] == i);
     }
-    assert forall|place: At, plan: Seq<char>| #[trigger] at(m, place) == Some(#[trigger] ref_to(plan)) implies height[plan]
-        < height[place.plan] by {
+    assert forall|place: At, plan: Seq<char>| #[trigger]
+        at(m, place) == Some(#[trigger] ref_to(plan)) implies height[plan] < height[place.plan] by {
         let i = lemma_refers(m, plans, all, place, plan);
         let j = lemma_number(m, plans, plan);
         lemma_its_number(plans, i);
@@ -331,8 +336,7 @@ pub(crate) proof fn lemma_no_heights(
         each_once(first_names(named_plans_of(plans))),
         gathered(plan_roots(plans), all),
         refs.len() == plans@.len(),
-        forall|i: int|
-            0 <= i < plans@.len() ==> are_refs(plans@, all[i]@, (#[trigger] refs[i])@),
+        forall|i: int| 0 <= i < plans@.len() ==> are_refs(plans@, all[i]@, (#[trigger] refs[i])@),
         forall|height: spec_fn(int) -> nat| !#[trigger] rises(refs, height),
     ensures
         !no_plan_refers_to_itself(m),
@@ -340,7 +344,8 @@ pub(crate) proof fn lemma_no_heights(
     if no_plan_refers_to_itself(m) {
         let height = choose|height: Map<Seq<char>, nat>| #[trigger] is_height(m, height);
         let by_number = |i: int| height[plans@[i].0@];
-        assert forall|i: int, k: int| 0 <= i < refs.len() && 0 <= k < refs[i]@.len() implies by_number(
+        assert forall|i: int, k: int|
+            0 <= i < refs.len() && 0 <= k < refs[i]@.len() implies by_number(
             (#[trigger] refs[i]@[k]) as int,
         ) < by_number(i) by {
             assert(are_refs(plans@, all[i]@, refs[i]@));

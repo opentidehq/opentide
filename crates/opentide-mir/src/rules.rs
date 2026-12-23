@@ -16,11 +16,10 @@ use opentide_semantics::number::fraction;
 use opentide_semantics::value::Value as Means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{scaled, texts, two_to};
-use opentide_semantics::words::{BoxRows, ListKey, PickKind};
+use opentide_semantics::words::{ListKey, PickKind};
 
 use crate::constant::compare;
 use crate::module::*;
-use crate::part::Part;
 #[cfg(verus_keep_ghost)]
 use crate::part::part_of;
 use crate::value::Value;
@@ -44,7 +43,8 @@ pub open spec fn each_well(of: Seq<means::Aggregate>, in_window: bool) -> bool {
 /// An option that always meets something meets it by each candidate.
 proof fn lemma_always<T>(c: means::Choice<T>, f: spec_fn(T) -> bool, i: int)
     requires
-        c matches means::Choice::Open(open) && open.candidates matches Some(all) && 0 <= i < all.len(),
+        c matches means::Choice::Open(open) && open.candidates matches Some(all) && 0 <= i
+            < all.len(),
         !f(c->Open_0.candidates->0[i]),
     ensures
         !formed::always(c, f),
@@ -237,7 +237,7 @@ pub(crate) fn positive(of: &Choice<i64>) -> bool {
             ))]
             while i < all.len() {
                 let it = &all[i];
-                if !(*it > 0) {
+                if *it <= 0 {
                     proof! {
                         reveal(formed::positive);
                         let c = span_of(*of); assert(open_span_of(*open).candidates == Some(amounts_of(*all))); assert(c->Open_0.candidates == Some(amounts_of(*all))); let f = |n: int| n > 0; assert(formed::positive(c) == formed::always(c, f));
@@ -279,7 +279,7 @@ pub(crate) fn always_leads_on(of: &Choice<Value>) -> bool {
             ))]
             while i < all.len() {
                 let it = &all[i];
-                if !(leads_on(it)) {
+                if !leads_on(it) {
                     proof! {
                         reveal(formed::always_leads_on);
                         let c = amount_of(*of); assert(open_amount_of(*open).candidates == Some(constants_of(*all))); assert(c->Open_0.candidates == Some(constants_of(*all))); let f = |v: Means| formed::leads_on(v); assert(formed::always_leads_on(c) == formed::always(c, f));
@@ -321,7 +321,7 @@ pub(crate) fn is_ordered(of: &Choice<Vec<OrderKey>>) -> bool {
             ))]
             while i < all.len() {
                 let it = &all[i];
-                if !(!it.is_empty()) {
+                if it.is_empty() {
                     proof! {
                         reveal(formed::is_ordered);
                         let c = ordering_of(*of); assert(open_ordering_of(*open).candidates == Some(orders_of(*all))); assert(c->Open_0.candidates == Some(orders_of(*all))); let f = |of: Seq<means::OrderKey>| of.len() > 0; assert(formed::is_ordered(c) == formed::always(c, f));
@@ -363,7 +363,7 @@ pub(crate) fn always_is(b: bool, of: &Choice<bool>) -> bool {
             ))]
             while i < all.len() {
                 let it = &all[i];
-                if !(*it == b) {
+                if *it != b {
                     proof! {
                         reveal(formed::always_is);
                         let c = chosen(*of); assert(c->Open_0.candidates == Some(all@)); let f = |v: bool| v == b; assert(formed::always_is(c, b) == formed::always(c, f));
@@ -405,7 +405,7 @@ pub(crate) fn never_pending(of: &Choice<PickKind>) -> bool {
             ))]
             while i < all.len() {
                 let it = &all[i];
-                if !(!matches!(it, PickKind::Pending)) {
+                if matches!(it, PickKind::Pending) {
                     proof! {
                         reveal(formed::never_pending);
                         let c = chosen(*of); assert(c->Open_0.candidates == Some(all@)); let f = |k: PickKind| !(k is Pending); assert(formed::never_pending(c) == formed::always(c, f));
@@ -447,7 +447,7 @@ fn never_each_of(of: &Choice<ListKey>) -> bool {
             ))]
             while i < all.len() {
                 let it = &all[i];
-                if !(!matches!(it, ListKey::Each)) {
+                if matches!(it, ListKey::Each) {
                     proof! {
                         reveal(formed::never_each);
                         let c = chosen(*of); assert(c->Open_0.candidates == Some(all@)); let f = |l: ListKey| !(l is Each); assert(always_not_each(c) == formed::always(c, f));
@@ -489,7 +489,7 @@ pub(crate) fn always_known(own: &Vec<(String, String)>, of: &Choice<String>) -> 
             ))]
             while i < all.len() {
                 let it = &all[i];
-                if !(known_tokenizer(own, it)) {
+                if !known_tokenizer(own, it) {
                     proof! {
                         reveal(formed::always_known);
                         let c = option_of(*of); assert(open_option_of(*open).candidates == Some(names_of(*all))); assert(c->Open_0.candidates == Some(names_of(*all))); let f = |name: Seq<char>| formed::known_tokenizer(named(renames_of(*own)), name); assert(formed::always_known(named(renames_of(*own)), c) == formed::always(c, f));
@@ -522,7 +522,7 @@ pub(crate) fn rows_well(of: &Vec<Vec<Term>>, many: usize) -> bool {
         decreases of@.len() - i,
     ))]
     while i < of.len() {
-        if !(of[i].len() == many) {
+        if of[i].len() != many {
             proof! { reveal(formed::rows_well); }
             proof! { assert(!((rows_of(*of)[i as int]).len() == many)); }
             return false;
@@ -548,7 +548,7 @@ pub(crate) fn updates_well(of: &Vec<(Predicate, Vec<(String, Term)>)>) -> bool {
         decreases of@.len() - i,
     ))]
     while i < of.len() {
-        if !(columns_once(&of[i].1)) {
+        if !columns_once(&of[i].1) {
             proof! { reveal(formed::updates_well); }
             proof! { assert(!(formed::each_once(formed::set_names((updates_of(*of)[i as int]).1)))); }
             return false;
@@ -573,7 +573,7 @@ fn each_aggregate_well(of: &Vec<Aggregate>, in_window: bool) -> bool {
         decreases of@.len() - i,
     ))]
     while i < of.len() {
-        if !(aggregate_well(&of[i], in_window)) {
+        if !aggregate_well(&of[i], in_window) {
             proof! { assert(!(formed::aggregate_well(aggregates_of(*of)[i as int], in_window))); }
             return false;
         }
@@ -1069,19 +1069,25 @@ pub(crate) proof fn lemma_named<T>(of: Seq<(Seq<char>, T)>)
     requires
         formed::each_once(first_names(of)),
     ensures
-        forall|i: int| 0 <= i < of.len() ==> named(of).contains_key((#[trigger] of[i]).0) && named(of)[of[i].0] == of[i].1,
-        forall|name: Seq<char>| #[trigger] named(of).contains_key(name) ==> exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == name,
+        forall|i: int|
+            0 <= i < of.len() ==> named(of).contains_key((#[trigger] of[i]).0) && named(of)[of[i].0]
+                == of[i].1,
+        forall|name: Seq<char>| #[trigger]
+            named(of).contains_key(name) ==> exists|i: int|
+                0 <= i < of.len() && (#[trigger] of[i]).0 == name,
         named(of).dom().len() == of.len(),
 {
     reveal(formed::each_once);
     let names = first_names(of);
     assert(names =~= Seq::new(of.len(), |i: int| of[i].0));
-    assert forall|i: int| 0 <= i < of.len() implies named(of).contains_key((#[trigger] of[i]).0) && named(of)[of[i].0] == of[i].1 by {
+    assert forall|i: int| 0 <= i < of.len() implies named(of).contains_key((#[trigger] of[i]).0)
+        && named(of)[of[i].0] == of[i].1 by {
         lemma_has(of, of[i].0, i);
         let j = choose|j: int| 0 <= j < of.len() && (#[trigger] of[j]).0 == of[i].0;
         assert(names[i] == names[j]);
     }
-    assert forall|name: Seq<char>| #[trigger] named(of).contains_key(name) implies exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == name by {
+    assert forall|name: Seq<char>| #[trigger] named(of).contains_key(name) implies exists|i: int|
+        0 <= i < of.len() && (#[trigger] of[i]).0 == name by {
         if !exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == name {
             lemma_has_not(of, name);
         }

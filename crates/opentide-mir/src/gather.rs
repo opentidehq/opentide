@@ -158,7 +158,8 @@ verus! {
 
 /// Whether some part of these holds an open value.
 pub open spec fn some_holds(all: Seq<Found<'_>>, o: (Seq<char>, Option<nat>)) -> bool {
-    exists|k: int| 0 <= k < all.len() && formal::opens(part_of((#[trigger] all[k]).part)).contains(o)
+    exists|k: int|
+        0 <= k < all.len() && formal::opens(part_of((#[trigger] all[k]).part)).contains(o)
 }
 
 /// What is in one list or the other is in both together.
@@ -167,8 +168,8 @@ pub(crate) proof fn lemma_in_either(a: Opens, b: Opens)
         forall|o: (Seq<char>, Option<nat>)| #[trigger]
             (a + b).contains(o) <==> a.contains(o) || b.contains(o),
 {
-    assert forall|o: (Seq<char>, Option<nat>)| #[trigger] (a + b).contains(o) <==> a.contains(o)
-        || b.contains(o) by {
+    assert forall|o: (Seq<char>, Option<nat>)| #[trigger]
+        (a + b).contains(o) <==> a.contains(o) || b.contains(o) by {
         if a.contains(o) {
             let i = choose|i: int| 0 <= i < a.len() && a[i] == o;
             assert((a + b)[i] == o);

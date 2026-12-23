@@ -11,6 +11,8 @@ use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form::{self, deepest, depth, is_plain};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::each_once;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Word;
@@ -20,6 +22,8 @@ use crate::json::{Json, Kind};
 use crate::json::{json, jsons, lemma_json, members, sized};
 use crate::module::{Choice, Open};
 use crate::moment;
+#[cfg(verus_keep_ghost)]
+use crate::rules::first_names;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::value_of;
@@ -32,14 +36,14 @@ use crate::words::Worded;
 
 /// Something that is wrong with a module's text.
 #[verus_verify]
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct Problem {
     /// The number of the character where it is.
     pub at: usize,
     /// What it is.
     pub says: &'static str,
-    /// The key it is about, where it is about one that is missing.
-    pub key: Option<&'static str>,
+    /// The key or the name it is about, where it is about one.
+    pub name: Option<String>,
 }
 
 /// A problem of a value.
@@ -48,7 +52,7 @@ pub(crate) fn wrong(j: &Json, says: &'static str) -> Problem {
     Problem {
         at: j.at,
         says,
-        key: None,
+        name: None,
     }
 }
 
@@ -58,7 +62,7 @@ pub(crate) fn lacks(j: &Json, key: &'static str) -> Problem {
     Problem {
         at: j.at,
         says: "a key is missing",
-        key: Some(key),
+        name: Some(key.to_string()),
     }
 }
 
@@ -916,6 +920,38 @@ list! {
     word_list[<T: Worded>]() -> T, word, |v: formal::Json| form::word_of::<T>(v), j => form::all_of(json(*j), |v: formal::Json| form::word_of::<T>(v)), v => v, all => all.view()
 }
 
+verus! {
+
+/// What the members of an object give has each name once.
+pub(crate) proof fn lemma_once<T>(
+    j: formal::Json,
+    read: spec_fn(formal::Json) -> Option<T>,
+    before: Seq<(Seq<char>, T)>,
+)
+    requires
+        is_plain(j),
+        j matches formal::Json::Object(of) && before.len() == of.len() && first_members_are(
+            of,
+            read,
+            before,
+        ),
+    ensures
+        each_once(first_names(before)),
+{
+    reveal(is_plain);
+    let of = j->Object_0;
+    reveal(each_once);
+    assert(first_names(before).len() == before.len());
+    assert forall|a: int, b: int| 0 <= a < b < before.len() implies #[trigger] first_names(
+        before,
+    )[a] != #[trigger] first_names(before)[b] by {
+        assert(before[a].0 == of[a].0 && before[b].0 == of[b].0);
+        assert(of[a].0 != of[b].0);
+    }
+}
+
+} // verus!
+
 /// An object whose keys are names: `$item` reads a value, `$read` is what the
 /// definition has for it, `$view` what one is to the definition, and `$views`
 /// what the pairs of them are.
@@ -932,7 +968,7 @@ macro_rules! by_name {
                 $(depth(json(*$j)) <= $deep + 1,)?
             ensures
                 match r {
-                    Ok($all) => $spec == Some(named($views)),
+                    Ok($all) => $spec == Some(named($views)) && each_once(first_names($views)),
                     Err(_) => $spec is None,
                 },
             $(decreases $deep, $rank as int,)?
@@ -976,6 +1012,7 @@ macro_rules! by_name {
             proof! {
                 lemma_sound(*$j);
                 lemma_named(json(*$j), read, before);
+                lemma_once(json(*$j), read, before);
             }
             Ok($all)
         }

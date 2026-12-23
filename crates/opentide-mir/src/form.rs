@@ -12,6 +12,8 @@ use opentide_semantics::canonical::{get, needs_case};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form::{self, depth, readers};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::each_once;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -28,22 +30,10 @@ use crate::constant::{constant, plain};
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{json, jsons, members};
-#[cfg_attr(
-    not(test),
-    expect(
-        clippy::wildcard_imports,
-        reason = "all of it: a module's types, or what reads a part"
-    )
-)]
 use crate::module::*;
 use crate::read::characters;
-#[cfg_attr(
-    not(test),
-    expect(
-        clippy::wildcard_imports,
-        reason = "all of it: a module's types, or what reads a part"
-    )
-)]
+#[cfg(verus_keep_ghost)]
+use crate::rules::first_names;
 use crate::shape::*;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
@@ -900,10 +890,12 @@ none! {
 #[verus_spec(r =>
     ensures
         named(renames_of(r)) == Map::<Text, Text>::empty(),
+        each_once(first_names(renames_of(r))),
 )]
 pub(crate) fn no_renames() -> Vec<(String, String)> {
     let r = Vec::new();
-    proof! { lemma_none_named(renames_of(r)); }
+    proof! { lemma_none_named(renames_of(r)); reveal(each_once);
+    assert(first_names(renames_of(r)).len() == 0); }
     r
 }
 

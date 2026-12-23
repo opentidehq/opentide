@@ -114,9 +114,8 @@ proof fn lemma_more(of: Seq<Name<'_>>, one: Name<'_>)
             holds(of.push(one), n) <==> holds(of, n) || n == name_of(one),
 {
     let all = of.push(one);
-    assert forall|n: formal::Name| #[trigger] holds(all, n) <==> holds(of, n) || n == name_of(
-        one,
-    ) by {
+    assert forall|n: formal::Name| #[trigger]
+        holds(all, n) <==> holds(of, n) || n == name_of(one) by {
         if holds(of, n) {
             let k = choose|k: int| 0 <= k < of.len() && name_of(#[trigger] of[k]) == n;
             assert(all[k] == of[k]);
@@ -201,10 +200,10 @@ fn add_not_given<'a>(
         formal_m.plans == named(named_plans_of(*plans)),
         formal_m.once == names_of(*once).to_set(),
         free@.len() == plans@.len(),
-        forall|name: Seq<char>| part_of(one.part) == #[trigger] ref_to(name) ==> formal_m.plans.contains_key(name),
+        forall|name: Seq<char>| part_of(found.part) == #[trigger] ref_to(name) ==> formal_m.plans.contains_key(name),
     ensures
         forall|n: formal::Name| #[trigger] holds(final(names)@, n)
-            <==> holds(old(names)@, n) || lacks(formal_m, by_name(*plans, free@), part_of(root), *one, n),
+            <==> holds(old(names)@, n) || lacks(formal_m, by_name(*plans, free@), part_of(root), *found, n),
 )]
 fn add_lacked<'a>(
     names: &mut Vec<Name<'a>>,
@@ -212,26 +211,25 @@ fn add_lacked<'a>(
     once: &Vec<String>,
     free: &Vec<Vec<Name<'a>>>,
     root: Part<'a>,
-    one: &Found<'a>,
+    found: &Found<'a>,
 ) {
-    if let Some(n) = named_by(one.part) {
+    proof! { lemma_no_ref(part_of(found.part)); }
+    if let Some(n) = named_by(found.part) {
         proof! { lemma_more(names@, n); }
-        if !is_given(root, &one.way, n) {
+        if !is_given(root, &found.way, n) {
             names.push(n);
         }
-    } else if let Some(name) = plan_named(one.part) {
+    } else if let Some(name) = plan_named(found.part) {
         proof! {
-            assert(part_of(one.part) == ref_to(name@));
+            assert(part_of(found.part) == ref_to(name@));
             let j = lemma_number(formal_m, *plans, name@);
         }
         if !is_among(once, name) {
             if let Some(j) = number_of(plans, name) {
-                add_not_given(names, &free[j], root, &one.way);
+                add_not_given(names, &free[j], root, &found.way);
                 proof! { lemma_by_name(*plans, free@, j as int); }
             }
         }
-    } else {
-        proof! { lemma_no_ref(part_of(one.part)); }
     }
 }
 
@@ -239,10 +237,10 @@ verus! {
 
 /// A part that names no plan is no `ref`.
 proof fn lemma_no_ref(of: part::Part)
-    requires
-        forall|name: Seq<char>| of != #[trigger] ref_to(name),
     ensures
-        !(of matches part::Part::Plan(means::Plan::Ref { .. })),
+        (forall|name: Seq<char>| of != #[trigger] ref_to(name)) ==> !(of matches part::Part::Plan(
+            means::Plan::Ref { .. },
+        )),
 {
     if let part::Part::Plan(means::Plan::Ref { plan }) = of {
         assert(of == ref_to(plan));
@@ -345,8 +343,9 @@ proof fn lemma_one_more(
 {
     reveal(first_lack);
     let (less, more) = (all.take(k), all.take(k + 1));
-    assert forall|n: formal::Name| #[trigger] holds(names, n) <==> exists|l: int|
-        0 <= l < more.len() && lacks(m, free, root, #[trigger] more[l], n) by {
+    assert forall|n: formal::Name| #[trigger]
+        holds(names, n) <==> exists|l: int|
+            0 <= l < more.len() && lacks(m, free, root, #[trigger] more[l], n) by {
         if holds(was, n) {
             let l = choose|l: int|
                 0 <= l < less.len() && lacks(m, free, root, #[trigger] less[l], n);
@@ -434,8 +433,9 @@ proof fn lemma_frame(
             assert(a[plan].contains(n) == b[plan].contains(n));
         }
     }
-    assert forall|n: formal::Name| #[trigger] holds(names, n) <==> exists|k: int|
-        0 <= k < all.len() && lacks(m, b, root, #[trigger] all[k], n) by {
+    assert forall|n: formal::Name| #[trigger]
+        holds(names, n) <==> exists|k: int|
+            0 <= k < all.len() && lacks(m, b, root, #[trigger] all[k], n) by {
         if holds(names, n) {
             let k = choose|k: int| 0 <= k < all.len() && lacks(m, a, root, #[trigger] all[k], n);
             assert(lacks(m, b, root, all[k], n));
@@ -578,8 +578,7 @@ proof fn lemma_not_named(
     requires
         each_once(first_names(named_plans_of(plans))),
         refs.len() == plans@.len(),
-        forall|i: int|
-            0 <= i < plans@.len() ==> are_refs(plans@, all[i]@, (#[trigger] refs[i])@),
+        forall|i: int| 0 <= i < plans@.len() ==> are_refs(plans@, all[i]@, (#[trigger] refs[i])@),
         is_order(refs, order),
         0 <= q <= p < order.len(),
     ensures

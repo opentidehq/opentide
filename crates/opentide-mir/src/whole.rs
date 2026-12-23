@@ -1,4 +1,4 @@
-//! A module as a whole, from its JSON.
+//! A module as a whole, from its text.
 
 use vstd::prelude::*;
 
@@ -7,11 +7,18 @@ use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form::{self, deepest, depth, is_plain, readers, width};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::{each_once, well_formed};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::read_json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 
 use crate::alert::{alert, bounds, no_bounds};
+#[cfg(verus_keep_ghost)]
+use crate::check::named_once;
+use crate::check::{Where, check};
 use crate::form::{no_names, no_renames, plans_by_name, says};
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
@@ -20,10 +27,8 @@ use crate::module::Module;
 #[cfg(verus_keep_ghost)]
 use crate::read::DEEPEST;
 use crate::read::read_text;
-#[cfg_attr(
-    not(test),
-    expect(clippy::wildcard_imports, reason = "all of it: what reads a part")
-)]
+#[cfg(verus_keep_ghost)]
+use crate::rules::first_names;
 use crate::shape::*;
 #[cfg(verus_keep_ghost)]
 use crate::view::*;
@@ -200,7 +205,7 @@ fn plain_depth(j: &Json) -> Result<usize, Problem> {
         depth(json(*j)) <= DEEPEST,
     ensures
         match r {
-            Ok(it) => form::module_of(json(*j)) == Some(module_of(it)),
+            Ok(it) => form::module_of(json(*j)) == Some(module_of(it)) && named_once(it) && sound(*j),
             Err(_) => form::module_of(json(*j)) is None,
         },
 )]
@@ -225,40 +230,113 @@ pub(crate) fn module(j: &Json) -> Result<Module, Problem> {
         "bounds",
         "alert"
     );
+    let language = needed(j, "language")?;
+    let profile = needed(j, "profile")?;
+    let plans = must!(j, "plans", v => plans_by_name(v, deep)?);
+    let once = or!(j, "once", v => names(v)?, no_names());
+    let tokenizers = or!(j, "tokenizers", v => names_by_name(v)?, no_renames());
+    let context = or!(j, "context", v => names(v)?, no_names());
+    let bounds = or!(j, "bounds", v => bounds(v)?, no_bounds());
+    let alert = must!(j, "alert", v => match v.kind {
+        Kind::Null => None,
+        _ => Some(alert(v, deep)?),
+    });
+    proof! {
+        assert(each_once(first_names(named_plans_of(plans))));
+        assert(each_once(first_names(renames_of(tokenizers))));
+    }
     Ok(Module {
-        language: needed(j, "language")?,
-        profile: needed(j, "profile")?,
-        plans: must!(j, "plans", v => plans_by_name(v, deep)?),
-        once: or!(j, "once", v => names(v)?, no_names()),
-        tokenizers: or!(j, "tokenizers", v => names_by_name(v)?, no_renames()),
-        context: or!(j, "context", v => names(v)?, no_names()),
-        bounds: or!(j, "bounds", v => bounds(v)?, no_bounds()),
-        alert: must!(j, "alert", v => match v.kind {
-            Kind::Null => None,
-            _ => Some(alert(v, deep)?),
-        }),
+        language,
+        profile,
+        plans,
+        once,
+        tokenizers,
+        context,
+        bounds,
+        alert,
     })
 }
 
-/// The module that a text writes, when it has the form of one; or the first
-/// place where it has not.
+/// The module that a text writes: the JSON form of a well-formed one, which
+/// nests no deeper than [`DEEPEST`](crate::DEEPEST).
 ///
-/// Whether the names in it are there to be read, and the other rules of
-/// "Validity", is not looked at yet.
+/// # Errors
+///
+/// What is wrong, and where in the text: at least one problem.
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(it) => read_json(text@) matches Some(j) && depth(j) <= DEEPEST && form::module_of(j) == Some(module_of(it)),
-            Err(_) => read_json(text@) matches Some(j) ==> depth(j) > DEEPEST || form::module_of(j) is None,
+            Ok(it) => named_once(it) && writes(text@, module_of(it)),
+            Err(all) => all@.len() > 0 && forall|m: means::Module| !#[trigger] writes(text@, m),
         },
 )]
-pub fn read_form(text: &str) -> Result<Module, Problem> {
+pub fn read(text: &str) -> Result<Module, Vec<Problem>> {
     match read_text(text) {
-        Ok(j) => module(&j),
-        Err(at) => Err(Problem {
+        Ok(j) => match module(&j) {
+            Ok(it) => match check(&it) {
+                Ok(()) => Ok(it),
+                Err(fault) => {
+                    let at = place_of(&j, &fault.place);
+                    Err(only(Problem {
+                        at,
+                        says: fault.says,
+                        name: fault.name,
+                    }))
+                }
+            },
+            Err(problem) => Err(only(problem)),
+        },
+        Err(at) => Err(only(Problem {
             at,
             says: "this is no JSON",
-            key: None,
-        }),
+            name: None,
+        })),
+    }
+}
+
+verus! {
+
+/// Whether a text is the JSON form of a well-formed module that nests no
+/// deeper than what is read.
+pub open spec fn writes(text: Seq<char>, m: means::Module) -> bool {
+    &&& well_formed(m)
+    &&& read_json(text) matches Some(j) && depth(j) <= DEEPEST && form::module_of(j) == Some(m)
+}
+
+} // verus!
+
+/// One problem, as a list.
+#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
+#[verus_spec(r =>
+    ensures
+        r@.len() == 1,
+)]
+fn only(problem: Problem) -> Vec<Problem> {
+    let mut all = Vec::new();
+    all.push(problem);
+    all
+}
+
+/// Where in the text the plan or the alert level is that a fault is in; the
+/// start of the module for a fault in neither.
+#[verus_spec(
+    requires
+        sound(*j),
+)]
+fn place_of(j: &Json, place: &Where) -> usize {
+    let part = match place {
+        Where::Module => None,
+        Where::Plan(i, _) => match find(j, "plans") {
+            Some(plans) => match &plans.kind {
+                Kind::Object(of) if *i < of.len() => Some(&of[*i].1),
+                _ => None,
+            },
+            None => None,
+        },
+        Where::Alert(..) => find(j, "alert"),
+    };
+    match part {
+        Some(part) => part.at,
+        None => j.at,
     }
 }

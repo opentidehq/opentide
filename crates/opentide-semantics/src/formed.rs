@@ -345,8 +345,8 @@ pub open spec fn tells_of_the_answer(of: Part) -> bool {
 /// alone.
 #[verifier::opaque]
 pub open spec fn speaks_of_the_answer(holds: Predicate) -> bool {
-    forall|way: Way|
-        #[trigger] part_at(Part::Predicate(holds), way) matches Some(of) ==> tells_of_the_answer(of)
+    forall|way: Way| #[trigger]
+        part_at(Part::Predicate(holds), way) matches Some(of) ==> tells_of_the_answer(of)
 }
 
 /// Whether a part meets its own rules, and the box in it, if there is one,
@@ -497,8 +497,11 @@ pub open spec fn well_formed(m: Module) -> bool {
     &&& no_plan_refers_to_itself(m)
     &&& names_are_given(m)
     &&& forall|of: Part| #[trigger]
-        holds_part(m, of) ==> part_holds(m, of)
-        // "So their lists have the same length."
+        holds_part(m, of) ==> part_holds(
+            m,
+            of,
+        )
+    // "So their lists have the same length."
     &&& forall|a: (Text, Option<nat>), b: (Text, Option<nat>)| #[trigger]
         holds_open(m, a) && #[trigger] holds_open(m, b) && a.0 == b.0 ==> a.1 == b.1
     &&& forall|a: (Text, Option<nat>)| #[trigger]

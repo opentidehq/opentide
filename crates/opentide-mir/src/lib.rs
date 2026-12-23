@@ -6,8 +6,9 @@
 //! left out; and what a proof must take as given of the standard library is
 //! in `opentide-spec` and `opentide-real`.
 //!
-//! So far it reads JSON: [`read_text`] gives the value a text writes, as RFC
-//! 8259 and the specification say, or the place where it is wrong.
+//! So far it reads and checks a module: [`read`] gives the one a text writes
+//! when it is well formed, or what is wrong and where; [`check`] says whether a
+//! module made in Rust is well formed; and [`read_text`] reads any JSON.
 //!
 //! Verus: out of scope (rule 1): the list of the modules; every function is in them, and proved
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
@@ -15,6 +16,28 @@
     clippy::collapsible_if,
     clippy::collapsible_match,
     reason = "Verus reads no `let` in a condition of several"
+)]
+#![expect(
+    clippy::bool_to_int_with_if,
+    clippy::manual_is_multiple_of,
+    clippy::manual_map,
+    reason = "the function that would do it has no specification, or needs one for its closure"
+)]
+#![expect(
+    clippy::ref_option,
+    clippy::single_match,
+    reason = "each part of a module is read as the formal definition writes it"
+)]
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "all of it: a module's types, or what reads a part"
+    )
+)]
+#![expect(
+    clippy::ptr_arg,
+    reason = "the formal view of a list is that of a `Vec`"
 )]
 #![expect(
     clippy::large_enum_variant,
@@ -59,5 +82,5 @@ pub use read::{DEEPEST, read_text};
 pub use shape::Problem;
 pub use value::Value;
 pub use walk::{Found, all_parts};
-pub use whole::read_form;
+pub use whole::read;
 pub use words::Worded;

@@ -147,7 +147,7 @@ fn walk<'a>(of: Part<'a>, way: &mut Vec<usize>, all: &mut Vec<Found<'a>>) {
         proof! {
             assert(way@ =~= old(way)@);
             assert(all@.take(before.len() as int) =~= before) by {
-                assert forall|k: int| 0 <= k < before.len() implies all@[k] == before[k] by {
+                assert forall|k: int| 0 <= k < before.len() implies #[trigger] all@[k] == before[k] by {
                     assert(all@.take(was.len() as int)[k] == was[k]);
                     assert(was.take(before.len() as int)[k] == before[k]);
                 }

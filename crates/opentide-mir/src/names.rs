@@ -11,7 +11,9 @@ use opentide_semantics::module as means;
 use opentide_semantics::part::{self, aggregate_own, aggregate_parts};
 
 use crate::module::*;
-use crate::part::{Own, Part, aggregate, aggregates, parts};
+#[cfg(verus_keep_ghost)]
+use crate::part::Own;
+use crate::part::{Part, aggregate, aggregates, parts};
 #[cfg(verus_keep_ghost)]
 use crate::part::{owns, part_of};
 #[cfg(verus_keep_ghost)]

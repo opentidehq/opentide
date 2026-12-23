@@ -37,12 +37,7 @@ spec fn stuck(refs: Seq<Vec<usize>>, i: int, order: Seq<usize>) -> bool {
 }
 
 /// Where all that are left refer to one that is left, no height rises.
-proof fn lemma_circle(
-    refs: Seq<Vec<usize>>,
-    order: Seq<usize>,
-    height: spec_fn(int) -> nat,
-    i: int,
-)
+proof fn lemma_circle(refs: Seq<Vec<usize>>, order: Seq<usize>, height: spec_fn(int) -> nat, i: int)
     requires
         in_reach(refs),
         refs.len() <= usize::MAX,
@@ -94,15 +89,16 @@ proof fn lemma_no_more(order: Seq<usize>, many: nat)
 
 /// Whether everything something refers to is there already.
 #[verus_spec(r =>
+    with Ghost(order): Ghost<Seq<usize>>
     requires
         in_reach(refs@),
         i < refs@.len(),
         there@.len() == refs@.len(),
-        forall|j: int| 0 <= j < refs@.len() ==> #[trigger] there@[j] == order@.contains(j as usize),
+        forall|j: int| 0 <= j < refs@.len() ==> #[trigger] there@[j] == order.contains(j as usize),
     ensures
-        r == after(refs@, i as int, order@),
+        r == after(refs@, i as int, order),
 )]
-fn is_ready(refs: &Vec<Vec<usize>>, i: usize, there: &Vec<bool>, order: &Vec<usize>) -> bool {
+fn is_ready(refs: &Vec<Vec<usize>>, i: usize, there: &Vec<bool>) -> bool {
     let own = &refs[i];
     let mut k: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -112,17 +108,17 @@ fn is_ready(refs: &Vec<Vec<usize>>, i: usize, there: &Vec<bool>, order: &Vec<usi
             own@ == refs@[i as int]@,
             in_reach(refs@),
             there@.len() == refs@.len(),
-            forall|j: int| 0 <= j < refs@.len() ==> #[trigger] there@[j] == order@.contains(j as usize),
-            forall|q: int| 0 <= q < k ==> order@.contains(#[trigger] own@[q]),
+            forall|j: int| 0 <= j < refs@.len() ==> #[trigger] there@[j] == order.contains(j as usize),
+            forall|q: int| 0 <= q < k ==> order.contains(#[trigger] own@[q]),
         decreases own@.len() - k,
     ))]
     while k < own.len() {
         proof! { assert(refs@[i as int]@[k as int] < refs@.len()); }
         if !there[own[k]] {
-            proof! { assert(there@[own@[k as int] as int] == order@.contains(own@[k as int])); }
+            proof! { assert(there@[own@[k as int] as int] == order.contains(own@[k as int])); }
             return false;
         }
-        proof! { assert(there@[own@[k as int] as int] == order@.contains(own@[k as int])); }
+        proof! { assert(there@[own@[k as int] as int] == order.contains(own@[k as int])); }
         k += 1;
     }
     true
@@ -183,7 +179,9 @@ pub(crate) fn order(refs: &Vec<Vec<usize>>) -> Option<Vec<usize>> {
         ))]
         while i < many {
             if !there[i] {
-                if is_ready(refs, i, &there, &order) {
+                proof_with! { Ghost(order@) }
+                let ready = is_ready(refs, i, &there);
+                if ready {
                     proof_decl! { let ghost was = order@; }
                     order.push(i);
                     there.set(i, true);

@@ -129,8 +129,7 @@ proof fn lemma_most(of: Parts) -> (n: nat)
 proof fn lemma_joined()
     ensures
         all_finite(Seq::empty()),
-        forall|a: Parts, b: Parts|
-            all_finite(a) && all_finite(b) ==> #[trigger] all_finite(a + b),
+        forall|a: Parts, b: Parts| all_finite(a) && all_finite(b) ==> #[trigger] all_finite(a + b),
 {
     assert forall|a: Parts, b: Parts| all_finite(a) && all_finite(b) implies #[trigger] all_finite(
         a + b,

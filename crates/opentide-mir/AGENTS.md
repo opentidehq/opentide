@@ -20,7 +20,14 @@ would be a hole in this one.
 | `view` | what each type is to the formal definition (`plan_of`, `term_of`, `chosen`, `named`) |
 | `moment`, `address`, `constant` | durations, times, addresses, and the value of a constant |
 | `shape` | what every part is read with: `find`, `Problem`, and the macros `must!`, `may!`, `or!`, `keys_of!`, `list!`, `choice!`, `by_name!` |
-| `form`, `alert`, `whole` | terms, predicates and plans; the alert; the module, `read_form` |
+| `form`, `alert`, `whole` | terms, predicates and plans; the alert; the module; `read`, which reads and checks (M1) |
+| `part`, `walk`, `tall` | the parts a part holds, every part under a root with the way to it, and why that ends |
+| `opened`, `open` | the open values of a part, the alert level and the bounds |
+| `rules`, `well` | the rules of each kind of part |
+| `gathered`, `gather` | every part of a module, and what is asked of all of them |
+| `heights`, `order` | no plan refers to itself: the plans in an order, each after those it names |
+| `names`, `free` | whether a name is given where it stands, and the names each plan still needs |
+| `check` | all of it together: `check`, `Fault` (M3) |
 
 ## Invariants
 
@@ -35,6 +42,9 @@ would be a hole in this one.
   use its contract.
 - A default whose type is part of the recursion (`Reach`, a list of terms) comes from a function
   with a contract (`whole_run`, `no_terms`): written in place, its view is not unfolded.
+
+- A proof over the whole module goes by a lemma that `hide`s what it does not need, and a loop by a
+  small function of its own: `check`'s functions run into the solver's limit otherwise.
 
 ## Test
 
