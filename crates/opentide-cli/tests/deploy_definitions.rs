@@ -2325,3 +2325,126 @@ fn a_record_out_of_shape_is_refused_and_nothing_is_sent() {
     assert!(sent(&rt, &server).is_empty(), "nothing is sent");
     assert!(state(ws.path()).is_none());
 }
+
+/// The dry run's `noisy_shell` row of `changes`.
+fn planned(document: &Json) -> &Json {
+    rows(document, "changes")
+        .into_iter()
+        .find(|row| text(row, "name") == "noisy_shell")
+        .unwrap_or_else(|| panic!("{}", document.to_compact()))
+}
+
+/// The dry run plans an entry the record owns as the real run sends it: an
+/// update by the record's id, not a create, and it reads nothing.
+#[test]
+fn a_dry_run_plans_a_record_owned_entry_as_an_update() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let record = inflight(ws.path());
+    let (code, document, err) = json_run(ws.path(), &["--dry-run"]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let row = planned(&document);
+    assert_eq!(text(row, "action"), "update", "{}", row.to_compact());
+    assert!(sent(&rt, &server).is_empty(), "a dry run sends nothing");
+    assert!(state(ws.path()).is_none());
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+}
+
+/// A dry run that does not read the record (a pull request's) plans the
+/// entry as the create that run would send.
+#[test]
+fn a_dry_run_that_cannot_persist_state_plans_the_entry_as_a_create() {
+    let tenant = holding(7, "proc.name = sh");
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    inflight(ws.path());
+    let mut argv = vec!["--json"];
+    argv.extend(RUN);
+    argv.push("--dry-run");
+    let (code, out, err) = cli_in(
+        ws.path(),
+        &argv,
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ],
+    );
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    let row = planned(&document);
+    assert_eq!(
+        text(row, "action"),
+        "create",
+        "{} ({code})",
+        row.to_compact()
+    );
+}
+
+/// A record that does not read refuses the dry run as it refuses the run.
+#[test]
+fn a_dry_run_refuses_a_record_out_of_shape() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    inflight(ws.path());
+    std::fs::write(ws.path().join(INFLIGHT), "{").unwrap();
+    let (code, document, err) = json_run(ws.path(), &["--dry-run"]);
+    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(
+        document.to_compact().contains("deployment_state_shape"),
+        "{}",
+        document.to_compact()
+    );
+    assert!(sent(&rt, &server).is_empty());
+}
+
+/// The state file wins over the record for the same entry: the state binds
+/// `noisy_shell` as id 7, a stale open change's record lists id 8, and the
+/// update goes to 7.
+#[test]
+fn the_state_file_wins_over_a_stale_record_for_the_same_entry() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "7", "kind": "macro", "name": "noisy_shell", "version": 1}),
+        ],
+    );
+    let text = inflight(ws.path()).replace("\"id\": \"7\"", "\"id\": \"8\"");
+    std::fs::write(ws.path().join(INFLIGHT), text).unwrap();
+    let (code, document, err) = json_run(ws.path(), &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["entries"][0]["id"], "7", "{recorded}");
+}
+
+/// An owned entry is checked against the record's version, as a recorded one
+/// is against the state file's: the tenant holds `noisy_shell` at version 3,
+/// above the record's 1, so the update says the entry was changed there.
+#[test]
+fn a_record_owned_entry_is_checked_against_the_records_version() {
+    let tenant = holding(7, "proc.name = sh");
+    tenant
+        .0
+        .lock()
+        .unwrap()
+        .entries
+        .get_mut(&("macro".to_owned(), 7))
+        .unwrap()["version"] = 3.into();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    inflight(ws.path());
+    let (code, document, err) = json_run(ws.path(), &[]);
+    let out = document.to_compact();
+    assert!(
+        out.contains("sysdig_falco_changed") || err.contains("sysdig_falco_changed"),
+        "{code}\n{out}\n{err}"
+    );
+    assert!(sent(&rt, &server).contains(&"GET /api/secure/falco/macros/7".to_owned()));
+}

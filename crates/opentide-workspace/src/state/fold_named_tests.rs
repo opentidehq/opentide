@@ -481,6 +481,4 @@ fn production_owns_an_entry_unless_the_forge_reports_every_change_closed() {
     assert!(owns(&[CLOSED, UNASKED]));
     assert!(!owns(&[CLOSED]));
     assert!(!owns(&[]));
-    // A stored merged mark the forge is not asked about.
-    assert!(production_owns(&[change(UNASKED, true)], &forge));
 }

@@ -1174,3 +1174,90 @@ fn a_macros_record_out_of_shape_is_refused_and_nothing_is_sent() {
     assert!(stand.lines().is_empty(), "{:?}", stand.lines());
     assert!(state(ws.path()).is_none());
 }
+
+/// A dry run reads the record as the run does: a macro the committed snapshot
+/// shows on the tenant, which the record owns, is the workspace's, not
+/// `splunk_macro_name_taken`; without the record it is taken.
+#[test]
+fn a_dry_run_does_not_call_a_record_owned_macro_in_the_snapshot_taken() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=old");
+    let ws = workspace(OWNED);
+    let (code, out, err) = cli(&stand, ws.path(), &["--json", "sync", "splunk"]);
+    assert_eq!(code, 0, "{out}{err}");
+    stand.clear();
+    inflight(ws.path());
+    let (code, document, err) = json_run(&stand, ws.path(), &["--dry-run"]);
+    let out = document.to_compact();
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(!out.contains("splunk_macro_name_taken"), "{out}");
+    assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
+    std::fs::remove_file(ws.path().join(INFLIGHT)).unwrap();
+    let (code, document, _) = json_run(&stand, ws.path(), &["--dry-run"]);
+    assert_ne!(code, 0);
+    assert!(
+        document.to_compact().contains("splunk_macro_name_taken"),
+        "{}",
+        document.to_compact()
+    );
+}
+
+/// The state file wins over the record for the same macro: once production
+/// recorded `noisy` (and the tenant moved its `updated` on that write), a
+/// record still listing the older `updated` is not read, so the next update
+/// is checked against the state file's and warns nothing.
+#[test]
+fn the_state_file_wins_over_a_stale_record_for_the_same_macro() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=old");
+    let ws = workspace(OWNED);
+    inflight(ws.path());
+    let (code, document, err) = json_run(&stand, ws.path(), &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let recorded = state(ws.path()).unwrap();
+    assert_ne!(
+        recorded["entries"][0]["updated"], HELD_UPDATED,
+        "the write moved the tenant's updated: {recorded}"
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/splunk.toml");
+    let text = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("definition = 'index=main'", "definition = 'index=other'");
+    std::fs::write(&config, text).unwrap();
+    stand.clear();
+    let (code, document, err) = json_run(&stand, ws.path(), &[]);
+    let out = document.to_compact();
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(
+        writes(&stand),
+        ["POST /servicesNS/nobody/search/configs/conf-macros/noisy"]
+    );
+    assert!(!out.contains("splunk_macro_changed"), "{out}\n{err}");
+    assert!(!err.contains("splunk_macro_changed"), "{err}");
+}
+
+/// A record-owned macro gone from the tenant is created again; when Splunk
+/// refuses that create, the macro fails and its ownership is not written
+/// into the state file.
+#[test]
+fn a_record_owned_macro_whose_re_create_is_refused_records_nothing() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    stand.0.lock().unwrap().refuse_create.push("noisy".into());
+    let ws = workspace(OWNED);
+    let record = inflight(ws.path());
+    let (code, document, err) = json_run(&stand, ws.path(), &[]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert!(
+        !first_error(&document).is_empty(),
+        "{}",
+        document.to_compact()
+    );
+    assert!(state(ws.path()).is_none(), "{:?}", state(ws.path()));
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+}

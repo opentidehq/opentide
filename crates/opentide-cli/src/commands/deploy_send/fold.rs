@@ -103,7 +103,9 @@ pub(super) struct Folds {
     failed: BTreeMap<String, StateError>,
     /// The name-keyed records (`.opentide/inflight/sysdig-falco/`,
     /// `.opentide/inflight/splunk-macros/`) left as they were. They fail the
-    /// run but no rule: production does not plan from them.
+    /// run but no rule here; on a tenant that accepts `RELEASE`, the
+    /// definitions' and macros' plan reads the record for ownership and
+    /// refuses the whole run before anything is sent.
     named: Vec<(String, StateError)>,
 }
 
