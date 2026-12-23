@@ -1,4 +1,4 @@
-# The nightly (.github/AGENTS.md, "What runs where"): everything a push to a
+# The nightly (.github/AGENTS.md, "The scheduled workflows"): everything a push to a
 # base branch does not check, once a night on development's copy, and on
 # Run workflow on any branch to test a change to it. It never gates: a pull
 # request or a push never runs it, and `report` keeps one issue for any

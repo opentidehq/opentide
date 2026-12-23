@@ -160,9 +160,9 @@ when the command line or Python changed, each specialised job (Node, WASI, GitLa
 lint, the facade's semver checks, cargo deny, docs) when its paths changed; one required check,
 `PR gate`. A push to a base branch runs every job on Linux. One workflow per cadence: a release
 pull request also runs `release-check.yml`, every package and its install on each OS, and Python
-3.11 to 3.13 and 3.15; the nightly (`nightly.yml`, its own schedule) adds the workspace's tests on
-macOS and Windows, coverage, benchmarks, every fuzz target for ten minutes (`engine-fuzz.yml`), lsp
-parity, the vendor-parser oracles and the release check, and never gates. Nothing compares
+3.11 to 3.13 and 3.15; every night, never gating, the nightly (`nightly.yml`) adds the workspace's
+tests on macOS and Windows, coverage, benchmarks, lsp parity, the vendor-parser oracles and the
+release check, `mutants.yml` mutates the new code and `engine-fuzz.yml` fuzzes. Nothing compares
 with the retired Python CLI: the command line is held by its snapshots (`tests/golden/README.md`).
 The test profiles are in [`.config/nextest.toml`](.config/nextest.toml); CI's jobs are in
 [`.github/AGENTS.md`](.github/AGENTS.md).
@@ -230,8 +230,8 @@ fails when this table, its counts or those pages disagree with the registry.
    rendering set** ([`tests/golden/README.md`](tests/golden/README.md)). A new snapshot case runs
    in json mode; it is not a place to pin wording. Write the tests to kill mutants
    ([`mutants`](.agents/skills/mutants/SKILL.md) section 6's habits), but a pull request runs
-   no mutation testing and no fuzzing: both are the nightly's, which files what survives or
-   crashes, and `PR gate` checks neither. A fuzz generator's choices are `choose!` and `dispatch!`, held by a census test that pins a digest of
+   no mutation testing and no fuzzing: both run every night (`mutants.yml`, `engine-fuzz.yml`) and
+   file what survives or crashes, and `PR gate` checks neither. A fuzz generator's choices are `choose!` and `dispatch!`, held by a census test that pins a digest of
    what they write (section 6, habit 6); the fuzz crates and `xtask` are not mutated (section 2).
 2. `scripts/ci-local.sh --full` passes.
 3. User-visible change → a changelog fragment, `changelog.d/<issue>-<slug>.<category>.md` (the
