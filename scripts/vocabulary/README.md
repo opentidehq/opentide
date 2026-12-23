@@ -76,7 +76,9 @@ next major, so existing schema revisions still accept them. The ingest PRs are
 the review gate — nothing auto-merges.
 
 Merge order: specifications PR first (canonical vocabs), then the opentide
-companion PR (bundle, lockfile).
+companion PR (bundle, lockfile). Run the workflow again between the two, so that the
+lockfile names the [specifications tag](../../docs/internal/vocab-upstream.md#the-specifications-tag-in-the-lockfile)
+of the merge.
 
 ### Per-key bump rules (RFC 0003)
 

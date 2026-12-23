@@ -167,3 +167,11 @@ def test_the_ingest_runs_the_rust_port_of_this_checkout() -> None:
     steps = _steps()
     names = [step.get("name", "") for step in steps]
     assert names.index("Set up Rust") < names.index("Fetch and merge upstream vocabularies")
+
+
+def test_the_sync_sees_the_specifications_tags() -> None:
+    """The lockfile records the tag on HEAD; a shallow clone has no tags."""
+    checkout = next(step for step in _steps() if step.get("name") == "Checkout specifications")
+    options = checkout["with"]
+    assert isinstance(options, dict)
+    assert options["fetch-depth"] == 0

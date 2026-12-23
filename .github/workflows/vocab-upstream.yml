@@ -83,6 +83,8 @@ jobs:
             opentide
             specifications
 
+      # The whole history, which brings the tags: the sync records the
+      # `spec-*` tag on HEAD in the lockfile, and a shallow clone has none.
       - name: Checkout specifications
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -208,7 +210,7 @@ jobs:
               --body "$(cat <<'EOF'
           Companion to the specifications ingest PR. Bundles the regenerated vocabularies and refreshes `data/specifications.lock.json`. Schema pins do not move: new keys open an unpinned contract that only a new schema revision adopts.
 
-          Merge after the specifications PR (canonical vocabs) is accepted.
+          Merge after the specifications PR (canonical vocabs). Once that is merged, run this workflow again: the lockfile then records the specifications tag of the merge (`specifications_tag`, `null` until then).
           EOF
           )"
           fi

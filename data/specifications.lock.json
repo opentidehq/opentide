@@ -1,6 +1,6 @@
 {
   "bundled_pins_sha256": "d9e154e290da3297363069fb6fb3b7a33c079ab63f532040b6689ad76cb77f1b",
-  "bundled_vocabulary_sha256": "f8dce2730fa05284a758887d0c40ea35eb146ddd09b7df23088d44deb55a07aa",
+  "bundled_vocabulary_sha256": "9d79bd67275e4898ecc7f21421f3d8b83026c7c01cb3606a1d6aaaf0c8af2805",
   "lock_version": 2,
   "managed_files": [
     "actors.vocab.toml",
@@ -44,6 +44,7 @@
   ],
   "pins_source_glob": "schemas/pins/*.toml",
   "source_glob": "vocabularies/*.vocab.toml",
-  "specifications_git_sha": "882322badf4100610f0eb5b0d34dbbe8aa61635e",
-  "specifications_repo": "opentidehq/specifications"
+  "specifications_git_sha": "b2867e312c97e21abec346c93c5b77a3a13a2573",
+  "specifications_repo": "opentidehq/specifications",
+  "specifications_tag": null
 }
