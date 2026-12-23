@@ -145,7 +145,7 @@ impl Deployer for Fake {
             .unwrap()
             .push((request.uuid.clone(), request.bound_elsewhere.clone()));
         Box::pin(async move {
-            let find = || async {
+            let find = |_gone: Option<String>| async {
                 seen.lookups.fetch_add(1, Ordering::SeqCst);
                 seen.answers
                     .lock()

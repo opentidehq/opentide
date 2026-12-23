@@ -15,6 +15,8 @@ An adoption whose rule id is not a UUID fails the same way: no marker can name i
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the instance refuses, or an instance that cannot be reached, stop the tenant instead (`google_secops_tenant_unauthorized`, `google_secops_tenant_unreachable`). A listing that failed is not kept: the tenant's next rule lists again.
 
+The same code is reported when Google answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+
 ## Example
 
 ```text
@@ -24,3 +26,5 @@ google_secops_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000
 ## How to fix
 
 Run the deploy again. If it keeps failing, check that the credentials may list rules (`chronicle.rules.list`).
+
+When the message says that the tenant still lists the recorded rule, check that the credentials can change it. If it was only just deleted, wait until the tenant no longer lists it. Then deploy again.

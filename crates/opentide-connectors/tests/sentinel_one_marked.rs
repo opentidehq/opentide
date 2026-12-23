@@ -176,7 +176,7 @@ fn an_account_tenant_is_listed_by_its_account() {
     );
     assert_eq!(
         list(&api, "0").unwrap(),
-        vec![marked("5", &[OURS]), marked("6", &[])]
+        vec![marked("5", &[OURS]), marked("7", &[]), marked("6", &[])]
     );
     assert_eq!(
         queries(&api),
@@ -184,10 +184,10 @@ fn an_account_tenant_is_listed_by_its_account() {
     );
 }
 
-/// A rule of another scope is not in the listing, whatever its marker: not
+/// A rule of another scope is listed with no marker, whatever it carries: not
 /// another site, not the account's own (no site), not one without scope.
 #[test]
-fn a_rule_of_another_scope_is_not_listed() {
+fn a_rule_of_another_scope_is_listed_without_its_marker() {
     let api = console(
         &page(
             &[
@@ -201,7 +201,15 @@ fn a_rule_of_another_scope_is_not_listed() {
         &[],
     );
     let listed = list(&api, "77").unwrap();
-    assert_eq!(listed, vec![marked("4", &[OURS])]);
+    assert_eq!(
+        listed,
+        vec![
+            marked("1", &[]),
+            marked("2", &[]),
+            marked("3", &[]),
+            marked("4", &[OURS])
+        ]
+    );
     assert_eq!(ids_marked(&listed, OURS), vec!["4"]);
 }
 

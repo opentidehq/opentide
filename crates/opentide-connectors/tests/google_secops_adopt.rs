@@ -754,8 +754,7 @@ fn a_recorded_rule_the_instance_lost_adopts_the_rule_that_carries_its_marker() {
     runtime().block_on(async {
         let api = server().await;
         lost(&api).await;
-        // The lost id itself, still listed, is not the rule found.
-        let held = page(&[(ID, text(UUID)), (HELD, text(UUID))]);
+        let held = page(&[(HELD, text(UUID))]);
         serve(&api, listing(), held, 1).await;
         holds(&api, HELD).await;
         creates(&api, 0).await;
@@ -767,12 +766,33 @@ fn a_recorded_rule_the_instance_lost_adopts_the_rule_that_carries_its_marker() {
     });
 }
 
+/// #4507: Google answers `NOT_FOUND` for the recorded rule and still lists it,
+/// whatever marker it carries: it is not known to be gone, so nothing is
+/// written beside it and its id is kept.
+#[test]
+fn a_recorded_rule_not_found_that_is_still_listed_fails_the_lookup() {
+    for uuid in [UUID, "00000000-0000-4000-8003-0000000000ff"] {
+        runtime().block_on(async {
+            let api = server().await;
+            lost(&api).await;
+            let held = page(&[(ID, text(uuid)), (HELD, text(UUID))]);
+            serve(&api, listing(), held, 1).await;
+            creates(&api, 0).await;
+            let error = deploy(&api, &marked_update(&[])).await.unwrap_err();
+            assert_eq!(error.failure.code, "google_secops_rule_lookup_failed");
+            assert_eq!(error.failure.field("rule_id"), Some(ID));
+            assert!(error.partial.is_none());
+            api.verify().await;
+        });
+    }
+}
+
 #[test]
 fn a_recorded_rule_the_instance_lost_with_none_marked_is_created_again() {
     runtime().block_on(async {
         let api = server().await;
         lost(&api).await;
-        serve(&api, listing(), page(&[(ID, text(UUID))]), 1).await;
+        serve(&api, listing(), page(&[]), 1).await;
         creates(&api, 1).await;
         let done = deploy(&api, &marked_update(&[])).await.unwrap();
         assert_eq!(done.remote_id.as_deref(), Some(NEW));

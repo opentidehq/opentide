@@ -31,6 +31,10 @@
 //! - **[`Listings::after`]** is [`Listings::get`] for a caller that needs a
 //!   listing begun after a [`Moment`] (a create sent, a `404` answered): the
 //!   kept one when it was, else a new one, which replaces it.
+//! - **[`Listings::proving`]** is [`Listings::get`] for the lookup of a rule
+//!   whose recorded id the tenant answered not found (#4507): a kept listing
+//!   that holds the id may predate its deletion, so the tenant is listed
+//!   again, and the answer says whether the id is still there.
 //! - **[`Listings::kept`]** reads the listing the run has, for a caller that
 //!   already looked a rule up and wants more of it: it never loads.
 //! - **[`Listings::invalidate`]** starts a run afresh. A load still running
@@ -244,6 +248,33 @@ impl<T: Clone> Listings<T> {
 }
 
 impl<R: ListedRule> Listings<Vec<R>> {
+    /// *tenant*'s listing of the run, for the lookup of a rule whose recorded
+    /// id *gone* the tenant answered not found: `None` when a listing begun
+    /// after this call holds that id, so the rule is not known to be gone.
+    /// Without *gone*, [`Listings::get`]'s.
+    ///
+    /// # Errors
+    ///
+    /// *load*'s, which is not kept.
+    pub async fn proving<E, Loaded>(
+        &self,
+        tenant: &str,
+        gone: Option<&str>,
+        load: impl Fn() -> Loaded,
+    ) -> Result<Option<Arc<Vec<R>>>, E>
+    where
+        Loaded: Future<Output = Result<Vec<R>, E>>,
+    {
+        let holds = |listing: &[R]| gone.is_some_and(|id| listing.iter().any(|rule| rule.is(id)));
+        let answered = self.now();
+        let listing = self.get(tenant, &load).await?;
+        if !holds(&listing) {
+            return Ok(Some(listing));
+        }
+        let listing = self.after(tenant, answered, &load).await?;
+        Ok((!holds(&listing)).then_some(listing))
+    }
+
     /// *rule*, created on *tenant* by this run under *id*: a later lookup of
     /// its marker finds it, once, rather than create a second.
     pub fn record(&self, tenant: &str, id: &str, rule: R) {

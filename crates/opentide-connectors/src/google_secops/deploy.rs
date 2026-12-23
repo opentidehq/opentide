@@ -22,6 +22,7 @@ use opentide_schema::objects::platform::google_secops::assemble::AssembledRule;
 use opentide_compile::marker::{self, Marked};
 
 use crate::connector::{CodedError, TenantContext};
+use crate::deploy::adopt::Listing;
 use crate::deploy::listing::Listings;
 use crate::error::ConnectorError;
 
@@ -823,21 +824,29 @@ impl<'s> Lookup<'s> {
     /// listing failed. A failed listing is never kept: the next lookup lists
     /// again. A tenant's failure (refused credentials, an instance that
     /// cannot be reached) is the `Err`, and is not kept either.
+    /// [`Listing::StillListed`] when the instance still lists *gone*, the
+    /// recorded id it answered not found ([`Listings::proving`]).
     ///
     /// # Errors
     ///
     /// The tenant's [`CodedError`].
-    pub async fn ids(
+    pub async fn listing(
         &self,
         client: &Client<'_>,
-    ) -> Result<Result<Vec<String>, String>, CodedError> {
-        let listing = self.marked.get(self.tenant, || client.list_marked());
+        gone: Option<&str>,
+    ) -> Result<Result<Listing, String>, CodedError> {
+        let listing = self
+            .marked
+            .proving(self.tenant, gone, || client.list_marked());
         Ok(match listing.await {
-            Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
-                .into_iter()
-                .filter(|id| !self.bound.iter().any(|bound| bound == id))
-                .map(str::to_owned)
-                .collect()),
+            Ok(None) => Ok(Listing::StillListed),
+            Ok(Some(listing)) => Ok(Listing::Complete(
+                marker::ids_marked(&listing, self.uuid)
+                    .into_iter()
+                    .filter(|id| !self.bound.iter().any(|bound| bound == id))
+                    .map(str::to_owned)
+                    .collect(),
+            )),
             Err(Failure::Tenant(error)) => return Err(error),
             Err(Failure::Api(error)) => Err(format!(
                 "the rules of the instance could not be listed ({error})"

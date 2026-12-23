@@ -405,3 +405,59 @@ async fn the_debug_text_holds_nothing_of_a_tenant() {
     load(&listings, "t", &["a"]).await;
     assert_eq!(format!("{listings:?}"), "Listings { .. }");
 }
+
+/// `proving` *gone* over loads that answer *answers* in turn, and how many
+/// ran.
+async fn proving(
+    listings: &Rules,
+    gone: Option<&str>,
+    answers: &[&[&'static str]],
+) -> (Option<Vec<&'static str>>, usize) {
+    let loads = AtomicUsize::new(0);
+    let found: Result<_, String> = listings
+        .proving("t", gone, || async {
+            Ok(listed(answers[loads.fetch_add(1, Ordering::SeqCst)]))
+        })
+        .await;
+    let found = found.unwrap().map(|rules| ids(&rules));
+    (found, loads.into_inner())
+}
+
+/// #4507: a rule answered not found is gone when no listing begun after that
+/// holds it; a kept listing that does may predate its deletion.
+#[tokio::test]
+async fn a_rule_answered_not_found_is_judged_by_a_listing_begun_after() {
+    // Nothing kept: the one load is begun after, and settles it either way.
+    let listings = Rules::default();
+    assert_eq!(
+        proving(&listings, Some("a"), &[&["a", "b"]]).await,
+        (None, 1)
+    );
+    let listings = Rules::default();
+    assert_eq!(
+        proving(&listings, Some("a"), &[&["b"]]).await,
+        (Some(vec!["b"]), 1)
+    );
+    // The kept listing lacks it: nothing is loaded.
+    assert_eq!(
+        proving(&listings, Some("a"), &[]).await,
+        (Some(vec!["b"]), 0)
+    );
+    // The kept listing holds it: the tenant is listed once more, and that
+    // listing is the one kept.
+    assert_eq!(
+        proving(&listings, Some("b"), &[&["c"]]).await,
+        (Some(vec!["c"]), 1)
+    );
+    assert_eq!(kept(&listings, "t").await, ["c"]);
+    assert_eq!(
+        proving(&listings, Some("c"), &[&["c", "d"]]).await,
+        (None, 1)
+    );
+    assert_eq!(kept(&listings, "t").await, ["c", "d"]);
+    // No rule to judge: as `get`.
+    assert_eq!(
+        proving(&listings, None, &[]).await,
+        (Some(vec!["c", "d"]), 0)
+    );
+}

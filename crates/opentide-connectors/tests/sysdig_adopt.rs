@@ -686,20 +686,28 @@ fn a_recorded_rule_the_tenant_lost_adopts_a_copy_and_replaces_the_id() {
     assert_eq!(ran.count("POST"), 0);
 }
 
+/// #4507: the tenant answers 404 for 42 and lists it by its name all the
+/// same, marked or not: it is not known to be gone, so nothing is created or
+/// adopted beside it, and its id is kept.
 #[test]
-fn the_stale_id_is_never_its_own_copy() {
-    let stand = Stand::new();
-    // The tenant lists 42 by name though reading it answers 404 (never both
-    // in practice): excluded, so the rule is created again.
-    stand.arm(|held| {
-        held.lookup = Some((
-            200,
-            json!([{"id": 42, "name": NAME, "origin": "Secure UI", "tags": [MARK]}]).to_string(),
-        ));
-    });
-    let ran = run(&stand, bound(Operation::Update, "42"));
-    assert_eq!(ran.count("POST"), 1);
-    assert_eq!(ran.warnings(), ["sysdig_rule_recreated"]);
+fn a_recorded_rule_answered_404_that_is_still_listed_fails_and_keeps_its_id() {
+    for tags in [json!([MARK]), json!(["other"])] {
+        for operation in [Operation::Update, Operation::Disable] {
+            let stand = Stand::new();
+            stand.arm(|held| {
+                held.lookup = Some((
+                    200,
+                    json!([{"id": 42, "name": NAME, "origin": "Secure UI", "tags": tags}])
+                        .to_string(),
+                ));
+            });
+            let ran = run(&stand, bound(operation, "42"));
+            assert_eq!(ran.failure().code, "sysdig_rule_lookup_failed");
+            assert_eq!(ran.failure().field("rule_id"), Some("42"));
+            assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+            assert_eq!(ran.lookups(), 1);
+        }
+    }
 }
 
 #[test]

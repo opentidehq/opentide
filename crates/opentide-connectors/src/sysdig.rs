@@ -1977,6 +1977,8 @@ async fn named_answer(client: &Client<'_>, name: &str) -> Result<Arc<Json>, Fail
 /// `find`): the ids [`marked_ids`] answers. A tuning carries no marker and is
 /// never adopted: *marker* `None` finds none, and sends nothing (its create
 /// checks the name by itself, [`check_name`]).
+/// [`Listing::StillListed`](adopt::Listing::StillListed) when the tenant still
+/// lists *gone*, the recorded id it answered not found, by the name.
 ///
 /// # Errors
 ///
@@ -1986,12 +1988,64 @@ async fn find_marked(
     client: &Client<'_>,
     name: &str,
     marker: Option<&str>,
+    gone: Option<&str>,
 ) -> Result<adopt::Listing, Failure> {
+    if marker.is_some()
+        && let Some(gone) = gone
+        && still_named(client, name, gone).await?
+    {
+        return Ok(adopt::Listing::StillListed);
+    }
     let ids = match marker {
         Some(marker) => marked_ids(client, name, marker).await?,
         None => Vec::new(),
     };
     Ok(adopt::Listing::Complete(ids))
+}
+
+/// Whether the tenant still lists the rule *gone*, which it answered not
+/// found, under the name *name* (#4507): asked afresh when the kept lookup of
+/// the name holds it, since that may predate the rule's deletion.
+///
+/// # Errors
+///
+/// As [`marked_ids`].
+async fn still_named(client: &Client<'_>, name: &str, gone: &str) -> Result<bool, Failure> {
+    let kept = client.policies.looked_up(name).is_some();
+    if !named_ids(client, name).await?.iter().any(|id| id == gone) {
+        return Ok(false);
+    }
+    if !kept {
+        return Ok(true);
+    }
+    client.policies.forget_lookup(name);
+    Ok(named_ids(client, name).await?.iter().any(|id| id == gone))
+}
+
+/// The ids of the rules the tenant lists for *name*, whatever their tags.
+///
+/// # Errors
+///
+/// As [`marked_ids`].
+async fn named_ids(client: &Client<'_>, name: &str) -> Result<Vec<String>, Failure> {
+    let answer = named_answer(client, name).await?;
+    let rules = preflight::identified_rules(&answer).ok_or_else(|| unidentified(name))?;
+    Ok(rules
+        .iter()
+        .filter_map(|rule| rule.get("id").map(Json::to_text))
+        .collect())
+}
+
+/// The failure of a lookup of *name* whose answer cannot be read as rules.
+fn unidentified(name: &str) -> Failure {
+    ApiError::request(
+        None,
+        format!(
+            "look up rule name '{name}': the response is not a list of rules, each with an id \
+             and tags"
+        ),
+    )
+    .into()
 }
 
 /// The ids of the rules named *name* that carry *marker* and are not bound
@@ -2004,16 +2058,7 @@ async fn find_marked(
 /// "none").
 async fn marked_ids(client: &Client<'_>, name: &str, marker: &str) -> Result<Vec<String>, Failure> {
     let answer = named_answer(client, name).await?;
-    let Some(rules) = preflight::identified_rules(&answer) else {
-        return Err(ApiError::request(
-            None,
-            format!(
-                "look up rule name '{name}': the response is not a list of rules, each with an \
-                 id and tags"
-            ),
-        )
-        .into());
-    };
+    let rules = preflight::identified_rules(&answer).ok_or_else(|| unidentified(name))?;
     let elsewhere = client.elsewhere.clone().unwrap_or_default();
     Ok(preflight::candidates(&rules, name, marker, &elsewhere))
 }
@@ -3284,9 +3329,10 @@ impl Deployer for Sysdig {
                     adopt::Sent::Done(done) | adopt::Sent::Gone(done) => Ok(done),
                 };
             }
-            let find = || async {
+            let sender = &sender;
+            let find = |gone: Option<String>| async move {
                 let tag = sender.client.marker.as_deref().filter(|_| !sender.tuning);
-                match find_marked(&sender.client, &sender.name, tag).await {
+                match find_marked(&sender.client, &sender.name, tag, gone.as_deref()).await {
                     Ok(listing) => Ok(listing),
                     Err(Failure::Tenant(error)) => Err(tenant_failure(error)),
                     Err(Failure::Rule(error)) => Err(rule_failure((error, None), tenant)),
