@@ -1184,7 +1184,8 @@ mod tests {
         // The 9 added categories list no field yet, so they stay open.
         assert_eq!(c.entries.iter().filter(|e| e.fields.is_none()).count(), 9);
         assert!(c.services(Some("windows")).is_empty());
-        assert_eq!(c.accepted_modifiers().count(), 21);
+        // The documentation's 21, less the 6 a 6.3.25 tenant refuses (#4196).
+        assert_eq!(c.accepted_modifiers().count(), 15);
     }
 
     #[test]
@@ -1415,16 +1416,20 @@ mod tests {
             "contains",
             "re",
             "base64offset",
-            "windash",
             "cidr",
             "fieldref",
-            "utf16",
+            "utf16le",
+            "utf16be",
         ] {
             assert!(c.accepts_modifier(name), "{name}");
             assert!(c.modifier_note(name).is_some(), "{name}");
         }
-        // The specification has them; HarfangLab's list does not.
-        for name in ["neq", "i", "m", "s", "hour", "minute"] {
+        // The specification has them; HarfangLab's list does not, or a 6.3.25 tenant refuses
+        // them although its documentation lists them (#4196).
+        for name in [
+            "neq", "i", "m", "s", "hour", "minute", "exists", "cased", "windash", "wide", "utf16",
+            "expand",
+        ] {
             assert!(c.modifier(name).is_some(), "{name}");
             assert!(!c.accepts_modifier(name), "{name}");
             assert!(c.modifier_note(name).is_none(), "{name}");

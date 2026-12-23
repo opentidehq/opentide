@@ -10519,6 +10519,32 @@ sigma_missing_attribute warning 1:0-1:11 the correlation rule has no `correlatio
 300..309 property
 309..310 punctuation.delimiter
 311..320 constant
+== conformance/sigma/invalid/sigma_modifier_combination.harfanglab.sigma
+sigma_unknown_field hint 6:8-6:20 `AgentVersion` is not a field of the windows process_creation log source
+sigma_unknown_modifier error 6:21-6:28 `version` is not a Sigma modifier
+0..5 property
+5..6 punctuation.delimiter
+7..74 string
+75..84 property
+84..85 punctuation.delimiter
+90..98 property
+98..99 punctuation.delimiter
+100..116 string
+121..128 property
+128..129 punctuation.delimiter
+130..137 string
+138..147 property
+147..148 punctuation.delimiter
+153..162 constant
+162..163 punctuation.delimiter
+172..184 variable
+184..185 operator.pipe
+185..192 function
+192..193 punctuation.delimiter
+194..201 string
+206..215 property
+215..216 punctuation.delimiter
+217..226 constant
 == conformance/sigma/invalid/sigma_modifier_combination.harfanglab.warning.sigma
 sigma_unknown_field hint 6:8-6:20 `AgentVersion` is not a field of the windows process_creation log source
 sigma_unknown_modifier error 6:25-6:32 `version` is not a Sigma modifier

@@ -4907,10 +4907,6 @@ name = "base64offset"
 summary = "Base64 encode with all 3 offset variants"
 
 [[modifiers]]
-name = "cased"
-summary = "Case-sensitive matching (default is case-insensitive)"
-
-[[modifiers]]
 name = "cidr"
 summary = "Match IP addresses using CIDR notation"
 
@@ -4921,14 +4917,6 @@ summary = "Value contains the specified substring"
 [[modifiers]]
 name = "endswith"
 summary = "Value ends with the specified string"
-
-[[modifiers]]
-name = "exists"
-summary = "Check if field exists (use true/false as value)"
-
-[[modifiers]]
-name = "expand"
-summary = "Expand placeholder values from pipelines"
 
 [[modifiers]]
 name = "fieldref"
@@ -4959,24 +4947,12 @@ name = "startswith"
 summary = "Value starts with the specified string"
 
 [[modifiers]]
-name = "utf16"
-summary = "UTF-16 encoding (use with base64 modifiers)"
-
-[[modifiers]]
 name = "utf16le"
 summary = "UTF-16 Little Endian encoding"
 
 [[modifiers]]
 name = "utf16be"
 summary = "UTF-16 Big Endian encoding"
-
-[[modifiers]]
-name = "wide"
-summary = "Wide string encoding, alias for utf16le"
-
-[[modifiers]]
-name = "windash"
-summary = "Windows dash variants (-, /, –, —, ―)"
 
 [[modifiers]]
 name = "version"

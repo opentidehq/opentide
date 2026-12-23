@@ -11,7 +11,8 @@ Reads three checkouts:
   own tests accept per log source (``legit``, ``addon`` and ``common``);
 - opentidehq/coretide (EUPL-1.2): ``Framework/Meta Schemas/Sub Schemas/MDR Systems
   Deployment/HarfangLab.yaml``, HarfangLab's products, categories per product, fields per
-  (product, category) with their descriptions, and the 21 modifiers its engine accepts.
+  (product, category) with their descriptions, and the 21 modifiers its documentation lists
+  (less those ``harfanglab_sigma_6_3.toml`` records the tenant refusing).
 
 and one file of this repository: ``scripts/engine/harfanglab_sigma_6_3.toml``, HarfangLab 6.3's
 additions (categories, fields and the field families many categories share), kept by hand since
@@ -1458,6 +1459,7 @@ OVERLAY_KEYS = {
     "field_sets": ({"name", "summary", "categories"}, {"prefixes"}),
     "set_fields": ({"set", "name", "summary"}, set()),
     "modifiers": ({"name", "summary"}, set()),
+    "refused_modifiers": ({"name", "issue"}, set()),
 }
 
 
@@ -1531,6 +1533,12 @@ def merge_harfanglab(data: dict, overlay: dict[str, list[dict]]) -> dict:
             f"overlay: modifier {row['name']} is already listed",
         )
         modifiers.append((row["name"], row["summary"]))
+    for row in overlay["refused_modifiers"]:
+        expect(
+            any(row["name"] == name for name, _ in modifiers),
+            f"overlay: refused modifier {row['name']} is not listed",
+        )
+        modifiers = [(name, text) for name, text in modifiers if name != row["name"]]
     members = [(row["set"], row["name"]) for row in overlay["set_fields"]]
     expect(len(set(members)) == len(members), "overlay: a field set lists a member twice")
     return {
