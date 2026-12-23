@@ -36,7 +36,7 @@ use opentide_compile::strategy::{DEPLOYABLE, StatusStrategy};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::state::inflight::{DeploymentRecord, Forge, record_dir, seen_id};
 use opentide_workspace::state::shard::StateError;
-use opentide_workspace::{OsFs, Workspace};
+use opentide_workspace::{FileSystem, Workspace};
 
 use super::deploy_state;
 use crate::env::Env;
@@ -273,13 +273,14 @@ pub fn find(search: &Search<'_>) -> Found {
         .map(|object| opentide_compile::rule::canonical_uuid(&object.uuid))
         .collect();
     let change = search.records.then(|| this_change(search.env)).flatten();
+    let fs = workspace.fs().as_ref();
     let mut orphans = match search.mode {
         Mode::Changes => deleted_orphans(search, &present, &mut found.warnings),
         Mode::All => {
             if present.is_empty() {
                 // An empty or misplaced rules folder would make every shard
                 // an orphan: never prune from nothing.
-                let shards = deploy_state::recorded_uuids(&OsFs, &root);
+                let shards = deploy_state::recorded_uuids(fs, &root);
                 if !shards.is_empty() {
                     found.warnings.push(format!(
                         "the workspace holds no rule, so the {} in .opentide/states/deployment/ \
@@ -292,7 +293,7 @@ pub fn find(search: &Search<'_>) -> Found {
                 }
                 return found;
             }
-            state_orphans(&root, &present, search.records)
+            state_orphans(fs, &root, &present, search.records)
         }
         Mode::Selected => Vec::new(),
     };
@@ -300,7 +301,7 @@ pub fn find(search: &Search<'_>) -> Found {
     // shows when the change added the file and deleted it again: its own
     // record bindings say so. Another change's never do.
     if search.records {
-        for orphan in recorded_orphans(&root, &present, change) {
+        for orphan in recorded_orphans(fs, &root, &present, change) {
             if !orphans.iter().any(|held| held.uuid == orphan.uuid) {
                 orphans.push(orphan);
             }
@@ -457,10 +458,11 @@ fn deleted_orphans(
                 .and_then(CJson::as_str)
                 .map(str::to_owned)
         };
-        let shard = deploy_state::Shard::load(&OsFs, &root, &uuid)
+        let fs = search.workspace.fs().as_ref();
+        let shard = deploy_state::Shard::load(fs, &root, &uuid)
             .ok()
             .filter(|shard| shard.exists);
-        let record = record_of(&root, &uuid, search.records);
+        let record = record_of(fs, &root, &uuid, search.records);
         orphans.push(Orphan {
             name: text("name").unwrap_or_else(|| uuid.clone()),
             description: text("description").unwrap_or_default(),
@@ -480,17 +482,22 @@ fn deleted_orphans(
 /// records are read too, in a run that records (*records*), for the
 /// bindings this change holds there; a record is never by itself evidence
 /// of a deleted rule ([`recorded_orphans`] says when it is).
-fn state_orphans(root: &Path, present: &HashSet<String>, records: bool) -> Vec<Orphan> {
-    deploy_state::recorded_uuids(&OsFs, root)
+fn state_orphans(
+    fs: &dyn FileSystem,
+    root: &Path,
+    present: &HashSet<String>,
+    records: bool,
+) -> Vec<Orphan> {
+    deploy_state::recorded_uuids(fs, root)
         .into_iter()
         .filter(|uuid| !present.contains(uuid))
         .filter_map(|uuid| {
-            let shard = deploy_state::Shard::load(&OsFs, root, &uuid).ok()?;
+            let shard = deploy_state::Shard::load(fs, root, &uuid).ok()?;
             Some(Orphan {
                 name: uuid.clone(),
                 description: String::new(),
                 blocks: None,
-                record: record_of(root, &uuid, records),
+                record: record_of(fs, root, &uuid, records),
                 uuid,
                 shard: Some(shard),
             })
@@ -506,6 +513,7 @@ fn state_orphans(root: &Path, present: &HashSet<String>, records: bool) -> Vec<O
 /// binds is not known: its retirement is refused (row 2). Nothing without
 /// *change*.
 fn recorded_orphans(
+    fs: &dyn FileSystem,
     root: &Path,
     present: &HashSet<String>,
     change: Option<ChangeId>,
@@ -513,11 +521,11 @@ fn recorded_orphans(
     let Some(change) = change else {
         return Vec::new();
     };
-    record_uuids(root)
+    record_uuids(fs, root)
         .into_iter()
         .filter(|uuid| !present.contains(uuid))
         .filter_map(|uuid| {
-            let record = DeploymentRecord::load(&OsFs, root, &uuid);
+            let record = DeploymentRecord::load(fs, root, &uuid);
             let evidence = match &record {
                 Ok(record) => record.platforms.iter().any(|(platform, tenants)| {
                     tenants.keys().any(|tenant| {
@@ -570,24 +578,25 @@ fn this_change(env: &Env) -> Option<ChangeId> {
 
 /// The inflight id record of *uuid*, in a run that records (*records*).
 fn record_of(
+    fs: &dyn FileSystem,
     root: &Path,
     uuid: &str,
     records: bool,
 ) -> Option<Result<DeploymentRecord, StateError>> {
-    records.then(|| DeploymentRecord::load(&OsFs, root, uuid))
+    records.then(|| DeploymentRecord::load(fs, root, uuid))
 }
 
 /// The rule UUIDs whose inflight id records `.opentide/inflight/deployment/`
 /// holds, in name order.
-fn record_uuids(root: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(record_dir(root)) else {
+fn record_uuids(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
+    let Ok(entries) = fs.read_dir(&record_dir(root)) else {
         return Vec::new();
     };
     let mut uuids: Vec<String> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .into_iter()
+        .filter(|entry| entry.kind == opentide_workspace::fs::EntryKind::File)
         .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
+            let name = entry.file_name.into_string().ok()?;
             name.strip_suffix(".json").and_then(deploy_state::canonical)
         })
         .collect();
@@ -821,9 +830,16 @@ fn state_bindings(
     tenants
         .into_iter()
         .filter_map(|tenant| {
-            let seen = match seen_id(&OsFs, root, &orphan.uuid, platform, &tenant, search.records) {
+            let seen = match seen_id(
+                search.workspace.fs().as_ref(),
+                root,
+                &orphan.uuid,
+                platform,
+                &tenant,
+                search.records,
+            ) {
                 Ok(Some(id)) => seen_binding(
-                    (root, orphan, record, change),
+                    (search.workspace, orphan, record, change),
                     (platform, &tenant, tables),
                     id,
                 )?,
@@ -841,7 +857,12 @@ fn state_bindings(
 /// holds it too. `None` when neither is the run's to retire: a shard binding
 /// of a rule found by its record alone.
 fn seen_binding(
-    (root, orphan, record, change): (&Path, &Orphan, Option<&DeploymentRecord>, Option<ChangeId>),
+    (workspace, orphan, record, change): (
+        &Workspace,
+        &Orphan,
+        Option<&DeploymentRecord>,
+        Option<ChangeId>,
+    ),
     (platform, tenant, tables): (&str, &str, &[opentide_compile::config::Tenant]),
     id: String,
 ) -> Option<Seen> {
@@ -858,7 +879,9 @@ fn seen_binding(
     let keeps_replaced = (platform == opentide_workspace::state::sysdig::PLATFORM
         && super::deploy_send::accepts_release(tables, tenant))
     .then(|| {
-        let shard = deploy_state::Shard::load(&OsFs, root, &orphan.uuid).ok()?;
+        let shard =
+            deploy_state::Shard::load(workspace.fs().as_ref(), workspace.root(), &orphan.uuid)
+                .ok()?;
         record
             .replaces_shards(&shard, platform, tenant)
             .then(|| shard.get(platform, tenant).map(str::to_owned))
