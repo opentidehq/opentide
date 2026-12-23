@@ -264,8 +264,8 @@ fails when this table, its counts or those pages disagree with the registry.
    says. No doc tells users to give a platform no staging tenant, or to deploy it to production
    only. `xtask/tests/platform_docs.rs` fails while a platform of the registry refuses a
    pull-request create or does not retire, or while Sysdig's Falco definitions or Splunk's
-   macros are not adopted by name (its exceptions, each naming its issue:
-   `RETIRES_STAGED_PENDING`, `NAME_KEYED_ADOPTION_PENDING`).
+   macros are not adopted by name (`SYSDIG_FALCO_ADOPTS_BY_NAME`,
+   `SPLUNK_MACROS_ADOPTS_BY_NAME`). It has no exceptions; one would name its issue there.
 
 ## Docs
 
