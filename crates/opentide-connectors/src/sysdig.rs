@@ -2537,16 +2537,7 @@ async fn replace(
         None => create_rule_id(client, rule).await?,
     };
     if leaves {
-        let left = leave_held(client, rule, &old, outcome).await;
-        // The binding stays as recorded until the marked rule takes it: a
-        // failure leaves the rerun every policy either rule has to leave.
-        outcome.binding = None;
-        if let Err(failure) = left {
-            // Not adopted yet: no event says it is.
-            outcome.marked.clear();
-            return Err(steps.unfinished(failure, client.has_landed()));
-        }
-        steps.next();
+        leave_earlier(client, rule, &old, &mut steps, outcome).await?;
     }
     // Recorded at once, in no policy, the old rule pending: a step that
     // fails leaves a binding the next deploy finishes from.
@@ -2586,15 +2577,8 @@ async fn replace(
         .run(client, rule, &mut steps, outcome)
         .await
         .map_err(|failure| steps.unfinished(failure, true))?;
-    if leaves
-        && let Some(warning) = (outcome.warnings.iter_mut())
-            .rev()
-            .find(|warning| Some(warning.event) == client.kept)
-    {
-        warning.detail = format!(
-            "{}; rule {} ('{}'), which this change made before, is disabled",
-            warning.detail, old.id, old.name
-        );
+    if leaves {
+        note_left(client, &old, outcome);
     }
     Ok(())
 }
@@ -2814,6 +2798,42 @@ async fn leave_held(
         .as_ref()
         .map_or(&[][..], |recorded| recorded.policies.as_slice());
     reconcile(client, &held, recorded, outcome).await
+}
+
+/// Takes *old*, the rule this change made under an earlier name, out of its
+/// policies, before the marked rule found takes its place in the binding. The
+/// binding stays as recorded until then: a failure leaves the rerun every
+/// policy either rule has to leave.
+async fn leave_earlier(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    old: &Replaced,
+    steps: &mut Steps,
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    let left = leave_held(client, rule, old, outcome).await;
+    outcome.binding = None;
+    if let Err(failure) = left {
+        // Not adopted yet: no event says it is.
+        outcome.marked.clear();
+        return Err(steps.unfinished(failure, client.has_landed()));
+    }
+    steps.next();
+    Ok(())
+}
+
+/// Adds to the warning of the shard's rule kept that *old* is disabled
+/// ([`leave_earlier`]).
+fn note_left(client: &Client<'_>, old: &Replaced, outcome: &mut RuleOutcome) {
+    let kept = (outcome.warnings.iter_mut())
+        .rev()
+        .find(|warning| Some(warning.event) == client.kept);
+    if let Some(warning) = kept {
+        warning.detail = format!(
+            "{}; rule {} ('{}'), which this change made before, is disabled",
+            warning.detail, old.id, old.name
+        );
+    }
 }
 
 /// A rule to disable that row 3c would replace by creating a rule in no policy,
