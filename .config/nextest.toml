@@ -133,7 +133,6 @@ not (
     | (binary_id(/::parser_depth$/) & test(/^(chains_of_modifiers_and_operators|nesting_past_the_limit_is_one_diagnostic_on_a_small_stack)$/))
     | (binary_id(/::entry_points(_stack)?$/) & test(/^(a_million_character_token_of_each_class|long_tokens_in_a_query)$/))
     | (binary_id(opentide-analysis) & test(=dispatch_tests::each_platform_answers_as_before))
-    | (binary_id(opentide-cli::deploy_splunk_rename) & test(=a_pull_request_prune_leaves_another_changes_copy_on_a_preview_tenant))
     | (binary_id(opentide-workspace) & test(/^workspace::tests::the_kept_duplicate_answer_matches_a_fresh_workspace/))
     | (binary_id(opentide-cli::deploy_send) & test(=a_tenant_failing_before_any_rule_leaves_each_of_its_rules_not_attempted))
     | (binary_id(opentide-cli::network_failures) & test(=doctor_never_prints_any_part_of_a_proxy_password))
