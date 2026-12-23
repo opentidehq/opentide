@@ -74,7 +74,7 @@ reason = "no code: its manifest turns on the features CI's test shards build wit
 # - `floor`: each crate's reach in percent of its lines, the first measured
 #   value (2026-12-05, seeds and regressions only, no grown corpus) rounded
 #   down. A floor only rises: raise it in the change that raises the reach.
-#   `cargo xtask fuzz-floors --base <rev>` (a step of the `wiring` job, #2891)
+#   `cargo xtask fuzz-floors --base <rev>` (a step of the `rust-tests` job, #2891)
 #   compares this table, `ratchet` (a larger one loosens the gate) and
 #   fuzz.toml's `floor_inputs` with the base branch's
 #   and fails a pull request that lowers one, unless it is labelled

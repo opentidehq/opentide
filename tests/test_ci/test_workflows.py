@@ -187,19 +187,19 @@ def test_the_gate_fails_unless_every_needed_job_passed(
 
 
 def test_the_changes_jobs_outputs_are_what_changes_py_writes() -> None:
-    """Each output is changes.py's own, read under its own name, and every one a job
-    reads exists: a typo in `needs.changes.outputs.<x>` or a swapped mapping
+    """Each output is changes.py's own under its own name, and a job reads it: a typo in
+    `needs.changes.outputs.<x>` or a swapped mapping
     (`vocab: ${{ steps.plan.outputs.fields }}`) reads as empty or valid, and the job
     never runs."""
     from tests.test_ci.test_changes import changes, metadata
 
     outputs = ci_jobs()["changes"]["outputs"]
     dirs, _ = changes.workspace_graph(metadata())
-    assert set(outputs) == set(changes.Plan(mode="pr").outputs(dirs))
+    assert set(outputs) <= set(changes.Plan(mode="pr").outputs(dirs))
     for name, value in outputs.items():
         assert value == f"${{{{ steps.plan.outputs.{name} }}}}", name
     read = set(re.findall(r"needs\.changes\.outputs\.([\w-]+)", CI.read_text(encoding="utf-8")))
-    assert read <= set(outputs)
+    assert read == set(outputs)
 
 
 def test_engine_lint_runs_the_licence_scan_alone_for_a_legal_file() -> None:
@@ -1000,33 +1000,37 @@ def test_the_av_gates_clamav_job_scans_both_trees_and_extracts_first() -> None:
 def test_the_fuzz_floors_step_runs_on_pull_requests_with_the_label_and_body_from_the_event() -> (
     None
 ):
-    """#2891: the floors-only-rise check sits in the `wiring` job, reads the labels and the
-    description through the environment (never the shell text) and fetches the base."""
-    steps = load(WORKFLOWS / "ci.yml")["jobs"]["wiring"]["steps"]
+    """#2891: the floors-only-rise check runs in the shard that built xtask (which both tables'
+    change affects), reads the labels and the description through the environment (never the
+    shell text) and fetches the base."""
+    steps = ci_jobs()["rust-tests"]["steps"]
     step = next(s for s in steps if s.get("name") == "The fuzz floors only rise")
-    assert step["if"] == "github.event_name == 'pull_request'"
+    assert step["if"] == (
+        "steps.bins.outputs.xtask == 'true' && github.event_name == 'pull_request'"
+    )
     assert set(step["env"]) == {"BASE_SHA", "FUZZ_FLOOR_LABELS", "FUZZ_FLOOR_BODY"}
     assert "${{" not in step["run"]
-    assert 'cargo xtask fuzz-floors --base "${BASE_SHA}"' in step["run"]
+    assert 'target/debug/xtask fuzz-floors --base "${BASE_SHA}"' in step["run"]
 
 
 def test_the_xtask_tests_that_read_every_crates_rust_run_on_any_rust_change() -> None:
     """#3074: `unsafe_listing` reads the source of every crate, but a pull request tests only the
     changed crates and their reverse dependencies, and xtask is not one of an engine crate's. A
     new `unsafe` without its row in docs/internal/unsafe.md passed the gate and turned
-    development red. Every xtask test that walks the tree's `.rs` files runs in the `wiring` job,
-    which any `.rs` change starts (scripts/ci/changes.py)."""
+    development red. Every xtask test that walks the tree's `.rs` files is one of WIRING_TESTS,
+    which any `.rs` change runs (scripts/ci/changes.py)."""
+    from tests.test_ci.test_changes import changes
+
     walkers = sorted(
         path.stem
         for path in (ROOT / "xtask" / "tests").glob("*.rs")
         if 'ext == "rs"' in path.read_text(encoding="utf-8")
     )
     assert "unsafe_listing" in walkers, "the test that bit (#3074) is found by this scan"
-    steps = load(CI)["jobs"]["wiring"]["steps"]
-    command = " ".join(s["run"] for s in steps if "cargo nextest run" in s.get("run", ""))
-    assert "-p xtask" in command
-    for name in walkers:
-        assert f"--test {name}" in command, f"xtask/tests/{name}.rs reads every crate's Rust"
+    assert set(walkers) <= set(changes.WIRING_TESTS)
+    # Each is a test target, or the shard's filter names nothing.
+    for name in changes.WIRING_TESTS:
+        assert (ROOT / "xtask" / "tests" / f"{name}.rs").is_file(), name
 
 
 FACADE_FEATURES = (

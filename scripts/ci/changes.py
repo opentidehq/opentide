@@ -297,14 +297,10 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "xtask/src/main.rs",
         "xtask/Cargo.toml",
     ),
-    # xtask's language_wiring test (the `wiring` job), which runs `cargo xtask
-    # check-languages`' check: the files outside a crate it reads, so that a
-    # pull request that drops a language from one fails its gate. A crate's
-    # change runs it in `build` (xtask is in every crate's reverse closure);
-    # the workflows and this file are EVERYTHING. Also xtask's whole-tree source tests
-    # (`unsafe_listing`, `engine_vocabulary`, `masking`: they read every crate's Rust, so a
-    # crate xtask does not depend on, like opentide-fuzz-engine, still has to run them,
-    # #3074): any Rust file.
+    # xtask's tests that read files of the tree xtask is not built from (WIRING_TESTS), when xtask
+    # is not affected itself: every crate's Rust (`unsafe_listing`, `engine_vocabulary`,
+    # `lint_policy`, `masking`; xtask does not depend on opentide-fuzz-engine, say), and the
+    # places each query language must be in, outside a crate (`language_wiring`).
     "wiring": (
         "*.rs",
         "scripts/engine/wasm-smoke.mjs",
@@ -320,10 +316,6 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "src/opentide/_native/__init__.pyi",
         "tests/bench/instructions.toml",
         "crates/testdata/corpus/*",
-        # `cargo xtask fuzz-floors` (a step of the `wiring` job, #2891): the two tables
-        # that hold a fuzz floor.
-        "xtask/coverage.toml",
-        "xtask/fuzz.toml",
         # xtask's platform_docs test: the pages that restate the registry.
         "AGENTS.md",
         "docs/cli/new.md",
@@ -420,6 +412,16 @@ def shard_crates(crates: Iterable[str]) -> list[list[str]]:
     return [sorted(s) for s in shards if s]
 
 
+#: The tests of `CHECKS["wiring"]`, which a shard of their own runs when xtask is not affected.
+WIRING_TESTS = (
+    "engine_vocabulary",
+    "language_wiring",
+    "lint_policy",
+    "masking",
+    "platform_docs",
+    "unsafe_listing",
+)
+
 #: `cargo xtask throughput --check` (the `throughput` job) runs when a crate
 #: the benches measure is affected (any crate the analysis or the modifiers are
 #: built from), or when one of these, the benches, their budgets and the
@@ -452,10 +454,9 @@ class Plan:
 
     def shards(self, members: list[str]) -> list[dict[str, str]]:
         """`rust-tests`' matrix: what each job builds (its crates and the anchor) and the
-        nextest filter of the tests it runs (its crates'). A full run is one job: the whole
-        workspace, which saves the compiler cache."""
-        if not self.crates:
-            return []
+        nextest filter of the tests it runs (its crates'; WIRING_TESTS in one of their own when
+        only they are needed of xtask). A full run is one job: the whole workspace, which saves
+        the compiler cache."""
         if self.mode == "full":
             return [
                 {
@@ -467,16 +468,21 @@ class Plan:
                 }
             ]
         out = []
-        groups = shard_crates(self.crates)
-        for index, group in enumerate(groups, 1):
+        tested = [
+            (group, " | ".join(f"package(={c})" for c in group))
+            for group in (shard_crates(self.crates) if self.crates else [])
+        ]
+        if "wiring" in self.checks and "xtask" not in self.crates:
+            tested.append((["xtask"], f"binary_id(/^xtask::({'|'.join(WIRING_TESTS)})$/)"))
+        for index, (group, tests) in enumerate(tested, 1):
             built = built_with(*group)
             out.append(
                 {
-                    "name": f"{index}/{len(groups)}",
+                    "name": f"{index}/{len(tested)}",
                     "crates": " ".join(group),
                     "packages": " ".join(f"-p {c}" for c in built),
                     "features": features(built, SHARD_FEATURES),
-                    "filter": " | ".join(f"package(={c})" for c in group),
+                    "filter": tests,
                 }
             )
         return out
