@@ -225,34 +225,67 @@ pub open spec fn placed(of: Seq<(Text, Json)>, one: (Text, Json)) -> Seq<(Text, 
 /// The members of every object in the order of their names, and no other
 /// change: what a constant holds "is kept whatever it is".
 pub open spec fn ordered_json(j: Json) -> Json
-    decreases j,
+    decreases j, 1nat,
 {
     match j {
-        Json::List(of) => Json::List(
-            Seq::new(
-                of.len(),
-                |i: int|
-                    if 0 <= i < of.len() {
-                        ordered_json(of[i])
-                    } else {
-                        Json::Null
-                    },
-            ),
-        ),
-        Json::Object(of) => Json::Object(
-            by_name(
-                Seq::new(
-                    of.len(),
-                    |i: int|
-                        if 0 <= i < of.len() {
-                            (of[i].0, ordered_json(of[i].1))
-                        } else {
-                            (Seq::empty(), Json::Null)
-                        },
-                ),
-            ),
-        ),
+        Json::List(_) => Json::List(ordered_items(j)),
+        Json::Object(_) => Json::Object(by_name(ordered_members(j))),
         _ => j,
+    }
+}
+
+/// The items of a list, each so ordered.
+pub open spec fn ordered_items(j: Json) -> Seq<Json>
+    decreases j, 0nat,
+{
+    match j {
+        Json::List(of) => Seq::new(
+            of.len(),
+            |i: int|
+                if 0 <= i < of.len() {
+                    ordered_json(of[i])
+                } else {
+                    Json::Null
+                },
+        ),
+        _ => Seq::empty(),
+    }
+}
+
+/// The members of an object as they stand, the value of each so ordered.
+pub open spec fn ordered_members(j: Json) -> Seq<(Text, Json)>
+    decreases j, 0nat,
+{
+    match j {
+        Json::Object(of) => Seq::new(
+            of.len(),
+            |i: int|
+                if 0 <= i < of.len() {
+                    (of[i].0, ordered_json(of[i].1))
+                } else {
+                    (Seq::empty(), Json::Null)
+                },
+        ),
+        _ => Seq::empty(),
+    }
+}
+
+/// The members of an object as they stand, the value of each in the canonical
+/// form: those of an object whose keys are names.
+pub open spec fn named_members(j: Json) -> Seq<(Text, Json)>
+    decreases j, 0nat,
+{
+    match j {
+        Json::Object(of) => Seq::new(
+            of.len(),
+            |i: int|
+                if 0 <= i < of.len() {
+                    (of[i].0, canonical(of[i].1))
+                } else {
+                    (Seq::empty(), Json::Null)
+                },
+        ),
+        _ => Seq::empty(),
     }
 }
 
@@ -265,23 +298,10 @@ pub open spec fn canonical_member(j: Json, i: int) -> Json
             let (name, v) = of[i];
             if holds_a_constant(j, name) {
                 ordered_json(v)
+            } else if holds_names(name) && v is Object {
+                Json::Object(by_name(named_members(v)))
             } else {
-                match v {
-                    Json::Object(named) if holds_names(name) => Json::Object(
-                        by_name(
-                            Seq::new(
-                                named.len(),
-                                |k: int|
-                                    if 0 <= k < named.len() {
-                                        (named[k].0, canonical(named[k].1))
-                                    } else {
-                                        (Seq::empty(), Json::Null)
-                                    },
-                            ),
-                        ),
-                    ),
-                    _ => canonical(v),
-                }
+                canonical(v)
             }
         } else {
             Json::Null
@@ -290,31 +310,61 @@ pub open spec fn canonical_member(j: Json, i: int) -> Json
     }
 }
 
-/// "The **canonical form** leaves out `at`, `via`, `written`, `reason`, and
-/// every key that holds the default this spec names."
-pub open spec fn canonical(j: Json) -> Json
+/// The items of a list, each in the canonical form.
+pub open spec fn canonical_items(j: Json) -> Seq<Json>
+    decreases j, 0nat,
+{
+    match j {
+        Json::List(of) => Seq::new(
+            of.len(),
+            |i: int|
+                if 0 <= i < of.len() {
+                    canonical(of[i])
+                } else {
+                    Json::Null
+                },
+        ),
+        _ => Seq::empty(),
+    }
+}
+
+/// The members of an object as they stand, the value of each in the canonical
+/// form.
+pub open spec fn canonical_members(j: Json) -> Seq<(Text, Json)>
     decreases j, 1nat,
 {
     match j {
-        Json::List(of) => Json::List(
-            Seq::new(
-                of.len(),
-                |i: int|
-                    if 0 <= i < of.len() {
-                        canonical(of[i])
-                    } else {
-                        Json::Null
-                    },
-            ),
-        ),
-        Json::Object(of) => Json::Object(
-            by_name(
-                Seq::new(of.len(), |i: int| (of[i].0, canonical_member(j, i))).filter(
-                    |m: (Text, Json)|
-                        !says_nothing(m.0) && (default_of(j, m.0) matches Some(v) ==> v != m.1),
-                ),
-            ),
-        ),
+        Json::Object(of) => Seq::new(of.len(), |i: int| (of[i].0, canonical_member(j, i))),
+        _ => Seq::empty(),
+    }
+}
+
+/// Whether the canonical form of an object has this member.
+pub open spec fn is_said(j: Json, one: (Text, Json)) -> bool {
+    !says_nothing(one.0) && default_of(j, one.0) != Some(one.1)
+}
+
+/// Those members of an object that its canonical form has.
+pub open spec fn said(j: Json, of: Seq<(Text, Json)>) -> Seq<(Text, Json)>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        of
+    } else if is_said(j, of.last()) {
+        said(j, of.drop_last()).push(of.last())
+    } else {
+        said(j, of.drop_last())
+    }
+}
+
+/// "The **canonical form** leaves out `at`, `via`, `written`, `reason`, and
+/// every key that holds the default this spec names."
+pub open spec fn canonical(j: Json) -> Json
+    decreases j, 2nat,
+{
+    match j {
+        Json::List(_) => Json::List(canonical_items(j)),
+        Json::Object(_) => Json::Object(by_name(said(j, canonical_members(j)))),
         _ => j,
     }
 }

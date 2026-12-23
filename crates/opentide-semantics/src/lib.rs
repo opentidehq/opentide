@@ -40,6 +40,7 @@ pub mod ordered;
 pub mod part;
 pub mod sequence;
 pub mod test;
+pub mod still;
 pub mod text;
 pub mod truth;
 pub mod value;
