@@ -104,6 +104,8 @@ An agent connected through MCP gets the same workflow from the server's `instruc
 
 Give agents this loop. It searches, validates until clean, and only ever *previews* deploys. People review and merge the change, and run real deployments. The MCP server's `instructions` and the generated `AGENTS.md` describe the same loop.
 
+The agent does not need an approval between these steps: every one of them reads the repository, writes a file or previews. A live call to a tenant is the exception, and the agent asks first. The person comes in once, at the pull request, with every check already answered. [Where people stand](../why-opentide.md#where-people-stand) says how opentide means to move them further up.
+
 ```mermaid
 flowchart LR
   search["search()<br/>find relevant objects"] --> read["read object + get_chaining()"]
