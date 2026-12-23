@@ -700,6 +700,46 @@ fn no_recorded_change_writes_an_empty_object_for_the_forge() {
     assert!(forge.requests().is_empty());
 }
 
+/// With no recorded change there is nothing to ask, so no token is needed:
+/// an Azure pipeline on GitHub without `OPENTIDE_FORGE_TOKEN`, or a job
+/// without its token, writes the empty answer and succeeds.
+#[test]
+fn no_recorded_change_needs_no_token() {
+    let forge = Stand::new();
+    let api = forge.server.uri();
+    for (name, env) in [
+        (
+            "azure on github",
+            azure_on_github(&api, "acme/detections", "").to_vec(),
+        ),
+        (
+            "github",
+            vec![
+                ("GITHUB_API_URL", api.as_str()),
+                ("GITHUB_REPOSITORY", "acme/detections"),
+                ("OPENTIDE_DEFAULT_BRANCH", "main"),
+            ],
+        ),
+    ] {
+        let ws = workspace();
+        let forge_flag = if name == "github" {
+            Some("github")
+        } else {
+            None
+        };
+
+        let report = ask(ws.path(), forge_flag, &env);
+
+        assert_eq!(
+            report.outcome.exit_code,
+            ExitCode::Success,
+            "{name}: {report:?}"
+        );
+        assert_eq!(written(ws.path()), json!({"github": {}}), "{name}");
+    }
+    assert!(forge.requests().is_empty());
+}
+
 /// The generated pipeline's `- |` script item that calls the command,
 /// de-indented.
 fn generated_step() -> String {

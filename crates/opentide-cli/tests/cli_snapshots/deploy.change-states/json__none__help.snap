@@ -6,17 +6,19 @@ args: opentide --json deploy change-states --help
 exit: 0
 
 ━━━ stdout
-Ask the forge which recorded changes merged, are open or closed (CI staging cleanup).
+Ask the forge which recorded changes merged, are open or closed (CI cleanup and production).
 
 Reads the change numbers the inflight id records under .opentide/inflight/
 name for the forge, asks the forge for each one with the job's read token
 (GITHUB_TOKEN; CI_JOB_TOKEN, or OPENTIDE_FORGE_TOKEN when set; SYSTEM_ACCESSTOKEN;
 OPENTIDE_FORGE_TOKEN on an Azure pipeline that builds a GitHub repository),
 and writes the answers to --output as a --change-states file for
-retire-staging. A change merged into a branch other than the default branch
-is written closed. Any fault writes no file and removes --output
-(change_states_unanswered, exit 1): retire-staging then runs without it, and
-the age rule decides.
+retire-staging and for the RELEASE deploy's fold. A change merged into a
+branch other than the default branch is written closed. With no recorded
+change it writes the empty answer and needs no token. Any fault writes no
+file and removes --output (change_states_unanswered, exit 1): retire-staging
+then runs without it and the age rule decides, and the RELEASE deploy folds
+from the rule versions.
 
 Usage: opentide deploy change-states [OPTIONS] --output <FILE>
 

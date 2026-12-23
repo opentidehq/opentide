@@ -29,7 +29,7 @@ mod write;
 
 pub use write::{
     inflight_created, inflight_deleted, inflight_derived, inflight_released, inflight_sysdig,
-    inflight_used, record_created, record_deleted, record_sysdig,
+    inflight_sysdig_used, inflight_used, record_created, record_deleted, record_sysdig,
 };
 
 /// The `schema` a shard declares.

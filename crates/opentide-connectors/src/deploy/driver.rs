@@ -18,8 +18,8 @@ use opentide_workspace::state::inflight::Change;
 use opentide_workspace::state::shard::{ExternalId, StateError};
 use opentide_workspace::state::sysdig::SysdigBinding;
 use opentide_workspace::state::{
-    inflight_created, inflight_deleted, inflight_released, inflight_sysdig, inflight_used,
-    record_created, record_deleted, record_sysdig,
+    inflight_created, inflight_deleted, inflight_released, inflight_sysdig, inflight_sysdig_used,
+    inflight_used, record_created, record_deleted, record_sysdig,
 };
 
 use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
@@ -211,44 +211,25 @@ pub fn apply_binding(
         | StateChange::NotANumber(_)
         | StateChange::Release => apply_state(target, change),
         StateChange::Record(_) | StateChange::Keep | StateChange::None => {
-            // A pull or merge request run that used the shard's binding
-            // leaves the record alone; only a new rule goes there.
-            if target.change.is_some()
-                && !matches!(change, StateChange::Record(_))
-                && shard_binds_sysdig(target)
-            {
-                return None;
-            }
+            let created = matches!(change, StateChange::Record(_));
+            let (fs, root, uuid, tenant) = (target.fs, target.root, target.uuid, target.tenant);
             let written = match target.change {
-                Some(pull) => inflight_sysdig(
-                    target.fs,
-                    target.root,
-                    target.uuid,
-                    target.tenant,
-                    binding,
-                    pull,
-                ),
-                None => record_sysdig(target.fs, target.root, target.uuid, target.tenant, binding),
+                // A new rule goes to the record whatever the shard binds; a
+                // run that used the shard's binding leaves the record alone.
+                Some(pull) if created => {
+                    inflight_sysdig(fs, root, uuid, tenant, binding, pull).map(Some)
+                }
+                Some(pull) => {
+                    inflight_sysdig_used(fs, root, uuid, tenant, binding, pull).map(|()| None)
+                }
+                None => record_sysdig(fs, root, uuid, tenant, binding).map(Some),
             };
             match written {
-                Ok(stored) => matches!(change, StateChange::Record(_))
-                    .then_some(StateEffect::Recorded(stored)),
+                Ok(stored) => stored.filter(|_| created).map(StateEffect::Recorded),
                 Err(error) => Some(StateEffect::Refused(error)),
             }
         }
     }
-}
-
-/// Whether the rule's shard binds the target's tenant on Sysdig. A shard
-/// that cannot be read binds nothing here: the run refused the rule first.
-fn shard_binds_sysdig(target: &StateTarget<'_>) -> bool {
-    opentide_workspace::state::shard::Shard::load(target.fs, target.root, target.uuid).is_ok_and(
-        |shard| {
-            shard
-                .get(opentide_workspace::state::sysdig::PLATFORM, target.tenant)
-                .is_some()
-        },
-    )
 }
 
 /// The Sysdig binding *outcome* carries: a deploy's, or a failed one's
@@ -1179,8 +1160,8 @@ mod tests {
     }
 
     /// A pull request run's Sysdig binding: a new rule (`Record`) goes to the
-    /// record; one the run kept goes there only when the shard does not bind
-    /// the tenant, whose binding the run used and leaves alone.
+    /// record; one the run kept goes there unless the run used the shard's
+    /// binding, which leaves the record alone.
     #[test]
     fn a_pull_requests_sysdig_binding_skips_a_tenant_the_shard_binds() {
         use opentide_workspace::state::inflight::{DeploymentRecord, Forge};

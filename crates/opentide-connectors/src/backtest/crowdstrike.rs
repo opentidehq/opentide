@@ -87,7 +87,10 @@
 //! incidents. CrowdStrike's API reference lists Write for `StartSearchV1` and
 //! `StopSearchV1` and Read for `GetSearchStatusV1`
 //! (<https://developer.crowdstrike.com/api-reference/collections/ngsiem/>, read
-//! 2026-12-23); a client with Read alone is **untested** on a tenant (#4488).
+//! 2026-12-23). opentide has not tested a client with Read alone; Capsule, whose
+//! integration starts the same search, reports a 403 for it
+//! (<https://docs.capsulesecurity.io/guides/crowdstrike-falcon>, read 2026-12-23,
+//! #4488).
 //!
 //! Read-only: `FORBIDDEN` lists what this file must never name and
 //! `tests/backtest_read_only.rs` holds it to that.

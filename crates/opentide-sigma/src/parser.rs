@@ -313,9 +313,16 @@ impl<'a> P<'a> {
     }
 
     /// Consumes the anchors and tags before a value; defines the anchors. The last tag's text.
-    fn properties(&mut self) -> Option<&'a str> {
+    /// `before_key` holds, at the first property of a line, when that line's belong to a key: they
+    /// are left to it (`s: &a` and then `!!str b: c`, where the mapping has the anchor).
+    fn properties(&mut self, before_key: impl Fn(&Self) -> bool) -> Option<&'a str> {
         let mut tag = None;
+        let mut first = true;
         while matches!(self.k(0), K::ANCHOR | K::TAG) {
+            if !first && self.first_on_line() && before_key(self) {
+                break;
+            }
+            first = false;
             if self.at(K::TAG) {
                 tag = Some(self.text(0));
             } else {
@@ -451,7 +458,7 @@ fn node(p: &mut P<'_>, ctx: Ctx, parent: i64, how: How) {
     }
     let props = matches!(p.k(0), K::ANCHOR | K::TAG);
     let props_line = p.line(0);
-    let tag = p.properties();
+    let tag = p.properties(|p| how != How::Flow && key_ahead(p, ctx == Ctx::Search, true));
     if props && properties_only(p, parent, how, props_line) {
         p.complete(m, K::SCALAR);
         return;
@@ -569,7 +576,7 @@ fn key_ctx(ctx: Ctx, kind: K, text: &str) -> (Option<K>, Ctx) {
 /// condition here as in the checks.
 fn key(p: &mut P<'_>, ctx: Ctx) -> (Option<K>, Ctx) {
     let m = p.start();
-    p.properties();
+    p.properties(|_| false);
     let fields = ctx == Ctx::Search;
     let mut value = child_ctx(ctx, "");
     match p.k(0) {
