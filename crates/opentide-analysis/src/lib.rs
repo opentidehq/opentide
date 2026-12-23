@@ -421,30 +421,18 @@ pub fn analyze_blocks_parsed(
     })
 }
 
-/// [`analyze`] of the Tide object `text` ([`LanguageId::TideYaml`]) at
-/// `uri`, on `document`, the host's parse of `text` after its byte-order
-/// mark, which it reads instead of parsing the text again (#1233).
-pub fn analyze_tide_parsed(
+/// The diagnostics of [`analyze`] of the Tide object `text`
+/// ([`LanguageId::TideYaml`]), without its tokens and symbols, on
+/// `document`, the host's parse of `text` after its byte-order mark, which
+/// it reads instead of parsing the text again (#1233).
+pub fn tide_diagnostics_parsed(
     host: &dyn WorkspaceHost,
-    uri: &str,
     text: &str,
     document: &opentide_core::node::Document,
-) -> AnalyzeResponse {
-    let r = with_sysdig(host, || {
-        crate::tide::analyze_parsed(
-            crate::tide::AnalyzeInput {
-                path: uri,
-                source: text,
-                elastic_tenants: &elastic_tenants_for(host, text),
-            },
-            document,
-        )
-    });
-    AnalyzeResponse {
-        diagnostics: r.diagnostics,
-        tokens: r.tokens,
-        symbols: r.symbols,
-    }
+) -> Vec<Diagnostic> {
+    with_sysdig(host, || {
+        crate::tide::diagnostics_parsed(text, document, &elastic_tenants_for(host, text))
+    })
 }
 
 /// Where a query on its own will sit: the profile [`analyze_query_at`]
