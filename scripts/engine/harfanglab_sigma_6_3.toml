@@ -2,25 +2,35 @@
 #
 # `scripts/engine/sync_sigma_catalog.py` merges this file into `data/catalogs/sigma/harfanglab.toml`
 # after coretide's catalogue (opentidehq/coretide is archived, so what HarfangLab added since is
-# kept here). Only facts with a source go here: HarfangLab 6.3.25's documentation or the Sigma rules
-# HarfangLab ships, as the issues of epic #4227 report them. Summaries are written for this
-# repository; a field whose description has not been transcribed says so.
+# kept here). Only facts with a source go here: HarfangLab 6.3.25's documentation, the Sigma rules
+# HarfangLab ships, and what a 6.3.25 tenant's compiler accepts and refuses, as the issues of epic
+# #4227 record them. The field lists are the tenant's: on 2026-12-23 a dry-run compile
+# (`POST SigmaRule/` with `dry_run: true`) of rules naming 898 candidate fields, recorded on #4197
+# (fields per log source), #4198 (the process, session and agent families) and #4199 (fields the
+# tenant refuses). Summaries are written for this repository, from the field names; none is
+# HarfangLab's text.
 #
-# - `[[categories]]`: a (product, category) coretide lacks. `documented = false` marks a category
-#   HarfangLab's stock rules use but its documentation does not list (#4200). A category with no
-#   `[[fields]]` here is open: no field of a rule on it is judged.
-# - `[[fields]]`: a field of a (product, category), from coretide or from this file.
-# - `[[field_sets]]`: a family of fields shared by many categories (#4198). `prefixes` accepts every
-#   field whose name starts with one of them, until the members are listed as `[[set_fields]]`;
-#   `categories` names the (product, category) pairs it is attached to, as "product/category", or
-#   "*" for every category that lists its fields.
+# - `[[categories]]`: a (product, category) coretide lacks. `documented = false` marks one that
+#   HarfangLab's documentation does not list but its stock rules or its API's list of log sources
+#   (`GET SigmaRule/logsources/`) name (#4200).
+# - `[[removed_fields]]`: a coretide field of a (product, category) that the tenant refuses.
+# - `[[category_fields]]`: names added to a (product, category)'s own fields; each name's summary
+#   is its `[[summaries]]` row.
+# - `[[fields]]`: one field with its own summary (unused while every addition has a summary row).
+# - `[[field_sets]]`: a family of fields several categories share. `fields` lists its members
+#   (summaries from `[[summaries]]`); `categories` names the (product, category) pairs it is
+#   attached to, as "product/category". `prefixes` would accept every field that starts with one,
+#   and none is used: a made-up `Process...` name is refused by the tenant (#4198).
+# - `[[summaries]]`: what a field name means, in this repository's words, once per name.
 # - `[[modifiers]]`: a modifier HarfangLab's engine accepts that coretide does not list, with what
 #   it does; one the Sigma specification lacks is HarfangLab's own (#4201).
+#
+# A category that lists fields, its own or a family's, is closed: a field outside them is unknown.
+# The service log sources (`service: ...`) are #4205's, not this file's.
 #
 # Run the generator after editing.
 
 # --- #4197: event categories HarfangLab 6.3 documents ----------------------------------------
-# Still missing: the 11 ETW Threat Intelligence call categories (their names need the 6.3 docs).
 
 [[categories]]
 product = "windows"
@@ -62,9 +72,64 @@ product = "linux"
 name = "driver_load"
 summary = "A driver was loaded."
 
-# --- #4200: categories HarfangLab's stock rules use, undocumented --------------------------------
-# Still missing: the other stock-rule categories (91 rules use 20), and the product of
-# `filesystem_create`.
+[[categories]]
+product = "windows"
+name = "etwti_keinsertqueueapc"
+summary = "ETW Threat Intelligence: an APC was queued to a thread."
+
+[[categories]]
+product = "windows"
+name = "etwti_ntmapviewofsection"
+summary = "ETW Threat Intelligence: a view of a section was mapped into a process."
+
+[[categories]]
+product = "windows"
+name = "etwti_ntprotectvirtualmemory"
+summary = "ETW Threat Intelligence: the protection of a process's memory was changed."
+
+[[categories]]
+product = "windows"
+name = "etwti_ntreadvirtualmemory"
+summary = "ETW Threat Intelligence: a process's memory was read."
+
+[[categories]]
+product = "windows"
+name = "etwti_ntresumeprocess"
+summary = "ETW Threat Intelligence: a process was resumed."
+
+[[categories]]
+product = "windows"
+name = "etwti_ntresumethread"
+summary = "ETW Threat Intelligence: a thread was resumed."
+
+[[categories]]
+product = "windows"
+name = "etwti_ntsetcontextthread"
+summary = "ETW Threat Intelligence: the context of a thread was set."
+
+[[categories]]
+product = "windows"
+name = "etwti_ntsuspendprocess"
+summary = "ETW Threat Intelligence: a process was suspended."
+
+[[categories]]
+product = "windows"
+name = "etwti_ntsuspendthread"
+summary = "ETW Threat Intelligence: a thread was suspended."
+
+[[categories]]
+product = "windows"
+name = "etwti_ntwritevirtualmemory"
+summary = "ETW Threat Intelligence: a process's memory was written."
+
+[[categories]]
+product = "windows"
+name = "etwti_psimpersonateclient"
+summary = "ETW Threat Intelligence: a thread impersonated a client."
+
+# --- #4200: categories the documentation does not list --------------------------------------
+# The stock rules use nine windows ones and the API's list of log sources names the rest;
+# `filesystem_create` and `file_event` are on windows and macos, not linux.
 
 [[categories]]
 product = "windows"
@@ -72,38 +137,335 @@ name = "filesystem_event"
 summary = "A file system operation."
 documented = false
 
-# --- #4199: documented fields coretide lacks ---------------------------------------------------
-# Still missing: the WSL fields of process creation and the rest of the 28.
-
-[[fields]]
+[[categories]]
 product = "windows"
-category = "process_creation"
-name = "Protection"
-summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+name = "filesystem_create"
+summary = "A file was created."
+documented = false
 
-[[fields]]
+[[categories]]
 product = "windows"
-category = "process_creation"
-name = "ServiceName"
-summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+name = "filesystem_download"
+summary = "A file was downloaded."
+documented = false
 
-[[fields]]
+[[categories]]
 product = "windows"
-category = "process_creation"
-name = "SignatureDetails"
-summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+name = "filesystem_read"
+summary = "A file was read."
+documented = false
 
-[[fields]]
+[[categories]]
+product = "windows"
+name = "filesystem_remove"
+summary = "A file was removed."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "filesystem_rename"
+summary = "A file was renamed."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "filesystem_shadowcopy"
+summary = "A file was read from a volume shadow copy."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "filesystem_write"
+summary = "A file was written."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "filesystem_written_antivirus"
+summary = "A file was written and handed to the antivirus engine."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "filesystem_written_executable"
+summary = "An executable file was written."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "filesystem_written_pdf"
+summary = "A PDF file was written."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "file_event"
+summary = "A file operation."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "named_pipe"
+summary = "A named pipe operation."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "network_event"
+summary = "A network operation."
+documented = false
+
+[[categories]]
+product = "windows"
+name = "ps_script"
+summary = "A PowerShell script ran."
+documented = false
+
+[[categories]]
+product = "macos"
+name = "file_create"
+summary = "A file was created."
+documented = false
+
+[[categories]]
+product = "macos"
+name = "file_event"
+summary = "A file operation."
+documented = false
+
+[[categories]]
+product = "macos"
+name = "filesystem_create"
+summary = "A file was created."
+documented = false
+
+[[categories]]
+product = "linux"
+name = "auth_event"
+summary = "An authentication on the host."
+documented = false
+
+# --- #4199: fields the tenant refuses ---------------------------------------------------------
+
+[[removed_fields]]
+product = "windows"
+category = "eventlog"
+name = "Computer"
+reason = "A HarfangLab 6.3.25 tenant refuses it (#4199)."
+
+[[removed_fields]]
+product = "windows"
+category = "eventlog"
+name = "Keywords"
+reason = "A HarfangLab 6.3.25 tenant refuses it (#4199)."
+
+[[removed_fields]]
+product = "windows"
+category = "eventlog"
+name = "Level"
+reason = "A HarfangLab 6.3.25 tenant refuses it (#4199)."
+
+[[removed_fields]]
+product = "windows"
+category = "eventlog"
+name = "Message"
+reason = "A HarfangLab 6.3.25 tenant refuses it (#4199)."
+
+[[removed_fields]]
+product = "windows"
+category = "eventlog"
+name = "Opcode"
+reason = "A HarfangLab 6.3.25 tenant refuses it (#4199)."
+
+[[removed_fields]]
+product = "windows"
+category = "eventlog"
+name = "Provider"
+reason = "A HarfangLab 6.3.25 tenant refuses it (#4199)."
+
+[[removed_fields]]
+product = "windows"
+category = "eventlog"
+name = "Task"
+reason = "A HarfangLab 6.3.25 tenant refuses it (#4199)."
+
+# --- #4197, #4199: the fields each category accepts that coretide lacks ------------------------
+# A category that shares its list with others takes it from a family below instead.
+
+[[category_fields]]
+product = "linux"
+category = "driver_load"
+fields = ["DriverMd5", "DriverSha1", "DriverSha256", "Hashes", "Image", "ImageLoaded", "ImageSize", "LoadedFromMemory", "ModuleName", "SignatureDetails", "SignatureHashAlgorithm", "SignatureTrustedKey", "Signed", "TaintFlags", "TaintFlagsStr", "md5", "sha1", "sha256"]
+
+[[category_fields]]
+product = "linux"
+category = "filesystem_event"
+fields = ["FileType", "Permissions"]
+
+[[category_fields]]
+product = "linux"
+category = "network_listen"
+fields = ["Image"]
+
+[[category_fields]]
+product = "linux"
+category = "network_rawsocket"
+fields = ["Image"]
+
+[[category_fields]]
 product = "linux"
 category = "process_creation"
-name = "Stdin"
-summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+fields = ["Group", "Hashes", "IsKernelProcess", "Name", "NewProcessName", "ParentIsKernelProcess", "Path", "Stdin", "StdinPath", "Stdout", "StdoutPath", "Type", "Username", "a0", "a1", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a2", "a20", "a3", "a4", "a5", "a6", "a7", "a8", "a9"]
 
-[[fields]]
+[[category_fields]]
 product = "linux"
+category = "process_ptrace"
+fields = ["SourceProcessCommandLine", "SourceProcessCurrentDirectory", "SourceProcessGrandparentCommandLine", "SourceProcessGrandparentImage", "SourceProcessGuid", "SourceProcessImage", "SourceProcessMd5", "SourceProcessName", "SourceProcessParentCommandLine", "SourceProcessParentImage", "SourceProcessSha1", "SourceProcessSha256", "SourceProcessSize", "SourceProcessUser", "TargetProcessCommandLine", "TargetProcessCurrentDirectory", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGuid", "TargetProcessImage", "TargetProcessMd5", "TargetProcessName", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSize", "TargetProcessUser"]
+
+[[category_fields]]
+product = "linux"
+category = "url_request"
+fields = ["RequestUrlVerb"]
+
+[[category_fields]]
+product = "macos"
+category = "login_event"
+fields = ["AutoUnlockType", "GraphicalSessionId", "LoginLoginFailureMessage", "OpenDirectoryDBPath", "OpenDirectoryNodeName", "OpenDirectoryRecordName", "OpenDirectoryRecordType", "OpenSSHLoginResultType", "ScreensharingAttachAuthenticationType", "ScreensharingAttachAuthenticationUsername", "ScreensharingAttachExistingSession", "ScreensharingAttachViewerAppleID", "TokenKerberosPrincipal", "TokenPubkeyHash", "TokenTokenID", "TouchIDMode", "Uid"]
+
+[[category_fields]]
+product = "macos"
+category = "logout_event"
+fields = ["GraphicalSessionId", "ScreensharingDetachViewerAppleID", "Uid"]
+
+[[category_fields]]
+product = "macos"
 category = "process_creation"
-name = "Stdout"
-summary = "Documented by HarfangLab 6.3; its description is not transcribed yet."
+fields = ["Hashes", "Name", "NewProcessName", "Path", "Username"]
+
+[[category_fields]]
+product = "windows"
+category = "amsi_scan"
+fields = ["Image"]
+
+[[category_fields]]
+product = "windows"
+category = "driver_load"
+fields = ["DriverPETimestamp", "DriverPETimestampStr", "DriverSignatureRootDisplayName", "DriverSignatureRootIssuerName", "DriverSignatureRootSerialNumber", "DriverSignatureRootThumbprint", "DriverSignatureRootThumbprintSha256", "DriverSignatureSignerDisplayName", "DriverSignatureSignerIssuerName", "DriverSignatureSignerSerialNumber", "DriverSignatureSignerThumbprint", "DriverSignatureSignerThumbprintSha256", "Hashes", "Imphash", "InvalidSignatureDetails", "SignatureDetails", "md5", "sha1", "sha256"]
+
+[[category_fields]]
+product = "windows"
+category = "etwti_keinsertqueueapc"
+fields = ["ApcArgument1Address", "ApcArgument1Function", "ApcArgument1Module", "ApcRoutineAddress", "ApcRoutineFunction", "ApcRoutineModule", "Image", "IsKernelCaller", "IsRemote", "TargetImage", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessId", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID", "TargetThreadAlertable", "TargetThreadId", "ThreadId"]
+
+[[category_fields]]
+product = "windows"
+category = "etwti_ntallocatevirtualmemory"
+fields = ["IsKernelCaller", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID"]
+
+[[category_fields]]
+product = "windows"
+category = "etwti_ntmapviewofsection"
+fields = ["AllocationType", "AllocationTypeStr", "BaseAddress", "Image", "IsKernelCaller", "IsRemote", "ProtectionMask", "ProtectionMaskStr", "TargetImage", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessId", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID", "ThreadId", "ViewSize"]
+
+[[category_fields]]
+product = "windows"
+category = "etwti_ntprotectvirtualmemory"
+fields = ["BaseAddress", "BaseAddressFunction", "BaseAddressModule", "Image", "IsKernelCaller", "IsRemote", "PreviousProtectionMask", "PreviousProtectionMaskStr", "ProtectionMask", "ProtectionMaskStr", "RegionSize", "TargetImage", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessId", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID", "ThreadId"]
+
+[[category_fields]]
+product = "windows"
+category = "etwti_ntsetcontextthread"
+fields = ["ContextFlags", "ContextFlagsStr", "ContextMask", "Fp", "FpFunction", "FpModule", "Image", "IsKernelCaller", "Pc", "PcFunction", "PcModule", "R8", "R8Function", "R8Module", "R9", "R9Function", "R9Module", "Rax", "RaxFunction", "RaxModule", "Rbp", "RbpFunction", "RbpModule", "Rcx", "RcxFunction", "RcxModule", "Rdx", "RdxFunction", "RdxModule", "Reg0", "Reg0Function", "Reg0Module", "Reg1", "Reg1Function", "Reg1Module", "Reg2", "Reg2Function", "Reg2Module", "Reg6", "Reg6Function", "Reg6Module", "Reg7", "Reg7Function", "Reg7Module", "Rip", "RipFunction", "RipModule", "Rsp", "RspFunction", "RspModule", "Sp", "SpFunction", "SpModule", "TargetImage", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessId", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID", "TargetThreadId", "ThreadId"]
+
+[[category_fields]]
+product = "windows"
+category = "etwti_psimpersonateclient"
+fields = ["CurrentTokenElevationType", "CurrentTokenImpersonationLevel", "CurrentTokenIntegrityLevel", "CurrentTokenIsElevated", "CurrentTokenLogonId", "CurrentTokenSessionId", "CurrentTokenType", "CurrentTokenUserSid", "Image", "PreviousTokenElevationType", "PreviousTokenImpersonationLevel", "PreviousTokenIntegrityLevel", "PreviousTokenIsElevated", "PreviousTokenLogonId", "PreviousTokenSessionId", "PreviousTokenType", "PreviousTokenUserSid", "ThreadId"]
+
+[[category_fields]]
+product = "windows"
+category = "injected_thread"
+fields = ["SourceProcessCommandLine", "SourceProcessCompany", "SourceProcessCurrentDirectory", "SourceProcessDescription", "SourceProcessFileVersion", "SourceProcessGrandparentCommandLine", "SourceProcessGrandparentImage", "SourceProcessGrandparentIntegrityLevel", "SourceProcessGuid", "SourceProcessImage", "SourceProcessImphash", "SourceProcessIntegrityLevel", "SourceProcessInternalName", "SourceProcessInvalidSignatureDetails", "SourceProcessLegalCopyright", "SourceProcessLogonId", "SourceProcessMd5", "SourceProcessName", "SourceProcessOriginalFileName", "SourceProcessPETimestamp", "SourceProcessParentCommandLine", "SourceProcessParentImage", "SourceProcessParentIntegrityLevel", "SourceProcessProduct", "SourceProcessProductVersion", "SourceProcessSha1", "SourceProcessSha256", "SourceProcessSignature", "SourceProcessSignatureDetails", "SourceProcessSignatureRootDisplayName", "SourceProcessSignatureRootIssuerName", "SourceProcessSignatureRootSerialNumber", "SourceProcessSignatureRootThumbprint", "SourceProcessSignatureRootThumbprintSha256", "SourceProcessSignatureSignerDisplayName", "SourceProcessSignatureSignerIssuerName", "SourceProcessSignatureSignerSerialNumber", "SourceProcessSignatureSignerThumbprint", "SourceProcessSignatureSignerThumbprintSha256", "SourceProcessSignatureStatus", "SourceProcessSigned", "SourceProcessSize", "SourceProcessUser", "SourceProcessUserSID", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID"]
+
+[[category_fields]]
+product = "windows"
+category = "ldap_request"
+fields = ["BaseDN", "BindId", "Filter", "RequiredAttributes", "SourceIp", "SourcePort"]
+
+[[category_fields]]
+product = "windows"
+category = "library_event"
+fields = ["Hashes", "ImageSignatureRootDisplayName", "ImageSignatureRootIssuerName", "ImageSignatureRootSerialNumber", "ImageSignatureRootThumbprint", "ImageSignatureRootThumbprintSha256", "ImageSignatureSignerDisplayName", "ImageSignatureSignerIssuerName", "ImageSignatureSignerSerialNumber", "ImageSignatureSignerThumbprint", "ImageSignatureSignerThumbprintSha256", "ImageSize", "Imphash", "InvalidSignatureDetails", "SignatureDetails", "md5", "sha1", "sha256"]
+
+[[category_fields]]
+product = "windows"
+category = "login_event"
+fields = ["LogonGUID", "LogonProcessName", "RawLogonType", "SourceLogonID", "TargetLogonID"]
+
+[[category_fields]]
+product = "windows"
+category = "logout_event"
+fields = ["RawLogonType", "TargetLogonID"]
+
+[[category_fields]]
+product = "windows"
+category = "msi_installation"
+fields = ["Hashes", "InvalidSignatureDetails", "MsiPath", "MsiSignatureRootDisplayName", "MsiSignatureRootIssuerName", "MsiSignatureRootSerialNumber", "MsiSignatureRootThumbprint", "MsiSignatureRootThumbprintSha256", "MsiSignatureSignerDisplayName", "MsiSignatureSignerIssuerName", "MsiSignatureSignerSerialNumber", "MsiSignatureSignerThumbprint", "MsiSignatureSignerThumbprintSha256", "Signature", "SignatureDetails", "SignatureStatus", "Signed", "SourceImage", "TargetImage", "md5", "sha1", "sha256"]
+
+[[category_fields]]
+product = "windows"
+category = "named_pipe"
+fields = ["Image", "Kind", "MinimalStackTrace", "PipeName", "StackTrace"]
+
+[[category_fields]]
+product = "windows"
+category = "named_pipe_connection"
+fields = ["Image", "TargetProcessGuid", "TargetProcessHashes", "TargetProcessId", "TargetProcessInvalidSignatureDetails", "TargetProcessMinimalStackTrace", "TargetProcessSignatureDetails", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessStackTrace"]
+
+[[category_fields]]
+product = "windows"
+category = "named_pipe_creation"
+fields = ["Image"]
+
+[[category_fields]]
+product = "windows"
+category = "primary_token_change"
+fields = ["Image", "NewIntegrityLevel", "NewUser", "NewUserSID", "SourceProcessCommandLine", "SourceProcessCompany", "SourceProcessCurrentDirectory", "SourceProcessDescription", "SourceProcessFileVersion", "SourceProcessGrandparentCommandLine", "SourceProcessGrandparentImage", "SourceProcessGrandparentIntegrityLevel", "SourceProcessHashes", "SourceProcessImage", "SourceProcessImphash", "SourceProcessIntegrityLevel", "SourceProcessInternalName", "SourceProcessInvalidSignatureDetails", "SourceProcessLegalCopyright", "SourceProcessLogonId", "SourceProcessMd5", "SourceProcessName", "SourceProcessOriginalFileName", "SourceProcessPETimestamp", "SourceProcessParentCommandLine", "SourceProcessParentImage", "SourceProcessParentIntegrityLevel", "SourceProcessProduct", "SourceProcessProductVersion", "SourceProcessSha1", "SourceProcessSha256", "SourceProcessSignature", "SourceProcessSignatureDetails", "SourceProcessSignatureRootDisplayName", "SourceProcessSignatureRootIssuerName", "SourceProcessSignatureRootSerialNumber", "SourceProcessSignatureRootThumbprint", "SourceProcessSignatureRootThumbprintSha256", "SourceProcessSignatureSignerDisplayName", "SourceProcessSignatureSignerIssuerName", "SourceProcessSignatureSignerSerialNumber", "SourceProcessSignatureSignerThumbprint", "SourceProcessSignatureSignerThumbprintSha256", "SourceProcessSignatureStatus", "SourceProcessSigned", "SourceProcessSize", "SourceProcessUser", "SourceProcessUserSID"]
+
+[[category_fields]]
+product = "windows"
+category = "process_access"
+fields = ["TargetProcessGuid", "TargetProcessHashes", "TargetProcessId", "TargetProcessInvalidSignatureDetails", "TargetProcessMinimalStackTrace", "TargetProcessSignatureDetails", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessStackTrace"]
+
+[[category_fields]]
+product = "windows"
+category = "process_creation"
+fields = ["Hashes", "InvalidSignatureDetails", "Name", "NewProcessName", "Path", "Protection", "ServiceName", "ServicePath", "ServiceStartType", "SignatureDetails", "Subsystem", "TerminalSessionId", "Username", "Wsl1DistributionFlavor", "Wsl1DistributionName", "Wsl1DistributionUid", "Wsl1DistributionVersion"]
+
+[[category_fields]]
+product = "windows"
+category = "process_duplicate_handle"
+fields = ["CallerProcessGuid", "DestinationProcessGuid", "SourceProcessGuid", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID"]
+
+[[category_fields]]
+product = "windows"
+category = "process_tampered"
+fields = ["EntrypointBytesMatchEnd", "EntrypointBytesMatchStart", "EntrypointFile", "EntrypointMemory", "EntrypointModified", "HeaderBytesMatchEnd", "HeaderBytesMatchStart", "HeaderFile", "HeaderMemory", "HeaderModified", "ProcessID"]
+
+[[category_fields]]
+product = "windows"
+category = "remote_thread"
+fields = ["SourceProcessCommandLine", "SourceProcessCompany", "SourceProcessCurrentDirectory", "SourceProcessDescription", "SourceProcessFileVersion", "SourceProcessGrandparentCommandLine", "SourceProcessGrandparentImage", "SourceProcessGrandparentIntegrityLevel", "SourceProcessGuid", "SourceProcessImage", "SourceProcessImphash", "SourceProcessIntegrityLevel", "SourceProcessInternalName", "SourceProcessInvalidSignatureDetails", "SourceProcessLegalCopyright", "SourceProcessLogonId", "SourceProcessMd5", "SourceProcessName", "SourceProcessOriginalFileName", "SourceProcessPETimestamp", "SourceProcessParentCommandLine", "SourceProcessParentImage", "SourceProcessParentIntegrityLevel", "SourceProcessProduct", "SourceProcessProductVersion", "SourceProcessSha1", "SourceProcessSha256", "SourceProcessSignature", "SourceProcessSignatureDetails", "SourceProcessSignatureRootDisplayName", "SourceProcessSignatureRootIssuerName", "SourceProcessSignatureRootSerialNumber", "SourceProcessSignatureRootThumbprint", "SourceProcessSignatureRootThumbprintSha256", "SourceProcessSignatureSignerDisplayName", "SourceProcessSignatureSignerIssuerName", "SourceProcessSignatureSignerSerialNumber", "SourceProcessSignatureSignerThumbprint", "SourceProcessSignatureSignerThumbprintSha256", "SourceProcessSignatureStatus", "SourceProcessSigned", "SourceProcessSize", "SourceProcessUser", "SourceProcessUserSID", "TargetImage", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID"]
+
+[[category_fields]]
+product = "windows"
+category = "volume_shadow_copy"
+fields = ["ForcedDelete", "Image", "Kind", "NewSize", "NewSizePercent", "ObjectType", "SnapshotVolume", "StorageVolume"]
+
+[[category_fields]]
+product = "windows"
+category = "wmi_event"
+fields = ["Consumer", "Destination", "EventNamespace", "EventType", "Filter", "Name", "Operation", "Query", "Type", "User"]
 
 # --- #4201: modifiers -------------------------------------------------------------------------
 # HarfangLab's stock rules compare agent versions with it (`AgentVersion|gte|version`).
@@ -112,484 +474,2855 @@ summary = "Documented by HarfangLab 6.3; its description is not transcribed yet.
 name = "version"
 summary = "Compare the values as version numbers (with lt, lte, gt or gte)"
 
-# --- #4198: field families valid on most events ------------------------------------------------
-# Attached to every category that lists its fields until the 6.3 docs say which; their members
-# are not listed yet, so each accepts its prefix.
-
-[[field_sets]]
-name = "process"
-summary = "The process an event comes from (`Process*`)."
-prefixes = ["Process"]
-categories = ["*"]
-
-[[field_sets]]
-name = "process_parent"
-summary = "The parent of the process an event comes from (`ProcessParent*`)."
-prefixes = ["ProcessParent"]
-categories = ["*"]
-
-[[field_sets]]
-name = "process_grandparent"
-summary = "The grandparent of the process an event comes from (`ProcessGrandparent*`)."
-prefixes = ["ProcessGrandparent"]
-categories = ["*"]
-
-[[field_sets]]
-name = "session"
-summary = "The logon session of an event (`Session*`)."
-prefixes = ["Session"]
-categories = ["*"]
+# --- #4198: the families of every event, per operating system -------------------------------
+# Eight windows categories take no process family: `driver_load`, `group`, `ldap_request`,
+# `login_event`, `logout_event`, `msi_installation`, `user` and `wmi_event`.
 
 [[field_sets]]
 name = "agent"
 summary = "The HarfangLab agent that reported an event (`Agent*`)."
-prefixes = ["Agent"]
-categories = ["*"]
+categories = ["linux/auth_event", "linux/bpf_event", "linux/dns_query", "linux/driver_load", "linux/filesystem_event", "linux/library_event", "linux/login_event", "linux/logout_event", "linux/network_connection", "linux/network_listen", "linux/network_rawsocket", "linux/process_creation", "linux/process_ptrace", "linux/url_request", "macos/file_create", "macos/file_event", "macos/filesystem_create", "macos/filesystem_event", "macos/library_event", "macos/login_event", "macos/logout_event", "macos/network_connection", "macos/process_creation", "windows/amsi_scan", "windows/dns_query", "windows/driver_load", "windows/etwti_keinsertqueueapc", "windows/etwti_ntallocatevirtualmemory", "windows/etwti_ntmapviewofsection", "windows/etwti_ntprotectvirtualmemory", "windows/etwti_ntreadvirtualmemory", "windows/etwti_ntresumeprocess", "windows/etwti_ntresumethread", "windows/etwti_ntsetcontextthread", "windows/etwti_ntsuspendprocess", "windows/etwti_ntsuspendthread", "windows/etwti_ntwritevirtualmemory", "windows/etwti_psimpersonateclient", "windows/eventlog", "windows/file_create", "windows/file_download", "windows/file_event", "windows/file_read", "windows/file_remove", "windows/file_rename", "windows/file_shadowcopy", "windows/file_write", "windows/file_written_executable", "windows/file_written_pdf", "windows/filesystem_create", "windows/filesystem_download", "windows/filesystem_event", "windows/filesystem_read", "windows/filesystem_remove", "windows/filesystem_rename", "windows/filesystem_shadowcopy", "windows/filesystem_write", "windows/filesystem_written_antivirus", "windows/filesystem_written_executable", "windows/filesystem_written_pdf", "windows/group", "windows/injected_thread", "windows/ldap_request", "windows/library_event", "windows/login_event", "windows/logout_event", "windows/msi_installation", "windows/named_pipe", "windows/named_pipe_connection", "windows/named_pipe_creation", "windows/network_close", "windows/network_connection", "windows/network_dpi", "windows/network_event", "windows/powershell_event", "windows/primary_token_change", "windows/process_access", "windows/process_creation", "windows/process_duplicate_handle", "windows/process_tampered", "windows/ps_script", "windows/raw_device_access", "windows/registry_event", "windows/remote_thread", "windows/scheduled_task", "windows/service", "windows/url_request", "windows/user", "windows/volume_shadow_copy", "windows/win32k_getasynckeystate", "windows/win32k_registerrawinputdevices", "windows/win32k_setwindowshookex", "windows/wmi_event"]
+fields = ["AgentAdditionalInfo1", "AgentAdditionalInfo2", "AgentAdditionalInfo3", "AgentAdditionalInfo4", "AgentDistroid", "AgentDnsDomainName", "AgentDomain", "AgentDomainName", "AgentHostname", "AgentId", "AgentIpAddress", "AgentOsProductType", "AgentOsType", "AgentOsVersion", "AgentVersion"]
 
-# --- #4205: the fields of a Windows event log record ---------------------------------------------
-# What a HarfangLab 6.3.25 tenant's compiler accepts for the eight Windows services and for
-# windows/eventlog, which take the same fields (#4197's recording of 2026-12-23: 86 names, the shared
-# families aside), and `EventID`, a catalogue field of eventlog the tenant accepts (#4199). The seven
-# the tenant refuses on eventlog (Computer, Keywords, Level, Message, Opcode, Provider, Task) are
-# not members. opentide-sigma gives a service with no category this family and eventlog's shared
-# families; `categories` is empty until eventlog takes the family too (#4197).
+[[field_sets]]
+name = "session"
+summary = "The logon session of an event, on windows."
+categories = ["windows/amsi_scan", "windows/dns_query", "windows/driver_load", "windows/etwti_keinsertqueueapc", "windows/etwti_ntallocatevirtualmemory", "windows/etwti_ntmapviewofsection", "windows/etwti_ntprotectvirtualmemory", "windows/etwti_ntreadvirtualmemory", "windows/etwti_ntresumeprocess", "windows/etwti_ntresumethread", "windows/etwti_ntsetcontextthread", "windows/etwti_ntsuspendprocess", "windows/etwti_ntsuspendthread", "windows/etwti_ntwritevirtualmemory", "windows/etwti_psimpersonateclient", "windows/eventlog", "windows/file_create", "windows/file_download", "windows/file_event", "windows/file_read", "windows/file_remove", "windows/file_rename", "windows/file_shadowcopy", "windows/file_write", "windows/file_written_executable", "windows/file_written_pdf", "windows/filesystem_create", "windows/filesystem_download", "windows/filesystem_event", "windows/filesystem_read", "windows/filesystem_remove", "windows/filesystem_rename", "windows/filesystem_shadowcopy", "windows/filesystem_write", "windows/filesystem_written_antivirus", "windows/filesystem_written_executable", "windows/filesystem_written_pdf", "windows/group", "windows/injected_thread", "windows/ldap_request", "windows/library_event", "windows/login_event", "windows/logout_event", "windows/msi_installation", "windows/named_pipe", "windows/named_pipe_connection", "windows/named_pipe_creation", "windows/network_close", "windows/network_connection", "windows/network_dpi", "windows/network_event", "windows/powershell_event", "windows/primary_token_change", "windows/process_access", "windows/process_creation", "windows/process_duplicate_handle", "windows/process_tampered", "windows/ps_script", "windows/raw_device_access", "windows/registry_event", "windows/remote_thread", "windows/scheduled_task", "windows/service", "windows/url_request", "windows/user", "windows/volume_shadow_copy", "windows/win32k_getasynckeystate", "windows/win32k_registerrawinputdevices", "windows/win32k_setwindowshookex", "windows/wmi_event"]
+fields = ["SessionLogonType", "ProcessSessionLogonType"]
+
+[[field_sets]]
+name = "process_windows"
+summary = "The process an event comes from, with its parent and grandparent (`Process*`), on windows."
+categories = ["windows/amsi_scan", "windows/dns_query", "windows/etwti_keinsertqueueapc", "windows/etwti_ntallocatevirtualmemory", "windows/etwti_ntmapviewofsection", "windows/etwti_ntprotectvirtualmemory", "windows/etwti_ntreadvirtualmemory", "windows/etwti_ntresumeprocess", "windows/etwti_ntresumethread", "windows/etwti_ntsetcontextthread", "windows/etwti_ntsuspendprocess", "windows/etwti_ntsuspendthread", "windows/etwti_ntwritevirtualmemory", "windows/etwti_psimpersonateclient", "windows/eventlog", "windows/file_create", "windows/file_download", "windows/file_event", "windows/file_read", "windows/file_remove", "windows/file_rename", "windows/file_shadowcopy", "windows/file_write", "windows/file_written_executable", "windows/file_written_pdf", "windows/filesystem_create", "windows/filesystem_download", "windows/filesystem_event", "windows/filesystem_read", "windows/filesystem_remove", "windows/filesystem_rename", "windows/filesystem_shadowcopy", "windows/filesystem_write", "windows/filesystem_written_antivirus", "windows/filesystem_written_executable", "windows/filesystem_written_pdf", "windows/injected_thread", "windows/library_event", "windows/named_pipe", "windows/named_pipe_connection", "windows/named_pipe_creation", "windows/network_close", "windows/network_connection", "windows/network_dpi", "windows/network_event", "windows/powershell_event", "windows/primary_token_change", "windows/process_access", "windows/process_creation", "windows/process_duplicate_handle", "windows/process_tampered", "windows/ps_script", "windows/raw_device_access", "windows/registry_event", "windows/remote_thread", "windows/scheduled_task", "windows/service", "windows/url_request", "windows/volume_shadow_copy", "windows/win32k_getasynckeystate", "windows/win32k_registerrawinputdevices", "windows/win32k_setwindowshookex"]
+fields = ["ProcessAncestors", "ProcessCommandLine", "ProcessCompany", "ProcessCurrentDirectory", "ProcessDescription", "ProcessFakeParentImage", "ProcessFileVersion", "ProcessGrandparentCommandLine", "ProcessGrandparentCompany", "ProcessGrandparentDescription", "ProcessGrandparentGrandparentCommandLine", "ProcessGrandparentImage", "ProcessGrandparentImageDriveType", "ProcessGrandparentIntegrityLevel", "ProcessGrandparentInternalName", "ProcessGrandparentMinimalStackTrace", "ProcessGrandparentName", "ProcessGrandparentOriginalFileName", "ProcessGrandparentParentCommandLine", "ProcessGrandparentParentImage", "ProcessGrandparentProcessName", "ProcessGrandparentProduct", "ProcessGrandparentSignature", "ProcessGrandparentSigned", "ProcessGrandparentUserSID", "ProcessGuid", "ProcessId", "ProcessImage", "ProcessImageDriveType", "ProcessImphash", "ProcessIntegrityLevel", "ProcessInternalName", "ProcessInvalidSignatureDetails", "ProcessIsFileObjectTransacted", "ProcessLegalCopyright", "ProcessLogonId", "ProcessMd5", "ProcessMinimalStackTrace", "ProcessName", "ProcessOriginalFileName", "ProcessPETimestamp", "ProcessPETimestampStr", "ProcessParentCommandLine", "ProcessParentCompany", "ProcessParentDescription", "ProcessParentGrandparentCommandLine", "ProcessParentImage", "ProcessParentImageDriveType", "ProcessParentIntegrityLevel", "ProcessParentInternalName", "ProcessParentName", "ProcessParentOriginalFileName", "ProcessParentProcessName", "ProcessParentProduct", "ProcessParentSignature", "ProcessParentSigned", "ProcessParentUser", "ProcessParentUserSID", "ProcessProcessName", "ProcessProduct", "ProcessProductVersion", "ProcessProtection", "ProcessServiceName", "ProcessServicePath", "ProcessServiceStartType", "ProcessSession", "ProcessSessionLogonType", "ProcessSha1", "ProcessSha256", "ProcessSignature", "ProcessSignatureDetails", "ProcessSignatureRootDisplayName", "ProcessSignatureRootIssuerName", "ProcessSignatureRootSerialNumber", "ProcessSignatureRootThumbprint", "ProcessSignatureSignerDisplayName", "ProcessSignatureSignerIssuerName", "ProcessSignatureSignerSerialNumber", "ProcessSignatureSignerThumbprint", "ProcessSignatureStatus", "ProcessSigned", "ProcessSize", "ProcessStackTrace", "ProcessUser", "ProcessUserSID"]
+
+[[field_sets]]
+name = "process_linux"
+summary = "The process an event comes from, with its parent and grandparent (`Process*`), on linux."
+categories = ["linux/auth_event", "linux/bpf_event", "linux/dns_query", "linux/driver_load", "linux/filesystem_event", "linux/library_event", "linux/login_event", "linux/logout_event", "linux/network_connection", "linux/network_listen", "linux/network_rawsocket", "linux/process_creation", "linux/process_ptrace", "linux/url_request"]
+fields = ["ProcessAncestors", "ProcessCommandLine", "ProcessCurrentDirectory", "ProcessEffectiveGroup", "ProcessEffectiveUsername", "ProcessGrandparentCommandLine", "ProcessGrandparentGrandparentCommandLine", "ProcessGrandparentImage", "ProcessGrandparentName", "ProcessGrandparentParentCommandLine", "ProcessGrandparentParentImage", "ProcessGrandparentProcessName", "ProcessGroup", "ProcessGuid", "ProcessId", "ProcessImage", "ProcessIsKernelProcess", "ProcessMd5", "ProcessMemfdName", "ProcessName", "ProcessParentCommandLine", "ProcessParentGrandparentCommandLine", "ProcessParentImage", "ProcessParentIsKernelProcess", "ProcessParentName", "ProcessParentProcessName", "ProcessParentUser", "ProcessProcessName", "ProcessRealGroup", "ProcessRealUsername", "ProcessSavedGroup", "ProcessSavedUsername", "ProcessSha1", "ProcessSha256", "ProcessSize", "ProcessUser"]
+
+[[field_sets]]
+name = "process_macos"
+summary = "The process an event comes from, with its parent and grandparent (`Process*`), on macos."
+categories = ["macos/file_create", "macos/file_event", "macos/filesystem_create", "macos/filesystem_event", "macos/library_event", "macos/login_event", "macos/logout_event", "macos/network_connection", "macos/process_creation"]
+fields = ["ProcessAncestors", "ProcessCdHash", "ProcessCodesigningFlags", "ProcessCodesigningFlagsStr", "ProcessCommandLine", "ProcessCurrentDirectory", "ProcessEffectiveGroup", "ProcessEffectiveUsername", "ProcessGrandparentCommandLine", "ProcessGrandparentGrandparentCommandLine", "ProcessGrandparentImage", "ProcessGrandparentName", "ProcessGrandparentParentCommandLine", "ProcessGrandparentParentImage", "ProcessGrandparentProcessName", "ProcessGrandparentSignatureSigningId", "ProcessGrandparentSigned", "ProcessGuid", "ProcessId", "ProcessImage", "ProcessIsPlatformBinary", "ProcessMd5", "ProcessName", "ProcessParentCodesigningFlagsStr", "ProcessParentCommandLine", "ProcessParentGrandparentCommandLine", "ProcessParentImage", "ProcessParentName", "ProcessParentProcessName", "ProcessParentSigned", "ProcessParentUser", "ProcessProcessName", "ProcessRealGroup", "ProcessRealUsername", "ProcessSha1", "ProcessSha256", "ProcessSignatureSigningId", "ProcessSignatureTeamId", "ProcessSigned", "ProcessSize", "ProcessUser"]
+
+# --- #4197: fields several categories share -----------------------------------------------
+
+[[field_sets]]
+name = "account_linux"
+summary = "The fields of Linux authentication and logout events."
+categories = ["linux/auth_event", "linux/logout_event"]
+fields = ["Kind", "SourceHost", "SourceUsername", "TargetGid", "TargetGroup", "TargetUid", "TargetUsername", "Tty"]
+
+[[field_sets]]
+name = "etwti_memory_copy"
+summary = "The fields of ETW Threat Intelligence reads and writes of a process's memory."
+categories = ["windows/etwti_ntreadvirtualmemory", "windows/etwti_ntwritevirtualmemory"]
+fields = ["BaseAddress", "BaseAddressFunction", "BaseAddressModule", "Image", "IsRemote", "Length", "TargetImage", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessId", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID", "ThreadId"]
+
+[[field_sets]]
+name = "etwti_process_state"
+summary = "The fields of ETW Threat Intelligence process suspends and resumes."
+categories = ["windows/etwti_ntresumeprocess", "windows/etwti_ntsuspendprocess"]
+fields = ["Image", "IsRemote", "TargetImage", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessId", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID", "ThreadId"]
+
+[[field_sets]]
+name = "etwti_thread_state"
+summary = "The fields of ETW Threat Intelligence thread suspends and resumes."
+categories = ["windows/etwti_ntresumethread", "windows/etwti_ntsuspendthread"]
+fields = ["Image", "IsRemote", "TargetImage", "TargetProcessCommandLine", "TargetProcessCompany", "TargetProcessCurrentDirectory", "TargetProcessDescription", "TargetProcessFileVersion", "TargetProcessGrandparentCommandLine", "TargetProcessGrandparentImage", "TargetProcessGrandparentIntegrityLevel", "TargetProcessGuid", "TargetProcessId", "TargetProcessImage", "TargetProcessImphash", "TargetProcessIntegrityLevel", "TargetProcessInternalName", "TargetProcessInvalidSignatureDetails", "TargetProcessLegalCopyright", "TargetProcessLogonId", "TargetProcessMd5", "TargetProcessMinimalStackTrace", "TargetProcessName", "TargetProcessOriginalFileName", "TargetProcessPETimestamp", "TargetProcessParentCommandLine", "TargetProcessParentImage", "TargetProcessParentIntegrityLevel", "TargetProcessProduct", "TargetProcessProductVersion", "TargetProcessSha1", "TargetProcessSha256", "TargetProcessSignature", "TargetProcessSignatureDetails", "TargetProcessSignatureRootDisplayName", "TargetProcessSignatureRootIssuerName", "TargetProcessSignatureRootSerialNumber", "TargetProcessSignatureRootThumbprint", "TargetProcessSignatureRootThumbprintSha256", "TargetProcessSignatureSignerDisplayName", "TargetProcessSignatureSignerIssuerName", "TargetProcessSignatureSignerSerialNumber", "TargetProcessSignatureSignerThumbprint", "TargetProcessSignatureSignerThumbprintSha256", "TargetProcessSignatureStatus", "TargetProcessSigned", "TargetProcessSize", "TargetProcessStackTrace", "TargetProcessUser", "TargetProcessUserSID", "TargetThreadId", "ThreadId"]
+
+[[field_sets]]
+name = "file_macos"
+summary = "The fields of macOS file events (`file_*`, `filesystem_*`)."
+categories = ["macos/file_create", "macos/file_event", "macos/filesystem_create", "macos/filesystem_event"]
+fields = ["FileMd5", "FileSha1", "FileSha256", "FileSize", "FileType", "Gid", "Image", "Kind", "Mode", "OldMode", "Path", "Permissions", "PrettyMode", "PrettyOldMode", "TargetPath", "Uid"]
+
+[[field_sets]]
+name = "file_windows"
+summary = "The fields of Windows file events (`file_*`, `filesystem_*`)."
+categories = ["windows/file_create", "windows/file_download", "windows/file_event", "windows/file_read", "windows/file_remove", "windows/file_rename", "windows/file_shadowcopy", "windows/file_write", "windows/file_written_executable", "windows/file_written_pdf", "windows/filesystem_create", "windows/filesystem_download", "windows/filesystem_event", "windows/filesystem_read", "windows/filesystem_remove", "windows/filesystem_rename", "windows/filesystem_shadowcopy", "windows/filesystem_write", "windows/filesystem_written_antivirus", "windows/filesystem_written_executable", "windows/filesystem_written_pdf"]
+fields = ["AppZoneId", "CreateDisposition", "CreateDispositionStr", "CreateOptions", "CreateOptionsStr", "FileAuthentihashSha1", "FileAuthentihashSha256", "FileCompany", "FileDescription", "FileDriveType", "FileImphash", "FileInternalName", "FileInvalidSignatureDetails", "FileLegalCopyright", "FileMd5", "FileName", "FileOriginalFileName", "FilePETimestamp", "FilePETimestampStr", "FileProduct", "FileProductVersion", "FileSha1", "FileSha256", "FileSignature", "FileSignatureDetails", "FileSignatureRootDisplayName", "FileSignatureRootIssuerName", "FileSignatureRootSerialNumber", "FileSignatureRootThumbprint", "FileSignatureRootThumbprintSha256", "FileSignatureSignerDisplayName", "FileSignatureSignerIssuerName", "FileSignatureSignerSerialNumber", "FileSignatureSignerThumbprint", "FileSignatureSignerThumbprintSha256", "FileSignatureStatus", "FileSigned", "FileSize", "FileType", "FileVersion", "FirstBytes", "HostIpAddress", "HostUrl", "Image", "Kind", "LastWriterPackageFamilyName", "MinimalStackTrace", "Path", "ReferrerUrl", "SourceIpAddress", "SourceUrl", "SourceUrlHost", "SourceUrlPassword", "SourceUrlPath", "SourceUrlPort", "SourceUrlQueryParams", "SourceUrlScheme", "SourceUrlUsername", "StackTrace", "TargetFilename", "TargetPath", "UrlZone", "ZoneId"]
+
+[[field_sets]]
+name = "library_unix"
+summary = "The fields of Linux and macOS library loads."
+categories = ["linux/library_event", "macos/library_event"]
+fields = ["Hashes", "Image", "ImageLoaded", "ImageSize", "md5", "sha1", "sha256"]
+
+[[field_sets]]
+name = "network_unix"
+summary = "The fields of Linux and macOS network connections."
+categories = ["linux/network_connection", "macos/network_connection"]
+fields = ["DestinationHostname", "DestinationIp", "DestinationIsIpv6", "DestinationNames", "DestinationPort", "Image", "Initiated", "Protocol", "ProtocolNumber", "SourceIp", "SourceIsIpv6", "SourcePort", "User"]
+
+[[field_sets]]
+name = "network_windows"
+summary = "The fields of Windows network events."
+categories = ["windows/network_close", "windows/network_connection", "windows/network_dpi", "windows/network_event"]
+fields = ["ConnectionGuid", "ConnectionSuccessful", "DestinationHostname", "DestinationIp", "DestinationIsIpv6", "DestinationNames", "DestinationPort", "Image", "IncomingApplicationProtocol", "IncomingBytesCount", "IncomingHttpResponseCode", "IncomingHttpResponseContentLength", "IncomingHttpResponseContentType", "IncomingHttpResponseLastModified", "IncomingHttpResponseServer", "IncomingHttpResponseVersion", "IncomingSshBannerComments", "IncomingSshProtoVersion", "IncomingSshServerFingerprint", "IncomingSshServerPubkeyAndCertAlgo", "IncomingSshSoftwareVersion", "IncomingTlsAlpn", "IncomingTlsCertificateDisplayName", "IncomingTlsCertificateIssuerName", "IncomingTlsCertificateThumbprintSha1", "IncomingTlsCertificateThumbprintSha256", "IncomingTlsJa3s", "IncomingTlsVersion", "Initiated", "OutgoingApplicationProtocol", "OutgoingBytesCount", "OutgoingHttpRequestContentLength", "OutgoingHttpRequestContentType", "OutgoingHttpRequestCookies", "OutgoingHttpRequestHost", "OutgoingHttpRequestMethod", "OutgoingHttpRequestPath", "OutgoingHttpRequestReferer", "OutgoingHttpRequestUserAgent", "OutgoingHttpRequestVersion", "OutgoingSshBannerComments", "OutgoingSshProtoVersion", "OutgoingSshSoftwareVersion", "OutgoingTlsAlpn", "OutgoingTlsJa3", "OutgoingTlsJa3n", "OutgoingTlsJa4", "OutgoingTlsSni", "OutgoingTlsVersion", "Protocol", "ProtocolNumber", "SourceIp", "SourceIsIpv6", "SourcePort", "User"]
+
+[[field_sets]]
+name = "powershell"
+summary = "The fields of PowerShell events."
+categories = ["windows/powershell_event", "windows/ps_script"]
+fields = ["Image", "InvalidSignatureDetails", "Md5", "Path", "PowershellCommand", "PowershellScriptPath", "ScriptBlockText", "ScriptNumberOfLines", "ScriptSignatureRootDisplayName", "ScriptSignatureRootIssuerName", "ScriptSignatureRootSerialNumber", "ScriptSignatureRootThumbprint", "ScriptSignatureRootThumbprintSha256", "ScriptSignatureSignerDisplayName", "ScriptSignatureSignerIssuerName", "ScriptSignatureSignerSerialNumber", "ScriptSignatureSignerThumbprint", "ScriptSignatureSignerThumbprintSha256", "ScriptSize", "Sha1", "Sha256", "Signature", "SignatureDetails", "SignatureStatus", "Signed"]
+
+# --- #4205, #4199: the fields of a Windows event log record ---------------------------------
+# The eight Windows services and `eventlog` take the same fields: #4197's recording (86 names, the
+# shared families aside) and `EventID` (#4199). opentide-sigma gives a service with no category
+# this family and the families `windows/eventlog` names.
 
 [[field_sets]]
 name = "eventlog"
 summary = "The fields of a Windows event log record, which the Windows services and `eventlog` take."
-categories = []
+categories = ["windows/eventlog"]
+fields = ["Accesses", "AccessMask", "AccountExpires", "AccountName", "AllowedToDelegateTo", "AttributeLDAPDisplayName", "AuditPolicyChanges", "AuthenticationPackageName", "CallingProcessName", "Channel", "ComputerAccountChange", "ComputerName", "DestinationAddress", "DestinationPort", "DisplayName", "DnsHostName", "event_data", "EventDataBinary", "EventDataParam1", "EventDataParam2", "EventID", "FailureCode", "GroupName", "GroupSid", "HiveName", "HomeDirectory", "HomePath", "ImpersonationLevel", "IpAddress", "LDAPDisplayName", "LogName", "LogonHours", "LogonProcessName", "LogonType", "MemberSid", "NewTargetUserName", "NewUacValue", "ObjectClass", "ObjectName", "ObjectType", "ObjectValueName", "OldTargetUserName", "OldUacValue", "OperationType", "PasswordLastSet", "Path", "PrimaryGroupId", "PrivilegeList", "ProfilePath", "Properties", "RelativeTargetName", "SamAccountName", "ScriptPath", "ServiceFileName", "ServiceName", "ServicePrincipalNames", "ShareName", "SidHistory", "Source", "SourceAddress", "SourceNetworkAddress", "SourcePort", "Status", "SubjectDomainName", "SubjectLogonId", "SubjectUserName", "SubjectUserSid", "TargetDomainName", "TargetOutboundUserName", "TargetSid", "TargetUserName", "TargetUserSid", "TaskName", "TicketEncryptionType", "TicketOptions", "updatelist", "updateRevisionNumber", "updateTitle", "user_data", "UserAccountControl", "UserName", "UserParameters", "UserPrincipalName", "UserWorkstations", "Value", "Workstation", "WorkstationName"]
 
-[[set_fields]]
-set = "eventlog"
+# --- What each field means, in this repository's words ---------------------------------------
+
+[[summaries]]
+name = "a0"
+summary = "Argument 0 of the audited system call or command."
+
+[[summaries]]
+name = "a1"
+summary = "Argument 1 of the audited system call or command."
+
+[[summaries]]
+name = "a10"
+summary = "Argument 10 of the audited system call or command."
+
+[[summaries]]
+name = "a11"
+summary = "Argument 11 of the audited system call or command."
+
+[[summaries]]
+name = "a12"
+summary = "Argument 12 of the audited system call or command."
+
+[[summaries]]
+name = "a13"
+summary = "Argument 13 of the audited system call or command."
+
+[[summaries]]
+name = "a14"
+summary = "Argument 14 of the audited system call or command."
+
+[[summaries]]
+name = "a15"
+summary = "Argument 15 of the audited system call or command."
+
+[[summaries]]
+name = "a16"
+summary = "Argument 16 of the audited system call or command."
+
+[[summaries]]
+name = "a17"
+summary = "Argument 17 of the audited system call or command."
+
+[[summaries]]
+name = "a18"
+summary = "Argument 18 of the audited system call or command."
+
+[[summaries]]
+name = "a19"
+summary = "Argument 19 of the audited system call or command."
+
+[[summaries]]
+name = "a2"
+summary = "Argument 2 of the audited system call or command."
+
+[[summaries]]
+name = "a20"
+summary = "Argument 20 of the audited system call or command."
+
+[[summaries]]
+name = "a3"
+summary = "Argument 3 of the audited system call or command."
+
+[[summaries]]
+name = "a4"
+summary = "Argument 4 of the audited system call or command."
+
+[[summaries]]
+name = "a5"
+summary = "Argument 5 of the audited system call or command."
+
+[[summaries]]
+name = "a6"
+summary = "Argument 6 of the audited system call or command."
+
+[[summaries]]
+name = "a7"
+summary = "Argument 7 of the audited system call or command."
+
+[[summaries]]
+name = "a8"
+summary = "Argument 8 of the audited system call or command."
+
+[[summaries]]
+name = "a9"
+summary = "Argument 9 of the audited system call or command."
+
+[[summaries]]
 name = "Accesses"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `Accesses` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "AccessMask"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `AccessMask` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "AccountExpires"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `AccountExpires` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "AccountName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `AccountName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "AgentAdditionalInfo1"
+summary = "The first free-form label set on the agent."
+
+[[summaries]]
+name = "AgentAdditionalInfo2"
+summary = "The second free-form label set on the agent."
+
+[[summaries]]
+name = "AgentAdditionalInfo3"
+summary = "The third free-form label set on the agent."
+
+[[summaries]]
+name = "AgentAdditionalInfo4"
+summary = "The fourth free-form label set on the agent."
+
+[[summaries]]
+name = "AgentDistroid"
+summary = "The Linux distribution of the agent's host."
+
+[[summaries]]
+name = "AgentDnsDomainName"
+summary = "The DNS domain of the agent's host."
+
+[[summaries]]
+name = "AgentDomain"
+summary = "The domain of the agent's host."
+
+[[summaries]]
+name = "AgentDomainName"
+summary = "The domain name of the agent's host."
+
+[[summaries]]
+name = "AgentHostname"
+summary = "The host name of the agent's host."
+
+[[summaries]]
+name = "AgentId"
+summary = "HarfangLab's id of the agent that reported the event."
+
+[[summaries]]
+name = "AgentIpAddress"
+summary = "The IP address of the agent's host."
+
+[[summaries]]
+name = "AgentOsProductType"
+summary = "The operating system product type of the agent's host (workstation or server)."
+
+[[summaries]]
+name = "AgentOsType"
+summary = "The operating system of the agent's host."
+
+[[summaries]]
+name = "AgentOsVersion"
+summary = "The operating system version of the agent's host."
+
+[[summaries]]
+name = "AgentVersion"
+summary = "The version of the agent that reported the event."
+
+[[summaries]]
+name = "AllocationType"
+summary = "The allocation type the call requested."
+
+[[summaries]]
+name = "AllocationTypeStr"
+summary = "The allocation type the call requested, as text."
+
+[[summaries]]
 name = "AllowedToDelegateTo"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `AllowedToDelegateTo` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "ApcArgument1Address"
+summary = "The address of the APC's first argument."
+
+[[summaries]]
+name = "ApcArgument1Function"
+summary = "The function the APC's first argument points into."
+
+[[summaries]]
+name = "ApcArgument1Module"
+summary = "The module the APC's first argument points into."
+
+[[summaries]]
+name = "ApcRoutineAddress"
+summary = "The address of the APC routine."
+
+[[summaries]]
+name = "ApcRoutineFunction"
+summary = "The function the APC routine points into."
+
+[[summaries]]
+name = "ApcRoutineModule"
+summary = "The module the APC routine points into."
+
+[[summaries]]
+name = "AppZoneId"
+summary = "The application zone recorded in the file's Zone.Identifier stream."
+
+[[summaries]]
 name = "AttributeLDAPDisplayName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `AttributeLDAPDisplayName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "AuditPolicyChanges"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `AuditPolicyChanges` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "AuthenticationPackageName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The authentication package that handled the logon."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "AutoUnlockType"
+summary = "How the Mac was unlocked automatically, if it was."
+
+[[summaries]]
+name = "BaseAddress"
+summary = "The base address of the memory region."
+
+[[summaries]]
+name = "BaseAddressFunction"
+summary = "The function the base address points into."
+
+[[summaries]]
+name = "BaseAddressModule"
+summary = "The module the base address points into."
+
+[[summaries]]
+name = "BaseDN"
+summary = "The base distinguished name the LDAP search starts from."
+
+[[summaries]]
+name = "BindId"
+summary = "The id of the LDAP bind the request belongs to."
+
+[[summaries]]
+name = "CallerProcessGuid"
+summary = "HarfangLab's unique identifier of the process that duplicated the handle."
+
+[[summaries]]
 name = "CallingProcessName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `CallingProcessName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "Channel"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `Channel` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "ComputerAccountChange"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ComputerAccountChange` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "ComputerName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ComputerName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "ConnectionGuid"
+summary = "HarfangLab's unique identifier of the network connection."
+
+[[summaries]]
+name = "ConnectionSuccessful"
+summary = "Whether the connection was established."
+
+[[summaries]]
+name = "Consumer"
+summary = "The WMI event consumer."
+
+[[summaries]]
+name = "ContextFlags"
+summary = "The flags saying which parts of the thread context are set."
+
+[[summaries]]
+name = "ContextFlagsStr"
+summary = "The flags saying which parts of the thread context are set, as text."
+
+[[summaries]]
+name = "ContextMask"
+summary = "The mask of the thread context registers that are set."
+
+[[summaries]]
+name = "CreateDisposition"
+summary = "What the file open does if the file exists or not."
+
+[[summaries]]
+name = "CreateDispositionStr"
+summary = "What the file open does if the file exists or not, as text."
+
+[[summaries]]
+name = "CreateOptions"
+summary = "The options the file was opened with."
+
+[[summaries]]
+name = "CreateOptionsStr"
+summary = "The options the file was opened with, as text."
+
+[[summaries]]
+name = "CurrentTokenElevationType"
+summary = "The elevation type of the token after the change."
+
+[[summaries]]
+name = "CurrentTokenImpersonationLevel"
+summary = "The impersonation level of the token after the change."
+
+[[summaries]]
+name = "CurrentTokenIntegrityLevel"
+summary = "The integrity level of the token after the change."
+
+[[summaries]]
+name = "CurrentTokenIsElevated"
+summary = "Whether the token after the change is elevated."
+
+[[summaries]]
+name = "CurrentTokenLogonId"
+summary = "The logon session id of the token after the change."
+
+[[summaries]]
+name = "CurrentTokenSessionId"
+summary = "The session id of the token after the change."
+
+[[summaries]]
+name = "CurrentTokenType"
+summary = "The type of the token after the change, primary or impersonation."
+
+[[summaries]]
+name = "CurrentTokenUserSid"
+summary = "The SID of the user of the token after the change."
+
+[[summaries]]
+name = "Destination"
+summary = "The destination of the WMI event, such as the consumer's target."
+
+[[summaries]]
 name = "DestinationAddress"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `DestinationAddress` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "DestinationHostname"
+summary = "The host name of the remote end of the connection."
+
+[[summaries]]
+name = "DestinationIp"
+summary = "The IP address of the remote end of the connection."
+
+[[summaries]]
+name = "DestinationIsIpv6"
+summary = "Whether the destination address is IPv6."
+
+[[summaries]]
+name = "DestinationNames"
+summary = "The names the destination address resolved from."
+
+[[summaries]]
 name = "DestinationPort"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The destination port of the connection."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "DestinationProcessGuid"
+summary = "HarfangLab's unique identifier of the process that receives the duplicated handle."
+
+[[summaries]]
 name = "DisplayName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `DisplayName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "DnsHostName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `DnsHostName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "DriverMd5"
+summary = "The MD5 hash of the driver."
+
+[[summaries]]
+name = "DriverPETimestamp"
+summary = "The PE header timestamp of the driver."
+
+[[summaries]]
+name = "DriverPETimestampStr"
+summary = "The PE header timestamp of the driver, as text."
+
+[[summaries]]
+name = "DriverSha1"
+summary = "The SHA-1 hash of the driver."
+
+[[summaries]]
+name = "DriverSha256"
+summary = "The SHA-256 hash of the driver."
+
+[[summaries]]
+name = "DriverSignatureRootDisplayName"
+summary = "The display name of the root certificate of the driver's signature."
+
+[[summaries]]
+name = "DriverSignatureRootIssuerName"
+summary = "The issuer name of the root certificate of the driver's signature."
+
+[[summaries]]
+name = "DriverSignatureRootSerialNumber"
+summary = "The serial number of the root certificate of the driver's signature."
+
+[[summaries]]
+name = "DriverSignatureRootThumbprint"
+summary = "The SHA-1 thumbprint of the root certificate of the driver's signature."
+
+[[summaries]]
+name = "DriverSignatureRootThumbprintSha256"
+summary = "The SHA-256 thumbprint of the root certificate of the driver's signature."
+
+[[summaries]]
+name = "DriverSignatureSignerDisplayName"
+summary = "The display name of the signing certificate of the driver's signature."
+
+[[summaries]]
+name = "DriverSignatureSignerIssuerName"
+summary = "The issuer name of the signing certificate of the driver's signature."
+
+[[summaries]]
+name = "DriverSignatureSignerSerialNumber"
+summary = "The serial number of the signing certificate of the driver's signature."
+
+[[summaries]]
+name = "DriverSignatureSignerThumbprint"
+summary = "The SHA-1 thumbprint of the signing certificate of the driver's signature."
+
+[[summaries]]
+name = "DriverSignatureSignerThumbprintSha256"
+summary = "The SHA-256 thumbprint of the signing certificate of the driver's signature."
+
+[[summaries]]
+name = "EntrypointBytesMatchEnd"
+summary = "Where the entry point bytes stop matching the file on disk."
+
+[[summaries]]
+name = "EntrypointBytesMatchStart"
+summary = "Where the entry point bytes start matching the file on disk."
+
+[[summaries]]
+name = "EntrypointFile"
+summary = "The entry point bytes as they are in the file on disk."
+
+[[summaries]]
+name = "EntrypointMemory"
+summary = "The entry point bytes as they are in memory."
+
+[[summaries]]
+name = "EntrypointModified"
+summary = "Whether the entry point in memory differs from the file on disk."
+
+[[summaries]]
 name = "event_data"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `event_data` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "EventDataBinary"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `EventDataBinary` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "EventDataParam1"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `EventDataParam1` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "EventDataParam2"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `EventDataParam2` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "EventID"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `EventID` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "EventNamespace"
+summary = "The WMI namespace of the event."
+
+[[summaries]]
+name = "EventType"
+summary = "The type of the operation the event reports."
+
+[[summaries]]
 name = "FailureCode"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `FailureCode` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "FileAuthentihashSha1"
+summary = "The Authenticode SHA-1 hash of the file."
+
+[[summaries]]
+name = "FileAuthentihashSha256"
+summary = "The Authenticode SHA-256 hash of the file."
+
+[[summaries]]
+name = "FileCompany"
+summary = "The company in the file's version information."
+
+[[summaries]]
+name = "FileDescription"
+summary = "The file description in the file's version information."
+
+[[summaries]]
+name = "FileDriveType"
+summary = "The type of drive the file is on."
+
+[[summaries]]
+name = "FileImphash"
+summary = "The import hash of the file."
+
+[[summaries]]
+name = "FileInternalName"
+summary = "The internal name in the file's version information."
+
+[[summaries]]
+name = "FileInvalidSignatureDetails"
+summary = "Why the file's signature is not valid."
+
+[[summaries]]
+name = "FileLegalCopyright"
+summary = "The copyright notice in the file's version information."
+
+[[summaries]]
+name = "FileMd5"
+summary = "The MD5 hash of the file."
+
+[[summaries]]
+name = "FileName"
+summary = "The name of the file."
+
+[[summaries]]
+name = "FileOriginalFileName"
+summary = "The original file name in the file's version information."
+
+[[summaries]]
+name = "FilePETimestamp"
+summary = "The PE header timestamp of the file."
+
+[[summaries]]
+name = "FilePETimestampStr"
+summary = "The PE header timestamp of the file, as text."
+
+[[summaries]]
+name = "FileProduct"
+summary = "The product name in the file's version information."
+
+[[summaries]]
+name = "FileProductVersion"
+summary = "The product version in the file's version information."
+
+[[summaries]]
+name = "FileSha1"
+summary = "The SHA-1 hash of the file."
+
+[[summaries]]
+name = "FileSha256"
+summary = "The SHA-256 hash of the file."
+
+[[summaries]]
+name = "FileSignature"
+summary = "The signer named in the file's signature."
+
+[[summaries]]
+name = "FileSignatureDetails"
+summary = "Details of the file's signature."
+
+[[summaries]]
+name = "FileSignatureRootDisplayName"
+summary = "The display name of the root certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureRootIssuerName"
+summary = "The issuer name of the root certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureRootSerialNumber"
+summary = "The serial number of the root certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureRootThumbprint"
+summary = "The SHA-1 thumbprint of the root certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureRootThumbprintSha256"
+summary = "The SHA-256 thumbprint of the root certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureSignerDisplayName"
+summary = "The display name of the signing certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureSignerIssuerName"
+summary = "The issuer name of the signing certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureSignerSerialNumber"
+summary = "The serial number of the signing certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureSignerThumbprint"
+summary = "The SHA-1 thumbprint of the signing certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureSignerThumbprintSha256"
+summary = "The SHA-256 thumbprint of the signing certificate of the file's signature."
+
+[[summaries]]
+name = "FileSignatureStatus"
+summary = "The status of the file's signature."
+
+[[summaries]]
+name = "FileSigned"
+summary = "Whether the file is signed."
+
+[[summaries]]
+name = "FileSize"
+summary = "The size of the file, in bytes."
+
+[[summaries]]
+name = "FileType"
+summary = "The type of the file."
+
+[[summaries]]
+name = "FileVersion"
+summary = "The file version in the file's version information."
+
+[[summaries]]
+name = "Filter"
+summary = "The filter of the query: the LDAP search filter or the WMI event filter."
+
+[[summaries]]
+name = "FirstBytes"
+summary = "The first bytes of the file."
+
+[[summaries]]
+name = "ForcedDelete"
+summary = "Whether the shadow copies were deleted by force."
+
+[[summaries]]
+name = "Fp"
+summary = "The value of the Fp register in the thread context being set."
+
+[[summaries]]
+name = "FpFunction"
+summary = "The function the Fp register points into in the thread context being set."
+
+[[summaries]]
+name = "FpModule"
+summary = "The module the Fp register points into in the thread context being set."
+
+[[summaries]]
+name = "Gid"
+summary = "The group id that owns the file."
+
+[[summaries]]
+name = "GraphicalSessionId"
+summary = "The id of the graphical session."
+
+[[summaries]]
+name = "Group"
+summary = "The group of the process."
+
+[[summaries]]
 name = "GroupName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The name of the group."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "GroupSid"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `GroupSid` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Hashes"
+summary = "The hashes of the file the event names."
+
+[[summaries]]
+name = "HeaderBytesMatchEnd"
+summary = "Where the PE header bytes stop matching the file on disk."
+
+[[summaries]]
+name = "HeaderBytesMatchStart"
+summary = "Where the PE header bytes start matching the file on disk."
+
+[[summaries]]
+name = "HeaderFile"
+summary = "The PE header bytes as they are in the file on disk."
+
+[[summaries]]
+name = "HeaderMemory"
+summary = "The PE header bytes as they are in memory."
+
+[[summaries]]
+name = "HeaderModified"
+summary = "Whether the PE header in memory differs from the file on disk."
+
+[[summaries]]
 name = "HiveName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `HiveName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "HomeDirectory"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `HomeDirectory` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "HomePath"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `HomePath` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "HostIpAddress"
+summary = "The IP address of the host the file came from."
+
+[[summaries]]
+name = "HostUrl"
+summary = "The URL of the host the file came from."
+
+[[summaries]]
+name = "Image"
+summary = "The executable path of the process involved in the event."
+
+[[summaries]]
+name = "ImageLoaded"
+summary = "The path of the module or driver that was loaded."
+
+[[summaries]]
+name = "ImageSignatureRootDisplayName"
+summary = "The display name of the root certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSignatureRootIssuerName"
+summary = "The issuer name of the root certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSignatureRootSerialNumber"
+summary = "The serial number of the root certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSignatureRootThumbprint"
+summary = "The SHA-1 thumbprint of the root certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSignatureRootThumbprintSha256"
+summary = "The SHA-256 thumbprint of the root certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSignatureSignerDisplayName"
+summary = "The display name of the signing certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSignatureSignerIssuerName"
+summary = "The issuer name of the signing certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSignatureSignerSerialNumber"
+summary = "The serial number of the signing certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSignatureSignerThumbprint"
+summary = "The SHA-1 thumbprint of the signing certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSignatureSignerThumbprintSha256"
+summary = "The SHA-256 thumbprint of the signing certificate of the loaded image's signature."
+
+[[summaries]]
+name = "ImageSize"
+summary = "The size of the loaded module, in bytes."
+
+[[summaries]]
 name = "ImpersonationLevel"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ImpersonationLevel` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Imphash"
+summary = "The import hash of the executable the event names."
+
+[[summaries]]
+name = "IncomingApplicationProtocol"
+summary = "The application protocol seen in the incoming traffic."
+
+[[summaries]]
+name = "IncomingBytesCount"
+summary = "The number of bytes received."
+
+[[summaries]]
+name = "IncomingHttpResponseCode"
+summary = "The status code of the HTTP response."
+
+[[summaries]]
+name = "IncomingHttpResponseContentLength"
+summary = "The content length of the HTTP response."
+
+[[summaries]]
+name = "IncomingHttpResponseContentType"
+summary = "The content type of the HTTP response."
+
+[[summaries]]
+name = "IncomingHttpResponseLastModified"
+summary = "The Last-Modified header of the HTTP response."
+
+[[summaries]]
+name = "IncomingHttpResponseServer"
+summary = "The Server header of the HTTP response."
+
+[[summaries]]
+name = "IncomingHttpResponseVersion"
+summary = "The HTTP version of the response."
+
+[[summaries]]
+name = "IncomingSshBannerComments"
+summary = "The comments in the SSH server's banner."
+
+[[summaries]]
+name = "IncomingSshProtoVersion"
+summary = "The SSH protocol version the server announced."
+
+[[summaries]]
+name = "IncomingSshServerFingerprint"
+summary = "The fingerprint of the SSH server's host key."
+
+[[summaries]]
+name = "IncomingSshServerPubkeyAndCertAlgo"
+summary = "The public key and certificate algorithms the SSH server offered."
+
+[[summaries]]
+name = "IncomingSshSoftwareVersion"
+summary = "The SSH server's software version."
+
+[[summaries]]
+name = "IncomingTlsAlpn"
+summary = "The application protocol the TLS server chose."
+
+[[summaries]]
+name = "IncomingTlsCertificateDisplayName"
+summary = "The display name of the TLS server's certificate."
+
+[[summaries]]
+name = "IncomingTlsCertificateIssuerName"
+summary = "The issuer name of the TLS server's certificate."
+
+[[summaries]]
+name = "IncomingTlsCertificateThumbprintSha1"
+summary = "The SHA-1 thumbprint of the TLS server's certificate."
+
+[[summaries]]
+name = "IncomingTlsCertificateThumbprintSha256"
+summary = "The SHA-256 thumbprint of the TLS server's certificate."
+
+[[summaries]]
+name = "IncomingTlsJa3s"
+summary = "The JA3S fingerprint of the TLS server's hello."
+
+[[summaries]]
+name = "IncomingTlsVersion"
+summary = "The TLS version the server chose."
+
+[[summaries]]
+name = "Initiated"
+summary = "Whether the host opened the connection."
+
+[[summaries]]
+name = "InvalidSignatureDetails"
+summary = "Why the signature of the file the event names is not valid."
+
+[[summaries]]
 name = "IpAddress"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The IP address the logon came from."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "IsKernelCaller"
+summary = "Whether the call came from kernel mode."
+
+[[summaries]]
+name = "IsKernelProcess"
+summary = "Whether the process is a kernel process."
+
+[[summaries]]
+name = "IsRemote"
+summary = "Whether the operation targets another process."
+
+[[summaries]]
+name = "Kind"
+summary = "The kind of operation the event reports."
+
+[[summaries]]
+name = "LastWriterPackageFamilyName"
+summary = "The package family name of the app that last wrote the file."
+
+[[summaries]]
 name = "LDAPDisplayName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `LDAPDisplayName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Length"
+summary = "The number of bytes the call read or wrote."
+
+[[summaries]]
+name = "LoadedFromMemory"
+summary = "Whether the module was loaded from memory rather than a file."
+
+[[summaries]]
+name = "LoginLoginFailureMessage"
+summary = "The failure message of the login, if it failed."
+
+[[summaries]]
 name = "LogName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `LogName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "LogonGUID"
+summary = "The unique identifier of the logon."
+
+[[summaries]]
 name = "LogonHours"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `LogonHours` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "LogonProcessName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The logon process that handled the logon."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "LogonType"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The logon type."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Md5"
+summary = "The MD5 hash of the script."
+
+[[summaries]]
+name = "md5"
+summary = "The MD5 hash of the file the event names."
+
+[[summaries]]
 name = "MemberSid"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `MemberSid` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "MinimalStackTrace"
+summary = "The call stack at the event, shortened."
+
+[[summaries]]
+name = "Mode"
+summary = "The file's mode after the operation."
+
+[[summaries]]
+name = "ModuleName"
+summary = "The name of the kernel module."
+
+[[summaries]]
+name = "MsiPath"
+summary = "The path of the MSI package."
+
+[[summaries]]
+name = "MsiSignatureRootDisplayName"
+summary = "The display name of the root certificate of the MSI package's signature."
+
+[[summaries]]
+name = "MsiSignatureRootIssuerName"
+summary = "The issuer name of the root certificate of the MSI package's signature."
+
+[[summaries]]
+name = "MsiSignatureRootSerialNumber"
+summary = "The serial number of the root certificate of the MSI package's signature."
+
+[[summaries]]
+name = "MsiSignatureRootThumbprint"
+summary = "The SHA-1 thumbprint of the root certificate of the MSI package's signature."
+
+[[summaries]]
+name = "MsiSignatureRootThumbprintSha256"
+summary = "The SHA-256 thumbprint of the root certificate of the MSI package's signature."
+
+[[summaries]]
+name = "MsiSignatureSignerDisplayName"
+summary = "The display name of the signing certificate of the MSI package's signature."
+
+[[summaries]]
+name = "MsiSignatureSignerIssuerName"
+summary = "The issuer name of the signing certificate of the MSI package's signature."
+
+[[summaries]]
+name = "MsiSignatureSignerSerialNumber"
+summary = "The serial number of the signing certificate of the MSI package's signature."
+
+[[summaries]]
+name = "MsiSignatureSignerThumbprint"
+summary = "The SHA-1 thumbprint of the signing certificate of the MSI package's signature."
+
+[[summaries]]
+name = "MsiSignatureSignerThumbprintSha256"
+summary = "The SHA-256 thumbprint of the signing certificate of the MSI package's signature."
+
+[[summaries]]
+name = "Name"
+summary = "The name of the object the event names."
+
+[[summaries]]
+name = "NewIntegrityLevel"
+summary = "The integrity level of the new primary token."
+
+[[summaries]]
+name = "NewProcessName"
+summary = "The executable name of the new process."
+
+[[summaries]]
+name = "NewSize"
+summary = "The new maximum size of the shadow copy storage."
+
+[[summaries]]
+name = "NewSizePercent"
+summary = "The new maximum size of the shadow copy storage, as a share of the volume."
+
+[[summaries]]
 name = "NewTargetUserName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `NewTargetUserName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "NewUacValue"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `NewUacValue` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "NewUser"
+summary = "The user of the new primary token."
+
+[[summaries]]
+name = "NewUserSID"
+summary = "The SID of the user of the new primary token."
+
+[[summaries]]
 name = "ObjectClass"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ObjectClass` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "ObjectName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ObjectName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "ObjectType"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The type of the object the operation acts on."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "ObjectValueName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ObjectValueName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "OldMode"
+summary = "The file's mode before the operation."
+
+[[summaries]]
 name = "OldTargetUserName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `OldTargetUserName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "OldUacValue"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `OldUacValue` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "OpenDirectoryDBPath"
+summary = "The Open Directory database path used for the login."
+
+[[summaries]]
+name = "OpenDirectoryNodeName"
+summary = "The Open Directory node name used for the login."
+
+[[summaries]]
+name = "OpenDirectoryRecordName"
+summary = "The Open Directory record name used for the login."
+
+[[summaries]]
+name = "OpenDirectoryRecordType"
+summary = "The Open Directory record type used for the login."
+
+[[summaries]]
+name = "OpenSSHLoginResultType"
+summary = "The result of the OpenSSH login."
+
+[[summaries]]
+name = "Operation"
+summary = "The WMI operation."
+
+[[summaries]]
 name = "OperationType"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The type of operation the event reports."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "OutgoingApplicationProtocol"
+summary = "The application protocol seen in the outgoing traffic."
+
+[[summaries]]
+name = "OutgoingBytesCount"
+summary = "The number of bytes sent."
+
+[[summaries]]
+name = "OutgoingHttpRequestContentLength"
+summary = "The content length of the HTTP request."
+
+[[summaries]]
+name = "OutgoingHttpRequestContentType"
+summary = "The content type of the HTTP request."
+
+[[summaries]]
+name = "OutgoingHttpRequestCookies"
+summary = "The cookies of the HTTP request."
+
+[[summaries]]
+name = "OutgoingHttpRequestHost"
+summary = "The Host header of the HTTP request."
+
+[[summaries]]
+name = "OutgoingHttpRequestMethod"
+summary = "The method of the HTTP request."
+
+[[summaries]]
+name = "OutgoingHttpRequestPath"
+summary = "The path of the HTTP request."
+
+[[summaries]]
+name = "OutgoingHttpRequestReferer"
+summary = "The Referer header of the HTTP request."
+
+[[summaries]]
+name = "OutgoingHttpRequestUserAgent"
+summary = "The User-Agent header of the HTTP request."
+
+[[summaries]]
+name = "OutgoingHttpRequestVersion"
+summary = "The HTTP version of the request."
+
+[[summaries]]
+name = "OutgoingSshBannerComments"
+summary = "The comments in the SSH client's banner."
+
+[[summaries]]
+name = "OutgoingSshProtoVersion"
+summary = "The SSH protocol version the client announced."
+
+[[summaries]]
+name = "OutgoingSshSoftwareVersion"
+summary = "The SSH client's software version."
+
+[[summaries]]
+name = "OutgoingTlsAlpn"
+summary = "The application protocols the TLS client offered."
+
+[[summaries]]
+name = "OutgoingTlsJa3"
+summary = "The JA3 fingerprint of the TLS client's hello."
+
+[[summaries]]
+name = "OutgoingTlsJa3n"
+summary = "The normalised JA3 fingerprint of the TLS client's hello."
+
+[[summaries]]
+name = "OutgoingTlsJa4"
+summary = "The JA4 fingerprint of the TLS client's hello."
+
+[[summaries]]
+name = "OutgoingTlsSni"
+summary = "The server name the TLS client asked for."
+
+[[summaries]]
+name = "OutgoingTlsVersion"
+summary = "The TLS version the client offered."
+
+[[summaries]]
+name = "ParentIsKernelProcess"
+summary = "Whether the parent process is a kernel process."
+
+[[summaries]]
 name = "PasswordLastSet"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `PasswordLastSet` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "Path"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The path the event names."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Pc"
+summary = "The value of the Pc register in the thread context being set."
+
+[[summaries]]
+name = "PcFunction"
+summary = "The function the Pc register points into in the thread context being set."
+
+[[summaries]]
+name = "PcModule"
+summary = "The module the Pc register points into in the thread context being set."
+
+[[summaries]]
+name = "Permissions"
+summary = "The file's permissions."
+
+[[summaries]]
+name = "PipeName"
+summary = "The name of the named pipe."
+
+[[summaries]]
+name = "PowershellCommand"
+summary = "The PowerShell command that ran."
+
+[[summaries]]
+name = "PowershellScriptPath"
+summary = "The path of the PowerShell script."
+
+[[summaries]]
+name = "PrettyMode"
+summary = "The file's mode after the operation, as text."
+
+[[summaries]]
+name = "PrettyOldMode"
+summary = "The file's mode before the operation, as text."
+
+[[summaries]]
+name = "PreviousProtectionMask"
+summary = "The memory protection before the call."
+
+[[summaries]]
+name = "PreviousProtectionMaskStr"
+summary = "The memory protection before the call, as text."
+
+[[summaries]]
+name = "PreviousTokenElevationType"
+summary = "The elevation type of the token before the change."
+
+[[summaries]]
+name = "PreviousTokenImpersonationLevel"
+summary = "The impersonation level of the token before the change."
+
+[[summaries]]
+name = "PreviousTokenIntegrityLevel"
+summary = "The integrity level of the token before the change."
+
+[[summaries]]
+name = "PreviousTokenIsElevated"
+summary = "Whether the token before the change is elevated."
+
+[[summaries]]
+name = "PreviousTokenLogonId"
+summary = "The logon session id of the token before the change."
+
+[[summaries]]
+name = "PreviousTokenSessionId"
+summary = "The session id of the token before the change."
+
+[[summaries]]
+name = "PreviousTokenType"
+summary = "The type of the token before the change, primary or impersonation."
+
+[[summaries]]
+name = "PreviousTokenUserSid"
+summary = "The SID of the user of the token before the change."
+
+[[summaries]]
 name = "PrimaryGroupId"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `PrimaryGroupId` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "PrivilegeList"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `PrivilegeList` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "ProcessAncestors"
+summary = "The executable paths of the process the event comes from's ancestors."
+
+[[summaries]]
+name = "ProcessCdHash"
+summary = "The code directory hash of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessCodesigningFlags"
+summary = "The code signing flags of the process the event comes from."
+
+[[summaries]]
+name = "ProcessCodesigningFlagsStr"
+summary = "The code signing flags of the process the event comes from, as text."
+
+[[summaries]]
+name = "ProcessCommandLine"
+summary = "The command line of the process the event comes from."
+
+[[summaries]]
+name = "ProcessCompany"
+summary = "The company in the version information of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessCurrentDirectory"
+summary = "The working directory of the process the event comes from."
+
+[[summaries]]
+name = "ProcessDescription"
+summary = "The file description in the version information of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessEffectiveGroup"
+summary = "The effective group of the process the event comes from."
+
+[[summaries]]
+name = "ProcessEffectiveUsername"
+summary = "The effective user of the process the event comes from."
+
+[[summaries]]
+name = "ProcessFakeParentImage"
+summary = "The executable of the parent that the process the event comes from claims, when it differs from the real one."
+
+[[summaries]]
+name = "ProcessFileVersion"
+summary = "The file version in the version information of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessGrandparentCommandLine"
+summary = "The command line of the grandparent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessGrandparentCompany"
+summary = "The company in the version information of the grandparent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessGrandparentDescription"
+summary = "The file description in the version information of the grandparent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessGrandparentGrandparentCommandLine"
+summary = "The command line of the great-great-grandparent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessGrandparentImage"
+summary = "The executable path of the grandparent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessGrandparentImageDriveType"
+summary = "The type of drive the grandparent of the process the event comes from's executable is on."
+
+[[summaries]]
+name = "ProcessGrandparentIntegrityLevel"
+summary = "The integrity level of the grandparent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessGrandparentInternalName"
+summary = "The internal name in the version information of the grandparent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessGrandparentMinimalStackTrace"
+summary = "The call stack of the grandparent of the process the event comes from at the event, shortened."
+
+[[summaries]]
+name = "ProcessGrandparentName"
+summary = "The executable name of the grandparent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessGrandparentOriginalFileName"
+summary = "The original file name in the version information of the grandparent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessGrandparentParentCommandLine"
+summary = "The command line of the great-grandparent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessGrandparentParentImage"
+summary = "The executable path of the great-grandparent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessGrandparentProcessName"
+summary = "The executable name of the grandparent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessGrandparentProduct"
+summary = "The product name in the version information of the grandparent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessGrandparentSignature"
+summary = "The signer named in the signature of the grandparent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessGrandparentSignatureSigningId"
+summary = "The code signing identifier of the grandparent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessGrandparentSigned"
+summary = "Whether the grandparent of the process the event comes from's executable is signed."
+
+[[summaries]]
+name = "ProcessGrandparentUserSID"
+summary = "The SID of the user the grandparent of the process the event comes from runs as."
+
+[[summaries]]
+name = "ProcessGroup"
+summary = "The group of the process the event comes from."
+
+[[summaries]]
+name = "ProcessGuid"
+summary = "HarfangLab's unique identifier of the process the event comes from."
+
+[[summaries]]
+name = "ProcessID"
+summary = "The process id of the process the event comes from."
+
+[[summaries]]
+name = "ProcessId"
+summary = "The process id of the process the event comes from."
+
+[[summaries]]
+name = "ProcessImage"
+summary = "The executable path of the process the event comes from."
+
+[[summaries]]
+name = "ProcessImageDriveType"
+summary = "The type of drive the process the event comes from's executable is on."
+
+[[summaries]]
+name = "ProcessImphash"
+summary = "The import hash of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessIntegrityLevel"
+summary = "The integrity level of the process the event comes from."
+
+[[summaries]]
+name = "ProcessInternalName"
+summary = "The internal name in the version information of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessInvalidSignatureDetails"
+summary = "Why the signature of the process the event comes from's executable is not valid."
+
+[[summaries]]
+name = "ProcessIsFileObjectTransacted"
+summary = "Whether the process the event comes from's executable was opened in an NTFS transaction."
+
+[[summaries]]
+name = "ProcessIsKernelProcess"
+summary = "Whether the process the event comes from is a kernel process."
+
+[[summaries]]
+name = "ProcessIsPlatformBinary"
+summary = "Whether the process the event comes from's executable is an Apple platform binary."
+
+[[summaries]]
+name = "ProcessLegalCopyright"
+summary = "The copyright notice in the version information of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessLogonId"
+summary = "The logon session id of the process the event comes from."
+
+[[summaries]]
+name = "ProcessMd5"
+summary = "The MD5 hash of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessMemfdName"
+summary = "The name of the memfd file the process the event comes from runs from."
+
+[[summaries]]
+name = "ProcessMinimalStackTrace"
+summary = "The call stack of the process the event comes from at the event, shortened."
+
+[[summaries]]
+name = "ProcessName"
+summary = "The executable name of the process the event comes from."
+
+[[summaries]]
+name = "ProcessOriginalFileName"
+summary = "The original file name in the version information of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessParentCodesigningFlagsStr"
+summary = "The code signing flags of the parent of the process the event comes from, as text."
+
+[[summaries]]
+name = "ProcessParentCommandLine"
+summary = "The command line of the parent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessParentCompany"
+summary = "The company in the version information of the parent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessParentDescription"
+summary = "The file description in the version information of the parent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessParentGrandparentCommandLine"
+summary = "The command line of the great-grandparent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessParentImage"
+summary = "The executable path of the parent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessParentImageDriveType"
+summary = "The type of drive the parent of the process the event comes from's executable is on."
+
+[[summaries]]
+name = "ProcessParentIntegrityLevel"
+summary = "The integrity level of the parent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessParentInternalName"
+summary = "The internal name in the version information of the parent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessParentIsKernelProcess"
+summary = "Whether the parent of the process the event comes from is a kernel process."
+
+[[summaries]]
+name = "ProcessParentName"
+summary = "The executable name of the parent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessParentOriginalFileName"
+summary = "The original file name in the version information of the parent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessParentProcessName"
+summary = "The executable name of the parent of the process the event comes from."
+
+[[summaries]]
+name = "ProcessParentProduct"
+summary = "The product name in the version information of the parent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessParentSignature"
+summary = "The signer named in the signature of the parent of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessParentSigned"
+summary = "Whether the parent of the process the event comes from's executable is signed."
+
+[[summaries]]
+name = "ProcessParentUser"
+summary = "The user the parent of the process the event comes from runs as."
+
+[[summaries]]
+name = "ProcessParentUserSID"
+summary = "The SID of the user the parent of the process the event comes from runs as."
+
+[[summaries]]
+name = "ProcessPETimestamp"
+summary = "The PE header timestamp of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessPETimestampStr"
+summary = "The PE header timestamp of the process the event comes from's executable, as text."
+
+[[summaries]]
+name = "ProcessProcessName"
+summary = "The executable name of the process the event comes from."
+
+[[summaries]]
+name = "ProcessProduct"
+summary = "The product name in the version information of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessProductVersion"
+summary = "The product version in the version information of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessProtection"
+summary = "The protection level of the process the event comes from."
+
+[[summaries]]
+name = "ProcessRealGroup"
+summary = "The real group of the process the event comes from."
+
+[[summaries]]
+name = "ProcessRealUsername"
+summary = "The real user of the process the event comes from."
+
+[[summaries]]
+name = "ProcessSavedGroup"
+summary = "The saved group of the process the event comes from."
+
+[[summaries]]
+name = "ProcessSavedUsername"
+summary = "The saved user of the process the event comes from."
+
+[[summaries]]
+name = "ProcessServiceName"
+summary = "The name of the service the process the event comes from runs, if any."
+
+[[summaries]]
+name = "ProcessServicePath"
+summary = "The path of the service the process the event comes from runs, if any."
+
+[[summaries]]
+name = "ProcessServiceStartType"
+summary = "The start type of the service the process the event comes from runs, if any."
+
+[[summaries]]
+name = "ProcessSession"
+summary = "The terminal session of the process the event comes from."
+
+[[summaries]]
+name = "ProcessSessionLogonType"
+summary = "The logon type of the process the event comes from's session."
+
+[[summaries]]
+name = "ProcessSha1"
+summary = "The SHA-1 hash of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessSha256"
+summary = "The SHA-256 hash of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessSignature"
+summary = "The signer named in the signature of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessSignatureDetails"
+summary = "Details of the signature of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessSignatureRootDisplayName"
+summary = "The display name of the root certificate of the executable of the process the event comes from's signature."
+
+[[summaries]]
+name = "ProcessSignatureRootIssuerName"
+summary = "The issuer name of the root certificate of the executable of the process the event comes from's signature."
+
+[[summaries]]
+name = "ProcessSignatureRootSerialNumber"
+summary = "The serial number of the root certificate of the executable of the process the event comes from's signature."
+
+[[summaries]]
+name = "ProcessSignatureRootThumbprint"
+summary = "The SHA-1 thumbprint of the root certificate of the executable of the process the event comes from's signature."
+
+[[summaries]]
+name = "ProcessSignatureSignerDisplayName"
+summary = "The display name of the signing certificate of the executable of the process the event comes from's signature."
+
+[[summaries]]
+name = "ProcessSignatureSignerIssuerName"
+summary = "The issuer name of the signing certificate of the executable of the process the event comes from's signature."
+
+[[summaries]]
+name = "ProcessSignatureSignerSerialNumber"
+summary = "The serial number of the signing certificate of the executable of the process the event comes from's signature."
+
+[[summaries]]
+name = "ProcessSignatureSignerThumbprint"
+summary = "The SHA-1 thumbprint of the signing certificate of the executable of the process the event comes from's signature."
+
+[[summaries]]
+name = "ProcessSignatureSigningId"
+summary = "The code signing identifier of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessSignatureStatus"
+summary = "The status of the signature of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessSignatureTeamId"
+summary = "The Apple team id in the signature of the process the event comes from's executable."
+
+[[summaries]]
+name = "ProcessSigned"
+summary = "Whether the process the event comes from's executable is signed."
+
+[[summaries]]
+name = "ProcessSize"
+summary = "The size of the process the event comes from's executable, in bytes."
+
+[[summaries]]
+name = "ProcessStackTrace"
+summary = "The call stack of the process the event comes from at the event."
+
+[[summaries]]
+name = "ProcessUser"
+summary = "The user the process the event comes from runs as."
+
+[[summaries]]
+name = "ProcessUserSID"
+summary = "The SID of the user the process the event comes from runs as."
+
+[[summaries]]
 name = "ProfilePath"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ProfilePath` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "Properties"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `Properties` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Protection"
+summary = "The protection level of the process."
+
+[[summaries]]
+name = "ProtectionMask"
+summary = "The memory protection the call sets."
+
+[[summaries]]
+name = "ProtectionMaskStr"
+summary = "The memory protection the call sets, as text."
+
+[[summaries]]
+name = "Protocol"
+summary = "The transport protocol of the connection."
+
+[[summaries]]
+name = "ProtocolNumber"
+summary = "The IP protocol number of the connection."
+
+[[summaries]]
+name = "Query"
+summary = "The WMI query."
+
+[[summaries]]
+name = "R8"
+summary = "The value of the R8 register in the thread context being set."
+
+[[summaries]]
+name = "R8Function"
+summary = "The function the R8 register points into in the thread context being set."
+
+[[summaries]]
+name = "R8Module"
+summary = "The module the R8 register points into in the thread context being set."
+
+[[summaries]]
+name = "R9"
+summary = "The value of the R9 register in the thread context being set."
+
+[[summaries]]
+name = "R9Function"
+summary = "The function the R9 register points into in the thread context being set."
+
+[[summaries]]
+name = "R9Module"
+summary = "The module the R9 register points into in the thread context being set."
+
+[[summaries]]
+name = "RawLogonType"
+summary = "The logon type, as a number."
+
+[[summaries]]
+name = "Rax"
+summary = "The value of the Rax register in the thread context being set."
+
+[[summaries]]
+name = "RaxFunction"
+summary = "The function the Rax register points into in the thread context being set."
+
+[[summaries]]
+name = "RaxModule"
+summary = "The module the Rax register points into in the thread context being set."
+
+[[summaries]]
+name = "Rbp"
+summary = "The value of the Rbp register in the thread context being set."
+
+[[summaries]]
+name = "RbpFunction"
+summary = "The function the Rbp register points into in the thread context being set."
+
+[[summaries]]
+name = "RbpModule"
+summary = "The module the Rbp register points into in the thread context being set."
+
+[[summaries]]
+name = "Rcx"
+summary = "The value of the Rcx register in the thread context being set."
+
+[[summaries]]
+name = "RcxFunction"
+summary = "The function the Rcx register points into in the thread context being set."
+
+[[summaries]]
+name = "RcxModule"
+summary = "The module the Rcx register points into in the thread context being set."
+
+[[summaries]]
+name = "Rdx"
+summary = "The value of the Rdx register in the thread context being set."
+
+[[summaries]]
+name = "RdxFunction"
+summary = "The function the Rdx register points into in the thread context being set."
+
+[[summaries]]
+name = "RdxModule"
+summary = "The module the Rdx register points into in the thread context being set."
+
+[[summaries]]
+name = "ReferrerUrl"
+summary = "The URL of the page that linked to the downloaded file."
+
+[[summaries]]
+name = "Reg0"
+summary = "The value of the Reg0 register in the thread context being set."
+
+[[summaries]]
+name = "Reg0Function"
+summary = "The function the Reg0 register points into in the thread context being set."
+
+[[summaries]]
+name = "Reg0Module"
+summary = "The module the Reg0 register points into in the thread context being set."
+
+[[summaries]]
+name = "Reg1"
+summary = "The value of the Reg1 register in the thread context being set."
+
+[[summaries]]
+name = "Reg1Function"
+summary = "The function the Reg1 register points into in the thread context being set."
+
+[[summaries]]
+name = "Reg1Module"
+summary = "The module the Reg1 register points into in the thread context being set."
+
+[[summaries]]
+name = "Reg2"
+summary = "The value of the Reg2 register in the thread context being set."
+
+[[summaries]]
+name = "Reg2Function"
+summary = "The function the Reg2 register points into in the thread context being set."
+
+[[summaries]]
+name = "Reg2Module"
+summary = "The module the Reg2 register points into in the thread context being set."
+
+[[summaries]]
+name = "Reg6"
+summary = "The value of the Reg6 register in the thread context being set."
+
+[[summaries]]
+name = "Reg6Function"
+summary = "The function the Reg6 register points into in the thread context being set."
+
+[[summaries]]
+name = "Reg6Module"
+summary = "The module the Reg6 register points into in the thread context being set."
+
+[[summaries]]
+name = "Reg7"
+summary = "The value of the Reg7 register in the thread context being set."
+
+[[summaries]]
+name = "Reg7Function"
+summary = "The function the Reg7 register points into in the thread context being set."
+
+[[summaries]]
+name = "Reg7Module"
+summary = "The module the Reg7 register points into in the thread context being set."
+
+[[summaries]]
+name = "RegionSize"
+summary = "The size of the memory region, in bytes."
+
+[[summaries]]
 name = "RelativeTargetName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `RelativeTargetName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "RequestUrlVerb"
+summary = "The method of the URL request."
+
+[[summaries]]
+name = "RequiredAttributes"
+summary = "The attributes the LDAP search asks for."
+
+[[summaries]]
+name = "Rip"
+summary = "The value of the Rip register in the thread context being set."
+
+[[summaries]]
+name = "RipFunction"
+summary = "The function the Rip register points into in the thread context being set."
+
+[[summaries]]
+name = "RipModule"
+summary = "The module the Rip register points into in the thread context being set."
+
+[[summaries]]
+name = "Rsp"
+summary = "The value of the Rsp register in the thread context being set."
+
+[[summaries]]
+name = "RspFunction"
+summary = "The function the Rsp register points into in the thread context being set."
+
+[[summaries]]
+name = "RspModule"
+summary = "The module the Rsp register points into in the thread context being set."
+
+[[summaries]]
 name = "SamAccountName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `SamAccountName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "ScreensharingAttachAuthenticationType"
+summary = "How the screen sharing viewer authenticated."
+
+[[summaries]]
+name = "ScreensharingAttachAuthenticationUsername"
+summary = "The user name the screen sharing viewer authenticated as."
+
+[[summaries]]
+name = "ScreensharingAttachExistingSession"
+summary = "Whether screen sharing attached to an existing session."
+
+[[summaries]]
+name = "ScreensharingAttachViewerAppleID"
+summary = "The Apple ID of the screen sharing viewer that attached."
+
+[[summaries]]
+name = "ScreensharingDetachViewerAppleID"
+summary = "The Apple ID of the screen sharing viewer that detached."
+
+[[summaries]]
+name = "ScriptBlockText"
+summary = "The text of the PowerShell script block."
+
+[[summaries]]
+name = "ScriptNumberOfLines"
+summary = "The number of lines of the script."
+
+[[summaries]]
 name = "ScriptPath"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ScriptPath` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "ScriptSignatureRootDisplayName"
+summary = "The display name of the root certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSignatureRootIssuerName"
+summary = "The issuer name of the root certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSignatureRootSerialNumber"
+summary = "The serial number of the root certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSignatureRootThumbprint"
+summary = "The SHA-1 thumbprint of the root certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSignatureRootThumbprintSha256"
+summary = "The SHA-256 thumbprint of the root certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSignatureSignerDisplayName"
+summary = "The display name of the signing certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSignatureSignerIssuerName"
+summary = "The issuer name of the signing certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSignatureSignerSerialNumber"
+summary = "The serial number of the signing certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSignatureSignerThumbprint"
+summary = "The SHA-1 thumbprint of the signing certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSignatureSignerThumbprintSha256"
+summary = "The SHA-256 thumbprint of the signing certificate of the script's signature."
+
+[[summaries]]
+name = "ScriptSize"
+summary = "The size of the script, in bytes."
+
+[[summaries]]
 name = "ServiceFileName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ServiceFileName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "ServiceName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The name of the service."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "ServicePath"
+summary = "The path of the service the process runs, if any."
+
+[[summaries]]
 name = "ServicePrincipalNames"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ServicePrincipalNames` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "ServiceStartType"
+summary = "The start type of the service."
+
+[[summaries]]
+name = "SessionLogonType"
+summary = "The logon type of the session the event comes from."
+
+[[summaries]]
+name = "Sha1"
+summary = "The SHA-1 hash of the script."
+
+[[summaries]]
+name = "sha1"
+summary = "The SHA-1 hash of the file the event names."
+
+[[summaries]]
+name = "Sha256"
+summary = "The SHA-256 hash of the script."
+
+[[summaries]]
+name = "sha256"
+summary = "The SHA-256 hash of the file the event names."
+
+[[summaries]]
 name = "ShareName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `ShareName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "SidHistory"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `SidHistory` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Signature"
+summary = "The signer named in the signature of the file the event names."
+
+[[summaries]]
+name = "SignatureDetails"
+summary = "Details of the signature of the file the event names."
+
+[[summaries]]
+name = "SignatureHashAlgorithm"
+summary = "The hash algorithm of the module's signature."
+
+[[summaries]]
+name = "SignatureStatus"
+summary = "The status of the signature of the file the event names."
+
+[[summaries]]
+name = "SignatureTrustedKey"
+summary = "The trusted key that verified the module's signature."
+
+[[summaries]]
+name = "Signed"
+summary = "Whether the file the event names is signed."
+
+[[summaries]]
+name = "SnapshotVolume"
+summary = "The volume of the shadow copy."
+
+[[summaries]]
 name = "Source"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `Source` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "SourceAddress"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The address the session came from."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "SourceHost"
+summary = "The host the session came from."
+
+[[summaries]]
+name = "SourceImage"
+summary = "The executable path of the source process."
+
+[[summaries]]
+name = "SourceIp"
+summary = "The IP address of the local end of the connection."
+
+[[summaries]]
+name = "SourceIpAddress"
+summary = "The IP address the file came from."
+
+[[summaries]]
+name = "SourceIsIpv6"
+summary = "Whether the source address is IPv6."
+
+[[summaries]]
+name = "SourceLogonID"
+summary = "The logon session id of the user who made the change."
+
+[[summaries]]
 name = "SourceNetworkAddress"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `SourceNetworkAddress` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "SourcePort"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The source port of the connection."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "SourceProcessCommandLine"
+summary = "The command line of the source process."
+
+[[summaries]]
+name = "SourceProcessCompany"
+summary = "The company in the version information of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessCurrentDirectory"
+summary = "The working directory of the source process."
+
+[[summaries]]
+name = "SourceProcessDescription"
+summary = "The file description in the version information of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessFileVersion"
+summary = "The file version in the version information of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessGrandparentCommandLine"
+summary = "The command line of the source process's grandparent."
+
+[[summaries]]
+name = "SourceProcessGrandparentImage"
+summary = "The executable path of the source process's grandparent."
+
+[[summaries]]
+name = "SourceProcessGrandparentIntegrityLevel"
+summary = "The integrity level of the source process's grandparent."
+
+[[summaries]]
+name = "SourceProcessGuid"
+summary = "HarfangLab's unique identifier of the source process."
+
+[[summaries]]
+name = "SourceProcessHashes"
+summary = "The hashes of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessImage"
+summary = "The executable path of the source process."
+
+[[summaries]]
+name = "SourceProcessImphash"
+summary = "The import hash of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessIntegrityLevel"
+summary = "The integrity level of the source process."
+
+[[summaries]]
+name = "SourceProcessInternalName"
+summary = "The internal name in the version information of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessInvalidSignatureDetails"
+summary = "Why the signature of the source process's executable is not valid."
+
+[[summaries]]
+name = "SourceProcessLegalCopyright"
+summary = "The copyright notice in the version information of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessLogonId"
+summary = "The logon session id of the source process."
+
+[[summaries]]
+name = "SourceProcessMd5"
+summary = "The MD5 hash of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessName"
+summary = "The executable name of the source process."
+
+[[summaries]]
+name = "SourceProcessOriginalFileName"
+summary = "The original file name in the version information of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessParentCommandLine"
+summary = "The command line of the source process's parent."
+
+[[summaries]]
+name = "SourceProcessParentImage"
+summary = "The executable path of the source process's parent."
+
+[[summaries]]
+name = "SourceProcessParentIntegrityLevel"
+summary = "The integrity level of the source process's parent."
+
+[[summaries]]
+name = "SourceProcessPETimestamp"
+summary = "The PE header timestamp of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessProduct"
+summary = "The product name in the version information of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessProductVersion"
+summary = "The product version in the version information of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessSha1"
+summary = "The SHA-1 hash of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessSha256"
+summary = "The SHA-256 hash of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessSignature"
+summary = "The signer named in the signature of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessSignatureDetails"
+summary = "Details of the signature of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessSignatureRootDisplayName"
+summary = "The display name of the root certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureRootIssuerName"
+summary = "The issuer name of the root certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureRootSerialNumber"
+summary = "The serial number of the root certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureRootThumbprint"
+summary = "The SHA-1 thumbprint of the root certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureRootThumbprintSha256"
+summary = "The SHA-256 thumbprint of the root certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureSignerDisplayName"
+summary = "The display name of the signing certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureSignerIssuerName"
+summary = "The issuer name of the signing certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureSignerSerialNumber"
+summary = "The serial number of the signing certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureSignerThumbprint"
+summary = "The SHA-1 thumbprint of the signing certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureSignerThumbprintSha256"
+summary = "The SHA-256 thumbprint of the signing certificate of the source process's executable's signature."
+
+[[summaries]]
+name = "SourceProcessSignatureStatus"
+summary = "The status of the signature of the source process's executable."
+
+[[summaries]]
+name = "SourceProcessSigned"
+summary = "Whether the source process's executable is signed."
+
+[[summaries]]
+name = "SourceProcessSize"
+summary = "The size of the source process's executable, in bytes."
+
+[[summaries]]
+name = "SourceProcessUser"
+summary = "The user the source process runs as."
+
+[[summaries]]
+name = "SourceProcessUserSID"
+summary = "The SID of the user the source process runs as."
+
+[[summaries]]
+name = "SourceUrl"
+summary = "The URL the file was downloaded from."
+
+[[summaries]]
+name = "SourceUrlHost"
+summary = "The host of the URL the file was downloaded from."
+
+[[summaries]]
+name = "SourceUrlPassword"
+summary = "The password in the URL the file was downloaded from."
+
+[[summaries]]
+name = "SourceUrlPath"
+summary = "The path of the URL the file was downloaded from."
+
+[[summaries]]
+name = "SourceUrlPort"
+summary = "The port of the URL the file was downloaded from."
+
+[[summaries]]
+name = "SourceUrlQueryParams"
+summary = "The query parameters of the URL the file was downloaded from."
+
+[[summaries]]
+name = "SourceUrlScheme"
+summary = "The scheme of the URL the file was downloaded from."
+
+[[summaries]]
+name = "SourceUrlUsername"
+summary = "The user name in the URL the file was downloaded from."
+
+[[summaries]]
+name = "SourceUsername"
+summary = "The user the session came from."
+
+[[summaries]]
+name = "Sp"
+summary = "The value of the Sp register in the thread context being set."
+
+[[summaries]]
+name = "SpFunction"
+summary = "The function the Sp register points into in the thread context being set."
+
+[[summaries]]
+name = "SpModule"
+summary = "The module the Sp register points into in the thread context being set."
+
+[[summaries]]
+name = "StackTrace"
+summary = "The call stack at the event."
+
+[[summaries]]
 name = "Status"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The status code of the logon."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Stdin"
+summary = "The standard input of the process."
+
+[[summaries]]
+name = "StdinPath"
+summary = "The path of the process's standard input."
+
+[[summaries]]
+name = "Stdout"
+summary = "The standard output of the process."
+
+[[summaries]]
+name = "StdoutPath"
+summary = "The path of the process's standard output."
+
+[[summaries]]
+name = "StorageVolume"
+summary = "The volume that stores the shadow copy."
+
+[[summaries]]
 name = "SubjectDomainName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `SubjectDomainName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "SubjectLogonId"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `SubjectLogonId` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "SubjectUserName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `SubjectUserName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "SubjectUserSid"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `SubjectUserSid` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Subsystem"
+summary = "The subsystem the process runs in."
+
+[[summaries]]
+name = "TaintFlags"
+summary = "The kernel taint flags the module set."
+
+[[summaries]]
+name = "TaintFlagsStr"
+summary = "The kernel taint flags the module set, as text."
+
+[[summaries]]
 name = "TargetDomainName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The domain of the target account."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "TargetFilename"
+summary = "The path of the file."
+
+[[summaries]]
+name = "TargetGid"
+summary = "The group id of the target account."
+
+[[summaries]]
+name = "TargetGroup"
+summary = "The group of the target account."
+
+[[summaries]]
+name = "TargetImage"
+summary = "The executable path of the target process."
+
+[[summaries]]
+name = "TargetLogonID"
+summary = "The logon session id of the target account."
+
+[[summaries]]
 name = "TargetOutboundUserName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `TargetOutboundUserName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "TargetPath"
+summary = "The new path of the file, for a rename or a link."
+
+[[summaries]]
+name = "TargetProcessCommandLine"
+summary = "The command line of the target process."
+
+[[summaries]]
+name = "TargetProcessCompany"
+summary = "The company in the version information of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessCurrentDirectory"
+summary = "The working directory of the target process."
+
+[[summaries]]
+name = "TargetProcessDescription"
+summary = "The file description in the version information of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessFileVersion"
+summary = "The file version in the version information of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessGrandparentCommandLine"
+summary = "The command line of the target process's grandparent."
+
+[[summaries]]
+name = "TargetProcessGrandparentImage"
+summary = "The executable path of the target process's grandparent."
+
+[[summaries]]
+name = "TargetProcessGrandparentIntegrityLevel"
+summary = "The integrity level of the target process's grandparent."
+
+[[summaries]]
+name = "TargetProcessGuid"
+summary = "HarfangLab's unique identifier of the target process."
+
+[[summaries]]
+name = "TargetProcessHashes"
+summary = "The hashes of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessId"
+summary = "The process id of the target process."
+
+[[summaries]]
+name = "TargetProcessImage"
+summary = "The executable path of the target process."
+
+[[summaries]]
+name = "TargetProcessImphash"
+summary = "The import hash of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessIntegrityLevel"
+summary = "The integrity level of the target process."
+
+[[summaries]]
+name = "TargetProcessInternalName"
+summary = "The internal name in the version information of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessInvalidSignatureDetails"
+summary = "Why the signature of the target process's executable is not valid."
+
+[[summaries]]
+name = "TargetProcessLegalCopyright"
+summary = "The copyright notice in the version information of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessLogonId"
+summary = "The logon session id of the target process."
+
+[[summaries]]
+name = "TargetProcessMd5"
+summary = "The MD5 hash of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessMinimalStackTrace"
+summary = "The call stack of the target process at the event, shortened."
+
+[[summaries]]
+name = "TargetProcessName"
+summary = "The executable name of the target process."
+
+[[summaries]]
+name = "TargetProcessOriginalFileName"
+summary = "The original file name in the version information of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessParentCommandLine"
+summary = "The command line of the target process's parent."
+
+[[summaries]]
+name = "TargetProcessParentImage"
+summary = "The executable path of the target process's parent."
+
+[[summaries]]
+name = "TargetProcessParentIntegrityLevel"
+summary = "The integrity level of the target process's parent."
+
+[[summaries]]
+name = "TargetProcessPETimestamp"
+summary = "The PE header timestamp of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessProduct"
+summary = "The product name in the version information of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessProductVersion"
+summary = "The product version in the version information of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessSha1"
+summary = "The SHA-1 hash of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessSha256"
+summary = "The SHA-256 hash of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessSignature"
+summary = "The signer named in the signature of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessSignatureDetails"
+summary = "Details of the signature of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessSignatureRootDisplayName"
+summary = "The display name of the root certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureRootIssuerName"
+summary = "The issuer name of the root certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureRootSerialNumber"
+summary = "The serial number of the root certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureRootThumbprint"
+summary = "The SHA-1 thumbprint of the root certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureRootThumbprintSha256"
+summary = "The SHA-256 thumbprint of the root certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureSignerDisplayName"
+summary = "The display name of the signing certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureSignerIssuerName"
+summary = "The issuer name of the signing certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureSignerSerialNumber"
+summary = "The serial number of the signing certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureSignerThumbprint"
+summary = "The SHA-1 thumbprint of the signing certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureSignerThumbprintSha256"
+summary = "The SHA-256 thumbprint of the signing certificate of the target process's executable's signature."
+
+[[summaries]]
+name = "TargetProcessSignatureStatus"
+summary = "The status of the signature of the target process's executable."
+
+[[summaries]]
+name = "TargetProcessSigned"
+summary = "Whether the target process's executable is signed."
+
+[[summaries]]
+name = "TargetProcessSize"
+summary = "The size of the target process's executable, in bytes."
+
+[[summaries]]
+name = "TargetProcessStackTrace"
+summary = "The call stack of the target process at the event."
+
+[[summaries]]
+name = "TargetProcessUser"
+summary = "The user the target process runs as."
+
+[[summaries]]
+name = "TargetProcessUserSID"
+summary = "The SID of the user the target process runs as."
+
+[[summaries]]
 name = "TargetSid"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The SID of the target account."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "TargetThreadAlertable"
+summary = "Whether the target thread is in an alertable wait."
+
+[[summaries]]
+name = "TargetThreadId"
+summary = "The id of the target thread."
+
+[[summaries]]
+name = "TargetUid"
+summary = "The user id of the target account."
+
+[[summaries]]
 name = "TargetUserName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The name of the target account."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "TargetUsername"
+summary = "The name of the target account."
+
+[[summaries]]
 name = "TargetUserSid"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `TargetUserSid` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "TaskName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The name of the scheduled task."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "TerminalSessionId"
+summary = "The terminal session id of the process."
+
+[[summaries]]
+name = "ThreadId"
+summary = "The id of the thread that made the call."
+
+[[summaries]]
 name = "TicketEncryptionType"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `TicketEncryptionType` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "TicketOptions"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `TicketOptions` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "TokenKerberosPrincipal"
+summary = "The Kerberos principal of the token used to log in."
+
+[[summaries]]
+name = "TokenPubkeyHash"
+summary = "The public key hash of the token used to log in."
+
+[[summaries]]
+name = "TokenTokenID"
+summary = "The id of the token used to log in."
+
+[[summaries]]
+name = "TouchIDMode"
+summary = "The Touch ID mode used to log in."
+
+[[summaries]]
+name = "Tty"
+summary = "The terminal of the session."
+
+[[summaries]]
+name = "Type"
+summary = "The type of the object the event reports."
+
+[[summaries]]
+name = "Uid"
+summary = "The user id that owns the file."
+
+[[summaries]]
 name = "updatelist"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `updatelist` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "updateRevisionNumber"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `updateRevisionNumber` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "updateTitle"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `updateTitle` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "UrlZone"
+summary = "The security zone of the URL the file came from."
+
+[[summaries]]
+name = "User"
+summary = "The user the event is attributed to."
+
+[[summaries]]
 name = "user_data"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `user_data` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "UserAccountControl"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The account's user account control flags."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "UserName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `UserName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "Username"
+summary = "The user name of the process."
+
+[[summaries]]
 name = "UserParameters"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `UserParameters` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "UserPrincipalName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `UserPrincipalName` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "UserWorkstations"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `UserWorkstations` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "Value"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `Value` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
+name = "ViewSize"
+summary = "The size of the mapped view, in bytes."
+
+[[summaries]]
 name = "Workstation"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The `Workstation` value of the Windows event log record."
 
-[[set_fields]]
-set = "eventlog"
+[[summaries]]
 name = "WorkstationName"
-summary = "Accepted by HarfangLab 6.3.25 on a Windows event log record; its description is not transcribed yet."
+summary = "The name of the workstation the logon came from."
+
+[[summaries]]
+name = "Wsl1DistributionFlavor"
+summary = "The flavor of the WSL 1 distribution the process runs in."
+
+[[summaries]]
+name = "Wsl1DistributionName"
+summary = "The name of the WSL 1 distribution the process runs in."
+
+[[summaries]]
+name = "Wsl1DistributionUid"
+summary = "The id of the WSL 1 distribution the process runs in."
+
+[[summaries]]
+name = "Wsl1DistributionVersion"
+summary = "The version of the WSL 1 distribution the process runs in."
+
+[[summaries]]
+name = "ZoneId"
+summary = "The security zone recorded in the file's Zone.Identifier stream."
