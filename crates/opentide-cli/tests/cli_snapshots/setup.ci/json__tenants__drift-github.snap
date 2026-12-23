@@ -95,17 +95,9 @@ jobs:
     # tenants with a branch they do not deploy.
     if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
-    # The secrets of the environment the strategy reads, as its deploy reads them.
+    # The secrets of the environment the strategy reads, as its deploy reads
+    # them, on the steps that read the tenants alone.
     environment: production
-    env:
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
-      CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
-      DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
-      ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
-      HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
-      S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
-      SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -158,6 +150,14 @@ jobs:
         env:
           OPENTIDE_DRIFT_PLATFORM: ${{ inputs.platform }}
           OPENTIDE_DRIFT_TENANT: ${{ inputs.tenant }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
         run: |
           mkdir -p opentide-reports
           set +e
@@ -696,15 +696,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-    env:
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
-      CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
-      DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
-      ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
-      HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
-      S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
-      SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -715,6 +706,15 @@ jobs:
       - run: pip install "opentide==$OPENTIDE_VERSION"
       - name: Deploy staging to reviewed tenants
         id: deploy
+        env:
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
         run: |
           rm -f "$(git rev-parse --git-path opentide-record-base)" "$(git rev-parse --git-path opentide-deploy-started)" "$(git rev-parse --git-path opentide-publish-done)" "$(git rev-parse --git-path opentide-writeback-done)"
           rm -rf -- .opentide/configurations
@@ -952,15 +952,6 @@ jobs:
       queue: max
     permissions:
       contents: write
-    env:
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
-      CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
-      DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
-      ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
-      HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
-      S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
-      SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -987,9 +978,29 @@ jobs:
             state_base=$(git commit-tree "$(git write-tree)" -p HEAD -m "opentide: deployment state of the default branch")
           fi
           echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
+      # The tenants' secrets reach the dry run and the deploy alone: the
+      # checkout, the install and the write-back never see them.
       - run: opentide deploy --dry-run --strategy RELEASE --prune
+        env:
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
       - name: Deploy
         id: deploy
+        env:
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CBC_TOKEN: ${{ secrets.CBC_TOKEN }}
+          CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
+          DEFENDER_CLIENT_SECRET: ${{ secrets.DEFENDER_CLIENT_SECRET }}
+          ELASTIC_API_KEY: ${{ secrets.ELASTIC_API_KEY }}
+          HARFANGLAB_API_TOKEN: ${{ secrets.HARFANGLAB_API_TOKEN }}
+          S1_API_TOKEN: ${{ secrets.S1_API_TOKEN }}
+          SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
         run: opentide deploy --strategy RELEASE --prune --skip-unconfigured
       - name: Commit deployment write-backs
         if: ${{ always() && steps.deploy.outcome != 'skipped' }}

@@ -325,11 +325,12 @@ fn the_tenants_own_variables_are_mapped() {
     );
     let github = std::fs::read_to_string(ws.join(".github/workflows/opentide.yml")).unwrap();
     assert!(github.contains("#   FALCON_SECRET\n"), "{github}");
-    // deploy_staging, deploy_production and the backtest step: CrowdStrike has
-    // no live query check, so no validate step maps its variables (#1689).
+    // The staging deploy, the production dry run and deploy, and the backtest
+    // step: CrowdStrike has no live query check, so no validate step maps its
+    // variables (#1689).
     for name in ["FALCON_ID", "FALCON_SECRET"] {
         let mapped = format!("      {name}: ${{{{ secrets.{name} }}}}\n");
-        assert_eq!(github.matches(&mapped).count(), 3, "{github}");
+        assert_eq!(github.matches(&mapped).count(), 4, "{github}");
     }
     let share = &github[github.find("\n  share:\n").unwrap()..];
     assert!(
