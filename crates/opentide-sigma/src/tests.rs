@@ -608,6 +608,10 @@ fn an_alias_has_no_properties() {
         "a: &x 1\nb: &y *x\n",
         "a: &x 1\nb: &y\n  *x\n",
         "a: &x 1\nb: [!foo *x]\n",
+        "a: &x 1\nb: &y !!str *x\n",
+        "a: &x 1\nb: {c: !!str *x}\n",
+        "a: &x 1\nb: {&y *x : 2}\n",
+        "a: &x 1\nb:\n  - &y *x\n",
         "a: &x 1\n&y *x : 2\n",
         "a: &x f\ndetection:\n  s:\n    !!str *x : 2\n    c: !!str *x\n  condition: s\n",
     ] {
