@@ -525,6 +525,172 @@ fn an_update_writes_only_what_changed_and_reports_what_failed() {
     });
 }
 
+/// The rule a create answers in the tests of a bound rule gone.
+const NEW: &str = "ru_00000000-0000-4000-8000-0000000000c1";
+
+/// `verifyRuleText`: the rule compiles, with a warning.
+fn verified_with_warning() -> ResponseTemplate {
+    let warning = json!({"message": "slow", "severity": "WARNING", "position": {"startLine": 1}});
+    answer(
+        200,
+        json!({"success": true, "compilationDiagnostics": [warning]}),
+    )
+}
+
+/// `NEW` created and its run state answered `run_state`, `times` times.
+async fn creates(api: &MockServer, run_state: ResponseTemplate, times: u64) {
+    let created = answer(200, json!({"name": format!("{RESOURCE}/rules/{NEW}")}));
+    serve(api, on("POST", "/rules"), created, times).await;
+    let path = format!("/rules/{NEW}/deployment");
+    serve(api, on("PATCH", &path), run_state, times).await;
+}
+
+/// The recreated rule's outcome: `NEW` recorded, and of the warnings only
+/// that it was created again and what the create's own verify says (none of
+/// the lost rule's, and the compile warning once).
+fn assert_created_again(outcome: &RuleOutcome) {
+    assert_eq!(outcome.state, IdChange::Record(NEW.to_owned()));
+    let warnings = vec![
+        "google_secops_rule_recreated",
+        "google_secops_compile_warning",
+    ];
+    assert_eq!(codes(outcome), (vec![], warnings));
+}
+
+/// #4345: a `404` to the last `update deployment`, the text and the scope
+/// updated before it, is the rule gone.
+#[test]
+fn a_run_state_update_that_answers_not_found_is_the_rule_gone() {
+    runtime().block_on(async {
+        let api = server().await;
+        bound_rule(&api, "rule old {}").await;
+        serve(&api, on("POST", VERIFY), verified_with_warning(), 2).await;
+        serve(&api, patch(&deployment(), "archived"), ok(), 1).await;
+        serve(&api, patch(&rule_path(), "text"), ok(), 1).await;
+        serve(&api, patch(&rule_path(), "scope"), ok(), 1).await;
+        serve(&api, patch(&deployment(), "enabled"), not_found(), 1).await;
+        creates(&api, ok(), 1).await;
+        let outcome = deploy(&api, &rule(Action::Update(ID.to_owned()))).await;
+        assert_created_again(&outcome);
+        api.verify().await;
+    });
+}
+
+/// #4345: a `404` to the unarchive is the rule gone: nothing more is sent
+/// to it.
+#[test]
+fn an_unarchive_that_answers_not_found_is_the_rule_gone() {
+    runtime().block_on(async {
+        let api = server().await;
+        bound_rule(&api, "rule old {}").await;
+        serve(&api, on("POST", VERIFY), verified_with_warning(), 2).await;
+        serve(&api, patch(&deployment(), "archived"), not_found(), 1).await;
+        serve(&api, patch(&deployment(), "enabled"), ok(), 0).await;
+        serve(&api, on("PATCH", &rule_path()), ok(), 0).await;
+        creates(&api, ok(), 1).await;
+        let outcome = deploy(&api, &rule(Action::Update(ID.to_owned()))).await;
+        assert_created_again(&outcome);
+        api.verify().await;
+    });
+}
+
+/// #4345: a `404` that is not Google's own (a proxy's page, another status in
+/// the envelope) never reads as the rule gone, whichever request it answers:
+/// the rule fails, stays bound, and no second one is created.
+#[test]
+fn a_404_that_is_not_googles_never_creates_a_second_rule() {
+    let page = || ResponseTemplate::new(404).set_body_string("<html>Not Found</html>");
+    let other = || google_error(404, "FAILED_PRECONDITION", "m");
+    let requests = [
+        (on("GET", &rule_path()), "google_secops_request_failed"),
+        (on("GET", &deployment()), "google_secops_request_failed"),
+        (
+            patch(&deployment(), "archived"),
+            "google_secops_deployment_failed",
+        ),
+        (patch(&rule_path(), "text"), "google_secops_request_failed"),
+        (patch(&rule_path(), "scope"), "google_secops_request_failed"),
+        (
+            patch(&deployment(), "enabled"),
+            "google_secops_deployment_failed",
+        ),
+    ];
+    for (at, (request, code)) in requests.into_iter().enumerate() {
+        runtime().block_on(async {
+            let api = server().await;
+            let answered = if at % 2 == 0 { page() } else { other() };
+            // Mounted first, so it answers before the rules held below.
+            serve(&api, request, answered, 1).await;
+            bound_rule(&api, "rule old {}").await;
+            serve(&api, on("POST", VERIFY), verified(), ..).await;
+            serve(&api, on("PATCH", &rule_path()), ok(), ..).await;
+            serve(&api, on("PATCH", &deployment()), ok(), ..).await;
+            serve(&api, on("POST", "/rules"), ok(), 0).await;
+            let outcome = deploy(&api, &rule(Action::Update(ID.to_owned()))).await;
+            assert_eq!(codes(&outcome).0, [code], "request {at}");
+            assert_eq!(outcome.state, IdChange::Keep, "request {at}");
+            assert!(!codes(&outcome).1.contains(&"google_secops_rule_recreated"));
+            api.verify().await;
+        });
+    }
+}
+
+/// The run state of a rule just created is not a bound rule's: a `404` there
+/// fails the rule, its id recorded, and it is not created a second time.
+#[test]
+fn a_run_state_not_found_right_after_the_create_is_a_failure() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, on("POST", VERIFY), verified(), 1).await;
+        creates(&api, not_found(), 1).await;
+        let outcome = deploy(&api, &rule(Action::Create)).await;
+        assert_eq!(outcome.state, IdChange::Record(NEW.to_owned()));
+        let failed = (vec!["google_secops_deployment_failed"], vec![]);
+        assert_eq!(codes(&outcome), failed);
+        api.verify().await;
+    });
+}
+
+/// A DISABLEMENT whose last request answers `404` forgets the rule and
+/// creates nothing; a text that does not compile, reported before, still
+/// fails the rule, with its warnings.
+#[test]
+fn a_disablement_that_finds_the_rule_gone_last_forgets_it_and_keeps_its_failure() {
+    runtime().block_on(async {
+        let missing = "google_secops_rule_missing";
+        let diagnostics = json!({"compilationDiagnostics": [
+            {"message": "slow", "severity": "WARNING", "position": {"startLine": 1}},
+            {"message": "bad field", "severity": "ERROR", "position": {"startLine": 1}}]});
+        for (verify, text_writes, failures, warnings) in [
+            (verified_with_warning(), 1, vec![], vec![missing]),
+            (
+                answer(200, diagnostics),
+                0,
+                vec!["google_secops_verify_failed"],
+                vec!["google_secops_compile_warning", missing],
+            ),
+        ] {
+            let api = server().await;
+            let held = answer(200, json!({"text": "rule old {}"}));
+            serve(&api, on("GET", &rule_path()), held, 1).await;
+            let enabled = answer(200, json!({"enabled": true, "alerting": true}));
+            serve(&api, on("GET", &deployment()), enabled, 1).await;
+            serve(&api, on("POST", VERIFY), verify, 1).await;
+            serve(&api, patch(&rule_path(), "text"), ok(), text_writes).await;
+            let run_state = patch(&deployment(), "enabled,alerting");
+            serve(&api, run_state, not_found(), 1).await;
+            creates(&api, ok(), 0).await;
+            let mut disabling = rule(Action::Update(ID.to_owned()));
+            disabling.disabling = true;
+            disabling.retiring = true;
+            let outcome = deploy(&api, &disabling).await;
+            assert_eq!(outcome.state, IdChange::Forget);
+            assert_eq!(codes(&outcome), (failures, warnings));
+            api.verify().await;
+        }
+    });
+}
+
 /// A bound rule the instance holds as the deploy would write it is read and
 /// left alone: no verify, no write, and the outcome says so; a rule that
 /// differs in one thing is written once, in that thing only.

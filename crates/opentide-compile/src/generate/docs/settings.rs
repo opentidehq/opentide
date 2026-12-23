@@ -87,7 +87,8 @@ impl Settings {
 fn configurations_schema() -> &'static Schema {
     static SCHEMA: OnceLock<Schema> = OnceLock::new();
     SCHEMA.get_or_init(|| {
-        schemars::schema_for!(opentide_schema::objects::RuleConfigurations).to_value()
+        opentide_schema::generate::model_schemas::schema("configurations")
+            .map_or(Schema::Null, schemars::Schema::to_value)
     })
 }
 

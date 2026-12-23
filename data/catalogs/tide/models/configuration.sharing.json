@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SharingConfiguration",
+  "description": "Merged `sharing.toml`: connector arrays; `[[misp]]` is the only one.",
+  "type": "object",
+  "properties": {
+    "misp": {
+      "description": "MISP instances.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/MispIntegration"
+      }
+    }
+  },
+  "$defs": {
+    "MispIntegration": {
+      "description": "One `[[misp]]` block (`sharing::misp::1.0`).",
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "description": "MISP automation key: a `${NAME}` reference.",
+          "type": "string",
+          "minLength": 1,
+          "writeOnly": true
+        },
+        "enabled": {
+          "description": "Share to this instance.",
+          "type": "boolean",
+          "default": false
+        },
+        "max_tlp": {
+          "description": "Highest tlp an object may carry and still be shared here.",
+          "$ref": "#/$defs/TlpName"
+        },
+        "name": {
+          "description": "Block name.",
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,64}$"
+        },
+        "object_types": {
+          "description": "Object families shared to this instance.",
+          "type": "array",
+          "default": [
+            "threat",
+            "objective",
+            "rule"
+          ],
+          "items": {
+            "$ref": "#/$defs/ObjectFamily"
+          }
+        },
+        "organisation_uuid": {
+          "description": "UUID of the MISP organisation the events are created for.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        },
+        "publish": {
+          "description": "Publish events after writing them.",
+          "type": "boolean",
+          "default": false
+        },
+        "rule_statuses": {
+          "description": "Deployment statuses a rule must have to be shared.",
+          "type": "array",
+          "default": [
+            "PRODUCTION"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "url": {
+          "description": "Base URL of the MISP instance.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#\\s]+"
+        },
+        "verify_ssl": {
+          "description": "Verify the instance's TLS certificate.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "url",
+        "api_key",
+        "max_tlp"
+      ]
+    },
+    "ObjectFamily": {
+      "description": "The object families a configuration can scope (`ObjectFamily`).",
+      "oneOf": [
+        {
+          "description": "`threat`.",
+          "type": "string",
+          "const": "threat"
+        },
+        {
+          "description": "`objective`.",
+          "type": "string",
+          "const": "objective"
+        },
+        {
+          "description": "`rule`.",
+          "type": "string",
+          "const": "rule"
+        }
+      ]
+    },
+    "TlpName": {
+      "description": "`tlp` vocabulary names, in ceiling order (`TlpName`).",
+      "oneOf": [
+        {
+          "description": "`clear`.",
+          "type": "string",
+          "const": "clear"
+        },
+        {
+          "description": "`green`.",
+          "type": "string",
+          "const": "green"
+        },
+        {
+          "description": "`amber`.",
+          "type": "string",
+          "const": "amber"
+        },
+        {
+          "description": "`amber+strict`.",
+          "type": "string",
+          "const": "amber+strict"
+        },
+        {
+          "description": "`red`.",
+          "type": "string",
+          "const": "red"
+        }
+      ]
+    }
+  }
+}

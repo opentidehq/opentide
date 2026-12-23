@@ -143,7 +143,7 @@ The sign-in and the request for each platform:
 | `carbon_black_cloud` | None: the API token | `GET` the organisation's watchlists |
 | `elastic` | None: the API key | `GET` one detection rule from Kibana (`per_page=1`) |
 | `sysdig` | None: the API token | `GET /api/v2/policies`; then, for `tenant_setup`, the same listing once more |
-| `graylog` | None: the API token | `GET` one event definition (`/api/events/definitions/paginated`, `per_page=1`) |
+| `graylog` | None: the API token | `GET` an event definition no tenant has (`/api/events/definitions/000000000000000000000000`). Graylog's own 404 for it passes: the token's user may read every definition. A 403 fails: the user may read none, or only some, and `deploy` needs `eventdefinitions:read` on all, so a token meant only for `query` or `backtest` fails here |
 | `exabeam` | OAuth2 token | `GET` the correlation rules named `opentide` |
 | `google_secops` | Google OAuth2 token | `GET` one rule of the instance (`pageSize=1`) |
 | `datadog` | None: the API and application keys | `GET` one detection rule (`page[size]=1`) |

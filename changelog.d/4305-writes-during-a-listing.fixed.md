@@ -1,0 +1,1 @@
+- **Datadog, Exabeam and Graylog: a rule created or deleted while its tenant is being listed is seen by the rest of the run** ([#4305](https://github.com/opentidehq/opentide/issues/4305)). `opentide deploy` could take the listing as it was before the write, and then create a rule twice or address one it had just deleted.

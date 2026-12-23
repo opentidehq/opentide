@@ -1277,3 +1277,46 @@ fn a_harfanglab_token_is_checked_on_both_kinds_and_for_writes() {
     assert_eq!(ran.code, 0, "{}", ran.document);
     assert_eq!(ran.status("tenant_setup", "harfanglab/lab"), "pass");
 }
+
+const GRAYLOG: &str = r#"
+[platform]
+enabled = true
+name = "Graylog"
+
+[[tenants]]
+name = "lab"
+strategies = ["PREVIEW"]
+[tenants.setup]
+url = "https://graylog.stand-in.invalid"
+token = "$STAND_IN_GRAYLOG_TOKEN"
+"#;
+
+/// Graylog answers a listing 200 with nothing in it to a token that may read
+/// no event definition (#4472): the wire's 200 for the read `doctor` makes
+/// is not a pass either, and a 403 names the permission.
+#[test]
+fn a_graylog_token_that_may_not_read_every_definition_fails_the_run() {
+    let token = [("STAND_IN_GRAYLOG_TOKEN", "stand-in-token-value")];
+    let (_scratch, ws) = workspace();
+    platform(&ws, "graylog", GRAYLOG);
+    for (read, said) in [
+        (
+            Read::Status(403),
+            "(authentication_failed): graylog tenant 'lab' refused the credentials (reading every \
+             event definition, which needs eventdefinitions:read): HTTP 403",
+        ),
+        (Read::Body(r#"{"elements": []}"#), "tenant_refused"),
+    ] {
+        let wire = Wire::new(read);
+        let ran = doctor(&ws, &["--live"], &token, Some(&wire));
+        assert_eq!(ran.code, 1, "{}", ran.document);
+        assert_eq!(ran.document["failure"]["code"], "doctor_checks_failed");
+        assert_eq!(ran.status("connectivity", "graylog/lab"), "fail");
+        let message = ran.message("connectivity", "graylog/lab");
+        assert!(message.contains(said), "{message}");
+        assert_eq!(
+            wire.seen(),
+            ["GET graylog.stand-in.invalid/api/events/definitions/000000000000000000000000"]
+        );
+    }
+}

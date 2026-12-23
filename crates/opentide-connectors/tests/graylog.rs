@@ -2283,6 +2283,9 @@ const UUID: &str = "00000000-0000-4000-8003-000000000060";
 /// Another rule's uuid.
 const OTHER: &str = "00000000-0000-4000-8003-000000000061";
 const LISTING: &str = "/api/events/definitions/paginated";
+/// The read, before the listing, of an id no definition has: Graylog's own
+/// `404` says the token may read every definition (#4472).
+const UNKNOWN: &str = "/api/events/definitions/000000000000000000000000";
 /// Definition ids of the tenant (24 hex digits).
 const FIRST: &str = "65f1c0de2a3b4c5d6e7f0001";
 const SECOND: &str = "65f1c0de2a3b4c5d6e7f0002";
@@ -2373,9 +2376,50 @@ impl wiremock::Respond for Paged {
     }
 }
 
+/// What a Graylog of *release* answered to a token that reads no definition,
+/// one that reads only some, and one that reads all, each a listing
+/// (`page=1&per_page=100`) and a read of [`UNKNOWN`]. The tenant held the
+/// definition that carries [`UUID`]'s marker, which the second token may not
+/// read, one with no marker, which it may, and Graylog's own.
+fn recorded_tokens(release: &str) -> Vec<serde_json::Value> {
+    let file = repo().join(format!(
+        "crates/opentide-connectors/tests/fixtures/graylog/tokens-{release}.json"
+    ));
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+/// A recorded answer: its `status` and its `body`.
+fn recorded(answer: &serde_json::Value) -> ResponseTemplate {
+    let status = u16::try_from(answer["status"].as_u64().unwrap()).unwrap();
+    ResponseTemplate::new(status).set_body_json(&answer["body"])
+}
+
+/// Mounts the answer to the read of [`UNKNOWN`].
+async fn mount_unknown(server: &MockServer, template: ResponseTemplate) {
+    Mock::given(method("GET"))
+        .and(path(UNKNOWN))
+        .respond_with(template)
+        .mount(server)
+        .await;
+}
+
+/// The token may read every definition: Graylog's own `404` for [`UNKNOWN`].
+async fn mount_reads_all(server: &MockServer) {
+    mount_unknown(
+        server,
+        ResponseTemplate::new(404).set_body_json(serde_json::json!({
+            "type": "ApiError",
+            "message": "Event definition <000000000000000000000000> doesn't exist",
+        })),
+    )
+    .await;
+}
+
 /// Mounts the listing's page `number` (the only filter is its paging: a
-/// request with a `query` matches no page).
+/// request with a `query` matches no page), for a token that may read every
+/// definition, unless [`mount_unknown`] answered otherwise first.
 async fn mount_page(server: &MockServer, number: u32, template: ResponseTemplate) {
+    mount_reads_all(server).await;
     Mock::given(method("GET"))
         .and(path(LISTING))
         .and(query_param("page", number.to_string()))
@@ -2448,6 +2492,14 @@ fn listings_read(requests: &[wiremock::Request]) -> usize {
     requests
         .iter()
         .filter(|request| request.url.path() == LISTING)
+        .count()
+}
+
+/// How many times deploy asked whether the token reads every definition.
+fn permission_reads(requests: &[wiremock::Request]) -> usize {
+    requests
+        .iter()
+        .filter(|request| request.url.path() == UNKNOWN)
         .count()
 }
 
@@ -2541,6 +2593,7 @@ fn a_rule_no_definition_marks_is_created_with_its_marker() {
         assert_eq!(
             seen(&requests),
             [
+                format!("GET {UNKNOWN}"),
                 format!("GET {LISTING}"),
                 "POST /api/search/validate".to_owned(),
                 "POST /api/events/definitions".to_owned()
@@ -2548,7 +2601,7 @@ fn a_rule_no_definition_marks_is_created_with_its_marker() {
             "{version:?}"
         );
         // The marker is in the body sent.
-        let sent: serde_json::Value = serde_json::from_slice(&requests[2].body).unwrap();
+        let sent: serde_json::Value = serde_json::from_slice(&requests[3].body).unwrap();
         let entity = sent.get("entity").unwrap_or(&sent);
         if version >= Version(7, 2, 0) {
             assert_eq!(entity["tags"][0], format!("opentide.{UUID}"), "{version:?}");
@@ -2570,9 +2623,9 @@ fn the_listing_is_unfiltered_and_pages_of_100_from_1() {
     for version in VERSIONS {
         let request = adopting(UUID, Operation::Create, version);
         let (_, requests) = deployed_to(&[], &request);
-        let query = requests[0].url.query().unwrap();
+        let query = requests[1].url.query().unwrap();
         assert_eq!(query, "page=1&per_page=100", "{version:?}");
-        assert_eq!(requests[0].method.as_str(), "GET");
+        assert_eq!(requests[1].method.as_str(), "GET");
     }
 }
 
@@ -2599,16 +2652,17 @@ fn one_definition_marked_by_its_tag_is_adopted_on_7_2() {
     assert_eq!(
         seen(&requests),
         [
+            format!("GET {UNKNOWN}"),
             format!("GET {LISTING}"),
             "POST /api/search/validate".to_owned(),
             format!("GET /api/events/definitions/{FIRST}"),
             format!("PUT /api/events/definitions/{FIRST}"),
         ]
     );
-    assert_eq!(requests[3].url.query(), Some("schedule=true"));
+    assert_eq!(requests[4].url.query(), Some("schedule=true"));
     let compiled = definition(Version(7, 2, 2));
     assert_eq!(
-        requests[3].body,
+        requests[4].body,
         serde_json::to_vec(&compile::update_body(&compiled, FIRST)).unwrap()
     );
 }
@@ -2686,7 +2740,10 @@ fn two_marked_definitions_fail_the_rule_and_write_nothing() {
         );
         assert!(error.failure.message.contains(FIRST), "{error:?}");
         assert!(error.failure.message.contains(SECOND), "{error:?}");
-        assert_eq!(seen(&requests), [format!("GET {LISTING}")]);
+        assert_eq!(
+            seen(&requests),
+            [format!("GET {UNKNOWN}"), format!("GET {LISTING}")]
+        );
     }
 }
 
@@ -2861,6 +2918,133 @@ fn the_listing_graylog_answers_is_read() {
     }
 }
 
+/// Graylog lists only the definitions a token may read, and counts only those
+/// in `pagination.total`: the answers recorded from real servers are a `200`
+/// and a whole page for a token that may read none, or some. Neither is read
+/// as "no definition carries the marker" (#4472: deploy created a second
+/// copy): the rule fails, whatever its operation, and nothing is written or
+/// even listed. The token that reads all adopts the marked definition, and
+/// creates a rule no definition is marked with.
+#[test]
+fn a_token_that_may_not_read_every_definition_creates_nothing() {
+    for (release, version) in [("6.3.5", Version(6, 3, 5)), ("7.2.2", Version(7, 2, 2))] {
+        let tokens = recorded_tokens(release);
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| (
+                    token["token"].as_str().unwrap(),
+                    token["listing"]["status"].as_u64().unwrap(),
+                    token["listing"]["body"]["pagination"]["total"]
+                        .as_u64()
+                        .unwrap(),
+                    token["missing_definition"]["status"].as_u64().unwrap(),
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("reads none", 200, 0, 403),
+                ("reads only some", 200, 1, 403),
+                ("reads all", 200, 3, 404),
+            ],
+            "{release}"
+        );
+        let held = tokens[2]["listing"]["body"]["elements"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let deploy = |token: &serde_json::Value, uuid: &str, operation: Operation| {
+            deployed(
+                |server, runtime| {
+                    runtime.block_on(async {
+                        mount_unknown(server, recorded(&token["missing_definition"])).await;
+                        mount_page(server, 1, recorded(&token["listing"])).await;
+                        mount_writes(server, &held).await;
+                    });
+                },
+                &adopting(uuid, operation, version),
+            )
+        };
+        for token in &tokens[..2] {
+            for operation in [Operation::Create, Operation::Disable, Operation::Delete] {
+                let (outcome, requests) = deploy(token, UUID, operation);
+                let what = format!("{release} {} {operation:?}", token["token"]);
+                let error = outcome.unwrap_err();
+                assert_eq!(
+                    error.failure.code, "graylog_rule_lookup_failed",
+                    "{what}: {error:?}"
+                );
+                assert_eq!(error.scope, DeployScope::Rule, "{what}");
+                assert!(
+                    error.failure.message.ends_with(
+                        "GET /api/events/definitions/000000000000000000000000: HTTP 403: the \
+                         token's user may not read every event definition \
+                         (eventdefinitions:read), and Graylog leaves the ones it may not read \
+                         out of its listing: Not authorized to access resource id \
+                         <000000000000000000000000>"
+                    ),
+                    "{what}: {error:?}"
+                );
+                assert_eq!(seen(&requests), [format!("GET {UNKNOWN}")], "{what}");
+            }
+        }
+        for (uuid, id) in [(UUID, held.as_str()), (OTHER, CREATED)] {
+            let (outcome, _) = deploy(&tokens[2], uuid, Operation::Create);
+            assert_eq!(
+                outcome.unwrap().remote_id.as_deref(),
+                Some(id),
+                "{release} {uuid}"
+            );
+        }
+    }
+}
+
+/// Only Graylog's own `404` for the id no definition has shows that the token
+/// reads every definition: a route's `404` (a wrong address, a proxy), an
+/// error and a `2xx` show nothing, so the rule fails and nothing is listed.
+#[test]
+fn an_answer_that_does_not_show_what_the_token_reads_fails_the_lookup() {
+    let answers = [
+        (
+            ResponseTemplate::new(404).set_body_json(
+                serde_json::json!({"type": "ApiError", "message": "HTTP 404 Not Found"}),
+            ),
+            "HTTP 404: HTTP 404 Not Found",
+        ),
+        (
+            ResponseTemplate::new(500).set_body_json(serde_json::json!({"message": "down"})),
+            "HTTP 500: down",
+        ),
+        (
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({})),
+            "HTTP 200: an answer for an event definition that does not exist, so it does not \
+             say what the token may read",
+        ),
+    ];
+    for (answer, said) in answers {
+        let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+        let (outcome, requests) = deployed(
+            |server, runtime| {
+                runtime.block_on(async {
+                    mount_unknown(server, answer).await;
+                    mount_page(server, 1, listing(&[])).await;
+                    mount_writes(server, CREATED).await;
+                });
+            },
+            &request,
+        );
+        let error = outcome.unwrap_err();
+        assert_eq!(error.failure.code, "graylog_rule_lookup_failed", "{said}");
+        assert!(
+            error
+                .failure
+                .message
+                .ends_with(&format!("{UNKNOWN}: {said}")),
+            "{said}: {error:?}"
+        );
+        assert_eq!(seen(&requests), [format!("GET {UNKNOWN}")], "{said}");
+    }
+}
+
 /// Every way the listing can fail is the rule's `graylog_rule_lookup_failed`,
 /// and nothing is written.
 #[test]
@@ -2947,8 +3131,8 @@ fn a_listing_that_fails_fails_the_rule_and_creates_nothing() {
             );
             assert_eq!(
                 seen(&requests),
-                [format!("GET {LISTING}")],
-                "{what}: only the listing"
+                [format!("GET {UNKNOWN}"), format!("GET {LISTING}")],
+                "{what}: only reads"
             );
         }
     }
@@ -3024,7 +3208,7 @@ fn the_listing_ends_when_the_definitions_read_reach_the_total() {
     );
     assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(FIRST));
     assert_eq!(listings_read(&requests), 2);
-    assert_eq!(requests[1].url.query(), Some("page=2&per_page=100"));
+    assert_eq!(requests[2].url.query(), Some("page=2&per_page=100"));
 }
 
 /// A tenant that changes while its listing pages: a definition deleted (the
@@ -3087,6 +3271,7 @@ fn the_listing_is_read_for_50_pages_and_no_more() {
     let paged = |total: usize| {
         move |server: &MockServer, runtime: &tokio::runtime::Runtime| {
             runtime.block_on(async {
+                mount_reads_all(server).await;
                 Mock::given(method("GET"))
                     .and(path(LISTING))
                     .respond_with(Paged { total })
@@ -3100,7 +3285,7 @@ fn the_listing_is_read_for_50_pages_and_no_more() {
     assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(CREATED));
     assert_eq!(listings_read(&requests), 50);
     assert_eq!(
-        requests[49].url.query(),
+        requests[50].url.query(),
         Some("page=50&per_page=100"),
         "the 50th page is the last"
     );
@@ -3206,6 +3391,7 @@ fn a_tenant_is_listed_once_for_two_rules_and_again_in_a_new_run() {
     assert_eq!(third.remote_id.as_deref(), Some(CREATED));
     let requests = runtime.block_on(server.received_requests()).unwrap();
     assert_eq!(listings_read(&requests), 1, "one listing for three rules");
+    assert_eq!(permission_reads(&requests), 1, "and one permission read");
 
     // A new run forgets it.
     let state = runtime.block_on(platform.begin(cx)).unwrap();
@@ -3214,6 +3400,7 @@ fn a_tenant_is_listed_once_for_two_rules_and_again_in_a_new_run() {
         .unwrap();
     let requests = runtime.block_on(server.received_requests()).unwrap();
     assert_eq!(listings_read(&requests), 2, "a run lists the tenant again");
+    assert_eq!(permission_reads(&requests), 2, "and asks again");
 }
 
 /// Rules deployed at once wait for one listing and share it.
@@ -3292,12 +3479,13 @@ fn an_adopted_definition_is_disabled_or_deleted() {
     assert_eq!(
         seen(&requests),
         [
+            format!("GET {UNKNOWN}"),
             format!("GET {LISTING}"),
             format!("GET /api/events/definitions/{FIRST}"),
             format!("PUT /api/events/definitions/{FIRST}"),
         ]
     );
-    assert_eq!(requests[2].url.query(), Some("schedule=false"));
+    assert_eq!(requests[3].url.query(), Some("schedule=false"));
 
     let request = adopting(UUID, Operation::Delete, Version(7, 2, 2));
     let (outcome, requests) = deployed_to(&[tagged(FIRST)], &request);
@@ -3314,6 +3502,7 @@ fn an_adopted_definition_is_disabled_or_deleted() {
     assert_eq!(
         seen(&requests),
         [
+            format!("GET {UNKNOWN}"),
             format!("GET {LISTING}"),
             format!("GET /api/events/definitions/{FIRST}"),
             format!("DELETE /api/events/definitions/{FIRST}"),
@@ -3331,7 +3520,10 @@ fn a_disable_or_a_delete_that_finds_no_definition_writes_nothing() {
         let error = outcome.unwrap_err();
         assert_eq!(error.failure.code, "external_id_missing", "{operation:?}");
         assert_eq!(error.scope, DeployScope::Rule);
-        assert_eq!(seen(&requests), [format!("GET {LISTING}")]);
+        assert_eq!(
+            seen(&requests),
+            [format!("GET {UNKNOWN}"), format!("GET {LISTING}")]
+        );
     }
 }
 
@@ -3463,6 +3655,7 @@ fn a_lost_definition_no_marker_finds_is_created_again() {
             [
                 "POST /api/search/validate".to_owned(),
                 format!("GET /api/events/definitions/{FIRST}"),
+                format!("GET {UNKNOWN}"),
                 format!("GET {LISTING}"),
                 "POST /api/search/validate".to_owned(),
                 "POST /api/events/definitions".to_owned(),
@@ -3518,6 +3711,7 @@ fn a_lost_definition_is_replaced_by_the_one_its_marker_finds() {
             [
                 "POST /api/search/validate".to_owned(),
                 format!("GET /api/events/definitions/{FIRST}"),
+                format!("GET {UNKNOWN}"),
                 format!("GET {LISTING}"),
                 "POST /api/search/validate".to_owned(),
                 format!("GET /api/events/definitions/{SECOND}"),
@@ -3768,8 +3962,8 @@ fn a_request_that_names_no_marker_creates_a_lost_definition_again_unlooked() {
 }
 
 /// A marked DELETION of a definition Graylog no longer holds looks it up by
-/// its marker (row 3b): the lost definition reported gone, then the copy
-/// found deleted in its place; none found is done, deleting nothing.
+/// its marker (row 3b): the copy found is deleted in its place, with no
+/// `rule_gone` (#4345); none found is done, deleting nothing.
 #[test]
 fn a_marked_deletion_of_a_lost_definition_deletes_the_marked_copy() {
     let request = DeployRequest::delete(FIRST)
@@ -3788,11 +3982,7 @@ fn a_marked_deletion_of_a_lost_definition_deletes_the_marked_copy() {
     let done = outcome.unwrap();
     assert_eq!(
         event_names(&done),
-        [
-            "rule_gone",
-            "graylog_rule_adopted",
-            "graylog_definition_deleted"
-        ]
+        ["graylog_rule_adopted", "graylog_definition_deleted"]
     );
     let deleted = requests.last().unwrap();
     assert_eq!(deleted.method.as_str(), "DELETE");

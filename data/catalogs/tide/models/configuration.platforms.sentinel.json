@@ -1,0 +1,472 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SentinelConfiguration",
+  "description": "Merged `platforms/sentinel.toml`.",
+  "type": "object",
+  "properties": {
+    "modifiers": {
+      "description": "Deploy-time rule modifiers.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Modifier"
+      }
+    },
+    "platform": {
+      "description": "Platform identity.",
+      "$ref": "#/$defs/PlatformIdentity",
+      "default": {
+        "description": "",
+        "enabled": false,
+        "name": null
+      }
+    },
+    "tenants": {
+      "description": "The platform's `[[tenants]]`: one per tenant a rule can be deployed to.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SentinelTenant"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Modifier": {
+      "description": "`[[modifiers]]`: edits of a rule's platform block, made as the rule is\nsent to a tenant, when the conditions hold. Each operation is a table of\nthe block's fields, nested as the block nests them\n([`super::modifiers`]).",
+      "type": "object",
+      "properties": {
+        "conditions": {
+          "description": "When the modifier applies.",
+          "$ref": "#/$defs/ModifierConditions"
+        },
+        "description": {
+          "description": "What the modifier is for.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "Fields to set to these values where the rule leaves them unset.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "name": {
+          "description": "Modifier name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "Text fields to write this text before.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "set": {
+          "description": "Fields to set to these values.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "suffix": {
+          "description": "Text fields to write this text after.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "unset": {
+          "description": "Fields to remove: `<field> = true`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conditions"
+      ]
+    },
+    "ModifierConditions": {
+      "description": "`[modifiers.conditions]`: every condition set must hold. The checks the\nmodel cannot state (an empty list, `default` beside another condition, a\nstatus or tenant that does not exist) are\n[`super::modifiers::read`]'s.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "`true` alone: apply to every rule.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "flags": {
+          "description": "Flags it applies to: the rule's platform block has one of them in its `flags`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "description": "Statuses it applies to: the `status` of the rule's platform block is one of them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "tenants": {
+          "description": "Names of the tenants it applies to.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlatformIdentity": {
+      "description": "`[platform]`: whether the platform is loaded and deployed to, and what it is\ncalled.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What the platform is.",
+          "type": "string",
+          "default": ""
+        },
+        "enabled": {
+          "description": "Load and deploy to this platform.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Display name of the platform.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "SentinelBacktest": {
+      "description": "`[tenants.backtest]` for Microsoft Sentinel.",
+      "type": "object",
+      "properties": {
+        "auth": {
+          "description": "The sign-in mode of the backtest credential: `client_secret` or `oidc`. Left out,\nthe tenant's `setup` mode. A table that sets a credential supplies all of it for\nits mode: nothing of `setup`'s secret or token is used.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "enum": [
+            "client_secret",
+            "oidc",
+            null
+          ]
+        },
+        "azure_client_id": {
+          "description": "Replaces `setup`'s `azure_client_id` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        },
+        "azure_client_secret": {
+          "description": "Replaces `setup`'s `azure_client_secret` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        },
+        "azure_federated_token": {
+          "description": "Replaces `setup`'s `azure_federated_token` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        },
+        "azure_federated_token_file": {
+          "description": "Replaces `setup`'s `azure_federated_token_file` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        },
+        "azure_oidc_audience": {
+          "description": "For `auth = \"oidc\"` with GitHub: the audience asked of GitHub.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "minLength": 1
+        },
+        "azure_oidc_request_token": {
+          "description": "Replaces `setup`'s `azure_oidc_request_token` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        },
+        "azure_oidc_request_url": {
+          "description": "Replaces `setup`'s `azure_oidc_request_url` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        },
+        "azure_tenant_id": {
+          "description": "Replaces `setup`'s `azure_tenant_id` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "SentinelSetup": {
+      "description": "`[tenants.setup]` for Microsoft Sentinel.",
+      "type": "object",
+      "properties": {
+        "auth": {
+          "description": "Sign in with the client secret (`client_secret`, the default) or with an\nOpenID Connect token (`oidc`), which stores no secret. `oidc` takes exactly one of\n`azure_federated_token`, `azure_federated_token_file`, or\n`azure_oidc_request_url` with `azure_oidc_request_token`.",
+          "type": "string",
+          "default": "client_secret",
+          "enum": [
+            "client_secret",
+            "oidc"
+          ]
+        },
+        "azure_client_id": {
+          "description": "App registration client ID.",
+          "type": "string"
+        },
+        "azure_client_secret": {
+          "description": "App registration client secret, for `auth = \"client_secret\"` (required there).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "writeOnly": true
+        },
+        "azure_federated_token": {
+          "description": "For `auth = \"oidc\"`: an OpenID Connect token (a JWT) the app registration trusts,\nfrom a variable (GitLab's `id_tokens`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "writeOnly": true
+        },
+        "azure_federated_token_file": {
+          "description": "For `auth = \"oidc\"`: a file that holds an OpenID Connect token, read at every\nsign-in (Kubernetes workload identity's `$AZURE_FEDERATED_TOKEN_FILE`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "minLength": 1
+        },
+        "azure_oidc_audience": {
+          "description": "For `auth = \"oidc\"` with GitHub: the audience asked of GitHub;\n`api://AzureADTokenExchange` when left out.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "minLength": 1
+        },
+        "azure_oidc_request_token": {
+          "description": "For `auth = \"oidc\"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_TOKEN`. Set with\n`azure_oidc_request_url`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "writeOnly": true
+        },
+        "azure_oidc_request_url": {
+          "description": "For `auth = \"oidc\"`: GitHub Actions' `$ACTIONS_ID_TOKEN_REQUEST_URL` (the job needs\n`id-token: write`). opentide requests an OpenID Connect token from it at every\nsign-in. Set with `azure_oidc_request_token`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "minLength": 1
+        },
+        "azure_subscription_id": {
+          "description": "Azure subscription ID.",
+          "type": "string"
+        },
+        "azure_tenant_id": {
+          "description": "Entra ID tenant ID.",
+          "type": "string"
+        },
+        "resource_group": {
+          "description": "Azure resource group of the workspace.",
+          "type": "string"
+        },
+        "ssl": {
+          "description": "Verify the tenant's TLS certificate.",
+          "$ref": "#/$defs/SslValue",
+          "default": true
+        },
+        "workspace_id": {
+          "description": "Log Analytics workspace ID.",
+          "type": "string"
+        },
+        "workspace_name": {
+          "description": "Log Analytics workspace name.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resource_group",
+        "workspace_name",
+        "workspace_id",
+        "azure_tenant_id",
+        "azure_subscription_id",
+        "azure_client_id"
+      ]
+    },
+    "SentinelTenant": {
+      "description": "`[[tenants]]` for Microsoft Sentinel.",
+      "type": "object",
+      "properties": {
+        "backtest": {
+          "description": "`[tenants.backtest]`: the credentials a backtest reads in place of\n`setup`'s, and, for Datadog, `native_jobs`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SentinelBacktest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "description": "What the tenant is.",
+          "type": "string",
+          "default": ""
+        },
+        "manual": {
+          "description": "Only rules whose platform block lists this tenant reach it.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Tenant name a rule's platform block may list.",
+          "type": "string",
+          "minLength": 1
+        },
+        "setup": {
+          "description": "Connection settings.",
+          "$ref": "#/$defs/SentinelSetup"
+        },
+        "strategies": {
+          "description": "Status strategies the tenant accepts; `None` for both.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Strategies"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "setup"
+      ]
+    },
+    "SslValue": {
+      "description": "A tenant `ssl`: a boolean, a `$NAME` placeholder, or a boolean word.",
+      "anyOf": [
+        {
+          "description": "A boolean.",
+          "type": "boolean"
+        },
+        {
+          "description": "A placeholder.",
+          "type": "string",
+          "pattern": "^\\$"
+        },
+        {
+          "description": "A word.",
+          "type": "string",
+          "pattern": "^\\s*([tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]|1|[fF][aA][lL][sS][eE]|[nN][oO]|[oO][fF][fF]|0)\\s*$"
+        }
+      ]
+    },
+    "Strategies": {
+      "description": "A tenant's `strategies`: a list of at least one, or one strategy.",
+      "anyOf": [
+        {
+          "description": "A list.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        {
+          "description": "One strategy.",
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

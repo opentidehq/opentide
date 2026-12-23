@@ -1,0 +1,655 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SplunkConfig",
+  "type": "object",
+  "properties": {
+    "actions": {
+      "description": "Notable, risk, and email actions.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SplunkActions"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "advanced": {
+      "description": "`savedsearches.conf` keys no other field sets, sent as written at deploy: a custom alert\naction's `action.<name>.param.*`, for instance. A value is a string, number, boolean\n(`1` or `0`) or `null` (empty). A key the block also sets takes this value.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/SavedSearchValue"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "tide.template.hide": true
+    },
+    "contributors": {
+      "description": "Platform contributors.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "correlation_search": {
+      "description": "Force the Enterprise Security correlation-search action on or off. `null` follows the\ntenant.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "enabled": {
+      "description": "Whether this platform block is active.",
+      "type": "boolean",
+      "default": false
+    },
+    "flags": {
+      "description": "Platform flags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "name": {
+      "description": "Platform-specific rule name.",
+      "type": "string",
+      "default": ""
+    },
+    "query": {
+      "description": "The search the rule runs, in SPL.",
+      "type": "string",
+      "tide.template.multiline": true,
+      "tide.template.spacer": true
+    },
+    "scheduling": {
+      "description": "Cron or frequency, and the search time range.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SplunkScheduling"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema": {
+      "description": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.required": true
+    },
+    "status": {
+      "description": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+      "type": "string"
+    },
+    "tenants": {
+      "description": "Target tenant identifiers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "trigger": {
+      "description": "Alert threshold, severity, and throttling.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SplunkTrigger"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "query"
+  ],
+  "$defs": {
+    "SavedSearchValue": {
+      "description": "A `savedsearches.conf` value in a Splunk block's `advanced` table:\n`str | int | float | bool`, or `null`. Splunk stores every value as text,\nso a list or a table has no meaning there.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "SplunkActions": {
+      "type": "object",
+      "properties": {
+        "allowed": {
+          "description": "The actions of the tenant's `actions_enabled` (its `default_actions` included) this\nrule may trigger. Unset: every one. `[]`: none. A name the tenant does not enable is\nignored. A modifier sets it to narrow a rule's actions by status, flag or tenant.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "email": {
+          "description": "Email action.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplunkEmail"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notable": {
+          "description": "Enterprise Security notable event. Sent only when the tenant has Enterprise Security\nenabled.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplunkNotable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "risk": {
+          "description": "Enterprise Security risk action. Sent only when the tenant has Enterprise Security\nenabled.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplunkRisk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkEmail": {
+      "type": "object",
+      "properties": {
+        "bcc": {
+          "description": "Blind carbon-copy recipients.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cc": {
+          "description": "Carbon-copy recipients.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_type": {
+          "description": "`action.email.content_type`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "include": {
+          "description": "What the email includes: results link, search string, trigger condition and trigger time.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplunkEmailInclude"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inline_results": {
+          "description": "`action.email.inline` as 1 or 0.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "Body. Deploy key `action.email.message.alert`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "description": "Mail priority.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "send_csv": {
+          "description": "`action.email.sendcsv` as 1 or 0.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "send_pdf": {
+          "description": "`action.email.sendpdf` as 1 or 0.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "subject": {
+          "description": "Subject line. Deploy key `action.email.subject`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "Recipients.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkEmailInclude": {
+      "type": "object",
+      "properties": {
+        "results_link": {
+          "description": "`action.email.include.results_link`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "search_string": {
+          "description": "`action.email.include.search`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "trigger_condition": {
+          "description": "`action.email.include.trigger`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "trigger_time": {
+          "description": "`action.email.include.trigger_time`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkNotable": {
+      "type": "object",
+      "properties": {
+        "drilldown": {
+          "description": "Drilldown search name and query.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplunkNotableDrilldown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "event": {
+          "description": "Notable event title and description.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplunkNotableEvent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "security_domain": {
+          "description": "`action.notable.param.security_domain`, lowercased.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkNotableDrilldown": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "`action.notable.param.drilldown_name`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "search": {
+          "description": "`action.notable.param.drilldown_search`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkNotableEvent": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "`action.notable.param.rule_description`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "`action.notable.param.rule_title`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkRisk": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "description": "`action.risk.param._risk_message`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "risk_objects": {
+          "description": "Each item requires `field` (string), `type` (string), and `score` (int).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/SplunkRiskObject"
+          }
+        },
+        "threat_objects": {
+          "description": "Each item requires `field` (string) and `type` (string).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/SplunkThreatObject"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkRiskObject": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Result field holding the risk object.",
+          "type": "string"
+        },
+        "score": {
+          "description": "Risk score added to the object.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "type": {
+          "description": "Risk object type (`system`, `user`, `other`).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "type",
+        "score"
+      ]
+    },
+    "SplunkSchedule": {
+      "type": "object",
+      "properties": {
+        "cron": {
+          "description": "Cron expression. Wins over `frequency` when both are set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "custom_time": {
+          "description": "Anchor for `frequency` when the tenant mode is `custom`. Format `HHhmm` (`09h15`). Required\nat deploy for that mode.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frequency": {
+          "description": "`Nm`, `Nh`, or `Nd` (`5m`, `1h`, `1d`). Expected ranges are 1–59 minutes, 1–23 hours, 1–30\ndays. Values outside the range still convert, with a warning.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkScheduling": {
+      "type": "object",
+      "properties": {
+        "expires": {
+          "description": "Splunk `alert.expires` (`2h`, `1d`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schedule": {
+          "description": "When the search runs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplunkSchedule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timerange": {
+          "description": "Window the search covers.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplunkTimerange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "description": "`Real Time` deploys `dispatch.earliest_time` and `dispatch.latest_time` as `rt`. Any other\nnon-empty value, or a `schedule` with no `type`, deploys `is_scheduled = 1`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkThreatObject": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Result field holding the threat object.",
+          "type": "string"
+        },
+        "type": {
+          "description": "Threat object type (`ip_address`, `domain`, …).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "type"
+      ]
+    },
+    "SplunkThrottling": {
+      "type": "object",
+      "properties": {
+        "duration": {
+          "description": "`alert.suppress.period`. When set, deploy also sets `alert.suppress` true.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "description": "`alert.suppress.fields`, joined with commas.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "group_name": {
+          "description": "`alert.suppress.group_name`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkTimerange": {
+      "type": "object",
+      "properties": {
+        "earliest": {
+          "description": "Raw Splunk earliest time. Wins over `lookback`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latest": {
+          "description": "Raw Splunk latest time.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lookback": {
+          "description": "`Nm`, `Nh`, or `Nd`. Deploy converts it to a Splunk earliest time (`-90m@m`), including the\ntenant skew and offset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SplunkTrigger": {
+      "type": "object",
+      "properties": {
+        "comparator": {
+          "description": "Splunk `relation` (`greater than`, `less than`, …).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "condition": {
+          "description": "Splunk `counttype` (`number of events`, `number of hosts`, …).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "custom_condition": {
+          "description": "Splunk `alert_condition` search.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "description": "Splunk `alert.severity` (1–6). When omitted, deploy maps `response.alert_severity`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "threshold": {
+          "description": "Splunk `quantity`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "throttling": {
+          "description": "Suppression window.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplunkThrottling"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "description": "`once` (any case) sets `alert.digest_mode` true. Any other value sets it false.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -24,6 +24,7 @@ use crate::connector::{
     utc_z,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
+use crate::deploy::listing::Listings;
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, shown};
 use crate::error::ConnectorError;
@@ -196,23 +197,14 @@ pub enum QueryValidation {
 #[derive(Debug, Default)]
 pub struct SentinelOne {
     /// Each tenant's marked rules, listed once a run (#4228).
-    marked: std::sync::Mutex<std::collections::BTreeMap<String, MarkedSlot>>,
+    marked: Listings<Vec<Marked>>,
 }
-
-/// A tenant's [`MarkedListing`] for the run, behind a lock a lookup holds
-/// while it lists the tenant: `None` until listed.
-type MarkedSlot = std::sync::Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
-
-/// What a listing of a tenant's marked rules came to: the rules, or why they
-/// could not be listed (a rule's failure, the reason the
-/// [`RULE_LOOKUP_FAILED`] message gives). Only the rules are kept for the
-/// run.
-type MarkedListing = Result<std::sync::Arc<Vec<Marked>>, String>;
 
 /// The lookup by opentide marker of one rule on one tenant, over the run's
 /// listing of that tenant.
 struct Lookup<'s> {
-    slot: MarkedSlot,
+    marked: &'s Listings<Vec<Marked>>,
+    tenant: &'s str,
     uuid: &'s str,
     /// The ids bound to other rules ([`DeployRequest::bound_elsewhere`]):
     /// never this rule's, whatever marker they carry.
@@ -234,62 +226,45 @@ impl Lookup<'_> {
         platform: &SentinelOne,
         cx: TenantContext<'_>,
     ) -> Result<Vec<String>, DeployError> {
-        let tenant = cx.tenant.label.tenant.as_str();
-        let mut held = self.slot.lock().await;
-        let listing = match held.as_ref() {
-            Some(listing) => listing.clone(),
-            None => {
-                let listing = match platform.marked_in(cx).await {
-                    Ok(listing) => Ok(std::sync::Arc::new(listing)),
-                    Err(error) => {
-                        let reason = error.to_string();
-                        let failed = error.into_deploy(tenant);
-                        if failed.scope == DeployScope::Tenant {
-                            return Err(failed);
-                        }
-                        Err(reason)
-                    }
-                };
-                // A listing that failed is never kept: the next rule lists
-                // again.
-                if listing.is_ok() {
-                    *held = Some(listing.clone());
+        let tenant = self.tenant;
+        let listing = self
+            .marked
+            .get(tenant, || platform.marked_in(cx))
+            .await
+            .map_err(|error| {
+                let reason = error.to_string();
+                let failed = error.into_deploy(tenant);
+                if failed.scope == DeployScope::Tenant {
+                    return failed;
                 }
-                listing
-            }
-        };
-        match listing {
-            Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
-                .into_iter()
-                .filter(|id| !self.bound.iter().any(|bound| bound == id))
-                .map(str::to_owned)
-                .collect()),
-            Err(reason) => Err(DeployError::rule(
-                DeployFailure::new(
-                    RULE_LOOKUP_FAILED,
-                    format!(
-                        "the SentinelOne STAR rules of tenant {tenant:?} could not be listed \
-                         ({reason})"
-                    ),
+                DeployError::rule(
+                    DeployFailure::new(
+                        RULE_LOOKUP_FAILED,
+                        format!(
+                            "the SentinelOne STAR rules of tenant {tenant:?} could not be listed \
+                             ({reason})"
+                        ),
+                    )
+                    .with_field("platform", PLATFORM)
+                    .with_field("tenant", tenant),
                 )
-                .with_field("platform", PLATFORM)
-                .with_field("tenant", tenant),
-            )),
-        }
+            })?;
+        Ok(marker::ids_marked(&listing, self.uuid)
+            .into_iter()
+            .filter(|id| !self.bound.iter().any(|bound| bound == id))
+            .map(str::to_owned)
+            .collect())
     }
 
-    /// Adds the rule this run just created, *id*, to the kept listing under
+    /// Adds the rule this run just created, *id*, to the run's listing under
     /// the lookup's marker, so a later lookup of the rule in the run finds it
-    /// rather than creating it again. Nothing is kept when the tenant has not
-    /// been listed yet: its listing will hold the rule.
-    async fn created(&self, id: &str) {
-        let mut held = self.slot.lock().await;
-        if let Some(Ok(listing)) = held.as_mut() {
-            std::sync::Arc::make_mut(listing).push(Marked {
-                id: id.to_owned(),
-                uuids: vec![self.uuid.to_owned()],
-            });
-        }
+    /// rather than creating it again.
+    fn created(&self, id: &str) {
+        let marked = Marked {
+            id: id.to_owned(),
+            uuids: vec![self.uuid.to_owned()],
+        };
+        self.marked.record(self.tenant, id, marked);
     }
 }
 
@@ -1590,10 +1565,17 @@ fn list_url(setup: &Setup, cursor: Option<&str>) -> String {
     format!("{}{RULES_PATH}?{}", setup.url, query.finish())
 }
 
-/// The id of the scope a listed rule sits in: its `siteId`, else its
-/// `accountId`, as text.
+/// The id of the site or account a listed rule sits in, as text: its
+/// `siteId`, else its `accountId`. `None` for a rule in a group, which carries
+/// its site's and its account's ids too ([`SCOPES`]): a tenant is a site or an
+/// account, so a group's rule is never one deploy wrote (sentinel-one-1.0,
+/// "Pull-request staging", #4375).
 fn item_scope(item: &Object) -> Option<String> {
     let held = |key: &str| item.get(key).filter(|value| !value.is_null());
+    // An empty id names no group.
+    if held("groupId").is_some_and(Json::is_filled) {
+        return None;
+    }
     held("siteId")
         .or_else(|| held("accountId"))
         .and_then(id_text)
@@ -1844,10 +1826,7 @@ impl Deployer for SentinelOne {
         &'a self,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
-        self.marked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&cx.tenant.label.tenant);
+        self.marked.invalidate(&cx.tenant.label.tenant);
         Box::pin(async move {
             self.open(cx)
                 .await
@@ -1879,16 +1858,18 @@ impl Deployer for SentinelOne {
             } else {
                 request.uuid.clone().unwrap_or_default()
             };
-            let slot = self.marked_slot(&cx.tenant.label.tenant);
+            let tenant = cx.tenant.label.tenant.as_str();
+            let forget = |id: &str| self.marked.forget(tenant, id);
             let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                slot: std::sync::Arc::clone(&slot),
+                marked: &self.marked,
+                tenant,
                 uuid: &uuid,
                 bound: &request.bound_elsewhere,
             });
             let find = || async {
                 match &lookup {
                     Some(lookup) => lookup.ids(self, cx).await.map(Listing::Complete),
-                    None => unmarked(request, &cx.tenant.label.tenant),
+                    None => unmarked(request, tenant),
                 }
             };
             let apply = |target: Target| async {
@@ -1902,15 +1883,15 @@ impl Deployer for SentinelOne {
                     // the rest of the run.
                     (None, Ok(Sent::Done(done))) => {
                         if let (Some(id), Some(lookup)) = (&done.remote_id, &lookup) {
-                            lookup.created(id).await;
+                            lookup.created(id);
                         }
                     }
                     // A rule the run deleted, or found gone, is never found
                     // again in the run (a delete then a create of the same
                     // rule on one SDK connection).
-                    (Some(id), Ok(Sent::Gone(_))) => forget(&slot, id).await,
+                    (Some(id), Ok(Sent::Gone(_))) => forget(id),
                     (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
-                        forget(&slot, id).await;
+                        forget(id);
                     }
                     _ => {}
                 }
@@ -1927,7 +1908,7 @@ impl Deployer for SentinelOne {
     /// zero, no sign) is [`Retired::Left`], with nothing sent. The rule is read by its id
     /// (`GET ?ids=<id>`, [`held_rule`]): one the read does not find is
     /// [`Retired::Gone`]; one outside the tenant's scope (its `siteId`, else
-    /// `accountId`) is [`Retired::Left`]; one whose description's last non-empty line is not
+    /// `accountId`; a group's rule is outside) is [`Retired::Left`]; one whose description's last non-empty line is not
     /// the marker `opentide: <uuid>`, compared exactly, is [`Retired::Left`].
     /// Then the delete a deploy makes, read back
     /// ([`SentinelOne::delete_unless_gone`]): a rule the read-back shows gone
@@ -1974,10 +1955,9 @@ impl SentinelOne {
                 "{text:?} is not a SentinelOne rule id (a whole number, as recorded)"
             )));
         };
-        let slot = self.marked_slot(tenant);
         if request.marker_required() {
             let Some(rule) = read_staged(cx, text).await? else {
-                forget(&slot, text).await;
+                self.marked.forget(tenant, text);
                 return Ok(Retired::Gone);
             };
             // A rule of another scope is never this deploy's (sentinel-one-1.0,
@@ -2002,7 +1982,7 @@ impl SentinelOne {
             .delete_unless_gone(cx, id)
             .await
             .map_err(|error| retire_error(error, tenant))?;
-        forget(&slot, text).await;
+        self.marked.forget(tenant, text);
         Ok(if gone {
             Retired::Gone
         } else {
@@ -2069,18 +2049,6 @@ fn retire_error(error: SentinelOneError, tenant: &str) -> DeployError {
     .into_deploy(tenant)
 }
 
-/// Drops the rule *id* from the tenant's kept listing in *slot*: the run
-/// deleted it, or found it gone, so a later lookup in the run must not find
-/// it there. Nothing happens when the tenant has not been listed.
-async fn forget(slot: &MarkedSlot, id: &str) {
-    let mut held = slot.lock().await;
-    if let Some(Ok(listing)) = held.as_mut()
-        && listing.iter().any(|marked| marked.id == id)
-    {
-        std::sync::Arc::make_mut(listing).retain(|marked| marked.id != id);
-    }
-}
-
 /// The listing of a request whose UUID names no marker: an adoption must be
 /// looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written; any
 /// other request has nothing to find.
@@ -2102,15 +2070,6 @@ fn unmarked(request: &DeployRequest, tenant: &str) -> Result<Listing, DeployErro
 }
 
 impl SentinelOne {
-    /// The slot of *tenant*'s marked rules for this run.
-    fn marked_slot(&self, tenant: &str) -> MarkedSlot {
-        let mut kept = self
-            .marked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        std::sync::Arc::clone(kept.entry(tenant.to_owned()).or_default())
-    }
-
     /// *request* sent to *target* (the rule found by its marker, or a create):
     /// the outcome [`Deployer::deploy`] reports. A recorded rule the console
     /// answers not found is [`Sent::Gone`], nothing more written: [`adopt::deploy`]
@@ -3361,6 +3320,25 @@ mod tests {
             Ok(Some(marked("2", &[])))
         );
         assert_eq!(marked_item(&json(account), "77"), Ok(None));
+        // A group's rule carries its site's and account's ids, and is neither's
+        // (#4375), nor a tenant's named by the group's own id.
+        for group in [
+            r#"{"id":"4","groupId":"5","siteId":"77","accountId":"4242"}"#,
+            r#"{"id":"4","groupId":5,"siteId":null,"accountId":"4242"}"#,
+        ] {
+            for tenant in ["77", "4242", "5"] {
+                assert_eq!(marked_item(&json(group), tenant), Ok(None), "{group}");
+            }
+        }
+        for no_group in [
+            r#"{"id":"1","groupId":null,"siteId":"77","accountId":"4242"}"#,
+            r#"{"id":"1","groupId":"","siteId":"77","accountId":"4242"}"#,
+        ] {
+            assert_eq!(
+                marked_item(&json(no_group), "77"),
+                Ok(Some(marked("1", &[])))
+            );
+        }
         for none in [
             r#"{"id":"3"}"#,
             r#"{"id":"3","siteId":null,"accountId":null}"#,
