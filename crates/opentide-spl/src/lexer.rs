@@ -5971,11 +5971,11 @@ mod tests {
         );
     }
 
-    /// `==`, `=>`, `=<` and `<>` are one operator each in a search only: in the arguments of any
-    /// other command they are their two characters, and `<=`, which is an operator everywhere,
-    /// stays whole.
+    /// `==`, `=>`, `=<` and `<>` are one operator each in a search. In the arguments of a command
+    /// that takes neither a search nor an expression (`dedup`) they are their two characters, and
+    /// `<=`, an operator everywhere, stays whole.
     #[test]
-    fn the_loose_comparisons_are_operators_in_a_search_alone() {
+    fn the_loose_comparisons_of_a_search_are_two_tokens_in_plain_arguments() {
         for (operator, whole, halves) in [
             ("==", K::EQ2, [(K::EQ, "="), (K::EQ, "=")]),
             ("=>", K::EQ_GT, [(K::EQ, "="), (K::GT, ">")]),

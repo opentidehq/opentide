@@ -189,8 +189,8 @@ mod tests {
         );
     }
 
-    /// A comment is followed with 96 paths open (47 comments nested in it), and one more level,
-    /// which opens 98, is left to the grammar: the first `*/`.
+    /// A comment is followed with 96 paths open (47 comments nested in it), and with one more
+    /// level, whose opener makes 97, it is left to the grammar: the first `*/`.
     #[test]
     fn a_comment_is_elasticsearch_s_up_to_the_most_paths_followed() {
         for (nested, followed) in [(47, true), (48, false)] {
