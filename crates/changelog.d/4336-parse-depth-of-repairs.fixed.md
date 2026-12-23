@@ -1,0 +1,3 @@
+#### `opentide-parse`
+- **`Parse::depth` counts the error nodes `build` adds** ([#4336](https://github.com/opentidehq/opentide/issues/4336)). It was one too low for a tree with tokens left unconsumed when the root closed, and for one with a token or a second root after a closed root. Only a grammar with a bug builds such a tree.
+- **Stray closes no longer nest a repaired tree without bound** ([#4336](https://github.com/opentidehq/opentide/issues/4336)). `build` opens at most one error node around the tree and keeps it open to the end. Events that alternated a stray token and a close used to add one node each time, past `MAX_TREE_DEPTH`.

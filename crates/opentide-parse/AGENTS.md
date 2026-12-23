@@ -36,8 +36,8 @@ stood: it depends on no workspace crate but `opentide-spec`, and the query engin
     the limit are not opened and their tokens go to the node at the limit: `TreeTooDeep`;
   - a grammar loop that looks ahead without consuming runs out of fuel (2²⁴ lookups between two
     consumed tokens): `Stalled`, and debug builds panic in `Parser::finish`;
-  - events that are not one balanced root become one error node over the source: `Unbalanced`,
-    and debug builds panic in `build`.
+  - events that are not one balanced root are repaired in place (`repairs()` counts them): a stray
+    close is dropped, and one error node at most opens around the tree, one node past the limit.
 - **No recursion in the toolkit.** `build`, `debug_tree` and the guards are iterative. A
   language keeps its own recursion bounded with `enter`, and keeps chains flat (`a or b or c` is
   one n-ary node): rowan drops a green tree recursively, a few stack frames per level, and

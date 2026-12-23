@@ -64,7 +64,8 @@ pub struct Parse {
     pub green: GreenNode,
     /// The errors, in source order.
     pub errors: Vec<SyntaxError>,
-    /// How many nodes deep the tree is (the root is 1).
+    /// How many nodes deep the tree is (the root is 1), the error nodes
+    /// [`build`] added included.
     pub depth: usize,
 }
 
@@ -96,7 +97,8 @@ pub const MAX_TREE_DEPTH: usize = 4_096;
 /// token outside the root, a second root or none, a close with nothing
 /// open, a node left open) are repaired in place, never with a panic: a
 /// stray close is dropped, open nodes are closed at the end, and the rest
-/// goes in one error node around the whole tree. [`repairs`] counts them,
+/// goes in one error node around the whole tree (which can so be one node
+/// deeper than [`MAX_TREE_DEPTH`]). [`repairs`] counts them,
 /// for the grammar tests and the fuzz targets to assert there were none.
 pub fn build(input: &Input<'_>, events: Vec<Event>) -> Parse {
     build_with_limit(input, events, MAX_TREE_DEPTH)
@@ -169,10 +171,14 @@ struct Replay<'s> {
     open: Vec<bool>,
     /// How many of `open` the builder opened.
     depth: usize,
-    /// The deepest `depth` has been.
+    /// How deep the tree built so far is, the error nodes of the repairs
+    /// included.
     deepest: usize,
     /// Whether the root started: once it closes, the tree is built.
     rooted: bool,
+    /// Whether an error node was opened around everything built: it stays
+    /// open to the end, so there is one at most.
+    wrapped: bool,
     /// Whether a node was not opened, and its error recorded.
     flattened: bool,
     /// Whether the events took a repair: they were not one balanced root.
@@ -192,6 +198,7 @@ impl<'s> Replay<'s> {
     #[verus_spec(r =>
         ensures
             r.inv(*input),
+            r.held() && !r.is_wrapped(),
             !r.flattened && r.depth == 0 && r.deepest == 0 && r.open_len() == 0,
             r.limit() == if max_tree_depth > 1 {
                 max_tree_depth
@@ -207,6 +214,7 @@ impl<'s> Replay<'s> {
             depth: 0,
             deepest: 0,
             rooted: false,
+            wrapped: false,
             flattened: false,
             repaired: false,
             last_end: origin(),
@@ -225,17 +233,20 @@ impl<'s> Replay<'s> {
     }
 
     /// With no node open, a repair: one error node opens around everything
-    /// built (the closed root, if any), as the new root.
+    /// built (the closed root, if any), as the new root: what was built is
+    /// one node deeper.
     #[verus_spec(
         requires
             old(self).inv(*input),
+            old(self).held(),
             old(self).open_len() == 0,
         ensures
             final(self).inv(*input),
+            final(self).held() && final(self).is_wrapped(),
             final(self).limit() == old(self).limit(),
             final(self).open_len() == 1,
             final(self).depth == 1,
-            final(self).deepest == old(self).deepest || final(self).deepest == 1,
+            final(self).deepest <= old(self).deepest + 1,
             final(self).flattened == old(self).flattened,
     )]
     fn wrap(&mut self, input: &Input<'s>) {
@@ -255,8 +266,9 @@ impl<'s> Replay<'s> {
             assert(self.open@ =~= seq![true]);
         }
         self.depth = 1;
-        self.deepest = core::cmp::max(self.deepest, 1);
+        self.deepest = self.deepest.saturating_add(1);
         self.rooted = true;
+        self.wrapped = true;
         self.repaired = true;
         self.kinds.push(error);
     }
@@ -267,9 +279,13 @@ impl<'s> Replay<'s> {
     #[verus_spec(
         requires
             old(self).inv(*input),
+            old(self).held(),
         ensures
             final(self).inv(*input),
+            final(self).held(),
             final(self).limit() == old(self).limit(),
+            final(self).is_wrapped() == (old(self).is_wrapped() || old(self).open_len() == 0
+                && old(self).rooted),
             // Below the limit, nothing is flattened: the node opens (after
             // the error node a second root takes).
             !old(self).flattened && old(self).depth == old(self).open_len() && old(self).open_len()
@@ -282,8 +298,12 @@ impl<'s> Replay<'s> {
                 } else {
                     0
                 }
-                &&& final(self).deepest == old(self).deepest || final(self).deepest
-                    == final(self).depth
+                &&& final(self).deepest <= old(self).deepest + if old(self).open_len() == 0
+                    && old(self).rooted {
+                    1nat
+                } else {
+                    0
+                } || final(self).deepest == final(self).depth
             },
     )]
     fn start(&mut self, input: &Input<'s>, kind: SyntaxKind, errors: &mut Vec<SyntaxError>) {
@@ -338,21 +358,55 @@ impl<'s> Replay<'s> {
         self.kinds.push(kind);
     }
 
+    /// Closes the innermost node the events opened. With none, a repair:
+    /// the close is dropped (the error node of a repair is not theirs: it
+    /// stays open to the end, or each stray close could nest the tree one
+    /// node deeper, past any limit).
+    #[verus_spec(
+        requires
+            old(self).inv(*input),
+            old(self).held(),
+        ensures
+            final(self).inv(*input),
+            final(self).held(),
+            final(self).limit() == old(self).limit(),
+            final(self).is_wrapped() == old(self).is_wrapped(),
+            old(self).open_len() > (if old(self).is_wrapped() {
+                1nat
+            } else {
+                0
+            }) ==> final(self).open_len() + 1 == old(self).open_len(),
+            final(self).flattened == old(self).flattened,
+            final(self).deepest <= old(self).deepest || final(self).deepest == 2,
+            old(self).depth == old(self).open_len() ==> final(self).depth == final(self).open_len(),
+    )]
+    fn finish(&mut self, input: &Input<'s>) {
+        if self.wrapped && self.open.len() == 1 {
+            self.repaired = true;
+        } else {
+            self.close(input);
+        }
+    }
+
     /// Closes the innermost open node; with the root, what is left of the
-    /// input goes in first. With none open, a repair: the close is dropped.
+    /// input goes in first, in an error node one below it. With none open, a
+    /// repair: nothing closes.
     #[verus_spec(
         requires
             old(self).inv(*input),
         ensures
             final(self).inv(*input),
             final(self).limit() == old(self).limit(),
+            final(self).is_wrapped() == old(self).is_wrapped(),
             old(self).open_len() > 0 ==> final(self).open_len() + 1 == old(self).open_len(),
+            old(self).open_len() == 0 ==> final(self).open_len() == 0,
             final(self).rooted == old(self).rooted,
             final(self).flattened == old(self).flattened,
-            final(self).deepest == old(self).deepest,
+            final(self).deepest == old(self).deepest || old(self).deepest < final(self).deepest
+                && final(self).deepest == 2,
             old(self).depth == old(self).open_len() ==> final(self).depth == final(self).open_len(),
     )]
-    fn finish(&mut self, input: &Input<'s>) {
+    fn close(&mut self, input: &Input<'s>) {
         proof_decl! { let ghost before = self.open@; }
         let Some(opened) = self.open.pop() else {
             self.repaired = true;
@@ -368,7 +422,10 @@ impl<'s> Replay<'s> {
         }
         self.kinds.pop();
         if self.open.is_empty() {
-            flush_rest(&mut self.builder, input, &mut self.next);
+            let rest = flush_rest(&mut self.builder, input, &mut self.next);
+            if rest && self.deepest < 2 {
+                self.deepest = 2;
+            }
         }
         if opened {
             proof_decl! { let ghost p0 = run(self.builder.ops()); }
@@ -389,16 +446,19 @@ impl<'s> Replay<'s> {
     #[verus_spec(
         requires
             old(self).inv(*input),
+            old(self).held(),
         ensures
             final(self).inv(*input),
+            final(self).held(),
             final(self).limit() == old(self).limit(),
+            final(self).is_wrapped() == (old(self).is_wrapped() || old(self).open_len() == 0),
             final(self).flattened == old(self).flattened,
             old(self).open_len() > 0 ==> final(self).open_len() == old(self).open_len()
                 && final(self).depth == old(self).depth && final(self).deepest == old(
                 self,
             ).deepest,
-            old(self).open_len() == 0 ==> final(self).open_len() == 1 && final(self).depth == 1 && (
-            final(self).deepest == old(self).deepest || final(self).deepest == 1),
+            old(self).open_len() == 0 ==> final(self).open_len() == 1 && final(self).depth == 1
+                && final(self).deepest <= old(self).deepest + 1,
     )]
     fn token(&mut self, input: &Input<'s>, kind: SyntaxKind) {
         if self.open.is_empty() {
@@ -420,10 +480,11 @@ impl<'s> Replay<'s> {
     #[verus_spec(r =>
         requires
             self.inv(*input),
+            self.held(),
         ensures
             text(node_view(r.0)) == source_text(*input),
-            1 <= r.1 <= self.limit(),
-            r.1 == self.deepest || r.1 == 1,
+            1 <= r.1 <= deepest_tree(self.limit() as int),
+            r.1 == self.deepest || r.1 <= 2,
             r.3 == self.flattened,
     )]
     fn done(mut self, input: &Input<'s>) -> (GreenNode, usize, bool, bool) {
@@ -441,12 +502,12 @@ impl<'s> Replay<'s> {
                 self.inv(*input),
                 self.limit() == limit,
                 self.rooted,
-                self.deepest == deepest || self.deepest == 1,
+                self.deepest == deepest || self.deepest <= 2,
                 self.flattened == flattened,
             decreases self.open_len(),
         ))]
         while !self.open.is_empty() {
-            self.finish(input);
+            self.close(input);
         }
         proof_decl! { let ghost plain = run(self.builder.ops()); }
         proof! {
@@ -468,9 +529,11 @@ impl<'s> Replay<'s> {
 }
 
 /// The replay: a tree of the whole source whatever the events (repaired
-/// when they are not one balanced root), at most `max_tree_depth` builder
-/// nodes deep ([`MAX_TREE_DEPTH`]), whether it took a repair, and whether
-/// it flattened nodes past the limit. Events a parser's recorder hands out
+/// when they are not one balanced root), how deep it is, whether it took a
+/// repair, and whether it flattened nodes past the limit. It is at most
+/// `max_tree_depth` nodes deep ([`MAX_TREE_DEPTH`]; two at least, for the
+/// tokens left when the root closes), and one more for the error node a
+/// repair opens around it. Events a parser's recorder hands out
 /// (`certified`) never reach the limit: nothing is flattened.
 #[expect(
     clippy::too_many_lines,
@@ -479,11 +542,7 @@ impl<'s> Replay<'s> {
 #[verus_spec(r =>
     ensures
         text(node_view(r.0)) == source_text(*input),
-        1 <= r.1 <= if max_tree_depth > 1 {
-            max_tree_depth
-        } else {
-            1
-        },
+        1 <= r.1 <= deepest_tree(max_tree_depth as int),
         (exists|eff: Seq<int>| certified(events@, eff, START_CAP as int)) && max_tree_depth
             > START_CAP + 1 ==> r.1 <= START_CAP + 1 && !r.3,
 )]
@@ -521,6 +580,7 @@ fn replay(
             n == events.len(),
             n == orig.len(),
             state.inv(*input),
+            state.held(),
             state.limit() == if max_tree_depth > 1 {
                 max_tree_depth
             } else {
@@ -532,8 +592,8 @@ fn replay(
                 &&& events@ == taken(orig, eff, i as int)
                 &&& !state.flattened
                 &&& state.depth == state.open_len()
-                &&& diff(orig, eff, i - 1) <= state.open_len() <= diff(orig, eff, i - 1) + 1
-                &&& state.deepest <= START_CAP + 1
+                &&& state.open_len() == diff(orig, eff, i - 1) + state.wraps()
+                &&& state.deepest <= START_CAP + state.wraps()
             },
     ))]
     for i in 0..n {
@@ -570,6 +630,7 @@ fn replay(
                         n == events.len(),
                         j <= parents@.len(),
                         state.inv(*input),
+                        state.held(),
                         state.limit() == if max_tree_depth > 1 {
                             max_tree_depth
                         } else {
@@ -583,12 +644,9 @@ fn replay(
                             &&& diff(orig, eff, i as int) <= START_CAP
                             &&& !state.flattened
                             &&& state.depth == state.open_len()
-                            &&& diff(orig, eff, i - 1) + (plen - j) <= state.open_len() <= diff(
-                                orig,
-                                eff,
-                                i - 1,
-                            ) + (plen - j) + 1
-                            &&& state.deepest <= START_CAP + 1
+                            &&& state.open_len() == diff(orig, eff, i - 1) + (plen - j)
+                                + state.wraps()
+                            &&& state.deepest <= START_CAP + state.wraps()
                         },
                     decreases j,
                 ))]
@@ -786,7 +844,8 @@ fn flush_trivia<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usi
 }
 
 /// What is left when the root closes: trivia, and tokens the grammar left
-/// unconsumed (in an error node, so the tree stays lossless).
+/// unconsumed (in an error node, so the tree stays lossless). Whether that
+/// error node was needed.
 #[verus_spec(
     requires
         old(builder).wf(),
@@ -798,7 +857,7 @@ fn flush_trivia<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usi
         token_texts(final(builder).ops()) == lexeme_texts(*input, *final(next) as nat),
         run(final(builder).ops()).parents == run(old(builder).ops()).parents,
 )]
-fn flush_rest<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usize) {
+fn flush_rest<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usize) -> bool {
     flush_trivia(builder, input, next);
     let count = input.len();
     if *next < count {
@@ -819,7 +878,9 @@ fn flush_rest<'s>(builder: &mut Builder<'s>, input: &Input<'s>, next: &mut usize
             *next += 1;
         }
         builder.finish_node();
+        return true;
     }
+    false
 }
 
 /// Offset 0: where the first token starts.
@@ -991,6 +1052,17 @@ pub open spec fn source_text(input: Input<'_>) -> Seq<char> {
     lexeme_texts(input, lexeme_count(input))
 }
 
+/// The deepest tree a replay limited to `max_tree_depth` nodes makes: a root
+/// and the error node of its unconsumed tokens at least, and the error node
+/// of a repair around it.
+pub open spec fn deepest_tree(max_tree_depth: int) -> int {
+    if max_tree_depth > 2 {
+        max_tree_depth + 1
+    } else {
+        3
+    }
+}
+
 #[expect(
     clippy::elidable_lifetime_names,
     reason = "the type invariant of Verus matches the impl's generics"
@@ -1001,6 +1073,26 @@ impl<'s> Replay<'s> {
         self.limit
     }
 
+    /// Whether a repair opened an error node around the tree.
+    closed spec fn is_wrapped(&self) -> bool {
+        self.wrapped
+    }
+
+    /// How many error nodes repairs opened around the tree.
+    spec fn wraps(&self) -> int {
+        if self.is_wrapped() {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// The error node around the tree is still open: it closes only at the
+    /// end, so no second one opens.
+    closed spec fn held(&self) -> bool {
+        self.wrapped ==> self.open@.len() > 0
+    }
+
     /// The nodes open.
     closed spec fn open_len(&self) -> nat {
         self.open@.len()
@@ -1008,7 +1100,8 @@ impl<'s> Replay<'s> {
 
     /// The builder has emitted `input`'s lexemes before `next`, in order,
     /// and all of them once the root closed; `depth` counts the nodes it
-    /// opened, never past `limit`; with none open, the builder holds the
+    /// opened, never past `limit`, and `deepest` is past it by the error
+    /// nodes of the repairs alone; with none open, the builder holds the
     /// root once it started, and nothing before.
     closed spec fn inv(&self, input: Input<'s>) -> bool {
         let plain = run(self.builder.ops());
@@ -1016,9 +1109,15 @@ impl<'s> Replay<'s> {
         &&& self.next <= lexeme_count(input)
         &&& token_texts(self.builder.ops()) == lexeme_texts(input, self.next as nat)
         &&& self.depth == opened(self.open@)
-        &&& self.depth <= self.deepest <= self.limit
+        &&& self.depth <= self.limit
+        &&& self.depth <= self.deepest
+        &&& self.deepest <= (if self.limit > 2 {
+            self.limit as int
+        } else {
+            2
+        }) + self.wraps()
         &&& 1 <= self.limit
-        &&& !self.rooted ==> self.open@.len() == 0
+        &&& !self.rooted ==> self.open@.len() == 0 && self.deepest == 0 && !self.wrapped
         &&& self.rooted && self.open@.len() == 0 ==> self.next == lexeme_count(input)
         &&& self.rooted ==> self.deepest >= 1
         &&& self.open@.len() > 0 ==> self.open@[0]
@@ -1179,6 +1278,85 @@ mod tests {
         let (tree, fixed) = repaired(&input, events);
         assert!(fixed);
         assert_eq!(tree, "4@0..2\n  1@0..1 \"a\"\n  3@1..2\n    1@1..2 \"b\"\n");
+    }
+
+    /// How deep `green` nests, read from the tree itself.
+    fn measured(green: &GreenNode) -> usize {
+        let mut deepest = 0;
+        let mut level = vec![rowan::SyntaxNode::<crate::tests::Raw>::new_root(
+            green.clone(),
+        )];
+        while !level.is_empty() {
+            deepest += 1;
+            level = level.iter().flat_map(rowan::SyntaxNode::children).collect();
+        }
+        deepest
+    }
+
+    #[test]
+    fn the_depth_counts_the_error_nodes_of_the_repairs() {
+        let token = || Event::Token { kind: WORD };
+        let close = || Event::Finish;
+        for (source, events, depth) in [
+            // One balanced root, and no events at all.
+            ("a", vec![start(ROOT), token(), close()], 1),
+            ("a", vec![], 2),
+            ("", vec![], 1),
+            // Tokens left when the root closes: an error node inside it.
+            ("ab", vec![start(ROOT), token(), close()], 2),
+            // ... no deeper than what the root holds already.
+            (
+                "ab",
+                vec![
+                    start(ROOT),
+                    start(ROOT),
+                    start(ROOT),
+                    token(),
+                    close(),
+                    close(),
+                    close(),
+                ],
+                3,
+            ),
+            // A stray token, or a second root, after a closed root.
+            ("a", vec![start(ROOT), token(), close(), token()], 2),
+            ("ab", vec![start(ROOT), token(), close(), token()], 3),
+            (
+                "a",
+                vec![start(ROOT), token(), close(), start(ROOT), close()],
+                2,
+            ),
+            // Before the root: the error node is around nothing yet.
+            ("ab", vec![token(), start(ROOT), token(), close()], 2),
+        ] {
+            let parse = build(&input(source), events.clone());
+            assert_eq!(parse.green.to_string(), source, "{events:?}");
+            assert_eq!(parse.depth, depth, "{source:?} {events:?}");
+            assert_eq!(measured(&parse.green), depth, "{source:?} {events:?}");
+        }
+    }
+
+    #[test]
+    fn stray_closes_never_nest_the_tree_past_the_limit() {
+        // Each pair closed the error node of the repair before it, so the
+        // next token opened another around it.
+        let input = input("abcdefgh");
+        let events: Vec<Event> = (0..8)
+            .flat_map(|_| [Event::Token { kind: WORD }, Event::Finish])
+            .collect();
+        let (tree, fixed) = repaired(&input, events.clone());
+        assert!(fixed);
+        assert_eq!(tree.lines().next(), Some("3@0..8"));
+        assert_eq!(tree.lines().count(), 9, "{tree}");
+        assert_eq!(build(&input, events).depth, 1);
+        // At the limit, the one error node of a repair is one more.
+        let token = || Event::Token { kind: WORD };
+        let mut events = vec![start(ROOT); 5];
+        events.push(token());
+        events.extend(vec![Event::Finish; 5]);
+        events.extend([token(), Event::Finish, token()]);
+        let parse = build_with_limit(&input, events, 3);
+        assert_eq!((parse.depth, measured(&parse.green)), (4, 4));
     }
 
     #[test]
