@@ -3,7 +3,8 @@
 //!
 //! An uncatalogued field that is an OCSF attribute path (SentinelOne AI SIEM keeps a normalised
 //! event's OCSF attributes at the event root) gets the OCSF type on hover, and `<object>.` offers
-//! the object's attributes, from `opentide-ocsf`; a path under one of SentinelOne's own roots
+//! the object's attributes, from `opentide-ocsf`, and a number compared with an OCSF enum attribute
+//! (`severity_id = 4`) gets its caption on hover; a path under one of SentinelOne's own roots
 //! keeps the catalogue's.
 //!
 //! Every function reads the lexer's tokens, not the tree: the text being typed is rarely a
@@ -12,6 +13,7 @@
 //! Verus: out of scope (rule 2): hover, completion and signature help are read by a person
 
 use crate::catalog::Catalog;
+use crate::check;
 use crate::lexer::lex;
 use crate::syntax::SyntaxKind as K;
 use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
@@ -126,10 +128,7 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
             let (name, doc) = KEYWORDS.iter().find(|(name, _)| *name == word)?;
             Some(format!("**{name}**: {doc}"))
         }
-        K::STRING => {
-            let value = value_hover(&tokens, k)?;
-            Some(value)
-        }
+        K::STRING | K::NUMBER => value_hover(&tokens, k),
         _ => None,
     }
 }
@@ -139,7 +138,7 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
 /// root. None for a path under one of SentinelOne's own roots (`src`, `event`, ...), which OCSF's
 /// catalogue does not read.
 fn ocsf_hover(path: &str) -> Option<String> {
-    if crate::check::under_catalogued_root(path) {
+    if check::under_catalogued_root(path) {
         return None;
     }
     let resolved = opentide_ocsf::resolve(path).ok()?;
@@ -164,7 +163,7 @@ fn ocsf_completions(word: &str) -> Vec<CompletionItem> {
     };
     // An empty parent is a word that starts with the dot (`.`, `resources[*].`): no object, and
     // `children("")` is the event root.
-    if parent.is_empty() || crate::check::under_catalogued_root(parent) {
+    if parent.is_empty() || check::under_catalogued_root(parent) {
         return Vec::new();
     }
     opentide_ocsf::children(parent)
@@ -182,10 +181,17 @@ fn ocsf_completions(word: &str) -> Vec<CompletionItem> {
         .collect()
 }
 
-/// The hover of a string that is a value of `event.type` or `event.category`.
+/// The hover of a literal compared with a field whose values are known: a string that is a value
+/// of `event.type` or `event.category`, a number (quoted or not) of an OCSF enum attribute.
 fn value_hover(tokens: &[Tok<'_>], k: usize) -> Option<String> {
     let field = compared_field(tokens, k)?;
-    let text = tokens[k].1;
+    let (kind, text, _) = tokens[k];
+    if field != "event.type" && field != "event.category" {
+        return ocsf_value_hover(field, kind, text);
+    }
+    if kind != K::STRING {
+        return None;
+    }
     let inner = text.get(1..text.len().checked_sub(1)?)?;
     let catalog = Catalog::cached();
     catalog
@@ -194,12 +200,47 @@ fn value_hover(tokens: &[Tok<'_>], k: usize) -> Option<String> {
         .map(|v| format!("**{}** (`{field}`): {}", v.value, v.summary))
 }
 
-/// The `event.type` or `event.category` that the string at token `k` is compared to: the tokens
-/// before it, over strings, commas, an opening parenthesis and white space, are an operator that
-/// takes values and then the field.
-fn compared_field(tokens: &[Tok<'_>], k: usize) -> Option<&'static str> {
+/// The hover of the number `text` of the OCSF enum attribute `path`: `4` of `severity_id` is
+/// `High`. At the event root the caption can depend on the event's class (`activity_id` 1 is
+/// `Create`, `Logon`, ...): the captions are listed when they are few, else counted.
+fn ocsf_value_hover(path: &str, kind: K, text: &str) -> Option<String> {
+    let attribute = check::ocsf_enum(path)?;
+    let number = if kind == K::NUMBER {
+        text.replace('_', "")
+    } else {
+        let inner = check::decode(text.get(1..text.len().checked_sub(1)?)?);
+        check::numeric(&inner)?;
+        inner
+    };
+    let number = check::integer(&number)?;
+    let captions: Vec<&str> = attribute
+        .captions()
+        .into_iter()
+        .filter(|v| v.number() == Some(number))
+        .map(|v| v.caption.as_str())
+        .collect();
+    let version = opentide_ocsf::catalog().version();
+    let value = format!("a value of OCSF {version} `{path}`");
+    match captions.as_slice() {
+        [] => None,
+        [caption] => Some(format!("**{number}** ({caption}): {value}.")),
+        many if many.len() <= opentide_ocsf::LIST_LIMIT => Some(format!(
+            "**{number}**: {value}, whose caption depends on the event's class: {}.",
+            many.join(", ")
+        )),
+        many => Some(format!(
+            "**{number}**: {value}, whose caption depends on the event's class ({} captions).",
+            many.len()
+        )),
+    }
+}
+
+/// The field that the literal at token `k` is compared to: the tokens before it, over literals,
+/// commas, an opening parenthesis and white space, are an operator that takes values and then the
+/// field.
+fn compared_field<'a>(tokens: &[Tok<'a>], k: usize) -> Option<&'a str> {
     let mut i = previous_significant(tokens, k)?;
-    while matches!(tokens[i].0, K::STRING | K::COMMA | K::L_PAREN) {
+    while matches!(tokens[i].0, K::STRING | K::NUMBER | K::COMMA | K::L_PAREN) {
         i = previous_significant(tokens, i)?;
     }
     if !matches!(
@@ -209,11 +250,8 @@ fn compared_field(tokens: &[Tok<'_>], k: usize) -> Option<&'static str> {
         return None;
     }
     let field = previous_significant(tokens, i)?;
-    match (tokens[field].0, tokens[field].1) {
-        (K::IDENT, "event.type") => Some("event.type"),
-        (K::IDENT, "event.category") => Some("event.category"),
-        _ => None,
-    }
+    let (kind, name, _) = tokens[field];
+    (kind == K::IDENT).then_some(name)
 }
 
 /// A function's arguments, as a signature shows them.
@@ -601,6 +639,57 @@ mod tests {
         // `message` is both: the catalogue's reading wins.
         let text = hover("message = 'x'", 1).expect("hover");
         assert!(!text.contains("OCSF"), "{text}");
+    }
+
+    #[test]
+    fn hover_names_a_number_of_an_ocsf_enum() {
+        let high = "**4** (High): a value of OCSF 1.10.0 `severity_id`.";
+        for (source, offset) in [
+            ("severity_id = 4", 14),
+            ("severity_id == 4.0", 15),
+            ("severity_id != '4'", 16),
+            ("severity_id in (5, 4)", 19),
+            ("severity_id in:anycase ('5', '4')", 30),
+            ("severity_id = 0_4", 15),
+        ] {
+            assert_eq!(hover(source, offset).as_deref(), Some(high), "{source}");
+        }
+        assert_eq!(
+            hover("actor.user.type_id = 1", 21).as_deref(),
+            Some("**1** (User): a value of OCSF 1.10.0 `actor.user.type_id`.")
+        );
+        // The caption of one number can depend on the event's class.
+        assert_eq!(
+            hover("activity_id = 14", 15).as_deref(),
+            Some(
+                "**14**: a value of OCSF 1.10.0 `activity_id`, whose caption depends on the \
+                 event's class: Assign Privileges, Check Out, Open."
+            )
+        );
+        let text = hover("activity_id = 1", 14).expect("hover");
+        assert!(
+            text.starts_with(
+                "**1**: a value of OCSF 1.10.0 `activity_id`, whose caption depends on the \
+                 event's class ("
+            ) && text.ends_with(" captions)."),
+            "{text}"
+        );
+        // No value of the enum, no number, no enum, no field, a SentinelOne root, an ordering.
+        for (source, offset) in [
+            ("severity_id = 7", 14),
+            ("severity_id = 4.5", 15),
+            ("severity_id = 'High'", 16),
+            ("actor.user.name = 4", 18),
+            ("unmapped.severity_id = 4", 23),
+            ("src.severity_id = 4", 18),
+            ("event.type = 4", 13),
+            ("lower(severity_id) = 4", 21),
+            ("severity_id < 4", 14),
+            ("severity_id = -4", 15),
+            ("4", 0),
+        ] {
+            assert_eq!(hover(source, offset), None, "{source}");
+        }
     }
 
     #[test]
