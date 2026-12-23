@@ -1216,4 +1216,60 @@ mod tests {
             Some(binding("51"))
         );
     }
+
+    /// A pull request run's state goes to the inflight id record, never the
+    /// shard: a create binds its id, a run that used the binding is listed on
+    /// it, and a delete forgets it; an id that cannot be kept writes nothing.
+    #[test]
+    fn a_pull_requests_state_change_is_the_inflight_records() {
+        use opentide_workspace::state::inflight::{DeploymentRecord, Forge};
+        let pull = |number: u64| Change {
+            forge: Forge::GitHub,
+            number,
+            url: format!("https://github.com/o/r/pull/{number}"),
+            version: Some(1),
+            recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+            merged: false,
+        };
+        let (first, second) = (pull(41), pull(42));
+        let dir = tempfile::tempdir().unwrap();
+        let held = || {
+            let record = DeploymentRecord::load(&OsFs, dir.path(), UUID).unwrap();
+            (
+                record.get("graylog", "lab").map(str::to_owned),
+                record.changes_of("graylog", "lab").to_vec(),
+            )
+        };
+        let mut target = target(dir.path(), "graylog");
+        target.change = Some(&first);
+        assert!(matches!(
+            apply_state(&target, &StateChange::NoId),
+            Some(StateEffect::NoId)
+        ));
+        assert!(matches!(
+            apply_state(&target, &StateChange::NotANumber("x".into())),
+            Some(StateEffect::NotANumber(id)) if id == "x"
+        ));
+        assert!(apply_state(&target, &StateChange::None).is_none());
+        assert_eq!(held(), (None, Vec::new()));
+        assert!(matches!(
+            apply_state(&target, &StateChange::Record(RemoteId::Text(REMOTE.into()))),
+            Some(StateEffect::Recorded(id)) if id == REMOTE
+        ));
+        assert_eq!(held(), (Some(REMOTE.to_owned()), vec![first.clone()]));
+        target.change = Some(&second);
+        assert!(apply_state(&target, &StateChange::Keep).is_none());
+        assert_eq!(
+            held(),
+            (Some(REMOTE.to_owned()), vec![first.clone(), second.clone()])
+        );
+        assert!(matches!(
+            apply_state(&target, &StateChange::Forget),
+            Some(StateEffect::Forgotten)
+        ));
+        assert_eq!(held(), (None, Vec::new()));
+        let shard =
+            opentide_workspace::state::shard::state_dir(dir.path()).join(format!("{UUID}.json"));
+        assert!(!shard.exists());
+    }
 }

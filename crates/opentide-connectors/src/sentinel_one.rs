@@ -24,7 +24,6 @@ use crate::connector::{
     utc_z,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
-use crate::deploy::outcome::IdChange;
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, shown};
 use crate::error::ConnectorError;
@@ -2172,19 +2171,10 @@ impl SentinelOne {
                         return Err(answer(error));
                     }
                     Err(SentinelOneError::NotFound { .. }) => {
-                        // Nothing written: the seam looks the rule up.
-                        // A disable's binding is forgotten whatever the seam
-                        // finds; with nothing found it fails `external_id_missing`.
-                        let gone = if request.operation == Operation::Disable {
-                            DeployOutcome::with_id_change(
-                                IdChange::Forget,
-                                &rule,
-                                request.operation,
-                            )
-                        } else {
-                            DeployOutcome::new(None, request.operation)
-                        };
-                        return Ok(Sent::Gone(gone));
+                        // Nothing written: the seam looks the rule up. With
+                        // nothing found, it fails a disable
+                        // `external_id_missing`, which forgets the binding.
+                        return Ok(Sent::Gone(DeployOutcome::new(None, request.operation)));
                     }
                     Err(error) => return Err(answer(error)),
                 }
@@ -3431,6 +3421,28 @@ mod tests {
             r#"{"data":[3],"pagination":{"nextCursor":null}}"#,
         ] {
             assert_eq!(listed_page(&json(unreadable), "77"), None, "{unreadable}");
+        }
+    }
+
+    #[test]
+    fn a_pages_total_is_any_whole_number_that_is_not_negative() {
+        for (written, total) in [
+            ("0", Some(0)),
+            ("9223372036854775807", Some(9_223_372_036_854_775_807)),
+            ("9223372036854775808", Some(9_223_372_036_854_775_808)),
+            ("18446744073709551615", Some(u64::MAX)),
+            ("-1", None),
+            ("1.5", None),
+            (r#""7""#, None),
+        ] {
+            let page = json(&format!(
+                r#"{{"data":[],"pagination":{{"totalItems":{written}}}}}"#
+            ));
+            assert_eq!(
+                listed_page(&page, "77").map(|page| page.total),
+                Some(total),
+                "{written}"
+            );
         }
     }
 }
