@@ -614,9 +614,19 @@ fn expectation(
 
 /// What a delete is held to: nothing. A HarfangLab rule is read back by its
 /// kind: a YARA file where the run addressed one or the rule's block is one,
-/// else a Sigma rule (a retired rule's file names no block).
+/// else a Sigma rule (a retired rule's file names no block). A Splunk rule's
+/// earlier names the run kept on purpose are listed under `kept`: they are
+/// not the deleted rule (#4594, deployment 1.22).
 fn absent_body(v: &Verifying<'_>, result: &RuleResult) -> Json {
     use opentide_compile::harfanglab::{Kind, PLATFORM, request_body};
+    if result.platform == opentide_compile::splunk::PLATFORM && !result.kept_copies.is_empty() {
+        let mut body = opentide_compile::json::Object::new();
+        body.insert(
+            "kept".to_owned(),
+            Json::Array(result.kept_copies.iter().map(Json::str).collect()),
+        );
+        return Json::Object(body);
+    }
     if result.platform != PLATFORM {
         return Json::Null;
     }
