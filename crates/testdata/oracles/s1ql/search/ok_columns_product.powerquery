@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | columns twice = dst.port.number * 2

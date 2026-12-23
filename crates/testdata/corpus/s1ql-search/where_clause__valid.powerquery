@@ -1,0 +1,2 @@
+// prod:where_clause valid
+| group big = sum(tgt.file.size where tgt.file.size > 10), n = count(1 where event.type = 'Logon')

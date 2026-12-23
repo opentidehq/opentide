@@ -1,0 +1,20 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/join_stage__invalid.powerquery
+---
+QUERY@0..17
+  JOIN_STAGE@0..17
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    JOIN_KIND@2..7 "inner"
+    WHITESPACE@7..8 " "
+    COMMAND@8..12 "join"
+    WHITESPACE@12..13 " "
+    BRANCH@13..13
+    ON_CLAUSE@13..17
+      ON_KW@13..15 "on"
+      WHITESPACE@15..16 " "
+      FIELD@16..17
+        IDENT@16..17 "k"
+12..13: expected a query in parentheses

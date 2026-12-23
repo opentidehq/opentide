@@ -152,7 +152,7 @@ rule's entry under it has an `api_request`. Read one payload per platform: it is
 | [ ] `sentinel` | passed, 2 queries | upsert 1 | [ ] passed |
 | [ ] `microsoft_defender` | passed, 3 | create 1, update 1 | [ ] passed |
 | [ ] `splunk` | passed, 2 | upsert 1 | [ ] passed |
-| [ ] `sentinel_one` | exit 2, `usage_missing_option`: no offline engine, `--live` required | create 1, update 1 | [ ] passed |
+| [ ] `sentinel_one` | passed | create 1, update 1 | [ ] passed |
 | [ ] `crowdstrike` | passed, 3 | create 1, update 1 | `supported: false`, exit 1 |
 | [ ] `harfanglab` | passed, 1 | upsert 2 | `supported: false`, exit 1 |
 | [ ] `carbon_black_cloud` | passed, 2 | upsert 1 | [ ] passed |

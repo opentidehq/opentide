@@ -1,0 +1,1 @@
+| datasource assets from 'surface/endpoint' | filter osVersion contains 'Server' | columns name, osVersion | limit 50

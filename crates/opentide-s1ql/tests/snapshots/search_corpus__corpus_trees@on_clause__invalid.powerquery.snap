@@ -1,0 +1,71 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/on_clause__invalid.powerquery
+---
+QUERY@0..56
+  JOIN_STAGE@0..56
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..6 "join"
+    WHITESPACE@6..7 " "
+    BRANCH@7..29
+      L_PAREN@7..8 "("
+      COMPARISON@8..13
+        FIELD@8..9
+          IDENT@8..9 "a"
+        WHITESPACE@9..10 " "
+        EQ@10..11 "="
+        WHITESPACE@11..12 " "
+        LITERAL@12..13
+          NUMBER@12..13 "1"
+      WHITESPACE@13..14 " "
+      GROUP_STAGE@14..28
+        PIPE@14..15 "|"
+        WHITESPACE@15..16 " "
+        COMMAND@16..21 "group"
+        WHITESPACE@21..22 " "
+        ASSIGNMENT@22..23
+          LITERAL@22..23
+            NUMBER@22..23 "1"
+        WHITESPACE@23..24 " "
+        BY_CLAUSE@24..28
+          BY_KW@24..26 "by"
+          WHITESPACE@26..27 " "
+          ASSIGNMENT@27..28
+            FIELD@27..28
+              IDENT@27..28 "k"
+      R_PAREN@28..29 ")"
+    COMMA@29..30 ","
+    WHITESPACE@30..31 " "
+    BRANCH@31..53
+      L_PAREN@31..32 "("
+      COMPARISON@32..37
+        FIELD@32..33
+          IDENT@32..33 "a"
+        WHITESPACE@33..34 " "
+        EQ@34..35 "="
+        WHITESPACE@35..36 " "
+        LITERAL@36..37
+          NUMBER@36..37 "2"
+      WHITESPACE@37..38 " "
+      GROUP_STAGE@38..52
+        PIPE@38..39 "|"
+        WHITESPACE@39..40 " "
+        COMMAND@40..45 "group"
+        WHITESPACE@45..46 " "
+        ASSIGNMENT@46..47
+          LITERAL@46..47
+            NUMBER@46..47 "1"
+        WHITESPACE@47..48 " "
+        BY_CLAUSE@48..52
+          BY_KW@48..50 "by"
+          WHITESPACE@50..51 " "
+          ASSIGNMENT@51..52
+            FIELD@51..52
+              IDENT@51..52 "k"
+      R_PAREN@52..53 ")"
+    WHITESPACE@53..54 " "
+    ON_CLAUSE@54..56
+      ON_KW@54..56 "on"
+56..56: expected a column name

@@ -1,0 +1,2 @@
+// prod:on_clause valid
+| outer join (a = 1 | group n = count() by k), (a = 2 | group m = count() by k) on k, n = m

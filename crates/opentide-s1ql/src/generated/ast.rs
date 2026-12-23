@@ -7,7 +7,7 @@ use opentide_parse::Grammar;
 use opentide_parse::ast::{AstChildren, AstNode, support};
 use opentide_parse::conformance::{NodeRule, Probe, Rule, Visits};
 
-/// `Query = Expr?`
+/// `Query = Expr? Stage*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Query {
     syntax: SyntaxNode,
@@ -47,6 +47,33 @@ impl Query {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+        probe.nodes(
+            "stages",
+            self.stages(),
+            &[
+                SyntaxKind::FILTER_STAGE as u16,
+                SyntaxKind::COLUMNS_STAGE as u16,
+                SyntaxKind::LET_STAGE as u16,
+                SyntaxKind::GROUP_STAGE as u16,
+                SyntaxKind::SORT_STAGE as u16,
+                SyntaxKind::LIMIT_STAGE as u16,
+                SyntaxKind::NOLIMIT_STAGE as u16,
+                SyntaxKind::PARSE_STAGE as u16,
+                SyntaxKind::LOOKUP_STAGE as u16,
+                SyntaxKind::DATASET_STAGE as u16,
+                SyntaxKind::SAVELOOKUP_STAGE as u16,
+                SyntaxKind::DATASOURCE_STAGE as u16,
+                SyntaxKind::JOIN_STAGE as u16,
+                SyntaxKind::UNION_STAGE as u16,
+                SyntaxKind::TRANSPOSE_STAGE as u16,
+                SyntaxKind::COMPARE_STAGE as u16,
+                SyntaxKind::TOP_STAGE as u16,
+                SyntaxKind::UNKNOWN_STAGE as u16,
             ],
         );
     }
@@ -54,9 +81,13 @@ impl Query {
     pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
+    /// The `Stage` children.
+    pub fn stages(&self) -> AstChildren<Stage> {
+        support::children(&self.syntax)
+    }
 }
 
-/// `Expr = TernaryExpr | OrExpr | AndExpr | Comparison | AddExpr | MulExpr | PrefixExpr | ParenExpr | FieldSet | Call | AllFields | ShortcutField | RegexShorthand | Field | Literal`
+/// `Expr = TernaryExpr | OrExpr | AndExpr | Comparison | AddExpr | MulExpr | PrefixExpr | ParenExpr | FieldSet | Call | AllFields | ShortcutField | RegexShorthand | Field | Literal | MethodCall | Lambda | Subquery`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Expr {
     /// A `TernaryExpr`.
@@ -89,6 +120,12 @@ pub enum Expr {
     Field(Field),
     /// A `Literal`.
     Literal(Literal),
+    /// A `MethodCall`.
+    MethodCall(MethodCall),
+    /// A `Lambda`.
+    Lambda(Lambda),
+    /// A `Subquery`.
+    Subquery(Subquery),
 }
 
 impl AstNode for Expr {
@@ -109,6 +146,9 @@ impl AstNode for Expr {
             || RegexShorthand::can_cast(kind)
             || Field::can_cast(kind)
             || Literal::can_cast(kind)
+            || MethodCall::can_cast(kind)
+            || Lambda::can_cast(kind)
+            || Subquery::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
@@ -127,6 +167,9 @@ impl AstNode for Expr {
             SyntaxKind::REGEX_SHORTHAND => Self::RegexShorthand(RegexShorthand { syntax }),
             SyntaxKind::FIELD => Self::Field(Field { syntax }),
             SyntaxKind::LITERAL => Self::Literal(Literal { syntax }),
+            SyntaxKind::METHOD_CALL => Self::MethodCall(MethodCall { syntax }),
+            SyntaxKind::LAMBDA => Self::Lambda(Lambda { syntax }),
+            SyntaxKind::SUBQUERY => Self::Subquery(Subquery { syntax }),
             _ => return None,
         };
         Some(node)
@@ -148,6 +191,9 @@ impl AstNode for Expr {
             Self::RegexShorthand(it) => it.syntax(),
             Self::Field(it) => it.syntax(),
             Self::Literal(it) => it.syntax(),
+            Self::MethodCall(it) => it.syntax(),
+            Self::Lambda(it) => it.syntax(),
+            Self::Subquery(it) => it.syntax(),
         }
     }
 }
@@ -242,6 +288,243 @@ impl From<Literal> for Expr {
     }
 }
 
+impl From<MethodCall> for Expr {
+    fn from(node: MethodCall) -> Self {
+        Self::MethodCall(node)
+    }
+}
+
+impl From<Lambda> for Expr {
+    fn from(node: Lambda) -> Self {
+        Self::Lambda(node)
+    }
+}
+
+impl From<Subquery> for Expr {
+    fn from(node: Subquery) -> Self {
+        Self::Subquery(node)
+    }
+}
+
+/// `Stage = FilterStage | ColumnsStage | LetStage | GroupStage | SortStage | LimitStage | NolimitStage | ParseStage | LookupStage | DatasetStage | SavelookupStage | DatasourceStage | JoinStage | UnionStage | TransposeStage | CompareStage | TopStage | UnknownStage`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Stage {
+    /// A `FilterStage`.
+    FilterStage(FilterStage),
+    /// A `ColumnsStage`.
+    ColumnsStage(ColumnsStage),
+    /// A `LetStage`.
+    LetStage(LetStage),
+    /// A `GroupStage`.
+    GroupStage(GroupStage),
+    /// A `SortStage`.
+    SortStage(SortStage),
+    /// A `LimitStage`.
+    LimitStage(LimitStage),
+    /// A `NolimitStage`.
+    NolimitStage(NolimitStage),
+    /// A `ParseStage`.
+    ParseStage(ParseStage),
+    /// A `LookupStage`.
+    LookupStage(LookupStage),
+    /// A `DatasetStage`.
+    DatasetStage(DatasetStage),
+    /// A `SavelookupStage`.
+    SavelookupStage(SavelookupStage),
+    /// A `DatasourceStage`.
+    DatasourceStage(DatasourceStage),
+    /// A `JoinStage`.
+    JoinStage(JoinStage),
+    /// A `UnionStage`.
+    UnionStage(UnionStage),
+    /// A `TransposeStage`.
+    TransposeStage(TransposeStage),
+    /// A `CompareStage`.
+    CompareStage(CompareStage),
+    /// A `TopStage`.
+    TopStage(TopStage),
+    /// A `UnknownStage`.
+    UnknownStage(UnknownStage),
+}
+
+impl AstNode for Stage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        FilterStage::can_cast(kind)
+            || ColumnsStage::can_cast(kind)
+            || LetStage::can_cast(kind)
+            || GroupStage::can_cast(kind)
+            || SortStage::can_cast(kind)
+            || LimitStage::can_cast(kind)
+            || NolimitStage::can_cast(kind)
+            || ParseStage::can_cast(kind)
+            || LookupStage::can_cast(kind)
+            || DatasetStage::can_cast(kind)
+            || SavelookupStage::can_cast(kind)
+            || DatasourceStage::can_cast(kind)
+            || JoinStage::can_cast(kind)
+            || UnionStage::can_cast(kind)
+            || TransposeStage::can_cast(kind)
+            || CompareStage::can_cast(kind)
+            || TopStage::can_cast(kind)
+            || UnknownStage::can_cast(kind)
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let node = match syntax.kind() {
+            SyntaxKind::FILTER_STAGE => Self::FilterStage(FilterStage { syntax }),
+            SyntaxKind::COLUMNS_STAGE => Self::ColumnsStage(ColumnsStage { syntax }),
+            SyntaxKind::LET_STAGE => Self::LetStage(LetStage { syntax }),
+            SyntaxKind::GROUP_STAGE => Self::GroupStage(GroupStage { syntax }),
+            SyntaxKind::SORT_STAGE => Self::SortStage(SortStage { syntax }),
+            SyntaxKind::LIMIT_STAGE => Self::LimitStage(LimitStage { syntax }),
+            SyntaxKind::NOLIMIT_STAGE => Self::NolimitStage(NolimitStage { syntax }),
+            SyntaxKind::PARSE_STAGE => Self::ParseStage(ParseStage { syntax }),
+            SyntaxKind::LOOKUP_STAGE => Self::LookupStage(LookupStage { syntax }),
+            SyntaxKind::DATASET_STAGE => Self::DatasetStage(DatasetStage { syntax }),
+            SyntaxKind::SAVELOOKUP_STAGE => Self::SavelookupStage(SavelookupStage { syntax }),
+            SyntaxKind::DATASOURCE_STAGE => Self::DatasourceStage(DatasourceStage { syntax }),
+            SyntaxKind::JOIN_STAGE => Self::JoinStage(JoinStage { syntax }),
+            SyntaxKind::UNION_STAGE => Self::UnionStage(UnionStage { syntax }),
+            SyntaxKind::TRANSPOSE_STAGE => Self::TransposeStage(TransposeStage { syntax }),
+            SyntaxKind::COMPARE_STAGE => Self::CompareStage(CompareStage { syntax }),
+            SyntaxKind::TOP_STAGE => Self::TopStage(TopStage { syntax }),
+            SyntaxKind::UNKNOWN_STAGE => Self::UnknownStage(UnknownStage { syntax }),
+            _ => return None,
+        };
+        Some(node)
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            Self::FilterStage(it) => it.syntax(),
+            Self::ColumnsStage(it) => it.syntax(),
+            Self::LetStage(it) => it.syntax(),
+            Self::GroupStage(it) => it.syntax(),
+            Self::SortStage(it) => it.syntax(),
+            Self::LimitStage(it) => it.syntax(),
+            Self::NolimitStage(it) => it.syntax(),
+            Self::ParseStage(it) => it.syntax(),
+            Self::LookupStage(it) => it.syntax(),
+            Self::DatasetStage(it) => it.syntax(),
+            Self::SavelookupStage(it) => it.syntax(),
+            Self::DatasourceStage(it) => it.syntax(),
+            Self::JoinStage(it) => it.syntax(),
+            Self::UnionStage(it) => it.syntax(),
+            Self::TransposeStage(it) => it.syntax(),
+            Self::CompareStage(it) => it.syntax(),
+            Self::TopStage(it) => it.syntax(),
+            Self::UnknownStage(it) => it.syntax(),
+        }
+    }
+}
+
+impl From<FilterStage> for Stage {
+    fn from(node: FilterStage) -> Self {
+        Self::FilterStage(node)
+    }
+}
+
+impl From<ColumnsStage> for Stage {
+    fn from(node: ColumnsStage) -> Self {
+        Self::ColumnsStage(node)
+    }
+}
+
+impl From<LetStage> for Stage {
+    fn from(node: LetStage) -> Self {
+        Self::LetStage(node)
+    }
+}
+
+impl From<GroupStage> for Stage {
+    fn from(node: GroupStage) -> Self {
+        Self::GroupStage(node)
+    }
+}
+
+impl From<SortStage> for Stage {
+    fn from(node: SortStage) -> Self {
+        Self::SortStage(node)
+    }
+}
+
+impl From<LimitStage> for Stage {
+    fn from(node: LimitStage) -> Self {
+        Self::LimitStage(node)
+    }
+}
+
+impl From<NolimitStage> for Stage {
+    fn from(node: NolimitStage) -> Self {
+        Self::NolimitStage(node)
+    }
+}
+
+impl From<ParseStage> for Stage {
+    fn from(node: ParseStage) -> Self {
+        Self::ParseStage(node)
+    }
+}
+
+impl From<LookupStage> for Stage {
+    fn from(node: LookupStage) -> Self {
+        Self::LookupStage(node)
+    }
+}
+
+impl From<DatasetStage> for Stage {
+    fn from(node: DatasetStage) -> Self {
+        Self::DatasetStage(node)
+    }
+}
+
+impl From<SavelookupStage> for Stage {
+    fn from(node: SavelookupStage) -> Self {
+        Self::SavelookupStage(node)
+    }
+}
+
+impl From<DatasourceStage> for Stage {
+    fn from(node: DatasourceStage) -> Self {
+        Self::DatasourceStage(node)
+    }
+}
+
+impl From<JoinStage> for Stage {
+    fn from(node: JoinStage) -> Self {
+        Self::JoinStage(node)
+    }
+}
+
+impl From<UnionStage> for Stage {
+    fn from(node: UnionStage) -> Self {
+        Self::UnionStage(node)
+    }
+}
+
+impl From<TransposeStage> for Stage {
+    fn from(node: TransposeStage) -> Self {
+        Self::TransposeStage(node)
+    }
+}
+
+impl From<CompareStage> for Stage {
+    fn from(node: CompareStage) -> Self {
+        Self::CompareStage(node)
+    }
+}
+
+impl From<TopStage> for Stage {
+    fn from(node: TopStage) -> Self {
+        Self::TopStage(node)
+    }
+}
+
+impl From<UnknownStage> for Stage {
+    fn from(node: UnknownStage) -> Self {
+        Self::UnknownStage(node)
+    }
+}
+
 /// `TernaryExpr = condition:Expr '?' then_branch:Expr ':' else_branch:Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TernaryExpr {
@@ -282,6 +565,9 @@ impl TernaryExpr {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
         probe.token("question_token", self.question_token(), &[T![?] as u16]);
@@ -304,6 +590,9 @@ impl TernaryExpr {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
         probe.token("colon_token", self.colon_token(), &[T![:] as u16]);
@@ -326,6 +615,9 @@ impl TernaryExpr {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
     }
@@ -391,6 +683,9 @@ impl OrExpr {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
         probe.token("or_token", self.or_token(), &[T![or] as u16]);
@@ -450,6 +745,9 @@ impl AndExpr {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
         probe.token("and_token", self.and_token(), &[T![and] as u16]);
@@ -509,6 +807,9 @@ impl Comparison {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
         probe.token("not_token", self.not_token(), &[T![not] as u16]);
@@ -552,6 +853,9 @@ impl Comparison {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
                 SyntaxKind::LIST as u16,
             ],
         );
@@ -633,6 +937,9 @@ impl AddExpr {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
         probe.token("plus_token", self.plus_token(), &[T![+] as u16]);
@@ -692,6 +999,9 @@ impl MulExpr {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
         probe.token("star_token", self.star_token(), &[T![*] as u16]);
@@ -716,7 +1026,7 @@ impl MulExpr {
     }
 }
 
-/// `PrefixExpr = operator:('!' | 'not' | '-') operand:Expr`
+/// `PrefixExpr = operator:('!' | 'not' | '-' | '+') operand:Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PrefixExpr {
     syntax: SyntaxNode,
@@ -740,7 +1050,7 @@ impl PrefixExpr {
         probe.token(
             "operator",
             self.operator(),
-            &[T![!] as u16, T![not] as u16, T![-] as u16],
+            &[T![!] as u16, T![not] as u16, T![-] as u16, T![+] as u16],
         );
         probe.node(
             "operand",
@@ -761,12 +1071,15 @@ impl PrefixExpr {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
     }
     /// The token child.
     pub fn operator(&self) -> Option<SyntaxToken> {
-        support::token_in(&self.syntax, &[T![!], T![not], T![-]])
+        support::token_in(&self.syntax, &[T![!], T![not], T![-], T![+]])
     }
     /// The `Expr` child.
     pub fn operand(&self) -> Option<Expr> {
@@ -815,6 +1128,9 @@ impl ParenExpr {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
         );
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
@@ -1024,7 +1340,7 @@ impl RegexShorthand {
     }
 }
 
-/// `Field = name:('ident' | 'backtick') (Accessor tail:'ident'?)*`
+/// `Field = 'dollar'? name:('ident' | 'backtick') ((Accessor | QuotedKey) tail:'ident'?)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Field {
     syntax: SyntaxNode,
@@ -1045,6 +1361,7 @@ impl AstNode for Field {
 
 impl Field {
     fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("dollar_token", self.dollar_token(), &[T![dollar] as u16]);
         probe.token(
             "name",
             self.name(),
@@ -1055,7 +1372,16 @@ impl Field {
             self.accessors(),
             &[SyntaxKind::ACCESSOR as u16],
         );
+        probe.nodes(
+            "quoted_keys",
+            self.quoted_keys(),
+            &[SyntaxKind::QUOTED_KEY as u16],
+        );
         probe.token("tail", self.tail(), &[T![ident] as u16]);
+    }
+    /// The token child.
+    pub fn dollar_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![dollar])
     }
     /// The token child.
     pub fn name(&self) -> Option<SyntaxToken> {
@@ -1063,6 +1389,10 @@ impl Field {
     }
     /// The `Accessor` children.
     pub fn accessors(&self) -> AstChildren<Accessor> {
+        support::children(&self.syntax)
+    }
+    /// The `QuotedKey` children.
+    pub fn quoted_keys(&self) -> AstChildren<QuotedKey> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -1125,6 +1455,244 @@ impl Literal {
                 T![null],
             ],
         )
+    }
+}
+
+/// `MethodCall = receiver:Expr name:'ident' ArgList?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MethodCall {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for MethodCall {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::METHOD_CALL
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl MethodCall {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "receiver",
+            self.receiver(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+        probe.token("name", self.name(), &[T![ident] as u16]);
+        probe.node("arg_list", self.arg_list(), &[SyntaxKind::ARG_LIST as u16]);
+    }
+    /// The `Expr` child.
+    pub fn receiver(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    /// The token child.
+    pub fn name(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![ident])
+    }
+    /// The `ArgList` child.
+    pub fn arg_list(&self) -> Option<ArgList> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `Lambda = 'func' '(' (parameters:'ident' (',' parameters:'ident')*)? ')' '->' body:Expr`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Lambda {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for Lambda {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::LAMBDA
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl Lambda {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("func_token", self.func_token(), &[T![func] as u16]);
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.token("parameters", self.parameters(), &[T![ident] as u16]);
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token(
+            "thin_arrow_token",
+            self.thin_arrow_token(),
+            &[T![->] as u16],
+        );
+        probe.node(
+            "body",
+            self.body(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+    }
+    /// The token child.
+    pub fn func_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![func])
+    }
+    /// The token child.
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T!['('])
+    }
+    /// The token child.
+    pub fn parameters(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![ident])
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+    /// The token child.
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![')'])
+    }
+    /// The token child.
+    pub fn thin_arrow_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![->])
+    }
+    /// The `Expr` child.
+    pub fn body(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `Subquery = '(' Expr? Stage* ')'`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Subquery {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for Subquery {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::SUBQUERY
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl Subquery {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.node(
+            "expr",
+            self.expr(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+        probe.nodes(
+            "stages",
+            self.stages(),
+            &[
+                SyntaxKind::FILTER_STAGE as u16,
+                SyntaxKind::COLUMNS_STAGE as u16,
+                SyntaxKind::LET_STAGE as u16,
+                SyntaxKind::GROUP_STAGE as u16,
+                SyntaxKind::SORT_STAGE as u16,
+                SyntaxKind::LIMIT_STAGE as u16,
+                SyntaxKind::NOLIMIT_STAGE as u16,
+                SyntaxKind::PARSE_STAGE as u16,
+                SyntaxKind::LOOKUP_STAGE as u16,
+                SyntaxKind::DATASET_STAGE as u16,
+                SyntaxKind::SAVELOOKUP_STAGE as u16,
+                SyntaxKind::DATASOURCE_STAGE as u16,
+                SyntaxKind::JOIN_STAGE as u16,
+                SyntaxKind::UNION_STAGE as u16,
+                SyntaxKind::TRANSPOSE_STAGE as u16,
+                SyntaxKind::COMPARE_STAGE as u16,
+                SyntaxKind::TOP_STAGE as u16,
+                SyntaxKind::UNKNOWN_STAGE as u16,
+            ],
+        );
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
+    /// The token child.
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T!['('])
+    }
+    /// The `Expr` child.
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    /// The `Stage` children.
+    pub fn stages(&self) -> AstChildren<Stage> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![')'])
     }
 }
 
@@ -1255,7 +1823,7 @@ impl From<Literal> for FieldArg {
     }
 }
 
-/// `ArgList = '(' (Expr (',' Expr)*)? ')'`
+/// `ArgList = '(' (Expr WhereClause? (',' Expr WhereClause?)*)? ')'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ArgList {
     syntax: SyntaxNode,
@@ -1296,7 +1864,15 @@ impl ArgList {
                 SyntaxKind::REGEX_SHORTHAND as u16,
                 SyntaxKind::FIELD as u16,
                 SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
             ],
+        );
+        probe.nodes(
+            "where_clauses",
+            self.where_clauses(),
+            &[SyntaxKind::WHERE_CLAUSE as u16],
         );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
@@ -1309,6 +1885,10 @@ impl ArgList {
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
     }
+    /// The `WhereClause` children.
+    pub fn where_clauses(&self) -> AstChildren<WhereClause> {
+        support::children(&self.syntax)
+    }
     /// The token child.
     pub fn comma_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![,])
@@ -1316,6 +1896,63 @@ impl ArgList {
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
+    }
+}
+
+/// `WhereClause = 'where' Expr`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WhereClause {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for WhereClause {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::WHERE_CLAUSE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl WhereClause {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("where_token", self.where_token(), &[T![where] as u16]);
+        probe.node(
+            "expr",
+            self.expr(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+    }
+    /// The token child.
+    pub fn where_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![where])
+    }
+    /// The `Expr` child.
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
     }
 }
 
@@ -1374,6 +2011,1700 @@ impl Accessor {
     /// The token child.
     pub fn r_brack_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![']'])
+    }
+}
+
+/// `QuotedKey = 'string' | 'raw_string' | 'triple_string'`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct QuotedKey {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for QuotedKey {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::QUOTED_KEY
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl QuotedKey {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
+        probe.token(
+            "raw_string_token",
+            self.raw_string_token(),
+            &[T![raw_string] as u16],
+        );
+        probe.token(
+            "triple_string_token",
+            self.triple_string_token(),
+            &[T![triple_string] as u16],
+        );
+    }
+    /// The token child.
+    pub fn string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![string])
+    }
+    /// The token child.
+    pub fn raw_string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![raw_string])
+    }
+    /// The token child.
+    pub fn triple_string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![triple_string])
+    }
+}
+
+/// `FilterStage = '|' 'command' Expr`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FilterStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for FilterStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::FILTER_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl FilterStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.node(
+            "expr",
+            self.expr(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `Expr` child.
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `ColumnsStage = '|' 'command' Assignment (',' Assignment)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ColumnsStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for ColumnsStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::COLUMNS_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl ColumnsStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes(
+            "assignments",
+            self.assignments(),
+            &[SyntaxKind::ASSIGNMENT as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `Assignment` children.
+    pub fn assignments(&self) -> AstChildren<Assignment> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+}
+
+/// `LetStage = '|' 'command' Assignment (',' Assignment)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LetStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for LetStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::LET_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl LetStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes(
+            "assignments",
+            self.assignments(),
+            &[SyntaxKind::ASSIGNMENT as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `Assignment` children.
+    pub fn assignments(&self) -> AstChildren<Assignment> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+}
+
+/// `GroupStage = '|' 'command' (Assignment (',' Assignment)*)? ByClause?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct GroupStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for GroupStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::GROUP_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl GroupStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes(
+            "assignments",
+            self.assignments(),
+            &[SyntaxKind::ASSIGNMENT as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.node(
+            "by_clause",
+            self.by_clause(),
+            &[SyntaxKind::BY_CLAUSE as u16],
+        );
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `Assignment` children.
+    pub fn assignments(&self) -> AstChildren<Assignment> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+    /// The `ByClause` child.
+    pub fn by_clause(&self) -> Option<ByClause> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `SortStage = '|' 'command' SortKey (',' SortKey)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SortStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for SortStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::SORT_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl SortStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes(
+            "sort_keys",
+            self.sort_keys(),
+            &[SyntaxKind::SORT_KEY as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `SortKey` children.
+    pub fn sort_keys(&self) -> AstChildren<SortKey> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+}
+
+/// `LimitStage = '|' 'command' 'number'?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LimitStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for LimitStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::LIMIT_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl LimitStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The token child.
+    pub fn number_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![number])
+    }
+}
+
+/// `NolimitStage = '|' 'command'`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NolimitStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for NolimitStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::NOLIMIT_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl NolimitStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+}
+
+/// `ParseStage = '|' 'command' (Literal | FromClause)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ParseStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for ParseStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::PARSE_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl ParseStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes("literals", self.literals(), &[SyntaxKind::LITERAL as u16]);
+        probe.nodes(
+            "from_clauses",
+            self.from_clauses(),
+            &[SyntaxKind::FROM_CLAUSE as u16],
+        );
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `Literal` children.
+    pub fn literals(&self) -> AstChildren<Literal> {
+        support::children(&self.syntax)
+    }
+    /// The `FromClause` children.
+    pub fn from_clauses(&self) -> AstChildren<FromClause> {
+        support::children(&self.syntax)
+    }
+}
+
+/// `LookupStage = '|' 'command' LookupColumn (',' LookupColumn)* 'from' SourceName LookupBy?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LookupStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for LookupStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::LOOKUP_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl LookupStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes(
+            "lookup_columns",
+            self.lookup_columns(),
+            &[SyntaxKind::LOOKUP_COLUMN as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("from_token", self.from_token(), &[T![from] as u16]);
+        probe.node(
+            "source_name",
+            self.source_name(),
+            &[SyntaxKind::SOURCE_NAME as u16],
+        );
+        probe.node(
+            "lookup_by",
+            self.lookup_by(),
+            &[SyntaxKind::LOOKUP_BY as u16],
+        );
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `LookupColumn` children.
+    pub fn lookup_columns(&self) -> AstChildren<LookupColumn> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+    /// The token child.
+    pub fn from_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![from])
+    }
+    /// The `SourceName` child.
+    pub fn source_name(&self) -> Option<SourceName> {
+        support::child(&self.syntax)
+    }
+    /// The `LookupBy` child.
+    pub fn lookup_by(&self) -> Option<LookupBy> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `DatasetStage = '|' 'command' SourceName`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DatasetStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for DatasetStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::DATASET_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl DatasetStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.node(
+            "source_name",
+            self.source_name(),
+            &[SyntaxKind::SOURCE_NAME as u16],
+        );
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `SourceName` child.
+    pub fn source_name(&self) -> Option<SourceName> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `SavelookupStage = '|' 'command' SourceName (',' SourceName)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SavelookupStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for SavelookupStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::SAVELOOKUP_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl SavelookupStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes(
+            "source_names",
+            self.source_names(),
+            &[SyntaxKind::SOURCE_NAME as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `SourceName` children.
+    pub fn source_names(&self) -> AstChildren<SourceName> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+}
+
+/// `DatasourceStage = '|' 'command' (SourceName | 'from')*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DatasourceStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for DatasourceStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::DATASOURCE_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl DatasourceStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes(
+            "source_names",
+            self.source_names(),
+            &[SyntaxKind::SOURCE_NAME as u16],
+        );
+        probe.token("from_token", self.from_token(), &[T![from] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `SourceName` children.
+    pub fn source_names(&self) -> AstChildren<SourceName> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn from_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![from])
+    }
+}
+
+/// `JoinStage = '|' 'join_kind'* 'command' Branch (',' Branch)* OnClause?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct JoinStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for JoinStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::JOIN_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl JoinStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token(
+            "join_kind_token",
+            self.join_kind_token(),
+            &[T![join_kind] as u16],
+        );
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes("branches", self.branches(), &[SyntaxKind::BRANCH as u16]);
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.node(
+            "on_clause",
+            self.on_clause(),
+            &[SyntaxKind::ON_CLAUSE as u16],
+        );
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn join_kind_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![join_kind])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `Branch` children.
+    pub fn branches(&self) -> AstChildren<Branch> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+    /// The `OnClause` child.
+    pub fn on_clause(&self) -> Option<OnClause> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `UnionStage = '|' 'command' Branch (',' Branch)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnionStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for UnionStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::UNION_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl UnionStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.nodes("branches", self.branches(), &[SyntaxKind::BRANCH as u16]);
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `Branch` children.
+    pub fn branches(&self) -> AstChildren<Branch> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+}
+
+/// `TransposeStage = '|' 'command' Expr OnClause? 'with_totals'? ('limit' 'number')?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TransposeStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for TransposeStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::TRANSPOSE_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl TransposeStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.node(
+            "expr",
+            self.expr(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+        probe.node(
+            "on_clause",
+            self.on_clause(),
+            &[SyntaxKind::ON_CLAUSE as u16],
+        );
+        probe.token(
+            "with_totals_token",
+            self.with_totals_token(),
+            &[T![with_totals] as u16],
+        );
+        probe.token("limit_token", self.limit_token(), &[T![limit] as u16]);
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `Expr` child.
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    /// The `OnClause` child.
+    pub fn on_clause(&self) -> Option<OnClause> {
+        support::child(&self.syntax)
+    }
+    /// The token child.
+    pub fn with_totals_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![with_totals])
+    }
+    /// The token child.
+    pub fn limit_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![limit])
+    }
+    /// The token child.
+    pub fn number_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![number])
+    }
+}
+
+/// `CompareStage = '|' 'command' Assignment`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CompareStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for CompareStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::COMPARE_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl CompareStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.node(
+            "assignment",
+            self.assignment(),
+            &[SyntaxKind::ASSIGNMENT as u16],
+        );
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The `Assignment` child.
+    pub fn assignment(&self) -> Option<Assignment> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `TopStage = '|' 'command' 'number' Assignment (',' Assignment)* ByClause?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TopStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for TopStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::TOP_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl TopStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+        probe.nodes(
+            "assignments",
+            self.assignments(),
+            &[SyntaxKind::ASSIGNMENT as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.node(
+            "by_clause",
+            self.by_clause(),
+            &[SyntaxKind::BY_CLAUSE as u16],
+        );
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The token child.
+    pub fn number_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![number])
+    }
+    /// The `Assignment` children.
+    pub fn assignments(&self) -> AstChildren<Assignment> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+    /// The `ByClause` child.
+    pub fn by_clause(&self) -> Option<ByClause> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `UnknownStage = '|' 'command' 'skipped'*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnknownStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for UnknownStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::UNKNOWN_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl UnknownStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("pipe_token", self.pipe_token(), &[T![|] as u16]);
+        probe.token("command_token", self.command_token(), &[T![command] as u16]);
+        probe.token("skipped_token", self.skipped_token(), &[T![skipped] as u16]);
+    }
+    /// The token child.
+    pub fn pipe_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![|])
+    }
+    /// The token child.
+    pub fn command_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![command])
+    }
+    /// The token child.
+    pub fn skipped_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![skipped])
+    }
+}
+
+/// `Assignment = (name:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') '=')? value:Expr`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Assignment {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for Assignment {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::ASSIGNMENT
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl Assignment {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "name",
+            self.name(),
+            &[
+                T![ident] as u16,
+                T![backtick] as u16,
+                T![string] as u16,
+                T![raw_string] as u16,
+                T![triple_string] as u16,
+            ],
+        );
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+    }
+    /// The token child.
+    pub fn name(&self) -> Option<SyntaxToken> {
+        support::token_in(
+            &self.syntax,
+            &[
+                T![ident],
+                T![backtick],
+                T![string],
+                T![raw_string],
+                T![triple_string],
+            ],
+        )
+    }
+    /// The token child.
+    pub fn eq_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![=])
+    }
+    /// The `Expr` child.
+    pub fn value(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `ByClause = 'by' Assignment (',' Assignment)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ByClause {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for ByClause {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::BY_CLAUSE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl ByClause {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("by_token", self.by_token(), &[T![by] as u16]);
+        probe.nodes(
+            "assignments",
+            self.assignments(),
+            &[SyntaxKind::ASSIGNMENT as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
+    /// The token child.
+    pub fn by_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![by])
+    }
+    /// The `Assignment` children.
+    pub fn assignments(&self) -> AstChildren<Assignment> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+}
+
+/// `SortKey = sign:('+' | '-')? Expr 'direction'?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SortKey {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for SortKey {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::SORT_KEY
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl SortKey {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("sign", self.sign(), &[T![+] as u16, T![-] as u16]);
+        probe.node(
+            "expr",
+            self.expr(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+        probe.token(
+            "direction_token",
+            self.direction_token(),
+            &[T![direction] as u16],
+        );
+    }
+    /// The token child.
+    pub fn sign(&self) -> Option<SyntaxToken> {
+        support::token_in(&self.syntax, &[T![+], T![-]])
+    }
+    /// The `Expr` child.
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    /// The token child.
+    pub fn direction_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![direction])
+    }
+}
+
+/// `FromClause = 'from' Expr`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FromClause {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for FromClause {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::FROM_CLAUSE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl FromClause {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("from_token", self.from_token(), &[T![from] as u16]);
+        probe.node(
+            "expr",
+            self.expr(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+    }
+    /// The token child.
+    pub fn from_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![from])
+    }
+    /// The `Expr` child.
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `LookupColumn = (name:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') '=')? column:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string')`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LookupColumn {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for LookupColumn {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::LOOKUP_COLUMN
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl LookupColumn {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "name",
+            self.name(),
+            &[
+                T![ident] as u16,
+                T![backtick] as u16,
+                T![string] as u16,
+                T![raw_string] as u16,
+                T![triple_string] as u16,
+            ],
+        );
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.token(
+            "column",
+            self.column(),
+            &[
+                T![ident] as u16,
+                T![backtick] as u16,
+                T![string] as u16,
+                T![raw_string] as u16,
+                T![triple_string] as u16,
+            ],
+        );
+    }
+    /// The token child.
+    pub fn name(&self) -> Option<SyntaxToken> {
+        support::token_in(
+            &self.syntax,
+            &[
+                T![ident],
+                T![backtick],
+                T![string],
+                T![raw_string],
+                T![triple_string],
+            ],
+        )
+    }
+    /// The token child.
+    pub fn eq_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![=])
+    }
+    /// The token child.
+    pub fn column(&self) -> Option<SyntaxToken> {
+        support::token_in(
+            &self.syntax,
+            &[
+                T![ident],
+                T![backtick],
+                T![string],
+                T![raw_string],
+                T![triple_string],
+            ],
+        )
+    }
+}
+
+/// `SourceName = 'string' | 'raw_string' | 'triple_string' | ('ident' | 'number' | 'bad_number' | '-')*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SourceName {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for SourceName {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::SOURCE_NAME
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl SourceName {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
+        probe.token(
+            "raw_string_token",
+            self.raw_string_token(),
+            &[T![raw_string] as u16],
+        );
+        probe.token(
+            "triple_string_token",
+            self.triple_string_token(),
+            &[T![triple_string] as u16],
+        );
+        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+        probe.token(
+            "bad_number_token",
+            self.bad_number_token(),
+            &[T![bad_number] as u16],
+        );
+        probe.token("minus_token", self.minus_token(), &[T![-] as u16]);
+    }
+    /// The token child.
+    pub fn string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![string])
+    }
+    /// The token child.
+    pub fn raw_string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![raw_string])
+    }
+    /// The token child.
+    pub fn triple_string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![triple_string])
+    }
+    /// The token child.
+    pub fn ident_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![ident])
+    }
+    /// The token child.
+    pub fn number_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![number])
+    }
+    /// The token child.
+    pub fn bad_number_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![bad_number])
+    }
+    /// The token child.
+    pub fn minus_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![-])
+    }
+}
+
+/// `LookupBy = 'by' LookupKey (',' LookupKey)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LookupBy {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for LookupBy {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::LOOKUP_BY
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl LookupBy {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("by_token", self.by_token(), &[T![by] as u16]);
+        probe.nodes(
+            "lookup_keys",
+            self.lookup_keys(),
+            &[SyntaxKind::LOOKUP_KEY as u16],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
+    /// The token child.
+    pub fn by_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![by])
+    }
+    /// The `LookupKey` children.
+    pub fn lookup_keys(&self) -> AstChildren<LookupKey> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+}
+
+/// `Branch = (name:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') '=')? '(' Expr? Stage* ')'`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Branch {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for Branch {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::BRANCH
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl Branch {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "name",
+            self.name(),
+            &[
+                T![ident] as u16,
+                T![backtick] as u16,
+                T![string] as u16,
+                T![raw_string] as u16,
+                T![triple_string] as u16,
+            ],
+        );
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.node(
+            "expr",
+            self.expr(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+        probe.nodes(
+            "stages",
+            self.stages(),
+            &[
+                SyntaxKind::FILTER_STAGE as u16,
+                SyntaxKind::COLUMNS_STAGE as u16,
+                SyntaxKind::LET_STAGE as u16,
+                SyntaxKind::GROUP_STAGE as u16,
+                SyntaxKind::SORT_STAGE as u16,
+                SyntaxKind::LIMIT_STAGE as u16,
+                SyntaxKind::NOLIMIT_STAGE as u16,
+                SyntaxKind::PARSE_STAGE as u16,
+                SyntaxKind::LOOKUP_STAGE as u16,
+                SyntaxKind::DATASET_STAGE as u16,
+                SyntaxKind::SAVELOOKUP_STAGE as u16,
+                SyntaxKind::DATASOURCE_STAGE as u16,
+                SyntaxKind::JOIN_STAGE as u16,
+                SyntaxKind::UNION_STAGE as u16,
+                SyntaxKind::TRANSPOSE_STAGE as u16,
+                SyntaxKind::COMPARE_STAGE as u16,
+                SyntaxKind::TOP_STAGE as u16,
+                SyntaxKind::UNKNOWN_STAGE as u16,
+            ],
+        );
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
+    /// The token child.
+    pub fn name(&self) -> Option<SyntaxToken> {
+        support::token_in(
+            &self.syntax,
+            &[
+                T![ident],
+                T![backtick],
+                T![string],
+                T![raw_string],
+                T![triple_string],
+            ],
+        )
+    }
+    /// The token child.
+    pub fn eq_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![=])
+    }
+    /// The token child.
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T!['('])
+    }
+    /// The `Expr` child.
+    pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    /// The `Stage` children.
+    pub fn stages(&self) -> AstChildren<Stage> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![')'])
+    }
+}
+
+/// `OnClause = 'on' Expr (',' Expr)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OnClause {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for OnClause {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::ON_CLAUSE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl OnClause {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("on_token", self.on_token(), &[T![on] as u16]);
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
+    /// The token child.
+    pub fn on_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![on])
+    }
+    /// The `Expr` children.
+    pub fn exprs(&self) -> AstChildren<Expr> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
+}
+
+/// `LookupKey = column:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') (operator:('=' | '==' | 'eq_anycase') 'lookup_modifier'? value:Expr)?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LookupKey {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for LookupKey {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::LOOKUP_KEY
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl LookupKey {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token(
+            "column",
+            self.column(),
+            &[
+                T![ident] as u16,
+                T![backtick] as u16,
+                T![string] as u16,
+                T![raw_string] as u16,
+                T![triple_string] as u16,
+            ],
+        );
+        probe.token(
+            "operator",
+            self.operator(),
+            &[T![=] as u16, T![==] as u16, T![eq_anycase] as u16],
+        );
+        probe.token(
+            "lookup_modifier_token",
+            self.lookup_modifier_token(),
+            &[T![lookup_modifier] as u16],
+        );
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::TERNARY_EXPR as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::ADD_EXPR as u16,
+                SyntaxKind::MUL_EXPR as u16,
+                SyntaxKind::PREFIX_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::FIELD_SET as u16,
+                SyntaxKind::CALL as u16,
+                SyntaxKind::ALL_FIELDS as u16,
+                SyntaxKind::SHORTCUT_FIELD as u16,
+                SyntaxKind::REGEX_SHORTHAND as u16,
+                SyntaxKind::FIELD as u16,
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::METHOD_CALL as u16,
+                SyntaxKind::LAMBDA as u16,
+                SyntaxKind::SUBQUERY as u16,
+            ],
+        );
+    }
+    /// The token child.
+    pub fn column(&self) -> Option<SyntaxToken> {
+        support::token_in(
+            &self.syntax,
+            &[
+                T![ident],
+                T![backtick],
+                T![string],
+                T![raw_string],
+                T![triple_string],
+            ],
+        )
+    }
+    /// The token child.
+    pub fn operator(&self) -> Option<SyntaxToken> {
+        support::token_in(&self.syntax, &[T![=], T![==], T![eq_anycase]])
+    }
+    /// The token child.
+    pub fn lookup_modifier_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![lookup_modifier])
+    }
+    /// The `Expr` child.
+    pub fn value(&self) -> Option<Expr> {
+        support::child(&self.syntax)
     }
 }
 
@@ -1537,6 +3868,36 @@ impl Literal {
     }
 }
 
+impl MethodCall {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "MethodCall", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Lambda {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Lambda", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Subquery {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Subquery", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 impl List {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
@@ -1557,10 +3918,310 @@ impl ArgList {
     }
 }
 
+impl WhereClause {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "WhereClause", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 impl Accessor {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
             let mut probe = Probe::new(node, "Accessor", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl QuotedKey {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "QuotedKey", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FilterStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FilterStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ColumnsStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ColumnsStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl LetStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "LetStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl GroupStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "GroupStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl SortStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SortStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl LimitStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "LimitStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl NolimitStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "NolimitStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ParseStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ParseStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl LookupStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "LookupStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl DatasetStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "DatasetStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl SavelookupStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SavelookupStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl DatasourceStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "DatasourceStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl JoinStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "JoinStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl UnionStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "UnionStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl TransposeStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "TransposeStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl CompareStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "CompareStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl TopStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "TopStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl UnknownStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "UnknownStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Assignment {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Assignment", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl ByClause {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ByClause", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl SortKey {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SortKey", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FromClause {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FromClause", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl LookupColumn {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "LookupColumn", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl SourceName {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "SourceName", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl LookupBy {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "LookupBy", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Branch {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Branch", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl OnClause {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "OnClause", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl LookupKey {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "LookupKey", grammar);
             it.probe(&mut probe);
             probe.finish(visits);
         }
@@ -1585,9 +4246,42 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     RegexShorthand::exercise_node,
     Field::exercise_node,
     Literal::exercise_node,
+    MethodCall::exercise_node,
+    Lambda::exercise_node,
+    Subquery::exercise_node,
     List::exercise_node,
     ArgList::exercise_node,
+    WhereClause::exercise_node,
     Accessor::exercise_node,
+    QuotedKey::exercise_node,
+    FilterStage::exercise_node,
+    ColumnsStage::exercise_node,
+    LetStage::exercise_node,
+    GroupStage::exercise_node,
+    SortStage::exercise_node,
+    LimitStage::exercise_node,
+    NolimitStage::exercise_node,
+    ParseStage::exercise_node,
+    LookupStage::exercise_node,
+    DatasetStage::exercise_node,
+    SavelookupStage::exercise_node,
+    DatasourceStage::exercise_node,
+    JoinStage::exercise_node,
+    UnionStage::exercise_node,
+    TransposeStage::exercise_node,
+    CompareStage::exercise_node,
+    TopStage::exercise_node,
+    UnknownStage::exercise_node,
+    Assignment::exercise_node,
+    ByClause::exercise_node,
+    SortKey::exercise_node,
+    FromClause::exercise_node,
+    LookupColumn::exercise_node,
+    SourceName::exercise_node,
+    LookupBy::exercise_node,
+    Branch::exercise_node,
+    OnClause::exercise_node,
+    LookupKey::exercise_node,
 ];
 
 /// Reads every accessor of every typed node in `root`'s tree, checks each
@@ -1609,24 +4303,49 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::QUERY as u16,
         name: "Query",
-        text: "Expr?",
-        rule: Rule::Opt(&Rule::Alt(&[
-            Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
-            Rule::Kind(SyntaxKind::OR_EXPR as u16),
-            Rule::Kind(SyntaxKind::AND_EXPR as u16),
-            Rule::Kind(SyntaxKind::COMPARISON as u16),
-            Rule::Kind(SyntaxKind::ADD_EXPR as u16),
-            Rule::Kind(SyntaxKind::MUL_EXPR as u16),
-            Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
-            Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
-            Rule::Kind(SyntaxKind::FIELD_SET as u16),
-            Rule::Kind(SyntaxKind::CALL as u16),
-            Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
-            Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
-            Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
-            Rule::Kind(SyntaxKind::FIELD as u16),
-            Rule::Kind(SyntaxKind::LITERAL as u16),
-        ])),
+        text: "Expr? Stage*",
+        rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ])),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::FILTER_STAGE as u16),
+                Rule::Kind(SyntaxKind::COLUMNS_STAGE as u16),
+                Rule::Kind(SyntaxKind::LET_STAGE as u16),
+                Rule::Kind(SyntaxKind::GROUP_STAGE as u16),
+                Rule::Kind(SyntaxKind::SORT_STAGE as u16),
+                Rule::Kind(SyntaxKind::LIMIT_STAGE as u16),
+                Rule::Kind(SyntaxKind::NOLIMIT_STAGE as u16),
+                Rule::Kind(SyntaxKind::PARSE_STAGE as u16),
+                Rule::Kind(SyntaxKind::LOOKUP_STAGE as u16),
+                Rule::Kind(SyntaxKind::DATASET_STAGE as u16),
+                Rule::Kind(SyntaxKind::SAVELOOKUP_STAGE as u16),
+                Rule::Kind(SyntaxKind::DATASOURCE_STAGE as u16),
+                Rule::Kind(SyntaxKind::JOIN_STAGE as u16),
+                Rule::Kind(SyntaxKind::UNION_STAGE as u16),
+                Rule::Kind(SyntaxKind::TRANSPOSE_STAGE as u16),
+                Rule::Kind(SyntaxKind::COMPARE_STAGE as u16),
+                Rule::Kind(SyntaxKind::TOP_STAGE as u16),
+                Rule::Kind(SyntaxKind::UNKNOWN_STAGE as u16),
+            ])),
+        ]),
     },
     NodeRule {
         kind: SyntaxKind::TERNARY_EXPR as u16,
@@ -1649,6 +4368,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
             Rule::Kind(T![?] as u16),
             Rule::Alt(&[
@@ -1667,6 +4389,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
             Rule::Kind(T![:] as u16),
             Rule::Alt(&[
@@ -1685,6 +4410,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
         ]),
     },
@@ -1709,6 +4437,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
             Rule::Rep(&Rule::Seq(&[
                 Rule::Alt(&[Rule::Kind(T![or] as u16), Rule::Kind(T![||] as u16)]),
@@ -1728,6 +4459,9 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                     Rule::Kind(SyntaxKind::FIELD as u16),
                     Rule::Kind(SyntaxKind::LITERAL as u16),
+                    Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                    Rule::Kind(SyntaxKind::LAMBDA as u16),
+                    Rule::Kind(SyntaxKind::SUBQUERY as u16),
                 ]),
             ])),
         ]),
@@ -1753,6 +4487,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
             Rule::Rep(&Rule::Seq(&[
                 Rule::Opt(&Rule::Alt(&[
@@ -1775,6 +4512,9 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                     Rule::Kind(SyntaxKind::FIELD as u16),
                     Rule::Kind(SyntaxKind::LITERAL as u16),
+                    Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                    Rule::Kind(SyntaxKind::LAMBDA as u16),
+                    Rule::Kind(SyntaxKind::SUBQUERY as u16),
                 ]),
             ])),
         ]),
@@ -1800,6 +4540,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
             Rule::Opt(&Rule::Kind(T![not] as u16)),
             Rule::Alt(&[
@@ -1836,6 +4579,9 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                     Rule::Kind(SyntaxKind::FIELD as u16),
                     Rule::Kind(SyntaxKind::LITERAL as u16),
+                    Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                    Rule::Kind(SyntaxKind::LAMBDA as u16),
+                    Rule::Kind(SyntaxKind::SUBQUERY as u16),
                 ]),
                 Rule::Kind(SyntaxKind::LIST as u16),
             ]),
@@ -1862,6 +4608,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
             Rule::Rep(&Rule::Seq(&[
                 Rule::Alt(&[Rule::Kind(T![+] as u16), Rule::Kind(T![-] as u16)]),
@@ -1881,6 +4630,9 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                     Rule::Kind(SyntaxKind::FIELD as u16),
                     Rule::Kind(SyntaxKind::LITERAL as u16),
+                    Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                    Rule::Kind(SyntaxKind::LAMBDA as u16),
+                    Rule::Kind(SyntaxKind::SUBQUERY as u16),
                 ]),
             ])),
         ]),
@@ -1906,6 +4658,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
             Rule::Rep(&Rule::Seq(&[
                 Rule::Alt(&[
@@ -1929,6 +4684,9 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                     Rule::Kind(SyntaxKind::FIELD as u16),
                     Rule::Kind(SyntaxKind::LITERAL as u16),
+                    Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                    Rule::Kind(SyntaxKind::LAMBDA as u16),
+                    Rule::Kind(SyntaxKind::SUBQUERY as u16),
                 ]),
             ])),
         ]),
@@ -1936,12 +4694,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::PREFIX_EXPR as u16,
         name: "PrefixExpr",
-        text: "operator:('!' | 'not' | '-') operand:Expr",
+        text: "operator:('!' | 'not' | '-' | '+') operand:Expr",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![!] as u16),
                 Rule::Kind(T![not] as u16),
                 Rule::Kind(T![-] as u16),
+                Rule::Kind(T![+] as u16),
             ]),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
@@ -1959,6 +4718,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
         ]),
     },
@@ -1984,6 +4746,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                 Rule::Kind(SyntaxKind::FIELD as u16),
                 Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
             ]),
             Rule::Kind(T![')'] as u16),
         ]),
@@ -2040,14 +4805,18 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::FIELD as u16,
         name: "Field",
-        text: "name:('ident' | 'backtick') (Accessor tail:'ident'?)*",
+        text: "'dollar'? name:('ident' | 'backtick') ((Accessor | QuotedKey) tail:'ident'?)*",
         rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Kind(T![dollar] as u16)),
             Rule::Alt(&[
                 Rule::Kind(T![ident] as u16),
                 Rule::Kind(T![backtick] as u16),
             ]),
             Rule::Rep(&Rule::Seq(&[
-                Rule::Kind(SyntaxKind::ACCESSOR as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::ACCESSOR as u16),
+                    Rule::Kind(SyntaxKind::QUOTED_KEY as u16),
+                ]),
                 Rule::Opt(&Rule::Kind(T![ident] as u16)),
             ])),
         ]),
@@ -2070,6 +4839,122 @@ pub static RULES: &[NodeRule] = &[
         ]),
     },
     NodeRule {
+        kind: SyntaxKind::METHOD_CALL as u16,
+        name: "MethodCall",
+        text: "receiver:Expr name:'ident' ArgList?",
+        rule: Rule::Seq(&[
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ]),
+            Rule::Kind(T![ident] as u16),
+            Rule::Opt(&Rule::Kind(SyntaxKind::ARG_LIST as u16)),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::LAMBDA as u16,
+        name: "Lambda",
+        text: "'func' '(' (parameters:'ident' (',' parameters:'ident')*)? ')' '->' body:Expr",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![func] as u16),
+            Rule::Kind(T!['('] as u16),
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Kind(T![ident] as u16),
+                Rule::Rep(&Rule::Seq(&[
+                    Rule::Kind(T![,] as u16),
+                    Rule::Kind(T![ident] as u16),
+                ])),
+            ])),
+            Rule::Kind(T![')'] as u16),
+            Rule::Kind(T![->] as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ]),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::SUBQUERY as u16,
+        name: "Subquery",
+        text: "'(' Expr? Stage* ')'",
+        rule: Rule::Seq(&[
+            Rule::Kind(T!['('] as u16),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ])),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::FILTER_STAGE as u16),
+                Rule::Kind(SyntaxKind::COLUMNS_STAGE as u16),
+                Rule::Kind(SyntaxKind::LET_STAGE as u16),
+                Rule::Kind(SyntaxKind::GROUP_STAGE as u16),
+                Rule::Kind(SyntaxKind::SORT_STAGE as u16),
+                Rule::Kind(SyntaxKind::LIMIT_STAGE as u16),
+                Rule::Kind(SyntaxKind::NOLIMIT_STAGE as u16),
+                Rule::Kind(SyntaxKind::PARSE_STAGE as u16),
+                Rule::Kind(SyntaxKind::LOOKUP_STAGE as u16),
+                Rule::Kind(SyntaxKind::DATASET_STAGE as u16),
+                Rule::Kind(SyntaxKind::SAVELOOKUP_STAGE as u16),
+                Rule::Kind(SyntaxKind::DATASOURCE_STAGE as u16),
+                Rule::Kind(SyntaxKind::JOIN_STAGE as u16),
+                Rule::Kind(SyntaxKind::UNION_STAGE as u16),
+                Rule::Kind(SyntaxKind::TRANSPOSE_STAGE as u16),
+                Rule::Kind(SyntaxKind::COMPARE_STAGE as u16),
+                Rule::Kind(SyntaxKind::TOP_STAGE as u16),
+                Rule::Kind(SyntaxKind::UNKNOWN_STAGE as u16),
+            ])),
+            Rule::Kind(T![')'] as u16),
+        ]),
+    },
+    NodeRule {
         kind: SyntaxKind::LIST as u16,
         name: "List",
         text: "'(' Literal (',' Literal)* ')'",
@@ -2086,7 +4971,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::ARG_LIST as u16,
         name: "ArgList",
-        text: "'(' (Expr (',' Expr)*)? ')'",
+        text: "'(' (Expr WhereClause? (',' Expr WhereClause?)*)? ')'",
         rule: Rule::Seq(&[
             Rule::Kind(T!['('] as u16),
             Rule::Opt(&Rule::Seq(&[
@@ -2106,7 +4991,11 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                     Rule::Kind(SyntaxKind::FIELD as u16),
                     Rule::Kind(SyntaxKind::LITERAL as u16),
+                    Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                    Rule::Kind(SyntaxKind::LAMBDA as u16),
+                    Rule::Kind(SyntaxKind::SUBQUERY as u16),
                 ]),
+                Rule::Opt(&Rule::Kind(SyntaxKind::WHERE_CLAUSE as u16)),
                 Rule::Rep(&Rule::Seq(&[
                     Rule::Kind(T![,] as u16),
                     Rule::Alt(&[
@@ -2125,10 +5014,42 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
                         Rule::Kind(SyntaxKind::FIELD as u16),
                         Rule::Kind(SyntaxKind::LITERAL as u16),
+                        Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                        Rule::Kind(SyntaxKind::LAMBDA as u16),
+                        Rule::Kind(SyntaxKind::SUBQUERY as u16),
                     ]),
+                    Rule::Opt(&Rule::Kind(SyntaxKind::WHERE_CLAUSE as u16)),
                 ])),
             ])),
             Rule::Kind(T![')'] as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::WHERE_CLAUSE as u16,
+        name: "WhereClause",
+        text: "'where' Expr",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![where] as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ]),
         ]),
     },
     NodeRule {
@@ -2145,6 +5066,603 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![triple_string] as u16),
             ]),
             Rule::Kind(T![']'] as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::QUOTED_KEY as u16,
+        name: "QuotedKey",
+        text: "'string' | 'raw_string' | 'triple_string'",
+        rule: Rule::Alt(&[
+            Rule::Kind(T![string] as u16),
+            Rule::Kind(T![raw_string] as u16),
+            Rule::Kind(T![triple_string] as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::FILTER_STAGE as u16,
+        name: "FilterStage",
+        text: "'|' 'command' Expr",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ]),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::COLUMNS_STAGE as u16,
+        name: "ColumnsStage",
+        text: "'|' 'command' Assignment (',' Assignment)*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::LET_STAGE as u16,
+        name: "LetStage",
+        text: "'|' 'command' Assignment (',' Assignment)*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::GROUP_STAGE as u16,
+        name: "GroupStage",
+        text: "'|' 'command' (Assignment (',' Assignment)*)? ByClause?",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+                Rule::Rep(&Rule::Seq(&[
+                    Rule::Kind(T![,] as u16),
+                    Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+                ])),
+            ])),
+            Rule::Opt(&Rule::Kind(SyntaxKind::BY_CLAUSE as u16)),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::SORT_STAGE as u16,
+        name: "SortStage",
+        text: "'|' 'command' SortKey (',' SortKey)*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(SyntaxKind::SORT_KEY as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::SORT_KEY as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::LIMIT_STAGE as u16,
+        name: "LimitStage",
+        text: "'|' 'command' 'number'?",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Opt(&Rule::Kind(T![number] as u16)),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::NOLIMIT_STAGE as u16,
+        name: "NolimitStage",
+        text: "'|' 'command'",
+        rule: Rule::Seq(&[Rule::Kind(T![|] as u16), Rule::Kind(T![command] as u16)]),
+    },
+    NodeRule {
+        kind: SyntaxKind::PARSE_STAGE as u16,
+        name: "ParseStage",
+        text: "'|' 'command' (Literal | FromClause)*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::FROM_CLAUSE as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::LOOKUP_STAGE as u16,
+        name: "LookupStage",
+        text: "'|' 'command' LookupColumn (',' LookupColumn)* 'from' SourceName LookupBy?",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(SyntaxKind::LOOKUP_COLUMN as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::LOOKUP_COLUMN as u16),
+            ])),
+            Rule::Kind(T![from] as u16),
+            Rule::Kind(SyntaxKind::SOURCE_NAME as u16),
+            Rule::Opt(&Rule::Kind(SyntaxKind::LOOKUP_BY as u16)),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::DATASET_STAGE as u16,
+        name: "DatasetStage",
+        text: "'|' 'command' SourceName",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(SyntaxKind::SOURCE_NAME as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::SAVELOOKUP_STAGE as u16,
+        name: "SavelookupStage",
+        text: "'|' 'command' SourceName (',' SourceName)*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(SyntaxKind::SOURCE_NAME as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::SOURCE_NAME as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::DATASOURCE_STAGE as u16,
+        name: "DatasourceStage",
+        text: "'|' 'command' (SourceName | 'from')*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::SOURCE_NAME as u16),
+                Rule::Kind(T![from] as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::JOIN_STAGE as u16,
+        name: "JoinStage",
+        text: "'|' 'join_kind'* 'command' Branch (',' Branch)* OnClause?",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Rep(&Rule::Kind(T![join_kind] as u16)),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(SyntaxKind::BRANCH as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::BRANCH as u16),
+            ])),
+            Rule::Opt(&Rule::Kind(SyntaxKind::ON_CLAUSE as u16)),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::UNION_STAGE as u16,
+        name: "UnionStage",
+        text: "'|' 'command' Branch (',' Branch)*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(SyntaxKind::BRANCH as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::BRANCH as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::TRANSPOSE_STAGE as u16,
+        name: "TransposeStage",
+        text: "'|' 'command' Expr OnClause? 'with_totals'? ('limit' 'number')?",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ]),
+            Rule::Opt(&Rule::Kind(SyntaxKind::ON_CLAUSE as u16)),
+            Rule::Opt(&Rule::Kind(T![with_totals] as u16)),
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Kind(T![limit] as u16),
+                Rule::Kind(T![number] as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::COMPARE_STAGE as u16,
+        name: "CompareStage",
+        text: "'|' 'command' Assignment",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::TOP_STAGE as u16,
+        name: "TopStage",
+        text: "'|' 'command' 'number' Assignment (',' Assignment)* ByClause?",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Kind(T![number] as u16),
+            Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            ])),
+            Rule::Opt(&Rule::Kind(SyntaxKind::BY_CLAUSE as u16)),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::UNKNOWN_STAGE as u16,
+        name: "UnknownStage",
+        text: "'|' 'command' 'skipped'*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![|] as u16),
+            Rule::Kind(T![command] as u16),
+            Rule::Rep(&Rule::Kind(T![skipped] as u16)),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::ASSIGNMENT as u16,
+        name: "Assignment",
+        text: "(name:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') '=')? value:Expr",
+        rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Alt(&[
+                    Rule::Kind(T![ident] as u16),
+                    Rule::Kind(T![backtick] as u16),
+                    Rule::Kind(T![string] as u16),
+                    Rule::Kind(T![raw_string] as u16),
+                    Rule::Kind(T![triple_string] as u16),
+                ]),
+                Rule::Kind(T![=] as u16),
+            ])),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ]),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::BY_CLAUSE as u16,
+        name: "ByClause",
+        text: "'by' Assignment (',' Assignment)*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![by] as u16),
+            Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::SORT_KEY as u16,
+        name: "SortKey",
+        text: "sign:('+' | '-')? Expr 'direction'?",
+        rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(T![+] as u16),
+                Rule::Kind(T![-] as u16),
+            ])),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ]),
+            Rule::Opt(&Rule::Kind(T![direction] as u16)),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::FROM_CLAUSE as u16,
+        name: "FromClause",
+        text: "'from' Expr",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![from] as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ]),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::LOOKUP_COLUMN as u16,
+        name: "LookupColumn",
+        text: "(name:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') '=')? column:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string')",
+        rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Alt(&[
+                    Rule::Kind(T![ident] as u16),
+                    Rule::Kind(T![backtick] as u16),
+                    Rule::Kind(T![string] as u16),
+                    Rule::Kind(T![raw_string] as u16),
+                    Rule::Kind(T![triple_string] as u16),
+                ]),
+                Rule::Kind(T![=] as u16),
+            ])),
+            Rule::Alt(&[
+                Rule::Kind(T![ident] as u16),
+                Rule::Kind(T![backtick] as u16),
+                Rule::Kind(T![string] as u16),
+                Rule::Kind(T![raw_string] as u16),
+                Rule::Kind(T![triple_string] as u16),
+            ]),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::SOURCE_NAME as u16,
+        name: "SourceName",
+        text: "'string' | 'raw_string' | 'triple_string' | ('ident' | 'number' | 'bad_number' | '-')*",
+        rule: Rule::Alt(&[
+            Rule::Kind(T![string] as u16),
+            Rule::Kind(T![raw_string] as u16),
+            Rule::Kind(T![triple_string] as u16),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(T![ident] as u16),
+                Rule::Kind(T![number] as u16),
+                Rule::Kind(T![bad_number] as u16),
+                Rule::Kind(T![-] as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::LOOKUP_BY as u16,
+        name: "LookupBy",
+        text: "'by' LookupKey (',' LookupKey)*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![by] as u16),
+            Rule::Kind(SyntaxKind::LOOKUP_KEY as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Kind(SyntaxKind::LOOKUP_KEY as u16),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::BRANCH as u16,
+        name: "Branch",
+        text: "(name:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') '=')? '(' Expr? Stage* ')'",
+        rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Alt(&[
+                    Rule::Kind(T![ident] as u16),
+                    Rule::Kind(T![backtick] as u16),
+                    Rule::Kind(T![string] as u16),
+                    Rule::Kind(T![raw_string] as u16),
+                    Rule::Kind(T![triple_string] as u16),
+                ]),
+                Rule::Kind(T![=] as u16),
+            ])),
+            Rule::Kind(T!['('] as u16),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ])),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::FILTER_STAGE as u16),
+                Rule::Kind(SyntaxKind::COLUMNS_STAGE as u16),
+                Rule::Kind(SyntaxKind::LET_STAGE as u16),
+                Rule::Kind(SyntaxKind::GROUP_STAGE as u16),
+                Rule::Kind(SyntaxKind::SORT_STAGE as u16),
+                Rule::Kind(SyntaxKind::LIMIT_STAGE as u16),
+                Rule::Kind(SyntaxKind::NOLIMIT_STAGE as u16),
+                Rule::Kind(SyntaxKind::PARSE_STAGE as u16),
+                Rule::Kind(SyntaxKind::LOOKUP_STAGE as u16),
+                Rule::Kind(SyntaxKind::DATASET_STAGE as u16),
+                Rule::Kind(SyntaxKind::SAVELOOKUP_STAGE as u16),
+                Rule::Kind(SyntaxKind::DATASOURCE_STAGE as u16),
+                Rule::Kind(SyntaxKind::JOIN_STAGE as u16),
+                Rule::Kind(SyntaxKind::UNION_STAGE as u16),
+                Rule::Kind(SyntaxKind::TRANSPOSE_STAGE as u16),
+                Rule::Kind(SyntaxKind::COMPARE_STAGE as u16),
+                Rule::Kind(SyntaxKind::TOP_STAGE as u16),
+                Rule::Kind(SyntaxKind::UNKNOWN_STAGE as u16),
+            ])),
+            Rule::Kind(T![')'] as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::ON_CLAUSE as u16,
+        name: "OnClause",
+        text: "'on' Expr (',' Expr)*",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![on] as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                Rule::Kind(SyntaxKind::CALL as u16),
+                Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                Rule::Kind(SyntaxKind::FIELD as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                Rule::Kind(SyntaxKind::LAMBDA as u16),
+                Rule::Kind(SyntaxKind::SUBQUERY as u16),
+            ]),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                    Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                    Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                    Rule::Kind(SyntaxKind::COMPARISON as u16),
+                    Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                    Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                    Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                    Rule::Kind(SyntaxKind::CALL as u16),
+                    Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                    Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                    Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                    Rule::Kind(SyntaxKind::FIELD as u16),
+                    Rule::Kind(SyntaxKind::LITERAL as u16),
+                    Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                    Rule::Kind(SyntaxKind::LAMBDA as u16),
+                    Rule::Kind(SyntaxKind::SUBQUERY as u16),
+                ]),
+            ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::LOOKUP_KEY as u16,
+        name: "LookupKey",
+        text: "column:('ident' | 'backtick' | 'string' | 'raw_string' | 'triple_string') (operator:('=' | '==' | 'eq_anycase') 'lookup_modifier'? value:Expr)?",
+        rule: Rule::Seq(&[
+            Rule::Alt(&[
+                Rule::Kind(T![ident] as u16),
+                Rule::Kind(T![backtick] as u16),
+                Rule::Kind(T![string] as u16),
+                Rule::Kind(T![raw_string] as u16),
+                Rule::Kind(T![triple_string] as u16),
+            ]),
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Alt(&[
+                    Rule::Kind(T![=] as u16),
+                    Rule::Kind(T![==] as u16),
+                    Rule::Kind(T![eq_anycase] as u16),
+                ]),
+                Rule::Opt(&Rule::Kind(T![lookup_modifier] as u16)),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::TERNARY_EXPR as u16),
+                    Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                    Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                    Rule::Kind(SyntaxKind::COMPARISON as u16),
+                    Rule::Kind(SyntaxKind::ADD_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MUL_EXPR as u16),
+                    Rule::Kind(SyntaxKind::PREFIX_EXPR as u16),
+                    Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::FIELD_SET as u16),
+                    Rule::Kind(SyntaxKind::CALL as u16),
+                    Rule::Kind(SyntaxKind::ALL_FIELDS as u16),
+                    Rule::Kind(SyntaxKind::SHORTCUT_FIELD as u16),
+                    Rule::Kind(SyntaxKind::REGEX_SHORTHAND as u16),
+                    Rule::Kind(SyntaxKind::FIELD as u16),
+                    Rule::Kind(SyntaxKind::LITERAL as u16),
+                    Rule::Kind(SyntaxKind::METHOD_CALL as u16),
+                    Rule::Kind(SyntaxKind::LAMBDA as u16),
+                    Rule::Kind(SyntaxKind::SUBQUERY as u16),
+                ]),
+            ])),
         ]),
     },
 ];

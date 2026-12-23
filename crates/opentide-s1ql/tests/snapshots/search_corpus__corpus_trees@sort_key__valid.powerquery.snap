@@ -1,0 +1,34 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/sort_key__valid.powerquery
+---
+QUERY@0..63
+  SORT_STAGE@0..63
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..6 "sort"
+    WHITESPACE@6..7 " "
+    SORT_KEY@7..19
+      MINUS@7..8 "-"
+      WHITESPACE@8..9 " "
+      FIELD@9..19
+        IDENT@9..19 "event.time"
+    COMMA@19..20 ","
+    WHITESPACE@20..21 " "
+    SORT_KEY@21..35
+      PLUS@21..22 "+"
+      FIELD@22..35
+        IDENT@22..35 "endpoint.name"
+    COMMA@35..36 ","
+    WHITESPACE@36..37 " "
+    SORT_KEY@37..63
+      CALL@37..58
+        IDENT@37..40 "len"
+        ARG_LIST@40..58
+          L_PAREN@40..41 "("
+          FIELD@41..57
+            IDENT@41..57 "src.process.name"
+          R_PAREN@57..58 ")"
+      WHITESPACE@58..59 " "
+      DIRECTION@59..63 "desc"

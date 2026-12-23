@@ -1,0 +1,16 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/datasource_stage__invalid.powerquery
+---
+QUERY@0..24
+  DATASOURCE_STAGE@0..24
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..12 "datasource"
+    WHITESPACE@12..13 " "
+    SOURCE_NAME@13..19
+      IDENT@13..19 "alerts"
+    WHITESPACE@19..20 " "
+    FROM_KW@20..24 "from"
+24..24: expected a name

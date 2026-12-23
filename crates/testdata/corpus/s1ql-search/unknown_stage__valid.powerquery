@@ -1,0 +1,4 @@
+// prod:unknown_stage valid
+event.type = 'IP Connect'
+| dedupe endpoint.name, (a | b) 'x' 3
+| limit 5

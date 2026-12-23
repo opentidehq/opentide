@@ -373,20 +373,47 @@ summary = "A user logged out."
 
 # --------------------------------------------------------------------------- functions
 #
-# A function the references list but a rule body cannot use: they read the window of the query
-# that runs them, and a rule body has none.
+# A table per kind (see SOURCES.md): a rule body can call the scalar ones only.
 
-[function_exclusions]
-querystart = "Reads the start of the query's time window; a rule body has no window."
-queryend = "Reads the end of the query's time window; a rule body has no window."
-queryspan = "Reads the length of the query's time window; a rule body has no window."
+[window_functions]
+# The reference lists these among the time functions. They read the query's time window, and a
+# rule body has none.
+names = ["querystart", "queryend", "queryspan"]
 
-# `format()` has a heading and no signature in the reference: a format string and up to fifty values.
+# `format()` has a heading and no signature in the reference: a format string and up to fifty
+# values. `array(...)` takes up to fifty values.
 
 [function_arity]
-format = [1, 51]
+scalar = { format = [1, 51] }
+array = { array = [1, 50] }
 
-[functions]
+# Functions named outside the tables, each with the file that holds the name.
+
+[[extra_function]]
+name = "now"
+kind = "window"
+signature = "now()"
+source = "plugins/s1-secops-skills/skills/powerquery/references/detection-rules.md"
+
+[[extra_function]]
+name = "timeshift"
+kind = "window"
+signature = "timeshift(span)"
+source = "plugins/s1-secops-skills/skills/powerquery/references/commands-reference.md"
+
+[[extra_function]]
+name = "intersect_estimate_distinct"
+kind = "window"
+signature = "intersect_estimate_distinct(a, b[, c ...])"
+source = "plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md"
+
+[[extra_function]]
+name = "hacklist"
+kind = "aggregate"
+signature = "hacklist(x)"
+source = "dashboards/community/corelight-latest/corelight.conf"
+
+[functions.scalar]
 abs = "The absolute value of a number."
 ceiling = "A number rounded up to a whole number."
 floor = "A number rounded down to a whole number."
@@ -448,6 +475,114 @@ simpledateparse = "Text as a nanosecond time, read with a Java date pattern."
 strftime = "A nanosecond time as text, with a strftime pattern and an optional time zone."
 strptime = "Text as a nanosecond time, read with a strftime pattern."
 timebucket = "A time cut down to the start of its bucket; meant for grouping rather than filtering."
+
+[functions.aggregate]
+count = "The number of rows, or of the rows for which a condition holds."
+sum = "The total of a number over the group."
+avg = "The mean of a number over the group; `mean` and `average` are the same."
+mean = "The mean of a number over the group; the same as `avg`."
+average = "The mean of a number over the group; the same as `avg`."
+min = "The smallest value in the group."
+max = "The largest value in the group; `NaN` for text."
+median = "The middle value of a number over the group."
+p10 = "The 10th percentile of a number."
+p50 = "The 50th percentile of a number, its median."
+p90 = "The 90th percentile of a number."
+p95 = "The 95th percentile of a number."
+p99 = "The 99th percentile of a number."
+p999 = "The 99.9th percentile of a number."
+pct = "The percentile of a number that the first argument gives."
+stddev = "The sample standard deviation of a number."
+estimate_distinct = "About how many distinct values the group has; exact for small sets."
+array_agg = "The group's values as an array, at most as many as the second argument says."
+array_agg_distinct = "The group's distinct values as an array, at most as many as the second argument says."
+any = "One value of the group, whichever comes first: carries a field through the `group`."
+any_true = "True when the value is true in at least one row of the group."
+all_true = "True when the value is true in every row of the group."
+first = "The first row's value; needs a `sort` before the `group`."
+last = "The last row's value; needs a `sort` before the `group`."
+newest = "The value on the latest event; not after a `group`, `sort` or `limit`."
+oldest = "The value on the earliest event; not after a `group`, `sort` or `limit`."
+min_by = "The first argument's value on the row where the second is smallest."
+max_by = "The first argument's value on the row where the second is largest."
+hacklist = "The group's values as a list; SentinelOne's dashboards call it, its reference does not describe it."
+
+[functions.window]
+querystart = "The start of the query's time window, in nanoseconds or in the unit named."
+queryend = "The end of the query's time window, in nanoseconds or in the unit named."
+queryspan = "The length of the query's time window, in nanoseconds or in the unit named."
+running_sum = "The total of an expression from the first row of the result to this one."
+running_count = "The number of this row in the result, from 1."
+overall_sum = "The total of an expression over the whole result."
+overall_count = "The number of rows in the whole result."
+overall_min = "The smallest value of an expression over the whole result."
+overall_max = "The largest value of an expression over the whole result."
+overall_avg = "The mean of an expression over the whole result."
+overall_mean = "The mean of an expression over the whole result; the same as `overall_avg`."
+overall_average = "The mean of an expression over the whole result; the same as `overall_avg`."
+percent_of_total = "An expression as a percentage of its total over the result."
+running_percent = "The running total of an expression, as a percentage of its total over the result."
+now = "The current time."
+timeshift = "The time range moved by a span such as `-1w`, for `compare`; a span with no sign moves back."
+intersect_estimate_distinct = "About how many distinct values two or more `estimate_distinct` results share."
+
+[functions.array]
+array = "An array of the given values, fifty at most."
+array_from_json = "The array a JSON string holds."
+array_to_json = "An array as JSON text."
+extract_matches = "Every match of a regular expression in a string (or its first group), as an array."
+extract_matches_matchcase = "Every case-sensitive match of a regular expression in a string, as an array."
+split = "A string cut at each match of a pattern, as an array."
+split_matchcase = "A string cut at each case-sensitive match of a pattern, as an array."
+concat = "An array followed by the elements of another."
+distinct = "An array without its repeated elements; a number and its text are different."
+expand = "One row per element of an array; an empty array drops the row."
+filter = "The elements of an array for which a function returns true."
+intersect = "The elements two arrays have in common."
+map = "An array of what a function returns for each element."
+set = "An array with the element at an index replaced; a negative index counts from the end."
+slice = "Part of an array, from one index to another; a negative index counts from the end."
+sort = "An array sorted upwards; text by its bytes, so upper case comes first."
+sort_desc = "An array sorted downwards; text by its bytes."
+zip = "An array of what a function returns for each pair of elements of two arrays."
+contains = "True when an array holds a value."
+get = "The element of an array at an index, from 0."
+len = "The number of elements of an array."
+match_any = "True when a function returns true for at least one element of an array."
+match_all = "True when a function returns true for every element of an array."
+max = "The largest element of an array."
+mean = "The mean of an array's elements."
+median = "The middle one of an array's elements."
+min = "The smallest element of an array."
+reduce = "One value from an array: a function applied to a start value and each element in turn."
+sum = "The total of an array's elements."
+to_string = "An array as text, with an optional delimiter; null on a value that is not an array."
+
+# --------------------------------------------------------------------------- commands
+
+[commands]
+filter = "Keeps the rows an expression holds for."
+columns = "Keeps only the columns named, and can rename or compute them; later stages see nothing else."
+let = "Adds computed fields and keeps the others; a field an earlier stage defined cannot be defined again."
+group = "Aggregates the rows, one result for each combination of the `by` keys; later stages see only its columns."
+sort = "Orders the rows; `-` before a key sorts it downwards."
+limit = "Keeps the first rows: 10 without a number."
+nolimit = "Lifts the cap on the number of rows, for one query at a time; not in rules or dashboards."
+parse = "Extracts fields from text with a pattern that names them between dollar signs."
+lookup = "Adds columns from a saved table, matched on one or more keys."
+dataset = "Starts the query from a saved table instead of events."
+savelookup = "Writes the result to a saved table, or merges it into one: this changes the tenant."
+join = "Joins the results of several queries on keys; must come first."
+union = "Stacks the results of several queries as rows; must come first."
+transpose = "Turns the values of a column into columns; must come last."
+compare = "Adds the same query's numbers from a shifted time range; must come last."
+top = "The rows with the highest count, sum, minimum or maximum for some keys, partly estimated."
+datasource = "Starts the query from alerts, assets, vulnerabilities or another store outside the event data."
+
+[[extra_command]]
+name = "where"
+source = "plugins/s1-secops-skills/skills/powerquery/references/datasource-command.md"
+summary = "Keeps the rows a predicate holds for on `datasource assets`, 20 at most: `filter` has no such cap."
 
 # --------------------------------------------------------------------------- shortcuts
 

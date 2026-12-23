@@ -1,0 +1,2 @@
+src.process.cmdline contains '| head 5' // | columns *
+| group n = count()

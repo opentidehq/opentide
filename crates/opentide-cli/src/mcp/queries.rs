@@ -42,7 +42,8 @@ fn language_of(platform: &str, query: &str) -> &'static str {
 const fn builtin_default_language(platform: PlatformId) -> &'static str {
     match platform {
         PlatformId::Sentinel | PlatformId::MicrosoftDefender => "kql",
-        // A STAR rule's body (s1ql-1.0); a hunt's PowerQuery is not offline.
+        // A STAR rule's body (s1ql-1.0), at either position, as a `.s1ql`
+        // file is; a hunt's PowerQuery is checked in its Tide object.
         PlatformId::SentinelOne => "s1ql",
         PlatformId::Splunk => "spl",
         PlatformId::CarbonBlackCloud | PlatformId::Graylog => "lucene",

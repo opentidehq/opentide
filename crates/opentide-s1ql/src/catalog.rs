@@ -2,8 +2,8 @@
 //!
 //! `data/catalogs/s1ql/` is generated from SentinelOne's pinned references (facts only, with a
 //! summary written for opentide): the fields, the documented
-//! `event.type` and `event.category` values, the functions, the text operators and the shortcut
-//! fields. They serve hover, completion and signature help; four of them make a finding
+//! `event.type` and `event.category` values, the functions, the text operators, the shortcut
+//! fields and the commands of a hunt's pipeline. They serve hover, completion and signature help; four of them make a finding
 //! (`s1ql_hyphen_field`, `s1ql_event_type_case`, `s1ql_unknown_function`, and the hint
 //! `s1ql_field_near_miss`), and none makes an error or a warning for an unknown field: only a
 //! hint, for a near miss of a catalogued one (specs/languages/s1ql-1.0.md, Requirements). The
@@ -15,7 +15,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-pub use crate::catalog_model::{EnumValue, Field, Function, Operator, Shortcut};
+pub use crate::catalog_model::{
+    Command, EnumValue, Field, Function, FunctionKind, Operator, Shortcut,
+};
 
 /// The `event.type` or `event.category` values of one field, by exact text and by lower case.
 #[derive(Debug, Default)]
@@ -38,8 +40,14 @@ pub struct Catalog {
     pub shortcuts: Vec<Shortcut>,
     /// The text operators, in the file's order.
     pub operators: Vec<Operator>,
+    /// The commands of a pipeline, in the file's order.
+    pub commands: Vec<Command>,
     field_by_name: HashMap<String, usize>,
+    /// The scalar functions, the ones a rule body can call.
     function_by_name: HashMap<String, usize>,
+    /// Every function: the rows of a name, one for each kind it has.
+    kinds_by_name: HashMap<String, Vec<usize>>,
+    command_by_name: HashMap<String, usize>,
     shortcut_by_name: HashMap<String, usize>,
     operator_by_name: HashMap<String, usize>,
     values_by_field: HashMap<String, FieldValues>,
@@ -52,6 +60,7 @@ type Model = (
     Vec<Function>,
     Vec<Shortcut>,
     Vec<Operator>,
+    Vec<Command>,
 );
 
 /// The catalogues, pre-parsed by `build.rs` and decoded on first use.
@@ -72,16 +81,26 @@ impl Catalog {
     pub fn cached() -> &'static Catalog {
         static CATALOG: OnceLock<Catalog> = OnceLock::new();
         CATALOG.get_or_init(|| {
-            let (fields, values, functions, shortcuts, operators) = model();
+            let (fields, values, functions, shortcuts, operators, commands) = model();
             let mut values_by_field: HashMap<String, FieldValues> = HashMap::new();
             for (i, v) in values.iter().enumerate() {
                 let entry = values_by_field.entry(v.field.clone()).or_default();
                 entry.exact.insert(v.value.clone());
                 entry.folded.entry(v.value.to_lowercase()).or_insert(i);
             }
+            let mut function_by_name = HashMap::new();
+            let mut kinds_by_name: HashMap<String, Vec<usize>> = HashMap::new();
+            for (i, f) in functions.iter().enumerate() {
+                kinds_by_name.entry(f.name.clone()).or_default().push(i);
+                if f.kind == FunctionKind::Scalar {
+                    function_by_name.entry(f.name.clone()).or_insert(i);
+                }
+            }
             Catalog {
                 field_by_name: index(&fields, |f| &f.name),
-                function_by_name: index(&functions, |f| &f.name),
+                function_by_name,
+                kinds_by_name,
+                command_by_name: index(&commands, |c| &c.name),
                 shortcut_by_name: index(&shortcuts, |s| &s.name),
                 operator_by_name: index(&operators, |o| &o.name),
                 values_by_field,
@@ -90,6 +109,7 @@ impl Catalog {
                 functions,
                 shortcuts,
                 operators,
+                commands,
             }
         })
     }
@@ -100,7 +120,7 @@ impl Catalog {
         self.field_by_name.get(path).map(|&i| &self.fields[i])
     }
 
-    /// The function `name` (any case).
+    /// The function `name` (any case) of a rule body: a scalar one.
     #[must_use]
     pub fn function(&self, name: &str) -> Option<&Function> {
         if name.bytes().any(|b| b.is_ascii_uppercase()) {
@@ -110,6 +130,34 @@ impl Catalog {
         } else {
             self.function_by_name.get(name).map(|&i| &self.functions[i])
         }
+    }
+
+    /// The functions called `name` (any case) in a hunt, one for each kind the name has.
+    pub fn functions_named(&self, name: &str) -> impl Iterator<Item = &Function> {
+        self.kinds_by_name
+            .get(&name.to_ascii_lowercase())
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.functions[i])
+    }
+
+    /// Whether `name` (any case) is a function a rule body can call or, in a hunt (`search`), one
+    /// of any kind.
+    #[must_use]
+    pub fn has_function(&self, name: &str, search: bool) -> bool {
+        if search {
+            self.functions_named(name).next().is_some()
+        } else {
+            self.function(name).is_some()
+        }
+    }
+
+    /// The command `name` (any case) of a hunt's pipeline.
+    #[must_use]
+    pub fn command(&self, name: &str) -> Option<&Command> {
+        self.command_by_name
+            .get(&name.to_ascii_lowercase())
+            .map(|&i| &self.commands[i])
     }
 
     /// The shortcut `name`, without its `#`.
@@ -184,6 +232,13 @@ mod tests {
         struct Operators {
             operator: Vec<Operator>,
         }
+        #[derive(serde::Deserialize)]
+        struct Commands {
+            command: Vec<Command>,
+        }
+        let commands: Commands =
+            toml::from_str(opentide_dataset::text!("data/catalogs/s1ql/commands.toml"))
+                .expect("TOML");
         let fields: Fields =
             toml::from_str(opentide_dataset::text!("data/catalogs/s1ql/fields.toml"))
                 .expect("TOML");
@@ -205,6 +260,7 @@ mod tests {
         assert_eq!(catalog.functions, functions.function);
         assert_eq!(catalog.shortcuts, shortcuts.shortcut);
         assert_eq!(catalog.operators, operators.operator);
+        assert_eq!(catalog.commands, commands.command);
     }
 
     #[test]
@@ -233,6 +289,37 @@ mod tests {
         assert!(catalog.shortcut("nope").is_none());
         assert!(catalog.operator("contains").is_some());
         assert!(catalog.operator("Contains").is_none());
+    }
+
+    /// A rule body calls the scalar functions; a hunt every kind, and a name can have several.
+    #[test]
+    fn a_function_is_looked_up_in_its_profile() {
+        let catalog = Catalog::cached();
+        assert!(catalog.function("count").is_none());
+        assert!(!catalog.has_function("count", false));
+        assert!(catalog.has_function("Count", true));
+        assert!(catalog.has_function("lower", false) && catalog.has_function("lower", true));
+        assert!(!catalog.has_function("nope", true));
+        let kinds: Vec<FunctionKind> = catalog.functions_named("MIN").map(|f| f.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                FunctionKind::Scalar,
+                FunctionKind::Aggregate,
+                FunctionKind::Array
+            ]
+        );
+        assert_eq!(
+            catalog.function("min").map(|f| f.kind),
+            Some(FunctionKind::Scalar)
+        );
+    }
+
+    #[test]
+    fn a_command_is_looked_up_in_any_case() {
+        let catalog = Catalog::cached();
+        assert!(catalog.command("Filter").is_some());
+        assert!(catalog.command("head").is_none());
     }
 
     #[test]

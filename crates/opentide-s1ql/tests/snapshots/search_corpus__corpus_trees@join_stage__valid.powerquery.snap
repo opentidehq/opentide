@@ -1,0 +1,173 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/join_stage__valid.powerquery
+---
+QUERY@0..258
+  JOIN_STAGE@0..199
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    JOIN_KIND@2..5 "sql"
+    WHITESPACE@5..6 " "
+    JOIN_KIND@6..10 "left"
+    WHITESPACE@10..11 " "
+    COMMAND@11..15 "join"
+    WHITESPACE@15..16 " "
+    BRANCH@16..84
+      IDENT@16..17 "a"
+      WHITESPACE@17..18 " "
+      EQ@18..19 "="
+      WHITESPACE@19..20 " "
+      L_PAREN@20..21 "("
+      COMPARISON@21..46
+        FIELD@21..31
+          IDENT@21..31 "event.type"
+        WHITESPACE@31..32 " "
+        EQ@32..33 "="
+        WHITESPACE@33..34 " "
+        LITERAL@34..46
+          STRING@34..46 "'IP Connect'"
+      WHITESPACE@46..47 " "
+      GROUP_STAGE@47..83
+        PIPE@47..48 "|"
+        WHITESPACE@48..49 " "
+        COMMAND@49..54 "group"
+        WHITESPACE@54..55 " "
+        ASSIGNMENT@55..66
+          IDENT@55..56 "n"
+          WHITESPACE@56..57 " "
+          EQ@57..58 "="
+          WHITESPACE@58..59 " "
+          CALL@59..66
+            IDENT@59..64 "count"
+            ARG_LIST@64..66
+              L_PAREN@64..65 "("
+              R_PAREN@65..66 ")"
+        WHITESPACE@66..67 " "
+        BY_CLAUSE@67..83
+          BY_KW@67..69 "by"
+          WHITESPACE@69..70 " "
+          ASSIGNMENT@70..83
+            FIELD@70..83
+              IDENT@70..83 "endpoint.name"
+      R_PAREN@83..84 ")"
+    COMMA@84..85 ","
+    WHITESPACE@85..90 "\n    "
+    BRANCH@90..160
+      IDENT@90..91 "b"
+      WHITESPACE@91..92 " "
+      EQ@92..93 "="
+      WHITESPACE@93..94 " "
+      L_PAREN@94..95 "("
+      COMPARISON@95..122
+        FIELD@95..105
+          IDENT@95..105 "event.type"
+        WHITESPACE@105..106 " "
+        EQ@106..107 "="
+        WHITESPACE@107..108 " "
+        LITERAL@108..122
+          STRING@108..122 "'DNS Resolved'"
+      WHITESPACE@122..123 " "
+      GROUP_STAGE@123..159
+        PIPE@123..124 "|"
+        WHITESPACE@124..125 " "
+        COMMAND@125..130 "group"
+        WHITESPACE@130..131 " "
+        ASSIGNMENT@131..142
+          IDENT@131..132 "m"
+          WHITESPACE@132..133 " "
+          EQ@133..134 "="
+          WHITESPACE@134..135 " "
+          CALL@135..142
+            IDENT@135..140 "count"
+            ARG_LIST@140..142
+              L_PAREN@140..141 "("
+              R_PAREN@141..142 ")"
+        WHITESPACE@142..143 " "
+        BY_CLAUSE@143..159
+          BY_KW@143..145 "by"
+          WHITESPACE@145..146 " "
+          ASSIGNMENT@146..159
+            FIELD@146..159
+              IDENT@146..159 "endpoint.name"
+      R_PAREN@159..160 ")"
+    WHITESPACE@160..163 "\n  "
+    ON_CLAUSE@163..199
+      ON_KW@163..165 "on"
+      WHITESPACE@165..166 " "
+      COMPARISON@166..199
+        FIELD@166..181
+          IDENT@166..181 "a.endpoint.name"
+        WHITESPACE@181..182 " "
+        EQ@182..183 "="
+        WHITESPACE@183..184 " "
+        FIELD@184..199
+          IDENT@184..199 "b.endpoint.name"
+  WHITESPACE@199..200 "\n"
+  JOIN_STAGE@200..258
+    PIPE@200..201 "|"
+    WHITESPACE@201..202 " "
+    COMMAND@202..206 "join"
+    WHITESPACE@206..207 " "
+    BRANCH@207..229
+      L_PAREN@207..208 "("
+      COMPARISON@208..213
+        FIELD@208..209
+          IDENT@208..209 "x"
+        WHITESPACE@209..210 " "
+        EQ@210..211 "="
+        WHITESPACE@211..212 " "
+        LITERAL@212..213
+          NUMBER@212..213 "1"
+      WHITESPACE@213..214 " "
+      GROUP_STAGE@214..228
+        PIPE@214..215 "|"
+        WHITESPACE@215..216 " "
+        COMMAND@216..221 "group"
+        WHITESPACE@221..222 " "
+        ASSIGNMENT@222..223
+          LITERAL@222..223
+            NUMBER@222..223 "1"
+        WHITESPACE@223..224 " "
+        BY_CLAUSE@224..228
+          BY_KW@224..226 "by"
+          WHITESPACE@226..227 " "
+          ASSIGNMENT@227..228
+            FIELD@227..228
+              IDENT@227..228 "k"
+      R_PAREN@228..229 ")"
+    COMMA@229..230 ","
+    WHITESPACE@230..231 " "
+    BRANCH@231..253
+      L_PAREN@231..232 "("
+      COMPARISON@232..237
+        FIELD@232..233
+          IDENT@232..233 "x"
+        WHITESPACE@233..234 " "
+        EQ@234..235 "="
+        WHITESPACE@235..236 " "
+        LITERAL@236..237
+          NUMBER@236..237 "2"
+      WHITESPACE@237..238 " "
+      GROUP_STAGE@238..252
+        PIPE@238..239 "|"
+        WHITESPACE@239..240 " "
+        COMMAND@240..245 "group"
+        WHITESPACE@245..246 " "
+        ASSIGNMENT@246..247
+          LITERAL@246..247
+            NUMBER@246..247 "1"
+        WHITESPACE@247..248 " "
+        BY_CLAUSE@248..252
+          BY_KW@248..250 "by"
+          WHITESPACE@250..251 " "
+          ASSIGNMENT@251..252
+            FIELD@251..252
+              IDENT@251..252 "k"
+      R_PAREN@252..253 ")"
+    WHITESPACE@253..254 " "
+    ON_CLAUSE@254..258
+      ON_KW@254..256 "on"
+      WHITESPACE@256..257 " "
+      FIELD@257..258
+        IDENT@257..258 "k"

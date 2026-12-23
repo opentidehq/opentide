@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | group opener = first(event.dns.request) by endpoint.name
