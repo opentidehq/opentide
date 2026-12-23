@@ -2189,6 +2189,10 @@ exit: 0
       "meaning": "A `--file`, `--uuid` or `--type` selection matched no object, so nothing was validated."
     },
     {
+      "code": "search_language",
+      "meaning": "A search under `response.procedure.searches` sets `language` with a `system` other than `elastic`, or to a value that is not one of Elastic's languages."
+    },
+    {
       "code": "self_signal",
       "meaning": "An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries."
     },
@@ -3021,13 +3025,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "752 diagnostic codes",
+  "message": "753 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 752
+    "codes": 753
   }
 }
 

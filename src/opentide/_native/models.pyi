@@ -8550,6 +8550,11 @@ class ResponseSearch:
     def __ne__(self, value: object, /) -> bool: ...
     def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
     def __repr__(self, /) -> str: ...
+    @property
+    def language(self, /) -> str | None:
+        """
+        Query language, for a `system` with more than one. Omitted with `system: elastic`: unknown.
+        """
     def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> ResponseSearch:
         """
         A copy, with `update`'s fields replaced; the result is

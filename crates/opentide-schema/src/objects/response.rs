@@ -1,18 +1,56 @@
 //! Detection rule response block models.
 
 use garde::Validate;
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
+use crate::error::ErrorKind;
+use crate::from_node::Context;
 use crate::pins::Pins;
+use crate::platforms::PlatformId;
+use crate::tree::Node;
+
+/// `response.procedure.searches[].language` is set for a `system` whose name alone gives the
+/// language, or names a language the system does not have.
+pub const SEARCH_LANGUAGE: &str = "search_language";
+
+/// The codes a rule's `response` reports as its own, which fail `validate`'s `schema` check
+/// ([`super::platform::constraint_codes`]).
+pub const CONSTRAINT_CODES: [&str; 1] = [SEARCH_LANGUAGE];
+
+/// The languages `searches[].language` names with `system: elastic`, the one system with more
+/// than one (`rule::1.1`, "`searches[]`").
+pub const ELASTIC_SEARCH_LANGUAGES: [&str; 4] = ["kuery", "lucene", "eql", "esql"];
+
+/// The schema of `searches[].language`: one of [`ELASTIC_SEARCH_LANGUAGES`], or `null`. The
+/// values are documented, so the template leaves the field blank (`generate::template`): a
+/// first value offered there would be refused on every other `system`.
+fn search_language_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "anyOf": [
+            {
+                "type": "string",
+                "enum": ELASTIC_SEARCH_LANGUAGES,
+                "markdownEnumDescriptions": [
+                    "Kibana KQL.",
+                    "The Lucene query string syntax.",
+                    "Event Query Language.",
+                    "ES|QL.",
+                ],
+            },
+            {"type": "null"},
+        ]
+    })
+}
 
 /// One supplemental hunt search (`ResponseSearch`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
 #[serde(deny_unknown_fields)]
 #[garde(context(Pins))]
+#[garde(custom(garde_search_language))]
 #[schemars(rename = "ResponseSearch", description = "")]
-#[from_node(model = "ResponseSearch")]
+#[from_node(model = "ResponseSearch", after = "search_language")]
 pub struct ResponseSearch {
     /// Why this search is run.
     #[garde(skip)]
@@ -20,10 +58,54 @@ pub struct ResponseSearch {
     /// Target platform or system.
     #[garde(skip)]
     pub system: String,
+    /// Query language, for a `system` with more than one. Omitted with `system: elastic`: unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "search_language_schema")]
+    #[garde(skip)]
+    pub language: Option<String>,
     /// Query text.
     #[schemars(extend("tide.template.multiline" = true))]
     #[garde(skip)]
     pub query: String,
+}
+
+impl ResponseSearch {
+    /// Why `language` is refused, if it is: only `system: elastic` takes one, and only one of
+    /// [`ELASTIC_SEARCH_LANGUAGES`].
+    fn language_problem(&self) -> Option<String> {
+        let language = self.language.as_deref()?;
+        if self.system != PlatformId::Elastic.as_str() {
+            return Some(format!(
+                "`language` is set with `system: elastic` only, and this search's `system` is {:?}",
+                self.system
+            ));
+        }
+        (!ELASTIC_SEARCH_LANGUAGES.contains(&language)).then(|| {
+            format!(
+                "{language:?} is not a language of an Elastic search: write `kuery`, `lucene`, \
+                 `eql` or `esql`"
+            )
+        })
+    }
+}
+
+/// The `language` of a search read from a document, reported at its key.
+fn search_language(search: &ResponseSearch, node: Node<'_>, cx: &mut Context) -> bool {
+    let Some(problem) = search.language_problem() else {
+        return true;
+    };
+    let value = node.get("language").unwrap_or(node);
+    cx.at_key("language", |cx| {
+        cx.error(ErrorKind::Constraint(SEARCH_LANGUAGE), problem, value);
+    });
+    false
+}
+
+/// garde: the `language` of a search built in memory.
+fn garde_search_language(search: &ResponseSearch, _pins: &Pins) -> garde::Result {
+    search
+        .language_problem()
+        .map_or(Ok(()), |problem| Err(garde::Error::new(problem)))
 }
 
 /// The analysis and containment procedure (`ResponseProcedure`).

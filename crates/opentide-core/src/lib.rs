@@ -4033,6 +4033,8 @@ pub mod codes {
             => "A signal binding (reuse) is written on an objective::1.0 document, which only takes definitions.";
         SIGNAL_ENTRY_MIXED = "signal_entry_mixed"
             => "An objective signal entry is both a binding and a definition, or neither.";
+        SEARCH_LANGUAGE = "search_language"
+            => "A response search sets `language` with a system other than `elastic`, or to a language Elastic searches do not have.";
         SELF_SIGNAL = "self_signal"
             => "An objective binds a signal (reuse) that its own signals define.";
         DUPLICATE_SIGNAL = "duplicate_signal"

@@ -277,6 +277,7 @@ py_model! {
     fields {
         purpose: String = "Why this search is run.",
         system: String = "Target platform or system.",
+        language: Option<String> = "Query language, for a `system` with more than one. Omitted with `system: elastic`: unknown.",
         query: String = "Query text.",
     }
 }

@@ -17262,6 +17262,33 @@
     },
     {
       "schema": "rule::1.0",
+      "path": "response.procedure.searches.language",
+      "name": "language",
+      "title": "Language",
+      "description": "Query language, for a system with more than one. Omitted with system: elastic: unknown.",
+      "type": "string",
+      "required": false,
+      "markdown": false,
+      "hidden": false,
+      "capture": "tide.property",
+      "enum": [
+        "kuery",
+        "lucene",
+        "eql",
+        "esql"
+      ],
+      "enum_docs": [
+        "Kibana KQL.",
+        "The Lucene query string syntax.",
+        "Event Query Language.",
+        "ES|QL."
+      ],
+      "ref": null,
+      "const": null,
+      "array": false
+    },
+    {
+      "schema": "rule::1.0",
       "path": "response.procedure.searches.purpose",
       "name": "purpose",
       "title": "Purpose",
@@ -31615,6 +31642,33 @@
       "const": null,
       "array": true,
       "closed": true
+    },
+    {
+      "schema": "rule::1.1",
+      "path": "response.procedure.searches.language",
+      "name": "language",
+      "title": "Language",
+      "description": "Query language, for a system with more than one. Omitted with system: elastic: unknown.",
+      "type": "string",
+      "required": false,
+      "markdown": false,
+      "hidden": false,
+      "capture": "tide.property",
+      "enum": [
+        "kuery",
+        "lucene",
+        "eql",
+        "esql"
+      ],
+      "enum_docs": [
+        "Kibana KQL.",
+        "The Lucene query string syntax.",
+        "Event Query Language.",
+        "ES|QL."
+      ],
+      "ref": null,
+      "const": null,
+      "array": false
     },
     {
       "schema": "rule::1.1",

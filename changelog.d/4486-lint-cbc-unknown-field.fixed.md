@@ -1,0 +1,1 @@
+- **`opentide lint` reports `cbc_unknown_field`** ([#4486](https://github.com/opentidehq/opentide/issues/4486)). A Carbon Black Cloud query with a field one or two letters away from a process search field (`process_nmae`) gets the warning, with the field it is close to. Only the editor showed it before, though the documentation named the query checks.
