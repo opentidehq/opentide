@@ -59,6 +59,8 @@ fn bound(platform: &str, id: &str, changes: &[Change]) -> DeploymentRecord {
 struct Given {
     release: bool,
     tip_deploys: bool,
+    /// The tip no longer routes the rule to a `PREVIEW`-only tenant.
+    tip_misses: bool,
     tip_derives: bool,
     owned_elsewhere: bool,
 }
@@ -68,6 +70,7 @@ fn planned(record: &DeploymentRecord, shard: &Shard, given: &Given) -> Plan {
         closed: &|change| change.number == 7,
         release_tenant: &|_, _| Ok(given.release),
         tip_deploys: &|_, _| Ok(given.tip_deploys),
+        tip_targets: &|_, _| Ok(!given.tip_misses),
         tip_derives: &|_, _, _| Ok(given.tip_derives),
         owned_elsewhere: &|_, _, _| Ok(given.owned_elsewhere),
     };
@@ -740,6 +743,7 @@ fn another_rules_shard_is_refused() {
         closed: &|_| true,
         release_tenant: &|_, _| Ok(false),
         tip_deploys: &|_, _| Ok(false),
+        tip_targets: &|_, _| Ok(true),
         tip_derives: &|_, _, _| Ok(false),
         owned_elsewhere: &|_, _, _| Ok(false),
     };
@@ -769,6 +773,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(false),
                 tip_deploys: none2,
+                tip_targets: &|_, _| Ok(true),
                 tip_derives: none3,
                 owned_elsewhere: unread3,
             },
@@ -780,6 +785,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(true),
                 tip_deploys: unread,
+                tip_targets: &|_, _| Ok(true),
                 tip_derives: none3,
                 owned_elsewhere: none3,
             },
@@ -791,6 +797,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
                 closed: &|_| true,
                 release_tenant: unread,
                 tip_deploys: none2,
+                tip_targets: &|_, _| Ok(true),
                 tip_derives: none3,
                 owned_elsewhere: none3,
             },
@@ -802,6 +809,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(true),
                 tip_deploys: none2,
+                tip_targets: &|_, _| Ok(true),
                 tip_derives: unread3,
                 owned_elsewhere: none3,
             },
@@ -815,6 +823,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
         closed: &|_| true,
         release_tenant: &|_, _| Ok(false),
         tip_deploys: unread,
+        tip_targets: &|_, _| Ok(true),
         tip_derives: unread3,
         owned_elsewhere: none3,
     };
@@ -824,6 +833,79 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             .iter()
             .all(|retirement| retirement.action == Action::Delete)
     );
+}
+
+/// A `PREVIEW`-only tenant's own prune (step 5): a binding only merged
+/// changes hold, whose rule the tip no longer routes to that tenant, is
+/// retired with every change of its list; one the tip still routes there,
+/// one an open change also lists, and one on a tenant that accepts
+/// `RELEASE` (the fold's) are kept.
+#[test]
+fn a_preview_only_binding_the_tip_no_longer_routes_there_is_pruned() {
+    let merged = Change {
+        merged: true,
+        ..change(8)
+    };
+    let record = bound(S1, "41", std::slice::from_ref(&merged));
+    let gone = Given {
+        tip_misses: true,
+        ..Given::default()
+    };
+    let plan = planned(&record, &shard(), &gone);
+    assert_eq!(actions(&plan), [(Held::Binding, "41", Action::Delete)]);
+    assert!(plan.retirements[0].marker_required);
+    assert_eq!(plan.retirements[0].closed, std::slice::from_ref(&merged));
+    let settled = settle(&plan, &[Outcome::Deleted]).expect("settles");
+    assert_eq!(settled.get(S1, T), None);
+    // A failed delete keeps the binding and its list for the next run.
+    let kept = settle(&plan, &[Outcome::Failed]).expect("settles");
+    assert_eq!(kept.get(S1, T), Some("41"));
+    assert_eq!(kept.changes_of(S1, T), std::slice::from_ref(&merged));
+
+    let targeted = planned(&record, &shard(), &Given::default());
+    assert!(targeted.retirements.is_empty());
+    let release = Given {
+        release: true,
+        ..gone
+    };
+    assert!(planned(&record, &shard(), &release).retirements.is_empty());
+    let open = bound(S1, "41", &[merged.clone(), change(9)]);
+    let gone = Given {
+        tip_misses: true,
+        ..Given::default()
+    };
+    assert!(planned(&open, &shard(), &gone).retirements.is_empty());
+    // With a closed change beside the merged one, the closed change leaves
+    // the list and the prune still applies.
+    let both = bound(S1, "41", &[change(7), merged.clone()]);
+    let plan = planned(&both, &shard(), &gone);
+    assert_eq!(actions(&plan), [(Held::Binding, "41", Action::Delete)]);
+    assert_eq!(plan.retirements[0].closed, [change(7), merged]);
+}
+
+/// The prune's facts that cannot be read fail the record: a tenant whose
+/// configuration is unread, or a tip that cannot be routed.
+#[test]
+fn the_prune_fails_the_record_when_its_facts_cannot_be_read() {
+    let merged = Change {
+        merged: true,
+        ..change(8)
+    };
+    let record = bound(S1, "41", &[merged]);
+    let unread: &dyn Fn(&str, &str) -> Answer = &|_, _| Err("unreadable".to_owned());
+    let no: &dyn Fn(&str, &str) -> Answer = &|_, _| Ok(false);
+    for (release_tenant, tip_targets) in [(unread, no), (no, unread)] {
+        let facts = Facts {
+            closed: &|_| false,
+            release_tenant,
+            tip_deploys: no,
+            tip_targets,
+            tip_derives: &|_, _, _| Ok(false),
+            owned_elsewhere: &|_, _, _| Ok(false),
+        };
+        let error = plan(&record, &shard(), &facts).expect_err("unread");
+        assert_eq!(error.code, "staging_retire_failed");
+    }
 }
 
 mod properties {
@@ -1105,6 +1187,7 @@ mod properties {
                 closed: &|change| change.number == 7,
                 release_tenant: &|_, tenant| answer(answers.release[tenant_at(tenant)]),
                 tip_deploys: &|platform, tenant| answer(deploys(platform, tenant)),
+                tip_targets: &|_, _| Ok(true),
                 tip_derives: &|_, _, id| answer(answers.tip_derives[at(id)]),
                 owned_elsewhere: &|_, _, id| answer(answers.owned_elsewhere[at(id)]),
             };

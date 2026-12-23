@@ -226,7 +226,11 @@ opentide_records_exit() {
       [[ side_push ]] >&2 || true
     elif [ "$records_copied" -eq 1 ]; then
       echo "What they change on the default branch:" >&2
-      git -C "$records_tree" add -f -A -- [[ record_dirs ]] 2>/dev/null || true
+      for record_dir in [[ record_dirs ]]; do
+        if [ -d "$records_tree/$record_dir" ]; then
+          git -C "$records_tree" add -f -A -- "$record_dir" || true
+        fi
+      done
       git -C "$records_tree" --no-pager diff --staged -- [[ record_dirs ]] >&2 || true
     fi
   fi

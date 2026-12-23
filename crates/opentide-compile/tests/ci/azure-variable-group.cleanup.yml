@@ -157,7 +157,11 @@ jobs:
                       opentide_push "$record_commit:refs/opentide/deployment-state/$record_commit" >&2 || true
                     elif [ "$records_copied" -eq 1 ]; then
                       echo "What they change on the default branch:" >&2
-                      git -C "$records_tree" add -f -A -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros 2>/dev/null || true
+                      for record_dir in .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros; do
+                        if [ -d "$records_tree/$record_dir" ]; then
+                          git -C "$records_tree" add -f -A -- "$record_dir" || true
+                        fi
+                      done
                       git -C "$records_tree" --no-pager diff --staged -- .opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros >&2 || true
                     fi
                   fi

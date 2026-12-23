@@ -622,11 +622,16 @@ fn an_ignored_record_folder_fails_and_publishes_nothing() {
     let before = git(&scene.origin, &["rev-parse", "main"]);
     let output = scene.run(&[(RECORD, &record("100", &[41]))], None, 0);
     assert_eq!(code(&output), 1, "{output:?}");
+    let said = stderr(&output);
+    assert!(said.contains("inflight_record_ignored"), "{said}");
+    // The records it could not publish are printed, the other two folders
+    // being absent.
     assert!(
-        stderr(&output).contains("inflight_record_ignored"),
-        "{}",
-        stderr(&output)
+        said.contains("What they change on the default branch:"),
+        "{said}"
     );
+    assert!(said.contains(&format!("+++ b/{RECORD}")), "{said}");
+    assert!(said.contains("\"sentinel_one\""), "{said}");
     assert_eq!(git(&scene.origin, &["rev-parse", "main"]), before);
 }
 
