@@ -1,7 +1,7 @@
 //! Numbers, times and durations (specs/mir.md, "Functions").
 //!
 //! "The arithmetic of `real` is IEEE 754's, as named functions without a
-//! definition": [`nearest`] and [`real_function`]. What is exact is defined.
+//! definition": `nearest` and `real_function`. What is exact is defined.
 
 use vstd::prelude::*;
 

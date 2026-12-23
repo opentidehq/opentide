@@ -9,6 +9,8 @@
 //!
 //! Each definition quotes the sentences of `specs/mir.md` it writes down.
 //! Where the two differ, the specification wins and the definition has a bug.
+//!
+//! Verus: out of scope (rule 1): the list of the modules, each of them specifications
 
 // A normal build erases the functions, and with them the use of what they name.
 #![cfg_attr(

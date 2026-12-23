@@ -25,7 +25,9 @@ members = [
     "crates/opentide-cql",
     "crates/opentide-exabeam",
     "crates/opentide-ecs",
+    "crates/opentide-mir",
     "crates/opentide-ocsf",
+    "crates/opentide-real",
     "crates/opentide-yara",
     "crates/opentide-yaral",
     "crates/opentide-datadog",
@@ -76,6 +78,8 @@ opentide-falco = { path = "crates/opentide-falco", version = "=1.4.1" }
 opentide-cql = { path = "crates/opentide-cql", version = "=1.4.1" }
 opentide-exabeam = { path = "crates/opentide-exabeam", version = "=1.4.1" }
 opentide-ecs = { path = "crates/opentide-ecs", version = "=1.4.1" }
+opentide-mir = { path = "crates/opentide-mir", version = "=1.4.1" }
+opentide-real = { path = "crates/opentide-real", version = "=1.4.1" }
 opentide-ocsf = { path = "crates/opentide-ocsf", version = "=1.4.1" }
 opentide-yara = { path = "crates/opentide-yara", version = "=1.4.1" }
 opentide-yaral = { path = "crates/opentide-yaral", version = "=1.4.1" }

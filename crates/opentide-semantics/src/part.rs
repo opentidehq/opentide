@@ -1,7 +1,7 @@
 //! The parts of a module, and the ways to them: what "every filter", "every
 //! open value" or "stands under" speaks of.
 //!
-//! A plan, a predicate and a term hold others. [`parts`] lists the ones a part
+//! A plan, a predicate and a term hold others. `parts` lists the ones a part
 //! holds itself, each with what it stands under there ("Position"), and a
 //! [`Way`] goes from part to part by their numbers.
 

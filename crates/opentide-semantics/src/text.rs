@@ -1,7 +1,7 @@
 //! Texts: letter case, patterns of a glob, words, digits and calendar dates.
 //!
-//! What this file names and does not define ([`simple_fold`],
-//! [`regex_matches`] and so on) is Unicode's, a vendor's or a zone table's.
+//! What this file names and does not define (`simple_fold`,
+//! `regex_matches` and so on) is Unicode's, a vendor's or a zone table's.
 //! `evaluate` refuses a query that needs one until its kernel is proved
 //! (specs/mir.md, "In full", rule 5).
 

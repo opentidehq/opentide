@@ -4085,6 +4085,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-mir"
+version = "1.4.1"
+dependencies = [
+ "opentide-real",
+ "opentide-semantics",
+ "opentide-spec",
+ "proptest",
+ "serde_json",
+ "vstd",
+]
+
+[[package]]
 name = "opentide-native"
 version = "1.4.1"
 dependencies = [
@@ -4135,6 +4147,14 @@ dependencies = [
  "logos",
  "opentide-spec",
  "rowan",
+ "vstd",
+]
+
+[[package]]
+name = "opentide-real"
+version = "1.4.1"
+dependencies = [
+ "opentide-semantics",
  "vstd",
 ]
 

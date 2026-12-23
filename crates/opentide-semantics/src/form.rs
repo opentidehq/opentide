@@ -47,49 +47,41 @@ pub open spec fn readers(deep: nat) -> Readers
     }
 }
 
-/// The greatest of some numbers, and 0.
-pub open spec fn most(of: Seq<nat>) -> nat
-    decreases of.len(),
+/// How deep a value nests: 1 for one that holds no other.
+pub open spec fn depth(j: Json) -> nat
+    decreases j, width(j) + 1,
 {
-    if of.len() == 0 || most(of.drop_last()) > of.last() {
-        if of.len() == 0 {
-            0
-        } else {
-            most(of.drop_last())
-        }
-    } else {
-        of.last()
+    1 + deepest(j, width(j))
+}
+
+/// How many values a value holds itself.
+pub open spec fn width(j: Json) -> nat {
+    match j {
+        Json::List(of) => of.len(),
+        Json::Object(of) => of.len(),
+        _ => 0,
     }
 }
 
-/// How deep a value nests: 1 for one that holds no other.
-pub open spec fn depth(j: Json) -> nat
-    decreases j,
+/// How deep the deepest of the first `n` values nests that a value holds
+/// itself; 0 for none.
+pub open spec fn deepest(j: Json, n: nat) -> nat
+    decreases j, n,
 {
-    match j {
-        Json::List(of) => 1 + most(
-            Seq::new(
-                of.len(),
-                |i: int|
-                    if 0 <= i < of.len() {
-                        depth(of[i])
-                    } else {
-                        0
-                    },
-            ),
-        ),
-        Json::Object(of) => 1 + most(
-            Seq::new(
-                of.len(),
-                |i: int|
-                    if 0 <= i < of.len() {
-                        depth(of[i].1)
-                    } else {
-                        0
-                    },
-            ),
-        ),
-        _ => 1,
+    if n == 0 || n > width(j) {
+        0
+    } else {
+        let last = match j {
+            Json::List(of) => depth(of[n - 1]),
+            Json::Object(of) => depth(of[n - 1].1),
+            _ => 0,
+        };
+        let before = deepest(j, (n - 1) as nat);
+        if last > before {
+            last
+        } else {
+            before
+        }
     }
 }
 

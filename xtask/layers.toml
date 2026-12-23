@@ -30,6 +30,11 @@
 #   opentide-spec: what a detection query means, as specifications alone. It
 #   depends on no workspace crate, opentide-spec included, so that no change to
 #   an implementation can change what is proved about it (RFC 0045, section 9).
+# - opentide-real (#4515) is foundation tier 0: what the processor and the
+#   standard library do with doubles, taken as given by the MIR's proofs. It is
+#   a crate of its own, so that opentide-mir holds nothing unproved.
+# - opentide-mir (#4515) is foundation tier 1: the detection MIR, proved in
+#   full against opentide-semantics. The languages' lowerings go above it.
 # - xtask is Tooling, the top layer: it may read any crate, and no crate may
 #   depend on it. Its Verus driver, xtask-verus (#2716), is the tier below:
 #   a package of its own, so that CI's proof job builds it without the
@@ -129,8 +134,8 @@ tiers = [
 [[layer]]
 name = "foundation"
 tiers = [
-    ["opentide-core", "opentide-dataset", "opentide-schema-derive"],
-    ["opentide-parse", "opentide-highlight", "opentide-ecs", "opentide-ocsf", "opentide-cassette"],
+    ["opentide-core", "opentide-dataset", "opentide-real", "opentide-schema-derive"],
+    ["opentide-parse", "opentide-highlight", "opentide-ecs", "opentide-ocsf", "opentide-mir", "opentide-cassette"],
     ["opentide-kql", "opentide-spl", "opentide-kuery", "opentide-falco", "opentide-cql",
      "opentide-yara", "opentide-yaral", "opentide-exabeam", "opentide-datadog",
      "opentide-s1ql", "opentide-sigma"],
