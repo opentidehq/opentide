@@ -99,7 +99,23 @@ A pull request that closes without merging leaves its staging copies on the stag
 
 The cleanup publishes the records it changed as the staging job does ([Staging records](#staging-records)), and whenever its retire started: a step of its own after the retire on GitHub and Azure, the job's `after_script` on GitLab (which a GitLab timeout skips unless `RUNNER_SCRIPT_TIMEOUT` is set), so a retire that failed, was cancelled or timed out still publishes what it deleted. "Started" is a marker written immediately before `opentide deploy retire-staging`, after the checkout of the tip, and removed first by every job: a cleanup that stops earlier publishes nothing.
 
-GitLab and Azure run no job when a merge request or pull request closes, so their cleanup is the schedule. A scheduled run names no change: it deletes every id a record lists under `displaced` or `duplicates`, and the staging copies of a change gone stale: no run recorded it for [`inflight_max_age`](../configuration.md#the-drift-policy) (14 days by default), and its rule versions are not on the default branch's tip. Each deletion passes the ownership check first. A closed merge request's or pull request's copies therefore stay on GitLab and Azure until the change is stale. Asking the forge which recorded changes closed ([#4412](https://github.com/opentidehq/opentide/issues/4412)) will retire them as soon as they close. On GitHub the `closed` event covers the usual case.
+GitLab and Azure run no job when a merge request or pull request closes, so their cleanup is the schedule; on GitHub the `closed` event covers the usual case, and the daily run is the same schedule. A scheduled run names no change. It first asks the forge which recorded changes merged, are open, or closed, with [`opentide deploy change-states`](../../cli/deploy.md#deploy-change-states), and passes the answers to `retire-staging` as `--change-states`. Then, after the ownership check, it deletes:
+
+- the staging copies of a change that closed without merging, or merged into a branch other than the default branch (a stacked pull request);
+- every id a record lists under `displaced` or `duplicates`;
+- the staging copies of a change gone stale: an open pull or merge request with no run for [`inflight_max_age`](../configuration.md#the-drift-policy) (14 days by default), whose rule versions are not on the default branch's tip, counts as closed. Its copies are deleted, and its next run deploys them again. Raise `inflight_max_age` to wait longer before that happens.
+
+The forge's answer comes first: a change it answers open is never retired, however old. Only a change it did not answer (below) falls back to the age rule. The cleanup also prunes a `PREVIEW`-only tenant's copies of a rule the default branch no longer holds or no longer targets there ([#4408](https://github.com/opentidehq/opentide/issues/4408)). It does not yet read the records keyed by name, such as Falco definitions and Splunk macros, so their staging copies stay until [#4383](https://github.com/opentidehq/opentide/issues/4383).
+
+Each question is a `GET` request, sent with the job's own token:
+
+| Forge | Token | What it needs |
+|---|---|---|
+| GitHub | `GITHUB_TOKEN` | `pull-requests: read`, which the workflow grants |
+| GitLab | `CI_JOB_TOKEN`, sent as `JOB-TOKEN` | The job token may read its own project's merge requests (`GET /projects/:id/merge_requests/:iid`). When it may not (fine-grained job-token permissions without `READ_MERGE_REQUESTS`, or a self-managed instance that restricts it), set a masked CI/CD variable `OPENTIDE_FORGE_TOKEN` to a project access token with the `read_api` scope: it is sent as `PRIVATE-TOKEN` in the job token's place. Never give it a write scope |
+| Azure | `System.AccessToken`, mapped to the step as `SYSTEM_ACCESSTOKEN` | Read on the repository's pull requests, which the build service has by default |
+
+When the forge cannot be asked (a token it refuses, a variable that is not set, an error once retries are spent, an answer that does not read, five minutes gone), the step writes no file, prints `change_states_unanswered` with the reason, and the cleanup runs `retire-staging` without `--change-states`. It never writes part of the answers. A change the forge holds in a passing state (a GitLab merge request that is `locked`, an Azure DevOps pull request `notSet`), or does not know (HTTP 404: deleted, or from another repository), is left out of the file; it is never written `closed`, and only the age rule (`inflight_max_age`) retires its staging copies. When every change asked answers 404, the step asks for the repository itself, so a token that cannot see the repository fails the step instead of passing with an empty file.
 
 ### Tenant configuration on pull requests
 

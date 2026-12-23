@@ -1081,11 +1081,18 @@ jobs:
 trigger: none
 pr: none
 
-# Every day: every id a record lists under displaced or duplicates, and the
-# staging copies of a change gone stale (no run recorded it for
-# inflight_max_age, 14 days by default, and its versions are not on the
-# default branch), are deleted. Azure runs no job when a pull request
-# closes, so a closed pull request's copies go once it is stale.
+# Every day: Azure DevOps is asked which recorded pull requests merged, are
+# open or closed (opentide deploy change-states, with System.AccessToken),
+# and the copies of those closed without merging are deleted, with every id
+# a record lists under displaced or duplicates. Azure runs no job when a
+# pull request closes, so this schedule is its cleanup. An open pull request
+# with no run for inflight_max_age (14 days by default), whose versions are
+# not on the default branch, counts as closed: its copies are deleted and
+# its next run deploys them again (raise inflight_max_age to wait longer).
+# Azure's answer comes first: a pull request it answers open is never
+# retired. A PREVIEW-only tenant's copies the default branch no longer holds
+# are pruned too. Records keyed by name (Falco definitions, Splunk macros)
+# are not read yet (#4383).
 schedules:
   - cron: "37 4 * * *"
     displayName: opentide staging cleanup
@@ -1130,11 +1137,18 @@ jobs:
                 git fetch origin "+refs/heads/main:refs/remotes/origin/main"
                 git checkout -q --detach "refs/remotes/origin/main"
                 git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
+                change_states="$(git rev-parse --git-path opentide-change-states.json)"
+                if ! opentide deploy change-states --output "$change_states"; then
+                  rm -f -- "$change_states"
+                  change_states=""
+                  echo "change_states_unanswered: the forge was not asked which recorded changes closed; retire-staging runs without --change-states, and a closed change's staging copies wait for the age rule (inflight_max_age)." >&2
+                fi
                 echo "##vso[task.setvariable variable=OPENTIDE_RETIRE_STARTED]true"
                 touch "$(git rev-parse --git-path opentide-deploy-started)"
-                opentide deploy retire-staging
+                opentide deploy retire-staging${change_states:+ --change-states "$change_states"}
               displayName: Delete the staging copies
               env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
                 AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
                 CBC_TOKEN: $(CBC_TOKEN)
                 CROWDSTRIKE_CLIENT_SECRET: $(CROWDSTRIKE_CLIENT_SECRET)
