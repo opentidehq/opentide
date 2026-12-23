@@ -1464,3 +1464,121 @@ fn a_dry_run_keeps_a_sysdig_disable_only_where_the_run_writes_nothing() {
         }
     }
 }
+
+/// A Sysdig workspace whose shard binds rule 7 on `lab` (*binding*, its JSON
+/// object), with no record, and whose rule's block is `DISABLED` with the
+/// extra *block* lines (`append_to_rule`, `name`).
+fn sysdig_disabled(binding: &str, block: &str) -> tempfile::TempDir {
+    let (ws, record) = sysdig_rename();
+    std::fs::remove_file(&record).unwrap();
+    std::fs::write(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{UUID}.json")),
+        format!(
+            "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"sysdig\": {{\"lab\": \
+             {binding}}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path().join("objects/rules/a.yaml"),
+        format!(
+            "name: Newer\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: Rule.\n\
+             response:\n  alert_severity: High\nconfigurations:\n  sysdig:\n    schema: \
+             platform::sysdig::1.0\n    status: DISABLED\n{block}    condition: \
+             spawned_process and container\n    tags: [container]\n    policies: [7]\n"
+        ),
+    )
+    .unwrap();
+    ws
+}
+
+/// The plan row of [`UUID`] in a pull request's dry run of *ws*, and the
+/// plan's `disable` count.
+fn disable_planned(ws: &Path) -> (Json, Option<Json>) {
+    let (exit, document, stdout) = dry_run(ws, DRY_SYSDIG, PR_41);
+    assert_eq!(exit, 0, "{stdout}");
+    let row = planned(&document);
+    assert_eq!(row.get("action").and_then(Json::as_str), Some("disable"));
+    let count = document
+        .get("summary")
+        .and_then(|summary| summary.get("disable"))
+        .cloned();
+    (row, count)
+}
+
+/// #4549 review: a tuning of the shard's under `DISABLEMENT`, not renamed, is
+/// never disabled by such a run (its removal is a `DELETION` of the shard's
+/// binding): the dry run shows it `kept`, and does not count it.
+#[test]
+fn a_dry_run_keeps_a_sysdig_tuning_to_disable() {
+    let ws = sysdig_disabled(
+        r#"{"id": "7", "name": "Old", "tuning": true, "policies": []}"#,
+        "    append_to_rule: Old\n",
+    );
+    let (row, count) = disable_planned(ws.path());
+    assert_eq!(row.get("kept"), Some(&Json::Bool(true)), "{row:?}");
+    assert_eq!(row.get("replaces"), None, "{row:?}");
+    assert_eq!(count, Some(Json::Int(0)));
+}
+
+/// #4549 review: the shard's binding carries a replacement of its own, 5
+/// (`Old`), which production has not finished; a pull request renames the
+/// block back to `Old` and disables it. The run takes rule 5 again and
+/// disables it, which writes: the dry run shows a counted disable, not
+/// `kept`.
+#[test]
+fn a_dry_run_counts_a_disable_back_under_the_name_the_shard_replaces() {
+    let ws = sysdig_disabled(
+        r#"{"id": "7", "name": "Newer", "policies": [7], "replaces": "5", "replaces_name": "Old"}"#,
+        "    name: Old\n",
+    );
+    let (row, count) = disable_planned(ws.path());
+    assert_eq!(row.get("kept"), None, "{row:?}");
+    assert_eq!(count, Some(Json::Int(1)));
+}
+
+/// #4549 review: a pull request that commits the shards itself
+/// (`--persist-state-externally`) deletes the bound rule ([`a_pull_request_that_persists_state_itself_deletes`]):
+/// its dry run plans that delete, not `kept`, and counts it; without the flag
+/// the dry run shows it `kept`.
+#[test]
+fn a_dry_run_keeps_a_delete_only_where_the_run_keeps_it() {
+    for persists in [false, true] {
+        let ws = workspace(BOTH, &removed());
+        let mut args = vec![
+            "--strategy",
+            "RELEASE",
+            "--all",
+            "--keep-deprecated",
+            "--dry-run",
+        ];
+        if persists {
+            args.push("--persist-state-externally");
+        }
+        let (exit, document, stdout) = dry_run(ws.path(), &args, PULL_REQUEST);
+        assert_eq!(exit, 0, "{stdout}");
+        let row = planned(&document);
+        assert_eq!(row.get("action").and_then(Json::as_str), Some("delete"));
+        assert_eq!(row.get("kept").is_some(), !persists, "{stdout}");
+    }
+}
+
+/// #4549 review: the same for `--prune`'s retirement of a rule whose file is
+/// gone ([`a_pull_request_that_persists_state_itself_prunes`]).
+#[test]
+fn a_dry_run_keeps_a_retirement_only_where_the_run_keeps_it() {
+    for persists in [false, true] {
+        let mut args = vec!["--strategy", "RELEASE", "--all", "--prune", "--dry-run"];
+        if persists {
+            args.push("--persist-state-externally");
+        }
+        let ws = orphaned();
+        let (exit, document, stdout) = dry_run(ws.path(), &args, PULL_REQUEST);
+        assert_eq!(exit, 0, "{stdout}");
+        let row = planned(&document);
+        assert_eq!(row.get("retired"), Some(&Json::Bool(true)), "{stdout}");
+        assert_eq!(row.get("kept").is_some(), !persists, "{stdout}");
+    }
+}

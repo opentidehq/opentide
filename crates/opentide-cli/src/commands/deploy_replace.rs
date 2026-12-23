@@ -48,7 +48,11 @@ pub(crate) fn replacement(
 /// The Falco rule name and whether it is a tuning, from the body *payloads*
 /// show for the rule *uuid* on *tenant* (`name`, `details.append`): `None`
 /// when they show none (a rule that does not compile, or sent nothing).
-fn compiled(payloads: Option<&Json>, uuid: &str, tenant: &str) -> Option<(String, bool)> {
+pub(crate) fn compiled(
+    payloads: Option<&Json>,
+    uuid: &str,
+    tenant: &str,
+) -> Option<(String, bool)> {
     let Some(Json::Array(entries)) = payloads?.get(PLATFORM) else {
         return None;
     };

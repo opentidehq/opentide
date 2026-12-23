@@ -1216,9 +1216,12 @@ fn a_kept_tuning_to_disable_and_a_kept_delete_write_nothing() {
         "41", OLD,
     )));
     let delete = bound(Operation::Delete, "42").with_recorded(Some(pending));
-    for request in [disable, delete] {
+    // #4549: the disable says it was kept, so it is not reported disabled;
+    // a kept delete is never sent by `opentide deploy`.
+    for (request, events) in [(disable, &[sysdig::RULE_KEPT][..]), (delete, &[][..])] {
         let ran = run(&stand, request.keeping_bound(kept()));
         assert_eq!(ran.warnings(), ["deployment_state_shard_kept"]);
+        assert_eq!(ran.events(), events, "{:?}", ran.calls);
         assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
         assert_eq!(ran.done().remote_id.as_deref(), Some("42"));
         assert!(stand.rule(42).is_some());

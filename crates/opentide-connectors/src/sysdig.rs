@@ -1834,6 +1834,8 @@ async fn run(
         // Row 3c: the rule bound stays, with its binding.
         if let Some(event) = client.kept {
             outcome.warnings.push(shard_kept(event, rule_id, &held));
+            // Nothing written: reported kept, not disabled (#4549).
+            outcome.kept = true;
             return Ok(());
         }
         retire(client, rule_id, &held, held_tuning, Read::Found).await?;

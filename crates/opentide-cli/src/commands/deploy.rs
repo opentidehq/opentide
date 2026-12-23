@@ -654,17 +654,24 @@ fn with_kept(
             let Some(change) = change_of(row).filter(|change| !change.retired) else {
                 return row.clone();
             };
+            // The run's own flag: a run that commits the shards itself deletes.
             let deleted = super::deploy_send::kept_delete(
                 workspace.fs().as_ref(),
                 &change,
                 workspace.root(),
                 &runs,
-                false,
+                args.persist_state_externally,
                 cx.env,
                 &owned.config,
             )
             .map(|kept| kept.message);
-            let disabled = kept_disable(row, &change, args, cx, workspace, owned, &runs);
+            let disabled = kept_disable(
+                row,
+                &change,
+                (args, cx, workspace, owned),
+                &runs,
+                dry.result.get("payloads"),
+            );
             let Json::Object(members) = row else {
                 return row.clone();
             };
@@ -699,25 +706,32 @@ fn with_kept(
 
 /// Why a real run would keep the Sysdig disable of plan row *row* (*change*)
 /// and write nothing for it (#4549; sysdig-1.1, deployment-state row 3c):
-/// the row replaces a rule, the shard binds the rule on a tenant that
-/// accepts `RELEASE`, the run cannot persist state, and the rule replaced is
-/// the shard's, or a tuning. (Any other rule replaced is one an earlier run
-/// of the change made, which the run disables.)
+/// the shard binds the rule on a tenant that accepts `RELEASE`, the run
+/// cannot persist state, and either
+/// - the row replaces a rule (the block is under a new name or kind), and
+///   the rule replaced is the shard's, or the change's own rule is a tuning
+///   (any other rule replaced is one an earlier run of the change made, which
+///   the run disables); or
+/// - the block is a tuning, which the run never disables (a tuning's disable
+///   is its removal, a `DELETION` of a binding the shard holds).
 ///
-/// An approximation: a dry run does not look the new name up on the tenant.
-/// A rule there that carries the rule's marker is one the real run takes and
-/// disables, and a name another rule holds fails it.
+/// Neither when the block is back under the name (and kind) of the rule the
+/// binding's pending replacement names: the run takes that rule again
+/// (sysdig-1.1 1.28), disabling it, or for a tuning retiring the change's
+/// own; a tuning only when that rule is the shard's.
+///
+/// An approximation: a dry run reads nothing on the tenant. A rule there
+/// under the new name that carries the rule's marker is one the real run
+/// takes and disables, a name another rule holds fails it, and a bound rule
+/// the tenant lost is created again.
 fn kept_disable(
     row: &Json,
     change: &opentide_compile::plan::Change,
-    args: &Args,
-    cx: &Context<'_>,
-    workspace: &opentide_workspace::Workspace,
-    owned: &Owned,
+    (args, cx, workspace, owned): (&Args, &Context<'_>, &opentide_workspace::Workspace, &Owned),
     runs: &[opentide_compile::strategy::StatusStrategy],
+    payloads: Option<&Json>,
 ) -> Option<String> {
-    let replaces = row.get("replaces").and_then(Json::as_str)?;
-    if change.action != "disable" {
+    if change.action != "disable" || change.platform != opentide_connectors::sysdig::PLATFORM {
         return None;
     }
     super::deploy_send::kept_binding(
@@ -737,23 +751,35 @@ fn kept_disable(
     )
     .ok()?;
     let bound = shard.get(&change.platform, tenant)?;
-    let tuning = || {
-        opentide_workspace::state::inflight::seen_sysdig(
-            workspace.fs().as_ref(),
-            workspace.root(),
-            &change.uuid,
-            tenant,
-            records_inflight(workspace, cx, args),
-        )
-        .ok()
-        .flatten()
-        .is_some_and(|held| held.recorded.tuning)
+    let (name, tuning) = super::deploy_replace::compiled(payloads, &change.uuid, tenant)?;
+    let seen = opentide_workspace::state::inflight::seen_sysdig(
+        workspace.fs().as_ref(),
+        workspace.root(),
+        &change.uuid,
+        tenant,
+        records_inflight(workspace, cx, args),
+    )
+    .ok()
+    .flatten();
+    let pending = seen
+        .as_ref()
+        .and_then(|held| held.recorded.replaces.as_ref());
+    if pending.is_some_and(|back| {
+        back.name == name && back.tuning == tuning && (!tuning || back.id == bound)
+    }) {
+        return None;
+    }
+    let kept = match row.get("replaces").and_then(Json::as_str) {
+        Some(replaces) => {
+            replaces == bound || seen.as_ref().is_some_and(|held| held.recorded.tuning)
+        }
+        None => tuning,
     };
-    (replaces == bound || tuning()).then(|| {
+    kept.then(|| {
         format!(
-            "the rule is disabled under a new name or kind, and this run cannot persist state, \
-             so it creates no rule and keeps rule {bound}, which deployment state binds: \
-             nothing is written, and the production run retires it after merge"
+            "the rule is disabled, and this run cannot persist state, so it keeps rule {bound}, \
+             which deployment state binds: nothing is written, and the production run retires \
+             it after merge"
         )
     })
 }
@@ -924,7 +950,14 @@ fn with_retirements(
         .retirements
         .iter()
         .map(|retirement| {
-            retirement_row(retirement, &runs, cx, workspace, owned, &mut dry.warnings)
+            retirement_row(
+                retirement,
+                (&runs, args.persist_state_externally),
+                cx,
+                workspace,
+                owned,
+                &mut dry.warnings,
+            )
         })
         .collect();
     let counted = found
@@ -942,8 +975,8 @@ fn with_retirements(
         })
 }
 
-/// *retirement*'s plan row, as the real run (of the strategies *runs*)
-/// would send it: a shard binding row 3c keeps is marked `kept: true` with
+/// *retirement*'s plan row, as the real run (of the strategies *runs*, and
+/// persisting state itself when *persist*) would send it: a shard binding row 3c keeps is marked `kept: true` with
 /// its warning as `reason`; a record binding whose Sysdig `replaces` row 3c
 /// keeps is a delete, and *warnings* gets why the shard's rule stays; one
 /// whose state does not read `fails`, with the state's `code` and `reason`;
@@ -951,7 +984,7 @@ fn with_retirements(
 /// with a `reason` sends nothing, and the bulk guard does not count it.
 fn retirement_row(
     retirement: &super::deploy_retire::Retirement,
-    runs: &[opentide_compile::strategy::StatusStrategy],
+    (runs, persist): (&[opentide_compile::strategy::StatusStrategy], bool),
     cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
@@ -977,7 +1010,7 @@ fn retirement_row(
                 &change,
                 workspace.root(),
                 runs,
-                false,
+                persist,
                 cx.env,
                 &owned.config,
             ) {
