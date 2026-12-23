@@ -5971,6 +5971,34 @@ mod tests {
         );
     }
 
+    /// `==`, `=>`, `=<` and `<>` are one operator each in a search only: in the arguments of any
+    /// other command they are their two characters, and `<=`, which is an operator everywhere,
+    /// stays whole.
+    #[test]
+    fn the_loose_comparisons_are_operators_in_a_search_alone() {
+        for (operator, whole, halves) in [
+            ("==", K::EQ2, [(K::EQ, "="), (K::EQ, "=")]),
+            ("=>", K::EQ_GT, [(K::EQ, "="), (K::GT, ">")]),
+            ("=<", K::EQ_LT, [(K::EQ, "="), (K::LT, "<")]),
+            ("<>", K::LT_GT, [(K::LT, "<"), (K::GT, ">")]),
+        ] {
+            assert_eq!(
+                kinds(&format!("index=web status{operator}500")).get(4),
+                Some(&(whole, operator)),
+                "{operator} in a search"
+            );
+            assert_eq!(
+                kinds(&format!("| dedup host status{operator}500")).get(4..6),
+                Some(halves.as_slice()),
+                "{operator} in the arguments of a command"
+            );
+        }
+        assert_eq!(
+            kinds("| dedup host status<=500").get(4..),
+            Some([(K::LE, "<="), (K::NUMBER_TOKEN, "500")].as_slice())
+        );
+    }
+
     /// #4030: Splunk reads `a=*\"privileged\":true*` as one term: a `"` that a backslash
     /// escapes belongs to its word. The backslashes are read as pairs from the word's start,
     /// so `\\"` ends the word and the `"` opens a string, as Splunk's own parser reads it
@@ -7174,6 +7202,26 @@ mod tests {
                     source.len()
                 );
             }
+        }
+    }
+
+    /// The part that does not close is counted from its `"` to the byte its scan stopped at: the
+    /// end of the text, or the backslash with nothing after it to escape, which is read too.
+    #[test]
+    fn an_unclosed_quoted_part_counts_the_bytes_it_reads() {
+        for (source, expected) in [
+            ("TERM(\"ab", 3),
+            ("TERM(\"ab\\", 4),
+            ("TERM(\"ab\\\n", 4),
+            ("TERM(\"ab\")", 0),
+        ] {
+            TERM_TAIL_READS.with(|n| n.set(0));
+            lex(source);
+            assert_eq!(
+                TERM_TAIL_READS.with(std::cell::Cell::get),
+                expected,
+                "{source:?}"
+            );
         }
     }
 
