@@ -1,4 +1,4 @@
-//! HarfangLab's staging delete (#4423, harfanglab-1.0 1.24, "Pull-request staging"):
+//! HarfangLab's staging delete (#4423, harfanglab-1.0 1.25, "Pull-request staging"):
 //! `retire_staged` reads the copy a closed pull request left by its recorded id, checks it is
 //! the one, and deletes it. Every request a stand-in tenant receives is compared. Every answer
 //! is **synthetic**: the read's and the list's members are not verified on a tenant.
@@ -267,10 +267,86 @@ fn a_tenant_with_no_source_of_the_kind_keeps_what_it_reads() {
 
 #[test]
 fn a_sigma_rule_not_found_is_gone() {
-    let stand = Stand::new(|_| (404, NOT_FOUND.to_owned()));
+    let stand = unfound(SOURCES, 200, page_of(&[("18", "yara-src", OTHER)]));
     assert_eq!(stand.retire(&sigma_binding()).unwrap(), Retired::Gone);
-    // Read at both addresses its value can name; nothing listed, nothing deleted.
+    // Read at both addresses its value can name, then the list; nothing deleted.
+    assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST]);
+}
+
+/// A tenant with no YARA source has none to hold the rule's file: the two `404`s are enough.
+#[test]
+fn a_sigma_rule_not_found_on_a_tenant_with_no_yara_source_is_gone_unlisted() {
+    let stand = unfound("sigma_source_id = \"sigma-src\"\n", 500, String::new());
+    assert_eq!(stand.retire(&sigma_binding()).unwrap(), Retired::Gone);
     assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE]);
+}
+
+/// A YARA file's id can differ from the rule's UUID: one that carries the rule's marker in the
+/// YARA source keeps the entry, and is named (harfanglab-1.0 1.25).
+#[test]
+fn a_uuid_value_not_found_with_a_marked_file_is_a_failure() {
+    let stand = unfound(
+        SOURCES,
+        200,
+        page_of(&[
+            ("17", "yara-src", UUID),
+            ("18", "yara-src", OTHER),
+            ("19", "yara-src", UUID),
+        ]),
+    );
+    let error = stand.retire(&sigma_binding()).unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, "harfanglab_rule_lookup_failed");
+    assert_eq!(error.failure.status, Some(404));
+    assert_eq!(
+        error.failure.message,
+        format!(
+            "the Sigma rule and the YARA file {UUID} answered 404, but the tenant's YARA \
+             source holds a file with the rule's marker, meta id = \"{UUID}\": 17, 19. The \
+             recorded value is not its id, so nothing proves which copy it is; rule \
+             \"{UUID}\" of tenant \"hl\" is left for the next run"
+        )
+    );
+    assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST]);
+}
+
+/// Only the YARA source counts: a marked file of another source, or none, is not the rule's.
+#[test]
+fn a_uuid_value_not_found_with_a_marked_file_elsewhere_is_gone() {
+    let files = json!([
+        {"id": "17", "source_id": "sigma-src", "content": yara(UUID)},
+        {"id": "18", "source_id": null, "content": yara(UUID)},
+    ]);
+    let body = json!({"count": 2, "next": null, "results": files}).to_string();
+    let stand = unfound(SOURCES, 200, body);
+    assert_eq!(stand.retire(&sigma_binding()).unwrap(), Retired::Gone);
+    assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST]);
+}
+
+#[test]
+fn a_uuid_value_not_found_with_an_unread_listing_is_a_failure() {
+    for (status, body) in [
+        (
+            200,
+            json!({"count": 2, "next": null, "results": []}).to_string(),
+        ),
+        (200, "{}".to_owned()),
+        (403, String::new()),
+        (500, String::new()),
+    ] {
+        let stand = unfound(SOURCES, status, body.clone());
+        let error = stand.retire(&sigma_binding()).unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule, "{status} {body}");
+        assert_eq!(error.failure.code, "harfanglab_rule_lookup_failed");
+        assert!(
+            error.failure.message.starts_with(&format!(
+                "the Sigma rule and the YARA file {UUID} answered 404, and the list of YARA \
+                 files could not be read completely"
+            )),
+            "{error}"
+        );
+        assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST], "{body}");
+    }
 }
 
 /// A record written before YARA ids were stored holds the rule's UUID for a YARA file.
@@ -494,15 +570,25 @@ fn another_2xx_of_the_read_is_a_failure() {
     assert_eq!(stand.seen(), [GET_FILE]);
 }
 
+/// One complete page of files (id, source), each with [`UUID`]'s marker.
 fn page(files: &[(&str, &str)]) -> String {
+    let marked: Vec<_> = files
+        .iter()
+        .map(|(id, source)| (*id, *source, UUID))
+        .collect();
+    page_of(&marked)
+}
+
+/// One complete page of files (id, source, marker).
+fn page_of(files: &[(&str, &str, &str)]) -> String {
     let results: Vec<Value> = files
         .iter()
-        .map(|(id, source)| json!({"id": id, "source_id": source, "content": yara(UUID)}))
+        .map(|(id, source, marker)| json!({"id": id, "source_id": source, "content": yara(marker)}))
         .collect();
     json!({"count": results.len(), "next": null, "results": results}).to_string()
 }
 
-/// A tenant answering the file's read `404` and the listing with *status* and *body*.
+/// A tenant answering every read `404` and the listing with *status* and *body*.
 fn unfound(sources: &str, status: u16, body: String) -> Stand {
     Stand::of(sources, move |line| {
         if line == LIST {
@@ -633,21 +719,57 @@ fn a_refused_delete_is_the_rules_failure() {
 
 #[test]
 fn a_refused_credential_stops_the_tenant_at_the_read_and_at_the_delete() {
-    for status in [401, 403] {
+    // A `401` refuses the credential at either kind; a `403` only at a Sigma rule.
+    for (status, request, read, delete) in [
+        (401, binding(), GET_FILE, DELETE_FILE),
+        (401, sigma_binding(), GET_SIGMA, DELETE_SIGMA),
+        (403, sigma_binding(), GET_SIGMA, DELETE_SIGMA),
+    ] {
         let stand = Stand::new(move |_| (status, String::new()));
-        let error = stand.retire(&binding()).unwrap_err();
-        assert_eq!(error.scope, DeployScope::Tenant, "{status}");
+        let error = stand.retire(&request).unwrap_err();
+        assert_eq!(error.scope, DeployScope::Tenant, "{status} {read}");
         assert_eq!(error.failure.code, "authentication_failed");
         assert_eq!(error.failure.status, Some(status));
         assert!(!error.failure.message.contains("next run"), "{error}");
-        assert_eq!(stand.seen(), [GET_FILE]);
+        assert_eq!(stand.seen(), [read]);
 
         let stand = refusing(status, "", page(&[]));
-        let error = stand.retire(&binding()).unwrap_err();
-        assert_eq!(error.scope, DeployScope::Tenant, "{status}");
+        let error = stand.retire(&request).unwrap_err();
+        assert_eq!(error.scope, DeployScope::Tenant, "{status} {delete}");
         assert_eq!(error.failure.code, "authentication_failed");
-        assert_eq!(stand.seen(), [GET_FILE, DELETE_FILE]);
+        assert_eq!(stand.seen(), [read, delete]);
     }
+}
+
+/// A `403` at a YARA file is the rule's failure, as the connectivity check reads a token that
+/// may not read YARA files (harfanglab-1.0, "Setup checks"): the entry is kept and the tenant's
+/// other copies are still deleted. So is a `403` at the `YaraFile/` fallback of a UUID value.
+#[test]
+fn a_403_at_a_yara_file_is_the_rules_failure() {
+    let stand = Stand::new(|_| (403, String::new()));
+    let error = stand.retire(&binding()).unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.status, Some(403));
+    assert!(error.failure.message.contains("next run"), "{error}");
+    assert_eq!(stand.seen(), [GET_FILE]);
+
+    let stand = refusing(403, "", page(&[]));
+    let error = stand.retire(&binding()).unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.status, Some(403));
+    assert_eq!(stand.seen(), [GET_FILE, DELETE_FILE]);
+
+    let stand = Stand::new(|line| {
+        if line == GET_SIGMA {
+            (404, NOT_FOUND.to_owned())
+        } else {
+            (403, String::new())
+        }
+    });
+    let error = stand.retire(&sigma_binding()).unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.status, Some(403));
+    assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE]);
 }
 
 #[test]

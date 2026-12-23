@@ -1,10 +1,12 @@
 //! Verus: out of scope (rule 3): arms on what the tenant answered, each held by a stand-in test
 //! of the exact requests sent.
 //!
-//! The delete of a closed pull request's staging copy (harfanglab-1.0 1.24, "Pull-request
+//! The delete of a closed pull request's staging copy (harfanglab-1.0 1.25, "Pull-request
 //! staging"). A recorded value that is the rule's UUID is a Sigma rule's address, read under
 //! `SigmaRule/` and, when not found there, under `YaraFile/` (a record written before YARA ids
-//! were stored); any other value is the id the tenant gave a YARA file. The copy is deleted at
+//! were stored), and when not found at either counts as gone only once the complete list of
+//! files holds none with the rule's marker in the tenant's YARA source; any other value is the
+//! id the tenant gave a YARA file. The copy is deleted at
 //! the endpoint that answered, only once the answer is the file or rule asked for, in the
 //! tenant's source of its kind and, for a YARA file that is not `displaced`, carrying the
 //! rule's marker as adoption matches it ([`marker_ids`](super::yara::marker_ids)).
@@ -47,12 +49,14 @@ pub(super) async fn retire(
         answer = copy.read(kind).await?;
     }
     if not_found(&answer) {
-        // Both addresses of a derived value answered not found: the Sigma rule is gone.
-        let asked = if derived { Kind::Sigma } else { kind };
-        return copy.gone(asked).await;
+        return if derived {
+            copy.both_gone().await
+        } else {
+            copy.gone(kind).await
+        };
     }
     if answer.status != 200 {
-        return Err(copy.refused(&answer, "Could not read the staging copy"));
+        return Err(copy.refused(kind, &answer, "Could not read the staging copy"));
     }
     let held = held(kind, id, &answer).map_err(|why| {
         copy.unread(
@@ -71,7 +75,7 @@ pub(super) async fn retire(
     if not_found(&answer) {
         return copy.gone(kind).await;
     }
-    Err(copy.refused(&answer, "Could not delete the staging copy"))
+    Err(copy.refused(kind, &answer, "Could not delete the staging copy"))
 }
 
 /// Whether *id* is sent as it is as one segment of a path: not empty, `.` or `..`, and with no
@@ -165,6 +169,20 @@ impl Copy<'_> {
         }
     }
 
+    /// After both reads of a value that is the rule's UUID answered not found: gone only when
+    /// no file of the YARA source carries the rule's marker (a tenant with no YARA source needs
+    /// no listing).
+    async fn both_gone(&self) -> Result<Retired, DeployError> {
+        let source = yara::yara_source(self.client.cx)?;
+        // A listing of its own: nothing earlier in the run is trusted.
+        let cache = yara::Cache::default();
+        let uuid = self.request.uuid();
+        match yara::not_proven_unmarked(self.client, &cache, source.as_deref(), uuid).await? {
+            None => Ok(Retired::Gone),
+            Some(why) => Err(self.unread(Some(404), why)),
+        }
+    }
+
     /// Why *held* is not this rule's copy, so it is left: another source than the tenant's of
     /// its kind, or a YARA file without the marker its request requires.
     ///
@@ -222,12 +240,14 @@ impl Copy<'_> {
         }))
     }
 
-    /// A status that refused a read or a delete. A `403` refuses the credential as a `401`
-    /// does: the tenant's failure.
-    fn refused(&self, answer: &Answer, failed: &str) -> DeployError {
+    /// A status that refused a read or a delete of *kind*. A `403` at a Sigma rule refuses the
+    /// credential as a `401` does: the tenant's failure. At a YARA file it is the rule's, as the
+    /// connectivity check reads it (harfanglab-1.0, "Setup checks"): a token may deploy Sigma
+    /// rules alone, and its other copies are still deleted.
+    fn refused(&self, kind: Kind, answer: &Answer, failed: &str) -> DeployError {
         let mut error = DeployError::from(self.client.http_error(answer, failed));
         error.failure.status = Some(answer.status);
-        if answer.status == 403 {
+        if answer.status == 403 && kind == Kind::Sigma {
             error.scope = DeployScope::Tenant;
             error.failure.code = "authentication_failed";
         }

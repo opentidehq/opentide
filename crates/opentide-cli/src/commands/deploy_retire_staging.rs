@@ -37,7 +37,9 @@ use opentide_workspace::OsFs;
 use opentide_workspace::Workspace;
 use opentide_workspace::state::fold::{ChangeStates, Merged};
 use opentide_workspace::state::inflight::{Change, DeploymentRecord, Forge, record_dir};
-use opentide_workspace::state::retire::{self, Action, Answer, Facts, Held, Left, Outcome};
+use opentide_workspace::state::retire::{
+    self, Action, Answer, Facts, Held, Left, Outcome, TipCopy,
+};
 use opentide_workspace::state::shard::{Shard, canonical, state_dir};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -849,6 +851,28 @@ impl Retiring<'_> {
         tip_routes(&self.compile, rules, uuid, at, &[strategy])
     }
 
+    /// Whether the tip deploys the rule *uuid* to the HarfangLab tenant as a
+    /// YARA file: [`routes`](Self::routes) in a `RELEASE` run, over the rules
+    /// whose block is a `yara` one as that tenant is sent it, its
+    /// `[[modifiers]]` applied.
+    fn routes_yara(&self, uuid: &str, (platform, tenant): (&str, &str)) -> Answer {
+        let rules = self.rules.as_ref().map_err(Clone::clone)?;
+        let key = PlatformKey::new(platform);
+        let modifiers = opentide_compile::modifiers::of_platform(self.compile.config, &key);
+        let mut yara = Vec::new();
+        for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
+            let sent = opentide_compile::modifiers::rule_for_tenant(modifiers, &key, rule, tenant)
+                .map_err(|error| error.to_string())?;
+            if opentide_compile::harfanglab::Kind::of(&sent)
+                == Some(opentide_compile::harfanglab::Kind::Yara)
+            {
+                yara.push(rule.clone());
+            }
+        }
+        let run = [StatusStrategy::Release];
+        tip_routes(&self.compile, &yara, uuid, (platform, tenant), &run)
+    }
+
     /// Whether *change* closed without merging ([`closed`]); a tip whose
     /// rules do not all read decides no change stale.
     fn closed(&self, change: &Change, tip_version: Option<u64>) -> bool {
@@ -892,8 +916,9 @@ impl Retiring<'_> {
                     tenant,
                 ))
             };
-            let deploys = |platform: &str, tenant: &str| {
-                self.routes(uuid, (platform, tenant), StatusStrategy::Release)
+            let deploys = |platform: &str, tenant: &str, copy: TipCopy| match copy {
+                TipCopy::Any => self.routes(uuid, (platform, tenant), StatusStrategy::Release),
+                TipCopy::YaraFile => self.routes_yara(uuid, (platform, tenant)),
             };
             let derives = |platform: &str, tenant: &str, address: &str| {
                 self.derives(platform, tenant, address)

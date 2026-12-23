@@ -41,7 +41,10 @@
 //!   was written is left.
 //! - There, a HarfangLab YARA file listed under `duplicates` is left too
 //!   while the tip deploys the rule and no shard binds it on that tenant
-//!   (harfanglab-1.0 1.24): production adopts it by its marker.
+//!   (harfanglab-1.0 1.25): production adopts it by its marker.
+//! - The tip deploys a HarfangLab copy only when its block has the copy's
+//!   kind (harfanglab-1.0 1.25): a kind mismatch is retired after the
+//!   ownership check.
 //! - A tip, ownership index or record that cannot be read is an error for
 //!   the record (`staging_retire_failed`): nothing is planned, and the record
 //!   stays as it was for the next run. It is never read as "nobody owns it".
@@ -165,6 +168,19 @@ pub struct Plan {
     pub merged: Vec<(String, String, Change)>,
 }
 
+/// Which copy of a rule the tip would have to deploy to a tenant for the
+/// `RELEASE`-tenant guard to protect it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TipCopy {
+    /// The rule's block, whatever it holds: every platform but HarfangLab.
+    Any,
+    /// A HarfangLab `yara` block: the copy is a YARA file, so a tip whose
+    /// block is a Sigma rule does not deploy it (harfanglab-1.0 1.25). A
+    /// HarfangLab Sigma rule's address is asked through
+    /// [`Facts::tip_derives`], which only a `sigma` block answers.
+    YaraFile,
+}
+
 /// An answer [`plan`] asks for, or why it cannot be given.
 pub type Answer = Result<bool, String>;
 
@@ -182,8 +198,8 @@ pub struct Facts<'f> {
     pub release_tenant: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys this record's rule on `(platform, tenant)`: it
     /// holds the rule with a block whose status a `RELEASE` run deploys
-    /// there.
-    pub tip_deploys: &'f dyn Fn(&str, &str) -> Answer,
+    /// there, and the block is of the copy's kind.
+    pub tip_deploys: &'f dyn Fn(&str, &str, TipCopy) -> Answer,
     /// Whether the tip holds this record's rule with a block whose status a
     /// `PREVIEW` run routes to `(platform, tenant)`: asked only of a
     /// `PREVIEW`-only tenant, whose binding no open change lists (its own
@@ -275,7 +291,12 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
 /// replaces, is not guarded: the entry is the ownership proof, and
 /// production deploys the shard's id, not this one (deployment-state 1.28).
 ///
-/// One exception (harfanglab-1.0 1.24): a HarfangLab `duplicates` entry that
+/// A HarfangLab YARA file is protected only by a `yara` block at the tip
+/// ([`TipCopy::YaraFile`], harfanglab-1.0 1.25). A recorded value that is the
+/// rule's UUID is the address it names, a Sigma rule's, which only a `sigma`
+/// block derives.
+///
+/// One exception (harfanglab-1.0 1.25): a HarfangLab `duplicates` entry that
 /// is a YARA file's id is guarded as a binding is while no shard binds the
 /// rule on that tenant. Production adopts a YARA file by its marker, so with
 /// no shard binding the duplicate can be the file it binds.
@@ -294,9 +315,14 @@ fn guarded(
         return (facts.tip_derives)(platform, tenant, id);
     }
     // A HarfangLab id that is not derived is a YARA file's.
+    let copy = if platform == "harfanglab" {
+        TipCopy::YaraFile
+    } else {
+        TipCopy::Any
+    };
     if held == Held::Duplicate && platform == "harfanglab" && shard.get(platform, tenant).is_none()
     {
-        return (facts.tip_deploys)(platform, tenant);
+        return (facts.tip_deploys)(platform, tenant, copy);
     }
     if held != Held::Binding && held != Held::Replaced {
         return Ok(false);
@@ -311,7 +337,7 @@ fn guarded(
             return Ok(false);
         }
     }
-    (facts.tip_deploys)(platform, tenant)
+    (facts.tip_deploys)(platform, tenant, copy)
 }
 
 /// Whether a binding of *platform*'s *tenant* that only merged changes hold

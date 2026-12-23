@@ -985,3 +985,100 @@ fn harfanglab_deletes_a_closed_changes_sigma_rule() {
         [format!("GET {path}"), format!("DELETE {path}")]
     );
 }
+
+/// A HarfangLab `sigma` block's body.
+const HARFANGLAB_SIGMA: &str = "    sigma:\n      logsource:\n        category: process_creation\n        \
+     product: windows\n      selections:\n        - name: selection\n          field: Image\n          \
+     value: cmd.exe\n      condition: selection\n";
+/// A HarfangLab `yara` block's body.
+const HARFANGLAB_YARA: &str = "    yara:\n      meta:\n        context: [file]\n        os: Windows\n      \
+     strings: '$a = \"loader\"'\n      condition: $a\n";
+
+/// Runs the command on a `RELEASE` tenant whose tip deploys the rule with a
+/// HarfangLab block of *body*, its record holding [`HARFANGLAB_COPY`], a YARA
+/// file, as *held* (`binding` or `duplicates`).
+fn retire_harfanglab_release(server: &Tenant, body: &str, held: &str) -> Report {
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsigma_source_id = \
+             \"sigma-src\"\nyara_source_id = \"yara-src\"\n",
+            server.server.uri()
+        ),
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/harfanglab.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace("[\"PREVIEW\"]", "[\"PREVIEW\", \"RELEASE\"]"),
+    )
+    .unwrap();
+    let rules = ws.path().join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(
+        rules.join(format!("{UUID}.yaml")),
+        format!(
+            "name: Staged rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A \
+             rule.\nresponse:\n  alert_severity: High\nconfigurations:\n  harfanglab:\n    \
+             status: PRODUCTION\n{body}"
+        ),
+    )
+    .unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "release"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    let record = write_record(ws.path(), "harfanglab", HARFANGLAB_COPY);
+    if held == "duplicates" {
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+        value["changes"] = json!({});
+        value["platforms"] = json!({});
+        value["duplicates"] = json!({"harfanglab": {"lab": [HARFANGLAB_COPY]}});
+        std::fs::write(&record, value.to_string()).unwrap();
+    }
+    let report = retire(
+        ws.path(),
+        &[
+            ("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned()),
+            ("NO_PROXY".to_owned(), "*".to_owned()),
+        ],
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(!record.exists(), "{report:?}");
+    report
+}
+
+/// On a `RELEASE` tenant a closed change's YARA file, bound or listed under
+/// `duplicates`, is production's while the tip deploys the rule as a YARA
+/// file, and not while the tip deploys it as a Sigma rule (harfanglab-1.0
+/// 1.25): then it is deleted after the ownership check.
+#[test]
+fn harfanglab_deletes_a_yara_copy_while_the_tip_deploys_a_sigma_rule() {
+    for held in ["binding", "duplicates"] {
+        for (body, outcome, calls) in [
+            (
+                HARFANGLAB_SIGMA,
+                "deleted",
+                vec![
+                    format!("GET {HARFANGLAB_FILE}"),
+                    format!("DELETE {HARFANGLAB_FILE}"),
+                ],
+            ),
+            (HARFANGLAB_YARA, "left", Vec::new()),
+        ] {
+            let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(UUID));
+            let report = retire_harfanglab_release(&server, body, held);
+            let retired = entries(&report, "staging_retired");
+            assert_eq!(retired.len(), 1, "{held}: {report:?}");
+            assert_eq!(field(&retired[0], "outcome"), outcome, "{held}: {report:?}");
+            assert_eq!(field(&retired[0], "id"), HARFANGLAB_COPY);
+            assert_eq!(server.calls(), calls, "{held} {outcome}");
+        }
+    }
+}

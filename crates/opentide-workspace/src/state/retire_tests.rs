@@ -69,7 +69,7 @@ fn planned(record: &DeploymentRecord, shard: &Shard, given: &Given) -> Plan {
     let facts = Facts {
         closed: &|change| change.number == 7,
         release_tenant: &|_, _| Ok(given.release),
-        tip_deploys: &|_, _| Ok(given.tip_deploys),
+        tip_deploys: &|_, _, _| Ok(given.tip_deploys),
         tip_targets: &|_, _| Ok(!given.tip_misses),
         tip_derives: &|_, _, _| Ok(given.tip_derives),
         owned_elsewhere: &|_, _, _| Ok(given.owned_elsewhere),
@@ -730,6 +730,54 @@ fn a_harfanglab_yara_binding_takes_the_state_backed_guard() {
     }
 }
 
+/// The tip deploys a HarfangLab copy only when its block has the copy's kind
+/// (harfanglab-1.0 1.25). A YARA file, bound or duplicate, is deleted while
+/// the tip's block is a Sigma rule and left while it is a `yara` one.
+#[test]
+fn a_harfanglab_yara_file_is_guarded_only_by_a_yara_block() {
+    let binding = bound("harfanglab", "yara-2", &[change(7)]);
+    let mut duplicate = record();
+    duplicate
+        .set_duplicates("harfanglab", T, vec![json!("yara-2")])
+        .expect("duplicates");
+    for (record, held) in [(&binding, Held::Binding), (&duplicate, Held::Duplicate)] {
+        for (tip_is_yara, expected) in [
+            (false, Action::Delete),
+            (true, Action::Leave(Left::Production)),
+        ] {
+            let facts = Facts {
+                closed: &|change| change.number == 7,
+                release_tenant: &|_, _| Ok(true),
+                tip_deploys: &|_, _, copy| Ok(copy == TipCopy::Any || tip_is_yara),
+                tip_targets: &|_, _| Ok(true),
+                tip_derives: &|_, _, _| Ok(!tip_is_yara),
+                owned_elsewhere: &|_, _, _| Ok(false),
+            };
+            let plan = plan(record, &shard(), &facts).expect("plans");
+            assert_eq!(
+                actions(&plan),
+                [(held, "yara-2", expected)],
+                "{held:?} {tip_is_yara}"
+            );
+        }
+    }
+    // Another platform asks for the rule's block, whatever it holds.
+    let asked = std::cell::Cell::new(None);
+    let facts = Facts {
+        closed: &|change| change.number == 7,
+        release_tenant: &|_, _| Ok(true),
+        tip_deploys: &|_, _, copy| {
+            asked.set(Some(copy));
+            Ok(true)
+        },
+        tip_targets: &|_, _| Ok(true),
+        tip_derives: &|_, _, _| Ok(false),
+        owned_elsewhere: &|_, _, _| Ok(false),
+    };
+    plan(&bound(S1, "41", &[change(7)]), &shard(), &facts).expect("plans");
+    assert_eq!(asked.get(), Some(TipCopy::Any));
+}
+
 /// A HarfangLab YARA `duplicates` entry is left while the tip deploys the
 /// rule on a `RELEASE` tenant and no shard binds it there (harfanglab-1.0
 /// 1.24); a Sigma (derived) one is guarded by its address alone.
@@ -810,7 +858,7 @@ fn another_rules_shard_is_refused() {
     let facts = Facts {
         closed: &|_| true,
         release_tenant: &|_, _| Ok(false),
-        tip_deploys: &|_, _| Ok(false),
+        tip_deploys: &|_, _, _| Ok(false),
         tip_targets: &|_, _| Ok(true),
         tip_derives: &|_, _, _| Ok(false),
         owned_elsewhere: &|_, _, _| Ok(false),
@@ -828,7 +876,9 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
     let unread: &dyn Fn(&str, &str) -> Answer = &|_, _| Err("origin/main not fetched".to_owned());
     let unread3: &dyn Fn(&str, &str, &str) -> Answer = &|_, _, _| Err("unreadable".to_owned());
     let none3: &dyn Fn(&str, &str, &str) -> Answer = &|_, _, _| Ok(false);
-    let none2: &dyn Fn(&str, &str) -> Answer = &|_, _| Ok(false);
+    let no_copy: &dyn Fn(&str, &str, TipCopy) -> Answer = &|_, _, _| Ok(false);
+    let unread_copy: &dyn Fn(&str, &str, TipCopy) -> Answer =
+        &|_, _, _| Err("origin/main not fetched".to_owned());
     let mut derived = bound("splunk", "Staged search", &[change(7)]);
     derived
         .set_duplicates("splunk", T, vec![json!("Old name")])
@@ -840,7 +890,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             Facts {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(false),
-                tip_deploys: none2,
+                tip_deploys: no_copy,
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: none3,
                 owned_elsewhere: unread3,
@@ -852,7 +902,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             Facts {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(true),
-                tip_deploys: unread,
+                tip_deploys: unread_copy,
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: none3,
                 owned_elsewhere: none3,
@@ -864,7 +914,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             Facts {
                 closed: &|_| true,
                 release_tenant: unread,
-                tip_deploys: none2,
+                tip_deploys: no_copy,
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: none3,
                 owned_elsewhere: none3,
@@ -876,7 +926,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
             Facts {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(true),
-                tip_deploys: none2,
+                tip_deploys: no_copy,
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: unread3,
                 owned_elsewhere: none3,
@@ -890,7 +940,7 @@ fn what_cannot_be_read_fails_the_record_never_counts_as_unowned() {
     let preview_only = Facts {
         closed: &|_| true,
         release_tenant: &|_, _| Ok(false),
-        tip_deploys: unread,
+        tip_deploys: unread_copy,
         tip_targets: &|_, _| Ok(true),
         tip_derives: unread3,
         owned_elsewhere: none3,
@@ -962,11 +1012,12 @@ fn the_prune_fails_the_record_when_its_facts_cannot_be_read() {
     let record = bound(S1, "41", &[merged]);
     let unread: &dyn Fn(&str, &str) -> Answer = &|_, _| Err("unreadable".to_owned());
     let no: &dyn Fn(&str, &str) -> Answer = &|_, _| Ok(false);
+    let no_copy: &dyn Fn(&str, &str, TipCopy) -> Answer = &|_, _, _| Ok(false);
     for (release_tenant, tip_targets) in [(unread, no), (no, unread)] {
         let facts = Facts {
             closed: &|_| false,
             release_tenant,
-            tip_deploys: no,
+            tip_deploys: no_copy,
             tip_targets,
             tip_derives: &|_, _, _| Ok(false),
             owned_elsewhere: &|_, _, _| Ok(false),
@@ -1033,6 +1084,8 @@ mod properties {
         tip_deploys: [[Option<bool>; 2]; 4],
         tip_derives: [Option<bool>; 4],
         owned_elsewhere: [Option<bool>; 4],
+        /// Whether the tip's HarfangLab block is a `yara` one, per tenant.
+        tip_yara: [bool; 2],
     }
 
     fn answers() -> impl Strategy<Value = Answers> {
@@ -1046,13 +1099,15 @@ mod properties {
             ],
             [fact(), fact(), fact(), fact()],
             [fact(), fact(), fact(), fact()],
+            any::<[bool; 2]>(),
         )
             .prop_map(
-                |(release, tip_deploys, tip_derives, owned_elsewhere)| Answers {
+                |(release, tip_deploys, tip_derives, owned_elsewhere, tip_yara)| Answers {
                     release,
                     tip_deploys,
                     tip_derives,
                     owned_elsewhere,
+                    tip_yara,
                 },
             )
     }
@@ -1251,15 +1306,35 @@ mod properties {
             let deploys = |platform: &str, tenant: &str| {
                 answers.tip_deploys[platform_at(platform)][tenant_at(tenant)]
             };
+            // What the tip deploys of *copy*: a YARA file only through a
+            // `yara` block.
+            let deploys_copy = |platform: &str, tenant: &str, copy: TipCopy| {
+                deploys(platform, tenant).map(|deploys| {
+                    deploys && (copy == TipCopy::Any || answers.tip_yara[tenant_at(tenant)])
+                })
+            };
+            // HarfangLab's ids here that are not derived are YARA files'.
+            let copy_of = |platform: &str| {
+                if platform == "harfanglab" {
+                    TipCopy::YaraFile
+                } else {
+                    TipCopy::Any
+                }
+            };
+            let asked_wrong = Cell::new(false);
             let facts = Facts {
                 closed: &|change| change.number == 7,
                 release_tenant: &|_, tenant| answer(answers.release[tenant_at(tenant)]),
-                tip_deploys: &|platform, tenant| answer(deploys(platform, tenant)),
+                tip_deploys: &|platform, tenant, copy| {
+                    asked_wrong.set(asked_wrong.get() || copy != copy_of(platform));
+                    answer(deploys_copy(platform, tenant, copy))
+                },
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: &|_, _, id| answer(answers.tip_derives[at(id)]),
                 owned_elsewhere: &|_, _, id| answer(answers.owned_elsewhere[at(id)]),
             };
             let planned = plan(&record, &shard, &facts);
+            prop_assert!(!asked_wrong.get());
             // A fact that cannot be read fails the record, and only then.
             prop_assert_eq!(planned.is_err(), unread.get(), "{:?}", planned);
             let Ok(planned) = planned else {
@@ -1317,6 +1392,13 @@ mod properties {
                     });
                     prop_assert!(deleted_at.is_none_or(|at| at < index), "{:?}", retirement);
                 }
+                // A kind mismatch is not production's: never left for it.
+                if platform == "harfanglab"
+                    && !derived(&record, platform, id)
+                    && !answers.tip_yara[tenant_at(tenant)]
+                {
+                    prop_assert_ne!(retirement.action, Action::Leave(Left::Production));
+                }
                 if retirement.action != Action::Delete {
                     continue;
                 }
@@ -1343,7 +1425,11 @@ mod properties {
                         && shard.get(platform, tenant).is_none()
                     {
                         // A YARA duplicate production may yet adopt.
-                        prop_assert_eq!(deploys(platform, tenant), Some(false), "{:?}", retirement);
+                        prop_assert_eq!(
+                            deploys_copy(platform, tenant, TipCopy::YaraFile),
+                            Some(false),
+                            "{:?}", retirement
+                        );
                     } else if retirement.held == Held::Binding
                         || (retirement.held == Held::Replaced
                             && planned.retirements.iter().any(|other| {
@@ -1362,7 +1448,8 @@ mod properties {
                                 == shard.get(platform, tenant)
                             && shard.get(platform, tenant).is_some();
                         prop_assert!(
-                            replaces_shard || deploys(platform, tenant) == Some(false),
+                            replaces_shard
+                                || deploys_copy(platform, tenant, copy_of(platform)) == Some(false),
                             "{:?}", retirement
                         );
                     }
