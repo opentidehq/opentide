@@ -2347,6 +2347,153 @@ fn a_value_tagged_str_is_a_string() {
     }
 }
 
+/// Every modifier that reads text refuses a number, a boolean and a null, as pySigma does: one
+/// finding a value, at the value, under both dialects (#4529).
+#[test]
+fn a_text_modifier_takes_a_string() {
+    let rule = |entry: &str| {
+        format!(
+            "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  s:\n    {entry}\n  condition: s\n"
+        )
+    };
+    let errors = |entry: &str, dialect: Dialect| -> Vec<String> {
+        crate::findings(&rule(entry), dialect)
+            .into_iter()
+            .filter(|f| f.severity == Severity::Error)
+            .map(|f| format!("{} {}", f.code, f.message))
+            .collect()
+    };
+    for modifier in [
+        "contains",
+        "startswith",
+        "endswith",
+        "windash",
+        "cased",
+        "expand",
+        "base64",
+        "base64offset",
+        "utf16|base64",
+        "utf16le|base64",
+        "utf16be|base64",
+        "wide|base64offset",
+        "cidr",
+        "re",
+        "fieldref",
+    ] {
+        let name = modifier.split('|').next().unwrap();
+        for (value, ty) in [
+            ("5", "an integer"),
+            ("1.5", "a number"),
+            ("true", "a boolean"),
+            ("null", "null"),
+            ("", "null"),
+        ] {
+            let found = errors(&format!("Image|{modifier}: {value}"), Dialect::Standard);
+            assert_eq!(found.len(), 1, "{modifier}: {value}: {found:?}");
+            let message = format!("sigma_modifier_combination `{name}` takes a string, not {ty}: ");
+            assert!(found[0].starts_with(&message), "{found:?}");
+        }
+        // The text of each value is a string, but for a network.
+        if name != "cidr" {
+            for value in ["'5'", "abc", "!!str 5"] {
+                let entry = format!("Image|{modifier}: {value}");
+                assert_eq!(errors(&entry, Dialect::Standard), [""; 0], "{entry}");
+            }
+        }
+    }
+    assert_eq!(
+        errors("Image|cidr: 10", Dialect::HarfangLab),
+        [
+            "sigma_modifier_combination `cidr` takes a string, not an integer: write a network, such as `10.0.0.0/8`"
+        ]
+    );
+    assert_eq!(
+        errors("Image|contains: null", Dialect::HarfangLab),
+        [
+            "sigma_modifier_combination `contains` takes a string, not null: to match an empty field, write the field without a modifier"
+        ]
+    );
+    // Each value of a list has its own finding, and a string beside it has none.
+    assert_eq!(
+        found_at(&rule("Image|contains: [a, 5, true]"), Dialect::Standard)
+            .into_iter()
+            .filter(|(code, _)| *code == codes::SIGMA_MODIFIER_COMBINATION)
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>(),
+        ["5", "true"]
+    );
+    // No modifier reads these as text, an alias's type is unknown, and `!!str` makes a string of
+    // what follows it, or of nothing.
+    for entry in [
+        "Image: 5",
+        "Image: null",
+        "Image|all: [1, 2]",
+        "Image|neq: 5",
+        "Image|contains: *x",
+        "Image|contains: !!str",
+        "Image|cased: !<tag:yaml.org,2002:str> 5",
+    ] {
+        assert_eq!(errors(entry, Dialect::Standard), [""; 0], "{entry}");
+    }
+}
+
+/// A modifier that takes a string beside one that takes a boolean or a number: pySigma refuses
+/// every value, so the one finding is about the modifiers, not the value (#4529).
+#[test]
+fn a_text_modifier_beside_another_kind_is_one_finding() {
+    let errors = |key: &str, value: &str, dialect: Dialect| -> Vec<String> {
+        crate::findings(
+            &format!(
+                "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  s:\n    {key}: {value}\n  condition: s\n"
+            ),
+            dialect,
+        )
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .map(|f| f.message)
+        .collect()
+    };
+    for value in ["true", "5", "null", "a", "[a, 5]"] {
+        for (key, message) in [
+            (
+                "Image|exists|contains",
+                "`contains` takes a string and `exists` true or false: keep one of them",
+            ),
+            (
+                "Image|cased|gt",
+                "`cased` takes a string and `gt` a number: keep one of them",
+            ),
+            (
+                "Image|minute|endswith",
+                "`endswith` takes a string and `minute` a number: keep one of them",
+            ),
+        ] {
+            assert_eq!(
+                errors(key, value, Dialect::Standard),
+                [message],
+                "{key}: {value}"
+            );
+        }
+    }
+    // HarfangLab's `version` makes a comparison one of strings.
+    assert_eq!(
+        errors(
+            "AgentVersion|gt|version|contains",
+            "'3.2'",
+            Dialect::HarfangLab
+        ),
+        [""; 0]
+    );
+}
+
+/// `!!str` with nothing after it is a set value, the empty string (pySigma loads the rule).
+#[test]
+fn an_empty_str_tag_is_a_value() {
+    let source =
+        "title: t\nlogsource: {product: !!str }\ndetection:\n  s:\n    a: b\n  condition: s\n";
+    assert!(!codes_of(source).contains(&codes::SIGMA_MISSING_ATTRIBUTE));
+}
+
 /// A `logsource` names a category, a product or a service (pySigma: "log source can't be empty").
 #[test]
 fn a_log_source_that_names_nothing_is_a_missing_attribute() {

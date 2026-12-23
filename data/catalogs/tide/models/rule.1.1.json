@@ -5106,6 +5106,29 @@
     "ResponseSearch": {
       "type": "object",
       "properties": {
+        "language": {
+          "description": "Query language, for a `system` with more than one. Omitted with `system: elastic`: unknown.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "kuery",
+                "lucene",
+                "eql",
+                "esql"
+              ],
+              "markdownEnumDescriptions": [
+                "Kibana KQL.",
+                "The Lucene query string syntax.",
+                "Event Query Language.",
+                "ES|QL."
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "purpose": {
           "description": "Why this search is run.",
           "type": "string"

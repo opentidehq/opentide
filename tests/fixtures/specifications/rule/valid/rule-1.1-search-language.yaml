@@ -1,0 +1,64 @@
+name: Encoded PowerShell Command
+
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000105
+  schema: rule::1.1
+  version: 1
+  created: "2026-10-23"
+  modified: "2026-10-23"
+  tlp: clear
+
+description: |
+  rule::1.1 whose response hunts name their query language. An Elastic hunt
+  sets language; the Splunk (SPL), CrowdStrike (CQL) and Carbon Black Cloud
+  (Lucene process search) hunts omit it, because each has only one.
+status: STAGING
+severity: Medium
+techniques:
+  - T1059.001
+
+response:
+  alert_severity: Medium
+  procedure:
+    analysis: |
+      Decode the command and check what the host ran before and after it.
+    searches:
+      - purpose: Other hosts that ran an encoded PowerShell command this week
+        system: elastic
+        language: esql
+        query: |
+          FROM logs-endpoint.events.process-*
+          | WHERE @timestamp > NOW() - 7 days
+            AND process.name == "powershell.exe"
+            AND process.command_line LIKE "*-enc*"
+          | STATS runs = COUNT(*) BY host.name, user.name
+          | SORT runs DESC
+      - purpose: Network connections from the same process
+        system: elastic
+        language: kuery
+        query: 'event.category : "network" and process.name : "powershell.exe"'
+      - purpose: The same command line in proxy logs
+        system: splunk
+        query: |
+          index=proxy user_agent="*PowerShell*" | stats count by src, dest
+      - purpose: Sensors that ran the command, with every user that ran it
+        system: crowdstrike
+        query: |
+          #event_simpleName=ProcessRollup2 FileName=/powershell\.exe$/i CommandLine=/-enc/i
+          | groupBy([ComputerName, UserName], function=count(as=runs))
+          | sort(runs, order=desc)
+      - purpose: The same command line on Carbon Black Cloud sensors
+        system: carbon_black_cloud
+        query: |
+          process_name:powershell.exe AND process_cmdline:enc*
+          AND NOT parent_name:explorer.exe
+
+configurations:
+  elastic:
+    enabled: true
+    schema: platform::elastic::1.0
+    status: STAGING
+    type: esql
+    query: |
+      FROM logs-endpoint.events.process-* METADATA _id, _index, _version
+      | WHERE process.name == "powershell.exe" AND process.command_line LIKE "*-enc*"
