@@ -2422,15 +2422,76 @@ fn a_text_modifier_takes_a_string() {
             .collect::<Vec<_>>(),
         ["5", "true"]
     );
-    // No modifier reads these as text; an alias's type is unknown.
+    // No modifier reads these as text, an alias's type is unknown, and `!!str` makes a string of
+    // what follows it, or of nothing.
     for entry in [
         "Image: 5",
         "Image: null",
         "Image|all: [1, 2]",
         "Image|neq: 5",
+        "Image|contains: *x",
+        "Image|contains: !!str",
+        "Image|cased: !<tag:yaml.org,2002:str> 5",
     ] {
         assert_eq!(errors(entry, Dialect::Standard), [""; 0], "{entry}");
     }
+}
+
+/// A modifier that takes a string beside one that takes a boolean or a number: pySigma refuses
+/// every value, so the one finding is about the modifiers, not the value (#4529).
+#[test]
+fn a_text_modifier_beside_another_kind_is_one_finding() {
+    let errors = |key: &str, value: &str, dialect: Dialect| -> Vec<String> {
+        crate::findings(
+            &format!(
+                "title: t\nlogsource:\n  category: process_creation\n  product: windows\ndetection:\n  s:\n    {key}: {value}\n  condition: s\n"
+            ),
+            dialect,
+        )
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .map(|f| f.message)
+        .collect()
+    };
+    for value in ["true", "5", "null", "a", "[a, 5]"] {
+        for (key, message) in [
+            (
+                "Image|exists|contains",
+                "`contains` takes a string and `exists` true or false: keep one of them",
+            ),
+            (
+                "Image|cased|gt",
+                "`cased` takes a string and `gt` a number: keep one of them",
+            ),
+            (
+                "Image|minute|endswith",
+                "`endswith` takes a string and `minute` a number: keep one of them",
+            ),
+        ] {
+            assert_eq!(
+                errors(key, value, Dialect::Standard),
+                [message],
+                "{key}: {value}"
+            );
+        }
+    }
+    // HarfangLab's `version` makes a comparison one of strings.
+    assert_eq!(
+        errors(
+            "AgentVersion|gt|version|contains",
+            "'3.2'",
+            Dialect::HarfangLab
+        ),
+        [""; 0]
+    );
+}
+
+/// `!!str` with nothing after it is a set value, the empty string (pySigma loads the rule).
+#[test]
+fn an_empty_str_tag_is_a_value() {
+    let source =
+        "title: t\nlogsource: {product: !!str }\ndetection:\n  s:\n    a: b\n  condition: s\n";
+    assert!(!codes_of(source).contains(&codes::SIGMA_MISSING_ATTRIBUTE));
 }
 
 /// A `logsource` names a category, a product or a service (pySigma: "log source can't be empty").

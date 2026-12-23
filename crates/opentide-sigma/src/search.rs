@@ -529,11 +529,29 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
     let compares_versions = version.is_some() && !comparisons.is_empty();
     // The values.
     // HarfangLab's `version` compares version strings (`3.2.1`), not numbers (#4201).
-    let numeric = any_of(&[
-        "lt", "lte", "gt", "gte", "minute", "hour", "day", "week", "month", "year",
-    ]) && !has("version");
+    let numeric = mods.iter().any(|(m, _)| reads_number(m)) && !has("version");
     // The modifier that reads its value as text; a chain's first is the one a finding names.
-    let text = mods.iter().map(|(m, _)| *m).find(|m| reads_text(m));
+    let text = mods.iter().find(|(m, _)| reads_text(m));
+    // Beside `exists` or a number's modifier no value suits both: one finding says so, not one a
+    // value that asks for what the other refuses.
+    if let Some((name, span)) = text
+        && let Some((other, _)) = mods
+            .iter()
+            .find(|(m, _)| *m == "exists" || (numeric && reads_number(m)))
+    {
+        let takes = if *other == "exists" {
+            "true or false"
+        } else {
+            "a number"
+        };
+        sink.error(
+            code,
+            *span,
+            format!("`{name}` takes a string and `{other}` {takes}: keep one of them"),
+        );
+        return;
+    }
+    let text = text.map(|(m, _)| *m);
     for s in scalars() {
         if has("exists") && s.ty != Type::Bool {
             sink.error(
@@ -596,6 +614,14 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
             }
         }
     }
+}
+
+/// Whether a modifier takes a number: a comparison, or a part of a date.
+fn reads_number(modifier: &str) -> bool {
+    matches!(
+        modifier,
+        "lt" | "lte" | "gt" | "gte" | "minute" | "hour" | "day" | "week" | "month" | "year"
+    )
 }
 
 /// Whether a modifier takes a string (sigma-1.0, "Value modifiers"): pySigma refuses the rule on

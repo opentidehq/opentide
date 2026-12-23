@@ -229,7 +229,7 @@ impl Shape {
 }
 
 /// The scalar a `SCALAR` node holds; `None` for one that holds no token (an empty value). One
-/// tagged `!!str` is a string however it is written.
+/// tagged `!!str` is a string however it is written: with nothing after the tag, the empty one.
 fn scalar_of_node(node: &SyntaxNode) -> Option<Scalar> {
     let mut string = false;
     for token in node
@@ -243,9 +243,14 @@ fn scalar_of_node(node: &SyntaxNode) -> Option<Scalar> {
             }
             return Some(scalar);
         }
-        string |= token.kind() == K::TAG && token.text() == "!!str";
+        string |=
+            token.kind() == K::TAG && matches!(token.text(), "!!str" | "!<tag:yaml.org,2002:str>");
     }
-    None
+    string.then(|| Scalar {
+        ty: Type::Str,
+        text: String::new(),
+        span: span(node.text_range()),
+    })
 }
 
 /// Whether a token is the body of a scalar (not an anchor, a tag or trivia).
