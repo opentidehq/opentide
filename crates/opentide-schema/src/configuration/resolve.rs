@@ -4,8 +4,8 @@
 //!
 //! A folder's files are read this way: each `.toml` file at
 //! the top (but `sharing.toml`, which merges block by block,
-//! [`super::sharing`], and `backtest.toml`, whose arrays merge by name and
-//! whole, [`super::backtest`]) under its name without `.toml`, and each folder at the
+//! [`super::sharing`], and `backtest.toml` and `exclusions.toml`, whose arrays
+//! merge by name and whole, [`super::backtest`], [`super::exclusions`]) under its name without `.toml`, and each folder at the
 //! top that is not hidden (`.x`) or private (`__x`) as a table of its
 //! `.toml` files by stem. `systems`, the name 0.x used, is read as an alias
 //! of `platforms`: a layer's `systems` table merges into `platforms`, and the
@@ -18,7 +18,7 @@
 //! [`Resolved`] tree.
 
 use super::merge::{empty, merge_layers};
-use super::{bundled, checks, toml};
+use super::{bundled, checks, exclusions, toml};
 use crate::node::Mark;
 use crate::platforms::PlatformId;
 use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
@@ -149,6 +149,10 @@ pub struct Resolved {
     pub tree: NodeRef,
     /// How many TOML documents resolution parsed: one per file read.
     pub parsed: usize,
+    /// `exclusions.toml` across the folders: its arrays merge by name, so it
+    /// is not in the tree. A fault in it never stops resolution; `validate`
+    /// and the compile report it.
+    pub exclusions: std::sync::Arc<exclusions::WorkspaceExclusions>,
 }
 
 impl Resolved {
@@ -385,9 +389,16 @@ pub fn resolve(instance: &Instance<'_>) -> Result<Resolved, ResolveError> {
         merge_layers(std::iter::once(bundled.node()).chain(layers.iter().map(NodeRef::node)))
             .map_err(merge_error)?;
     reject_retired_proxy(unified.node())?;
+    let exclusions = exclusions::of_folders(
+        instance
+            .workspace
+            .into_iter()
+            .chain(instance.parent.filter(|_| !instance.skip_parent)),
+    );
     Ok(Resolved {
         tree: unified,
         parsed,
+        exclusions: std::sync::Arc::new(exclusions),
     })
 }
 
@@ -427,6 +438,44 @@ mod tests {
         }
     }
 
+    /// The bundled files with a layering of their own (`exclusions.toml` has
+    /// none bundled).
+    fn bundled_read_apart() -> usize {
+        bundled::FILES
+            .iter()
+            .filter(|(name, _)| checks::READ_BY_OWN_LAYERING.contains(name))
+            .count()
+    }
+
+    #[test]
+    fn exclusions_merge_by_name_from_the_workspace_then_the_parent() {
+        let entry = |name: &str, owner: &str| {
+            format!(
+                "[[exclusions]]\nname = \"{name}\"\nreason = \"r\"\nowner = \"{owner}\"\n\
+                 expires = 2999-01-01\n[exclusions.conditions]\nflags = [\"f\"]\n\
+                 [[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"a\"\n"
+            )
+        };
+        let own = entry("shared", "workspace") + &entry("own", "workspace");
+        let above = entry("shared", "parent");
+        let workspace = folder(&[("exclusions.toml", own.as_str())], &[]);
+        let parent = folder(&[("exclusions.toml", above.as_str())], &[]);
+        let resolved = resolve(&Instance {
+            workspace: Some(&workspace),
+            parent: Some(&parent),
+            skip_parent: false,
+        })
+        .unwrap();
+        let entries: Vec<(&str, &str)> = resolved
+            .exclusions
+            .entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.owner.as_str()))
+            .collect();
+        assert_eq!(entries, [("shared", "parent"), ("own", "workspace")]);
+        assert!(resolved.get("exclusions").is_none());
+    }
+
     #[test]
     fn the_bundled_folder_resolves_with_platforms_once() {
         let resolved = resolve(&Instance::default()).unwrap();
@@ -435,11 +484,8 @@ mod tests {
         assert!(json["platforms"]["splunk"].is_object());
         assert!(json.get("sharing").is_none());
         assert!(json.get("backtest").is_none());
-        // Every file but the two with a layering of their own.
-        assert_eq!(
-            resolved.parsed,
-            bundled::FILES.len() - checks::READ_BY_OWN_LAYERING.len()
-        );
+        // Every file but those with a layering of their own.
+        assert_eq!(resolved.parsed, bundled::FILES.len() - bundled_read_apart());
     }
 
     /// The resolved configuration of a workspace folder holding `files`.
@@ -530,7 +576,7 @@ mod tests {
         assert!(json.get(".hidden").is_none());
         assert_eq!(
             resolved.parsed,
-            bundled::FILES.len() - checks::READ_BY_OWN_LAYERING.len() + 3
+            bundled::FILES.len() - bundled_read_apart() + 3
         );
     }
 

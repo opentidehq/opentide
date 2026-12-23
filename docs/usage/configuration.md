@@ -31,6 +31,7 @@ You only ever edit **layer 3** — your workspace. You override just the keys yo
 ├── drift.toml              # the direction in which `opentide drift` findings are resolved
 ├── lint.toml               # `opentide lint` checks and required metadata
 ├── backtest.toml           # the alert budget: limits, overrides, exceptions
+├── exclusions.toml         # exclusions shared by the rules they target
 ├── organisation.toml       # the organisation `opentide new` writes (from `setup --org`)
 └── platforms/
     ├── sentinel.toml
@@ -657,6 +658,57 @@ An exception with `expires` before today does not apply, and the result carries 
 These run once the file itself reads without an error. The budget is resolved once for each distinct set of overrides and exception that reaches a rule and tenant, so a file with no overrides and no exceptions costs one resolution however many rules there are.
 
 `expires` is the last day an exception applies: one that expires today is not expired, and one that expires exactly `max_exception_days` from today is allowed. The dates are checked against the current date, never a commit date, so a file does not turn red on a day nobody changed it; an expired exception only warns. `opentide explain <code>` describes each one.
+
+## Exclusions
+
+`exclusions.toml` (contract `exclusions.policy::1.0`) holds the [exclusions](concepts/platforms.md#exclusions) that are not one rule's: a scanner or a service account that every rule with a flag should leave out. The file is optional. A rule's own `exclusions` stay in its block.
+
+```toml
+# .opentide/configurations/exclusions.toml
+schema = "exclusions.policy::1.0"   # optional
+
+[settings]
+max_lifetime = "365d"   # the furthest an `expires` may be
+warn_before = "14d"     # when `validate` starts warning that an entry expires
+
+[[exclusions]]
+name = "fabrikam-scanner"
+reason = "The vulnerability scanner probes every host weekly."
+owner = "fabrikam-soc"
+ticket = "FAB-3121"
+expires = 2027-03-31
+
+[exclusions.conditions]
+tenants = ["fabrikam"]
+flags = ["network-scan"]
+
+[[exclusions.match.sentinel]]
+field = "SourceIP"
+cidr = "10.20.0.0/24"
+
+[[exclusions.match.microsoft_defender]]
+field = "RemoteIP"
+cidr = "10.20.0.0/24"
+```
+
+An entry has a `name`, `reason`, `owner` and `expires`, all required, and may have `ticket` and `enabled`. It has no `raw`, `let` or `tenants` of its own. `match` is a table by platform, because field names differ between platforms, and each of its conditions takes the keys of a rule exclusion's `match`. The entry applies to the platforms `match` names, and only to them.
+
+`conditions` picks the rules, as a [modifier](#modifiers)'s guard does. Each is a non-empty list, and all of those given must hold:
+
+| Condition | Holds when |
+|-----------|------------|
+| `rules` | the rule's `metadata.uuid` is listed |
+| `flags` | the block's `flags` share an item with the list |
+| `tenants` | the tenant is listed; each name is a tenant of a platform of `match` |
+| `status` | the block's `status` is listed |
+
+An entry needs `rules` or `flags`: there is no exclusion for every rule of a platform.
+
+A rule on a tenant gets its own entries, then the file's, each sorted by `name`. A name used in both places for one rule and platform is `exclusion_duplicate`. The plan and `--json` say `source: "workspace"` for an entry of the file. Only Microsoft Sentinel and Microsoft Defender compile exclusions: an entry that applies to a block of another platform fails that rule (`exclusion_unsupported`) before anything is sent.
+
+The file [layers](#how-configuration-is-layered) as `backtest.toml` does: `[settings]` merges key by key, and `[[exclusions]]` merge by `name`, *whole*. A parent instance's entry with the name of a workspace's replaces it in its place.
+
+A change to the file changes no rule file, so a deploy of the changes also takes each rule whose entries differ; see [`deploy`](../cli/deploy.md#exclusions). [`opentide validate`](../cli/validate.md#exclusions) checks the file. While it has an error, no query that takes exclusions is compiled.
 
 ## Organisation
 

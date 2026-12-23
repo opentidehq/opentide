@@ -9,6 +9,8 @@
 //! sub-query on its own, labelled; an Elastic rule names its language, its
 //! indices or data view, and says what its rows are not.
 
+use opentide_schema::configuration::exclusions::WorkspaceExclusions;
+use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::platforms::PlatformId;
 
 use crate::json::Json;
@@ -114,31 +116,72 @@ pub struct RuleQuery {
     pub exclusions: Option<Json>,
     /// The platform of `exclusions`.
     pub platform: Option<PlatformId>,
+    /// The entries of `exclusions.toml` that target the block
+    /// ([`RuleQuery::share`]).
+    pub shared: Vec<Exclusion>,
+    /// Why the query cannot be written: `exclusions.toml` is faulty, or an
+    /// entry applies on a platform that compiles none.
+    pub faults: Vec<crate::exclusions::Finding>,
 }
 
 impl RuleQuery {
+    /// Adds the entries of `file` (`exclusions.toml`) that target `rule`'s
+    /// block of `platform`, which [`RuleQuery::text_for`] then writes.
+    pub fn share(&mut self, file: &WorkspaceExclusions, rule: &Rule, platform: &str) {
+        match crate::exclusions::targeting(file, &rule.uuid, rule.block(platform), platform) {
+            Ok(found) => {
+                self.shared = found.into_iter().map(|entry| entry.exclusion).collect();
+            }
+            Err(faults) => self.faults = faults,
+        }
+    }
+
     /// The query as deploy sends it to `tenant` on `date`: with the
     /// exclusions that apply there.
     ///
     /// # Errors
     ///
     /// What the exclusions cannot be compiled for
-    /// ([`crate::exclusions::compile`]): the query is then not sent without
-    /// them.
+    /// ([`crate::exclusions::compile_with`]): the query is then not sent
+    /// without them.
     pub fn text_for(
         &self,
         tenant: &str,
         date: jiff::civil::Date,
     ) -> Result<String, Vec<crate::exclusions::Finding>> {
-        match (&self.exclusions, self.platform) {
-            (Some(exclusions), Some(platform)) => crate::exclusions::compile_written(
-                &self.text,
-                Some(exclusions),
-                platform,
-                tenant,
-                date,
-            ),
-            _ => Ok(self.text.clone()),
+        if !self.faults.is_empty() {
+            return Err(self.faults.clone());
+        }
+        match self.platform {
+            Some(platform) if crate::exclusions::compiles(platform) => {
+                let own = crate::exclusions::read(self.exclusions.as_ref(), platform)?;
+                crate::exclusions::compile_with(
+                    &self.text,
+                    &own,
+                    &self.shared,
+                    platform,
+                    tenant,
+                    date,
+                )
+            }
+            // A query of a platform that compiles none is not sent without
+            // an entry that applies.
+            _ => match self
+                .shared
+                .iter()
+                .find(|entry| crate::exclusions::applies(entry, tenant, date))
+            {
+                Some(entry) => Err(vec![crate::exclusions::Finding {
+                    code: opentide_core::codes::EXCLUSION_UNSUPPORTED,
+                    index: None,
+                    message: format!(
+                        "exclusion `{}` applies on tenant {tenant}, and this platform does not \
+                         compile exclusions",
+                        entry.name
+                    ),
+                }]),
+                None => Ok(self.text.clone()),
+            },
         }
     }
 }
@@ -423,6 +466,38 @@ mod tests {
     fn rule(yaml: &str) -> Rule {
         let document = opentide_schema::node::load(yaml).unwrap();
         Rule::new(document.root_node().unwrap(), None)
+    }
+
+    /// The query a command runs holds the entries of `exclusions.toml` that
+    /// target the block, and is not written where one applies and cannot be.
+    #[test]
+    fn a_rule_query_holds_the_files_entries_or_is_refused() {
+        let file = opentide_schema::configuration::exclusions::read_layers([(
+            "exclusions.toml",
+            "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = 2999-01-01\n[exclusions.conditions]\nrules = \
+             [\"00000000-0000-4000-8000-00000000000a\"]\n\
+             [[exclusions.match.microsoft_defender]]\nfield = \"DeviceName\"\nis = \"a\"\n\
+             [[exclusions.match.splunk]]\nfield = \"host\"\nis = \"a\"\n",
+        )]);
+        let day = jiff::civil::date(2026, 1, 1);
+        let shared = |platform: &str| {
+            let rule = rule(&format!(
+                "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8000-00000000000a\n\
+                 configurations:\n  {platform}:\n    status: STAGING\n    query: T\n"
+            ));
+            let mut query = rule_queries(&rule, platform).unwrap().remove(0);
+            query.share(&file, &rule, platform);
+            query.text_for("lab", day)
+        };
+        assert_eq!(
+            shared("microsoft_defender").unwrap(),
+            "T\n| where not((DeviceName =~ \"a\"))"
+        );
+        assert_eq!(
+            shared("splunk").unwrap_err()[0].code,
+            opentide_core::codes::EXCLUSION_UNSUPPORTED
+        );
     }
 
     fn texts(rule: &Rule, platform: &str) -> Vec<String> {

@@ -1,3 +1,5 @@
+use opentide_schema::configuration::exclusions::WorkspaceExclusions;
+
 use super::*;
 
 const DAY: jiff::civil::Date = jiff::civil::date(2026, 6, 30);
@@ -314,7 +316,13 @@ fn rule(exclusions: &str) -> Json {
 
 #[test]
 fn the_rows_say_what_each_entry_does_on_the_date_by_name() {
-    let rows = listed(&rule(DATED), PlatformId::Sentinel, Some("fabrikam"), DAY);
+    let rows = listed(
+        &rule(DATED),
+        PlatformId::Sentinel,
+        Some("fabrikam"),
+        DAY,
+        &WorkspaceExclusions::default(),
+    );
     let said: Vec<(&str, &str)> = rows
         .iter()
         .map(|row| {
@@ -336,14 +344,29 @@ fn the_rows_say_what_each_entry_does_on_the_date_by_name() {
         r#"{"name":"always","source":"rule","mode":"inline","status":"applied","expires":null,"reason":"why","owner":"who"}"#
     );
     // With no tenant, the entries that name none.
-    let rows = listed(&rule(DATED), PlatformId::Sentinel, None, DAY);
+    let rows = listed(
+        &rule(DATED),
+        PlatformId::Sentinel,
+        None,
+        DAY,
+        &WorkspaceExclusions::default(),
+    );
     let names: Vec<&str> = rows
         .iter()
         .filter_map(|row| row.get("name").and_then(Json::as_str))
         .collect();
     assert_eq!(names, ["always", "off"]);
     // A platform that compiles none lists none.
-    assert!(listed(&rule(DATED), PlatformId::Splunk, Some("fabrikam"), DAY).is_empty());
+    assert!(
+        listed(
+            &rule(DATED),
+            PlatformId::Splunk,
+            Some("fabrikam"),
+            DAY,
+            &WorkspaceExclusions::default()
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -354,14 +377,17 @@ fn a_plan_row_gains_its_entries_unless_it_deletes() {
         list("{platform: sentinel, tenant: fabrikam, uuid: none, action: update}"),
     ];
     let before = rows.clone();
-    annotate(&mut rows, DAY, &|uuid| (uuid == "a").then(|| rule(DATED)));
+    annotate(&mut rows, DAY, &WorkspaceExclusions::default(), &|uuid| {
+        (uuid == "a").then(|| rule(DATED))
+    });
     assert_eq!(
         rows[0].get("exclusions"),
         Some(&Json::Array(listed(
             &rule(DATED),
             PlatformId::Sentinel,
             Some("fabrikam"),
-            DAY
+            DAY,
+            &WorkspaceExclusions::default()
         )))
     );
     assert_eq!(rows[1..], before[1..]);
@@ -433,4 +459,145 @@ fn two_entries_that_apply_under_one_name_are_refused() {
     let off =
         "- {name: a, reason: r, owner: o, match: [{field: Computer, is: b}], enabled: false}\n";
     assert!(run("SecurityEvent", &format!("{twice}{off}"), "lab").is_ok());
+}
+
+/// `exclusions.toml`: two entries for Sentinel by flag, one for Splunk only.
+fn file(extra: &str) -> WorkspaceExclusions {
+    let entry = |name: &str, platform: &str, field: &str| {
+        format!(
+            "[[exclusions]]\nname = \"{name}\"\nreason = \"why\"\nowner = \"soc\"\nexpires = \
+             2026-12-31\n[exclusions.conditions]\nflags = [\"scan\"]\n{extra}\n[[exclusions.match.{platform}]]\n\
+             field = \"{field}\"\nis = \"x\"\n"
+        )
+    };
+    let text = [
+        entry("z-file", "sentinel", "Z"),
+        entry("b-file", "sentinel", "B"),
+        entry("splunk-only", "splunk", "src_ip"),
+    ]
+    .join("\n");
+    let read = opentide_schema::configuration::exclusions::read_layers([(
+        "exclusions.toml",
+        text.as_str(),
+    )]);
+    assert_eq!(read.issues, []);
+    read
+}
+
+fn block(exclusions: &str) -> Json {
+    list(&format!(
+        "{{flags: [scan], status: PRODUCTION, exclusions: {exclusions}}}"
+    ))
+}
+
+fn shared(file: &WorkspaceExclusions, block: &Json) -> Vec<Exclusion> {
+    targeting(file, "a", Some(block), "sentinel")
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.exclusion)
+        .collect()
+}
+
+#[test]
+fn the_files_targeting_entries_follow_the_rules_in_name_order() {
+    let own = read(
+        Some(&list(
+            "- {name: y-rule, reason: r, owner: o, match: [{field: Y, is: y}]}",
+        )),
+        PlatformId::Sentinel,
+    )
+    .unwrap();
+    let file = file("");
+    let found = targeting(&file, "a", Some(&block("[]")), "sentinel").unwrap();
+    let names: Vec<(&str, &str)> = found
+        .iter()
+        .map(|entry| (entry.exclusion.name.as_str(), entry.content.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("b-file", r#"{"match":[{"field":"B","is":"x"}]}"#),
+            ("z-file", r#"{"match":[{"field":"Z","is":"x"}]}"#),
+        ]
+    );
+    let compiled = compile_with(
+        "T",
+        &own,
+        &shared(&file, &block("[]")),
+        PlatformId::Sentinel,
+        "lab",
+        DAY,
+    )
+    .unwrap();
+    assert_eq!(
+        compiled,
+        "T\n| where not((Y =~ \"y\") or (B =~ \"x\") or (Z =~ \"x\"))"
+    );
+    // No block, or a flag the block does not have: nothing.
+    assert_eq!(targeting(&file, "a", None, "sentinel"), Ok(Vec::new()));
+    assert_eq!(
+        targeting(&file, "a", Some(&list("{flags: [other]}")), "sentinel"),
+        Ok(Vec::new())
+    );
+}
+
+#[test]
+fn a_name_in_the_rule_and_in_a_targeting_entry_is_refused() {
+    let own = read(
+        Some(&list(
+            "- {name: b-file, reason: r, owner: o, match: [{field: Y, is: y}], enabled: false}",
+        )),
+        PlatformId::Sentinel,
+    )
+    .unwrap();
+    let found = compile_with(
+        "T",
+        &own,
+        &shared(&file(""), &block("[]")),
+        PlatformId::Sentinel,
+        "lab",
+        DAY,
+    )
+    .unwrap_err();
+    assert_eq!(found[0].code, "exclusion_duplicate");
+    assert_eq!(found[0].index, Some(0));
+}
+
+#[test]
+fn a_faulty_file_compiles_nothing() {
+    let read = opentide_schema::configuration::exclusions::read_layers([(
+        "exclusions.toml",
+        "[[exclusions]]\nname = \"a\"\n",
+    )]);
+    let found = targeting(&read, "a", None, "sentinel").unwrap_err();
+    assert_eq!(found[0].code, "exclusion_invalid");
+    assert!(found[0].message.starts_with("exclusions.toml: "));
+}
+
+#[test]
+fn a_row_says_an_entry_of_the_file_is_the_workspaces() {
+    let rule = list("{metadata: {uuid: a}, configurations: {sentinel: {flags: [scan]}}}");
+    let rows = listed(
+        &rule,
+        PlatformId::Sentinel,
+        Some("lab"),
+        DAY,
+        &file("tenants = [\"lab\"]"),
+    );
+    assert_eq!(
+        rows[0].to_compact(),
+        r#"{"name":"b-file","source":"workspace","mode":"inline","status":"applied","expires":"2026-12-31","reason":"why","owner":"soc"}"#
+    );
+    assert_eq!(rows.len(), 2);
+    // Another tenant: its `tenants` condition leaves the entry out.
+    assert!(
+        listed(
+            &rule,
+            PlatformId::Sentinel,
+            Some("prod"),
+            DAY,
+            &file("tenants = [\"lab\"]")
+        )
+        .is_empty()
+    );
 }

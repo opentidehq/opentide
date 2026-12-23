@@ -211,6 +211,18 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with a Sentinel exclusion whose `raw` is no filter and one that breaks the query, which validate's compile check refuses (RFC 0025)"
 edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: limited\n        reason: Lab\n        owner: soc\n        raw: '| take 1'\n      - name: broken\n        reason: Lab\n        owner: soc\n        raw: '| where ('\n    scheduling:\n      frequency: PT1H\n" }]
 
+[fixtures.tide-corpus-exclusions-file]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with an `exclusions.toml` whose entries validate reports against the workspace: one expired, one naming a tenant no platform has, one on Splunk, which compiles none, and one whose name the rule already uses, and one that targets no rule (exclusions 1.0)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[settings]\nmax_lifetime = \"400000d\"\n\n[[exclusions]]\nname = \"applies\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"gone\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2020-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"nowhere\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\ntenants = [\"nowhere\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"on-splunk\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000003\"]\n[[exclusions.match.splunk]]\nfield = \"host\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"unused\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8000-0000000000ff\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n" }, { path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: applies\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n    scheduling:\n      frequency: PT1H\n" }]
+
+[fixtures.tide-corpus-exclusions-file-invalid]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with an `exclusions.toml` whose entry has no `expires` and no `conditions`: the `configuration` check's findings (exclusions 1.0)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "schema = \"exclusions.policy::1.0\"\n\n[[exclusions]]\nname = \"no-target\"\nreason = \"Lab\"\nowner = \"soc\"\nticket = \"T-1\"\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n" }]
+
 [fixtures.vscode-unscoped]
 kind = "copy"
 source = "tests/golden/fixtures/vscode-workspace"
@@ -348,6 +360,25 @@ kind = "dir"
 source = "tests/golden/fixtures/deploy-tenants"
 about = "`deploy-tenants` whose Defender rule to create holds three exclusions: one that applies (scoped to tenant `lab` until 2999-01-01), one expired and one disabled (exclusions 1.0)"
 edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        tenants: [lab]\n        expires: 2999-01-01\n        match: [{field: DeviceName, is: scanner.lab}]\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }]
+
+[fixtures.deploy-exclusions-file]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-exclusions` with the entry that applies written in `exclusions.toml`, targeting the rule: the same query is sent, and the rows and the record say `source: workspace` (exclusions 1.0)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }, { path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"lab-scanner\"\nreason = \"The vulnerability scanner\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-0000000000d1\"]\ntenants = [\"lab\"]\n[[exclusions.match.microsoft_defender]]\nfield = \"DeviceName\"\nis = \"scanner.lab\"\n" }]
+
+[fixtures.deploy-exclusions-unsupported]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose `exclusions.toml` targets a Splunk rule, which compiles no exclusion (exclusions 1.0)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-000000000041\"]\n[[exclusions.match.splunk]]\nfield = \"host\"\nis = \"scanner\"\n" }]
+
+[fixtures.deploy-exclusions-push]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` as a git checkout whose last commit, a push, changed an entry of `exclusions.toml` and no rule file: a deploy without --all selects the rule the entry targets (exclusions 1.0, change selection)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"lab-scanner\"\nreason = \"The vulnerability scanner\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-0000000000d1\"]\ntenants = [\"lab\"]\n[[exclusions.match.microsoft_defender]]\nfield = \"DeviceName\"\nis = \"scanner.lab\"\n" }]
+pushed = [{ path = ".opentide/configurations/exclusions.toml", find = "is = \"scanner.lab\"", replace = "is = \"scanner2.lab\"" }]
 
 [fixtures.deploy-defender-read-refused]
 kind = "copy"
@@ -2896,6 +2927,38 @@ cassette = "golden/deploy-defender-exclusions"
 
 [[case]]
 command = "deploy"
+variant = "dry-run-exclusions-file"
+args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000d1"]
+fixtures = ["deploy-exclusions-file"]
+
+[[case]]
+command = "deploy"
+variant = "send-exclusions-file"
+args = ["deploy", "--no-verify", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000d1"]
+fixtures = ["deploy-exclusions-file"]
+normalise = ["live-frames"]
+env = { DEFENDER_CLIENT_SECRET = "golden-stand-in-credential" }
+cassette = "golden/deploy-defender-exclusions"
+
+# Exclusions 1.0: a platform that compiles none fails the rule where an entry
+# applies, before anything is sent (there is no stand-in to answer).
+[[case]]
+command = "deploy"
+variant = "send-exclusions-unsupported"
+args = ["deploy", "--no-verify", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000041"]
+fixtures = ["deploy-exclusions-unsupported"]
+env = { SPLUNK_TOKEN = "golden-stand-in-credential" }
+
+# Exclusions 1.0, change selection: the push changed `exclusions.toml` alone,
+# and the run plans the rule the entry targets.
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-push"
+args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE"]
+fixtures = ["deploy-exclusions-push"]
+
+[[case]]
+command = "deploy"
 variant = "send-sentinel-one"
 args = ["deploy", "--no-verify", "--platform", "sentinel_one", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
@@ -4162,6 +4225,19 @@ command = "validate"
 variant = "exclusions"
 args = ["validate"]
 fixtures = ["tide-corpus-exclusions", "tide-corpus-exclusions-filter"]
+
+# Exclusions 1.0: `exclusions.toml` against the workspace, and on its own.
+[[case]]
+command = "validate"
+variant = "exclusions-file"
+args = ["validate"]
+fixtures = ["tide-corpus-exclusions-file"]
+
+[[case]]
+command = "validate"
+variant = "exclusions-file-invalid"
+args = ["validate", "--check", "configuration"]
+fixtures = ["tide-corpus-exclusions-file-invalid"]
 
 # RFC 0025: a date only warns, `--strict` included.
 [[case]]

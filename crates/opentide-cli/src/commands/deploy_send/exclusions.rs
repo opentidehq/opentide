@@ -52,7 +52,11 @@ impl Sender<'_, '_> {
                     ),
                     expires: entry.expires,
                     name: entry.name,
-                    source: Source::Rule,
+                    source: if entry.workspace {
+                        Source::Workspace
+                    } else {
+                        Source::Rule
+                    },
                 })
                 .collect()
         };

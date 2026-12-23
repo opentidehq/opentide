@@ -523,7 +523,7 @@ fn bindings(
 }
 
 /// `name` against [`NAME_PATTERN`].
-fn is_name(name: &str) -> bool {
+pub(crate) fn is_name(name: &str) -> bool {
     let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     name.len() <= 63
         && name.chars().next().is_some_and(word)
@@ -707,10 +707,15 @@ fn literal(value: Node<'_>) -> Option<Literal> {
     }
 }
 
+/// Whether `field` is a KQL column, or a property of one (`a.b`).
+pub(crate) fn is_kql_field(field: &str) -> bool {
+    field.split('.').all(is_kql_name)
+}
+
 /// What KQL asks of a condition beyond its shape: a field name, or a
 /// property of a dynamic column (`a.b`).
 fn kql_condition(condition: &Condition, at: &[PathSegment], faults: &mut Vec<Fault>) {
-    if !condition.field.split('.').all(is_kql_name) {
+    if !is_kql_field(&condition.field) {
         faults.push(Fault {
             code: opentide_core::codes::EXCLUSION_FIELD,
             ..fault(

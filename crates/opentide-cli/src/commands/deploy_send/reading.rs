@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use opentide_compile::exclusions::select::Reselection;
 use opentide_compile::plan::{self, Scope};
 use opentide_compile::strategy::{self, RunStrategies, StatusStrategy};
 use opentide_schema::vocab::Vocabularies;
@@ -174,6 +175,33 @@ pub(super) fn scope(
         scope,
         selecting,
     })
+}
+
+/// The rules a change of `exclusions.toml` adds to a run that reads the
+/// changes, their files added to what it reads.
+pub(super) fn reselect(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &Workspace,
+    owned: &opentide_compile::Owned,
+    reads: &mut Reads,
+) -> Result<Reselection, Box<CommandResult>> {
+    if args.all || reads.selecting {
+        return Ok(Reselection::default());
+    }
+    let env = |name: &str| cx.env.get(name).map(str::to_owned);
+    let mut found = opentide_compile::exclusions::select::reselected(
+        workspace, owned, cx.cwd, &env,
+    )
+    .map_err(|error| {
+        if error.exit_code() == 2 {
+            Box::new(usage(&error.message(), "usage_error", None))
+        } else {
+            Box::new(failed(&error.message()))
+        }
+    })?;
+    found.add_to(&mut reads.scope, &reads.rules_dir);
+    Ok(found)
 }
 
 /// What the run's status promotion would warn about.

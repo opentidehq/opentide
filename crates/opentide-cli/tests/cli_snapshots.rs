@@ -43,7 +43,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
         30,
     ),
     ("explain", &["explain"], 7),
-    ("validate", &["validate"], 84),
+    ("validate", &["validate"], 86),
     // The read-only reports, and the protocol commands' help and refusals.
     (
         "reports_and_protocols",
@@ -125,7 +125,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "drift.fix",
             "backtest",
         ],
-        137,
+        141,
     ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and

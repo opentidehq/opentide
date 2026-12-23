@@ -7,6 +7,7 @@
 //! return the same records.
 
 use super::errors::{code_of, describe_error, model_errors};
+use super::exclusions;
 use super::merge::merge_layers;
 use super::models::{
     BitdefenderConfiguration, CarbonBlackCloudConfiguration, CrowdstrikeConfiguration,
@@ -66,20 +67,21 @@ pub const SPLUNK_MACROS_KEY: &str = "macros";
 pub const GENERIC_PLATFORM_FILE: &str = "platforms/*.toml";
 
 /// The configuration files with a model of their own, by file name.
-pub const FILE_MODELS: [&str; 6] = [
+pub const FILE_MODELS: [&str; 7] = [
     "paths.toml",
     "deployment.toml",
     "visibility.toml",
     "documentation.toml",
     "sharing.toml",
     "backtest.toml",
+    "exclusions.toml",
 ];
 
 /// The files the resolver leaves out of the merged tree because each is
 /// layered by its own reader: `sharing.toml` merges block by block
-/// ([`super::sharing`]), `backtest.toml` merges its arrays by name and whole
-/// ([`super::backtest`]).
-pub const READ_BY_OWN_LAYERING: [&str; 2] = ["sharing.toml", "backtest.toml"];
+/// ([`super::sharing`]), `backtest.toml` and `exclusions.toml` merge their
+/// arrays by name and whole ([`super::backtest`], [`super::exclusions`]).
+pub const READ_BY_OWN_LAYERING: [&str; 3] = ["sharing.toml", "backtest.toml", exclusions::FILE];
 
 /// Entries of a configuration folder opentide does not read, and what
 /// replaces each.
@@ -270,6 +272,8 @@ pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> 
             // (`specs/backtest.md`, Validation).
             if file_key(path).as_deref() == Some("backtest.toml") {
                 codes::BACKTEST_INVALID_VALUE
+            } else if file_key(path).as_deref() == Some(exclusions::FILE) {
+                opentide_core::codes::EXCLUSION_INVALID
             } else {
                 codes::CONFIG_PARSE
             },
@@ -360,6 +364,9 @@ pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<F
             path,
             layers.today.unwrap_or_else(backtest::today_utc),
         );
+    }
+    if key == exclusions::FILE {
+        return exclusions::findings(&all, earlier.len(), path);
     }
     let merged = match merge_layers(all) {
         Ok(merged) => merged,

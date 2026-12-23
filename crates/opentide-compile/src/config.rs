@@ -171,6 +171,8 @@ pub struct Config {
     pub deployment: Deployment,
     /// The platform files by identifier, in the tree's order.
     pub platforms: IndexMap<String, Platform>,
+    /// `exclusions.toml` across the configuration layers.
+    pub exclusions: std::sync::Arc<opentide_schema::configuration::exclusions::WorkspaceExclusions>,
 }
 
 impl Config {
@@ -225,7 +227,9 @@ impl Config {
     pub fn from_resolved(
         resolved: &opentide_schema::configuration::resolve::Resolved,
     ) -> Result<Self, ConfigError> {
-        Self::from_tree(&Json::from_node(resolved.tree.node()))
+        let mut config = Self::from_tree(&Json::from_node(resolved.tree.node()))?;
+        config.exclusions = std::sync::Arc::clone(&resolved.exclusions);
+        Ok(config)
     }
 
     /// The platform's file, when the configuration has one.

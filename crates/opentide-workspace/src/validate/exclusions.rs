@@ -1,7 +1,9 @@
-//! The checks of a rule's `exclusions` that take the whole block, the
-//! configuration or a date into account (RFC 0025). What an entry's shape
-//! alone gets wrong is the block model's (`exclusion_invalid`); what only the
-//! compiled query shows is the compile check's ([`super::CompileCheck`]).
+//! The checks of a rule's `exclusions`, and of `exclusions.toml` against the
+//! rules it targets, that take the whole block, the configuration or a date
+//! into account (RFC 0025). What an entry's shape alone gets wrong is the
+//! block model's (`exclusion_invalid`) or the file's reader's
+//! ([`opentide_schema::configuration::exclusions`]); what only the compiled
+//! query shows is the compile check's ([`super::CompileCheck`]).
 //!
 //! The dates: `exclusion_lifetime` compares `expires` with the reference date
 //! (the HEAD commit's, so a commit validates the same on any day), and the
@@ -11,9 +13,14 @@
 //! Verus: out of scope (rule 3): finite checks of names and dates, tested at their boundaries
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
 
 use opentide_core::codes;
 use opentide_kql::{filters, kql_string};
+use opentide_schema::configuration::exclusions::{
+    Settings, WorkspaceExclusion, WorkspaceExclusions,
+};
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion::{self, Entry};
 use opentide_schema::tree::{Node, Value};
@@ -21,12 +28,6 @@ use opentide_schema::vocab::quote;
 
 use super::objects::Subject;
 use crate::diagnostic::Diagnostic;
-
-/// The longest `expires` may lie after the reference date.
-pub const MAX_LIFETIME_DAYS: i32 = 365;
-
-/// How long before `expires` an entry warns.
-pub const WARN_BEFORE_DAYS: i32 = 14;
 
 /// What the checks read besides the rule.
 #[derive(Debug, Clone)]
@@ -38,6 +39,8 @@ pub struct Context {
     /// The tenants configured for each enabled platform; a platform that is
     /// not enabled has no entry, and its tenant names are not judged.
     pub tenants: BTreeMap<String, Vec<String>>,
+    /// `exclusions.toml`, with its `[settings]`.
+    pub file: Arc<WorkspaceExclusions>,
 }
 
 impl Default for Context {
@@ -47,6 +50,7 @@ impl Default for Context {
             today,
             reference: today,
             tenants: BTreeMap::new(),
+            file: Arc::default(),
         }
     }
 }
@@ -221,22 +225,9 @@ impl Block<'_> {
         let Entry { index, exclusion } = entry;
         let (index, name, platform) = (*index, &exclusion.name, self.platform);
         let expires = exclusion.expires.as_deref().and_then(exclusion::date);
-        // TODO(#4451): check only entries new or changed since the base
-        // revision, which `validate` does not know. With a fixed horizon an
-        // entry that passed once keeps passing.
-        if let Some(expires) = expires
-            && days_between(context.reference, expires) > MAX_LIFETIME_DAYS
-        {
-            self.error(
-                codes::EXCLUSION_LIFETIME,
-                index,
-                Some("expires"),
-                format!(
-                    "exclusion `{name}` expires {expires}, more than {MAX_LIFETIME_DAYS} days \
-                     after {}",
-                    context.reference
-                ),
-            );
+        let settings = context.file.settings;
+        if let Some(message) = beyond_lifetime(name, expires, context.reference, settings) {
+            self.error(codes::EXCLUSION_LIFETIME, index, Some("expires"), message);
         }
         let live = expires.is_none_or(|expires| context.today <= expires);
         if !exclusion::is_kql(platform) && exclusion.enabled && live {
@@ -253,26 +244,212 @@ impl Block<'_> {
         let Some(expires) = expires.filter(|_| exclusion.enabled) else {
             return;
         };
-        let left = days_between(context.today, expires);
-        if left < 0 {
-            self.warning(
-                codes::EXCLUSION_EXPIRED,
-                index,
-                Some("expires"),
-                format!(
-                    "exclusion `{name}` expired after {expires}: deploy no longer applies it; \
-                     renew `expires` or delete the entry"
-                ),
-            );
-        } else if left <= WARN_BEFORE_DAYS {
-            self.warning(
-                codes::EXCLUSION_EXPIRING,
-                index,
-                Some("expires"),
-                format!("exclusion `{name}` expires after {expires}"),
-            );
+        if let Some((code, message)) = dated(name, expires, context.today, settings) {
+            self.warning(code, index, Some("expires"), message);
         }
     }
+}
+
+/// `exclusion_lifetime`'s sentence, when `expires` is further than
+/// `max_lifetime` after the reference date.
+fn beyond_lifetime(
+    name: &str,
+    expires: Option<jiff::civil::Date>,
+    reference: jiff::civil::Date,
+    settings: Settings,
+) -> Option<String> {
+    // TODO(#4451): check only entries new or changed since the base
+    // revision, which `validate` does not know. With a fixed horizon an
+    // entry that passed once keeps passing.
+    let (expires, days) = (expires?, settings.max_lifetime_days);
+    (days_between(reference, expires) > days).then(|| {
+        format!("exclusion `{name}` expires {expires}, more than {days} days after {reference}")
+    })
+}
+
+/// The warning an `expires` earns on `today`, if any.
+fn dated(
+    name: &str,
+    expires: jiff::civil::Date,
+    today: jiff::civil::Date,
+    settings: Settings,
+) -> Option<(&'static str, String)> {
+    let left = days_between(today, expires);
+    if left < 0 {
+        Some((
+            codes::EXCLUSION_EXPIRED,
+            format!(
+                "exclusion `{name}` expired after {expires}: deploy no longer applies it; renew \
+                 `expires` or delete the entry"
+            ),
+        ))
+    } else if left <= settings.warn_before_days {
+        Some((
+            codes::EXCLUSION_EXPIRING,
+            format!("exclusion `{name}` expires after {expires}"),
+        ))
+    } else {
+        None
+    }
+}
+
+/// The names of the file's entries that target the block `block` of rule
+/// `uuid`.
+fn targeting<'f>(
+    file: &'f WorkspaceExclusions,
+    uuid: &str,
+    platform: &str,
+    block: Node<'_>,
+) -> impl Iterator<Item = &'f WorkspaceExclusion> {
+    let status = block
+        .get("status")
+        .and_then(Node::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let flags: Vec<String> = block
+        .get("flags")
+        .and_then(Node::items)
+        .map(|items| {
+            items
+                .into_iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (uuid, platform) = (uuid.to_owned(), platform.to_owned());
+    file.entries
+        .iter()
+        .filter(move |entry| entry.targets(&uuid, &platform, &status, &flags))
+}
+
+/// Whether an entry of `file` targets a block of the rule `uuid`, whose
+/// document's root is `root`.
+pub(super) fn targeted(file: &WorkspaceExclusions, uuid: &str, root: Node<'_>) -> bool {
+    let Some(Value::Map(blocks)) = root.get("configurations").map(Node::value) else {
+        return false;
+    };
+    blocks.iter().any(|block| {
+        block.key.as_str().is_some_and(|platform| {
+            targeting(file, uuid, platform, block.value)
+                .next()
+                .is_some()
+        })
+    })
+}
+
+/// The findings of the entries of `exclusions.toml` against `rules`, each a
+/// rule's uuid and document root: errors, then warnings. `platforms` is the
+/// merged platform configuration, `shown` gives a layer's file as findings
+/// name it.
+pub(super) fn file_issues<'r>(
+    context: &Context,
+    rules: impl Iterator<Item = (&'r str, Node<'r>)> + Clone,
+    platforms: Option<Node<'_>>,
+    shown: &dyn Fn(&str) -> std::path::PathBuf,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let file = &context.file;
+    // What a faulty file excludes is not known.
+    if !file.issues.is_empty() {
+        return (errors, warnings);
+    }
+    for entry in &file.entries {
+        let (layer, index) = entry.place;
+        let path = file.files.get(layer).map(|path| shown(path));
+        let placed = |diagnostic: Diagnostic, keys: &[&str]| {
+            let mut field = vec!["exclusions".to_owned(), index.to_string()];
+            field.extend(keys.iter().map(|key| (*key).to_owned()));
+            let diagnostic = diagnostic.at(field);
+            match &path {
+                Some(path) => diagnostic.file(path.as_path()),
+                None => diagnostic,
+            }
+        };
+        let name = &entry.name;
+        let matched: Vec<String> = entry.platforms.keys().cloned().collect();
+        // `tenants`: each a tenant of at least one platform of `match`, judged
+        // when one of them is enabled.
+        if matched
+            .iter()
+            .any(|platform| context.tenants.contains_key(platform))
+        {
+            let known: BTreeSet<String> =
+                configured_tenants(platforms, &matched.iter().cloned().collect())
+                    .into_values()
+                    .flatten()
+                    .collect();
+            for tenant in entry.tenants.iter().flatten() {
+                if !known.contains(tenant) {
+                    let message = format!(
+                        "exclusion `{name}` names tenant {}, which no platform of its `match` \
+                         has ({})",
+                        quote(tenant),
+                        matched.join(", ")
+                    );
+                    errors.push(placed(
+                        Diagnostic::error(codes::EXCLUSION_UNKNOWN_TENANT, message),
+                        &["conditions", "tenants"],
+                    ));
+                }
+            }
+        }
+        let expires = entry.expires.as_deref().and_then(exclusion::date);
+        if let Some(message) = beyond_lifetime(name, expires, context.reference, file.settings) {
+            errors.push(placed(
+                Diagnostic::error(codes::EXCLUSION_LIFETIME, message),
+                &["expires"],
+            ));
+        }
+        if let Some((code, message)) = expires
+            .filter(|_| entry.enabled)
+            .and_then(|expires| dated(name, expires, context.today, file.settings))
+        {
+            warnings.push(placed(Diagnostic::warning(code, message), &["expires"]));
+        }
+        let live = entry.enabled && expires.is_some_and(|expires| context.today <= expires);
+        let mut used = false;
+        for platform in &matched {
+            let reached: Vec<&str> = rules
+                .clone()
+                .filter(|(uuid, root)| {
+                    root.get("configurations")
+                        .and_then(|blocks| blocks.get(platform))
+                        .is_some_and(|block| {
+                            targeting(file, uuid, platform, block).any(|other| other.name == *name)
+                        })
+                })
+                .map(|(uuid, _)| uuid)
+                .collect();
+            used |= !reached.is_empty();
+            if live && !exclusion::is_kql(platform) && !reached.is_empty() {
+                let message = format!(
+                    "exclusion `{name}`: {platform} does not compile exclusions, so it would not \
+                     apply to {}; only sentinel and microsoft_defender do",
+                    reached.join(", ")
+                );
+                errors.push(placed(
+                    Diagnostic::error(codes::EXCLUSION_UNSUPPORTED, message),
+                    &["match", platform],
+                ));
+            }
+        }
+        if !used {
+            warnings.push(placed(
+                Diagnostic::warning(
+                    codes::EXCLUSION_UNUSED,
+                    format!("exclusion `{name}` targets no rule block, so it removes nothing"),
+                ),
+                &["conditions"],
+            ));
+        }
+    }
+    (errors, warnings)
+}
+
+/// The path of a layer's file as a diagnostic names it.
+pub(super) fn shown_file(path: &str) -> std::path::PathBuf {
+    Path::new(path).to_path_buf()
 }
 
 /// The findings of rule `subject`, whose document's root is `root`: errors,
@@ -291,6 +468,9 @@ pub(super) fn issues(
         let Some(platform) = block.key.as_str() else {
             continue;
         };
+        let shared: BTreeSet<&str> = targeting(&context.file, subject.uuid, platform, block.value)
+            .map(|entry| entry.name.as_str())
+            .collect();
         let Some(written) = block.value.get("exclusions") else {
             continue;
         };
@@ -310,6 +490,17 @@ pub(super) fn issues(
                     entry.index,
                     Some("name"),
                     format!("exclusion `{name}` is written twice in this block"),
+                );
+            }
+            if shared.contains(name.as_str()) {
+                found.error(
+                    codes::EXCLUSION_DUPLICATE,
+                    entry.index,
+                    Some("name"),
+                    format!(
+                        "exclusion `{name}` is also an entry of exclusions.toml that targets this \
+                         rule"
+                    ),
                 );
             }
             found.tenants(entry, context);

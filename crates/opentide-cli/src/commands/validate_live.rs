@@ -1729,7 +1729,16 @@ fn check_batches(
                 } else if platform == "datadog" {
                     datadog(batches, timeout, cx, compile, root, &refusals, &mut report).await
                 } else {
-                    generic(platform, batches, timeout, cx, &refusals, &mut report).await
+                    generic(
+                        platform,
+                        batches,
+                        timeout,
+                        cx,
+                        compile,
+                        &refusals,
+                        &mut report,
+                    )
+                    .await
                 }
             })
         })
@@ -1810,6 +1819,8 @@ struct Asking<'a> {
     validator: &'a dyn opentide_connectors::connector::LiveValidator,
     window: TimeWindow,
     cancel: CancellationToken,
+    /// `exclusions.toml`, whose entries the checked queries hold.
+    exclusions: std::sync::Arc<opentide_schema::configuration::exclusions::WorkspaceExclusions>,
 }
 
 impl Asking<'_> {
@@ -1840,7 +1851,8 @@ impl Asking<'_> {
                     continue;
                 }
             };
-            for item in queries {
+            for mut item in queries {
+                item.share(&self.exclusions, rule, platform);
                 let today = opentide_compile::exclusions::day(self.cx.now);
                 let text = match item.text_for(&tenant.name, today) {
                     Ok(text) => text,
@@ -1921,6 +1933,7 @@ async fn generic(
     batches: &[Batch],
     timeout: f64,
     cx: &Context<'_>,
+    compile: &opentide_compile::Context<'_>,
     refusals: &Refusals,
     report: &mut CheckReport,
 ) -> Result<(), Early> {
@@ -1937,6 +1950,7 @@ async fn generic(
         validator,
         window: check_window(platform, cx.now),
         cancel: CancellationToken::new(),
+        exclusions: std::sync::Arc::clone(&compile.config.exclusions),
     };
     let asking = &asking;
     let tenants = batches

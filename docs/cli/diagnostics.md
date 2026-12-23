@@ -275,7 +275,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_unknown_value`](#exabeam_unknown_value) | An Exabeam `activity_type`, `subject` or `outcome` value is not one the Common Information Model lists. |
 | [`exabeam_unquoted_value`](#exabeam_unquoted_value) | An Exabeam field value is a bare word that is not a number, boolean, null, IP address or @field; Exabeam documents string values in double quotes. |
 | [`exabeam_wildcard_in_phrase`](#exabeam_wildcard_in_phrase) | A quoted Exabeam value with a space holds * or ?, which Exabeam does not expand inside a phrase. |
-| [`exclusion_duplicate`](#exclusion_duplicate) | Two entries of one block's `exclusions` have the same `name`, so a finding or a deployment record could not say which one it means. |
+| [`exclusion_duplicate`](#exclusion_duplicate) | Two exclusions have the same `name`, so a finding or a deployment record could not say which one it means: twice in one block's `exclusions`, twice in one `exclusions.toml`, or in a block and in an entry of the file that targets it. |
 | [`exclusion_expired`](#exclusion_expired) | An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it. |
 | [`exclusion_expiring`](#exclusion_expiring) | An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it. |
 | [`exclusion_field`](#exclusion_field) | A condition's `field` is not a field name of the block's language. |
@@ -286,8 +286,10 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exclusion_not_a_filter`](#exclusion_not_a_filter) | The `raw` text of an exclusion does more than remove rows from the query. |
 | [`exclusion_query`](#exclusion_query) | The query compiled with an exclusion fails the KQL check, and the query without it passes. |
 | [`exclusion_state_unreadable`](#exclusion_state_unreadable) | A record of applied exclusions is not the JSON shape opentide writes, or its name is not its `object_uuid`. |
+| [`exclusion_targets`](#exclusion_targets) | An entry of `.opentide/configurations/exclusions.toml` names no rule: its `conditions` has neither `rules` nor `flags`. An exclusion for every rule of a platform would name a field many of their queries do not have. |
 | [`exclusion_unknown_tenant`](#exclusion_unknown_tenant) | An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. |
 | [`exclusion_unsupported`](#exclusion_unsupported) | An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it. |
+| [`exclusion_unused`](#exclusion_unused) | An entry of `.opentide/configurations/exclusions.toml` targets no rule block: no rule has a block for a platform of its `match` that meets its `rules`, `flags` and `status` conditions, so the entry removes nothing. |
 | [`external_id_in_rule`](#external_id_in_rule) | A rule still carries a vendor rule id key, which belongs in deployment state. |
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
 | [`falco_append_condition`](#falco_append_condition) | An appended condition has to start with `and` or `or`; a new rule's condition must not. |
@@ -5566,7 +5568,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## exclusion_duplicate
 
-Two entries of one block's `exclusions` have the same `name`, so a finding or a deployment record could not say which one it means.
+Two exclusions have the same `name`, so a finding or a deployment record could not say which one it means: twice in one block's `exclusions`, twice in one `exclusions.toml`, or in a block and in an entry of the file that targets it.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
@@ -5837,6 +5839,38 @@ Severity: warning. Reported by `opentide deploy`, which goes on and replaces the
 
 Nothing: the deploy that warned rewrote the record with what it applied. Commit it. The records of other tenants the file held are written again by the next deploy of the rule there.
 
+## exclusion_targets
+
+An entry of `.opentide/configurations/exclusions.toml` names no rule: its `conditions` has neither `rules` nor `flags`. An exclusion for every rule of a platform would name a field many of their queries do not have.
+
+Severity: error. Reported by `opentide validate` (checks `configuration` and `schema`). A deploy fails every rule while the file has an error.
+
+### Example
+
+```toml
+[[exclusions]]
+name = "qualys-scanner"
+reason = "The vulnerability scanner"
+owner = "soc"
+expires = 2027-03-31
+
+[exclusions.conditions]
+tenants = ["lab"]
+
+[[exclusions.match.sentinel]]
+field = "SourceIP"
+cidr = "10.20.0.0/24"
+```
+
+### How to fix
+
+Name the rules (`rules`, their UUIDs) or a flag they carry (`flags`):
+
+```toml
+[exclusions.conditions]
+flags = ["network-scan"]
+```
+
 ## exclusion_unknown_tenant
 
 An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there.
@@ -5882,6 +5916,23 @@ exclusions:
 ### How to fix
 
 Write the filter in the block's `query`, or set `enabled: false` on the entry to keep it as a record.
+
+## exclusion_unused
+
+An entry of `.opentide/configurations/exclusions.toml` targets no rule block: no rule has a block for a platform of its `match` that meets its `rules`, `flags` and `status` conditions, so the entry removes nothing.
+
+Severity: warning. Reported by `opentide validate` (check `schema`).
+
+### Example
+
+```toml
+[exclusions.conditions]
+flags = ["network-scna"]
+```
+
+### How to fix
+
+Correct the UUID, flag or status, add the flag to the rules it is for, or delete the entry.
 
 ## external_id_in_rule
 

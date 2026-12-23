@@ -55,6 +55,9 @@ fn constraint_codes_read_every_model_that_reports_one() {
         reporting,
         [
             "configuration/errors.rs",
+            // Reads the code back off the errors of its own model, as
+            // `errors.rs` does: the `configuration` check's findings.
+            "configuration/exclusions.rs",
             "configuration/models.rs",
             "objects/objective.rs",
             "objects/platform/bitdefender/checks.rs",

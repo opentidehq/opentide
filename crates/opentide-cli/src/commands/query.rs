@@ -20,6 +20,7 @@ use super::interrupt::watched;
 use opentide_connectors::connector::{QueryOutcome, QueryRequest, TenantContext, TimeWindow};
 use opentide_connectors::credentials::{self, Mode as Resolve};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
+use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::platforms::PlatformKey;
 use tokio_util::sync::CancellationToken;
 
@@ -492,6 +493,18 @@ pub(crate) fn configured_in(
         })
         .collect();
     Ok((tenants, shown))
+}
+
+/// The workspace's `exclusions.toml`, whose entries a rule's query holds; a
+/// workspace that does not open has refused the command already.
+fn file_exclusions(cx: &Context<'_>) -> std::sync::Arc<WorkspaceExclusions> {
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let Ok(workspace) = open(options) else {
+        return std::sync::Arc::default();
+    };
+    let found = std::sync::Arc::clone(&workspace.configuration().resolved.exclusions);
+    crate::app::release(workspace);
+    found
 }
 
 /// Why `--tenant` selects nothing: the message, the value at fault and the
@@ -984,9 +997,18 @@ fn queries_of(
     rule: Option<&opentide_compile::rule::Rule>,
     stripped: &str,
     languages: &[&str],
+    cx: &Context<'_>,
 ) -> Result<Vec<RuleQuery>, Box<Report>> {
     match rule {
         Some(rule) => rule_queries(rule, platform, args)
+            .map(|mut queries| {
+                // Each rule query also holds the file's entries for the rule.
+                let exclusions = file_exclusions(cx);
+                for query in &mut queries {
+                    query.share(&exclusions, rule, platform);
+                }
+                queries
+            })
             .map_err(|message| Box::new(usage(platform, &message, "--rule", &[]))),
         None => {
             if stripped.is_empty() {
@@ -1074,7 +1096,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     };
     let query = text.unwrap_or_default();
     let stripped = query.trim();
-    let queries = match queries_of(args, platform, rule.as_ref(), stripped, languages) {
+    let queries = match queries_of(args, platform, rule.as_ref(), stripped, languages, cx) {
         Ok(queries) => queries,
         Err(refused) => return *refused,
     };

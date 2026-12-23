@@ -1,0 +1,93 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-unsupported/send-exclusions-unsupported
+---
+args: opentide --json deploy --no-verify --platform splunk --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-000000000041
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "upsert",
+      "name": "Splunk create rule",
+      "platform": "splunk",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000041"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "splunk"
+  ],
+  "dry_run": false,
+  "duration_ms": 0,
+  "error": "Deployment to splunk failed on Splunk create rule: exclusion_unsupported: splunk does not compile exclusions, so `scanner` would not apply on tenant lab; only sentinel and microsoft_defender do",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Deployment to splunk failed on Splunk create rule: exclusion_unsupported: splunk does not compile exclusions, so `scanner` would not apply on tenant lab; only sentinel and microsoft_defender do",
+    "suggestion": null
+  },
+  "failures": [
+    {
+      "error": "exclusion_unsupported: splunk does not compile exclusions, so `scanner` would not apply on tenant lab; only sentinel and microsoft_defender do",
+      "id": "00000000-0000-4000-8047-000000000041",
+      "name": "Splunk create rule",
+      "platform": "splunk",
+      "tenant": "lab"
+    }
+  ],
+  "message": "Deployment failed · 1 failed, 0 not attempted · <SECONDS>",
+  "next_actions": [],
+  "ok": false,
+  "plan": {
+    "splunk": [
+      "00000000-0000-4000-8047-000000000041"
+    ]
+  },
+  "results": [
+    {
+      "action": "upsert",
+      "error": "exclusion_unsupported: splunk does not compile exclusions, so `scanner` would not apply on tenant lab; only sentinel and microsoft_defender do",
+      "id": "00000000-0000-4000-8047-000000000041",
+      "name": "Splunk create rule",
+      "platform": "splunk",
+      "reason": null,
+      "seconds": 0.0,
+      "status": "failed",
+      "tenant": "lab",
+      "verified": null
+    }
+  ],
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "failed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "failed": 1,
+    "not_attempted": 0,
+    "platforms": 1,
+    "seconds": 0.0,
+    "skipped": 0,
+    "tenants": 1,
+    "unchanged": 0,
+    "update": 0,
+    "upsert": 0
+  }
+}
+
+━━━ stderr · empty
+
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644

@@ -305,15 +305,43 @@ fn deprecated_note(
 
 /// The dry run of `request`, with the note on what `--all` leaves out. The
 /// note plans the rule files again, so both read each file once (#3489).
+/// A run that reads the changes also reads `also_read`, the files a
+/// whole-folder promotion rewrote.
 fn planned(
     workspace: &opentide_workspace::Workspace,
     owned: &opentide_compile::Owned,
     request: &Request,
     args: &Args,
-    (changed, is_set): (dry_run::ChangedScope<'_>, &dyn Fn(&str) -> bool),
+    cx: &Context<'_>,
+    also_read: &[std::path::PathBuf],
 ) -> DryRun {
+    let env = |name: &str| cx.env.get(name).map(str::to_owned);
+    let root_dir = workspace.root().to_path_buf();
+    let changed =
+        |rules: &Path, folder: &str| -> Result<(Scope, Option<String>), dry_run::ScopeError> {
+            let (mut scope, warning) =
+                dry_run::git_scope_also(&root_dir, cx.cwd, &env, rules, folder, also_read)?;
+            for file in also_read {
+                if !scope.files.contains(file) {
+                    scope.files.push(file.clone());
+                }
+            }
+            Ok((scope, warning))
+        };
+    let reselect = || {
+        opentide_compile::exclusions::select::reselected(workspace, owned, cx.cwd, &env)
+            .map_err(dry_run::ScopeError::from)
+    };
+    let is_set = |name: &str| cx.env.get(name).is_some();
     let reads = opentide_compile::plan::ReadCache::default();
-    let outcome = dry_run::run_cached(workspace, owned, request, changed, is_set, &reads);
+    let outcome = dry_run::run_cached(
+        workspace,
+        owned,
+        request,
+        (&changed, &reselect),
+        &is_set,
+        &reads,
+    );
     let at_root = root::is_workspace_root(&OsFs, workspace.root());
     deprecated_note(
         from_outcome(outcome, at_root),
@@ -408,26 +436,12 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         cwd: cx.cwd.to_path_buf(),
         plugins: crate::plugins::plugin_ids(),
     };
-    let env = |name: &str| cx.env.get(name).map(str::to_owned);
-    let root_dir = workspace.root().to_path_buf();
     // The push's deploy also sends what a whole-folder promotion rewrote.
     let promoted_files: Vec<std::path::PathBuf> = promoted
         .as_ref()
         .map(|(files, _, _)| files.clone())
         .unwrap_or_default();
-    let changed =
-        |rules: &Path, folder: &str| -> Result<(Scope, Option<String>), dry_run::ScopeError> {
-            let (mut scope, warning) =
-                dry_run::git_scope_also(&root_dir, cx.cwd, &env, rules, folder, &promoted_files)?;
-            for file in &promoted_files {
-                if !scope.files.contains(file) {
-                    scope.files.push(file.clone());
-                }
-            }
-            Ok((scope, warning))
-        };
-    let is_set = |name: &str| cx.env.get(name).is_some();
-    let mut result = planned(&workspace, &owned, &request, args, (&changed, &is_set));
+    let mut result = planned(&workspace, &owned, &request, args, cx, &promoted_files);
     if let Some(message) = stops {
         result.warnings.insert(
             0,

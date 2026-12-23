@@ -1531,7 +1531,12 @@ fn exclusion_findings(
                     blocks
                         .iter()
                         .any(|block| block.value.get("exclusions").is_some())
-                });
+                })
+                || exclusions::targeted(
+                    &ws.configuration().resolved.exclusions,
+                    subject.uuid,
+                    root,
+                );
             written.then_some((
                 subject,
                 CompileRule {
@@ -1908,6 +1913,7 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     if let Some(today) = options.today {
         graph.exclusions.today = today;
     }
+    graph.exclusions.file = std::sync::Arc::clone(&resolved.exclusions);
     graph.exclusions.reference = options
         .compile_check
         .and_then(|compile| compile.reference_date(ws))
@@ -2386,6 +2392,20 @@ impl<'a> Run<'a> {
                 warnings.push(diagnostic);
             }
         }
+        // What `exclusions.toml` gets wrong on its own (exclusions 1.0), in
+        // the file of the layer it is in.
+        let exclusions = &self.ws.configuration().resolved.exclusions;
+        for issue in &exclusions.issues {
+            let finding = Finding::new(
+                issue.code,
+                configuration::Severity::Error,
+                issue.path.clone(),
+                issue.message.clone(),
+                exclusions.files.get(issue.layer).map(String::as_str),
+            )
+            .with("file", opentide_schema::configuration::exclusions::FILE);
+            issues.push(configuration_diagnostic(finding));
+        }
         // The Falco macros and lists of the Sysdig tenants (the `[[macros]]`
         // and `[[lists]]` of `platforms/sysdig.toml`, sysdig-falco-1.0): what
         // the one reader of them finds wrong, against the Sysdig tenants of
@@ -2820,6 +2840,9 @@ impl<'a> Run<'a> {
         if checks.uuid_format {
             self.displaced_uuid_issues(graph, issues);
         }
+        if checks.schema {
+            self.exclusion_file_findings(graph, issues, warnings);
+        }
         // What only the compiled query shows of an exclusion, whatever else
         // failed: deploy would refuse the rule's tenants for it.
         if checks.schema
@@ -2842,6 +2865,40 @@ impl<'a> Run<'a> {
             issues.extend(compile_findings(self.ws, compile, work, enabled));
         }
         Some(())
+    }
+
+    /// The findings of `exclusions.toml` against the workspace's rules.
+    fn exclusion_file_findings(
+        &self,
+        graph: &Graph<'_>,
+        issues: &mut Vec<Diagnostic>,
+        warnings: &mut Vec<Diagnostic>,
+    ) {
+        if graph.exclusions.file.entries.is_empty() {
+            return;
+        }
+        let rules = self
+            .ws
+            .index()
+            .rules()
+            .filter_map(|object| Some((object.uuid.as_str(), object.root()?)));
+        let rules: Vec<(&str, Node<'_>)> = rules.collect();
+        let (fs, root) = (self.fs, self.root);
+        let shown = |path: &str| exclusions::shown_file(path);
+        let (errors, found) = exclusions::file_issues(
+            &graph.exclusions,
+            rules.iter().copied(),
+            self.ws.configuration().resolved.get("platforms"),
+            &shown,
+        );
+        let relative = |mut diagnostic: Diagnostic| {
+            if let Some(path) = diagnostic.file_path.clone() {
+                diagnostic.path = Some(annotate::relative_path(fs, &path, root));
+            }
+            diagnostic
+        };
+        issues.extend(errors.into_iter().map(relative));
+        warnings.extend(found.into_iter().map(relative));
     }
 
     /// The rules that share a name or a title.

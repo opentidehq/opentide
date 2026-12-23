@@ -14,6 +14,7 @@ use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::{FileSystem, Workspace};
 
 use crate::config::Config;
+use crate::exclusions::select::Reselection;
 use crate::json::{Json, Object};
 use crate::plan::{self, Change, PlanError, Scope, SelectOptions};
 use crate::preview;
@@ -82,6 +83,11 @@ impl Request {
 /// warning a checkout without commits gives. `rules` is the rules folder,
 /// `folder` as the workspace spells it.
 pub type ChangedScope<'a> = &'a dyn Fn(&Path, &str) -> Result<(Scope, Option<String>), ScopeError>;
+
+/// Reads the rules a change of `exclusions.toml` selects
+/// ([`crate::exclusions::select::reselected`]), for a run that reads the
+/// changes.
+pub type Reselect<'a> = &'a dyn Fn() -> Result<Reselection, ScopeError>;
 
 /// Why the changed rule files could not be read, and the exit code of the
 /// run that stops for it: `1`, or `2` for a usage error (a wrong
@@ -429,7 +435,7 @@ pub fn run(
         workspace,
         owned,
         request,
-        changed,
+        (changed, &|| Ok(Reselection::default())),
         is_set,
         &plan::ReadCache::default(),
     )
@@ -442,7 +448,7 @@ pub fn run_cached(
     workspace: &Workspace,
     owned: &Owned,
     request: &Request,
-    changed: ChangedScope<'_>,
+    (changed, reselect): (ChangedScope<'_>, Reselect<'_>),
     is_set: &dyn Fn(&str) -> bool,
     reads: &plan::ReadCache,
 ) -> Outcome {
@@ -453,8 +459,9 @@ pub fn run_cached(
     let (rules_dir, folder) = rules_folder(workspace);
     let selecting = !request.uuids.is_empty() || !request.files.is_empty();
     let reads_changes = !selecting && !request.all;
-    let (scope, no_commits) =
-        match run_scope(workspace, request, changed, &rules_dir, &folder, selecting) {
+    let diff = (changed, reselect);
+    let (scope, no_commits, reselected) =
+        match run_scope(workspace, request, diff, &rules_dir, &folder, selecting) {
             Ok(read) => read,
             Err(outcome) => return *outcome,
         };
@@ -469,10 +476,11 @@ pub fn run_cached(
         (&folder, selecting),
         reads,
     );
-    let selection = match selection {
+    let mut selection = match selection {
         Ok(selection) => selection,
         Err(outcome) => return *outcome,
     };
+    reselected.narrow_platforms(&mut selection.platforms);
     let config = &owned.config;
     let run_names: Vec<String> = runs.iter().map(|run| run.name().to_owned()).collect();
     let mut warnings = selection.warnings.clone();
@@ -521,6 +529,7 @@ pub fn run_cached(
         selection: &selection,
         selecting,
         failed_before,
+        reselected: &reselected,
     };
     plan_outcome(&plan_run, deployment, warnings, is_set)
 }
@@ -534,6 +543,7 @@ struct PlanRun<'a> {
     selection: &'a plan::Selection,
     selecting: bool,
     failed_before: bool,
+    reselected: &'a Reselection,
 }
 
 /// The outcome of a run with rules to plan: what each platform's rules
@@ -552,6 +562,7 @@ fn plan_outcome(
         selection,
         selecting,
         failed_before,
+        reselected,
     } = *run;
     let config = &owned.config;
     let run_names: Vec<String> = runs.iter().map(|run| run.name().to_owned()).collect();
@@ -560,7 +571,7 @@ fn plan_outcome(
         .map(|(platform, uuids)| (platform.clone(), Json::from(uuids.clone())))
         .collect();
     let tenantless = tenantless_report(workspace, config, &deployment);
-    let (targets, unrouted) = plan::targets(
+    let (mut targets, unrouted) = plan::targets(
         workspace,
         owned,
         &deployment,
@@ -568,6 +579,7 @@ fn plan_outcome(
         runs,
         request.wide,
     );
+    reselected.narrow_targets(&mut targets);
     let mut planned = planned_changes(
         workspace,
         owned,
@@ -594,7 +606,7 @@ fn plan_outcome(
     let mut payload = base_payload(failed, &planned, deployed, plan_payload, diagnostics);
     if let Some(Json::Array(rows)) = payload.get_mut("changes") {
         let index = workspace.index();
-        crate::exclusions::annotate(rows, owned.today, &|uuid| {
+        crate::exclusions::annotate(rows, owned.today, &owned.config.exclusions, &|uuid| {
             index
                 .get("rule", uuid)
                 .and_then(|object| object.root())
@@ -841,10 +853,32 @@ fn preview_deployment(
             let known = |tenant: &str| {
                 plan::bound_id(fs, &workspace_root, &canonical, platform, tenant, records)
             };
+            // A platform that compiles no exclusion refuses the rule where
+            // one applies, as its deploy does: a rule to delete is not sent.
+            let deletes = rule
+                .block(platform)
+                .and_then(crate::deploy::status)
+                .is_some_and(|status| {
+                    matches!(cx.statuses.strategy(&status), Ok(StatusStrategy::Deletion))
+                });
+            let dropped = tenants
+                .iter()
+                .filter(|_| !deletes)
+                .find_map(|tenant| crate::exclusions::unsupported(&cx, &rule, platform, tenant));
             let entry = match unreadable_record(fs, &workspace_root, &canonical, platform, records)
             {
                 Some(error) => state_failure(&rule, &error),
-                None => preview::preview_planned(&cx, &key, &rule, &tenants, &known),
+                None => match dropped {
+                    Some(finding) => preview::failure(
+                        &rule,
+                        &CompileError::new(
+                            crate::rule::CompileCode::Failed,
+                            finding.to_string(),
+                            None,
+                        ),
+                    ),
+                    None => preview::preview_planned(&cx, &key, &rule, &tenants, &known),
+                },
             };
             // Two rules of one YARA name on a tenant refuse together (#3267).
             let entry = clashes
@@ -1036,14 +1070,15 @@ fn note_splunk_renames(planned: &[Change], outcome: &mut Outcome) {
 fn run_scope(
     workspace: &Workspace,
     request: &Request,
-    changed: ChangedScope<'_>,
+    (changed, reselect): (ChangedScope<'_>, Reselect<'_>),
     rules_dir: &Path,
     folder: &str,
     selecting: bool,
-) -> Result<(Scope, Option<String>), Box<Outcome>> {
+) -> Result<(Scope, Option<String>, Reselection), Box<Outcome>> {
     let fs = workspace.fs().as_ref();
     let local = plan::local_scope(fs, rules_dir, folder);
     let mut no_commits: Option<String> = None;
+    let mut reselected = Reselection::default();
     let scope = if selecting {
         let (scope, unmatched) = selected_scope(fs, workspace, &local, request, &request.cwd);
         if !unmatched.is_empty() {
@@ -1063,9 +1098,13 @@ fn run_scope(
     } else if request.all {
         local
     } else {
-        match changed(rules_dir, folder) {
-            Ok((scope, warning)) => {
+        // The rules a change of `exclusions.toml` reaches join the changed
+        // ones, on the tenants where it reaches them.
+        match changed(rules_dir, folder).and_then(|read| Ok((read, reselect()?))) {
+            Ok(((mut scope, warning), found)) => {
                 no_commits = warning;
+                reselected = found;
+                reselected.add_to(&mut scope, rules_dir);
                 scope
             }
             Err(ScopeError { message, exit_code }) => {
@@ -1083,7 +1122,7 @@ fn run_scope(
             }
         }
     };
-    Ok((scope, no_commits))
+    Ok((scope, no_commits, reselected))
 }
 
 /// The run's strategies, or the usage error that refuses the request: the

@@ -28,6 +28,7 @@ pub mod backtest;
 pub mod bundled;
 pub mod checks;
 pub mod errors;
+pub mod exclusions;
 pub mod lint;
 pub mod merge;
 pub mod models;

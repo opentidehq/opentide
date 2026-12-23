@@ -252,6 +252,8 @@ configurations:
 
 Deploy, the dry run and `opentide query --rule` compile the entries that apply to each tenant on the day of the run: in name order: the `let` statements, the query, one `| where not((...) or (...))` of the `match` entries, then each `raw` text. Text compares without case. A row that lacks a field is never excluded by a condition on it: number, boolean and `cidr` comparisons are wrapped in `coalesce(..., false)`. An entry stops applying the day after `expires`; the next deploy of the rule sends the query without it. See [`validate`'s exclusion codes](../../cli/validate.md#exclusions).
 
+An exclusion that is not one rule's goes in [`exclusions.toml`](../configuration.md#exclusions), which targets rules by uuid or flag.
+
 The other platforms read the key but compile nothing from it, so `validate` refuses a live entry there (`exclusion_unsupported`).
 
 An entry written with `query` or `tenant`, the earlier form, is not read: `validate` fails it (`exclusion_invalid`) and it does not deploy. See `opentide migrate`: write `query` as `raw` and `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`.

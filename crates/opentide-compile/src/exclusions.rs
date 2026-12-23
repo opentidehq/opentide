@@ -2,8 +2,9 @@
 //! exclusion"): the one KQL compiler, which deploy, the dry run, `opentide
 //! query --rule` and `validate` all call.
 //!
-//! The entries that apply to a tenant on a date, in name order, are written
-//! as: the `let` statements of the `raw` entries, the query, one
+//! A rule's entries are its block's and those of `exclusions.toml` that
+//! target the block ([`targeting`]). The ones that apply to a tenant on a
+//! date, the rule's then the file's, each in name order, are written as: the `let` statements of the `raw` entries, the query, one
 //! `| where not((E1) or (E2))` of the `match` entries, then each `raw` text.
 //! The date is an argument: nothing here reads a clock.
 //!
@@ -12,6 +13,7 @@
 use indexmap::IndexMap;
 use opentide_core::{Severity, codes};
 use opentide_kql::{Dialect, filters, kql_string};
+use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion::{self, Condition, Literal, Operator};
 use opentide_schema::platforms::PlatformId;
@@ -114,28 +116,109 @@ fn written(rule: &Json, platform: PlatformId) -> Option<&Json> {
         .filter(|written| !written.is_null())
 }
 
+/// An entry of `exclusions.toml` that targets one block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileEntry {
+    /// The entry as the block's platform reads it.
+    pub exclusion: Exclusion,
+    /// What its digest covers: the compact, key-sorted JSON of its `match`
+    /// for the platform.
+    pub content: String,
+}
+
+/// The entries of `file` that target the `platform` block of rule `uuid`,
+/// whose document is `block`, by name.
+///
+/// # Errors
+///
+/// One `exclusion_invalid` when `file` is faulty: which rules it excludes is
+/// then not known, so nothing is compiled without it.
+pub fn targeting(
+    file: &WorkspaceExclusions,
+    uuid: &str,
+    block: Option<&Json>,
+    platform: &str,
+) -> Result<Vec<FileEntry>, Vec<Finding>> {
+    if let Some(fault) = file.fault() {
+        return Err(vec![Finding {
+            code: codes::EXCLUSION_INVALID,
+            index: None,
+            message: fault,
+        }]);
+    }
+    let Some(block) = block else {
+        return Ok(Vec::new());
+    };
+    let status = block
+        .get("status")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    let flags: Vec<String> = match block.get("flags") {
+        Some(Json::Array(items)) => items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut found: Vec<FileEntry> = file
+        .entries
+        .iter()
+        .filter(|entry| entry.targets(uuid, platform, status, &flags))
+        .filter_map(|entry| {
+            let written = entry.platforms.get(platform)?.written.clone();
+            Some(FileEntry {
+                exclusion: entry.on(platform)?,
+                content: serde_json::json!({ "match": written }).to_string(),
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| a.exclusion.name.cmp(&b.exclusion.name));
+    Ok(found)
+}
+
+/// The block `rule`'s document holds for `platform`.
+fn block_of<'j>(rule: &'j Json, platform: &str) -> Option<&'j Json> {
+    rule.get("configurations")
+        .and_then(|configurations| configurations.get(platform))
+}
+
 /// The `exclusions` of a plan's row (exclusions 1.0, "Applying at deploy"):
-/// each entry of `rule`'s `platform` block that reaches `tenant`, by name,
-/// with what it does there on `date`. Empty for a platform that compiles none
-/// and for a list that does not read (its rule fails to compile).
+/// each entry of `rule`'s `platform` block, then each of `file` that targets
+/// it, that reaches `tenant`, by name, with what it does there on `date`.
+/// Empty for a platform that compiles none; a list or a file that does not
+/// read adds nothing (its rule fails to compile).
 pub fn listed(
     rule: &Json,
     platform: PlatformId,
     tenant: Option<&str>,
     date: jiff::civil::Date,
+    file: &WorkspaceExclusions,
 ) -> Vec<Json> {
     if !compiles(platform) {
         return Vec::new();
     }
     let mut entries = read(written(rule, platform), platform).unwrap_or_default();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
+    let uuid = rule
+        .get("metadata")
+        .and_then(|metadata| metadata.get("uuid"))
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    let block = block_of(rule, platform.as_str());
+    let shared = targeting(file, uuid, block, platform.as_str()).unwrap_or_default();
     entries
         .into_iter()
-        .filter_map(|entry| {
+        .map(|entry| (RULE_SOURCE, entry))
+        .chain(
+            shared
+                .into_iter()
+                .map(|entry| (WORKSPACE_SOURCE, entry.exclusion)),
+        )
+        .filter_map(|(source, entry)| {
             let status = status(&entry, tenant, date)?;
             let mut row = Object::new();
             row.insert("name".into(), entry.name.into());
-            row.insert("source".into(), RULE_SOURCE.into());
+            row.insert("source".into(), source.into());
             row.insert("mode".into(), "inline".into());
             row.insert("status".into(), status.as_str().into());
             row.insert(
@@ -155,6 +238,7 @@ pub fn listed(
 pub fn annotate(
     rows: &mut [Json],
     date: jiff::civil::Date,
+    file: &WorkspaceExclusions,
     rule_of: &dyn Fn(&str) -> Option<Json>,
 ) {
     for row in rows {
@@ -168,7 +252,7 @@ pub fn annotate(
         let Some(rule) = text("uuid").and_then(rule_of) else {
             continue;
         };
-        let found = listed(&rule, platform, text("tenant"), date);
+        let found = listed(&rule, platform, text("tenant"), date, file);
         if found.is_empty() {
             continue;
         }
@@ -181,6 +265,9 @@ pub fn annotate(
 /// The `source` of an entry written in a rule.
 pub const RULE_SOURCE: &str = "rule";
 
+/// The `source` of an entry of `exclusions.toml`.
+pub const WORKSPACE_SOURCE: &str = "workspace";
+
 /// One entry a deploy compiled into a rule, as the record of applied
 /// exclusions needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,6 +279,8 @@ pub struct Compiled {
     /// What its digest covers (exclusions 1.0, "The record"): the compact,
     /// key-sorted JSON of its `match`, or of its `raw` and `let`, as written.
     pub content: String,
+    /// It is an entry of `exclusions.toml`, not of the rule.
+    pub workspace: bool,
 }
 
 /// The entries of `written`, the `exclusions` of a `platform` block, that a
@@ -222,6 +311,7 @@ pub fn compiled_entries(
                 .find(|item| item.get("name").and_then(Json::as_str) == Some(&entry.name))
                 .map(content)
                 .unwrap_or_default(),
+            workspace: false,
         })
         .collect();
     found.sort_by(|a, b| a.name.cmp(&b.name));
@@ -229,18 +319,95 @@ pub fn compiled_entries(
 }
 
 /// [`compiled_entries`] of the block `rule` holds for `platform`, on the
-/// run's date.
+/// run's date, then the entries of `exclusions.toml` that apply to it.
 ///
 /// # Errors
 ///
-/// [`read`]'s.
+/// [`read`]'s and [`targeting`]'s.
 pub fn compiled_block(
     cx: &crate::Context<'_>,
     rule: &crate::rule::Rule,
     platform: PlatformId,
     tenant: &str,
 ) -> Result<Vec<Compiled>, Vec<Finding>> {
-    compiled_entries(block_written(rule, platform), platform, tenant, cx.today)
+    let mut found = compiled_entries(block_written(rule, platform), platform, tenant, cx.today)?;
+    found.extend(
+        shared(cx, rule, platform.as_str())?
+            .into_iter()
+            .filter(|entry| applies(&entry.exclusion, tenant, cx.today))
+            .map(|entry| Compiled {
+                name: entry.exclusion.name,
+                expires: entry.exclusion.expires,
+                content: entry.content,
+                workspace: true,
+            }),
+    );
+    Ok(found)
+}
+
+/// [`targeting`] of `rule`'s `platform` block with the run's file.
+///
+/// # Errors
+///
+/// [`targeting`]'s.
+pub fn shared(
+    cx: &crate::Context<'_>,
+    rule: &crate::rule::Rule,
+    platform: &str,
+) -> Result<Vec<FileEntry>, Vec<Finding>> {
+    targeting(
+        &cx.config.exclusions,
+        &rule.uuid,
+        rule.block(platform),
+        platform,
+    )
+}
+
+/// Why a deploy must not send `rule` to `tenant` of a `platform` that
+/// compiles no exclusion, if it must not: an entry applies there, which would
+/// be dropped, or `exclusions.toml` is faulty (exclusions 1.0, "An entry that
+/// applies and cannot be compiled"). `None` for a platform that compiles
+/// them: its compiler refuses there.
+pub fn unsupported(
+    cx: &crate::Context<'_>,
+    rule: &crate::rule::Rule,
+    platform: &str,
+    tenant: &str,
+) -> Option<Finding> {
+    if PlatformId::parse(platform).is_some_and(compiles) {
+        return None;
+    }
+    let block = rule.block(platform)?;
+    let shared = match shared(cx, rule, platform) {
+        Ok(shared) => shared,
+        Err(findings) => return findings.into_iter().next(),
+    };
+    let own = block
+        .get("exclusions")
+        .filter(|written| !written.is_null())
+        .and_then(|written| crate::typed::json_node(written).ok())
+        .map(|node| exclusion::read(node.node(), platform).entries)
+        .unwrap_or_default();
+    let mut names: Vec<String> = own
+        .into_iter()
+        .map(|entry| entry.exclusion)
+        .chain(shared.into_iter().map(|entry| entry.exclusion))
+        .filter(|entry| applies(entry, tenant, cx.today))
+        .map(|entry| format!("`{}`", entry.name))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    names.sort();
+    Some(Finding {
+        code: codes::EXCLUSION_UNSUPPORTED,
+        index: None,
+        message: format!(
+            "{platform} does not compile exclusions, so {} would not apply on tenant {tenant}; \
+             only sentinel and microsoft_defender do",
+            names.join(", ")
+        ),
+    })
 }
 
 fn block_written(rule: &crate::rule::Rule, platform: PlatformId) -> Option<&Json> {
@@ -323,8 +490,12 @@ pub(crate) fn compile_block(
     platform: PlatformId,
     tenant: &str,
 ) -> Result<String, Vec<Finding>> {
-    let written = block_written(rule, platform);
-    compile_written(base, written, platform, tenant, cx.today)
+    let entries = read(block_written(rule, platform), platform)?;
+    let shared: Vec<Exclusion> = shared(cx, rule, platform.as_str())?
+        .into_iter()
+        .map(|entry| entry.exclusion)
+        .collect();
+    compile_with(base, &entries, &shared, platform, tenant, cx.today)
 }
 
 /// The compile failure of `findings` for the `platform` block, at the first
@@ -359,28 +530,78 @@ pub fn compile(
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Result<String, Vec<Finding>> {
-    let mut applicable: Vec<(usize, &Exclusion)> = exclusions
+    compile_with(base, exclusions, &[], platform, tenant, date)
+}
+
+/// [`compile`] with the entries of `exclusions.toml` that target the block
+/// (`shared`): the rule's applicable entries are written first, then the
+/// file's, each in name order.
+///
+/// # Errors
+///
+/// [`compile`]'s, and `exclusion_duplicate` for a name both lists hold.
+pub fn compile_with(
+    base: &str,
+    exclusions: &[Exclusion],
+    shared: &[Exclusion],
+    platform: PlatformId,
+    tenant: &str,
+    date: jiff::civil::Date,
+) -> Result<String, Vec<Finding>> {
+    let twice = in_both(exclusions, shared);
+    if !twice.is_empty() {
+        return Err(twice);
+    }
+    let mut own: Vec<(usize, &Exclusion)> = exclusions
         .iter()
         .enumerate()
         .filter(|(_, entry)| applies(entry, tenant, date))
         .collect();
-    if applicable.is_empty() {
+    own.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
+    let mut file: Vec<&Exclusion> = shared
+        .iter()
+        .filter(|entry| applies(entry, tenant, date))
+        .collect();
+    file.sort_by(|a, b| a.name.cmp(&b.name));
+    if own.is_empty() && file.is_empty() {
         return Ok(base.to_owned());
     }
-    applicable.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
-    let mut findings = duplicate_names(&applicable);
-    findings.extend(let_findings(&applicable));
-    findings.extend(shadowed_lets(base, &applicable));
-    findings.extend(raw_faults(&applicable));
+    let mut findings = duplicate_names(&own);
+    findings.extend(let_findings(&own));
+    findings.extend(shadowed_lets(base, &own));
+    findings.extend(raw_faults(&own));
     if !findings.is_empty() {
         return Err(findings);
     }
-    let lets = lets(&applicable);
+    let lets = lets(&own);
+    let applicable: Vec<(Option<usize>, &Exclusion)> = own
+        .into_iter()
+        .map(|(index, entry)| (Some(index), entry))
+        .chain(file.into_iter().map(|entry| (None, entry)))
+        .collect();
     let query = assemble(base, &lets, &applicable);
     match language_fault(base, &query, platform) {
         None => Ok(query),
         Some(error) => Err(vec![attributed(base, &lets, &applicable, platform, &error)]),
     }
+}
+
+/// Names a rule's list and the file's entries that target its block share.
+fn in_both(exclusions: &[Exclusion], shared: &[Exclusion]) -> Vec<Finding> {
+    exclusions
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| shared.iter().any(|other| other.name == entry.name))
+        .map(|(index, entry)| Finding {
+            code: codes::EXCLUSION_DUPLICATE,
+            index: Some(index),
+            message: format!(
+                "exclusion `{}`: the name is also an entry of exclusions.toml that targets \
+                 this rule",
+                entry.name
+            ),
+        })
+        .collect()
 }
 
 /// Entries that apply together under one name (`exclusion_duplicate`): the
@@ -468,7 +689,7 @@ fn lets(applicable: &[(usize, &Exclusion)]) -> IndexMap<String, String> {
 fn assemble(
     base: &str,
     lets: &IndexMap<String, String>,
-    applicable: &[(usize, &Exclusion)],
+    applicable: &[(Option<usize>, &Exclusion)],
 ) -> String {
     let mut query = String::new();
     for (name, value) in lets {
@@ -614,7 +835,7 @@ fn language_fault(base: &str, compiled: &str, platform: PlatformId) -> Option<St
 fn attributed(
     base: &str,
     lets: &IndexMap<String, String>,
-    applicable: &[(usize, &Exclusion)],
+    applicable: &[(Option<usize>, &Exclusion)],
     platform: PlatformId,
     error: &str,
 ) -> Finding {
@@ -628,10 +849,12 @@ fn attributed(
     };
     Finding {
         code: codes::EXCLUSION_QUERY,
-        index: at_fault.map(|(index, _)| *index),
+        index: at_fault.and_then(|(index, _)| *index),
         message: format!("{named}: the compiled query fails the KQL check: {error}"),
     }
 }
+
+pub mod select;
 
 #[cfg(test)]
 mod tests;
