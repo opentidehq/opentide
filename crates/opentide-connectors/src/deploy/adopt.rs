@@ -289,7 +289,14 @@ pub fn looks_up_gone(request: &DeployRequest, id: &str) -> bool {
     !request.adopt
         && request.uuid.is_some()
         && request.recreate_refusal.is_none()
+        && !gone_is_done(request)
         && request.rule_id == id
+}
+
+/// Whether *request* is a delete that a gone recorded rule finishes, with no
+/// lookup ([`DeployRequest::no_gone_lookup`]).
+fn gone_is_done(request: &DeployRequest) -> bool {
+    request.no_gone_lookup && request.operation == Operation::Delete
 }
 
 /// The failure `codes.lookup_failed`, saying *message*.
@@ -403,7 +410,11 @@ where
         Sent::Gone(gone) => gone,
     };
     // Row 3b (deployment-state 1.22): the recorded rule is gone, so the rule
-    // has no binding.
+    // has no binding. A delete that may not look an unbound rule up
+    // (deployment 1.20) is done.
+    if gone_is_done(request) {
+        return Ok(gone);
+    }
     if let Some(refusal) = request.recreate_refusal.clone() {
         if request.operation == Operation::Delete {
             return Ok(gone);
