@@ -369,6 +369,7 @@ mod tests {
                     | "elastic"
                     | "splunk"
                     | "sentinel"
+                    | "carbon_black_cloud"
             );
             let deployer = registry
                 .get(platform)

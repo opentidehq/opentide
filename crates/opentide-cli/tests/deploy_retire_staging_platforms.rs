@@ -1,10 +1,10 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig, Elastic, Splunk and
-//! Microsoft Sentinel (#4228, #4232, #4233, #4434):
+//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig, Elastic, Splunk,
+//! Microsoft Sentinel and Carbon Black Cloud (#4228, #4232, #4233, #4434):
 //! a git workspace at its default-branch tip, an inflight id record, and a
 //! stand-in tenant of the platform that makes the ownership check.
-//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Elastic
-//! are wiremock servers;
+//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig, Elastic and
+//! Carbon Black Cloud are wiremock servers;
 //! CrowdStrike talks only to its region's URL, Splunk only over HTTPS, and
 //! Microsoft Sentinel only to ARM, so they are replayed through the cassette
 //! proxy. Every answer is synthetic.
@@ -1751,4 +1751,381 @@ fn sentinel_fails_the_tenant_on_a_refused_credential() {
     );
     assert_eq!(run.calls, ["GET"]);
     assert_eq!(run.mismatches, 0);
+}
+
+/// The Carbon Black Cloud watchlist manager's paths of the tenant's org.
+const CBC_ORG: &str = "/threathunter/watchlistmgr/v3/orgs/ORGKEY01";
+/// The report that holds the rule's IOC, and one that does not.
+const CBC_COPY: &str = "report-copy";
+const CBC_OTHER_REPORT: &str = "report-other";
+
+/// The Carbon Black Cloud tenant's setup at *url*.
+fn cbc_setup(url: &str) -> String {
+    format!(
+        "ssl = true\nurl = \"{url}\"\norg_key = \"ORGKEY01\"\ntoken = \"$CBC_TOKEN\"\n\
+         watchlist = \"opentide\"\n"
+    )
+}
+
+/// A watchlist listing: one watchlist without a `classifier` of *reports*.
+fn cbc_watchlist(reports: &[&str]) -> ResponseTemplate {
+    ok(&json!({"results": [{"id": "wl-1", "name": "opentide", "report_ids": reports}]}))
+}
+
+/// The report *id* holding IOCs of the ids *iocs*.
+fn cbc_report(id: &str, iocs: &[&str]) -> ResponseTemplate {
+    let iocs: Vec<Value> = iocs
+        .iter()
+        .map(|ioc| json!({"id": ioc, "match_type": "query", "values": ["process_name:cmd.exe"]}))
+        .collect();
+    ok(&json!({"id": id, "title": "Staged rule", "iocs_v2": iocs}))
+}
+
+/// Carbon Black Cloud's own not-found for the report *id*.
+fn cbc_not_found(id: &str) -> ResponseTemplate {
+    ResponseTemplate::new(404).set_body_json(json!({"message": format!("Report {id} not found")}))
+}
+
+/// A Carbon Black Cloud org whose watchlist listing answers *listing*, whose
+/// reports read as *reports* (id, answer), and whose `DELETE` of one of them
+/// answers *delete*.
+fn carbon_black(
+    listing: ResponseTemplate,
+    reports: Vec<(&'static str, ResponseTemplate)>,
+    delete: ResponseTemplate,
+) -> Tenant {
+    Tenant::new(move |request| {
+        let path = request.url.path();
+        if request.method.as_str() == "GET" && path == format!("{CBC_ORG}/watchlists") {
+            return listing.clone();
+        }
+        let report = reports
+            .iter()
+            .find(|(id, _)| path == format!("{CBC_ORG}/reports/{id}"));
+        match (request.method.as_str(), report) {
+            ("GET", Some((_, read))) => read.clone(),
+            ("DELETE", Some(_)) => delete.clone(),
+            _ => ResponseTemplate::new(599),
+        }
+    })
+}
+
+/// An org whose watchlist lists [`CBC_OTHER_REPORT`], another rule's, and
+/// [`CBC_COPY`], holding the IOCs *held*; its `DELETE` answers *delete*.
+fn carbon_black_holding(held: &[&str], delete: ResponseTemplate) -> Tenant {
+    carbon_black(
+        cbc_watchlist(&[CBC_OTHER_REPORT, CBC_COPY]),
+        vec![
+            (CBC_OTHER_REPORT, cbc_report(CBC_OTHER_REPORT, &[OTHER])),
+            (CBC_COPY, cbc_report(CBC_COPY, held)),
+        ],
+        delete,
+    )
+}
+
+/// The call that lists the org's watchlists.
+fn cbc_listed() -> String {
+    format!("GET {CBC_ORG}/watchlists")
+}
+
+/// The call *method* to the report *id*.
+fn cbc_call(method: &str, id: &str) -> String {
+    format!("{method} {CBC_ORG}/reports/{id}")
+}
+
+/// The calls that list, then read both of [`carbon_black_holding`]'s reports.
+fn cbc_reads() -> Vec<String> {
+    vec![
+        cbc_listed(),
+        cbc_call("GET", CBC_OTHER_REPORT),
+        cbc_call("GET", CBC_COPY),
+    ]
+}
+
+/// Runs the command on a Carbon Black Cloud record of *binding* against
+/// *org*.
+fn retire_carbon_black(org: &Tenant, binding: &str) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace("carbon_black_cloud", &cbc_setup(&org.server.uri()));
+    let record = write_record(ws.path(), "carbon_black_cloud", binding);
+    let report = retire(ws.path(), &[("CBC_TOKEN".to_owned(), "token".to_owned())]);
+    (report, record, ws)
+}
+
+/// The report that holds the rule's IOC alone is deleted, and the record
+/// removed. Each report a watchlist without a `classifier` (absent or
+/// `null`) lists is read once, however many list it, and a feed's watchlist
+/// is not read.
+#[test]
+fn carbon_black_deletes_a_closed_changes_copy() {
+    let listing = ok(&json!({"results": [
+        {"id": "wl-0", "name": "feed", "classifier": {"key": "feed_id", "value": "f"},
+         "report_ids": ["report-feed"]},
+        {"id": "wl-1", "name": "opentide", "report_ids": [CBC_OTHER_REPORT, CBC_COPY]},
+        {"id": "wl-2", "name": "other", "classifier": null, "report_ids": [CBC_COPY]},
+    ]}));
+    let org = carbon_black(
+        listing,
+        vec![
+            (CBC_OTHER_REPORT, cbc_report(CBC_OTHER_REPORT, &[OTHER])),
+            (CBC_COPY, cbc_report(CBC_COPY, &[UUID])),
+        ],
+        ResponseTemplate::new(204),
+    );
+    let (report, record, _ws) = retire_carbon_black(&org, UUID);
+    assert_deleted(&report, UUID, &record);
+    let mut calls = cbc_reads();
+    calls.push(cbc_call("DELETE", CBC_COPY));
+    assert_eq!(org.calls(), calls);
+}
+
+/// A report that holds the rule's IOC among others is left, never deleted.
+#[test]
+fn carbon_black_leaves_a_report_holding_other_iocs() {
+    let org = carbon_black_holding(&[UUID, OTHER], ResponseTemplate::new(204));
+    let (report, record, _ws) = retire_carbon_black(&org, UUID);
+    assert_left_because(&report, UUID, &record, "not proven opentide's");
+    assert_eq!(org.calls(), cbc_reads());
+}
+
+/// No report holding the IOC (every one read, or none listed) is gone:
+/// nothing is deleted.
+#[test]
+fn carbon_black_counts_an_ioc_no_report_holds_as_gone() {
+    let org = carbon_black_holding(&[OTHER], ResponseTemplate::new(599));
+    let (report, record, _ws) = retire_carbon_black(&org, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(org.calls(), cbc_reads());
+    let org = carbon_black(cbc_watchlist(&[]), Vec::new(), ResponseTemplate::new(599));
+    let (report, record, _ws) = retire_carbon_black(&org, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(org.calls(), [cbc_listed()]);
+}
+
+/// A listed report that answers CBC's own not-found holds nothing: the
+/// report that holds the IOC is still found and deleted.
+#[test]
+fn carbon_black_reads_past_a_report_that_is_not_found() {
+    let org = carbon_black(
+        cbc_watchlist(&[CBC_OTHER_REPORT, CBC_COPY]),
+        vec![
+            (CBC_OTHER_REPORT, cbc_not_found(CBC_OTHER_REPORT)),
+            (CBC_COPY, cbc_report(CBC_COPY, &[UUID])),
+        ],
+        ResponseTemplate::new(204),
+    );
+    let (report, record, _ws) = retire_carbon_black(&org, UUID);
+    assert_deleted(&report, UUID, &record);
+    let mut calls = cbc_reads();
+    calls.push(cbc_call("DELETE", CBC_COPY));
+    assert_eq!(org.calls(), calls);
+}
+
+/// Two reports holding the IOC fail the copy, naming both: neither is
+/// deleted.
+#[test]
+fn carbon_black_keeps_a_copy_two_reports_hold() {
+    let org = carbon_black(
+        cbc_watchlist(&[CBC_OTHER_REPORT, CBC_COPY]),
+        vec![
+            (CBC_OTHER_REPORT, cbc_report(CBC_OTHER_REPORT, &[UUID])),
+            (CBC_COPY, cbc_report(CBC_COPY, &[UUID])),
+        ],
+        ResponseTemplate::new(204),
+    );
+    let (report, record, _ws) = retire_carbon_black(&org, UUID);
+    assert_kept(&report, &record, CBC_OTHER_REPORT);
+    assert_kept(&report, &record, CBC_COPY);
+    assert_eq!(org.calls(), cbc_reads());
+}
+
+/// A `404` that is not the report's own not-found (plain text, or JSON that
+/// only echoes the request's path) is a failed read, though another report
+/// holds the IOC: kept, and nothing is deleted.
+#[test]
+fn carbon_black_keeps_a_copy_behind_a_route_404() {
+    let echo = json!({"message": format!("No route {CBC_ORG}/reports/{CBC_OTHER_REPORT}")});
+    for route in [
+        ResponseTemplate::new(404).set_body_string("404 page not found"),
+        ResponseTemplate::new(404).set_body_json(echo),
+    ] {
+        let org = carbon_black(
+            cbc_watchlist(&[CBC_OTHER_REPORT, CBC_COPY]),
+            vec![
+                (CBC_OTHER_REPORT, route),
+                (CBC_COPY, cbc_report(CBC_COPY, &[UUID])),
+            ],
+            ResponseTemplate::new(204),
+        );
+        let (report, record, _ws) = retire_carbon_black(&org, UUID);
+        assert_kept(&report, &record, "HTTP 404");
+        assert_eq!(
+            org.calls(),
+            [cbc_listed(), cbc_call("GET", CBC_OTHER_REPORT)]
+        );
+    }
+}
+
+/// Every listed report answering its own not-found is a misrouted base URL,
+/// not proof the copy is gone: kept.
+#[test]
+fn carbon_black_keeps_a_copy_when_every_listed_report_is_not_found() {
+    let org = carbon_black(
+        cbc_watchlist(&[CBC_OTHER_REPORT, CBC_COPY]),
+        vec![
+            (CBC_OTHER_REPORT, cbc_not_found(CBC_OTHER_REPORT)),
+            (CBC_COPY, cbc_not_found(CBC_COPY)),
+        ],
+        ResponseTemplate::new(204),
+    );
+    let (report, record, _ws) = retire_carbon_black(&org, UUID);
+    assert_kept(&report, &record, "every one of the 2 reports");
+    assert_eq!(org.calls(), cbc_reads());
+}
+
+/// A listing that is not `{"results": [...]}` of watchlists, or a report
+/// read that is not that report, proves nothing: kept, and nothing is
+/// deleted.
+#[test]
+fn carbon_black_keeps_a_copy_behind_an_unreadable_answer() {
+    for listing in [
+        ok(&json!({})),
+        ok(&json!([])),
+        ok(&json!({"results": [{"id": "wl-1", "name": "opentide"}]})),
+        ResponseTemplate::new(200).set_body_string("<html>"),
+    ] {
+        let org = carbon_black(listing, Vec::new(), ResponseTemplate::new(599));
+        let (report, record, _ws) = retire_carbon_black(&org, UUID);
+        assert_kept(&report, &record, "the watchlist listing");
+        assert_eq!(org.calls(), [cbc_listed()]);
+    }
+    for read in [
+        cbc_report(CBC_OTHER_REPORT, &[UUID]),
+        ok(&json!({"id": CBC_COPY})),
+        ok(&json!({"id": CBC_COPY, "iocs_v2": [{}]})),
+    ] {
+        let org = carbon_black(
+            cbc_watchlist(&[CBC_COPY]),
+            vec![(CBC_COPY, read)],
+            ResponseTemplate::new(204),
+        );
+        let (report, record, _ws) = retire_carbon_black(&org, UUID);
+        assert_kept(&report, &record, "is not a JSON object whose id is");
+        assert_eq!(org.calls(), [cbc_listed(), cbc_call("GET", CBC_COPY)]);
+    }
+}
+
+/// The `DELETE` of the found report: CBC's own not-found for it is gone, a
+/// route's `404` or a `500` fails the copy, which the record keeps.
+#[test]
+fn carbon_black_reads_the_answer_to_its_delete() {
+    let org = carbon_black_holding(&[UUID], cbc_not_found(CBC_COPY));
+    let (report, record, _ws) = retire_carbon_black(&org, UUID);
+    assert_deleted(&report, UUID, &record);
+    let mut calls = cbc_reads();
+    calls.push(cbc_call("DELETE", CBC_COPY));
+    assert_eq!(org.calls(), calls);
+    for (status, why) in [(404, "HTTP 404"), (500, "HTTP 500")] {
+        let org = carbon_black_holding(&[UUID], ResponseTemplate::new(status));
+        let (report, record, _ws) = retire_carbon_black(&org, UUID);
+        assert_kept(&report, &record, why);
+        assert_eq!(org.calls(), calls);
+    }
+}
+
+/// A binding that is not the rule's own uuid is left with nothing sent.
+#[test]
+fn carbon_black_leaves_a_binding_that_is_not_the_rules_uuid() {
+    let org = carbon_black_holding(&[OTHER], ResponseTemplate::new(204));
+    let (report, record, _ws) = retire_carbon_black(&org, OTHER);
+    assert_left_because(&report, OTHER, &record, "not proven opentide's");
+    assert!(org.calls().is_empty(), "{:?}", org.calls());
+}
+
+/// A refused token fails the tenant: the next record's copy on it is not
+/// asked for, and both records are kept.
+#[test]
+fn carbon_black_fails_the_tenant_on_a_refused_token() {
+    let org = carbon_black(
+        ResponseTemplate::new(401),
+        Vec::new(),
+        ResponseTemplate::new(599),
+    );
+    let ws = workspace("carbon_black_cloud", &cbc_setup(&org.server.uri()));
+    let record = write_record(ws.path(), "carbon_black_cloud", UUID);
+    // [`OTHER`]'s record, binding its own uuid, read after [`UUID`]'s.
+    let second = record.with_file_name(format!("{OTHER}.json"));
+    let other = std::fs::read_to_string(&record)
+        .unwrap()
+        .replace(UUID, OTHER);
+    std::fs::write(&second, other).unwrap();
+    let report = retire(ws.path(), &[("CBC_TOKEN".to_owned(), "token".to_owned())]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(record.exists());
+    assert!(second.exists());
+    assert_eq!(
+        entries(&report, "staging_retire_failed").len(),
+        2,
+        "{report:?}"
+    );
+    assert_eq!(org.calls(), [cbc_listed()]);
+}
+
+/// A workspace whose Carbon Black Cloud tenant `lab` at *url* takes PREVIEW
+/// and RELEASE runs, and whose tip holds [`UUID`]'s rule at *status*.
+fn cbc_release_workspace(url: &str, status: &str) -> tempfile::TempDir {
+    let ws = workspace("carbon_black_cloud", &cbc_setup(url));
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/carbon_black_cloud.toml");
+    let preview = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        preview.replace("[\"PREVIEW\"]", "[\"PREVIEW\", \"RELEASE\"]"),
+    )
+    .unwrap();
+    let rules = ws.path().join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(
+        rules.join("staged.yaml"),
+        format!(
+            "name: Staged rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A rule.\n\
+             response:\n  alert_severity: High\nconfigurations:\n  carbon_black_cloud:\n    \
+             status: {status}\n    query: process_name:cmd.exe\n"
+        ),
+    )
+    .unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "rule"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    ws
+}
+
+/// On a tenant that accepts RELEASE, a rule the tip deploys there is
+/// production's: left, with nothing sent. One the tip holds at a status
+/// RELEASE does not deploy is the staging copy's: deleted.
+#[test]
+fn carbon_black_leaves_a_rule_the_tip_deploys_on_a_release_tenant() {
+    let env = [("CBC_TOKEN".to_owned(), "token".to_owned())];
+    let org = carbon_black_holding(&[UUID], ResponseTemplate::new(204));
+    let ws = cbc_release_workspace(&org.server.uri(), "PRODUCTION");
+    let record = write_record(ws.path(), "carbon_black_cloud", UUID);
+    let report = retire(ws.path(), &env);
+    assert_left_because(&report, UUID, &record, "deployed by the default branch");
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(
+        field(&retired[0], "reason"),
+        "deployed by the default branch"
+    );
+    assert!(org.calls().is_empty(), "{:?}", org.calls());
+    let ws = cbc_release_workspace(&org.server.uri(), "STAGING");
+    let record = write_record(ws.path(), "carbon_black_cloud", UUID);
+    let report = retire(ws.path(), &env);
+    assert_deleted(&report, UUID, &record);
+    let mut calls = cbc_reads();
+    calls.push(cbc_call("DELETE", CBC_COPY));
+    assert_eq!(org.calls(), calls);
 }
