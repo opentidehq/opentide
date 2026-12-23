@@ -287,22 +287,14 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
-      RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-      SCCACHE_CACHE_SIZE: 2G
-      SCCACHE_IDLE_TIMEOUT: "0"
       GH_TOKEN: ${{ github.token }}
       PER_TARGET: ${{ inputs.per-target || '400' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The engine builds as the nightly's fuzz job does: its cache family, restored here.
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
-        with:
-          tools: sccache@0.19.0
-          cache: fuzz-smoke
       - name: The nightly's corpus
         if: needs.plan.outputs.corpus-run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

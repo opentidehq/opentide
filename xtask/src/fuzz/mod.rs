@@ -21,6 +21,10 @@ use std::process::{Command, Stdio};
 /// The engine's package, which is also its binary's name.
 pub const ENGINE: &str = "opentide-fuzz-engine";
 
+/// The variable that names a built engine for every command here to start, in place of building
+/// one: the nightly builds it once and hands it to its shards.
+pub const ENGINE_VAR: &str = "OPENTIDE_FUZZ_ENGINE";
+
 /// `cargo xtask fuzz`'s commands.
 #[derive(Debug, Subcommand)]
 pub enum Cmd {
@@ -256,11 +260,25 @@ fn host() -> Result<String> {
         .context("rustc -vV names no host")
 }
 
-/// Builds the engine, and returns the binary's path.
+/// The engine [`ENGINE_VAR`] names, `None` when it names none.
+fn given_engine(value: Option<std::ffi::OsString>) -> Result<Option<PathBuf>> {
+    let Some(engine) = value.filter(|value| !value.is_empty()).map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if !engine.is_file() {
+        bail!("{ENGINE_VAR} names {}, which is no file", engine.display());
+    }
+    Ok(Some(engine))
+}
+
+/// Builds the engine, and returns the binary's path; or the one [`ENGINE_VAR`] names.
 ///
 /// # Errors
-/// When cargo fails or cannot run.
+/// When cargo fails or cannot run, or the variable names no file.
 pub fn build() -> Result<PathBuf> {
+    if let Some(engine) = given_engine(std::env::var_os(ENGINE_VAR))? {
+        return Ok(engine);
+    }
     let workspace = workspace()?;
     let triple = host()?;
     let me = std::env::current_exe().context("find this binary, to be the wrapper")?;
@@ -655,6 +673,18 @@ mod tests {
         let text = "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\n";
         assert_eq!(host_triple(text), Some("x86_64-unknown-linux-gnu"));
         assert_eq!(host_triple("nothing"), None);
+    }
+
+    #[test]
+    fn a_given_engine_is_started_and_a_missing_one_is_an_error() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine = dir.path().join(ENGINE);
+        assert_eq!(given_engine(None)?, None);
+        assert_eq!(given_engine(Some("".into()))?, None);
+        assert!(given_engine(Some(engine.clone().into())).is_err());
+        std::fs::write(&engine, "")?;
+        assert_eq!(given_engine(Some(engine.clone().into()))?, Some(engine));
+        Ok(())
     }
 
     #[test]

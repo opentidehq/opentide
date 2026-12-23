@@ -241,8 +241,8 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
 
 ## The nightly ([#2764](https://github.com/opentidehq/opentide/issues/2764))
 
-`.github/workflows/engine-fuzz.yml`, called by `nightly.yml`'s `fuzz` job (never on a pull request,
-so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
+`.github/workflows/engine-fuzz.yml`, on a schedule of its own (never on a pull request, so it gates
+nothing; `workflow_dispatch` takes `minutes` and `targets`):
 
 - **Classes.** `xtask/fuzz.toml` gives each target a class: `deep` (4 cores, 30 minutes, never
   stopped early), `structured` (4 cores, 20 minutes, 5 minutes' plateau) and `decoders` (2 cores,
@@ -250,8 +250,9 @@ so it gates nothing; `workflow_dispatch` takes `minutes` and `targets`):
   `opentide_fuzz::all()` in the pull request gate. `scripts/ci/nightly_fuzz.py plan` packs each
   class's targets into shards of at most 75 minutes of wall time (300 core-minutes on a runner of
   4 cores): 39 targets in 15 shards, about 3,300 core-minutes.
-- **Jobs.** `plan` (reads the last corpus's run, `actions: read`), one `fuzz` job per shard
-  (`cargo xtask fuzz run <target> --cores N --minutes M --plateau-minutes P`, then `cmin --out`,
+- **Jobs.** `plan` (reads the last corpus's run, `actions: read`), `engine` (builds `xtask` and the
+  engine once, for every shard: `OPENTIDE_XTASK`, `OPENTIDE_FUZZ_ENGINE`), one `fuzz` job per shard
+  (`xtask fuzz run <target> --cores N --minutes M --plateau-minutes P`, then `cmin --out`,
   then `triage --json` when a crash was kept; a crash does not fail the shard, a run that could not
   complete without keeping one does), `merge` (the corpus), `reach` (below) and `report` (the
   issues). Only `report` holds `issues: write`: `reach` replays fuzz inputs, so it has a read-only
