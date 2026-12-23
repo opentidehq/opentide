@@ -916,7 +916,10 @@ fn seen_binding(
         .ok()
         .filter(|shard| shard.exists);
     // The shard binds the same id: the binding production deploys, which
-    // row 3c keeps on a tenant that accepts RELEASE.
+    // row 3c keeps on a tenant that accepts RELEASE. On a PREVIEW-only tenant
+    // row 3c does not apply: the run deletes through the shard's binding and,
+    // unable to persist state, leaves it bound (the legacy rule), as for a
+    // shard orphan its diff shows.
     if shard.as_ref().and_then(|shard| shard.get(platform, tenant)) == Some(id.as_str()) {
         return Some(Ok((id, Some(Binding::Shard))));
     }
