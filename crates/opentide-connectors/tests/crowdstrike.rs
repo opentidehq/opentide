@@ -1031,7 +1031,7 @@ fn searches_that_cannot_run_are_refused_or_stopped(run: Run<'_>) {
         refusal(&forbidden),
         (
             "Next-Gen SIEM could not start the search on falcon (HTTP 403)".to_owned(),
-            Some("the API client needs the NGSIEM: Read scope".to_owned())
+            Some("the API client needs the NGSIEM: Read and Write scopes".to_owned())
         )
     );
     // Two repositories: refused before any request.

@@ -1520,3 +1520,120 @@ fn file_strict_and_queries_typed_before_query_are_handed_down() {
          `opentide validate query`."
     );
 }
+
+/// A rule with one Carbon Black Cloud block and hunts for several systems.
+const HUNTS: &str = "name: Hunts\n\
+metadata:\n  uuid: 00000000-0000-4000-8003-0000000004e7\n  schema: rule::1.1\n  version: 1\n  created: 2026-12-23\n  modified: 2026-12-23\n  tlp: clear\n\
+description: d\n\
+response:\n  procedure:\n    analysis: a\n    searches:\n\
+\x20     - purpose: broken\n        system: sentinel\n        query: SecurityEvent | wher EventID == 1\n\
+\x20     - purpose: a search, not a correlation rule\n        system: datadog\n        query: '*:mimikatz'\n\
+\x20     - purpose: broken\n        system: elastic\n        language: eql\n        query: process where\n\
+\x20     - purpose: no language\n        system: elastic\n        query: process where\n\
+\x20     - purpose: misspelt\n        system: carbon_black_cloud\n        query: process_nmae:hunt.exe\n\
+\x20     - purpose: not a platform\n        system: SIEM\n        query: '((('\n\
+configurations:\n  carbon_black_cloud:\n    schema: platform::carbon_black_cloud::1.0\n    status: STAGING\n    query: process_nmae:x\n";
+const HUNTS_FILE: &str = "objects/rules/hunts.yaml";
+
+/// `(field path, platform, language, errors)` of each query a run checked.
+fn checked(document: &Value) -> Vec<(String, String, String, u64)> {
+    document["queries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|query| {
+            let path: Vec<&str> = query["field_path"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|part| part.as_str().unwrap())
+                .collect();
+            (
+                path.join("."),
+                query["platform"].as_str().unwrap().to_owned(),
+                query["language"].as_str().unwrap().to_owned(),
+                query["errors"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// #4487: a hunt is checked under the search profile of its `system`, and an Elastic one in the
+/// `language` it names (#4490); one whose language is unknown is not checked.
+#[test]
+fn hunts_are_checked_as_searches_of_their_system() {
+    let (_scratch, ws) = corpus();
+    std::fs::write(ws.join(HUNTS_FILE), HUNTS).unwrap();
+    let hunt = |index: usize, platform: &str, language: &str, errors: u64| {
+        (
+            format!("response.procedure.searches.{index}.query"),
+            platform.to_owned(),
+            language.to_owned(),
+            errors,
+        )
+    };
+    let words = ["--json", "validate", "query", "--file", HUNTS_FILE];
+    let ran = opentide(&ws, &words, &[]);
+    let document = ran.json();
+    assert_eq!(ran.code, 1, "{}", ran.stdout);
+    assert_eq!(
+        checked(&document),
+        [
+            hunt(0, "sentinel", "kql", 1),
+            // `*:term` is an error in a detection rule's query alone.
+            hunt(1, "datadog", "datadog", 0),
+            hunt(2, "elastic", "eql", 1),
+            hunt(4, "carbon_black_cloud", "lucene", 0),
+            (
+                "configurations.carbon_black_cloud.query".to_owned(),
+                "carbon_black_cloud".to_owned(),
+                "lucene".to_owned(),
+                0
+            ),
+        ],
+        "{}",
+        ran.stdout
+    );
+    assert_eq!(document["queries_validated"], 5);
+    assert_eq!(document["summary"]["errors"], 2);
+    // `--platform` selects a hunt by its `system`, as it selects a block.
+    for (platform, code, count) in [("sentinel", 1, 1), ("carbon_black_cloud", 0, 2)] {
+        let ran = opentide(&ws, &[&words[..], &["--platform", platform]].concat(), &[]);
+        let document = ran.json();
+        assert_eq!(ran.code, code, "{}", ran.stdout);
+        assert_eq!(document["queries_validated"], count, "{}", ran.stdout);
+        assert_eq!(document["platforms"], serde_json::json!([platform]));
+    }
+    // `validate` counts and rejects the same queries.
+    let ran = opentide(&ws, &["--json", "validate", "--file", HUNTS_FILE], &[]);
+    assert_eq!(ran.json()["summary"]["queries"], 5, "{}", ran.stdout);
+}
+
+/// #4486: a near miss of a Carbon Black Cloud field is lint's warning, in a block and in a hunt.
+#[test]
+fn lint_reports_a_misspelt_carbon_black_field() {
+    let (_scratch, ws) = corpus();
+    std::fs::write(ws.join(HUNTS_FILE), HUNTS).unwrap();
+    let ran = opentide(&ws, &["--json", "lint", "--file", HUNTS_FILE], &[]);
+    let document = ran.json();
+    let found: Vec<(&str, u64, &str)> = document["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["code"] == "cbc_unknown_field")
+        .map(|item| {
+            (
+                item["severity"].as_str().unwrap(),
+                item["line"].as_u64().unwrap(),
+                item["help"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let help = "did you mean \"process_name\"?";
+    assert_eq!(
+        found,
+        [("warning", 29, help), ("warning", 37, help)],
+        "{}",
+        ran.stdout
+    );
+}

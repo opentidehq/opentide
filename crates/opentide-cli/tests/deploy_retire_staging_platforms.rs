@@ -1,10 +1,10 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig, Elastic, Splunk and
-//! Microsoft Sentinel (#4228, #4232, #4233, #4434):
+//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig, HarfangLab, Elastic, Splunk
+//! and Microsoft Sentinel (#4228, #4232, #4233, #4423, #4434):
 //! a git workspace at its default-branch tip, an inflight id record, and a
 //! stand-in tenant of the platform that makes the ownership check.
-//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Elastic
-//! are wiremock servers;
+//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig, HarfangLab
+//! and Elastic are wiremock servers;
 //! CrowdStrike talks only to its region's URL, Splunk only over HTTPS, and
 //! Microsoft Sentinel only to ARM, so they are replayed through the cassette
 //! proxy. Every answer is synthetic.
@@ -920,6 +920,306 @@ fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
     }
 }
 
+/// The HarfangLab YARA copy: the id the tenant gave it.
+const HARFANGLAB_COPY: &str = "17";
+const HARFANGLAB_FILE: &str = "/api/data/threat_intelligence/YaraFile/17/";
+
+/// A HarfangLab tenant holding, at `path`, `rule` of its own source of that
+/// kind, until it is deleted.
+fn harfanglab(path: String, rule: Value) -> Tenant {
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path() == path) {
+            ("GET", true) => ok(&rule),
+            ("DELETE", true) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// [`HARFANGLAB_COPY`] as the tenant answers it, its marker meta
+/// `id = <marker>`.
+fn harfanglab_file(marker: &str) -> Value {
+    json!({"id": HARFANGLAB_COPY, "source_id": "yara-src",
+        "content": format!("rule r {{ meta: id = \"{marker}\" condition: true }}")})
+}
+
+/// Runs the command on a HarfangLab record binding *id* against *server*.
+fn retire_harfanglab(server: &Tenant, id: &str) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsigma_source_id = \
+             \"sigma-src\"\nyara_source_id = \"yara-src\"\n",
+            server.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "harfanglab", id);
+    let report = retire(
+        ws.path(),
+        &[
+            ("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned()),
+            ("NO_PROXY".to_owned(), "*".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// A HarfangLab YARA file that carries the rule's marker is read by its id
+/// and deleted, and its record removed.
+#[test]
+fn harfanglab_deletes_a_closed_changes_marked_yara_file() {
+    let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(UUID));
+    let (report, record, _ws) = retire_harfanglab(&server, HARFANGLAB_COPY);
+    assert_deleted(&report, HARFANGLAB_COPY, &record);
+    assert_eq!(
+        server.calls(),
+        [
+            format!("GET {HARFANGLAB_FILE}"),
+            format!("DELETE {HARFANGLAB_FILE}"),
+        ]
+    );
+}
+
+/// A HarfangLab YARA file with another rule's marker is only read: left, and
+/// the record forgets it.
+#[test]
+fn harfanglab_leaves_a_yara_file_with_another_rules_marker() {
+    let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(OTHER));
+    let (report, record, _ws) = retire_harfanglab(&server, HARFANGLAB_COPY);
+    assert_left(&report, HARFANGLAB_COPY, &record);
+    assert_eq!(server.calls(), [format!("GET {HARFANGLAB_FILE}")]);
+}
+
+/// A HarfangLab Sigma rule, recorded at its rule's UUID, is read there and
+/// deleted, and its record removed.
+#[test]
+fn harfanglab_deletes_a_closed_changes_sigma_rule() {
+    let path = format!("/api/data/threat_intelligence/SigmaRule/{UUID}/");
+    let server = harfanglab(path.clone(), json!({"id": UUID, "source_id": "sigma-src"}));
+    let (report, record, _ws) = retire_harfanglab(&server, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(
+        server.calls(),
+        [format!("GET {path}"), format!("DELETE {path}")]
+    );
+}
+
+/// A HarfangLab `sigma` block's body.
+const HARFANGLAB_SIGMA: &str = "    sigma:\n      logsource:\n        category: process_creation\n        \
+     product: windows\n      selections:\n        - name: selection\n          field: Image\n          \
+     value: cmd.exe\n      condition: selection\n";
+/// A HarfangLab `yara` block's body.
+const HARFANGLAB_YARA: &str = "    yara:\n      meta:\n        context: [file]\n        os: Windows\n      \
+     strings: '$a = \"loader\"'\n      condition: $a\n";
+
+/// Runs the command on a `RELEASE` tenant whose tip deploys the rule with a
+/// HarfangLab block of *body*, its record holding *copy* as *held* (`binding`
+/// or `duplicates`).
+fn retire_harfanglab_release(server: &Tenant, body: &str, held: &str, copy: &str) -> Report {
+    let (report, record, _ws) = retire_harfanglab_tip(server, body, held, copy, true);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(!record.exists(), "{report:?}");
+    report
+}
+
+/// Runs the command with the tip's HarfangLab block of *body*, its record
+/// holding *copy* as *held*, on `lab`, which accepts `RELEASE` when *release*.
+/// A second tenant, `other`, accepts both. The report, the record's path and
+/// the workspace.
+fn retire_harfanglab_tip(
+    server: &Tenant,
+    body: &str,
+    held: &str,
+    copy: &str,
+    release: bool,
+) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsigma_source_id = \
+             \"sigma-src\"\nyara_source_id = \"yara-src\"\n",
+            server.server.uri()
+        ),
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/harfanglab.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let text = if release {
+        text.replace("[\"PREVIEW\"]", "[\"PREVIEW\", \"RELEASE\"]")
+    } else {
+        text
+    };
+    let other = format!(
+        "\n[[tenants]]\nname = \"other\"\nstrategies = [\"PREVIEW\", \"RELEASE\"]\n\
+         [tenants.setup]\nurl = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n\
+         sigma_source_id = \"sigma-src\"\nyara_source_id = \"yara-src\"\n",
+        server.server.uri()
+    );
+    std::fs::write(&config, text + &other).unwrap();
+    let rules = ws.path().join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
+    std::fs::write(
+        rules.join(format!("{UUID}.yaml")),
+        format!(
+            "name: Staged rule\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A \
+             rule.\nresponse:\n  alert_severity: High\nconfigurations:\n  harfanglab:\n    \
+             status: PRODUCTION\n{body}"
+        ),
+    )
+    .unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "release"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    let record = write_record(ws.path(), "harfanglab", copy);
+    if held == "duplicates" {
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+        value["changes"] = json!({});
+        value["platforms"] = json!({});
+        value["duplicates"] = json!({"harfanglab": {"lab": [copy]}});
+        std::fs::write(&record, value.to_string()).unwrap();
+    }
+    let report = retire(
+        ws.path(),
+        &[
+            ("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned()),
+            ("NO_PROXY".to_owned(), "*".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// On a `RELEASE` tenant a closed change's YARA file, bound or listed under
+/// `duplicates`, is production's while the tip deploys the rule as a YARA
+/// file, and not while the tip deploys it as a Sigma rule (harfanglab-1.0
+/// 1.25): then it is deleted after the ownership check.
+#[test]
+fn harfanglab_deletes_a_yara_copy_while_the_tip_deploys_a_sigma_rule() {
+    for held in ["binding", "duplicates"] {
+        for (body, outcome, calls) in [
+            (
+                HARFANGLAB_SIGMA,
+                "deleted",
+                vec![
+                    format!("GET {HARFANGLAB_FILE}"),
+                    format!("DELETE {HARFANGLAB_FILE}"),
+                ],
+            ),
+            (HARFANGLAB_YARA, "left", Vec::new()),
+        ] {
+            let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(UUID));
+            let report = retire_harfanglab_release(&server, body, held, HARFANGLAB_COPY);
+            let retired = entries(&report, "staging_retired");
+            assert_eq!(retired.len(), 1, "{held}: {report:?}");
+            assert_eq!(field(&retired[0], "outcome"), outcome, "{held}: {report:?}");
+            assert_eq!(field(&retired[0], "id"), HARFANGLAB_COPY);
+            assert_eq!(server.calls(), calls, "{held} {outcome}");
+        }
+    }
+}
+
+/// A record from before YARA ids were stored holds the rule's UUID. On a
+/// `RELEASE` tenant whose tip deploys the rule as a YARA file, both its reads
+/// answer not found, and the YARA file the listing finds with the rule's
+/// marker is production's: left, and the entry forgotten, nothing deleted
+/// (harfanglab-1.0 1.27).
+#[test]
+fn harfanglab_leaves_productions_marked_file_for_a_uuid_record() {
+    let sigma = format!("/api/data/threat_intelligence/SigmaRule/{UUID}/");
+    let file = format!("/api/data/threat_intelligence/YaraFile/{UUID}/");
+    let listing = "/api/data/threat_intelligence/YaraFile/";
+    let not_found = json!({"detail": "Not found."});
+    let page = json!({"count": 1, "next": null, "results": [harfanglab_file(UUID)]});
+    let server = Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", path) if path == sigma || path == file => {
+                ResponseTemplate::new(404).set_body_json(&not_found)
+            }
+            ("GET", path) if path == listing => ok(&page),
+            _ => ResponseTemplate::new(599),
+        },
+    );
+    let report = retire_harfanglab_release(&server, HARFANGLAB_YARA, "binding", UUID);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "outcome"), "left", "{report:?}");
+    assert_eq!(field(&retired[0], "id"), UUID);
+    let calls = server.calls();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(
+        calls[0],
+        format!("GET /api/data/threat_intelligence/SigmaRule/{UUID}/")
+    );
+    assert_eq!(
+        calls[1],
+        format!("GET /api/data/threat_intelligence/YaraFile/{UUID}/")
+    );
+    assert!(
+        calls[2].starts_with("GET /api/data/threat_intelligence/YaraFile/"),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|call| call.starts_with("DELETE")),
+        "{calls:?}"
+    );
+}
+
+/// A tenant whose Sigma rule at the rule's UUID is not found, whose YARA file
+/// there answers *file* (`None`: not found), and whose listing holds
+/// *listed*, each with the rule's marker.
+fn harfanglab_uuid(file: Option<Value>, listed: &[&str]) -> Tenant {
+    let sigma = format!("/api/data/threat_intelligence/SigmaRule/{UUID}/");
+    let at = format!("/api/data/threat_intelligence/YaraFile/{UUID}/");
+    let listing = "/api/data/threat_intelligence/YaraFile/";
+    let not_found = json!({"detail": "Not found."});
+    let results: Vec<Value> = listed
+        .iter()
+        .map(|id| {
+            json!({"id": id, "source_id": "yara-src",
+                "content": format!("rule r {{ meta: id = \"{UUID}\" condition: true }}")})
+        })
+        .collect();
+    let page = json!({"count": results.len(), "next": null, "results": results});
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", path) if path == sigma => ResponseTemplate::new(404).set_body_json(&not_found),
+            ("GET", path) if path == at => match &file {
+                Some(file) => ok(file),
+                None => ResponseTemplate::new(404).set_body_json(&not_found),
+            },
+            ("GET", path) if path == listing => ok(&page),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// A record holding the rule's UUID, whose YARA file answers at that address
+/// with the rule's marker, on a `RELEASE` tenant whose tip deploys the rule
+/// there as a YARA file: production's, left and the entry forgotten, nothing
+/// deleted (harfanglab-1.0 1.28).
+#[test]
+fn harfanglab_leaves_productions_yara_file_at_the_uuid_address() {
+    let file = json!({"id": UUID, "source_id": "yara-src",
+        "content": format!("rule r {{ meta: id = \"{UUID}\" condition: true }}")});
+    let server = harfanglab_uuid(Some(file), &[]);
+    let report = retire_harfanglab_release(&server, HARFANGLAB_YARA, "binding", UUID);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(retired.len(), 1, "{report:?}");
+    assert_eq!(field(&retired[0], "outcome"), "left", "{report:?}");
+    assert_eq!(
+        server.calls(),
+        [
+            format!("GET /api/data/threat_intelligence/SigmaRule/{UUID}/"),
+            format!("GET /api/data/threat_intelligence/YaraFile/{UUID}/"),
+        ]
+    );
+}
+
 /// The Splunk staging copy: the saved search's name.
 const SPLUNK_COPY: &str = "Staged rule";
 const SPLUNK_SAVED: &str = "https://splunk.invalid:8089/servicesNS/nobody/search/saved/searches/";
@@ -1474,6 +1774,43 @@ fn elastic_retires_in_the_tenants_space() {
             format!("DELETE /s/detect-lab{ELASTIC_RULES}?{ELASTIC_QUERY}"),
         ]
     );
+}
+
+/// The marked file a UUID record's listing finds is production's only on a
+/// `RELEASE` tenant whose tip deploys the rule there as a YARA file, and only
+/// alone (harfanglab-1.0 1.27, 1.28). Otherwise the entry is kept,
+/// `staging_retire_failed`, and nothing is deleted: a tenant without
+/// `RELEASE`, a tip whose YARA block targets another tenant, two marked files.
+#[test]
+fn harfanglab_keeps_a_uuid_record_whose_marked_file_is_not_proven_productions() {
+    let other = HARFANGLAB_YARA.replacen("    yara:", "    tenants: [other]\n    yara:", 1);
+    for (case, body, release, listed) in [
+        ("no RELEASE", HARFANGLAB_YARA, false, &["17"][..]),
+        ("another tenant", other.as_str(), true, &["17"][..]),
+        ("two files", HARFANGLAB_YARA, true, &["17", "19"][..]),
+    ] {
+        let server = harfanglab_uuid(None, listed);
+        let (report, record, _ws) = retire_harfanglab_tip(&server, body, "binding", UUID, release);
+        assert_ne!(
+            report.outcome.exit_code,
+            ExitCode::Success,
+            "{case}: {report:?}"
+        );
+        assert!(record.exists(), "{case}: {report:?}");
+        assert!(
+            entries(&report, "staging_retired").is_empty(),
+            "{case}: {report:?}"
+        );
+        let failed = entries(&report, "staging_retire_failed");
+        assert_eq!(failed.len(), 1, "{case}: {report:?}");
+        assert_eq!(field(&failed[0], "outcome"), "failed", "{case}: {report:?}");
+        assert_eq!(field(&failed[0], "id"), UUID);
+        let calls = server.calls();
+        assert!(
+            !calls.iter().any(|call| call.starts_with("DELETE")),
+            "{case}: {calls:?}"
+        );
+    }
 }
 
 /// A Sysdig copy whose name another rule also holds is read and looked up,

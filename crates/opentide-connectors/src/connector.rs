@@ -1507,6 +1507,7 @@ pub struct StagedDelete {
     marker_required: bool,
     name: Option<String>,
     tuning: bool,
+    production_yara: bool,
 }
 
 impl StagedDelete {
@@ -1519,6 +1520,7 @@ impl StagedDelete {
             marker_required: true,
             name: None,
             tuning: false,
+            production_yara: false,
         }
     }
 
@@ -1547,6 +1549,16 @@ impl StagedDelete {
     #[must_use]
     pub fn tuning(mut self, tuning: bool) -> Self {
         self.tuning = tuning;
+        self
+    }
+
+    /// The same copy, of a rule the default-branch tip deploys to the tenant
+    /// as a YARA file when *deploys* (HarfangLab's, harfanglab-1.0 1.28): a
+    /// file carrying the rule's marker is then production's, never this
+    /// copy's.
+    #[must_use]
+    pub fn production_yara(mut self, deploys: bool) -> Self {
+        self.production_yara = deploys;
         self
     }
 
@@ -1579,6 +1591,13 @@ impl StagedDelete {
     #[must_use]
     pub fn is_tuning(&self) -> bool {
         self.tuning
+    }
+
+    /// Whether the default-branch tip deploys the rule to the tenant as a
+    /// YARA file ([`production_yara`](Self::production_yara)).
+    #[must_use]
+    pub fn is_production_yara(&self) -> bool {
+        self.production_yara
     }
 }
 
