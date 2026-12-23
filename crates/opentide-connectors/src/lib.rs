@@ -369,6 +369,7 @@ mod tests {
                     | "harfanglab"
                     | "elastic"
                     | "splunk"
+                    | "sentinel"
             );
             let deployer = registry
                 .get(platform)
