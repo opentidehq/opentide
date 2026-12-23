@@ -311,3 +311,60 @@ Natively, the warm-up threads also decode the vocabularies (13.8 ms, 565 kB → 
 comparison was planned, so sirocco and `lz4_flex` were not benchmarked. Even a decoder that took no time at
 all would save about 11 ms of 216 to 314. The module load and the first request's own work are where the time
 goes (above).
+
+## The models' schemas are data, not code (#4263)
+
+By 2026-12 the module had grown from 11.9 to 14.7 MB (every language and check since, S1QL and Sigma last) and
+`wasi_small` had risen 8 to 10% in a week, to within noise of its limit on the EPYC 9V45. The server did no
+more work at start: the time was wasmtime loading more code.
+
+### What does not help
+
+Measured on one 4 vCPU Xeon @ 2.10 GHz, wasmtime 38.0.3 with its cache warm, builds interleaved.
+`opentide-lsp --version` (25 runs, median) is the load alone:
+
+| Module | `--version` | Start to first diagnostics, small (18 runs) |
+|---|---:|---:|
+| `wasi-lsp` as shipped (opt-level `s`) | 157 ms | 229 ms |
+| `wasm-opt -Oz` on it (14.8 to 13.1 MB; 14.0 MB if `wasm-opt` only rewrites it) | 150 ms | 221 ms |
+| `wasm-opt -Os` / `-O2` | not measured | 241 / 239 ms |
+| opt-level `z` | 154 ms | 257 ms |
+| as shipped, `wasmtime run -D address-map=n` | 113 ms | not measured |
+| as shipped, precompiled (`wasmtime compile`, `--allow-precompiled`) | 10 ms | not measured |
+
+- **Smaller WebAssembly is not less machine code.** `wasm-opt` and `z` take 6 to 13% off the module and almost
+  nothing off the load, because Cranelift compiles the same functions; `z` then runs slower.
+- **`panic = "abort"` is already in force**: it is `wasm32-wasip1`'s default.
+- **The load is the host's cache.** Of the 46 MB compiled module, 22 MB is machine code, 15 MB the table that maps
+  it back to WebAssembly offsets for a trap's backtrace, 4 MB data and 3 MB the trap table. All of it is
+  decompressed on every start. A precompiled module is mapped instead, which is what
+  [Editor hosts](../engine/EDITORS.md#wasi-hosts) now tells wasmtime users to do.
+
+So what the module itself can do is hold fewer functions.
+
+### What changed
+
+The largest group of functions was schemars': 1.1 MB of the 10.7 MB of code derived the models' JSON Schemas, one
+function for each model and field type. The schemas are constant. `cargo xtask codegen` now derives them
+and writes `data/catalogs/tide/models/`, and programs read those files, compressed like the other datasets; only the
+Python extension still derives them, for `model_json_schema`
+(`opentide_schema::generate::model_schemas`). A test and `codegen --check` hold each file to its model.
+
+| | Before | After |
+|---|---:|---:|
+| Module | 14.80 MB | 13.77 MB |
+| Its code / its data | 10.70 / 4.08 MB | 9.58 / 4.18 MB |
+| wasmtime, small workspace, 27 runs | 246 ms | 222 ms (-10%) |
+| wasmtime, large workspace, 18 runs | 409 ms | 414 ms (within noise) |
+| Node 22 WASI, small workspace, 18 runs | 281 ms | 255 ms (-9%) |
+| wasmtime, precompiled, small workspace, 15 runs | not measured | 55 ms (191 ms through the cache, same session) |
+
+The first semantic tokens pay a little for it: building the field catalog parses the schemas instead of deriving
+them, 0.8% more instructions (253.2 to 255.1 M) with 6% fewer allocations.
+
+### What is left
+
+- **Sorts.** The standard library's stable sort is compiled once for each element type and comparison: 118 copies,
+  about 0.5 MB of code. Sharing them means a helper at every call site.
+- **`tests/bench/sizes.toml` holds the module to 14.18 MB**, so growth like this one fails at a release's size check
+  rather than as noise in the benchmark.
