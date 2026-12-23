@@ -1166,7 +1166,9 @@ const fn kind_name(kind: Kind) -> &'static str {
 
 /// The finding of a source key *key* = *id* that names no source of *kind* on the tenant: an
 /// error, since a deploy of that kind to it is refused. *of_other* when the id is a source of
-/// the other kind, which the finding names with the key to set it as.
+/// the other kind, which the finding names with the key to set it as. The deprecated
+/// `source_id`, a source of the other kind, is a warning naming the kind's own key instead: a
+/// workspace of the other kind alone deploys with it.
 fn source_missing(kind: Kind, key: &str, id: &str, of_other: bool) -> SetupFinding {
     let (name, rules) = (kind_name(kind), kind_rules(kind));
     let mut message = format!(
@@ -1184,9 +1186,16 @@ fn source_missing(kind: Kind, key: &str, id: &str, of_other: bool) -> SetupFindi
             own_source_key(other)
         ));
     }
+    // The deprecated `source_id` stands for both kinds, so a tenant with one kind's source in it
+    // always misses at the other kind's endpoint: a workspace of that one kind deploys fine, so
+    // it is a warning naming the kind's own key (#4217 review).
+    let shared = key == "source_id" && of_other;
+    if shared {
+        message.push_str(&format!("; set {} for {rules}", own_source_key(kind)));
+    }
     SetupFinding {
         code: opentide_core::codes::HARFANGLAB_SOURCE_MISSING,
-        error: true,
+        error: !shared,
         message,
     }
 }

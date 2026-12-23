@@ -577,15 +577,37 @@ async fn harfanglab_the_deprecated_source_id_is_read_for_each_kind_without_its_o
     )
     .await
     .unwrap();
+    // A shared `source_id` that is a source of the other kind is a warning: a workspace of
+    // Sigma rules alone deploys with it.
     assert_eq!(
         found,
         [(
             "harfanglab_source_missing".to_owned(),
-            true,
+            false,
             "source_id = \"both\" names no YARA source on the tenant: a deploy of YARA files to \
-             it would be refused; it is a Sigma source, which sigma_source_id names"
+             it would be refused; it is a Sigma source, which sigma_source_id names; set \
+             yara_source_id for YARA files"
                 .to_owned()
         )]
+    );
+
+    // A `source_id` that is no source of either kind stays an error, for each kind.
+    let server = MockServer::start().await;
+    allowed(&server).await;
+    source(&server, SIGMA_SOURCES, "gone", 404, JSON, NO_SOURCE).await;
+    source(&server, YARA_SOURCES, "gone", 404, JSON, NO_SOURCE).await;
+    let found = audited_with(&server.uri(), "source_id = \"gone\"")
+        .await
+        .unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|(code, error, _)| (code.as_str(), *error))
+            .collect::<Vec<_>>(),
+        [
+            ("harfanglab_source_missing", true),
+            ("harfanglab_source_missing", true)
+        ]
     );
 
     let server = MockServer::start().await;
