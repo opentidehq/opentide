@@ -459,7 +459,7 @@ pub(crate) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenan
 /// them ([`SAVED_SEARCH_KEPT`]).
 ///
 /// [`SAVED_SEARCH_KEPT`]: opentide_connectors::splunk::SAVED_SEARCH_KEPT
-fn kept_copies(done: &opentide_connectors::connector::DeployOutcome) -> Vec<String> {
+pub(super) fn kept_copies(done: &opentide_connectors::connector::DeployOutcome) -> Vec<String> {
     done.events
         .iter()
         .filter(|event| event.name == opentide_connectors::splunk::SAVED_SEARCH_KEPT)
