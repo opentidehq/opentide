@@ -256,15 +256,16 @@ fails when this table, its counts or those pages disagree with the registry.
    and retires** ([#4229](https://github.com/opentidehq/opentide/issues/4229)): the platform
    deploys to a staging tenant from a pull or merge request (create, update, disable, delete) as
    from the production job, with no `deployment_state_unpersisted`. A platform whose vendor
-   assigns the rule id writes the opentide marker into what it sends and finds a rule an earlier
-   run created by it (`adopts_by_marker` in the registry), records the id in the pull request's
-   inflight id record (`.opentide/inflight/deployment/`), and deletes its staging copy when the
-   change closes unmerged (`opentide deploy retire-staging`, `Deployer::retires_staged()`), as
-   its spec's "Pull-request staging" section says. No doc tells users to give a platform no
-   staging tenant, or to deploy it to production only. `xtask/tests/platform_docs.rs` fails
-   while a platform of the registry refuses a pull-request create, or adopts by marker and does
-   not retire, or while Sysdig's Falco definitions or Splunk's macros are not adopted by name (its
-   exceptions, each naming its issue: `RETIRES_STAGED_PENDING`, `NAME_KEYED_ADOPTION_PENDING`).
+   assigns the rule id writes the opentide marker into what it sends, finds a rule an earlier run
+   created by it (`adopts_by_marker` in the registry), and records the id in the pull request's
+   inflight id record (`.opentide/inflight/deployment/`). Every platform, whoever assigns the
+   id, deletes its staging copy when the change closes unmerged (`opentide deploy
+   retire-staging`, `Deployer::retires_staged()`), as its spec's "Pull-request staging" section
+   says. No doc tells users to give a platform no staging tenant, or to deploy it to production
+   only. `xtask/tests/platform_docs.rs` fails while a platform of the registry refuses a
+   pull-request create or does not retire, or while Sysdig's Falco definitions or Splunk's
+   macros are not adopted by name (its exceptions, each naming its issue:
+   `RETIRES_STAGED_PENDING`, `NAME_KEYED_ADOPTION_PENDING`).
 
 ## Docs
 

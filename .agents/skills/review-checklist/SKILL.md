@@ -277,16 +277,18 @@ contract, the files a command writes, exit codes and a small rendering set; the 
    staging tenant from a pull or merge request (create, update, disable, delete) as from the
    production job. Where the vendor assigns the rule id, the spec's "Pull-request staging" section
    names the marker deploy writes and the listing call that finds it (so a rerun without the
-   deployment shard adopts the rule rather than creating a second one), and the read that proves
-   a staging copy is opentide's before `opentide deploy retire-staging` deletes it; the change
-   sets the registry row's `adopts_by_marker`, writes the id to the pull request's inflight id
-   record, and implements `Deployer::retire_staged` with `retires_staged()` true. The
-   command line's tests run the deploy as a pull request (`GITHUB_ACTIONS=true
-   GITHUB_EVENT_NAME=pull_request`, in `crates/opentide-cli/tests/deploy_adopt.rs` and
-   `deploy_send.rs`) and the retire in `deploy_retire_staging_platforms.rs`, on recorded fixtures: create, rerun by id, rerun by marker, two matches, a failed lookup, and
-   a retire of an owned copy, a foreign one and one already gone. A change that refuses a
-   pull-request create (`deployment_state_unpersisted`) on a built-in platform, one that adopts
-   without retiring, an entry added to `RETIRES_STAGED_PENDING` or `NAME_KEYED_ADOPTION_PENDING` without an issue, or a doc that
+   deployment shard adopts the rule rather than creating a second one), and the change sets the
+   registry row's `adopts_by_marker` and writes the id to the pull request's inflight id record.
+   On every platform, whoever assigns the id, the spec names the read that proves a staging copy
+   is opentide's before `opentide deploy retire-staging` deletes it, and the change implements
+   `Deployer::retire_staged` with `retires_staged()` true. The command line's tests run the
+   deploy as a pull request (`GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request`, in
+   `crates/opentide-cli/tests/deploy_adopt.rs` and `deploy_send.rs`) and the retire in
+   `deploy_retire_staging_platforms.rs`, on recorded fixtures: create, rerun by id, rerun by
+   marker, two matches, a failed lookup, and a retire of an owned copy, a foreign one and one
+   already gone. A change that refuses a pull-request create (`deployment_state_unpersisted`) on
+   a built-in platform, a platform that does not retire, an entry added to
+   `RETIRES_STAGED_PENDING` or `NAME_KEYED_ADOPTION_PENDING` without an issue, or a doc that
    tells users to give a platform no staging tenant, is a finding.
 
 ## Related
