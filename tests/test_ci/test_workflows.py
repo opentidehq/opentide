@@ -585,6 +585,7 @@ def test_the_weekly_fuzz_checks_run_on_a_schedule_only_and_write_issues_from_one
     path = WORKFLOWS / "engine-fuzz-weekly.yml"
     workflow = load(path)
     assert set(triggers(workflow)) == {"schedule", "workflow_dispatch"}
+    assert triggers(workflow)["schedule"] == [{"cron": "23 4 * * 0"}]
     jobs = workflow["jobs"]
     assert {
         j for j, job in jobs.items() if (job.get("permissions") or {}).get("issues") == "write"
