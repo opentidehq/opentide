@@ -15601,10 +15601,19 @@ fn sysdig_an_older_record_binding_never_displaces_productions_rule() {
 
 /// 52 made 42's rule, which landed by another route: the shard and the record
 /// both bind it, and the record lists 52. 41 renames it: the new rule, 43, is
-/// 41's alone. 52 merges, and the shard keeps 42 (deployment-state 1.39).
+/// 41's alone (deployment-state 1.39). 52 merges, as the forge says or by its
+/// version alone, and the shard keeps 42 and the record 43; 41 closes unmerged,
+/// and 43 goes at once.
 #[test]
 fn sysdig_a_rename_of_a_rule_the_record_binds_too_is_its_own_changes_alone() {
-    for tuning in [false, true] {
+    let merged = r#"{"github": {"41": "open", "52": "merged"}}"#;
+    for (tuning, states) in [
+        (false, Some(merged)),
+        (true, Some(merged)),
+        (false, None),
+        (true, None),
+    ] {
+        let case = format!("{tuning} {states:?}");
         let run = SysdigRename::new("00000000-0000-4000-8099-000000000332", tuning);
         let shard = shard_of(run.ws.path(), run.uuid);
         let shard_path = run
@@ -15636,20 +15645,31 @@ fn sysdig_a_rename_of_a_rule_the_record_binds_too_is_its_own_changes_alone() {
         assert_eq!(
             (id.as_str(), replaces.as_deref()),
             ("43", Some("42")),
-            "{tuning}"
+            "{case}"
         );
-        assert_eq!(listed, Vec::<String>::new(), "{tuning}");
+        assert_eq!(listed, Vec::<String>::new(), "{case}");
         let record = record_of(run.ws.path(), run.uuid);
         assert!(record.contains("pull/41"), "{record}");
         assert!(!record.contains("pull/52"), "{record}");
-        // 52 merges: production's rule stays 42, and 43 stays 41's.
-        run.production(
-            "Old name",
-            Some(r#"{"github": {"41": "open", "52": "merged"}}"#),
+        // 41 raised the rule's version, which the default branch does not have yet.
+        assert_eq!(record.matches(r#""version": 1"#).count(), 1, "{record}");
+        std::fs::write(
+            records.join(format!("{}.json", run.uuid)),
+            record.replace(r#""version": 1"#, r#""version": 2"#),
+        )
+        .unwrap();
+        run.production("Old name", states);
+        assert_eq!(run.left().0, "42", "{case}");
+        assert_eq!(run.stand.rules(), ["42", "43"], "{case}");
+        let left = recorded_ids(run.ws.path(), run.uuid);
+        assert_eq!(
+            left,
+            ("43".to_owned(), Some("42".to_owned()), vec![]),
+            "{case}"
         );
-        assert_eq!(run.left().0, "42", "{tuning}");
-        assert_eq!(run.stand.rules(), ["42", "43"], "{tuning}");
-        assert_eq!(recorded_ids(run.ws.path(), run.uuid).0, "43", "{tuning}");
+        retire_staging(run.ws.path(), vec![41]);
+        assert_eq!(run.stand.rules(), ["42"], "{case}");
+        assert_eq!(record_of(run.ws.path(), run.uuid), "", "{case}");
     }
 }
 
