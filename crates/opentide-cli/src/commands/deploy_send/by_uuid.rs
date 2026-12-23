@@ -169,7 +169,13 @@ impl Sender<'_, '_> {
             // under the bare uuid may still run there (#1886).
             Ok(Some((request, id, deletion))) => Ok(Prep::Send(Box::new(Outgoing {
                 result,
-                request,
+                // A HarfangLab Sigma write reads the run's YARA listing, which it never makes
+                // (harfanglab-1.0 1.23, #4369).
+                request: if id == PlatformId::Harfanglab {
+                    request.with_state(state.clone())
+                } else {
+                    request
+                },
                 stored: None,
                 refusal: None,
                 absent_on_not_found: id == PlatformId::MicrosoftDefender && deletion,

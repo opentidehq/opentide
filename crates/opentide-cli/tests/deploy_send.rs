@@ -666,6 +666,120 @@ fn harfanglab_logs_another_sources_sigma_rule_and_reads_once() {
     assert_eq!(leftover(&err), None, "{err}");
 }
 
+/// #4369: one run deploys a YARA rule, whose create lists the tenant's YARA files, then a Sigma
+/// rule whose uuid one of those files still carries as its marker. With `flags`, its stdout and
+/// stderr; the run exits 0. The file is in `source`.
+fn harfanglab_sigma_beside_a_yara_file(source: &str, flags: &[&str]) -> (String, String) {
+    use wiremock::matchers::{method, path};
+    // The YARA rule sorts before the Sigma rule: it is deployed first and makes the listing.
+    const YARA: &str = "00000000-0000-4000-8003-0000000000c0";
+    const SIGMA: &str = "00000000-0000-4000-8003-0000000000c2";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        let left = serde_json::json!({
+            "id": "yara-9",
+            "source_id": source,
+            "content": format!("rule old {{ meta: id = \"{SIGMA}\" condition: true }}"),
+        });
+        harfanglab_yara(&server, &[left], "41").await;
+        wiremock::Mock::given(method("PUT"))
+            .and(path(format!(
+                "/api/data/threat_intelligence/SigmaRule/{SIGMA}/"
+            )))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // Nothing is deleted.
+        wiremock::Mock::given(method("DELETE"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+    });
+    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        \
+                os: Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
+    let sigma = "  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        \
+                 category: process_creation\n        product: windows\n      selections:\n        \
+                 - name: selection\n          field: Image\n          value: cmd.exe\n      \
+                 condition: selection\n";
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsigma_source_id = \"src-s\"\n\
+             yara_source_id = \"src-y\"\n",
+            server.uri()
+        ),
+        &[
+            ("a.yaml", rule("Loader", YARA, "A.", yara)),
+            ("b.yaml", rule("Shell", SIGMA, "B.", sigma)),
+        ],
+    );
+    let mut argv = flags.to_vec();
+    argv.extend([
+        "deploy",
+        "--platform",
+        "harfanglab",
+        "--strategy",
+        "PREVIEW",
+        "--all",
+    ]);
+    let (code, out, err) = cli(
+        ws.path(),
+        &argv,
+        &[("HARFANGLAB_API_TOKEN", "token".to_owned())],
+    );
+    rt.block_on(server.verify());
+    assert_eq!(code, 0, "{out}{err}");
+    (out, err)
+}
+
+/// #4369: a YARA file of the tenant's own YARA source that carries a Sigma rule's marker is the
+/// warning `harfanglab_rule_leftover`, naming the file; nothing is deleted.
+#[test]
+fn harfanglab_shows_the_yara_file_a_sigma_rule_left() {
+    let (_, err) = harfanglab_sigma_beside_a_yara_file("src-y", &[]);
+    let line = err
+        .lines()
+        .find(|line| line.contains("still holds the YARA file"))
+        .unwrap_or_else(|| panic!("no leftover warning in {err}"));
+    assert!(
+        line.contains("yara-9") && line.contains("00000000-0000-4000-8003-0000000000c2"),
+        "{line}"
+    );
+    let (out, _) = harfanglab_sigma_beside_a_yara_file("src-y", &["--json"]);
+    let json: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{out}"));
+    assert!(
+        json["warnings"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(
+                "Some rules reported deployment warnings"
+            )),
+        "{out}"
+    );
+}
+
+/// #4369: another source's file warns nothing and is logged at information level (`--debug`)
+/// with its id.
+#[test]
+fn harfanglab_logs_another_sources_yara_file() {
+    let (_, err) = harfanglab_sigma_beside_a_yara_file("src-other", &[]);
+    assert!(!err.contains("still holds the YARA file"), "{err}");
+    assert!(!err.contains("rule leftover"), "{err}");
+    let (_, err) = harfanglab_sigma_beside_a_yara_file("src-other", &["--debug"]);
+    let line = err
+        .lines()
+        .find(|line| line.contains("rule leftover") && line.contains("yara_file"))
+        .unwrap_or_else(|| panic!("no leftover event in {err}"));
+    assert!(
+        line.contains(" info: ") && line.contains("yara_file: yara-9"),
+        "{line}"
+    );
+}
+
 /// A HarfangLab tenant that still sets the removed `type` fails before
 /// anything is sent or resolved, with the message `validate` reports: an
 /// unset `$NAME` there is not looked up.
