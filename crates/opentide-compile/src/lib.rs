@@ -23,7 +23,7 @@
 //!   the simulator, budgets and the gate (epic #3632).
 //! - [`derived`]: the address a deploy derives for a rule on the platforms that
 //!   keep no id in deployment state.
-//! - [`duration`], [`kql`], [`attack`]: what the compilers share.
+//! - [`duration`], [`attack`]: what the compilers share.
 //!
 //! The crate does no I/O: the workspace (`opentide-workspace`) is loaded by
 //! the caller.

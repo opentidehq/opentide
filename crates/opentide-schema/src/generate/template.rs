@@ -9,7 +9,7 @@
 //! a field without a default takes the first of its JSON Schema `examples`;
 //! `tide.template.multiline` (or, when a field does not set it, the names `description`, `query`,
 //! `analysis` and `sighting`) render `key: |` with `...` under it. A list of
-//! exclusions is [`EXCLUSION_EXAMPLE`], on the platforms that compile
+//! exclusions is `EXCLUSION_EXAMPLE`, on the platforms that compile
 //! exclusions only, and left out on the others. Placeholders
 //! are typed (`YYYY-MM-DD`, `https://`, `3`, `false`), never YAML `null`.
 
