@@ -70,6 +70,7 @@ through `.claude/skills` (a symlink to `.agents/skills`); cloud sessions run
 | PRs | `gh pr create --base development`; a stacked PR targets the branch below it |
 | Trunk | `development` |
 | Scope | One concern per change / PR |
+| Issues | An assigned issue is taken. Before the first edit, claim yours: assign it and comment with the owner ([`orchestration`](.agents/skills/orchestration/SKILL.md) section 9) |
 | Commits | Conventional Commits (`feat`, `fix`, `refactor`, `docs`, `chore`, `test`, `ci`) |
 
 Branch naming: `<type>/<short-slug>` (e.g. `feat/sentinel-query-cache`).
