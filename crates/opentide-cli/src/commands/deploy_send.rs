@@ -76,6 +76,7 @@ mod retire;
 mod routing;
 mod sending;
 mod splunk_macros;
+mod splunk_rename;
 mod sysdig;
 mod tenant;
 mod verify;
@@ -95,6 +96,7 @@ pub(crate) use retire::{accepts_release, replaced_kept};
 pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
+pub(crate) use splunk_rename::kept_rename;
 use tenant::{Outgoing, Prep};
 pub use verify::Pace;
 
@@ -147,9 +149,10 @@ const ALREADY_GONE: &str = "already gone from the tenant";
 /// `max_changed_rules` allows.
 pub const BULK_REFUSED: &str = "deploy_bulk_refused";
 /// Codes that skip the rule on that tenant without failing the run.
-const WARNING_CODES: [&str; 2] = [
+const WARNING_CODES: [&str; 3] = [
     "external_id_missing",
     opentide_compile::state_plan::SHARD_KEPT,
+    opentide_connectors::splunk::RENAMED_KEPT,
 ];
 
 /// The command's arguments.
@@ -1151,6 +1154,15 @@ fn deploy(
                 workspace.index(),
             )
             .is_some()
+                // A Splunk rename held back sends nothing either (#4587).
+                || kept_rename(
+                    workspace,
+                    &owned,
+                    change,
+                    (&runs, args.persist_state_externally),
+                    cx.env,
+                )
+                .is_some()
         };
         let retired = found.retirements.iter().filter_map(|retirement| {
             let change = retirement.change();

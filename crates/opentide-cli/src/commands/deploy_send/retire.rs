@@ -111,6 +111,7 @@ impl Sender<'_, '_> {
                     self.sysdig_retirement(platform, retirement, binding, &listing, request);
                 let request =
                     self.yara_retirement(platform, retirement, (body, state), &yara, request);
+                let request = self.splunk_retirement(platform, &batch, &retirement.uuid, request);
                 let outcome = self.retire_rule(
                     platform,
                     tenant,
@@ -326,8 +327,19 @@ impl Sender<'_, '_> {
         match answer {
             Ok(done) => {
                 for warning in &done.warnings {
-                    if warning.code == opentide_connectors::splunk::RENAMED_DELETED {
+                    let code = warning.code.as_str();
+                    if code == opentide_connectors::splunk::RENAMED_DELETED {
                         result.removed.push(warning.message.clone());
+                    } else if [
+                        opentide_connectors::splunk::RENAMED_KEPT,
+                        opentide_compile::state_plan::SHARD_KEPT,
+                    ]
+                    .contains(&code)
+                    {
+                        // A copy the rename cleanup left (#4587), logged as
+                        // a status-driven delete's is.
+                        self.warned |= warning.raised;
+                        tracing::warn!(name = warning.message.as_str(), "{}", code);
                     }
                 }
                 // The connector read the tenant's own "no such rule": nothing
