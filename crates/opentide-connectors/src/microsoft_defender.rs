@@ -654,7 +654,7 @@ pub const RULE_ABSENT: &str = "microsoft_defender_rule_absent";
 /// or one created by hand), which Graph keeps reserved for a disabled rule
 /// too (#1886).
 pub const RULE_CONFLICT: &str = "microsoft_defender_rule_conflict";
-/// The failure of a `404` that is not the rule's not-found ([`names_rule`]):
+/// The failure of a `404` that is not the rule's not-found (`names_rule`):
 /// a route's, or not JSON, under a DELETION, a retire or a DISABLEMENT's read
 /// or `PATCH`. The rule may still run, so it is never read as gone or
 /// absent: nothing is written and the rule fails on the tenant
@@ -954,7 +954,7 @@ impl MicrosoftDefender {
         )
     }
 
-    /// A `404` to *verb* that is not *id*'s not-found ([`names_rule`]): the
+    /// A `404` to *verb* that is not *id*'s not-found (`names_rule`): the
     /// route's, or not JSON, so never the rule gone or absent
     /// ([`ROUTE_NOT_FOUND`]).
     fn route_not_found(
@@ -991,7 +991,7 @@ impl MicrosoftDefender {
     /// not JSON is `Json::Null`, which [`changes`] reads as a difference.
     /// Any other answer fails the rule on the tenant, and nothing is written
     /// (microsoft-defender-1.3, Deploy). When *disabling* (a DISABLEMENT,
-    /// which creates nothing), only the rule's not-found ([`names_rule`]) is
+    /// which creates nothing), only the rule's not-found (`names_rule`) is
     /// `None`, and any other `404` is [`ROUTE_NOT_FOUND`]: a rule that may
     /// still run is never skipped as absent (microsoft-defender 1.11). An
     /// upsert's `404` goes on to the create whatever its body.
@@ -1110,7 +1110,7 @@ impl MicrosoftDefender {
 
     /// A DISABLEMENT: `GET {base}/{id}`, then, unless the tenant holds the
     /// rule as *body* (`status: disabled`) has it ([`Sent::Unchanged`]),
-    /// `PATCH {base}/{id}` with *body*. The rule's not-found ([`names_rule`])
+    /// `PATCH {base}/{id}` with *body*. The rule's not-found (`names_rule`)
     /// on either creates nothing and is [`Sent::Absent`]; any other `404` is
     /// [`ROUTE_NOT_FOUND`] (microsoft-defender 1.11).
     pub async fn disable(
@@ -1182,7 +1182,7 @@ impl MicrosoftDefender {
     }
 
     /// A DELETION: `DELETE {base}/{id}`. The rule's not-found
-    /// ([`names_rule`]: the rule already gone) is a failure with status `404`,
+    /// (`names_rule`: the rule already gone) is a failure with status `404`,
     /// which `opentide deploy` reports as skipped; any other `404` (an empty
     /// body, HTML, a route that echoes the URL) is the route's,
     /// [`ROUTE_NOT_FOUND`], and fails the rule (microsoft-defender 1.11,
@@ -1299,7 +1299,7 @@ impl Deployer for MicrosoftDefender {
     /// closed pull request): `DELETE {base}/{id}`, with no read first, and
     /// only when *id* is opentide's own, `opentide-` and the lower-case uuid
     /// of the rule: the id is the proof, as Graph holds no other opentide
-    /// object under it. The rule's not-found ([`names_rule`]) is gone, as a
+    /// object under it. The rule's not-found (`names_rule`) is gone, as a
     /// `DELETION`'s is; any other `404` is the route's and fails the copy
     /// with [`ROUTE_NOT_FOUND`] (microsoft-defender 1.11).
     ///
@@ -1429,7 +1429,7 @@ impl crate::connector::Auditor for MicrosoftDefender {
     /// The `GET {base}/{id}` a deploy makes before it writes, and the verdict
     /// of the deploy's own check ([`changes`]): the rule is in sync when a
     /// deploy would not write it. [`DRIFT`] lists the fields that differ. The
-    /// rule's not-found ([`names_rule`]) is a missing rule; any other `404`,
+    /// rule's not-found (`names_rule`) is a missing rule; any other `404`,
     /// and a `401` or `403`, fail the tenant (microsoft-defender 1.11).
     fn audit<'a>(
         &'a self,
