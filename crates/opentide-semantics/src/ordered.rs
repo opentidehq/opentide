@@ -236,6 +236,27 @@ pub proof fn lemma_placed(of: Seq<(Text, Json)>, one: (Text, Json))
     }
 }
 
+/// Where one more has its place: after those that do not come after it.
+pub proof fn lemma_place(of: Seq<(Text, Json)>, one: (Text, Json), i: int)
+    requires
+        0 <= i <= of.len(),
+        forall|k: int|
+            i <= k < of.len() ==> by_units(utf16((#[trigger] of[k]).0), utf16(one.0)) is After,
+        i > 0 ==> !(by_units(utf16(of[i - 1].0), utf16(one.0)) is After),
+    ensures
+        placed(of, one) == of.insert(i, one),
+    decreases of.len(),
+{
+    if i < of.len() {
+        let less = of.drop_last();
+        assert(of.last() == of[of.len() - 1]);
+        lemma_place(less, one, i);
+        assert(of.insert(i, one) =~= less.insert(i, one).push(of.last()));
+    } else {
+        assert(of.insert(i, one) =~= of.push(one));
+    }
+}
+
 /// The members in the order of their names are the same members, in order
 /// when no name stands twice.
 pub proof fn lemma_by_name(of: Seq<(Text, Json)>)

@@ -929,18 +929,15 @@ pub(crate) fn says(j: &Json, word: &str) -> bool {
         match r {
             Ok((id, of)) => form::only(json(*j), seq!["open"@, "id"@, "reason"@, "example"@])
                 && form::need(json(*j), "id"@, |v: formal::Json| form::a_name(v)) == Some(id@)
-                && form::need(json(*j), "reason"@, |v: formal::Json| form::a_name(v)) is Some
                 && get(json(*j), "open"@) == Some(json(*of)) && inside(*of, *j),
             Err(_) => !(form::only(json(*j), seq!["open"@, "id"@, "reason"@, "example"@])
                 && form::need(json(*j), "id"@, |v: formal::Json| form::a_name(v)) is Some
-                && form::need(json(*j), "reason"@, |v: formal::Json| form::a_name(v)) is Some
                 && get(json(*j), "open"@) is Some),
         },
 )]
 fn open(j: &Json) -> Result<(String, &Json), Problem> {
     keys_of!(only, j, "open", "id", "reason", "example");
     let id = needed(j, "id")?;
-    needed(j, "reason")?;
     Ok((id, must!(j, "open", v => v)))
 }
 
@@ -1114,7 +1111,7 @@ part! {
     ensures
         r == needs_case(json(*j)),
 )]
-fn case_matters(j: &Json) -> bool {
+pub(crate) fn case_matters(j: &Json) -> bool {
     match find(j, "op") {
         Some(op) => {
             says(op, "prefix")

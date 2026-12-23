@@ -16,7 +16,7 @@ on-empty: a `group` without keys has no `on_empty`: {"aggs":[],"input":{"nam
 once-reads-a-parameter: a plan reads a name that nothing gives it `who`: {"input":{"name":"events
 open-lengths: open values with one `id` have lists of different lengths `m`: {"alert":null,"language"
 open-op: the name of a comparison is expected: {"id":"o","open":["eq","
-open-without-reason: a name is missing here: {"id":"x","open":[1,2]},
+open-without-reason: a key is missing `reason`: {"id":"x","open":[1,2]},
 parameter-of-nothing: a plan reads a name that nothing gives it `who`: {"input":{"name":"events
 pending-any-order: `pending` needs `in_order` and no `reuse`: {"in_order":false,"node"
 side-outside-a-join: a plan reads a name that nothing gives it `left`: {"input":{"kind":"inner"

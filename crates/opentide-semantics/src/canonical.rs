@@ -112,7 +112,14 @@ pub open spec fn default_of(j: Json, name: Text) -> Option<Json> {
         Some(str("cut"@))
     } else if has_key(j, "test"@) {
         test_default(j, name)
-    } else if has_key(j, "present"@) && name == "empty_list"@ {
+    } else {
+        later_default(j, name)
+    }
+}
+
+/// Those of what is neither a node, a call nor a test.
+pub open spec fn later_default(j: Json, name: Text) -> Option<Json> {
+    if has_key(j, "present"@) && name == "empty_list"@ {
         Some(Json::Bool(false))
     } else if has_key(j, "agg"@) {
         if name == "skip_missing"@ {
@@ -142,7 +149,10 @@ pub open spec fn default_of(j: Json, name: Text) -> Option<Json> {
         } else {
             None
         }
-    } else if has_key(j, "by"@) && has_key(j, "input"@) && has_key(j, "name"@) && name == "times"@ {
+    } else if has_key(j, "by"@) && has_key(j, "input"@) && has_key(j, "name"@) && !has_key(
+        j,
+        "within"@,
+    ) && name == "times"@ {
         Some(Json::Int(1))
     } else if has_key(j, "schedule"@) && name == "trigger"@ {
         Some(Json::Object(seq![("count"@, Json::Int(0)), ("op"@, str("gt"@))]))

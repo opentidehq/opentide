@@ -47,9 +47,11 @@
 
 mod address;
 mod alert;
+mod canonical;
 mod check;
 mod checked;
 mod constant;
+mod explained;
 mod form;
 mod free;
 mod gather;

@@ -260,7 +260,6 @@ flat! {
             span(at)?;
         }
         let name = needed(j, "name")?;
-        needed(j, "reason")?;
         Ok((name, must!(j, "max", v => amount(v)?)))
     }
 }

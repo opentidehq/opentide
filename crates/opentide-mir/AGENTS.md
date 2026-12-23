@@ -23,6 +23,8 @@ would be a hole in this one.
 | `form`, `alert`, `whole` | terms, predicates and plans; the alert; the module, from its JSON |
 | `checked` | `Checked`, a well-formed module with the JSON that writes it: `read` (M1), `Checked::of` for a JSON value made in Rust, `Checked::write` (M2) |
 | `write` | the text of a JSON value |
+| `canonical` | the canonical form of a JSON value; `Checked::canonical_text` writes it (M4) |
+| `explained` | whether each open value and each bound says why it is there |
 | `part`, `walk`, `tall` | the parts a part holds, every part under a root with the way to it, and why that ends |
 | `opened`, `open` | the open values of a part, the alert level and the bounds |
 | `rules`, `well` | the rules of each kind of part |

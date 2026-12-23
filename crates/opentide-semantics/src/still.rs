@@ -6,11 +6,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::canonical::*;
 #[cfg(verus_keep_ghost)]
-use crate::form::is_plain;
+use crate::form::{is_finite, is_plain};
 use crate::json::Json;
 #[cfg(verus_keep_ghost)]
 use crate::ordered::*;
 use crate::value::Text;
+#[cfg(verus_keep_ghost)]
+use crate::written::{legible, lemma_reads_back};
 
 verus! {
 
@@ -31,9 +33,13 @@ pub open spec fn tells(name: Text) -> bool {
     ||| name == "stream"@
     ||| name == "lookback"@
     ||| name == "open"@
+    ||| name == "within"@
+    ||| name == "from"@
+    ||| name == "value"@
 }
 
 /// The names of the keys, letter by letter.
+#[cfg(verus_keep_ghost)]
 macro_rules! letters {
     ($($name:literal)*) => {
         verus_proof_expr! {{ $( reveal_strlit($name); )* }}
@@ -52,7 +58,7 @@ proof fn lemma_tells(j: Json, name: Text)
 {
     reveal(tells);
     letters!["node" "call" "test" "op" "present" "agg" "box" "by" "input" "name" "schedule"
-        "stream" "lookback" "open" "at" "via" "written" "reason" "plans" "tokenizers" "names"
+        "stream" "lookback" "open" "within" "from" "value" "at" "via" "written" "reason" "plans" "tokenizers" "names"
         "const" "example" "empty" "clock" "window" "list_key" "maps" "partial" "ties" "past" "per"
         "clash" "in_order" "reuse" "missing" "no_match" "on_fail" "fraction" "empty_list"
         "skip_missing" "one" "reads" "same_answer" "rows" "times" "trigger" "edges" "match"
@@ -154,10 +160,43 @@ proof fn lemma_found(of: Seq<(Text, Json)>, name: Text)
             assert(of[i].0 == name);
         }
         if member(of, name) == Some(v) {
-            let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == name && of[i].1 == v;
+            let i = choose|i: int|
+                0 <= i < of.len() && (#[trigger] of[i]).0 == name && of[i].1 == v;
             assert(of[i] == (name, v));
         }
     }
+}
+
+/// What a member becomes is plain.
+pub proof fn lemma_member_is_plain(j: Json, i: int)
+    requires
+        is_plain(j),
+        j is Object,
+        0 <= i < (j->Object_0).len(),
+    ensures
+        is_plain(canonical_member(j, i)),
+{
+    lemma_plain_parts(j);
+    let (name, v) = (j->Object_0)[i];
+    if holds_a_constant(j, name) {
+        lemma_ordered_still(v);
+    } else if holds_names(name) && v is Object {
+        lemma_named_still(v);
+    } else {
+        lemma_canonical_still(v);
+    }
+}
+
+/// Two canonical texts are equal exactly when the canonical forms are.
+pub proof fn lemma_texts_tell(a: Json, b: Json)
+    requires
+        legible(canonical(a)),
+        legible(canonical(b)),
+    ensures
+        canonical_text(a) == canonical_text(b) <==> canonical(a) == canonical(b),
+{
+    lemma_reads_back(canonical(a));
+    lemma_reads_back(canonical(b));
 }
 
 /// The names of a plain object stand once, and what it holds is plain.
@@ -165,7 +204,8 @@ pub proof fn lemma_plain_parts(j: Json)
     requires
         is_plain(j),
     ensures
-        j matches Json::List(of) ==> forall|i: int| 0 <= i < of.len() ==> is_plain(#[trigger] of[i]),
+        j matches Json::List(of) ==> forall|i: int|
+            0 <= i < of.len() ==> is_plain(#[trigger] of[i]),
         j matches Json::Object(of) ==> once(of) && forall|i: int|
             0 <= i < of.len() ==> is_plain((#[trigger] of[i]).1),
 {
@@ -304,6 +344,7 @@ pub proof fn lemma_same_defaults(j: Json, name: Text)
     lemma_told(j, "stream"@);
     lemma_told(j, "lookback"@);
     lemma_told(j, "open"@);
+    lemma_told(j, "within"@);
     assert forall|kind: Text| is_node(c, kind) == is_node(j, kind) by {
         assert(says(c, "node"@, kind) == says(j, "node"@, kind));
     }
@@ -325,23 +366,28 @@ pub proof fn lemma_ordered_still(j: Json)
     ensures
         ordered_json(ordered_json(j)) == ordered_json(j),
         is_plain(ordered_json(j)),
+        is_finite(j) ==> is_finite(ordered_json(j)),
     decreases j,
 {
     reveal(is_plain);
+    reveal(is_finite);
     let o = ordered_json(j);
     match j {
         Json::List(of) => {
             assert forall|i: int| 0 <= i < of.len() implies ordered_json(#[trigger] of[i])
-                == ordered_json(ordered_json(of[i])) && is_plain(ordered_json(of[i])) by {
+                == ordered_json(ordered_json(of[i])) && is_plain(ordered_json(of[i])) && (is_finite(
+                of[i],
+            ) ==> is_finite(ordered_json(of[i]))) by {
                 lemma_ordered_still(of[i]);
             }
             assert(ordered_items(o) =~= ordered_items(j));
         },
         Json::Object(of) => {
             let all = ordered_members(j);
-            assert forall|i: int| 0 <= i < of.len() implies ordered_json(
-                (#[trigger] all[i]).1,
-            ) == all[i].1 && is_plain(all[i].1) by {
+            assert forall|i: int| 0 <= i < of.len() implies ordered_json((#[trigger] all[i]).1)
+                == all[i].1 && is_plain(all[i].1) && (is_finite(of[i].1) ==> is_finite(
+                all[i].1,
+            )) by {
                 lemma_ordered_still(of[i].1);
             }
             assert forall|i: int, k: int| 0 <= i < k < all.len() implies (#[trigger] all[i]).0 != (
@@ -353,7 +399,9 @@ pub proof fn lemma_ordered_still(j: Json)
             lemma_sorted_has(all);
             assert forall|i: int| 0 <= i < sorted.len() implies ordered_json(
                 (#[trigger] sorted[i]).1,
-            ) == sorted[i].1 && is_plain(sorted[i].1) by {
+            ) == sorted[i].1 && is_plain(sorted[i].1) && (is_finite(j) ==> is_finite(
+                sorted[i].1,
+            )) by {
                 assert(sorted.contains(sorted[i]));
                 let q = choose|q: int| 0 <= q < all.len() && all[q] == sorted[i];
             }
@@ -376,15 +424,16 @@ proof fn lemma_named_still(v: Json)
             let o = Json::Object(by_name(named_members(v)));
             named_members(o) == by_name(named_members(v)) && by_name(named_members(o)) == by_name(
                 named_members(v),
-            ) && is_plain(o)
+            ) && is_plain(o) && (is_finite(v) ==> is_finite(o))
         }),
     decreases v, 0nat,
 {
     let of = v->Object_0;
     let all = named_members(v);
     lemma_plain_parts(v);
+    reveal(is_finite);
     assert forall|i: int| 0 <= i < all.len() implies canonical((#[trigger] all[i]).1) == all[i].1
-        && is_plain(all[i].1) by {
+        && is_plain(all[i].1) && (is_finite(of[i].1) ==> is_finite(all[i].1)) by {
         lemma_canonical_still(of[i].1);
     }
     assert(once(all));
@@ -392,7 +441,7 @@ proof fn lemma_named_still(v: Json)
     lemma_by_name(all);
     lemma_sorted_has(all);
     assert forall|i: int| 0 <= i < sorted.len() implies canonical((#[trigger] sorted[i]).1)
-        == sorted[i].1 && is_plain(sorted[i].1) by {
+        == sorted[i].1 && is_plain(sorted[i].1) && (is_finite(v) ==> is_finite(sorted[i].1)) by {
         assert(sorted.contains(sorted[i]));
         let q = choose|q: int| 0 <= q < all.len() && all[q] == sorted[i];
     }
@@ -409,14 +458,17 @@ pub proof fn lemma_canonical_still(j: Json)
     ensures
         canonical(canonical(j)) == canonical(j),
         is_plain(canonical(j)),
+        is_finite(j) ==> is_finite(canonical(j)),
     decreases j, 1nat,
 {
     lemma_plain_parts(j);
+    reveal(is_finite);
     let c = canonical(j);
     match j {
         Json::List(of) => {
             assert forall|i: int| 0 <= i < of.len() implies canonical(#[trigger] of[i])
-                == canonical(canonical(of[i])) && is_plain(canonical(of[i])) by {
+                == canonical(canonical(of[i])) && is_plain(canonical(of[i])) && (is_finite(of[i])
+                ==> is_finite(canonical(of[i]))) by {
                 lemma_canonical_still(of[i]);
             }
             assert(canonical_items(c) =~= canonical_items(j));
@@ -433,7 +485,9 @@ pub proof fn lemma_canonical_still(j: Json)
             lemma_still(sorted);
             lemma_in_order_once(sorted);
             assert forall|i: int| 0 <= i < sorted.len() implies canonical_member(c, i) == (
-            #[trigger] sorted[i]).1 && is_plain(sorted[i].1) && is_said(c, sorted[i]) by {
+            #[trigger] sorted[i]).1 && is_plain(sorted[i].1) && is_said(c, sorted[i]) && (is_finite(
+                j,
+            ) ==> is_finite(sorted[i].1)) by {
                 assert(sorted.contains(sorted[i]));
                 assert(left.contains(sorted[i]));
                 let q = choose|q: int| 0 <= q < all.len() && all[q] == sorted[i];

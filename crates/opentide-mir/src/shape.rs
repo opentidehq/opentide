@@ -1079,7 +1079,6 @@ macro_rules! choice {
             };
             keys_of!(only, $j, "open", "id", "reason", "example");
             let id = needed($j, "id")?;
-            needed($j, "reason")?;
             if let Kind::Str(any) = &of.kind {
                 if any.as_str() == "any" {
                     return Ok(Choice::Open(Open { id, candidates: None }));

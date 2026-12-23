@@ -382,17 +382,14 @@ pub open spec fn set_by(j: Json) -> Option<()> {
     }
 }
 
-/// "`{\"open\": [a, b], \"id\": \"…\", \"reason\": \"…\"}`."
+/// "`{\"open\": [a, b], \"id\": \"…\", \"reason\": \"…\"}`." That it says why is
+/// for [`crate::explained`]: the canonical form does not.
 pub open spec fn open_form<T>(j: Json, read: spec_fn(Json) -> Option<T>) -> Option<Open<T>> {
     if !only(j, seq!["open"@, "id"@, "reason"@, "example"@]) {
         None
     } else {
-        match (
-            need(j, "id"@, |v: Json| a_name(v)),
-            need(j, "reason"@, |v: Json| a_name(v)),
-            get(j, "open"@),
-        ) {
-            (Some(id), Some(_), Some(of)) => if of == Json::Str("any"@) {
+        match (need(j, "id"@, |v: Json| a_name(v)), get(j, "open"@)) {
+            (Some(id), Some(of)) => if of == Json::Str("any"@) {
                 Some(Open { id, candidates: None })
             } else {
                 match all_of(of, read) {
@@ -1648,9 +1645,8 @@ pub open spec fn bound(j: Json) -> Option<(Text, Choice<Value>)> {
             ==> is_span(at)),
         need(j, "name"@, |v: Json| a_name(v)),
         need(j, "max"@, |v: Json| amount(v)),
-        need(j, "reason"@, |v: Json| a_name(v)),
     ) {
-        (true, Some(name), Some(max), Some(_)) => Some((name, max)),
+        (true, Some(name), Some(max)) => Some((name, max)),
         _ => None,
     }
 }

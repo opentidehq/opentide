@@ -5,6 +5,10 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{canonical, canonical_text};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::explained::explained;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::form::{self, depth, is_plain, width};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::well_formed;
@@ -15,8 +19,11 @@ use opentide_semantics::json::{self as formal, json_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::still::lemma_canonical_still;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::written::{self, legible, lemma_read_is_finite, lemma_reads_back};
 
+use crate::canonical::in_canonical_form;
 use crate::check::check;
 #[cfg(verus_keep_ghost)]
 use crate::check::named_once;
@@ -44,12 +51,13 @@ pub struct Checked {
 
 verus! {
 
-/// Whether a JSON value is the form of a well-formed module, and nests no
-/// deeper than what is read.
+/// Whether a JSON value is the form of a well-formed module, says why each
+/// open value and each bound is there, and nests no deeper than what is read.
 #[verifier::opaque]
 pub open spec fn is_form(j: formal::Json, m: means::Module) -> bool {
     &&& form::module_of(j) == Some(m)
     &&& well_formed(m)
+    &&& explained(j)
     &&& depth(j) <= DEEPEST
 }
 
@@ -58,6 +66,7 @@ proof fn lemma_form(j: formal::Json, m: means::Module)
     requires
         form::module_of(j) == Some(m),
         well_formed(m),
+        explained(j),
         depth(j) <= DEEPEST,
     ensures
         is_form(j, m),
@@ -69,7 +78,7 @@ proof fn lemma_form(j: formal::Json, m: means::Module)
 proof fn lemma_no_form(j: formal::Json, m: means::Module)
     requires
         form::module_of(j) == Some(m),
-        !well_formed(m),
+        !well_formed(m) || !explained(j),
     ensures
         forall|m: means::Module| !#[trigger] is_form(j, m),
 {
@@ -197,6 +206,31 @@ impl Checked {
         proof! { assert(out@ =~= json_text(json(self.form))); }
         out
     }
+
+    /// The text of its canonical form: two modules are the same when theirs
+    /// are. It has no `reason`, so that of a module with an open value or a
+    /// bound is not for [`read`].
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r@ == canonical_text(self.form()),
+            read_json(r@) == Some(canonical(self.form())),
+            canonical(canonical(self.form())) == canonical(self.form()),
+    )]
+    pub fn canonical_text(&self) -> String {
+        proof! {
+            use_type_invariant(self);
+            crate::shape::lemma_sound(self.form);
+            lemma_canonical_still(json(self.form));
+            lemma_legible(canonical(json(self.form)));
+            lemma_reads_back(canonical(json(self.form)));
+        }
+        let form = in_canonical_form(&self.form);
+        let mut out = String::new();
+        write::value(&mut out, &form);
+        proof! { assert(out@ =~= canonical_text(json(self.form))); }
+        out
+    }
 }
 
 /// The module that a JSON value is the form of; or what is wrong with it.
@@ -213,7 +247,10 @@ impl Checked {
 fn made(j: &Json) -> Result<Module, Problem> {
     proof! { lemma_no_module(json(*j)); }
     let it = module(j)?;
-    proof! { lemma_module_is_plain(json(*j)); }
+    proof! {
+        lemma_module_is_plain(json(*j));
+        crate::shape::lemma_sound(*j);
+    }
     if let Err(fault) = check(&it) {
         proof! { lemma_no_form(json(*j), module_of(it)); }
         let at = place_of(j, &fault.place);
@@ -223,6 +260,12 @@ fn made(j: &Json) -> Result<Module, Problem> {
             name: fault.name,
         });
     }
+    proof! {
+        if !explained(json(*j)) {
+            lemma_no_form(json(*j), module_of(it));
+        }
+    }
+    crate::explained::explained(j)?;
     proof! { lemma_form(json(*j), module_of(it)); }
     Ok(it)
 }
