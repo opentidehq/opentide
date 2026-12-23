@@ -883,21 +883,22 @@ pub(super) fn retire(draw: &mut Draw<'_, '_>) {
 fn nothing_left(plan: Result<Result<Plan, StateError>, StateError>) -> Verdict {
     match plan {
         // A listed rule that stays keeps naming the rule it replaces, and what
-        // waits for production stays, with the entry that replaces it.
+        // waits for production stays, with each entry that replaces it (the
+        // plan has the replaced rule first).
         Ok(Ok(plan)) => {
-            let waits = |again: &Retirement| again.action == Action::Leave(Left::Unfinished);
-            let stays = |again: &Retirement| {
-                again.held == Held::Replaced
-                    || waits(again)
-                    || (plan.retirements.iter()).any(|old| {
-                        waits(old)
-                            && (&old.platform, &old.tenant) == (&again.platform, &again.tenant)
-                            && again.replaces.as_ref() == Some(&old.id)
-                    })
-            };
-            ensure(plan.retirements.iter().all(stays), || {
-                format!("a retired record retires again: {:?}", plan.retirements)
-            })
+            let mut waits = BTreeSet::new();
+            for again in &plan.retirements {
+                let at = |id| (&again.platform, &again.tenant, id);
+                let waiting = again.action == Action::Leave(Left::Unfinished)
+                    || (again.replaces.as_ref()).is_some_and(|old| waits.contains(&at(old)));
+                if waiting {
+                    waits.insert(at(&again.id));
+                }
+                ensure(waiting || again.held == Held::Replaced, || {
+                    format!("a retired record retires again: {:?}", plan.retirements)
+                })?;
+            }
+            Ok(())
         }
         Ok(Err(error)) | Err(error) => Err(format!("a retired record: {error}")),
     }
