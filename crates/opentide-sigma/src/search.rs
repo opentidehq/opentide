@@ -1415,7 +1415,7 @@ mod tests {
         }
     }
 
-    /// pySigma's verdicts (Python's `ip_network`, strict), which refuse host bits.
+    /// pySigma's verdicts, which refuse host bits.
     #[test]
     fn a_network_has_no_host_bits_set() {
         for text in [

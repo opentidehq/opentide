@@ -128,14 +128,16 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
                 format!("`condition` is {expected}, not a list"),
             ),
             Shape::Seq(seq) => {
-                if model::items(&seq).is_empty() {
+                let items =
+                    model::items_at(&seq, |item, node| (item, model::span(node.text_range())));
+                if items.is_empty() {
                     sink.error(
                         codes::SIGMA_ATTRIBUTE_TYPE,
                         model::span(seq.text_range()),
                         format!("`condition` is {expected}, not an empty list"),
                     );
                 }
-                for (item, whole) in model::items_at(&seq) {
+                for (item, whole) in items {
                     if !matches!(item, Shape::Condition(_) | Shape::Alias(_)) {
                         sink.error(
                             codes::SIGMA_ATTRIBUTE_TYPE,

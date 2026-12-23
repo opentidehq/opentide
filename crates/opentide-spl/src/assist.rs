@@ -20,13 +20,9 @@ fn complete_item(
 }
 
 fn last_command(before: &str) -> Option<String> {
-    let chunk = before
-        .rsplit('|')
-        .next()?
+    let op = open_at_end(before)
+        .stage
         .trim_start()
-        .trim_start_matches('|')
-        .trim_start();
-    let op = chunk
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .next()?
         .to_ascii_lowercase();
@@ -62,6 +58,39 @@ fn eval_command(cmd: &str) -> bool {
     matches!(cmd, "eval" | "where" | "fieldformat")
 }
 
+/// Whether the end of `before` is inside an argument of `cmd` that is an eval
+/// expression: `head (...)`, `transaction startswith=eval(...)`,
+/// `streamstats reset_before=(...)`.
+fn in_expression_argument(before: &str, cmd: &str) -> bool {
+    if !matches!(cmd, "head" | "transaction" | "streamstats") {
+        return false;
+    }
+    open_at_end(before).parens.iter().any(|&(open, _)| {
+        let Some(left) = before.get(..open) else {
+            return false;
+        };
+        let (left, word) = split_last_word(left.trim_end());
+        match cmd {
+            "head" => true,
+            "transaction" => word.eq_ignore_ascii_case("eval"),
+            _ => {
+                word.is_empty()
+                    && left.strip_suffix('=').is_some_and(|left| {
+                        let (_, name) = split_last_word(left.trim_end());
+                        name.eq_ignore_ascii_case("reset_before")
+                            || name.eq_ignore_ascii_case("reset_after")
+                    })
+            }
+        }
+    })
+}
+
+/// `text` cut before the name it ends with (empty when it ends with none).
+fn split_last_word(text: &str) -> (&str, &str) {
+    let left = text.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    text.split_at(left.len())
+}
+
 fn field_command(cmd: &str) -> bool {
     matches!(
         cmd,
@@ -70,12 +99,22 @@ fn field_command(cmd: &str) -> bool {
 }
 
 fn option_is_clause(opt: &CommandOption) -> bool {
+    let command = opt.command.to_ascii_lowercase();
     let name = opt.name.to_ascii_lowercase();
+    // `map search="..."` and `spath output=field` are options; `datamodel ... search`
+    // and `lookup ... output fields` are clauses.
+    if matches!(
+        (command.as_str(), name.as_str()),
+        ("map", "search") | ("spath", "output")
+    ) {
+        return false;
+    }
     matches!(
         name.as_str(),
         "from"
             | "where"
             | "by"
+            | "sortby"
             | "over"
             | "output"
             | "outputnew"
@@ -88,7 +127,7 @@ fn option_is_clause(opt: &CommandOption) -> bool {
             | "lookup"
             | "savedsearch"
             | "assignment"
-    ) || (opt.command.eq_ignore_ascii_case("from") && name == "datamodel")
+    ) || (command == "from" && name == "datamodel")
 }
 
 fn option_fragment(opt: &CommandOption) -> String {
@@ -187,6 +226,13 @@ fn command_completions(
     catalog: &Catalog,
     cmd: &str,
 ) -> Option<Vec<CompletionItem>> {
+    if in_expression_argument(before, cmd) {
+        let mut items = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        push_functions(&mut items, &mut seen, catalog, false);
+        push_fields(&mut items, &mut seen, source, catalog);
+        return Some(items);
+    }
     if let Some(opt) = assigned_option(before, catalog, cmd) {
         return Some(
             opt.values
@@ -367,6 +413,7 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
         return Some(md);
     }
     if let Some(cmd) = last_command(before)
+        && !in_expression_argument(before, &cmd)
         && let Some(opt) = catalog
             .options_for(argument_command(&cmd))
             .into_iter()
@@ -562,7 +609,7 @@ fn command_signature(catalog: &Catalog, cmd: &str, before: &str) -> Option<Signa
             parameters,
         }],
         active_signature: 0,
-        active_parameter: active_option(before, &opts),
+        active_parameter: active_option(open_at_end(before).stage, &opts),
     })
 }
 
@@ -608,23 +655,29 @@ fn rfind_word(haystack: &str, needle: &str) -> Option<usize> {
     None
 }
 
-/// The call the end of `before` is inside, with the number of commas it has passed.
+/// What is open at the end of a text: see [`open_at_end`].
+struct OpenAtEnd<'a> {
+    /// The stage the end is in, from after its `|` or `[`.
+    stage: &'a str,
+    /// The `(` of that stage the end is inside, outermost first: the byte of each, with
+    /// the number of commas it has passed.
+    parens: Vec<(usize, u32)>,
+}
+
+/// The stage and the calls the end of `before` is inside.
 ///
 /// A pipe ends a stage, and a call does not span stages: a `(` left open before a `|`
 /// (`in(ex=main | lookup `) is abandoned, not the call the next stage is in. A `|` or a
-/// bracket inside a quoted string is text. A `[` opens a subsearch, whose own stages the
-/// calls of the text before it are not part of: inside one, no call of the outer
-/// stage is innermost.
-pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
-    /// What is open at this point of the text.
-    enum Open {
-        /// A `(` at this byte, and the commas it has passed.
-        Paren(usize, u32),
-        /// A `[`.
-        Bracket,
-    }
+/// bracket inside a quoted string or a comment is text. A `[` opens a subsearch, whose own
+/// stages the calls of the text before it are not part of; after its `]` the text is in the
+/// outer stage again.
+fn open_at_end(before: &str) -> OpenAtEnd<'_> {
+    const COMMENT: &str = "```";
     let bytes = before.as_bytes();
-    let mut stack: Vec<Open> = Vec::new();
+    // The stages the open `[`s interrupted, each with its open parentheses.
+    let mut outer: Vec<(usize, Vec<(usize, u32)>)> = Vec::new();
+    let mut stage = 0;
+    let mut parens: Vec<(usize, u32)> = Vec::new();
     let mut in_string = false;
     let mut i = 0;
     while i < bytes.len() {
@@ -638,29 +691,31 @@ pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
         } else {
             match b {
                 b'"' => in_string = true,
-                b'(' => stack.push(Open::Paren(i, 0)),
+                b'`' => {
+                    if let Some(comment) =
+                        before.get(i..).and_then(|rest| rest.strip_prefix(COMMENT))
+                    {
+                        // An unclosed comment runs to the end.
+                        let body = comment.find(COMMENT).unwrap_or(comment.len());
+                        i += COMMENT.len() + body + COMMENT.len();
+                        continue;
+                    }
+                }
+                b'(' => parens.push((i, 0)),
                 b')' => {
-                    if matches!(stack.last(), Some(Open::Paren(..))) {
-                        stack.pop();
-                    }
+                    parens.pop();
                 }
-                b'[' => stack.push(Open::Bracket),
-                b']' => {
-                    while let Some(open) = stack.pop() {
-                        if matches!(open, Open::Bracket) {
-                            break;
-                        }
-                    }
+                b'[' => {
+                    outer.push((stage, std::mem::take(&mut parens)));
+                    stage = i + 1;
                 }
+                b']' => (stage, parens) = outer.pop().unwrap_or((stage, Vec::new())),
                 b'|' => {
-                    // The stage ends: its unclosed calls end with it, up to the
-                    // subsearch it is in.
-                    while matches!(stack.last(), Some(Open::Paren(..))) {
-                        stack.pop();
-                    }
+                    parens.clear();
+                    stage = i + 1;
                 }
                 b',' => {
-                    if let Some(Open::Paren(_, commas)) = stack.last_mut() {
+                    if let Some((_, commas)) = parens.last_mut() {
                         *commas += 1;
                     }
                 }
@@ -669,9 +724,17 @@ pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
         }
         i += 1;
     }
-    let Some(&Open::Paren(open, commas)) = stack.last() else {
-        return None;
-    };
+    OpenAtEnd {
+        stage: before.get(stage..).unwrap_or(""),
+        parens,
+    }
+}
+
+/// The call the end of `before` is inside (its innermost open `(`), with the number
+/// of commas it has passed.
+pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
+    let &(open, commas) = open_at_end(before).parens.last()?;
+    let bytes = before.as_bytes();
     let mut start = open;
     while start > 0 {
         let c = bytes[start - 1];

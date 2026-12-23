@@ -462,20 +462,15 @@ fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink)
             }
             continue;
         };
-        for key in ["id", "type"] {
-            if !model::has_value(&map, key) {
-                sink.error(
-                    codes::SIGMA_ATTRIBUTE_TYPE,
-                    model::span(map.text_range()),
-                    format!("a `related` entry has an `id` and a `type`: this one has no `{key}`"),
-                );
-            }
-        }
+        // A merge key (`<<: *base`) may bring either, from an alias no check looks through.
+        let (mut has_id, mut has_type) = (false, false);
         for entry in model::entries(&map) {
             let Some((name, key_span)) = key_of(&entry) else {
                 continue;
             };
             let value = Shape::of(entry.value());
+            has_id |= name == "<<" || (name == "id" && value.is_set());
+            has_type |= name == "<<" || (name == "type" && value.is_set());
             let inner = Top {
                 name: format!("related[].{name}"),
                 span: key_span,
@@ -513,6 +508,15 @@ fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink)
                 _ => {}
             }
         }
+        for (key, has) in [("id", has_id), ("type", has_type)] {
+            if !has {
+                sink.error(
+                    codes::SIGMA_ATTRIBUTE_TYPE,
+                    model::span(map.text_range()),
+                    format!("a `related` entry has an `id` and a `type`: this one has no `{key}`"),
+                );
+            }
+        }
     }
 }
 
@@ -520,15 +524,19 @@ fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink)
 fn logsource_type(top: &Top, shape: &Shape, sink: &mut Sink) {
     match shape {
         Shape::Map(map) => {
+            // A merge key (`<<: *base`) may bring a name, from an alias no check looks through.
+            let mut named = false;
             for entry in model::entries(map) {
                 let Some((name, key_span)) = key_of(&entry) else {
                     continue;
                 };
+                named |= name == "<<";
                 if matches!(
                     name.as_str(),
                     "category" | "product" | "service" | "definition"
                 ) {
                     let value = Shape::of(entry.value());
+                    named |= name != "definition" && value.is_set();
                     let inner = Top {
                         name: format!("logsource.{name}"),
                         span: key_span,
@@ -537,10 +545,7 @@ fn logsource_type(top: &Top, shape: &Shape, sink: &mut Sink) {
                     let _ = string(&inner, &value, sink);
                 }
             }
-            if !["category", "product", "service"]
-                .iter()
-                .any(|key| model::has_value(map, key))
-            {
+            if !named {
                 sink.error(
                     codes::SIGMA_MISSING_ATTRIBUTE,
                     top.span,

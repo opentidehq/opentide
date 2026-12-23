@@ -116,7 +116,7 @@ fn token_ending_at(root: &SyntaxNode, offset: rowan::TextSize) -> Option<SyntaxT
 
 /// The syntax errors a file's documents each report, and which documents are broken.
 pub(crate) struct PerDocument<'e> {
-    /// For each document of the file, in order, whether it has a syntax error.
+    /// For each document of the file, in order, whether it has a syntax error; empty when none has.
     pub(crate) documents: Vec<bool>,
     /// The first error of each broken document, in order: its one diagnostic.
     pub(crate) errors: Vec<&'e SyntaxError>,
@@ -134,6 +134,13 @@ pub(crate) fn per_document<'e>(
     errors: &'e [SyntaxError],
     source: &str,
 ) -> PerDocument<'e> {
+    if errors.is_empty() {
+        // Nothing to place: no document is broken, however many there are.
+        return PerDocument {
+            documents: Vec::new(),
+            errors: Vec::new(),
+        };
+    }
     // Where each document starts, and whether it does with its marker.
     let starts: Vec<(usize, bool)> = root
         .children()

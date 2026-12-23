@@ -208,6 +208,15 @@ impl Shape {
         }
     }
 
+    /// Whether there is a value: not nothing, and not a null.
+    pub(crate) fn is_set(&self) -> bool {
+        match self {
+            Shape::Missing => false,
+            Shape::Scalar(s) => s.ty != Type::Null,
+            _ => true,
+        }
+    }
+
     /// The span of the value, if it has one.
     pub(crate) fn span(&self) -> Option<ByteSpan> {
         match self {
@@ -293,20 +302,21 @@ pub(crate) fn entries(node: &SyntaxNode) -> Vec<ast::MappingEntry> {
 
 /// The items of a sequence node, each as its shape.
 pub(crate) fn items(node: &SyntaxNode) -> Vec<Shape> {
-    items_at(node).into_iter().map(|(item, _)| item).collect()
+    items_at(node, |item, _| item)
 }
 
-/// The items of a sequence node, each as its shape and where all of it is, its dash included.
-pub(crate) fn items_at(node: &SyntaxNode) -> Vec<(Shape, ByteSpan)> {
+/// What `with` makes of each item of a sequence node: its shape, and the node of all of it, its
+/// dash included.
+pub(crate) fn items_at<T>(node: &SyntaxNode, with: impl Fn(Shape, &SyntaxNode) -> T) -> Vec<T> {
     if let Some(s) = ast::BlockSequence::cast(node.clone()) {
         s.sequence_entries()
-            .map(|e| (Shape::of(e.value()), span(e.syntax().text_range())))
+            .map(|e| with(Shape::of(e.value()), e.syntax()))
             .collect()
     } else if let Some(s) = ast::FlowSequence::cast(node.clone()) {
         s.flow_items()
             .map(|item| {
-                let whole = span(item.syntax().text_range());
-                (Shape::of_item(item), whole)
+                let node = item.syntax().clone();
+                with(Shape::of_item(item), &node)
             })
             .collect()
     } else {
@@ -350,17 +360,6 @@ pub(crate) fn key_of(entry: &ast::MappingEntry) -> Option<(String, ByteSpan)> {
             }
             Some((parts.text(), span(k.syntax().text_range())))
         }
-    }
-}
-
-/// Whether the mapping `node` gives `name` a value: an entry that is not null, or a merge key
-/// (`<<: *base`), which may bring it from an alias no check looks through.
-pub(crate) fn has_value(node: &SyntaxNode, name: &str) -> bool {
-    match get(node, name).map(|e| Shape::of(e.value())) {
-        Some(Shape::Missing) => false,
-        Some(Shape::Scalar(s)) => s.ty != Type::Null,
-        Some(_) => true,
-        None => get(node, "<<").is_some(),
     }
 }
 
