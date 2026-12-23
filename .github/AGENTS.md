@@ -564,9 +564,9 @@ it: no more `engine-v*` tags. The assets keep language-server's names with the p
 ## Local parity
 
 ```bash
-scripts/ci-local.sh --quick    # ruff, ty, cargo fmt, verusfmt, clippy, crate layers, engine checks, uv build
+scripts/ci-local.sh --quick    # ruff, ty, cargo fmt, verusfmt, clippy, rustdoc, crate layers, engine checks, uv build
 scripts/ci-local.sh            # lint + cargo test + pytest
-scripts/ci-local.sh --full     # + nextest ci, doctests, rustdoc, crate packages and licence scan,
+scripts/ci-local.sh --full     # + nextest ci, doctests, crate packages and licence scan,
                                #   coverage gate, E2E, GitLab CI lint, and WebAssembly and fuzz
                                #   smoke when their tools are installed: before push
 ```

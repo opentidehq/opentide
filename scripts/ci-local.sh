@@ -29,13 +29,13 @@ Usage: scripts/ci-local.sh [OPTIONS]
 Run local checks that mirror GitHub CI. Faster than waiting on remote runners.
 
 Options:
-  --quick       Lint + type-check + package build (ruff, ty, cargo fmt, verusfmt and clippy,
+  --quick       Lint + type-check + package build (ruff, ty, cargo fmt, verusfmt, clippy and rustdoc,
                 cargo xtask check-layers, check-toml-values, verify-scope and check-languages, engine checks, docs structure, uv build)
   --test        Lint + cargo test + unit pytest (excludes cli_e2e/cli_smoke) — default
   --full        Lint + cargo test + unit pytest + coverage gate + CLI E2E +
                 GitLab CI lint, and CI's Rust jobs: cargo nextest (profile
                 ci), doctests, the editor against validate (lsp parity, the
-                nightly's), rustdoc, the crates' package and licence scan;
+                nightly's), the crates' package and licence scan;
                 the WebAssembly build, the grammar drift check and, on Linux,
                 the fuzz engine's smoke test
                 when their tools are installed (each says what it
@@ -100,8 +100,6 @@ rust_jobs() {
   tree_unchanged "$before"
   echo "==> The editor's diagnostics are validate's (the nightly's lsp-parity job)"
   cargo xtask lsp parity --corpus faults
-  echo "==> rustdoc (RUSTDOCFLAGS=-D warnings)"
-  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked --quiet
   echo "==> Engine crates package and licence scan"
   # vendor copies each crate's shared assets into it (untracked files, which
   # a later `git add -A` would commit): `vendor --clean` removes them on any
@@ -194,6 +192,8 @@ elif [[ "$verusfmt_status" -ne 0 ]]; then
   exit "$verusfmt_status"
 fi
 cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
+echo "==> rustdoc (RUSTDOCFLAGS=-D warnings)"
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked --quiet
 cargo xtask check-layers
 cargo xtask check-toml-values
 cargo xtask verify-scope

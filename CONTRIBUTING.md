@@ -29,7 +29,7 @@ skill.
 
 ```bash
 uv run pytest tests/test_validation -q --no-cov   # one area while you work
-scripts/ci-local.sh --quick                       # ruff, ty, cargo fmt, verusfmt, clippy, layers, engine checks, uv build
+scripts/ci-local.sh --quick                       # ruff, ty, cargo fmt, verusfmt, clippy, rustdoc, layers, engine checks, uv build
 scripts/ci-local.sh --full                        # adds cargo test, pytest with the coverage gate, the E2E suite
 ```
 

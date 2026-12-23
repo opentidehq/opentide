@@ -147,8 +147,8 @@ uv sync --group dev                             # this worktree's .venv; _native
 | Rust, before a commit | `cargo fmt --all --check`, `cargo xtask verusfmt --check` (what is in `verus!`, which rustfmt skips), `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask check-layers` |
 | Rust, everything | `cargo nextest run --workspace --profile ci` and `cargo test --workspace --doc` (nextest runs no doctests), or `cargo test --workspace` |
 | Python, while editing | `uv run pytest tests/<area> -q --no-cov` |
-| Lint and types | `scripts/ci-local.sh --quick` (ruff, ty, cargo fmt, verusfmt, clippy, layers, engine checks, `uv build`) |
-| Before a push | `scripts/ci-local.sh --full` (adds nextest `ci`, doctests, rustdoc, the crates' package and licence scan, pytest with the coverage gate, the E2E suite, GitLab CI lint; WebAssembly and fuzz smoke when their tools are installed) |
+| Lint and types | `scripts/ci-local.sh --quick` (ruff, ty, cargo fmt, verusfmt, clippy, rustdoc, layers, engine checks, `uv build`) |
+| Before a push | `scripts/ci-local.sh --full` (adds nextest `ci`, doctests, the crates' package and licence scan, pytest with the coverage gate, the E2E suite, GitLab CI lint; WebAssembly and fuzz smoke when their tools are installed) |
 
 CI (`ci.yml`, [`.github/AGENTS.md`](.github/AGENTS.md)) runs, on a pull request, only what the
 change affects, on Linux: the changed crates and their reverse dependencies, tested in up to five
