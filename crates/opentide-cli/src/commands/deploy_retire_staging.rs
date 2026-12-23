@@ -711,6 +711,7 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
             jiff::Timestamp::MIN
         },
         derived: OnceCell::new(),
+        environment: Environment::from_pairs(cx.env.iter()),
     };
     let mut tenants = Tenants {
         cx,
@@ -824,6 +825,8 @@ struct Retiring<'r> {
     stale_before: jiff::Timestamp,
     /// What the tip derives on each tenant, read once, when first asked.
     derived: OnceCell<Result<super::deploy_send::Deployed, String>>,
+    /// The run's variables, which resolve a tenant's setup.
+    environment: Environment,
 }
 
 impl Retiring<'_> {
@@ -917,21 +920,25 @@ impl Retiring<'_> {
             let targets = |platform: &str, tenant: &str| {
                 self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
             };
+            // A tenant's own prune asks about that tenant; the guard asks
+            // about every tenant of its organization (Carbon Black Cloud).
             let release_tenant = |platform: &str, tenant: &str| -> Answer {
-                Ok(super::deploy_send::accepts_release(
-                    opentide_compile::plan::tenants(
-                        self.compile.config,
-                        &PlatformKey::new(platform),
-                    ),
-                    tenant,
-                ))
+                Ok(self.accepts_release(platform, tenant))
+            };
+            let release_in_org = |platform: &str, tenant: &str| -> Answer {
+                Ok(self.release_in_org(platform, tenant))
             };
             let deploys = |platform: &str, tenant: &str, copy: TipCopy| match copy {
                 TipCopy::Any => self.routes(uuid, (platform, tenant), StatusStrategy::Release),
                 TipCopy::YaraFile => self.routes_yara(uuid, (platform, tenant)),
             };
-            let derives = |platform: &str, tenant: &str, address: &str| {
-                self.derives(platform, tenant, address)
+            let derives = |platform: &str, tenant: &str, address: &str| -> Answer {
+                for name in self.same_org(platform, tenant) {
+                    if self.derives(platform, &name, address)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
             };
             let elsewhere = |platform: &str, tenant: &str, id: &str| {
                 owners.elsewhere(uuid, platform, tenant, id)
@@ -940,6 +947,7 @@ impl Retiring<'_> {
                 closed: &is_closed,
                 tip_targets: &targets,
                 release_tenant: &release_tenant,
+                release_in_org: &release_in_org,
                 tip_deploys: &deploys,
                 tip_derives: &derives,
                 owned_elsewhere: &elsewhere,
@@ -971,7 +979,9 @@ impl Retiring<'_> {
             .iter()
             .map(|retirement| {
                 let (outcome, reason) = match retirement.action {
-                    Action::Leave(left) => (Outcome::Left, Some(left_reason(left).to_owned())),
+                    Action::Leave(left) => {
+                        (Outcome::Left, Some(self.left_reason(retirement, left)))
+                    }
                     Action::Delete => {
                         let production_yara = self.production_yara(retirement, uuid);
                         tenants.delete(&self.compile, retirement, uuid, production_yara)
@@ -1003,6 +1013,108 @@ impl Retiring<'_> {
             Ok(settled) => owners.replace_record(uuid, &settled),
             Err(message) => ran.unread.push(Unread { path, message }),
         }
+    }
+
+    /// Whether *tenant* of *platform* accepts `RELEASE`.
+    fn accepts_release(&self, platform: &str, tenant: &str) -> bool {
+        super::deploy_send::accepts_release(
+            opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform)),
+            tenant,
+        )
+    }
+
+    /// Whether *tenant* of *platform*, or, on a platform whose retire
+    /// searches the whole org (Carbon Black Cloud), a tenant of one
+    /// organization with it ([`Self::same_org`]), accepts `RELEASE`.
+    fn release_in_org(&self, platform: &str, tenant: &str) -> bool {
+        let tables =
+            opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
+        self.same_org(platform, tenant)
+            .iter()
+            .any(|name| super::deploy_send::accepts_release(tables, name))
+    }
+
+    /// The configured tenants of *platform* that the retire of a copy on
+    /// *tenant* reaches: *tenant* alone, but on Carbon Black Cloud, whose
+    /// retire searches every watchlist of the org, every tenant of one
+    /// organization with it (an equal console `url` and `org_key`, as
+    /// `carbon_black::Organization::same` compares them),
+    /// *tenant* first (platform-carbon-black-cloud 1.10, "Tenants of one
+    /// organization"). A tenant whose `url` or `org_key` this run cannot
+    /// resolve (a variable only the production job sets) may be one
+    /// organization with it, and counts as one (1.12): the `RELEASE` guard then
+    /// leaves the copy, which can be removed by hand, rather than delete
+    /// production's report.
+    fn same_org(&self, platform: &str, tenant: &str) -> Vec<String> {
+        let mut names = vec![tenant.to_owned()];
+        if platform != opentide_connectors::carbon_black::PLATFORM {
+            return names;
+        }
+        let tables =
+            opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
+        let org = |name: &str| {
+            let table = tables.iter().find(|table| table.name == name)?;
+            super::deploy_send::carbon_black::resolved(table, &self.environment)
+        };
+        let own = org(tenant);
+        for table in tables {
+            if table.name == tenant {
+                continue;
+            }
+            let same = match (&own, org(&table.name)) {
+                (Some(own), Some(other)) => own.same(&other),
+                _ => true,
+            };
+            if same {
+                names.push(table.name.clone());
+            }
+        }
+        names
+    }
+
+    /// Why *retirement* is left: [`left_reason`], and for a copy production
+    /// deploys on another tenant of one organization with it (Carbon Black
+    /// Cloud), that tenant, by name (platform-carbon-black-cloud 1.10).
+    fn left_reason(&self, retirement: &retire::Retirement, left: Left) -> String {
+        let reason = left_reason(left);
+        if !matches!(left, Left::Production) {
+            return reason.to_owned();
+        }
+        let platform = retirement.platform.as_str();
+        let tables =
+            opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
+        let production = self
+            .same_org(platform, &retirement.tenant)
+            .into_iter()
+            .skip(1)
+            .find(|name| {
+                super::deploy_send::accepts_release(tables, name)
+                    && self
+                        .derives(platform, name, &retirement.id)
+                        .unwrap_or(false)
+            });
+        let Some(name) = production else {
+            return reason.to_owned();
+        };
+        // A tenant whose `url` or `org_key` does not resolve is only taken
+        // for one organization with it (platform-carbon-black-cloud 1.12).
+        let resolves = |tenant: &str| {
+            tables
+                .iter()
+                .find(|table| table.name == tenant)
+                .is_some_and(|table| {
+                    super::deploy_send::carbon_black::resolved(table, &self.environment).is_some()
+                })
+        };
+        let of = if resolves(&name) && resolves(&retirement.tenant) {
+            "of"
+        } else {
+            "which may be of"
+        };
+        format!(
+            "{reason} on the tenant {name:?}, {of} one organization with {:?}",
+            retirement.tenant
+        )
     }
 
     /// Whether the tip derives *address* on *tenant* of *platform*.

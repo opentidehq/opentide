@@ -914,11 +914,11 @@ fn name_keyed_refusals(states: &[(&str, bool)], pending: &[(&str, &str)]) -> Vec
     let stale = pending.iter().filter_map(|(name, issue)| {
         match states.iter().find(|(state, _)| state == name) {
             Some((_, true)) => Some(format!(
-                "`{name}` adopts by name now: delete its entry ({issue}) from NAME_KEYED_ADOPTION_PENDING"
+                "`{name}` adopts by name now: delete its exception ({issue})"
             )),
             Some((_, false)) => None,
             None => Some(format!(
-                "`{name}` is in NAME_KEYED_ADOPTION_PENDING ({issue}) but names no name-keyed state: delete its entry"
+                "`{name}` is an exception ({issue}) but names no name-keyed state: delete its entry"
             )),
         }
     });
@@ -949,7 +949,8 @@ fn every_platform_deploys_to_staging_from_a_pull_request() {
                     opentide_schema::platforms::SPLUNK_MACROS_ADOPTS_BY_NAME,
                 ),
             ],
-            // Every name-keyed state adopts by name (#4383): no exception.
+            // Every name-keyed state adopts by name (#4383): no exception. An
+            // exception is a switch's name with the issue that turns it on.
             &[],
         ))
         .collect();
@@ -1001,21 +1002,8 @@ fn a_name_keyed_state_refuses_pull_request_creates_only_when_it_does_not_adopt()
     assert!(stale[0].starts_with("`A` adopts by name now"), "{stale:?}");
     let unknown = name_keyed_refusals(&[("A", true)], &[("Z", "#2")]);
     assert_eq!(unknown.len(), 1);
-    assert!(
-        unknown[0].starts_with("`Z` is in NAME_KEYED_ADOPTION_PENDING"),
-        "{unknown:?}"
-    );
+    assert!(unknown[0].starts_with("`Z` is an exception"), "{unknown:?}");
 }
-
-/// The built-in platforms that deploy but whose connector cannot yet retire a
-/// closed pull request's staging copy ([`retires_staged`]), each with the
-/// issue that adds it. Delete an entry when that issue's change merges, and
-/// this constant once it is empty: [`every_platform_retires_its_staging_copies`]
-/// fails on an entry whose platform already retires, or that names no built-in
-/// platform that deploys.
-///
-/// [`retires_staged`]: opentide_connectors::connector::Deployer::retires_staged
-const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[("carbon_black_cloud", "#4434")];
 
 /// What is wrong with `deploying` (each built-in platform that deploys, and
 /// whether its connector retires staging copies) against `pending`, the
@@ -1034,11 +1022,11 @@ fn staging_retire_gaps(deploying: &[(&str, bool)], pending: &[(&str, &str)]) -> 
     let stale = pending.iter().filter_map(|(id, why)| {
         match deploying.iter().find(|(platform, _)| platform == id) {
             Some((_, true)) => Some(format!(
-                "`{id}` retires its staging copies now: delete its entry ({why}) from RETIRES_STAGED_PENDING"
+                "`{id}` retires its staging copies now: delete its exception ({why})"
             )),
             Some((_, false)) => None,
             None => Some(format!(
-                "`{id}` is in RETIRES_STAGED_PENDING ({why}) but is not a built-in platform that deploys: delete its entry"
+                "`{id}` is an exception ({why}) but is not a built-in platform that deploys: delete its entry"
             )),
         }
     });
@@ -1064,7 +1052,10 @@ fn every_platform_retires_its_staging_copies() {
             (p.id, retires)
         })
         .collect();
-    let wrong = staging_retire_gaps(&deploying, RETIRES_STAGED_PENDING);
+    // Every built-in platform retires (#4423, #4434): no exception. An
+    // exception is a platform id with the issue that adds its retire, and the
+    // test fails once that platform retires.
+    let wrong = staging_retire_gaps(&deploying, &[]);
     assert!(
         wrong.is_empty(),
         "a platform of the registry (crates/opentide-schema/src/platforms.rs) cannot retire its pull-request staging copies:\n  {}",
@@ -1087,8 +1078,5 @@ fn a_staging_retire_gap_is_a_deploying_platform_that_does_not_retire_and_is_not_
     );
     let unknown = staging_retire_gaps(&[("a", true)], &[("z", "#2")]);
     assert_eq!(unknown.len(), 1);
-    assert!(
-        unknown[0].starts_with("`z` is in RETIRES_STAGED_PENDING"),
-        "{unknown:?}"
-    );
+    assert!(unknown[0].starts_with("`z` is an exception"), "{unknown:?}");
 }

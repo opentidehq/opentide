@@ -141,6 +141,9 @@ impl Sender<'_, '_> {
                 return Ok(Prep::Next);
             }
         }
+        if self.carbon_black_shared(platform, &tenant, rule, log) {
+            return Ok(Prep::Next);
+        }
         let result = RuleResult::new(platform, Some(&tenant), &rule.uuid, &rule.name);
         // A saved search that calls a macro that failed on this tenant is
         // not sent (splunk-macros-1.0, "Ordering").
@@ -207,6 +210,57 @@ impl Sender<'_, '_> {
                 Ok(Prep::Next)
             }
         }
+    }
+
+    /// Whether *rule* is refused on *tenant* of *platform* because its
+    /// block resolves to one watchlist on two tenants of one organization,
+    /// *tenant* one of them (`carbon_black_tenant_watchlist_shared`,
+    /// platform-carbon-black-cloud 1.10): the two would write one report, so
+    /// the rule is refused on both, before any write.
+    fn carbon_black_shared(
+        &mut self,
+        platform: &str,
+        tenant: &str,
+        rule: &opentide_compile::Rule,
+        log: &mut DeployLog<'_>,
+    ) -> bool {
+        use opentide_schema::objects::platform::carbon_black::{
+            TENANT_WATCHLIST_SHARED, shared_watchlist_message,
+        };
+        if PlatformId::parse(platform) != Some(PlatformId::CarbonBlackCloud) {
+            return false;
+        }
+        let tables = opentide_compile::plan::tenants(
+            self.compile.config,
+            &opentide_schema::platforms::PlatformKey::new(platform),
+        );
+        let Some(shared) = super::carbon_black::shared(
+            self.workspace,
+            tables,
+            &self.environment,
+            &rule.uuid,
+            tenant,
+        ) else {
+            return false;
+        };
+        let (message, _) = shared_watchlist_message(&shared);
+        self.failed = true;
+        tracing::error!(
+            detail = message.as_str(),
+            code = TENANT_WATCHLIST_SHARED,
+            uuid = rule.uuid.as_str(),
+            platform,
+            tenant,
+            "{TENANT_WATCHLIST_SHARED}"
+        );
+        log.refused(
+            platform,
+            tenant,
+            &rule.uuid,
+            &rule.name,
+            &format!("{TENANT_WATCHLIST_SHARED}: {message}"),
+        );
+        true
     }
 
     /// A HarfangLab YARA file's request (harfanglab-1.0 1.18, "YARA

@@ -3,4 +3,4 @@
   - `staging_retire_failed`: a delete the tenant refused, or a record that could not be read; the entry is kept for the next run, exit `1`
   - `staging_tip_unread`: the checkout is not the default-branch tip, or has uncommitted changes to the shards, configuration or rules; nothing is read or deleted
   - `change_merged`, `change_open`: the GitHub Actions event or `--change-states` says a `--closed-unmerged` change merged or is open; nothing is read or deleted
-  - Bitdefender GravityZone, SentinelOne, CrowdStrike Falcon, Google Security Operations, Graylog, Datadog, Exabeam, Sysdig, HarfangLab, Elastic, Splunk, Microsoft Sentinel and Microsoft Defender make the ownership check for now: the other platforms' entries are kept and logged as left (`ownership check not available`)
+  - Every built-in platform makes the ownership check: a platform plugin that cannot has its entries kept and logged as left (`ownership check not available`)
