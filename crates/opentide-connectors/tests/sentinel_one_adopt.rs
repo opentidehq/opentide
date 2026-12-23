@@ -966,7 +966,7 @@ fn the_delete_of_a_recorded_rule_the_console_lost_looks_it_up_when_it_names_its_
     );
     assert_eq!(outcome.events, [gone_event(STALE)]);
     assert!(outcome.gone());
-    // One carries it: it is deleted, and says so after the gone.
+    // One carries it: it is deleted, so no `rule_gone` (#4345).
     let run = Run::new();
     run.console.hold(HELD, UUID);
     run.console.hold(TWIN, OTHER_UUID);
@@ -982,7 +982,7 @@ fn the_delete_of_a_recorded_rule_the_console_lost_looks_it_up_when_it_names_its_
         ])
     );
     assert_eq!(outcome.remote_id, None);
-    assert_eq!(outcome.events, [gone_event(STALE), adopted(HELD)]);
+    assert_eq!(outcome.events, [adopted(HELD)]);
     assert_eq!(run.console.state().rules.keys().collect::<Vec<_>>(), [TWIN]);
 }
 

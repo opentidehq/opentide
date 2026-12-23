@@ -3768,8 +3768,8 @@ fn a_request_that_names_no_marker_creates_a_lost_definition_again_unlooked() {
 }
 
 /// A marked DELETION of a definition Graylog no longer holds looks it up by
-/// its marker (row 3b): the lost definition reported gone, then the copy
-/// found deleted in its place; none found is done, deleting nothing.
+/// its marker (row 3b): the copy found is deleted in its place, with no
+/// `rule_gone` (#4345); none found is done, deleting nothing.
 #[test]
 fn a_marked_deletion_of_a_lost_definition_deletes_the_marked_copy() {
     let request = DeployRequest::delete(FIRST)
@@ -3788,11 +3788,7 @@ fn a_marked_deletion_of_a_lost_definition_deletes_the_marked_copy() {
     let done = outcome.unwrap();
     assert_eq!(
         event_names(&done),
-        [
-            "rule_gone",
-            "graylog_rule_adopted",
-            "graylog_definition_deleted"
-        ]
+        ["graylog_rule_adopted", "graylog_definition_deleted"]
     );
     let deleted = requests.last().unwrap();
     assert_eq!(deleted.method.as_str(), "DELETE");
