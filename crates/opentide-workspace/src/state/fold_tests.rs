@@ -72,7 +72,7 @@ fn run(
     run_deriving(record, shard, answers, (release, tip), &|_, _, _| true)
 }
 
-/// [`run`], *derives* saying what production derives.
+/// [`run`], *derives* saying which addresses production derives.
 fn run_deriving(
     record: &mut DeploymentRecord,
     shard: &mut Shard,
@@ -92,7 +92,10 @@ fn run_deriving(
         },
         &|_, _| release,
         tip,
-        derives,
+        &|platform, tenant, copy| match copy {
+            ProductionCopy::Address(address) => derives(platform, tenant, address),
+            ProductionCopy::SysdigRule { .. } => true,
+        },
     )
     .expect("folds");
     record.validate().expect("a valid record");
@@ -1161,6 +1164,132 @@ fn a_harfanglab_binding_equal_to_the_uuid_never_replaces_the_shards_yara_id() {
         assert_eq!(record.duplicates.is_empty(), derives, "{expected:?}");
         if !derives {
             assert_eq!(record.duplicates["harfanglab"][T], [json!(UUID)]);
+        }
+    }
+}
+
+/// #4590 (deployment-state 1.42): a merged Sysdig binding takes the shard's
+/// place only when production deploys the rule under its name and as its
+/// kind. A change that took its rename back leaves the shard as it is, and
+/// its copy to the cleanup, whether that copy replaces the shard's rule or an
+/// older one.
+#[test]
+fn a_merged_sysdig_binding_production_does_not_deploy_leaves_the_shard() {
+    let production = |name: &'static str, tunes: bool| {
+        move |platform: &str, tenant: &str, copy: ProductionCopy<'_>| {
+            assert_eq!((platform, tenant), (sysdig::PLATFORM, T));
+            copy == ProductionCopy::SysdigRule {
+                name,
+                tuning: tunes,
+            }
+        }
+    };
+    for (old, name, tunes, moves) in [
+        ("10", "New", false, true),
+        ("10", "Former", false, false),
+        // The same name as the other kind is another rule.
+        ("10", "New", true, false),
+        ("9", "New", false, true),
+        ("9", "Former", false, false),
+    ] {
+        let case = format!("{old} {name} {tunes}");
+        let binding = SysdigBinding::new(
+            "20",
+            Recorded::new("New", [7]).replacing(Some(Replaced::new(old, "Older"))),
+        );
+        let former = sysdig_binding("10", "Former");
+        let mut record = record();
+        record
+            .bind_sysdig(T, &binding, change(1, 2))
+            .expect("binds");
+        let mut shard = shard();
+        shard.set_sysdig(T, &former).expect("sets");
+        let folded = fold(
+            &mut record,
+            &mut shard,
+            &|_| Merged::MergedIntoDefault,
+            &|_, _| true,
+            None,
+            &production(name, tunes),
+        )
+        .expect("folds");
+        record.validate().expect("a valid record");
+        let bound = shard.sysdig_binding(T).expect("bound");
+        let listed: Vec<&str> = record
+            .duplicates
+            .get(sysdig::PLATFORM)
+            .map(|tenants| tenants[T].iter().map(id_of).collect())
+            .unwrap_or_default();
+        if moves {
+            assert_eq!(bound, binding, "{case}");
+            assert!(listed.is_empty(), "{case}: {listed:?}");
+        } else {
+            assert_eq!(bound, former, "{case}");
+            assert!(
+                matches!(outcome(&folded), Outcome::Duplicate(_)),
+                "{case}: {folded:?}"
+            );
+            // The rule the copy was replacing is listed too, but for the
+            // shard's own.
+            let expected: &[&str] = if old == "9" { &["20", "9"] } else { &["20"] };
+            assert_eq!(listed, expected, "{case}");
+            assert!(record.displaced.is_empty(), "{case}");
+        }
+        assert_eq!(record.get(sysdig::PLATFORM, T), None, "{case}");
+    }
+}
+
+/// #4590 (deployment-state 1.42): a merged Sysdig binding production does not
+/// deploy stays with a change that has not merged, which alone still holds
+/// it; one production deploys moves whoever else holds it.
+#[test]
+fn a_dropped_sysdig_rename_stays_with_the_changes_that_did_not_merge() {
+    for (productions, confirmed) in [(false, true), (false, false), (true, true)] {
+        let case = format!("{productions} {confirmed}");
+        let binding = SysdigBinding::new(
+            "20",
+            Recorded::new("New", [7]).replacing(Some(Replaced::new("10", "Former"))),
+        );
+        let former = sysdig_binding("10", "Former");
+        let mut record = record();
+        for number in [1, 2] {
+            record
+                .bind_sysdig(T, &binding, change(number, number))
+                .expect("binds");
+        }
+        let mut shard = shard();
+        shard.set_sysdig(T, &former).expect("sets");
+        let folded = fold(
+            &mut record,
+            &mut shard,
+            &|change| match (change.number, confirmed) {
+                (1, true) => Merged::MergedIntoDefault,
+                (1, false) => Merged::Unknown,
+                _ => Merged::Open,
+            },
+            &|_, _| true,
+            Some(1),
+            &|_, _, _| productions,
+        )
+        .expect("folds");
+        record.validate().expect("a valid record");
+        let bound = shard.sysdig_binding(T).expect("bound");
+        if productions {
+            assert_eq!(bound, binding, "{case}");
+            assert_eq!(record.get(sysdig::PLATFORM, T), None, "{case}");
+        } else {
+            assert_eq!(bound, former, "{case}");
+            assert!(
+                matches!(outcome(&folded), Outcome::Kept),
+                "{case}: {folded:?}"
+            );
+            assert_eq!(record.get(sysdig::PLATFORM, T), Some("20"), "{case}");
+            assert_eq!(
+                record.changes[sysdig::PLATFORM][T],
+                [change(2, 2)],
+                "{case}"
+            );
+            assert!(record.duplicates.is_empty(), "{case}");
         }
     }
 }
