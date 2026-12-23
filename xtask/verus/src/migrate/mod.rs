@@ -25,7 +25,7 @@
 mod attr;
 mod body;
 mod convert;
-mod source;
+pub(crate) mod source;
 mod validate;
 mod world;
 

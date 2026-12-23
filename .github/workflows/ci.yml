@@ -1022,12 +1022,19 @@ jobs:
           persist-credentials: false
 
       # Without a specifications clone, --check would only compare the
-      # lockfile with the bundle.
+      # lockfile with the bundle. The clone is one commit deep and has no tags:
+      # the one the lockfile records (null: none) is fetched, for --check to
+      # hold it to the recorded commit. A tag that does not exist fails here.
       - name: Vocabulary and pin sync drift
         if: steps.bins.outputs.xtask == 'true' && needs.changes.outputs.vocab == 'true'
         env:
           OPENTIDE_SPECIFICATIONS_ROOT: ${{ github.workspace }}/specifications
-        run: target/debug/xtask vocab sync --check
+        run: |
+          tag=$(jq -r '.specifications_tag // empty' data/specifications.lock.json)
+          if [ -n "$tag" ]; then
+            git -C specifications fetch --no-tags --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
+          fi
+          target/debug/xtask vocab sync --check
 
       # It exits 2 without a checkout and 1 when fewer than 100 rows match a
       # field, so it cannot pass by not running.

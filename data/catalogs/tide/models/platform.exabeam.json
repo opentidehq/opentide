@@ -1,0 +1,451 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExabeamConfig",
+  "type": "object",
+  "properties": {
+    "contributors": {
+      "description": "Platform contributors.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "correlation": {
+      "description": "Required with two or more sequences; not allowed with one.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExabeamCorrelation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "delay": {
+      "description": "Evaluation delay, `7m` to `180m` (`3h`). Omitted: Exabeam's default of 7 minutes.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "email": {
+      "description": "Also send an email when the rule triggers.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExabeamEmail"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "enabled": {
+      "description": "Whether this platform block is active.",
+      "type": "boolean",
+      "default": false
+    },
+    "flags": {
+      "description": "Platform flags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "name": {
+      "description": "Platform-specific rule name.",
+      "type": "string",
+      "default": ""
+    },
+    "outcome": {
+      "description": "`alert` (an alert in Threat Center), `case`, or `none`. Default: `alert`.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "alert",
+            "case",
+            "none"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schedule": {
+      "description": "When the rule is active. Omitted: always.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ExabeamRecurrence"
+      }
+    },
+    "schema": {
+      "description": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.required": true
+    },
+    "sequences": {
+      "description": "One or more sequences, in the order the events happen. Each is a filter and a condition:\nany match, or a threshold.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExabeamSequence"
+      },
+      "minItems": 1,
+      "tide.template.required": true
+    },
+    "severity": {
+      "description": "`none`, `low`, `medium`, `high`, or `critical`. Derived from `response.alert_severity`\nwhen omitted.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "description": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+      "type": "string"
+    },
+    "suppression": {
+      "description": "Suppress repeated triggers.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExabeamSuppression"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tenants": {
+      "description": "Target tenant identifiers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "test_mode": {
+      "description": "Run the rule in test mode: it triggers and writes a `rule-trigger-test` event, with no\noutcome. Default: the tenant `test_mode`.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "sequences"
+  ],
+  "$defs": {
+    "ExabeamCorrelation": {
+      "type": "object",
+      "properties": {
+        "group_by": {
+          "description": "Up to three fields every sequence shares (the API's limit; the console allows more)",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "within": {
+          "description": "The window every sequence's condition must be met in: whole `m`, `h`, or `d`",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "within"
+      ]
+    },
+    "ExabeamDays": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      ]
+    },
+    "ExabeamEmail": {
+      "type": "object",
+      "properties": {
+        "attach_csv": {
+          "description": "Attach the matching events as CSV",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "recipients": {
+          "description": "One or more email addresses",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "subject": {
+          "description": "Email subject",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "recipients"
+      ]
+    },
+    "ExabeamRecurrence": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "description": "`week`: one or more weekday names (`monday` … `sunday`). `month`: day numbers 1–31. Not\nallowed otherwise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExabeamDays"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "every": {
+          "description": "`day`, `week`, `month`, or `days` (a range of weekdays)",
+          "type": "string",
+          "enum": [
+            "day",
+            "week",
+            "month",
+            "days"
+          ]
+        },
+        "first": {
+          "description": "`days` only: the first weekday of the range",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "Start time, UTC, `H:MMZ` or `HH:MMZ` (`8:00Z`, `08:00Z`)",
+          "type": "string"
+        },
+        "last": {
+          "description": "`days` only: the last weekday of the range",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_day": {
+          "description": "`month` only: also the last day of the month. A `month` recurrence has `days`,\n`last_day: true`, or both.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "End time, UTC, `H:MMZ` or `HH:MMZ`",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "every",
+        "from",
+        "to"
+      ]
+    },
+    "ExabeamSequence": {
+      "type": "object",
+      "properties": {
+        "group_by": {
+          "description": "One to three fields. A threshold is evaluated per value. With any match, the rule still\ntriggers on every matching event; to trigger once per value, also set `suppression.group_by`\nto these fields (Exabeam's granular suppression).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "Sequence name, shown in the console",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "query": {
+          "description": "A filter in the Exabeam Query Language, profile `rule`. Multiline in YAML.",
+          "type": "string",
+          "tide.template.multiline": true,
+          "tide.template.required": true
+        },
+        "threshold": {
+          "description": "The condition. Without it, the sequence triggers on any matching event.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExabeamThreshold"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "query"
+      ]
+    },
+    "ExabeamSuppression": {
+      "type": "object",
+      "properties": {
+        "for": {
+          "description": "Suppress repeated triggers for this long: whole `m`, `h`, `d`, or `w`",
+          "type": "string"
+        },
+        "group_by": {
+          "description": "One to three fields. Suppress per value instead of for the whole rule.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "for"
+      ]
+    },
+    "ExabeamThreshold": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "The field the function reads. Required except for `count`. `count` without a field counts\nevents.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "function": {
+          "description": "`count`, `unique_count`, `value`, `max`, `min`, `sum`, or `average`",
+          "type": "string",
+          "enum": [
+            "count",
+            "unique_count",
+            "value",
+            "max",
+            "min",
+            "sum",
+            "average"
+          ]
+        },
+        "operator": {
+          "description": "`more_than`, `less_than`, `in`, or `not_in`",
+          "type": "string",
+          "enum": [
+            "more_than",
+            "less_than",
+            "in",
+            "not_in"
+          ]
+        },
+        "value": {
+          "description": "`more_than` and `less_than`: a number (`count` and `unique_count`: a non-negative\ninteger). `in` and `not_in`: a non-empty list of strings or numbers.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExabeamValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "within": {
+          "description": "The window: whole `m`, `h`, or `d`",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "operator",
+        "within"
+      ]
+    },
+    "ExabeamValue": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExabeamValueItem"
+          }
+        }
+      ]
+    },
+    "ExabeamValueItem": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "number"
+        }
+      ]
+    }
+  }
+}

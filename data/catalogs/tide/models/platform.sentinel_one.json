@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SentinelOneConfig",
+  "type": "object",
+  "properties": {
+    "condition": {
+      "description": "Single-event or correlation query.",
+      "$ref": "#/$defs/SentinelOneCondition"
+    },
+    "contributors": {
+      "description": "Platform contributors.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "details": {
+      "description": "Overrides for name, description, severity, and expiration.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SentinelOneDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "enabled": {
+      "description": "Whether this platform block is active.",
+      "type": "boolean",
+      "default": false
+    },
+    "flags": {
+      "description": "Platform flags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "name": {
+      "description": "Platform-specific rule name.",
+      "type": "string",
+      "default": ""
+    },
+    "response": {
+      "description": "Threat verdict and network quarantine. Omitted means neither action is sent.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SentinelOneResponse"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema": {
+      "description": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.required": true
+    },
+    "status": {
+      "description": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+      "type": "string"
+    },
+    "tenants": {
+      "description": "Target tenant identifiers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "condition"
+  ],
+  "$defs": {
+    "SentinelOneCondition": {
+      "type": "object",
+      "properties": {
+        "cool_off": {
+          "description": "Renotify window (`30m`, `1h`). Intended to become `renotifyMinutes`. The current deployer\ndoes not convert it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "correlation": {
+          "description": "Required at deploy when `type` is `Correlation`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SentinelOneCorrelation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "single_event": {
+          "description": "Required at deploy when `type` is `Single Event`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SentinelOneSingleEvent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "description": "`Single Event` or `Correlation`.",
+          "type": "string",
+          "enum": [
+            "Single Event",
+            "Correlation"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "SentinelOneCorrelation": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "description": "Entity the sub-queries correlate on (`host`, `user`, …).",
+          "type": "string"
+        },
+        "match_in_order": {
+          "description": "Whether sub-queries must match in list order.",
+          "type": "boolean"
+        },
+        "sub_queries": {
+          "description": "Each item has `query` (S1QL) and `matches_required` (int).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SentinelOneSubQuery"
+          }
+        },
+        "time_window": {
+          "description": "Correlation window (`1h`, `30m`).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entity",
+        "match_in_order",
+        "time_window",
+        "sub_queries"
+      ]
+    },
+    "SentinelOneDetails": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "STAR description. Deploy uses the Tide rule `description` when omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiration": {
+          "description": "When set, the rule is `Temporary` and this value is the expiration. When omitted, the rule is\n`Permanent`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "STAR rule name. Deploy uses the Tide rule `name` when omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "description": "Sent as the STAR severity string. When omitted, deploy maps `response.alert_severity`:\n`Informational` and `Low` become `Low`; `Medium`, `High`, and `Critical` keep those names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SentinelOneResponse": {
+      "type": "object",
+      "properties": {
+        "network_quarantine": {
+          "description": "Quarantine the endpoint from the network.",
+          "type": "boolean"
+        },
+        "treat_as_threat": {
+          "description": "`false` is sent as `UNDEFINED`.",
+          "enum": [
+            false,
+            "Malicious",
+            "Suspicious"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "treat_as_threat",
+        "network_quarantine"
+      ]
+    },
+    "SentinelOneSingleEvent": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "description": "S1QL. Multiline. Sent as `queryType: events`.",
+          "type": "string",
+          "tide.template.multiline": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "query"
+      ]
+    },
+    "SentinelOneSubQuery": {
+      "type": "object",
+      "properties": {
+        "matches_required": {
+          "description": "Number of matches this sub-query needs within the correlation window.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "query": {
+          "description": "The sub-query, in S1QL.",
+          "type": "string",
+          "tide.template.multiline": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "query",
+        "matches_required"
+      ]
+    }
+  }
+}

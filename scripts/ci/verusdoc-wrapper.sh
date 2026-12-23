@@ -17,7 +17,8 @@
 # names `cargo verus` sets; xtask/verus/src/doc.rs); any other it hands to rustc as it is.
 # Third-party crates compile as ever.
 #
-# Environment: VERUS_DIR, the release's directory (the one with `libvstd.rlib`).
+# Environment: VERUS_DIR, the release's directory (the one with `libvstd.rlib`), and
+# VERUSDOC_SOURCES, the workspace rustdoc reads when it is not the one cargo runs in (below).
 #   cargo calls   <this> <rustc> <rustc's arguments>     (RUSTC_WORKSPACE_WRAPPER)
 #   and           <this> <rustdoc's arguments>           (RUSTDOC)
 set -euo pipefail
@@ -72,7 +73,13 @@ for attr in 'feature(stmt_expr_attributes)' 'feature(negative_impls)' 'feature(r
   attrs+=("-Zcrate-attr=${attr}")
 done
 
-# `--cfg verusdoc` hides the few consts whose ghost-mode body calls proof code (an `ensures`, a
-# lemma): rustdoc evaluates every const it documents, and such a body is not const (E0015).
+# rustdoc evaluates every const it documents, and the ghost-mode body of an `exec const … ensures`
+# calls proof code (E0015): rustdoc alone reads those files from the copy of the workspace that
+# `cargo xtask verusdoc` rewrote them in (xtask/verus/src/doc/consts.rs). Cargo names a crate's
+# root from the workspace's root, where it runs rustdoc, so the copy's root is where to run it.
+if [[ -n "${VERUSDOC_SOURCES:-}" ]]; then
+  cd "${VERUSDOC_SOURCES}"
+fi
+
 VERUSDOC=1 RUSTC_BOOTSTRAP=1 exec rustdoc "${args[@]}" \
-  --cfg verus_keep_ghost --cfg verus_keep_ghost_body --cfg verusdoc "${attrs[@]}"
+  --cfg verus_keep_ghost --cfg verus_keep_ghost_body "${attrs[@]}"
