@@ -1,0 +1,74 @@
+{#- Azure Pipelines: `opentide-staging-cleanup.yml`, the staging cleanup
+    (deployment-state CI requirement 10), written with the staging job. A
+    pipeline of its own: create it from this file in Azure DevOps; its
+    schedule never starts the deploy pipeline. -#}
+{% import "scripts.sh.j2" as sh %}
+{% set identity = 'git config user.email "azure-pipelines@opentide.local"\ngit config user.name "azure-pipelines"' %}
+{% set secrets = credentials + ["OPENTIDE_PUSH_URL"] %}
+[[ cleanup_header ]]trigger: none
+pr: none
+
+# Every day: every staging copy no open or merged pull request holds, and
+# every id a record lists under displaced or duplicates, is deleted. Azure
+# runs no job when a pull request closes, so the schedule is the cleanup.
+schedules:
+  - cron: "[[ cleanup_cron ]]"
+    displayName: opentide staging cleanup
+    branches:
+      include:
+        - [[ branch | scalar(10) ]]
+    always: true
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+{% if variable_groups %}
+{% for group in variable_groups %}
+  - group: [[ group | scalar(4) ]]
+{% endfor %}
+  - name: OPENTIDE_REPO_ROOT
+    value: $(Build.SourcesDirectory)
+  - name: OPENTIDE_DEFAULT_BRANCH
+    value: [[ branch | scalar(10) ]]
+  - name: OPENTIDE_VERSION
+    value: [[ version_json ]]
+{% else %}
+  OPENTIDE_REPO_ROOT: $(Build.SourcesDirectory)
+  OPENTIDE_DEFAULT_BRANCH: [[ branch | scalar(4) ]]
+  OPENTIDE_VERSION: [[ version_json ]]
+{% endif %}
+
+# A deployment job on the staging environment, as the staging deploy is: an
+# Exclusive Lock check on `staging` (Pipelines, Environments, staging,
+# Approvals and checks) makes a cleanup and a staging deploy wait for each
+# other.
+jobs:
+  - deployment: staging_cleanup
+    displayName: Delete closed pull requests' staging copies
+    environment: staging
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - download: none
+            - checkout: self
+              persistCredentials: true
+              fetchDepth: 0
+            - task: UsePythonVersion@0
+              inputs:
+                versionSpec: '[[ python ]]'
+            - script: [[ pip ]]
+              displayName: Install opentide
+            - script: |
+                set -e
+                set -- [[ secrets | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                [[ identity | indent(16) ]]
+                [[ sh.azure_push_setup() | indent(16) ]]
+                [[ sh.cleanup_tip(branch) | indent(16) ]]
+                [[ sh.deploy_then_publish(staging_retire, "opentide_push HEAD:" ~ branch, "git fetch origin " ~ branch, "The staging cleanup", "ci: staging cleanup [skip ci]") | indent(16) ]]
+              displayName: Delete the staging copies and publish the records
+              env:
+{% for name in secrets %}
+                [[ name | scalar(16) ]]: $([[ name ]])
+{% endfor %}

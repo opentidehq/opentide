@@ -693,7 +693,7 @@ A record side that does not read fails the command (exit `1`); nothing is guesse
 
 ### deploy retire-staging
 
-Deletes the staging copies of pull or merge requests that closed without merging, from the inflight id records a pull-request run wrote ([Pull-request runs: the inflight id record](#pull-request-runs-the-inflight-id-record)), and every id a record lists under `displaced` or `duplicates`. It is the staging cleanup of the deployment-state specification ("Closed without merging"): run it with the staging tenants' credentials, then commit and push what it changed under `.opentide/inflight/`. It writes no shard and deploys nothing. The CI job that runs it is planned in #4228 (slice D).
+Deletes the staging copies of pull or merge requests that closed without merging, from the inflight id records a pull-request run wrote ([Pull-request runs: the inflight id record](#pull-request-runs-the-inflight-id-record)), and every id a record lists under `displaced` or `duplicates`. It is the staging cleanup of the deployment-state specification ("Closed without merging"): run it with the staging tenants' credentials, then commit and push what it changed under `.opentide/inflight/`. It writes no shard and deploys nothing. The `staging_cleanup` job that [`setup ci`](./setup.md#setup-ci) writes runs it and publishes the records ([Staging cleanup](../usage/workflows/ci-cd.md#staging-cleanup)).
 
 ```bash
 opentide deploy retire-staging --closed-unmerged 41

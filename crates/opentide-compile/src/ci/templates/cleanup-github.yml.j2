@@ -1,0 +1,68 @@
+{#- GitHub Actions: `.github/workflows/opentide-staging-cleanup.yml`, the
+    staging cleanup (deployment-state CI requirement 10), written with the
+    staging job. A workflow of its own: a closed pull request and its
+    schedule never start the deploy pipeline's jobs. -#}
+{% import "scripts.sh.j2" as sh %}
+{% set identity = 'git config user.name "github-actions[bot]"\ngit config user.email "github-actions[bot]@users.noreply.github.com"' %}
+[[ cleanup_header ]]name: opentide staging cleanup
+
+# A pull request closed without merging: its staging copies are deleted.
+# Every day, and by hand: every copy no open or merged pull request holds,
+# and every id a record lists under displaced or duplicates, is deleted.
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - [[ branch ]]
+  schedule:
+    - cron: "[[ cleanup_cron ]]"
+  workflow_dispatch:
+
+# contents: write publishes the inflight records to [[ branch ]];
+# pull-requests: read reads the closed pull request.
+permissions:
+  contents: write
+  pull-requests: read
+
+env:
+  OPENTIDE_REPO_ROOT: ${{ github.workspace }}
+  OPENTIDE_DEFAULT_BRANCH: [[ branch | scalar(2) ]]
+  [[ version_entry ]]
+
+jobs:
+  staging_cleanup:
+    name: Staging cleanup
+    runs-on: ubuntu-latest
+    # A merged pull request is the production job's; a fork's never deployed
+    # to staging (deploy_staging skips it) and gets no secrets.
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository) }}
+    environment: staging
+    # The staging job's lock: a cleanup and a staging deploy never write one
+    # tenant or one record at once.
+    concurrency:
+      group: opentide-deploy-staging
+      cancel-in-progress: false
+      queue: max
+{% if credentials %}
+    env:
+{% for name in credentials %}
+      [[ name | scalar(6) ]]: ${{ secrets.[[ name ]] }}
+{% endfor %}
+{% endif %}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: [[ branch ]]
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "[[ python ]]"
+      - run: [[ pip ]]
+      - name: Delete closed pull requests' staging copies and publish the records
+        env:
+          CLOSED_UNMERGED: ${{ github.event.pull_request.number }}
+        run: |
+          [[ identity | indent(10) ]]
+          [[ sh.cleanup_tip(branch) | indent(10) ]]
+          [[ sh.deploy_then_publish(staging_retire ~ '${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"}', 'git push origin "HEAD:' ~ branch ~ '"', "git fetch origin " ~ branch, "The staging cleanup", "ci: staging cleanup [skip ci]") | indent(10) ]]

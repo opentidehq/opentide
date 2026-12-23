@@ -387,14 +387,19 @@ fn gitlab_writes_a_merge_request_job_that_posts_a_note() {
         Some("$CI_PIPELINE_SOURCE == \"merge_request_event\"")
     );
     assert!(last.get("when").is_none());
-    // The three `[skip deploy]` rules come first, each `never`.
+    // A schedule (the staging cleanup's) starts it never; the three
+    // `[skip deploy]` rules come next, each `never`.
     let skips: Vec<&str> = rules
         .iter()
         .filter(|rule| rule.get("when").and_then(Json::as_str) == Some("never"))
         .filter_map(|rule| rule.get("if").and_then(Json::as_str))
         .collect();
-    assert_eq!(skips.len(), 3, "{skips:?}");
-    assert!(skips.iter().all(|rule| rule.contains("skip")));
+    assert_eq!(skips.len(), 4, "{skips:?}");
+    assert_eq!(
+        skips[0],
+        "$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_STAGING_CLEANUP == \"true\""
+    );
+    assert!(skips[1..].iter().all(|rule| rule.contains("skip")));
     let script = job.get("script").unwrap().as_array().unwrap();
     assert_eq!(script.len(), 5, "{text}");
     let run = script[4].as_str().unwrap();
@@ -443,8 +448,11 @@ fn a_gitlab_schedule_starts_no_backtest_job() {
         .unwrap();
     assert_eq!(
         rules[0].get("if").and_then(Json::as_str),
-        // Neither a schedule nor a drift pipeline run by hand starts it.
-        Some("$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\"")
+        // Neither a schedule nor a drift or cleanup pipeline run by hand
+        // starts it.
+        Some(
+            "$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\" || $OPENTIDE_STAGING_CLEANUP == \"true\""
+        )
     );
     assert_eq!(rules[0].get("when").and_then(Json::as_str), Some("never"));
 }

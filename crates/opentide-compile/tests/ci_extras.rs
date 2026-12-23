@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use opentide_compile::Json;
 use opentide_compile::ci::{
     Options, Provider, RegionError, USER_BEGIN, USER_END, app_token, dropped_jobs, render,
-    user_region,
+    render_cleanup, user_region,
 };
 
 fn options(provider: Provider) -> Options {
@@ -794,4 +794,131 @@ fn the_deploy_jobs_record_deployments_in_environments() {
     // GitLab already had its environments, and the others have none.
     let gitlab = render(&self::options(Provider::GitLab)).unwrap();
     assert!(gitlab.contains("environment:"));
+}
+
+/// The staging cleanup (deployment-state CI requirement 10) on GitHub: a
+/// workflow of its own, started by a pull request closed without merging (a
+/// fork's excluded) and by a schedule, holding the staging job's lock, with
+/// write access to contents and read access to pull requests.
+#[test]
+fn the_github_staging_cleanup_runs_for_closed_unmerged_pull_requests() {
+    let options = options(Provider::GitHub);
+    let (path, text) = render_cleanup(&options).unwrap().unwrap();
+    assert_eq!(path, ".github/workflows/opentide-staging-cleanup.yml");
+    let root = data(&text);
+    let on = root.get("on").unwrap();
+    assert_eq!(
+        on.get("pull_request")
+            .and_then(|event| event.get("types"))
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(Json::as_str)
+            .collect::<Vec<_>>(),
+        ["closed"]
+    );
+    assert!(on.get("schedule").is_some() && on.get("push").is_none());
+    let permissions = root.get("permissions").unwrap();
+    assert_eq!(
+        permissions.get("contents").and_then(Json::as_str),
+        Some("write")
+    );
+    assert_eq!(
+        permissions.get("pull-requests").and_then(Json::as_str),
+        Some("read")
+    );
+    let job = root
+        .get("jobs")
+        .and_then(|jobs| jobs.get("staging_cleanup"))
+        .unwrap();
+    assert_eq!(
+        job.get("if").and_then(Json::as_str),
+        Some(
+            "${{ github.event_name != 'pull_request' || (!github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository) }}"
+        )
+    );
+    assert_eq!(
+        job.get("environment").and_then(Json::as_str),
+        Some("staging")
+    );
+    let pipeline = data(&render(&options).unwrap());
+    let staging = pipeline
+        .get("jobs")
+        .and_then(|jobs| jobs.get("deploy_staging"))
+        .unwrap();
+    assert_eq!(job.get("concurrency"), staging.get("concurrency"));
+    // No job of the deploy pipeline runs on `closed`.
+    let types = pipeline
+        .get("on")
+        .and_then(|on| on.get("pull_request"))
+        .and_then(|event| event.get("types"));
+    assert!(types.is_none(), "{types:?}");
+}
+
+/// On GitLab a job only its schedule starts, alone, in the staging job's
+/// resource group; on Azure a scheduled pipeline whose job deploys to the
+/// staging environment. Without the staging job there is none.
+#[test]
+fn the_gitlab_and_azure_staging_cleanups_run_on_a_schedule() {
+    let gitlab = data(&render(&self::options(Provider::GitLab)).unwrap());
+    let cleanup = gitlab.get("staging_cleanup").unwrap();
+    let rules = cleanup.get("rules").and_then(Json::as_array).unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(
+        rules[0].get("if").and_then(Json::as_str),
+        Some(
+            "($CI_PIPELINE_SOURCE == \"schedule\" || $CI_PIPELINE_SOURCE == \"web\") && $OPENTIDE_STAGING_CLEANUP == \"true\" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+        )
+    );
+    assert_eq!(
+        cleanup.get("resource_group"),
+        gitlab.get("deploy_staging").unwrap().get("resource_group")
+    );
+    for (name, job) in gitlab.as_object().unwrap() {
+        let Some(first) = job
+            .get("rules")
+            .and_then(Json::as_array)
+            .and_then(|rules| rules.first())
+        else {
+            continue;
+        };
+        if name == "staging_cleanup" || name == "workflow" {
+            continue;
+        }
+        assert!(
+            first
+                .get("if")
+                .and_then(Json::as_str)
+                .is_some_and(|rule| rule.contains("$OPENTIDE_STAGING_CLEANUP == \"true\""))
+                && first.get("when").and_then(Json::as_str) == Some("never"),
+            "{name} runs in the cleanup's pipeline"
+        );
+    }
+
+    let (path, text) = render_cleanup(&self::options(Provider::Azure))
+        .unwrap()
+        .unwrap();
+    assert_eq!(path, "opentide-staging-cleanup.yml");
+    let azure = data(&text);
+    assert_eq!(azure.get("trigger").and_then(Json::as_str), Some("none"));
+    assert_eq!(azure.get("pr").and_then(Json::as_str), Some("none"));
+    let job = &azure.get("jobs").and_then(Json::as_array).unwrap()[0];
+    assert_eq!(job_id(job), "staging_cleanup");
+    assert_eq!(
+        job.get("environment").and_then(Json::as_str),
+        Some("staging")
+    );
+    let script = steps(job)
+        .iter()
+        .filter_map(|step| step.get("script").and_then(Json::as_str))
+        .find(|script| script.contains("retire-staging"))
+        .unwrap();
+    assert!(script.contains("opentide_push HEAD:main"), "{script}");
+
+    for provider in [Provider::GitHub, Provider::Azure, Provider::GitLab] {
+        let mut options = self::options(provider);
+        options.staging = false;
+        assert!(render_cleanup(&options).unwrap().is_none());
+        assert!(!render(&options).unwrap().contains("staging_cleanup"));
+    }
 }

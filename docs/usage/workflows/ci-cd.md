@@ -87,6 +87,18 @@ The staging deploy records the ids it creates in the inflight records, not in th
 
 The job therefore pushes to the default branch on every forge. On GitHub, `deploy_staging` has `permissions: contents: write` and `pull-requests: read`, and does not run for a pull request from a fork (`github.event.pull_request.head.repo.full_name == github.repository`), which gets no secrets and cannot push; its push to a protected default branch needs the same exception as `inflight_shards`. On GitLab it pushes as the other committing jobs do ([below](#gitlab-write-back-credentials)), and on Azure through `opentide_push` ([below](#azure-write-back-credentials)), with the same credentials. The deploy and the publish run one at a time across pull requests, under the staging lock (`opentide-deploy-staging` on GitHub, `resource_group` on GitLab).
 
+### Staging cleanup
+
+A pull request that closes without merging leaves its staging copies on the staging tenants. The `staging_cleanup` job runs [`opentide deploy retire-staging`](../../cli/deploy.md#deploy-retire-staging) with the staging credentials to delete them, then publishes the records it changed as `ci: staging cleanup [skip ci]`, the way `deploy_staging` does ([Staging records](#staging-records)): only the three inflight folders, rebased and retried, with the same `staging_record_unpublished` and `inflight_record_ignored` failures. A cleanup whose retire failed still publishes what it changed, and fails with the retire's exit status. It runs on the fetched tip of the default branch, which `retire-staging` requires, under the staging lock, so it never runs at the same time as a staging deploy. `opentide setup ci` writes it with the staging job, and `--no-staging` removes it.
+
+| Forge | Where | When |
+|---|---|---|
+| GitHub | `.github/workflows/opentide-staging-cleanup.yml`, a workflow of its own, so no job of the deploy pipeline runs when a pull request closes | A pull request into the default branch closed without merging (`--closed-unmerged <number>`; a merged pull request is the production job's, and a fork's never deployed to staging); every day at `37 4 * * *` (UTC); and by hand (**Run workflow**). It has `permissions: contents: write` and `pull-requests: read`, the `staging` environment, and the `opentide-deploy-staging` concurrency group |
+| GitLab | The `staging_cleanup` job in `.gitlab-ci.yml` | A pipeline schedule on the default branch with the variable `OPENTIDE_STAGING_CLEANUP=true` (CI/CD > Schedules; the file's header suggests `37 4 * * *`), or a pipeline run by hand on the default branch with that variable. Such a pipeline runs that job alone. It holds `deploy_staging`'s `resource_group` |
+| Azure | `opentide-staging-cleanup.yml`, a pipeline of its own: create it in Azure DevOps | Every day at `37 4 * * *` (UTC). A deployment job on the `staging` environment, whose Exclusive Lock check makes it wait for a staging deploy; it pushes through `opentide_push` ([below](#azure-write-back-credentials)) |
+
+GitLab and Azure run no job when a merge request or pull request closes, so their cleanup is the schedule. A scheduled run names no change: it deletes every staging copy that no open or merged change holds, and every id a record lists under `displaced` or `duplicates`, after the ownership check. Asking the forge which recorded changes closed (`--change-states`) is tracked separately; until then a copy whose change merged into another base, or that the forge alone would call closed, is left. On GitHub the `closed` event covers the usual case.
+
 ### Tenant configuration on pull requests
 
 Live query validation and the staging deploy send platform credentials to the tenant URLs in `.opentide/configurations`, and a pull request can change that directory. The step that runs them therefore first deletes `.opentide/configurations`, fetches the default branch, and checks the directory out again from it. The fetch is shallow only when the checkout already is, so the full-history staging checkout stays complete and the deploy can still find the pull request's merge base. On GitLab the jobs fetch `$CI_DEFAULT_BRANCH` and install `git`. On Azure they check out with `persistCredentials: true` so the fetch can authenticate. On GitHub, `opentide validate --strict` and `opentide lint --strict` run before that step, against the pull request's own configuration; GitLab and Azure run them in a separate job that keeps it.
@@ -277,7 +289,7 @@ Use it only for a change that leaves what each rule deploys unchanged. The next 
 
 ### GitLab write-back credentials
 
-The GitLab jobs that commit (`deploy_production`, its `after_script`, `deploy_staging`, `inflight_shards` and `inflight_prune`) push to an explicit URL, not to `origin`:
+The GitLab jobs that commit (`deploy_production`, its `after_script`, `deploy_staging`, `staging_cleanup`, `inflight_shards` and `inflight_prune`) push to an explicit URL, not to `origin`:
 
 ```bash
 git push "${OPENTIDE_PUSH_URL:-https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git}" "HEAD:$CI_DEFAULT_BRANCH"
@@ -295,7 +307,7 @@ To push with a deploy key: generate a key pair, add the public key under **Setti
 
 ### Azure write-back credentials
 
-The Azure steps that commit (the production write-back, the staging deploy, `inflight_shards` and `inflight_prune`) push through a small function the step defines, `opentide_push`. With no pipeline variable it pushes to `origin`, with the build service token the checkout keeps (`persistCredentials: true`): the build service needs **Contribute**, and on a default branch protected by a branch policy it needs **Bypass policies when pushing** too, a permission broader than these jobs need. Set the secret pipeline variable `OPENTIDE_PUSH_URL` to push with a credential of your own instead:
+The Azure steps that commit (the production write-back, the staging deploy, the staging cleanup, `inflight_shards` and `inflight_prune`) push through a small function the step defines, `opentide_push`. With no pipeline variable it pushes to `origin`, with the build service token the checkout keeps (`persistCredentials: true`): the build service needs **Contribute**, and on a default branch protected by a branch policy it needs **Bypass policies when pushing** too, a permission broader than these jobs need. Set the secret pipeline variable `OPENTIDE_PUSH_URL` to push with a credential of your own instead:
 
 | Variable | Type | What it does |
 |----------|------|--------------|

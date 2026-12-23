@@ -1073,14 +1073,50 @@ fn drift_file_removal(
     root: &Path,
     options: &ci::Options,
 ) -> Result<Vec<String>, Box<Report>> {
-    let Some(path) = options.provider.drift_path() else {
+    own_file_removal(
+        stage,
+        args,
+        root,
+        options.provider.drift_path(),
+        options.drift,
+    )
+}
+
+/// What `--no-staging` removes: the staging cleanup's own file (GitHub,
+/// Azure), when opentide generated it; as [`drift_file_removal`].
+fn cleanup_file_removal(
+    stage: &stage::Stage,
+    args: &CiArgs,
+    root: &Path,
+    options: &ci::Options,
+) -> Result<Vec<String>, Box<Report>> {
+    own_file_removal(
+        stage,
+        args,
+        root,
+        options.provider.cleanup_path(),
+        options.staging,
+    )
+}
+
+/// The removal of a file of its own opentide writes beside the pipeline
+/// (`path`) when the run no longer `wanted` it; a file there that opentide
+/// did not write refuses a run that wants it, and is never removed.
+fn own_file_removal(
+    stage: &stage::Stage,
+    args: &CiArgs,
+    root: &Path,
+    path: Option<&str>,
+    wanted: bool,
+) -> Result<Vec<String>, Box<Report>> {
+    let Some(path) = path else {
         return Ok(Vec::new());
     };
     let ours = files::read_text(stage, &root.join(path))
         .ok()
         .flatten()
         .map(|text| generated(&text));
-    match (options.drift, ours) {
+    match (wanted, ours) {
         (true, Some(false)) => Err(Box::new(Report::error(
             COMMAND,
             format!(
@@ -1362,6 +1398,36 @@ fn pipeline_branch(
     }
 }
 
+/// The files of their own opentide writes beside the pipeline (GitHub,
+/// Azure): the nightly drift run's and the staging cleanup's, written whole,
+/// as opentide owns them; `--stdout` prints only the pipeline. The cleanup
+/// belongs to the staging job, so it is written only with the pipeline
+/// (`pipeline_written`): a pipeline the user owns keeps no cleanup of ours.
+fn own_files(
+    args: &CiArgs,
+    root: &Path,
+    options: &ci::Options,
+    pipeline_written: bool,
+    files: &mut Vec<(String, Option<Vec<u8>>, bool)>,
+) -> Result<(), Box<Report>> {
+    let fail = |error: ci::RenderError| Box::new(Report::error(COMMAND, error.to_string()));
+    let cleanup = if pipeline_written || args.stdout {
+        ci::render_cleanup(options).map_err(fail)?
+    } else {
+        None
+    };
+    let rendered = [ci::render_drift(options).map_err(fail)?, cleanup];
+    for (path, text) in rendered.into_iter().flatten() {
+        let target = root.join(path);
+        files.push((
+            path.to_owned(),
+            (!args.stdout).then(|| text.into_bytes()),
+            target.exists(),
+        ));
+    }
+    Ok(())
+}
+
 /// `setup ci`: everything but the writing.
 pub(crate) fn prepare(
     stage: &stage::Stage,
@@ -1430,19 +1496,10 @@ pub(crate) fn prepare(
     let rendered = text.clone();
     let bytes = written_bytes(args, pipeline, &region, before, text, &mut warnings);
     let mut files = vec![(pipeline.to_owned(), bytes, exists)];
-    let removals = drift_file_removal(stage, args, root, &options)?;
-    // The nightly drift run's own file (GitHub, Azure): written whole, as
-    // opentide owns it; `--stdout` prints only the pipeline.
-    if let Some((path, text)) = ci::render_drift(&options)
-        .map_err(|error| Box::new(Report::error(COMMAND, error.to_string())))?
-    {
-        let target = root.join(path);
-        files.push((
-            path.to_owned(),
-            (!args.stdout).then(|| text.into_bytes()),
-            target.exists(),
-        ));
-    }
+    let mut removals = drift_file_removal(stage, args, root, &options)?;
+    removals.extend(cleanup_file_removal(stage, args, root, &options)?);
+    let pipeline_written = files[0].1.is_some();
+    own_files(args, root, &options, pipeline_written, &mut files)?;
     if let Some(promotion) = promotion
         && let Some(content) = promotion.content
     {
@@ -1755,12 +1812,20 @@ fn stdout_report(args: &CiArgs, root: &Path, cx: &Context<'_>) -> Report {
 
 /// What a written file is for, as the summary lists it.
 fn purpose(path: &str) -> &'static str {
-    const PURPOSES: [(&str, &str); 5] = [
+    const PURPOSES: [(&str, &str); 7] = [
         (
             ".github/workflows/opentide-drift.yml",
             "GitHub Actions nightly drift run",
         ),
         ("opentide-drift.yml", "Azure Pipelines nightly drift run"),
+        (
+            ".github/workflows/opentide-staging-cleanup.yml",
+            "GitHub Actions staging cleanup",
+        ),
+        (
+            "opentide-staging-cleanup.yml",
+            "Azure Pipelines staging cleanup",
+        ),
         (".github/workflows/", "GitHub Actions pipeline"),
         (".gitlab-ci.yml", "GitLab CI pipeline"),
         ("azure-pipelines", "Azure Pipelines pipeline"),
