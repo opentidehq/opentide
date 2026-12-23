@@ -2253,7 +2253,9 @@ fn retire_steps(old: &Replaced) -> Vec<String> {
 /// desired policy, read back; only then is the old rule retired: out of
 /// every policy that holds it, then deleted, and `replaces` dropped. A step
 /// that fails after the create is [`DEPLOY_PARTIAL`], and the next deploy
-/// finishes the replacement ([`finish`]).
+/// finishes the replacement ([`finish`]). A run that keeps the bound rule
+/// (row 3c) replaces no rule to disable by one it would create
+/// ([`keep_disabled`]).
 async fn replace(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -2279,6 +2281,9 @@ async fn replace(
     };
     if copy.is_none() {
         check_name(client, rule, Some(&old.id)).await?;
+    }
+    if let Some(event) = client.kept.filter(|_| rule.disable && copy.is_none()) {
+        return keep_disabled(client, event, rule, &old, outcome).await;
     }
     let targets = replacement_targets(client, rule).await?;
     let mut todo: Vec<String> = targets
@@ -2329,6 +2334,60 @@ async fn replace(
         .run(client, rule, &mut steps, outcome)
         .await
         .map_err(|failure| steps.unfinished(failure, true))
+}
+
+/// A rule to disable that row 3c would replace by creating a rule in no policy,
+/// which the run could not record (sysdig-1.26; deployment-state 1.35, row
+/// 3c): none is created, and the name has been checked free. With no
+/// replacement pending, *old* is the rule deployment state binds: nothing is
+/// written. With one pending, *old* is the rule an earlier run of this change
+/// made: it leaves its policies under the name it holds. A tuning leaves none:
+/// the policies that hold its name hold the rule it tunes.
+async fn keep_disabled(
+    client: &Client<'_>,
+    event: &'static str,
+    rule: &RuleDeploy,
+    old: &Replaced,
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    let change = if old.name == rule.name {
+        "no longer a tuning".to_owned()
+    } else {
+        format!("renamed to '{}'", rule.name)
+    };
+    let detail = match outcome.replaces.clone() {
+        None => format!(
+            "the rule is disabled and {change}, and this run cannot persist state, so it keeps \
+             rule {} ('{}'), which deployment state binds: nothing was written; the production \
+             run retires it after merge",
+            old.id, old.name
+        ),
+        Some(bound) => {
+            let done = if old.tuning {
+                "nothing was written".to_owned()
+            } else {
+                let held = RuleDeploy {
+                    name: old.name.clone(),
+                    tuning: false,
+                    ..rule.clone()
+                };
+                let recorded = rule
+                    .recorded
+                    .as_ref()
+                    .map_or(&[][..], |recorded| recorded.policies.as_slice());
+                reconcile(client, &held, recorded, outcome).await?;
+                format!("it disables rule {} ('{}') instead", old.id, old.name)
+            };
+            format!(
+                "the rule is disabled and {change}, and this run cannot persist state, so it \
+                 creates no further rule: {done}; it keeps rule {} ('{}'), which deployment \
+                 state binds, and the production run retires it after merge",
+                bound.id, bound.name
+            )
+        }
+    };
+    outcome.warnings.push(Warning { event, detail });
+    Ok(())
 }
 
 /// Finishes the replacement pending in *outcome* (the recorded binding's

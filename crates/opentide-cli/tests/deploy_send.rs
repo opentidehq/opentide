@@ -13388,6 +13388,86 @@ fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
     }
 }
 
+/// Row 3c, a rule renamed and disabled at once (#4341, sysdig-1.1 1.26,
+/// deployment-state 1.35): the pull request's run, repeated, creates no rule
+/// and writes nothing, to the tenant or to state. The production run creates
+/// the rule under its new name, in no policy, and retires 42.
+#[test]
+fn sysdig_a_pull_request_disable_of_a_renamed_rule_creates_nothing() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000343";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("DISABLED"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let committed = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    for _ in 0..2 {
+        let captured = Buffer::default();
+        let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+        let layer = LogLayer::new(
+            Config {
+                debug: false,
+                quiet: false,
+                json_lines: true,
+            },
+            sink,
+            Redactor::new(Vec::new(), Vec::new()),
+            || "12:00:00".to_owned(),
+        );
+        let (sent, err) = tracing::subscriber::with_default(subscriber(layer), || {
+            deploy(
+                ws.path(),
+                "sysdig",
+                &env,
+                &opentide_connectors::builtin(),
+                0,
+            )
+        });
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("deployment_state_shard_kept"), "{log}");
+        assert_eq!(stand.rules(), ["42"]);
+        assert_eq!(stand.holding("Old rule"), ["102"]);
+        assert_eq!(shard_of(ws.path(), uuid), committed);
+        assert_eq!(record_of(ws.path(), uuid), "");
+    }
+    let writes: Vec<String> = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    assert!(writes.is_empty(), "{writes:?}");
+
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["43"]);
+    assert!(stand.holding("Old rule").is_empty());
+    assert!(stand.holding("Recorded rule").is_empty());
+    let shard = shard_of(ws.path(), uuid);
+    for bound in [r#""id": "43""#, r#""policies": []"#] {
+        assert!(shard.contains(bound), "{bound}: {shard}");
+    }
+    assert!(!shard.contains("replaces"), "{shard}");
+}
+
 /// Row 3c, rerun (#4232): the pull request's run is repeated from the shard as
 /// committed, which still binds rule 42. It finds rule 43, which the first run
 /// created, by its marker: no second `POST`, no `sysdig_rule_name_taken`. The
