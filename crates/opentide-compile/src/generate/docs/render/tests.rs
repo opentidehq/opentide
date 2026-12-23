@@ -5,6 +5,7 @@ use super::super::platforms::KQL;
 use super::super::settings::{CodeSetting, Setting, SettingTable};
 use super::*;
 use StatusStrategy::{Deletion, Disablement, Preview, Release};
+use opentide_schema::vocab::technique;
 
 fn definition(name: &str, strategy: StatusStrategy) -> StatusDefinition {
     StatusDefinition {
