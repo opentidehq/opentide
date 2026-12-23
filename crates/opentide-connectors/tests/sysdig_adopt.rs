@@ -1016,6 +1016,37 @@ fn a_kept_rename_takes_the_marked_rule_and_keeps_the_old_one() {
     assert_eq!(stand.policy_names(), [OLD, NAME]);
 }
 
+/// sysdig-1.1 1.29: the record binds another open change's copy, 43 or 44,
+/// made before production moved on to 42. A rename to the marked rule 43 is
+/// made when 43 is that copy, which the changes then share, and waits when it
+/// would take the place of 44; so does one whose rule 42 the tenant lost.
+#[test]
+fn a_kept_rename_takes_a_marked_rule_only_in_the_records_own_place() {
+    for (record, held, made) in [
+        ("43", true, true),
+        ("44", true, false),
+        ("44", false, false),
+    ] {
+        let stand = Stand::new();
+        if held {
+            old_rule(&stand);
+            stand.hold(43, NAME, &[MARK], json!({}));
+        }
+        let request = renaming(Operation::Update)
+            .keeping_bound(kept())
+            .with_shard_bound("42")
+            .with_record_bound(Some(record.to_owned()))
+            .with_shared_with(vec!["#52".to_owned()]);
+        let ran = run(&stand, request);
+        let case = format!("{record} {held}: {:?}", ran.calls);
+        assert_eq!(ran.writes().is_empty(), !made, "{case}");
+        let bound = if made { "43" } else { "42" };
+        assert_eq!(ran.done().sysdig().unwrap().id, bound, "{case}");
+        assert_eq!(ran.done().waits().is_some(), !made, "{case}");
+        assert!(!ran.done().unchanged(), "{case}");
+    }
+}
+
 /// sysdig-1.26 (deployment-state 1.35, row 3c): a run that cannot persist state
 /// creates no rule for a rule it is to disable.
 #[test]

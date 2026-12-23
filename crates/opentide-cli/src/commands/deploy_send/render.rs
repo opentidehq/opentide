@@ -436,6 +436,10 @@ impl Sender<'_, '_> {
                         result.action = Some(verb.to_owned());
                     }
                 }
+                // Nothing was written: not a deployed row.
+                if let Some(waits) = done.waits() {
+                    result.skip(&waits.message);
+                }
                 result.changed = changed_of(&done);
                 self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 log.finished(result);

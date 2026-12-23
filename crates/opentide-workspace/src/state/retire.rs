@@ -59,7 +59,7 @@ use serde_json::Value;
 use super::inflight::{Change, DeploymentRecord};
 use super::shard::{Shard, StateError};
 use super::stores_ids;
-use super::sysdig;
+use super::sysdig::{self, Recorded};
 
 /// Where in the record an id to retire is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -352,8 +352,9 @@ fn at(retirement: &Retirement) -> (&str, &str, &str) {
 
 /// The name of the Sysdig rule *id* the record lists under `duplicates`, and
 /// whether it is a tuning, when a production run that deploys that name takes
-/// it back: neither the record's binding nor the shard's has the name, and no
-/// other entry, of which the run could not tell it.
+/// it back: the record's binding does not have the name, the shard's rule not
+/// the name and the kind (production would only update that one), and no other
+/// entry both, of which the run could not tell it.
 fn to_take_back(
     shard: &Shard,
     record: &DeploymentRecord,
@@ -368,18 +369,11 @@ fn to_take_back(
         .filter_map(|entry| sysdig::read(entry).ok())
         .collect();
     let (_, listed) = entries.iter().find(|(held, _)| held == id)?;
-    let bound = [record.sysdig_binding(tenant), shard.sysdig_binding(tenant)];
-    let taken = entries
-        .iter()
-        .filter(|(held, _)| held != id)
-        .map(|(_, other)| other.name.as_str())
-        .chain(
-            bound
-                .iter()
-                .flatten()
-                .map(|held| held.recorded.name.as_str()),
-        )
-        .any(|name| name == listed.name);
+    let (bound, shards) = (record.sysdig_binding(tenant), shard.sysdig_binding(tenant));
+    let same = |other: &Recorded| other.name == listed.name && other.tuning == listed.tuning;
+    let taken = bound.is_some_and(|bound| bound.recorded.name == listed.name)
+        || shards.is_some_and(|shards| same(&shards.recorded))
+        || (entries.iter()).any(|(held, other)| held != id && same(other));
     (!taken).then(|| (listed.name.clone(), listed.tuning))
 }
 
@@ -589,11 +583,10 @@ pub fn plan(
             );
         }
     }
-    for retirement in listed(facts, shard, record)? {
-        add(retirement, &mut retirements);
-    }
-    let retirements = without_staying(facts, shard, record, retirements)?;
-    let retirements = list_guarded(shard, &mut next, retirements)?;
+    let lists = listed(facts, shard, record)?.into_iter();
+    lists.for_each(|retirement| add(retirement, &mut retirements));
+    let mut retirements = without_staying(facts, shard, record, retirements)?;
+    list_guarded(shard, &mut next, &mut retirements)?;
     Ok(Plan {
         record: next,
         retirements: replaced_first(retirements),
@@ -624,26 +617,26 @@ fn without_staying(
     Ok(retirements)
 }
 
-/// Moves to the `duplicates` of *next* each Sysdig rule the guard leaves to
-/// production beside another one the shard binds, a binding's or the rule it
-/// replaces, and answers the other *retirements*: forgotten, a rule production
-/// has not taken would be named nowhere, and a tuning, which carries no
-/// marker, could never be. Listed, production takes it back, or a later
-/// cleanup deletes it (deployment-state 1.39). The rule a moved binding
-/// replaces, retired in this run, is listed until it is.
+/// Moves from *retirements* to the `duplicates` of *next* each Sysdig rule
+/// the guard leaves to production and the shard does not bind (the binding's,
+/// or the rule it replaces): forgotten, a rule production has not taken, or
+/// deploys under another name, would be named nowhere, and a tuning, which
+/// carries no marker, could never be taken. Listed, production takes it back, or a later cleanup deletes it
+/// (deployment-state 1.39). The rule a moved binding replaces, retired in
+/// this run, is listed until it is.
 fn list_guarded(
     shard: &Shard,
     next: &mut DeploymentRecord,
-    retirements: Vec<Retirement>,
-) -> Result<Vec<Retirement>, StateError> {
+    retirements: &mut Vec<Retirement>,
+) -> Result<(), StateError> {
     let guarded = |retirement: &Retirement| {
         let (platform, tenant, id) = at(retirement);
         platform == sysdig::PLATFORM
             && matches!(retirement.held, Held::Binding | Held::Replaced)
             && retirement.action == Action::Leave(Left::Production)
-            && shard.get(platform, tenant).is_some_and(|bound| bound != id)
+            && shard.get(platform, tenant) != Some(id)
     };
-    let (moved, rest): (Vec<_>, Vec<_>) = retirements.into_iter().partition(guarded);
+    let (moved, rest): (Vec<_>, Vec<_>) = retirements.drain(..).partition(guarded);
     for retirement in &moved {
         let (platform, tenant, _) = at(retirement);
         let mut list = next
@@ -667,7 +660,8 @@ fn list_guarded(
         }
         next.set_duplicates(platform, tenant, list)?;
     }
-    Ok(rest)
+    *retirements = rest;
+    Ok(())
 }
 
 /// *retirements* in their order, but each after the retirement of the rule

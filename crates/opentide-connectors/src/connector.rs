@@ -222,6 +222,10 @@ pub struct DeployRequest {
     /// A binding the run read from the shard is that rule; one it read from
     /// the inflight id record is the change's own. `None` when not known.
     pub shard_bound: Option<String>,
+    /// The id the inflight id record binds on this tenant, whatever the shard
+    /// binds: the rule the changes of [`DeployRequest::shared_with`] hold.
+    /// `None` when not known.
+    pub record_bound: Option<String>,
     /// With [`DeployRequest::keep_bound`]: the other open changes the
     /// inflight id record's binding lists beside this run's, as they read
     /// in a message (`#41`): a rule of this change they also hold is theirs
@@ -257,6 +261,7 @@ impl DeployRequest {
             tunings_listed: Vec::new(),
             keep_bound: None,
             shard_bound: None,
+            record_bound: None,
             shared_with: Vec::new(),
             state: TenantState::none(),
         }
@@ -325,6 +330,14 @@ impl DeployRequest {
     #[must_use]
     pub fn with_shard_bound(mut self, id: impl Into<String>) -> Self {
         self.shard_bound = Some(id.into());
+        self
+    }
+
+    /// The same request with the id the inflight id record binds on its
+    /// tenant ([`DeployRequest::record_bound`]).
+    #[must_use]
+    pub fn with_record_bound(mut self, id: Option<String>) -> Self {
+        self.record_bound = id;
         self
     }
 
@@ -532,6 +545,18 @@ impl DeployOutcome {
             sysdig: None,
             released: false,
         }
+    }
+
+    /// Why the deploy wrote nothing although it did not fail: the warning of a
+    /// Sysdig rename that waits for the other open change its rule serves
+    /// (sysdig-1.1 1.29). `None` for any other deploy, one that took the
+    /// shard's rule back and left a shared one included.
+    #[must_use]
+    pub fn waits(&self) -> Option<&DeployWarning> {
+        let kept = matches!(self.id_change, Some(crate::deploy::outcome::IdChange::Keep));
+        self.warnings
+            .iter()
+            .find(|warning| kept && !self.released && warning.code == crate::sysdig::RULE_SHARED)
     }
 
     /// `operation` done by a by-id connector that says what it did to the

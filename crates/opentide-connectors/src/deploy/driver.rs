@@ -217,7 +217,8 @@ pub fn apply_binding(
             let (fs, root, uuid, tenant) = (target.fs, target.root, target.uuid, target.tenant);
             let written = match target.change {
                 // A new rule goes to the record whatever the shard binds; a
-                // run that used the shard's binding leaves the record alone.
+                // run that used the shard's binding leaves it alone, but for an
+                // older binding that lists its change.
                 Some(pull) if created => {
                     inflight_sysdig(fs, root, uuid, tenant, binding, ended, pull).map(Some)
                 }
@@ -1162,7 +1163,8 @@ mod tests {
 
     /// A pull request run's Sysdig binding: a new rule (`Record`) goes to the
     /// record; one the run kept goes there unless the run used the shard's
-    /// binding, which leaves the record alone.
+    /// binding, which takes its change off an older one (deployment-state
+    /// 1.39).
     #[test]
     fn a_pull_requests_sysdig_binding_skips_a_tenant_the_shard_binds() {
         use opentide_workspace::state::inflight::{DeploymentRecord, Forge};
@@ -1201,9 +1203,11 @@ mod tests {
         shard.set_sysdig("lab", &binding("50")).unwrap();
         shard.save(&OsFs).unwrap();
         for kept in [StateChange::Keep, StateChange::None] {
-            assert!(apply_binding(&target, &kept, &binding("43"), &OffTenant::default()).is_none());
-            assert_eq!(recorded(dir.path()), Some(binding("42")));
+            assert!(apply_binding(&target, &kept, &binding("50"), &OffTenant::default()).is_none());
+            assert_eq!(recorded(dir.path()), None);
         }
+        let record = DeploymentRecord::load(&OsFs, dir.path(), UUID).unwrap();
+        assert_eq!(record.duplicates["sysdig"]["lab"][0]["id"], "42");
         // A new rule is recorded whatever the shard holds.
         assert!(matches!(
             apply_binding(&target, &StateChange::Record(RemoteId::Text("44".into())), &binding("44"), &OffTenant::default()),

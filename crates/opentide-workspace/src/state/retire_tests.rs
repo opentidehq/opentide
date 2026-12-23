@@ -280,47 +280,36 @@ fn sysdig_binding(id: &str, replaces: Option<&str>) -> SysdigBinding {
 /// The rule a Sysdig binding replaces takes the `RELEASE`-tenant guard: an
 /// empty shard does not prove it a staging copy (production's write-back
 /// may be lost or racing, and its copy carries the same marker). The tip
-/// deploying the rule there leaves it; otherwise it is deleted first.
+/// deploying the rule there leaves it, listed for production to take
+/// (deployment-state 1.39); otherwise it is deleted first.
 #[test]
 fn the_rule_a_sysdig_binding_replaces_is_left_where_the_tip_deploys_it() {
     let mut record = record();
     record
         .bind_sysdig(T, &sysdig_binding("99", Some("42")), change(7))
         .expect("binds");
-    let production = Action::Leave(Left::Production);
-    for (release, tip_deploys, expected) in [
-        (
-            true,
-            true,
-            [
-                (Held::Replaced, "42", production),
-                (Held::Binding, "99", production),
-            ],
-        ),
-        (
-            true,
-            false,
-            [
-                (Held::Replaced, "42", Action::Delete),
-                (Held::Binding, "99", Action::Delete),
-            ],
-        ),
-        (
-            false,
-            true,
-            [
-                (Held::Replaced, "42", Action::Delete),
-                (Held::Binding, "99", Action::Delete),
-            ],
-        ),
-    ] {
+    for (release, tip_deploys) in [(true, true), (true, false), (false, true)] {
         let given = Given {
             release,
             tip_deploys,
             ..Given::default()
         };
         let plan = planned(&record, &shard(), &given);
-        assert_eq!(actions(&plan), expected, "{release} {tip_deploys}");
+        if release && tip_deploys {
+            assert_eq!(actions(&plan), []);
+            assert_eq!(plan.record.get(sysdig::PLATFORM, T), None);
+            let listed = &plan.record.duplicates[sysdig::PLATFORM][T];
+            assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["42", "99"]);
+            continue;
+        }
+        assert_eq!(
+            actions(&plan),
+            [
+                (Held::Replaced, "42", Action::Delete),
+                (Held::Binding, "99", Action::Delete),
+            ],
+            "{release} {tip_deploys}"
+        );
         assert_eq!(plan.retirements[1].replaces.as_deref(), Some("42"));
     }
 }
@@ -328,8 +317,9 @@ fn the_rule_a_sysdig_binding_replaces_is_left_where_the_tip_deploys_it() {
 /// A Sysdig rule or tuning production is about to take back from
 /// `duplicates` (deployment-state 1.39) is neither deleted nor forgotten on
 /// a `RELEASE` tenant while the tip deploys its name, asked for by name and
-/// kind. One whose name the record's or the shard's binding, or another
-/// entry, has is deleted: production takes none of those.
+/// kind. One whose name the record's binding has, or whose name and kind the
+/// shard's or another entry has, is deleted: production takes none of those.
+/// The shard's here is a rule, so a tuning of its name is still taken.
 #[test]
 fn a_sysdig_duplicate_production_takes_back_stays_listed_while_the_tip_has_its_name() {
     let named = |id: &str, name: &str| SysdigBinding::new(id, Recorded::new(name, []));
@@ -356,7 +346,7 @@ fn a_sysdig_duplicate_production_takes_back_stays_listed_while_the_tip_has_its_n
             (true, other_kind, Some("Third"), Some("Old"), None, false),
             (false, new, Some("Third"), Some("Old"), None, false),
             (true, new, Some("New"), Some("Old"), None, false),
-            (true, new, Some("Third"), Some("New"), None, false),
+            (true, new, Some("Third"), Some("New"), None, tuning),
             (true, new, Some("Third"), Some("Old"), Some("New"), false),
             (true, new, Some("Third"), Some("Old"), Some("Fourth"), true),
         ] {
@@ -577,20 +567,22 @@ fn a_chain_of_replacements_is_retired_deepest_first() {
     );
 
     // On a `RELEASE` tenant the tip deploys the rule on, only the binding is
-    // guarded: 30 and 50 go, 99 is production's.
+    // guarded: 30 and 50 go, 99 is listed for production.
     let given = Given {
         release: true,
         tip_deploys: true,
         ..Given::default()
     };
+    let plan = planned(&record, &shard(), &given);
     assert_eq!(
-        actions(&planned(&record, &shard(), &given)),
+        actions(&plan),
         [
             (Held::Replaced, "30", Action::Delete),
-            (Held::Displaced, "50", Action::Delete),
-            (Held::Binding, "99", Action::Leave(Left::Production))
+            (Held::Displaced, "50", Action::Delete)
         ]
     );
+    let listed = &plan.record.duplicates[sysdig::PLATFORM][T];
+    assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["99"]);
 }
 
 /// A Sysdig binding that replaces the shard's own rule ({43, replaces 42}
@@ -623,15 +615,19 @@ fn a_sysdig_replacement_of_the_shards_rule_is_deleted_on_a_release_tenant() {
     assert_eq!(actions(&plan), []);
     assert_eq!(plan.record.get(sysdig::PLATFORM, T), None);
     assert_eq!(id_of(&plan.record.duplicates[sysdig::PLATFORM][T][0]), "43");
-    // Over a shard that binds nothing, a new rule the tip deploys is
-    // production's: no replacement to match.
-    record
-        .bind_sysdig(T, &sysdig_binding("43", None), change(7))
-        .expect("binds");
-    assert_eq!(
-        actions(&planned(&record, &shard(), &given)),
-        [(Held::Binding, "43", Action::Leave(Left::Production))]
-    );
+    // So is one over a shard that binds nothing, a rule or a tuning: the tip
+    // deploying the rule does not show that production has this one.
+    for tuning in [false, true] {
+        let own = Recorded::new("Own", []).with_tuning(tuning);
+        record
+            .bind_sysdig(T, &SysdigBinding::new("43", own), change(7))
+            .expect("binds");
+        let plan = planned(&record, &shard(), &given);
+        assert_eq!(actions(&plan), [], "{tuning}");
+        assert_eq!(plan.record.get(sysdig::PLATFORM, T), None);
+        let listed = &plan.record.duplicates[sysdig::PLATFORM][T];
+        assert_eq!(listed.iter().map(id_of).collect::<Vec<_>>(), ["43"]);
+    }
 }
 
 /// A Sysdig binding beside the rule the shard binds, whose `replaces` is not
@@ -639,7 +635,7 @@ fn a_sysdig_replacement_of_the_shards_rule_is_deleted_on_a_release_tenant() {
 /// when the tip deploys a rule of its name and kind; so is the rule it
 /// replaces. It is then listed under `duplicates`, for production to take or
 /// a later cleanup to delete; else both are deleted (deployment-state 1.39).
-/// An empty shard still proves nothing: both are left to production.
+/// An empty shard still proves nothing: both are listed for production.
 #[test]
 fn a_sysdig_binding_beside_another_shard_rule_is_guarded_by_its_name() {
     let tip = |tip: &'static str, kind: bool| {
@@ -650,11 +646,9 @@ fn a_sysdig_binding_beside_another_shard_rule_is_guarded_by_its_name() {
             })
         }
     };
-    let production = Action::Leave(Left::Production);
     let old = |action| (Held::Replaced, "43", action);
     let own = |action| (Held::Binding, "44", action);
     let both = vec![old(Action::Delete), own(Action::Delete)];
-    let left = vec![old(production), own(production)];
     // The plan, what the record lists once all of it is deleted, and when
     // every delete fails.
     for (bound, name, tuning, expected, listed, failed) in [
@@ -677,7 +671,14 @@ fn a_sysdig_binding_beside_another_shard_rule_is_guarded_by_its_name() {
             vec!["43"],
         ),
         (Some("50"), "Second", false, both, vec![], vec![]),
-        (None, "Another", false, left, vec![], vec![]),
+        (
+            None,
+            "Another",
+            false,
+            vec![],
+            vec!["43", "44"],
+            vec!["43", "44"],
+        ),
     ] {
         let case = format!("{bound:?} {name} {tuning}");
         let mut record = record();

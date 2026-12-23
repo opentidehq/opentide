@@ -603,6 +603,8 @@ pub struct Client<'a> {
     /// With [`Client::kept`]: the id the shard binds on the tenant
     /// ([`DeployRequest::shard_bound`]), `None` when not known.
     shard_bound: Option<String>,
+    /// The id the inflight id record binds ([`DeployRequest::record_bound`]).
+    record_bound: Option<String>,
     /// With [`Client::kept`]: the other changes the record's binding lists
     /// ([`DeployRequest::shared_with`]).
     shared_with: Vec<String>,
@@ -638,6 +640,7 @@ impl<'a> Client<'a> {
             unknown: None,
             kept: None,
             shard_bound: None,
+            record_bound: None,
             shared_with: Vec::new(),
         }
     }
@@ -647,10 +650,11 @@ impl<'a> Client<'a> {
     /// the id the shard binds there, when known, and *shared_with* the other
     /// changes the record's binding lists.
     #[must_use]
-    fn keeping(mut self, shard_bound: Option<String>, shared_with: Vec<String>) -> Self {
+    fn keeping(mut self, request: &DeployRequest) -> Self {
         self.kept = Some(SHARD_KEPT);
-        self.shard_bound = shard_bound;
-        self.shared_with = shared_with;
+        self.shard_bound.clone_from(&request.shard_bound);
+        self.record_bound.clone_from(&request.record_bound);
+        self.shared_with.clone_from(&request.shared_with);
         self
     }
 
@@ -1757,6 +1761,16 @@ async fn run(
             outcome.state = IdChange::Forget;
             return Ok(());
         }
+        Action::Create if matches!(stance, Stance::Again(lost) if displaces_shared(client, lost, None)) =>
+        {
+            let lost = match stance {
+                Stance::Again(lost) => lost.as_str(),
+                _ => "",
+            };
+            outcome.binding.clone_from(&rule.recorded);
+            outcome.warnings.push(record_shared(client, rule, lost));
+            return Ok(());
+        }
         Action::Create if matches!(stance, Stance::Again(_)) => {
             outcome.warnings.push(Warning {
                 event: RULE_RECREATED,
@@ -2485,6 +2499,13 @@ async fn replace(
     if let Some(event) = client.kept.filter(|_| rule.disable && copy.is_none()) {
         return keep_disabled(client, event, rule, &old, outcome).await;
     }
+    if displaces_shared(client, &old.id, copy.as_deref()) {
+        // The binding the run went by, the shard's: this change leaves an
+        // older one of the record all the same.
+        outcome.binding.clone_from(&rule.recorded);
+        outcome.warnings.push(record_shared(client, rule, &old.id));
+        return Ok(());
+    }
     let targets = replacement_targets(client, rule).await?;
     let mut todo: Vec<String> = targets
         .iter()
@@ -2509,7 +2530,11 @@ async fn replace(
     // so a rerun takes the new one. One already pending is the rule the shard
     // binds: it stays the one named, whatever this run renames since. (A run
     // that persists finished it before this, so none is pending there.)
-    if client.kept.is_none() || outcome.replaces.is_none() {
+    // One the shard's own unfinished replacement names is not.
+    if client.kept.is_none()
+        || outcome.replaces.is_none()
+        || client.shard_bound.as_deref() == Some(old.id.as_str())
+    {
         outcome.replaces = Some(old.clone());
     }
     // A rule found may be in policies already: one to disable leaves them.
@@ -2660,6 +2685,45 @@ fn shared_replacement<'r>(
     })
 }
 
+/// Whether a new rule for *old*, the one the shard binds (renamed, or gone
+/// from the tenant), would take the place
+/// of another open change's staging copy in the inflight id record: the
+/// record binds a rule that change made before production moved on to *old*,
+/// so this run went by the shard (sysdig-1.1 1.29). The record holds one
+/// binding a tenant: the other's would go to `duplicates`, for the cleanup.
+/// *new*, the rule found under the block's name, may be that copy, which the
+/// two then share.
+fn displaces_shared(client: &Client<'_>, old: &str, new: Option<&str>) -> bool {
+    client.kept.is_some()
+        && !client.shared_with.is_empty()
+        && client.shard_bound.as_deref() == Some(old)
+        && (new.is_none() || new != client.record_bound.as_deref())
+}
+
+/// The warning of a rename [`displaces_shared`] refuses: nothing was
+/// written, and what the author can do.
+fn record_shared(client: &Client<'_>, rule: &RuleDeploy, old: &str) -> Warning {
+    let others = client.shared_with.join(", ");
+    Warning {
+        event: RULE_SHARED,
+        detail: format!(
+            "'{}' was not deployed in place of rule {old}: {others} holds this rule's one staging \
+             copy on this tenant, which it would replace, so nothing was written. {}",
+            rule.name,
+            until_closed(&others),
+        ),
+    }
+}
+
+/// What the author of a rename that waits for *others* can do.
+fn until_closed(others: &str) -> String {
+    format!(
+        "To deploy the new name here, wait until {others} is merged or closed, or close it, then \
+         run this deploy again; the production run after this change merges makes the rename in \
+         any case"
+    )
+}
+
 /// The warning of a rename that is not made, since *old*, which it would
 /// replace, is another open change's staging copy too: listed under
 /// `duplicates` it would be the cleanup's to delete while that change is
@@ -2672,10 +2736,11 @@ fn left_shared(client: &Client<'_>, rule: &RuleDeploy, old: &Replaced) -> Warnin
         event: RULE_SHARED,
         detail: format!(
             "the rename to '{}' was not deployed: the rule stands on this tenant as rule {} \
-             ('{}'), which {others} uses too, so nothing was written. To deploy the new name \
-             here, wait until {others} is merged or closed, or close it, then run this deploy \
-             again; the production run after this change merges makes the rename in any case",
-            rule.name, old.id, old.name,
+             ('{}'), which {others} uses too, so nothing was written. {}",
+            rule.name,
+            old.id,
+            old.name,
+            until_closed(&others),
         ),
     }
 }
@@ -3627,7 +3692,7 @@ impl Deployer for Sysdig {
             }
             client.listed.clone_from(&request.tunings_listed);
             if request.keep_bound.is_some() {
-                client = client.keeping(request.shard_bound.clone(), request.shared_with.clone());
+                client = client.keeping(request);
             }
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
             let delete = request.operation == Operation::Delete;
@@ -4180,6 +4245,7 @@ fn held_as_requested(request: &DeployRequest, outcome: &RuleOutcome) -> bool {
         && outcome.failure.is_none()
         && outcome.landed.is_empty()
         && outcome.state == IdChange::Keep
+        && !(outcome.warnings.iter()).any(|warning| warning.event == RULE_SHARED)
         && request.recorded.is_some()
         && outcome.binding == request.recorded
 }

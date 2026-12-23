@@ -15188,7 +15188,9 @@ impl SysdigRename {
         };
         let (sent, err) =
             deploy_logged(self.ws.path(), &args, &env, &opentide_connectors::builtin());
-        let done = vec![("deployed".to_owned(), None)];
+        let waits = err.contains("so nothing was written");
+        let done = if waits { "skipped" } else { "deployed" };
+        let done = vec![(done.to_owned(), None)];
         assert_eq!(rows(&sent), done, "{number} {name}: {err}");
         self.nothing_is_forgotten();
         err
@@ -15228,7 +15230,8 @@ impl SysdigRename {
     }
 
     /// Every rule on the tenant is named by the shard or the record, and the
-    /// one the shard binds is there and not listed for a cleanup.
+    /// one the shard binds is there and not listed for a cleanup, but beside
+    /// an older binding of the record, which the fold tells by it.
     fn nothing_is_forgotten(&self) {
         let shard: serde_json::Value =
             serde_json::from_str(&shard_of(self.ws.path(), self.uuid)).unwrap();
@@ -15244,7 +15247,13 @@ impl SysdigRename {
             );
         }
         let record: serde_json::Value = serde_json::from_str(&record).unwrap_or_default();
-        for list in ["duplicates", "displaced"] {
+        let older = &record["platforms"]["sysdig"]["lab"]["id"];
+        let lists: &[&str] = if older.is_string() && older != bound {
+            &["displaced"]
+        } else {
+            &["duplicates", "displaced"]
+        };
+        for list in lists {
             let entries = record[list]["sysdig"]["lab"].as_array();
             assert!(
                 !entries
@@ -15401,6 +15410,75 @@ fn sysdig_production_takes_a_listed_rule_back_for_another_merged_change() {
                 assert_eq!(record_of(run.ws.path(), run.uuid), "", "{case}");
             }
         }
+    }
+}
+
+/// Pull request 41 made 43, then 44, and production took 43 back (or made a
+/// rule of its own) for another change. 41 then takes production's name, and
+/// merges, whether it ran again or not: 44 is older than production's rule
+/// and never displaces it.
+#[test]
+fn sysdig_an_older_record_binding_never_displaces_productions_rule() {
+    for tuning in [false, true] {
+        for name in ["New name", "Fourth name"] {
+            for rerun in [false, true] {
+                let case = format!("{tuning} {name} {rerun}");
+                let run = SysdigRename::new("00000000-0000-4000-8099-000000000329", tuning);
+                run.pull_request(41, "New name");
+                run.pull_request(41, "Third name");
+                run.production(name, Some(r#"{"github": {"41": "open"}}"#));
+                let bound = run.left().0;
+                if rerun {
+                    run.pull_request(41, name);
+                    assert!(
+                        !record_of(run.ws.path(), run.uuid).contains("pull/41"),
+                        "{case}"
+                    );
+                } else if name != "New name" {
+                    // Nothing says which is older: the forge says 41 merged,
+                    // and its last run made 44 (deployment-state, row merged).
+                    continue;
+                }
+                run.production(name, Some(r#"{"github": {"41": "merged"}}"#));
+                retire_staging(run.ws.path(), Vec::new());
+                run.nothing_is_forgotten();
+                let only = vec![(bound.clone(), name.to_owned())];
+                assert_eq!(run.left(), (bound, only), "{case}");
+                assert_eq!(record_of(run.ws.path(), run.uuid), "", "{case}");
+            }
+        }
+    }
+}
+
+/// Pull request 52 made 43, which 41 may share, then production moved on to a
+/// rule of its own: 41's rename to a third name would list 43, 52's staging
+/// copy, for the cleanup. It waits: nothing is written, and the row is
+/// skipped. 41 leaves 43 to 52 all the same: merged, it would else put 43 in
+/// the place of production's rule.
+#[test]
+fn sysdig_a_rename_of_productions_rule_leaves_another_changes_older_copy() {
+    for (tuning, shared) in [(false, false), (true, false), (false, true), (true, true)] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000330", tuning);
+        run.pull_request(52, "New name");
+        let record = record_of(run.ws.path(), run.uuid);
+        if shared {
+            run.pull_request(41, "New name");
+        }
+        run.production(
+            "Fourth name",
+            Some(r#"{"github": {"41": "open", "52": "open"}}"#),
+        );
+        let rules = run.stand.rules();
+        let log = run.pull_request_logged(41, "Third name");
+        assert!(log.contains("sysdig_rule_shared"), "{tuning}: {log}");
+        assert_eq!(record_of(run.ws.path(), run.uuid), record, "{tuning}");
+        run.named("Fourth name", "PRODUCTION");
+        retire_staging(run.ws.path(), Vec::new());
+        assert_eq!(run.stand.rules(), rules, "{tuning}");
+        // Once 52 closes, the rename is made.
+        retire_staging(run.ws.path(), vec![52]);
+        let (_, replaces, listed) = run.pull_request(41, "Third name");
+        assert_eq!((replaces, listed), (Some(run.left().0), vec![]), "{tuning}");
     }
 }
 

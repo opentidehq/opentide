@@ -499,7 +499,7 @@ fn bound(call: &Call<'_>, was: &State, now: &State, answer: Option<&str>) -> Ver
             answer == Some(call.id) && has == answer && listed && shared
         }
         // The shard's binding is the one used.
-        Act::Keep if shards && !of_shards => was.record == now.record,
+        Act::Keep if shards && !of_shards => return older_left(call, was, now),
         Act::Keep => {
             bound_sysdig(call, was, now)?;
             listed && shared
@@ -545,10 +545,63 @@ fn bound(call: &Call<'_>, was: &State, now: &State, answer: Option<&str>) -> Ver
     })
 }
 
+/// A run that went by the shard's Sysdig rule takes its change off an older
+/// binding of the record, of a rule the shard does not name; with no change
+/// left, the rules that binding names are listed, but for those the shard
+/// names, the run ended or `displaced` holds (deployment-state 1.39). Any
+/// other record is left alone.
+fn older_left(call: &Call<'_>, was: &State, now: &State) -> Verdict {
+    let (platform, tenant) = (call.platform, call.tenant);
+    let shards = names(was.shard.sysdig_binding(tenant).as_ref());
+    let ids = |list: &[Value]| -> BTreeSet<String> {
+        list.iter().map(|held| id_of(held).to_owned()).collect()
+    };
+    let changes = was.record.changes_of(platform, tenant);
+    let older = (was.record.sysdig_binding(tenant)).filter(|older| {
+        !shards.contains(&older.id) && changes.iter().any(|held| key(held) == key(&call.change))
+    });
+    let Some(older) = older else {
+        return ensure(was.record == now.record, || {
+            "writes a record it did not use".to_owned()
+        });
+    };
+    let others: Vec<Change> = (changes.iter())
+        .filter(|held| key(held) != key(&call.change))
+        .cloned()
+        .collect();
+    let (had, lists) = (
+        ids(duplicates(&was.record, platform, tenant)),
+        ids(duplicates(&now.record, platform, tenant)),
+    );
+    let expected = if others.is_empty() {
+        let displaced = (was.record.displaced.get(platform))
+            .and_then(|tenants| tenants.get(tenant))
+            .map(|list| ids(list))
+            .unwrap_or_default();
+        let ended = call.ended();
+        let mut listed: BTreeSet<String> = (names(Some(&older)).into_iter())
+            .filter(|id| !ended.holds(id) && !displaced.contains(id))
+            .collect();
+        listed.extend(had);
+        &listed - &shards
+    } else {
+        had
+    };
+    let bound = (!others.is_empty()).then_some(older.id.as_str());
+    ensure(
+        now.record.get(platform, tenant) == bound
+            && now.record.changes_of(platform, tenant) == others
+            && lists == expected,
+        || format!("lists {lists:?}, not {expected:?}, or keeps the change on {bound:?}"),
+    )
+}
+
 /// A production run takes a rule back from the record's `duplicates`
-/// (deployment-state 1.39): the shard binds it with its entry's policies, it
-/// leaves the list, and a record binding of the rule the shard bound before,
-/// which the run retired, goes. Nothing else of the place changes.
+/// (deployment-state 1.39): the shard binds it with its entry's policies, and
+/// a record binding of the rule the shard bound before, which the run
+/// retired, goes. It leaves the list, unless the record binds another rule:
+/// the fold tells by the entry which is older. Nothing else of the place
+/// changes.
 fn taken_back(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     let (platform, tenant) = (call.platform, call.tenant);
     let listed = duplicates(&was.record, platform, tenant);
@@ -557,15 +610,16 @@ fn taken_back(call: &Call<'_>, was: &State, now: &State) -> Verdict {
     ensure(has == expected, || {
         format!("the shard binds {has:?}, not {expected:?}")
     })?;
-    let left: Vec<&Value> = listed
-        .iter()
-        .filter(|held| id_of(held) != call.id)
-        .collect();
-    let lists: Vec<&Value> = duplicates(&now.record, platform, tenant).iter().collect();
-    ensure(left == lists, || format!("lists {lists:?}, not {left:?}"))?;
     let bound = was.record.get(platform, tenant);
     let former = was.shard.get(platform, tenant);
     let expected = bound.filter(|_| former.is_none() || bound != former);
+    let older = expected.is_some_and(|bound| bound != call.id);
+    let left: Vec<&Value> = listed
+        .iter()
+        .filter(|held| older || id_of(held) != call.id)
+        .collect();
+    let lists: Vec<&Value> = duplicates(&now.record, platform, tenant).iter().collect();
+    ensure(left == lists, || format!("lists {lists:?}, not {left:?}"))?;
     ensure(now.record.get(platform, tenant) == expected, || {
         format!("the record binds another rule than {expected:?}")
     })

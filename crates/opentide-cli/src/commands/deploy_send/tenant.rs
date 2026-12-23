@@ -137,6 +137,14 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
             .with_planning(|planning| planning.shard_bound(&OsFs, uuid, self.platform, self.tenant))
     }
 
+    /// The id the inflight id record of the rule *uuid* binds on this tenant,
+    /// whatever the shard binds.
+    fn record_bound(&self, uuid: &str) -> Option<String> {
+        self.sender.with_planning(|planning| {
+            planning.record_bound(&OsFs, uuid, self.platform, self.tenant)
+        })
+    }
+
     /// The other open changes the inflight id record's binding of the rule
     /// *uuid* lists on this tenant beside *change*, this run's, as a message
     /// names them: a rule of this change they hold is theirs too.
@@ -207,7 +215,8 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 let request = out
                     .request
                     .keeping_bound(warning)
-                    .with_shared_with(self.shared_with(uuid, change.as_ref()));
+                    .with_shared_with(self.shared_with(uuid, change.as_ref()))
+                    .with_record_bound(self.record_bound(uuid));
                 match self.shard_bound(uuid) {
                     Some(id) => request.with_shard_bound(id),
                     None => request,

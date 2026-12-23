@@ -971,8 +971,8 @@ fn name_in(record: &DeploymentRecord, tenant: &str, id: &str) -> Option<(String,
 }
 
 /// Whether the cleanup moves the Sysdig rule `id`, the record's binding or
-/// the rule that replaces, to `duplicates`: nobody holds it, the shard binds
-/// another, and the tip deploys its name on a `RELEASE` tenant
+/// the rule that replaces, to `duplicates`: nobody holds it, and the tip
+/// deploys it on a `RELEASE` tenant, by its name when the shard binds another
 /// (deployment-state 1.39).
 fn moves(
     (record, shard, answers): (&DeploymentRecord, &Shard, &Answers),
@@ -982,7 +982,7 @@ fn moves(
     let held = if own { Held::Binding } else { Held::Replaced };
     let place = (platform, tenant, id);
     if platform != sysdig::PLATFORM
-        || shard.get(platform, tenant).is_none_or(|other| other == id)
+        || shard.get(platform, tenant) == Some(id)
         || (own && record.replaces_shards(shard, platform, tenant))
         || lists(record, List::Displaced, place)
         || lists(record, List::Duplicates, place)
@@ -990,10 +990,16 @@ fn moves(
     {
         return false;
     }
+    let beside = shard.get(platform, tenant).is_some();
     name_in(record, tenant, id).is_some_and(|(name, tuning)| {
-        let copy = TipCopy::SysdigRule {
-            name: &name,
-            tuning,
+        // With no rule of the shard's, any at the tip may be this one.
+        let copy = if beside {
+            TipCopy::SysdigRule {
+                name: &name,
+                tuning,
+            }
+        } else {
+            TipCopy::Any
         };
         answers.release(platform, tenant) == Some(true)
             && answers.deploys(platform, tenant, copy) == Some(true)
@@ -1044,11 +1050,9 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
                 };
                 (bound || adopted) && answers.deploys(platform, tenant, copy) == Some(true)
             };
-        // Beside the shard's rule, a Sysdig one is production's by its name
-        // alone, and then listed, not planned (deployment-state 1.39).
-        let beside = platform == sysdig::PLATFORM
-            && from == Held::Binding
-            && shard.get(platform, tenant).is_some_and(|other| other != id);
+        // A Sysdig rule left to production is listed, not planned
+        // (deployment-state 1.39).
+        let beside = platform == sysdig::PLATFORM && from == Held::Binding;
         ensure(!moves((record, shard, answers), place), || {
             wrong("a rule to list is retired")
         })?;
@@ -1071,6 +1075,10 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
 /// no merged change holds it (or, on a `PREVIEW`-only tenant, only merged ones
 /// do and the tip no longer sends the rule there), every listed id, and the
 /// rule each of them replaces. Every other binding keeps its other changes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one plan, its bindings then its lists, held against the same entries"
+)]
 fn complete(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Plan) -> Verdict {
     let closed = |change: &Change| answers.closed(change);
     let retired = |(platform, tenant, id): (&str, &str, &str)| {

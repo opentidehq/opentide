@@ -2185,6 +2185,65 @@ fn sysdig_a_kept_rename_taken_back_leaves_a_rule_another_change_holds() {
     assert!(shared[0].contains("#52"), "{}", shared[0]);
 }
 
+/// sysdig-1.1 1.29: a rename of the shard's rule while the record binds
+/// another open change's older copy would push that copy to the cleanup's
+/// list: nothing is written. With no other change it is made, and so is one
+/// of a rule the shard does not bind.
+#[test]
+fn sysdig_a_rename_leaves_the_record_to_the_change_that_holds_it() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (others, bound, made) in [
+        (vec!["#52".to_owned()], "42", false),
+        (vec![], "42", true),
+        (vec!["#52".to_owned()], "41", true),
+    ] {
+        let stand = Stand::new(&[OLD], &[]);
+        stand.hold(42, OLD, false);
+        let request = DeployRequest::new(
+            "42",
+            Operation::Update,
+            serde_json::to_vec(&body(NEW, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["7".to_owned()]))
+        .with_recorded(Some(Recorded::new(OLD, [7])))
+        .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+            "deployment_state_shard_kept",
+            "this run cannot persist state: the bound rule is kept",
+        ))
+        .with_shard_bound(bound.to_owned())
+        .with_shared_with(others.clone());
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let done = done.unwrap();
+        let case = format!("{others:?} {bound}: {sent:?}");
+        assert_eq!(
+            sent.iter().all(|line| line.starts_with("GET")),
+            !made,
+            "{case}"
+        );
+        // Not made, the binding is still the shard's, which the run went by.
+        let id = &done.sysdig().unwrap().id;
+        assert_eq!(id == "42", !made, "{case}");
+        assert_eq!(done.waits().is_some(), !made, "{case}");
+        let shared: Vec<&str> = done
+            .warnings
+            .iter()
+            .filter(|warning| warning.code == sysdig::RULE_SHARED)
+            .map(|warning| warning.message.as_str())
+            .collect();
+        assert_eq!(shared.len(), usize::from(!made), "{case}");
+        for told in shared {
+            assert!(
+                told.contains("wait until #52 is merged or closed"),
+                "{told}"
+            );
+            assert!(told.contains("rule 42"), "{told}");
+        }
+    }
+}
+
 /// sysdig-1.1 1.29: a kept rename taken back whose rule 42 is gone from the
 /// tenant would make another in its place and list 43, which another open
 /// change uses: nothing is written, and the run says so.

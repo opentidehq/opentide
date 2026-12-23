@@ -414,7 +414,9 @@ fn lists(list: &[Value], id: &str) -> bool {
 /// Takes the rule *id*, which the shard binds now, out of the *record*'s
 /// `duplicates`. A record binding of *former*, the rule the shard bound
 /// before and replaces, goes too: another change's run used the shard's rule,
-/// which is retired, so that change's merge would bring it back.
+/// which is retired, so that change's merge would bring it back. While the
+/// record binds any other rule, the entry stays: it tells the fold that
+/// binding is older than the shard's, and displaces nothing.
 fn release_taken_back(
     record: &mut DeploymentRecord,
     tenant: &str,
@@ -422,11 +424,13 @@ fn release_taken_back(
     former: Option<&str>,
 ) -> Result<(), StateError> {
     let platform = super::sysdig::PLATFORM;
-    let mut list = sysdig_duplicates(record, tenant).to_vec();
-    list.retain(|entry| id_of(entry) != id);
-    record.set_duplicates(platform, tenant.trim(), list)?;
     if former.is_some() && record.get(platform, tenant) == former {
         record.unbind(platform, tenant);
+    }
+    if record.get(platform, tenant).is_none_or(|bound| bound == id) {
+        let mut list = sysdig_duplicates(record, tenant).to_vec();
+        list.retain(|entry| id_of(entry) != id);
+        record.set_duplicates(platform, tenant.trim(), list)?;
     }
     Ok(())
 }
@@ -526,7 +530,8 @@ fn shard_wins(
 }
 
 /// [`inflight_used`] for Sysdig: *binding*, as the run left it, is recorded
-/// whole with *change*, unless the shard's binding is the one it used.
+/// whole with *change*, unless the shard's binding is the one it used: the
+/// change then leaves an older record binding of its own ([`leave_older`]).
 ///
 /// # Errors
 ///
@@ -542,9 +547,72 @@ pub fn inflight_sysdig_used(
 ) -> Result<(), StateError> {
     let platform = super::sysdig::PLATFORM;
     if shard_wins(fs, workspace, object_uuid, platform, tenant) {
-        return Ok(());
+        return leave_older(fs, workspace, object_uuid, tenant, ended, change);
     }
     inflight_sysdig(fs, workspace, object_uuid, tenant, binding, ended, change).map(|_| ())
+}
+
+/// Takes *change*, whose run went by the shard's rule, off the list of a
+/// record binding of another one, which an earlier run of it made before
+/// production moved on: merged, that change would bring the older rule back.
+/// With no change left, the rules the binding names go to `duplicates`, but
+/// for those the shard names, the run *ended*, or `displaced` lists.
+fn leave_older(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    tenant: &str,
+    ended: &OffTenant,
+    change: &Change,
+) -> Result<(), StateError> {
+    let platform = super::sysdig::PLATFORM;
+    let shards = Shard::load(fs, workspace, object_uuid)?.sysdig_binding(tenant);
+    let named = |id: &str| shards.as_ref().is_some_and(|shards| names(shards, id));
+    let older = DeploymentRecord::load(fs, workspace, object_uuid)?
+        .sysdig_binding(tenant)
+        .filter(|older| !named(&older.id));
+    let Some(older) = older else {
+        return Ok(());
+    };
+    inflight_write(fs, workspace, object_uuid, |record| {
+        let released = record.release(platform, tenant, change);
+        if released.is_none() || record.get(platform, tenant).is_some() {
+            return Ok(released);
+        }
+        let mut list = sysdig_duplicates(record, tenant).to_vec();
+        list.retain(|listed| !named(id_of(listed)));
+        for left in each_named(&older) {
+            let displaced = record
+                .displaced
+                .get(platform)
+                .and_then(|tenants| tenants.get(tenant.trim()))
+                .is_some_and(|listed| lists(listed, &left.id));
+            if !named(&left.id)
+                && !ended.holds(&left.id)
+                && !displaced
+                && let Err(at) = list.binary_search_by(|listed| id_of(listed).cmp(&left.id))
+            {
+                list.insert(at, super::sysdig::object(&left.id, &left.recorded));
+            }
+        }
+        record.set_duplicates(platform, tenant.trim(), list)?;
+        Ok(released)
+    })
+    .map(|_| ())
+    .map_err(|error| {
+        StateError::new(
+            "deployment_state_write_failed",
+            format!(
+                "the inflight id record of {object_uuid} still lists this change against {} rule \
+                 {} on tenant {:?}, and could not be written ({}). The next run of this change \
+                 writes it again.",
+                platform,
+                older.id,
+                tenant.trim(),
+                write_error_text(&error)
+            ),
+        )
+    })
 }
 
 /// The id the rule's inflight id record binds on *tenant* of *platform*, for
@@ -884,8 +952,9 @@ mod tests {
     /// A rule production takes back from the record's `duplicates` leaves the
     /// list as the shard binds it, with the policies its entry names. The
     /// record's binding of the rule the shard bound before goes with it;
-    /// another stays, as do the other entries, and a rule not listed changes
-    /// nothing of the record.
+    /// another stays, and with it the entry, for the fold to tell which is
+    /// older. So do the other entries, and a rule not listed changes nothing
+    /// of the record.
     #[test]
     fn a_sysdig_rule_taken_back_leaves_the_record_with_the_shards_former() {
         let entry = |id: &str| serde_json::json!({"id": id, "name": "Rule", "policies": [9]});
@@ -921,7 +990,12 @@ mod tests {
             assert_eq!(shard.sysdig_binding("eu"), Some(binding("43", &policies)));
             let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
             assert_eq!(record.get("sysdig", "eu"), left, "{former:?} {bound}");
-            assert_eq!(record.duplicates["sysdig"]["eu"], [entry("45")]);
+            let mut kept = Vec::from_iter((listed && left.is_some()).then(|| entry("43")));
+            kept.push(entry("45"));
+            assert_eq!(
+                record.duplicates["sysdig"]["eu"], kept,
+                "{former:?} {bound}"
+            );
         }
     }
 
