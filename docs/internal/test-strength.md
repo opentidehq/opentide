@@ -367,8 +367,8 @@ A pull request runs no mutation testing (since 2026-12-12): the nightly mutates 
 
 ### Every night
 
-The nightly (`nightly.yml`'s `mutants-plan`, `mutants` and `mutants-report`, through
-[`scripts/ci/nightly_mutants.py`](../../scripts/ci/nightly_mutants.py)) runs cargo-mutants on the
+[`mutants.yml`](../../.github/workflows/mutants.yml), on a schedule of its own (21:41 UTC) and through
+[`scripts/ci/nightly_mutants.py`](../../scripts/ci/nightly_mutants.py), runs cargo-mutants on the
 Rust lines that changed since the commit the last night tested, never on the whole workspace, and
 never on a pull request or a push: mutation testing costs runner-hours (1 to 120 s a mutant), and a
 day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
@@ -398,7 +398,7 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   less 15 for the build and the baseline, less 15% for the estimate's error. A package over that
   gets shards of its own (`--package P --shard k/n`); the others share shards, largest first
   (`--package A --package B`, which also keeps a slow package's build out of their baseline). At
-  most 16 shards, 12 at once (runners stay free for the rest of the nightly); only a single file
+  most 16 shards, all at once; only a single file
   that needs more than all of them makes them longer, and the plan's summary names it. `shards.json` in the
   plan's artifact holds each shard's packages and estimate; the report's summary sets each
   estimate against the time the shard took, and the report folds the night's seconds per mutant
@@ -459,10 +459,10 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   what it tested, and the mutant after the last line was the one in flight), a memory and disk
   line every five minutes, and the free space before and after the same clean-up of the image
   `coverage.yml` does.
-- **Never a nightly failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
+- **Never a failure for a survivor.** cargo-mutants' missed (2) and timeout (3) exits and
   the time box's (124, or 137 for its kill) are a shard's success; only another exit (a build or
-  baseline failure) fails it, and the nightly's report files that as any failure.
-- **Only development's nights file issues and move the base.** Run workflow on nightly.yml on
+  baseline failure) fails it.
+- **Only development's nights file issues and move the base.** Run workflow on mutants.yml on
   another branch tests and summarises, and files nothing.
 
 An issue's mutant is closed by a test that fails on it, or as equivalent with the reason (an
@@ -479,9 +479,9 @@ verify. Mutation testing finds that, with Verus as the oracle instead of the uni
 mutant of a proved function that **still verifies and still passes the package's tests** is a
 **spec gap**, and the contract (or a test) is missing the thing the mutant changed.
 
-The nightly runs it beside the tests' night, in its own jobs (`spec-gaps-plan`, `spec-gaps`,
-`spec-gaps-report` of `nightly.yml`), on the same diff base and with the same time boxes, shards
-and packing, and nothing else shared (`nightly_mutants.py plan --kind spec`, `report --kind spec`):
+`mutants.yml` runs it beside the tests' night, in the same jobs (the matrix's kind `spec`), with the
+same time boxes, shards and packing, and a base and issues of its own (`nightly_mutants.py plan
+--kind spec`, `report --kind spec`):
 
 - **What is mutated.** Exactly the functions the tests' night leaves out: `exclude-args --select`
   prints the same patterns the exclusion generator writes as `--re` instead of `--exclude-re`, read

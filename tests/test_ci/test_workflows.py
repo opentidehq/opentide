@@ -10,7 +10,9 @@ with an internal channel that reaches no registry.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -31,8 +33,7 @@ COMPOSITES = sorted((ROOT / ".github" / "actions").glob("*/action.yml"))
 WRITES = {
     ("ci.yml", "python"): {"checks", "code-quality"},  # test report, coverage upload
     ("nightly.yml", "report"): {"issues"},  # the nightly-failure issue
-    ("nightly.yml", "mutants-report"): {"issues"},
-    ("nightly.yml", "spec-gaps-report"): {"issues"},  # the spec-gap night's issues (#4122)
+    ("mutants.yml", "survivors"): {"issues"},  # an issue per pull request with survivors
     # The cap on engine-fuzz.yml's jobs: only its `report` uses it.
     ("nightly.yml", "fuzz"): {"issues"},
     # Likewise for platform-e2e.yml, whose `report` files the one tracking issue.
@@ -677,24 +678,25 @@ def test_a_pull_request_and_a_push_run_no_fuzzing_and_check_no_mutants_counts() 
     assert [s["name"] for s in jobs["gate"]["steps"]] == ["Every needed job passed"]
 
 
-def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
-    """Mutants cost runner-hours: never on a pull request or a push, sharded and time-boxed,
-    and survivors never fail the nightly (only a shard's own error does)."""
-    jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
+def test_mutation_testing_has_a_workflow_of_its_own_on_the_nights_diff() -> None:
+    """cargo-mutants costs runner-hours: never on a pull request or a push, time-boxed shards,
+    and survivors never fail the run (only a shard's own error does)."""
+    workflow = load(WORKFLOWS / "mutants.yml")
+    assert set(triggers(workflow)) == {"schedule", "workflow_dispatch"}
+    assert set(triggers(workflow)["schedule"][0]) == {"cron"}
+    nightly = triggers(load(WORKFLOWS / "nightly.yml"))["schedule"][0]["cron"]
+    assert triggers(workflow)["schedule"][0]["cron"].split()[1] != nightly.split()[1]
+    jobs = workflow["jobs"]
     for path in ALL:
         # The weekly replay's mutants (engine-fuzz-weekly.yml) have their own contract below.
-        if path.name not in ("nightly.yml", "engine-fuzz-weekly.yml"):
+        if path.name not in ("mutants.yml", "engine-fuzz-weekly.yml"):
             assert "cargo mutants" not in path.read_text(encoding="utf-8"), path.name
-    plan, shards, report = jobs["mutants-plan"], jobs["mutants"], jobs["mutants-report"]
+    plan, shards, report = jobs["plan"], jobs["shards"], jobs["survivors"]
     assert "nightly_mutants.py plan" in "\n".join(str(s.get("run", "")) for s in plan["steps"])
     assert plan["permissions"] == {"contents": "read", "actions": "read"}
-    # Sharded by the plan, in parallel but leaving runners, each one time-boxed.
-    assert (
-        shards["strategy"]["matrix"]["shard"]
-        == "${{ fromJSON(needs.mutants-plan.outputs.shards) }}"
-    )
+    # Sharded by the plan, one matrix for both kinds, each shard time-boxed.
+    assert shards["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.matrix) }}"
     assert shards["strategy"]["fail-fast"] is False
-    assert shards["strategy"]["max-parallel"] <= 12
     # The step is scripts/ci/mutants-shard.sh; test_mutants_shard.py runs every exit of it.
     step = next(s for s in shards["steps"] if s.get("name") == "The shard's mutants, time-boxed")
     assert step["run"].strip() == "scripts/ci/mutants-shard.sh"
@@ -712,10 +714,22 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     planner = (ROOT / "scripts" / "ci" / "nightly_mutants.py").read_text(encoding="utf-8")
     box = re.search(r"^BOX_MINUTES = (\d+)$", planner, re.MULTILINE)
     assert box is not None and int(shards["env"]["MUTANTS_MINUTES"]) == int(box[1])
-    upload = next(s for s in plan["steps"] if s.get("name") == "Upload the plan")
-    assert {"mutants-plan/shards.json", "mutants-plan/costs.json"} <= set(
-        upload["with"]["path"].split()
-    )
+    # The report reads all of these; the names of the artifacts are what the next night looks up.
+    files = {"mutants.diff", "bases.json", "planned.json", "deferred.json", "shards.json"}
+    for kind, folder in {"tests": "mutants-plan", "spec": "spec-plan"}.items():
+        upload = next(s for s in plan["steps"] if s.get("with", {}).get("name") == folder)
+        assert {f"{folder}/{name}" for name in files | {"costs.json"}} == set(
+            upload["with"]["path"].split()
+        )
+        assert f"steps.{kind}.outputs.shard-count > 0" in upload["if"]
+    names = [str(s.get("with", {}).get("name")) for s in shards["steps"]]
+    assert "${{ matrix.kind == 'spec' && 'spec-plan' || 'mutants-plan' }}" in names
+    prefix = "${{ matrix.kind == 'spec' && 'spec-shard' || 'mutants-shard' }}"
+    assert f"{prefix}-${{{{ matrix.shard }}}}" in names
+    assert shards["env"]["MUTANTS_KIND"] == "${{ matrix.kind }}"
+    # Verus is installed for the kind that proves, and only for it.
+    verus = [s for s in shards["steps"] if "erus" in str(s.get("name", ""))]
+    assert len(verus) == 4 and all("matrix.kind == 'spec'" in s["if"] for s in verus)
     assert "0 | 2 | 3) ;;" in script and "124 | 137)" in script
     # A mutant that loops while allocating must fail its test, not kill the runner (run
     # 47460346599): the tests run under nextest's `mutants` profile and its address-space cap,
@@ -733,11 +747,10 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
     # Each rustc has one too: a mutant that loops in the compiler loops in two at once, the
     # crate's and its unit tests'.
     assert 0 < int(shards["env"]["MUTANTS_RUSTC_AS_MB"]) * 2 <= 16 * 1024
-    # The spec-gap night and the weekly replay run mutants on the same runners.
+    # The weekly replay runs mutants on the same runners.
     weekly = yaml.safe_load((WORKFLOWS / "engine-fuzz-weekly.yml").read_text(encoding="utf-8"))
     replay = weekly["jobs"]["replay"]
-    for job in (jobs["spec-gaps"], replay):
-        assert job["env"]["MUTANTS_RUSTC_AS_MB"] == shards["env"]["MUTANTS_RUSTC_AS_MB"]
+    assert replay["env"]["MUTANTS_RUSTC_AS_MB"] == shards["env"]["MUTANTS_RUSTC_AS_MB"]
     box = next(s["run"] for s in replay["steps"] if "time-boxed" in str(s.get("name", "")))
     assert "scripts/ci/mutants-rustc-wrapper.sh" in box and "--build-timeout 600" in box
     nextest = (ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8")
@@ -750,13 +763,49 @@ def test_mutation_testing_runs_in_the_nightly_only_on_the_nights_diff() -> None:
         )
         assert "ref" not in checkout["with"]
     # The report runs whatever the shards did, files issues only on development's nights,
-    # and moves the base only from them.
-    assert report["if"] == "always() && needs.mutants-plan.result == 'success'"
-    assert report["needs"] == ["mutants-plan", "mutants"]
+    # and moves the bases only from them, under the names the plan looks up.
+    assert report["if"] == "${{ always() }}" and report["needs"] == ["plan", "shards"]
     text = "\n".join(str(s.get("run", "")) for s in report["steps"])
-    assert '"${GITHUB_REF}" == "refs/heads/development"' in text and "--file-issues" in text
-    upload = next(s for s in report["steps"] if s.get("with", {}).get("name") == "mutants-state")
-    assert upload["if"].startswith("github.ref == 'refs/heads/development'")
+    assert "nightly_mutants.py report --shards" in text
+    assert "nightly_mutants.py report --kind spec" in text and "--file-issues" not in text
+    assert report["env"]["FILE_ISSUES"] == (
+        "${{ github.ref == 'refs/heads/development' && '--file-issues' || '' }}"
+    )
+    for state in ("mutants-state", "spec-gaps-state"):
+        assert f'"{state}"' in planner
+        upload = next(s for s in report["steps"] if s.get("with", {}).get("name") == state)
+        assert "github.ref == 'refs/heads/development'" in upload["if"]
+    # One kind's plan or report that fails leaves the other's to run.
+    for job in (plan, report):
+        for step in (s for s in job["steps"] if "spec" in str(s.get("run", ""))):
+            assert re.search(r"always\(\)|!cancelled\(\)", step["if"]), step["name"]
+
+
+@pytest.mark.parametrize(
+    ("tests", "spec", "expected"),
+    [
+        ("[0, 1]", "[0]", [("tests", 0), ("tests", 1), ("spec", 0)]),
+        ("[]", "[0]", [("spec", 0)]),
+        ("[]", "[]", []),
+    ],
+)
+def test_both_kinds_shards_make_one_matrix(
+    tmp_path: Path, tests: str, spec: str, expected: list[tuple[str, int]]
+) -> None:
+    if shutil.which("jq") is None:
+        pytest.skip("jq is not installed")
+    jobs = load(WORKFLOWS / "mutants.yml")["jobs"]
+    step = next(s for s in jobs["plan"]["steps"] if s.get("id") == "matrix")
+    output = tmp_path / "output"
+    env = {**os.environ, "TESTS": tests, "SPEC": spec, "GITHUB_OUTPUT": str(output)}
+    subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
+    name, _, value = output.read_text(encoding="utf-8").partition("=")
+    assert name == "matrix" and value.count("\n") == 1
+    include = json.loads(value)["include"]
+    assert [(entry["kind"], entry["shard"]) for entry in include] == expected
+    # An empty matrix is an error to GitHub: the job's condition reads the same text.
+    assert ("shard" in value) == bool(expected)
+    assert "contains(needs.plan.outputs.matrix, 'shard')" in jobs["shards"]["if"]
 
 
 def test_the_fuzz_shard_keeps_its_scratch_folders_in_memory_on_linux() -> None:

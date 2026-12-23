@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `$CARGO` for cargo-mutants in the spec-gap night (nightly.yml's `spec-gaps` jobs,
+# `$CARGO` for cargo-mutants in the spec-gap night (mutants.yml, kind `spec`,
 # scripts/ci/nightly_mutants.py, #4122): cargo-mutants calls it where it would call cargo, with
 # `check --tests`, `test --no-run` (or nextest's) to build and `test` (or `nextest run`) to test.
 # The tests' phase is changed to two steps, the proof, then the tests: a mutant of a proved

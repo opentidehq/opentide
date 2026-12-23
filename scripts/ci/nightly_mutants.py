@@ -1,6 +1,6 @@
-"""Mutation testing of each night's new code (nightly.yml's `mutants` jobs).
+"""Mutation testing of each night's new code (mutants.yml).
 
-The nightly runs cargo-mutants on the Rust lines that changed since the last
+The workflow runs cargo-mutants on the Rust lines that changed since the last
 night it tested, never on the whole workspace, and files an issue for each
 survivor nobody has reported yet. Nothing here runs on a pull request.
 
@@ -46,8 +46,8 @@ package's tests is a spec gap: the contract says too little about the code. It h
 own base (`spec-gaps-state`), shards and report, and files issues labelled `mutants`
 titled "Spec gap", with their own hidden marker.
 
-Survivors never fail the nightly: only an error of this script or of a shard
-does, and the nightly's report then files it as any other failure.
+Survivors never fail the workflow: only an error of this script or of a shard
+does.
 
 Environment: ``GITHUB_REPOSITORY``, ``GH_TOKEN`` for the gh command line,
 ``BASE_BRANCH`` (default ``development``), ``GITHUB_SERVER_URL``,
@@ -117,7 +117,7 @@ TESTS = Kind("tests", "mutants-state", "mutants-shard", "mutants-keys")
 #: The spec-gap night: the proved code, killed by the proof or by the tests.
 SPEC = Kind("spec", "spec-gaps-state", "spec-shard", "spec-gap-keys")
 KINDS = {kind.name: kind for kind in (TESTS, SPEC)}
-#: The time a shard's mutants are planned to take, in seconds: nightly.yml's
+#: The time a shard's mutants are planned to take, in seconds: mutants.yml's
 #: 100-minute box (MUTANTS_MINUTES), less 15 minutes for the build and the
 #: baseline (an `opentide-cli` shard's took 10), less 15% for the estimate's error.
 BOX_MINUTES = 100
@@ -149,7 +149,7 @@ SEED_WEIGHT = 20
 #: The plan's shards and the costs it used, for the shards and the report.
 SHARDS_FILE = "shards.json"
 COSTS_FILE = "costs.json"
-#: The most shards a night runs (nightly.yml's matrix runs 12 at once).
+#: The most shards a kind runs in a night, all at once.
 MAX_SHARDS = 16
 #: How far back the base goes without a state: one night.
 FALLBACK_HOURS = 24
@@ -293,6 +293,14 @@ def read_shard(folder: Path, index: int) -> Shard:
     flaky = flaky_path.read_text(encoding="utf-8").split("\n") if flaky_path.is_file() else []
     return Shard(index, listed, outcomes, int(text) if text.isdigit() else None, seconds, baseline,
                  [name.strip() for name in flaky if name.strip()])  # fmt: skip
+
+
+def read_shards(root: Path, prefix: str, count: int) -> list[Shard]:
+    """The shards' artifacts under `root`, each in its folder `<prefix>-<index>`, or in `root`
+    itself when it is the only one (download-artifact puts a single match there)."""
+    if count == 1 and not (root / f"{prefix}-0").is_dir():
+        return [read_shard(root, 0)]
+    return [read_shard(root / f"{prefix}-{index}", index) for index in range(count)]
 
 
 def read_durations(path: Path) -> tuple[dict[str, float], float]:
@@ -1741,9 +1749,7 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
     root: Path = args.root
     kind = KINDS[getattr(args, "kind", TESTS.name)]
     base, head = args.base, args.head
-    shards = [
-        read_shard(args.shards / f"{kind.shard_prefix}-{i}", i) for i in range(args.shard_count)
-    ]
+    shards = read_shards(args.shards, kind.shard_prefix, args.shard_count)
     missing = [s.index for s in shards if not s.reported]
     listed = [m for s in shards for m in s.listed]
     outcomes = {name: o for s in shards for name, o in s.outcomes.items()}
