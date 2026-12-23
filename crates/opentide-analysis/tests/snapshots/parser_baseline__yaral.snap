@@ -5512,7 +5512,6 @@ yaral_parse_error error 74:10-75:23 the YARA-L text does not parse at `:`: expec
 3202..3212 variable
 3213..3214 punctuation.bracket
 == conformance/external/yaral/aws_successful_api_from_tor_exit_node.yaral
-yaral_deprecated_field warning 42:30-42:36 `threat` is deprecated in the UDM. Deprecated: Usage of this field is discouraged for indicators of compromise.
 0..594 comment
 596..600 keyword
 601..638 type
@@ -16432,7 +16431,6 @@ yaral_parse_error error 65:10-66:26 the YARA-L text does not parse at `:`: expec
 3409..3419 variable
 3420..3421 punctuation.bracket
 == conformance/external/yaral/github_personal_access_token_created_from_tor_ip_address.yaral
-yaral_deprecated_field warning 45:30-45:36 `threat` is deprecated in the UDM. Deprecated: Usage of this field is discouraged for indicators of compromise.
 0..594 comment
 596..600 keyword
 601..657 type
@@ -17625,8 +17623,6 @@ yaral_parse_error error 78:0-78:1 the YARA-L text does not parse at `}`: expecte
 3809..3812 keyword
 3813..3814 punctuation.bracket
 == conformance/external/yaral/google_safebrowsing_file_contacts_tor_exit_node.yaral
-yaral_deprecated_field warning 41:31-41:37 `threat` is deprecated in the UDM. Deprecated: Usage of this field is discouraged for indicators of compromise.
-yaral_deprecated_field warning 48:25-48:31 `threat` is deprecated in the UDM. Deprecated: Usage of this field is discouraged for indicators of compromise.
 0..594 comment
 596..600 keyword
 601..648 type
@@ -44984,8 +44980,6 @@ yaral_parse_error error 96:0-96:1 the YARA-L text does not parse at `}`: expecte
 4891..4894 keyword
 4895..4896 punctuation.bracket
 == conformance/external/yaral/vt_relationships_file_contacts_tor_ip.yaral
-yaral_deprecated_field warning 53:25-53:31 `threat` is deprecated in the UDM. Deprecated: Usage of this field is discouraged for indicators of compromise.
-yaral_deprecated_field warning 62:32-62:38 `threat` is deprecated in the UDM. Deprecated: Usage of this field is discouraged for indicators of compromise.
 0..594 comment
 596..600 keyword
 601..638 type

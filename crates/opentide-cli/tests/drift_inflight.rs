@@ -9,6 +9,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/output_schema.rs"]
+mod output_schema;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -271,6 +274,7 @@ fn run_failing(ws: &Path, held: &[(&str, &str)], args: &Args, second_fails: Opti
         &registry,
     );
     let asked = asked.lock().unwrap().clone();
+    let report = output_schema::checked(report);
     Run { report, asked }
 }
 

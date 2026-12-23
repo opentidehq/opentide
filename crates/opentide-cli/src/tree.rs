@@ -2385,6 +2385,7 @@ pub enum RootCommand {
     #[command(
         name = "exclusions",
         about = "Keep the rules' exclusions current on the tenants",
+        after_help = "Examples:\n  $ opentide exclusions hygiene\n  $ opentide exclusions hygiene --rearm",
         subcommand_required = true,
         arg_required_else_help = true,
         subcommand_value_name = "COMMAND"

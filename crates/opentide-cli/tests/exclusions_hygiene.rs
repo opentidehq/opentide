@@ -7,6 +7,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/output_schema.rs"]
+mod output_schema;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -191,7 +194,7 @@ fn hygiene(ws: &Path, args: &Args, platform: Scripted) -> opentide_cli::commands
         terminal: false,
         live: None,
     };
-    run_with(
+    output_schema::checked(run_with(
         args,
         &Context {
             repo: Some(&repo),
@@ -205,7 +208,7 @@ fn hygiene(ws: &Path, args: &Args, platform: Scripted) -> opentide_cli::commands
             debug: false,
         },
         &registry,
-    )
+    ))
 }
 
 fn rearm() -> Args {

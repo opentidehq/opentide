@@ -8,6 +8,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/output_schema.rs"]
+mod output_schema;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -179,7 +182,7 @@ fn run(ws: &Path, args: &Args, registry: &Registry) -> opentide_cli::commands::R
     let env = env();
     let never = || false;
     let repo = ws.to_string_lossy().into_owned();
-    run_with(
+    output_schema::checked(run_with(
         args,
         &Context {
             repo: Some(&repo),
@@ -190,7 +193,7 @@ fn run(ws: &Path, args: &Args, registry: &Registry) -> opentide_cli::commands::R
             interrupted: &never,
         },
         registry,
-    )
+    ))
 }
 
 fn states(report: &opentide_cli::commands::Report) -> Vec<(String, String, String)> {

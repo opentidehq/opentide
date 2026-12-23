@@ -14,6 +14,9 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/output_schema.rs"]
+mod output_schema;
+
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -117,7 +120,7 @@ fn retire(ws: &Path, env: &[(String, String)]) -> Report {
     let registry = opentide_connectors::builtin_with(
         &opentide_connectors::Environment::from_pairs(env.iter()),
     );
-    report(
+    output_schema::checked(report(
         &Args {
             closed_unmerged: vec![41],
             forge: Some("github".to_owned()),
@@ -132,7 +135,7 @@ fn retire(ws: &Path, env: &[(String, String)]) -> Report {
             registry: &registry,
             now: "2026-12-22T12:00:00Z".parse().unwrap(),
         },
-    )
+    ))
 }
 
 fn entries<'r>(report: &'r Report, key: &str) -> &'r [Json] {

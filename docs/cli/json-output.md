@@ -287,7 +287,7 @@ A report holds counts, never rows. See [Output](./backtest.md#output) for the ta
 
 ## Output schemas
 
-Each command in `opentide --json commands` carries `output_schema`: the [JSON Schema](https://json-schema.org/draft/2020-12) of the document it prints, generated from the command line's result models (`crates/opentide-cli/src/catalog.rs`). It is a `$ref` into the `$defs` of the same document, `anyOf` the command's own result and `CommandError`, the document of a usage error. To check a document against its command's schema:
+Each command in `opentide --json commands` carries `output_schema`: the [JSON Schema](https://json-schema.org/draft/2020-12) of the document it prints. It is `anyOf` the command's own results and `CommandError`, each a `$ref` into the `$defs` of the same document. `CommandError` is a run that stopped before it had a result: a usage error, or a configuration file that does not parse. To check a document against its command's schema:
 
 ```bash
 opentide --json commands > commands.json
