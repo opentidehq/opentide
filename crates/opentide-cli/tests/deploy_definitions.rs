@@ -2225,6 +2225,45 @@ fn a_closed_record_entry_the_file_defines_is_handed_to_production() {
     );
 }
 
+/// An entry handed to production is still checked by its id: the tenant's
+/// entry under the record's id now has another name, so nothing is written,
+/// the run fails, and the error names the inflight record, not the state
+/// file (deployment-state 1.40).
+#[test]
+fn a_handed_entry_whose_id_holds_another_name_is_refused() {
+    let tenant = Tenant::new();
+    tenant.hold(
+        "macro",
+        7,
+        "renamed_by_hand",
+        false,
+        json!({"condition": "proc.name = sh"}),
+    );
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let record = inflight(ws.path());
+    std::fs::write(
+        ws.path().join("states.json"),
+        r#"{"github": {"41": "closed"}}"#,
+    )
+    .unwrap();
+    let (code, document, err) = json_run(ws.path(), &["--change-states", "states.json"]);
+    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), Vec::<String>::new());
+    let error = owned_error(&document);
+    assert!(error.contains("'renamed_by_hand'"), "{error}");
+    assert!(
+        error.contains("the inflight record names this id"),
+        "{error}"
+    );
+    assert!(!error.contains("the state file does not name"), "{error}");
+    assert!(state(ws.path()).is_none());
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+}
+
 /// An entry whose changes the forge reports all closed, whose key the run's
 /// file does not define, is not the workspace's: a full run that retires
 /// definitions neither binds nor retires it, and writes nothing of it.

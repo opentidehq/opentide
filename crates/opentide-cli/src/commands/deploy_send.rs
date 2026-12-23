@@ -554,7 +554,9 @@ pub(crate) enum Ownership<'a> {
     StateFile,
     /// A run that can persist state reads each `RELEASE` tenant's record for
     /// ownership only: an entry binds while a change not known to be closed
-    /// holds it, as the forge (*ask*) says (deployment-state 1.33).
+    /// holds it, as the forge (*ask*) says (deployment-state 1.33), or when
+    /// the run's own file defines its key for the tenant, whatever the forge
+    /// says (deployment-state 1.40).
     Production(&'a Owning<'a>),
     /// A pull or merge request run: every tenant's record is its state, and
     /// each entry it names binds, whatever its changes.
@@ -604,6 +606,10 @@ impl<'a> Ownership<'a> {
         defined: bool,
     ) -> bool {
         match self {
+            // Production reads the bound map only for the keys its own file
+            // defines for the tenant, where `defined` holds: the forge's
+            // answer cannot change a name-keyed outcome today. The check
+            // stays as the spec words it, for any later reader of the map.
             Self::Production(ask) => {
                 defined || opentide_workspace::state::fold_named::production_owns(changes, ask)
             }

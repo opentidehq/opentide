@@ -1203,10 +1203,11 @@ fn a_closed_record_macro_the_file_defines_is_handed_to_production() {
         r#"{"github": {"41": "closed"}}"#,
     )
     .unwrap();
-    // The dry run reads the record for ownership with the same answers: no
-    // change of the macro is open or merged, so it is taken, as the run
-    // refuses it (#4359: `--change-states` reaches the ownership read). It
-    // reads the tenant's snapshot, synced into a workspace of its own.
+    // The dry run reads the record for ownership with the same answers
+    // (#4359: `--change-states` reaches the ownership read) and plans what
+    // the run does: the file defines the macro, so it is production's to
+    // update. It reads the tenant's snapshot, synced into a workspace of its
+    // own.
     let dry = workspace(OWNED);
     inflight(dry.path());
     std::fs::copy(
@@ -1222,12 +1223,10 @@ fn a_closed_record_macro_the_file_defines_is_handed_to_production() {
         dry.path(),
         &["--change-states", "states.json", "--dry-run"],
     );
-    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
-    assert!(
-        document.to_compact().contains("splunk_macro_name_taken"),
-        "{}",
-        document.to_compact()
-    );
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let planned = document.to_compact();
+    assert!(!planned.contains("splunk_macro_name_taken"), "{planned}");
+    assert!(planned.contains(r#""update":1,"#), "{planned}");
     assert!(writes(&synced).is_empty(), "{:?}", writes(&synced));
     let (code, document, err) = json_run(&stand, ws.path(), &["--change-states", "states.json"]);
     assert_eq!(code, 0, "{}\n{err}", document.to_compact());
