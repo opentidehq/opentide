@@ -172,3 +172,46 @@ fn an_object_without_a_query_costs_no_line_table() {
     assert_eq!(queries, 1);
     assert!(validate > 0, "{validate}");
 }
+
+/// A host that counts what an analysis asks it for.
+#[derive(Default)]
+struct Asked {
+    configuration: std::cell::Cell<usize>,
+    documents: std::cell::Cell<usize>,
+}
+
+impl opentide_analysis::WorkspaceHost for Asked {
+    fn document(&self, _uri: &str) -> Option<String> {
+        None
+    }
+
+    fn documents(&self) -> Vec<(String, String)> {
+        self.documents.set(self.documents.get() + 1);
+        Vec::new()
+    }
+
+    fn elastic_configuration(&self) -> Option<String> {
+        self.configuration.set(self.configuration.get() + 1);
+        None
+    }
+}
+
+/// `elastic.toml` and the workspace's other objects are read for an object
+/// with an Elastic block only: both were read again for every file checked.
+#[test]
+fn only_an_elastic_object_asks_for_the_elastic_tenants_and_the_index() {
+    let asked = |text: &str| {
+        let host = Asked::default();
+        let document = opentide_core::node::load(text).unwrap();
+        opentide_analysis::analyze_queries(&host, text);
+        opentide_analysis::analyze_tide_parsed(&host, "a.yaml", text, &document);
+        opentide_analysis::analyze_blocks_parsed(&host, text, &document);
+        opentide_analysis::analyze_blocks(&host, text);
+        (host.configuration.get(), host.documents.get())
+    };
+    assert_eq!(asked(&rule("graylog")), (0, 0));
+    assert_eq!(asked(OBJECTIVE), (0, 0));
+    assert_eq!(asked(&rule("elastic")), (2, 2));
+    // The same block, its key written with an escape.
+    assert_eq!(asked(&rule(r#""\x65lastic""#)), (2, 2));
+}
