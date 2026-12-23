@@ -32,9 +32,7 @@ Read `crates/opentide-parse/AGENTS.md` before changing a parser: the toolkit's i
 | `KEYWORDS`: the keywords and punctuation the TextMate grammar lists, each with its HighlightSpec capture | `crates/opentide-highlight/src/keywords/<lang>.rs`, every query language |
 
 A language has one tree per query: the checks, the highlight and the assists read the same rowan
-tree, in one walk (ADR 0014 §5a). Exabeam, which keeps a hand-written verdict parser (the port of
-the specification's reference checker) beside a CST (`src/parser.rs`) for highlighting and fields,
-is an exception (#1612), not a model. Falco is one: one parse serves its highlighting, which reads
+tree, in one walk (ADR 0014 §5a). Falco is a model: one parse serves its highlighting, which reads
 the tree's kinds, and its checks, which read libsinsp's AST off the tree's typed AST
 (`src/lower.rs`), a syntax error's message and cursor, a tuning and a list expansion included.
 The
