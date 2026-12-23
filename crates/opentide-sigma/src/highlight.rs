@@ -35,7 +35,8 @@ pub(crate) fn capture(token: &SyntaxToken, above: &[K]) -> Option<Capture> {
         K::FIELD_NAME => Capture::VARIABLE,
         K::MODIFIER => Capture::FUNCTION,
         K::PIPE => Capture::PIPE,
-        K::QUOTE if parent == K::FIELD_KEY => Capture::VARIABLE,
+        // The key whole: a double-quoted one with an escape YAML refuses, which is not cut.
+        K::QUOTE | K::DQUOTED if parent == K::FIELD_KEY => Capture::VARIABLE,
         K::QUOTE => Capture::STRING,
         K::NAME => Capture::CONSTANT,
         K::AND_KW

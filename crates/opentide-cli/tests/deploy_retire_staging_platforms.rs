@@ -1,10 +1,10 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Splunk (#4228, #4232,
-//! #4233, #4434):
+//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig, Elastic and Splunk
+//! (#4228, #4232, #4233, #4434):
 //! a git workspace at its default-branch tip, an inflight id record, and a
 //! stand-in tenant of the platform that makes the ownership check.
-//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam and Sysdig are
-//! wiremock servers;
+//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig and Elastic
+//! are wiremock servers;
 //! CrowdStrike talks only to its region's URL, and Splunk only over HTTPS, so
 //! they are replayed through the cassette proxy. Every answer is synthetic.
 
@@ -168,13 +168,19 @@ fn assert_deleted(report: &Report, id: &str, record: &Path) {
 
 /// The run succeeded, reports `id` left for its marker and removed the record.
 fn assert_left(report: &Report, id: &str, record: &Path) {
+    assert_left_because(report, id, record, "marker");
+}
+
+/// The run succeeded, reports `id` left with a reason that says *why*, and
+/// removed the record.
+fn assert_left_because(report: &Report, id: &str, record: &Path, why: &str) {
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     let retired = entries(report, "staging_retired");
     assert_eq!(retired.len(), 1, "{report:?}");
     assert_eq!(field(&retired[0], "outcome"), "left");
     assert_eq!(field(&retired[0], "id"), id);
     let reason = field(&retired[0], "reason");
-    assert!(reason.contains("marker"), "{reason}");
+    assert!(reason.contains(why), "{reason}");
     assert!(!record.exists());
 }
 
@@ -1228,6 +1234,245 @@ fn splunk_encodes_the_saved_searchs_name() {
         ]
     );
     assert_eq!(run.mismatches, 0);
+}
+
+/// The Elastic rules route, and the `rule_id` query of [`UUID`]'s rule.
+const ELASTIC_RULES: &str = "/api/detection_engine/rules";
+const ELASTIC_QUERY: &str = "rule_id=00000000-0000-4000-8099-000000000201";
+
+/// Kibana's own answer for a rule it does not hold.
+fn kibana_not_found() -> ResponseTemplate {
+    ResponseTemplate::new(404).set_body_json(json!({"status_code": 404,
+        "message": format!("rule_id: \"{UUID}\" not found")}))
+}
+
+/// A Kibana whose rule `rule_id=`[`UUID`] reads as *read* (a status and
+/// body), and whose `DELETE` of it answers `200`.
+fn elastic(read: ResponseTemplate) -> Tenant {
+    elastic_at("", read, ok(&json!({"rule_id": UUID})))
+}
+
+/// [`elastic`] under the path *prefix* (a space's `/s/<space>`), its
+/// `DELETE` answered with *delete*.
+fn elastic_at(prefix: &'static str, read: ResponseTemplate, delete: ResponseTemplate) -> Tenant {
+    let rules = format!("{prefix}{ELASTIC_RULES}");
+    Tenant::new(move |request| {
+        if request.url.path() != rules || request.url.query() != Some(ELASTIC_QUERY) {
+            return ResponseTemplate::new(599);
+        }
+        match request.method.as_str() {
+            "GET" => read.clone(),
+            "DELETE" => delete.clone(),
+            _ => ResponseTemplate::new(599),
+        }
+    })
+}
+
+/// [`UUID`]'s rule as Kibana answers it, with *tags* and *extra* members.
+fn elastic_rule(tags: &[&str], extra: &Value) -> ResponseTemplate {
+    let mut rule = json!({"id": "8a9b0c", "rule_id": UUID, "name": "Staged rule",
+        "tags": tags, "immutable": false, "rule_source": {"type": "internal"}});
+    if let (Some(rule), Some(extra)) = (rule.as_object_mut(), extra.as_object()) {
+        rule.extend(extra.clone());
+    }
+    ok(&rule)
+}
+
+/// Runs the command on an Elastic record of *binding* against *kibana*.
+fn retire_elastic(kibana: &Tenant, binding: &str) -> (Report, PathBuf, tempfile::TempDir) {
+    retire_elastic_with(kibana, binding, "", false)
+}
+
+/// [`retire_elastic`], the tenant's setup with *more*, and, when *second*,
+/// a second record: [`OTHER`]'s, binding its own uuid, read after
+/// [`UUID`]'s.
+fn retire_elastic_with(
+    kibana: &Tenant,
+    binding: &str,
+    more: &str,
+    second: bool,
+) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "elastic",
+        &format!(
+            "url = \"{}\"\napi_key = \"$ELASTIC_KEY\"\n{more}",
+            kibana.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "elastic", binding);
+    if second {
+        let other = std::fs::read_to_string(&record)
+            .unwrap()
+            .replace(UUID, OTHER)
+            .replace(
+                &format!("\"lab\": \"{binding}\""),
+                &format!("\"lab\": \"{OTHER}\""),
+            );
+        std::fs::write(record.with_file_name(format!("{OTHER}.json")), other).unwrap();
+    }
+    let report = retire(ws.path(), &[("ELASTIC_KEY".to_owned(), "key".to_owned())]);
+    (report, record, ws)
+}
+
+/// The requests to the rule, as `METHOD`.
+fn elastic_calls(kibana: &Tenant) -> Vec<String> {
+    let rule = format!(" {ELASTIC_RULES}?{ELASTIC_QUERY}");
+    kibana
+        .calls()
+        .iter()
+        .map(|call| call.replace(&rule, ""))
+        .collect()
+}
+
+/// A rule of the binding's `rule_id` with the marker tag `opentide` is read,
+/// then deleted, and its record removed.
+#[test]
+fn elastic_deletes_a_closed_changes_marked_copy() {
+    let kibana = elastic(elastic_rule(&["opentide", "Windows"], &json!({})));
+    let (report, record, _ws) = retire_elastic(&kibana, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(elastic_calls(&kibana), ["GET", "DELETE"]);
+}
+
+/// A rule without the whole, lower-case tag `opentide` is only read: left.
+#[test]
+fn elastic_leaves_a_copy_without_the_marker_tag() {
+    for tags in [&["OpenTide"][..], &["opentide-x", "Windows"], &[]] {
+        let kibana = elastic(elastic_rule(tags, &json!({})));
+        let (report, record, _ws) = retire_elastic(&kibana, UUID);
+        assert_left(&report, UUID, &record);
+        assert_eq!(elastic_calls(&kibana), ["GET"], "{tags:?}");
+    }
+}
+
+/// An Elastic prebuilt rule is never deleted, the marker tag or not.
+#[test]
+fn elastic_leaves_a_prebuilt_rule() {
+    for extra in [
+        json!({"immutable": true}),
+        json!({"rule_source": {"type": "external"}}),
+    ] {
+        let kibana = elastic(elastic_rule(&["opentide"], &extra));
+        let (report, record, _ws) = retire_elastic(&kibana, UUID);
+        assert_left_because(&report, UUID, &record, "prebuilt");
+        assert_eq!(elastic_calls(&kibana), ["GET"], "{extra}");
+    }
+}
+
+/// Kibana's own rule-not-found to the read is gone: nothing is deleted.
+#[test]
+fn elastic_counts_kibanas_rule_not_found_as_gone() {
+    let kibana = elastic(kibana_not_found());
+    let (report, record, _ws) = retire_elastic(&kibana, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(elastic_calls(&kibana), ["GET"]);
+}
+
+/// Any other `404` is the route's (a space that does not exist): the copy
+/// fails, and the record keeps it.
+#[test]
+fn elastic_keeps_a_copy_behind_a_route_404() {
+    let route = ResponseTemplate::new(404)
+        .set_body_json(json!({"statusCode": 404, "error": "Not Found", "message": "Not Found"}));
+    let kibana = elastic(route);
+    let (report, record, _ws) = retire_elastic(&kibana, UUID);
+    assert_kept(&report, &record, "HTTP 404");
+    assert_eq!(elastic_calls(&kibana), ["GET"]);
+}
+
+/// A `200` that is not that rule (another `rule_id`, no `tags` array, not
+/// an object) proves nothing: the copy fails, kept, and nothing is deleted.
+#[test]
+fn elastic_keeps_a_copy_whose_read_is_not_that_rule() {
+    for read in [
+        elastic_rule(&["opentide"], &json!({"rule_id": OTHER})),
+        elastic_rule(&["opentide"], &json!({"tags": "opentide"})),
+        ok(&json!({})),
+        ResponseTemplate::new(200).set_body_string("<html>"),
+    ] {
+        let kibana = elastic(read);
+        let (report, record, _ws) = retire_elastic(&kibana, UUID);
+        assert_kept(&report, &record, "not that rule");
+        assert_eq!(elastic_calls(&kibana), ["GET"]);
+    }
+}
+
+/// A binding that is not the rule's own uuid is left with nothing sent.
+#[test]
+fn elastic_leaves_a_binding_that_is_not_the_rules_uuid() {
+    let kibana = elastic(elastic_rule(&["opentide"], &json!({})));
+    let (report, record, _ws) = retire_elastic(&kibana, OTHER);
+    assert_left_because(&report, OTHER, &record, "not proven opentide's");
+    assert!(kibana.calls().is_empty(), "{:?}", kibana.calls());
+}
+
+/// The `DELETE` of a checked rule: Kibana's own not-found is gone, any other
+/// `404` (the route's) or a `500` fails the copy, which the record keeps.
+#[test]
+fn elastic_reads_the_answer_to_its_delete() {
+    let marked = || elastic_rule(&["opentide"], &json!({}));
+    let kibana = elastic_at("", marked(), kibana_not_found());
+    let (report, record, _ws) = retire_elastic(&kibana, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(elastic_calls(&kibana), ["GET", "DELETE"]);
+    for (status, why) in [(404, "HTTP 404"), (500, "HTTP 500")] {
+        let answer = ResponseTemplate::new(status)
+            .set_body_json(json!({"statusCode": status, "error": "Not Found"}));
+        let kibana = elastic_at("", marked(), answer);
+        let (report, record, _ws) = retire_elastic(&kibana, UUID);
+        assert_kept(&report, &record, why);
+        assert_eq!(elastic_calls(&kibana), ["GET", "DELETE"]);
+    }
+}
+
+/// A refused key, to the read or to the delete, fails the tenant: the
+/// next record's copy on it is not asked for.
+#[test]
+fn elastic_fails_the_tenant_on_a_refused_key() {
+    let marked = || elastic_rule(&["opentide"], &json!({}));
+    for (kibana, sent) in [
+        (
+            elastic_at("", ResponseTemplate::new(401), ResponseTemplate::new(599)),
+            vec!["GET"],
+        ),
+        (
+            elastic_at("", marked(), ResponseTemplate::new(403)),
+            vec!["GET", "DELETE"],
+        ),
+    ] {
+        let (report, record, _ws) = retire_elastic_with(&kibana, UUID, "", true);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+        assert!(record.exists());
+        assert_eq!(
+            entries(&report, "staging_retire_failed").len(),
+            2,
+            "{report:?}"
+        );
+        // Nothing asked of the second record's copy: its query would be
+        // OTHER's, which no call names.
+        assert_eq!(elastic_calls(&kibana), sent);
+    }
+}
+
+/// A tenant of a space reads and deletes under `/s/<space>`.
+#[test]
+fn elastic_retires_in_the_tenants_space() {
+    let kibana = elastic_at(
+        "/s/detect-lab",
+        elastic_rule(&["opentide"], &json!({})),
+        ok(&json!({"rule_id": UUID})),
+    );
+    let (report, record, _ws) =
+        retire_elastic_with(&kibana, UUID, "space = \"detect-lab\"\n", false);
+    assert_deleted(&report, UUID, &record);
+    let calls = kibana.calls();
+    assert_eq!(
+        calls,
+        [
+            format!("GET /s/detect-lab{ELASTIC_RULES}?{ELASTIC_QUERY}"),
+            format!("DELETE /s/detect-lab{ELASTIC_RULES}?{ELASTIC_QUERY}"),
+        ]
+    );
 }
 
 /// A Sysdig copy whose name another rule also holds is read and looked up,

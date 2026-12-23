@@ -95,7 +95,12 @@ pub(crate) fn capture(token: &SyntaxToken) -> Option<&'static str> {
         | K::GE
         | K::EQ
         | K::EQ2
-        | K::NE => "operator",
+        | K::NE
+        // The operators a search reads and `spl_search_operator` reports.
+        | K::LT_GT
+        | K::EQ_GT
+        | K::EQ_LT
+        | K::BANG_TILDE => "operator",
         K::L_PAREN | K::R_PAREN | K::L_BRACKET | K::R_BRACKET => "punctuation.bracket",
         K::COMMA => "punctuation.delimiter",
         K::DELIM_KW | K::FIELD_KW => return None,

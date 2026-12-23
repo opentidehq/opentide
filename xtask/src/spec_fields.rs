@@ -67,7 +67,10 @@ pub const MIN_CHECKED: usize = 100;
 /// points at another spec page, or says what the spec says rather than what
 /// the model enforces, by the serialised names (`schema` for `schema_id` and
 /// `platform_schema`).
-pub const REWRITTEN: [(&str, &str); 23] = [
+pub const REWRITTEN: [(&str, &str); 24] = [
+    // The spec row names the process search and links its "Query language"
+    // section, which a hover cannot; the model's "Lucene query" says the same.
+    ("CarbonBlackConfig", "query"),
     // transitional: removed by #3502. specifications#141 (datadog 1.2: third
     // party, sequence and scheduled rules) merged before the models that
     // describe those methods.
