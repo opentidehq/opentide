@@ -1,0 +1,56 @@
+{
+  "about": "one doubt about a mapping, two readings that share it",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {
+          "node": "filter",
+          "input": {"node": "source", "name": "events"},
+          "where": {
+            "open": [
+              {"test": {"field": "p"}, "op": "eq", "values": [{"const": "cmd.exe"}], "case": "exact", "missing": false},
+              {
+                "test": {"field": "p"},
+                "op": "word",
+                "values": [{"const": "cmd.exe"}],
+                "case": "simple",
+                "tokenizer": "letters_digits",
+                "part": "phrase",
+                "missing": false
+              }
+            ],
+            "id": "mapping:p",
+            "reason": "keyword or text"
+          }
+        },
+        "keys": [
+          [
+            "p",
+            {"open": [{"field": "p"}, {"call": "lower", "args": [{"field": "p"}], "case": "full"}], "id": "mapping:p", "reason": "keyword or text"}
+          ]
+        ],
+        "missing_key": "drop",
+        "aggs": [{"name": "n", "agg": "count"}]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "cmd.exe"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "C:\\CMD.exe"}}
+    ]
+  },
+  "expect": [
+    {"open": {"mapping:p": 0}, "rows": [{"events": ["a"], "columns": {"n": 1, "p": "cmd.exe"}}]},
+    {
+      "open": {"mapping:p": 1},
+      "rows": [{"events": ["a"], "columns": {"n": 1, "p": "cmd.exe"}}, {"events": ["b"], "columns": {"n": 1, "p": "c:\\cmd.exe"}}]
+    }
+  ]
+}

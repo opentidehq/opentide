@@ -1,0 +1,43 @@
+{
+  "about": "a plan named once and read twice",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "join",
+        "kind": "semi",
+        "left": {"node": "source", "name": "events"},
+        "right": {
+          "node": "filter",
+          "input": {
+            "node": "group",
+            "input": {"node": "ref", "plan": "xs"},
+            "keys": [["u", {"field": "user"}]],
+            "missing_key": "drop",
+            "aggs": [{"name": "n", "agg": "count"}]
+          },
+          "where": {"test": {"field": "n"}, "op": "ge", "values": [{"const": 2}], "missing": false}
+        },
+        "on": [[{"field": "user"}, {"field": "u"}]],
+        "missing_key": "drop"
+      },
+      "xs": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "user"}, "op": "eq", "values": [{"const": "x"}, {"const": "y"}], "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": "x"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": "x"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": "y"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}, {"events": ["b"]}]}]
+}

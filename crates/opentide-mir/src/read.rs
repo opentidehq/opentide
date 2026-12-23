@@ -185,10 +185,25 @@ proof fn lemma_deepest(j: formal::Json, n: nat, deep: nat)
             0 <= i < n ==> depth(#[trigger] of[i]) <= deep),
         j matches formal::Json::Object(of) ==> (deepest(j, n) <= deep <==> forall|i: int|
             0 <= i < n ==> depth((#[trigger] of[i]).1) <= deep),
+        depth(j) == 1 + deepest(j, width(j)),
+        n == 0 ==> deepest(j, n) == 0,
     decreases n,
 {
+    reveal_with_fuel(depth, 2);
+    reveal_with_fuel(deepest, 3);
     if n > 0 {
         lemma_deepest(j, (n - 1) as nat, deep);
+    }
+}
+
+/// A value that holds no other nests one level, and none nests less.
+proof fn lemma_leaf()
+    ensures
+        forall|j: formal::Json| #[trigger] depth(j) >= 1 && (width(j) == 0 ==> depth(j) == 1),
+{
+    assert forall|j: formal::Json| #[trigger]
+        depth(j) >= 1 && (width(j) == 0 ==> depth(j) == 1) by {
+        lemma_deepest(j, 0, 0);
     }
 }
 
@@ -680,6 +695,8 @@ fn fraction(s: &[char], at: usize) -> usize {
 
 /// Where the parts of the number at a place are: its digits, after a sign;
 /// their end; and the end of it all, with a fraction and an exponent.
+// rlimit(30): five texts cut from one, each a `skip` or `take` of another.
+#[verus_verify(spinoff_prover, rlimit(30))]
 #[verus_spec(r =>
     requires
         at <= s@.len(),
@@ -783,7 +800,7 @@ fn numeral(s: &[char], at: usize) -> Option<(Json, usize)> {
             kind: Kind::Real(bits),
         }
     };
-    proof! { reveal_with_fuel(deepest, 2); }
+    proof! { lemma_leaf(); }
     Some((j, end))
 }
 
@@ -847,7 +864,7 @@ fn stands(s: &[char], at: usize, word: &[char]) -> bool {
 fn simple(s: &[char], at: usize) -> Option<(Json, usize)> {
     proof! {
         reveal(valued);
-        reveal_with_fuel(deepest, 2);
+        lemma_leaf();
         reveal_strlit("null");
         reveal_strlit("true");
         reveal_strlit("false");
@@ -884,7 +901,10 @@ fn value(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), usize> {
     let from = space(s, at);
     proof! { lemma_spaced(s@.skip(at as int)); }
     if from == s.len() || deep == 0 {
-        proof! { reveal(valued); }
+        proof! {
+            reveal(valued);
+            lemma_leaf();
+        }
         return Err(from);
     }
     match s[from] {
@@ -892,7 +912,7 @@ fn value(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), usize> {
             proof! {
                 lemma_skip(s@, from as int, 1);
                 reveal(valued);
-                reveal_with_fuel(deepest, 2);
+                lemma_leaf();
             }
             let (text, end) = string(s, from + 1)?;
             Ok((

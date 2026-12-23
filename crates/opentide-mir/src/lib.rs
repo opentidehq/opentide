@@ -11,9 +11,20 @@
 //!
 //! Verus: out of scope (rule 1): the list of the modules; every function is in them, and proved
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+#![expect(
+    clippy::collapsible_if,
+    clippy::collapsible_match,
+    reason = "Verus reads no `let` in a condition of several"
+)]
+#![expect(
+    clippy::large_enum_variant,
+    reason = "a module has few parts, and a box would be one more thing to prove through"
+)]
 
 mod address;
+mod alert;
 mod constant;
+mod form;
 mod json;
 mod module;
 mod moment;
@@ -21,6 +32,7 @@ mod read;
 mod shape;
 mod value;
 mod view;
+mod whole;
 mod words;
 
 pub use address::{Network, network};
@@ -30,4 +42,5 @@ pub use moment::{duration, time};
 pub use read::{DEEPEST, read_text};
 pub use shape::Problem;
 pub use value::Value;
+pub use whole::read_form;
 pub use words::Worded;

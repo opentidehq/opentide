@@ -228,12 +228,14 @@ pub(crate) fn plain(j: &Json) -> Value {
         },
 )]
 pub(crate) fn constant(j: &Json) -> Result<Value, Problem> {
+    proof! { reveal(form::constant); }
     let Some(v) = find(j, "const") else {
         return Err(wrong(j, "`const` is missing"));
     };
     let Some(kind) = find(j, "type") else {
         return Ok(plain(v));
     };
+    proof! { lemma_inside(*v); }
     let Kind::Str(kind_name) = &kind.kind else {
         return Err(wrong(kind, "a type is time, duration, ip or real"));
     };

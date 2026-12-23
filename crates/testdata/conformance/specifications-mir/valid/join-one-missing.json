@@ -1,0 +1,44 @@
+{
+  "about": "a side of a join that has a null and one that lacks the column give the same row: the other side's value",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "join",
+          "kind": "inner",
+          "left": {"node": "source", "name": "l"},
+          "right": {"node": "source", "name": "r"},
+          "on": [[{"field": "u"}, {"field": "u"}]],
+          "missing_key": "drop"
+        },
+        "set": [],
+        "drop": ["$time", "$arrived", "$id", "$source"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "l", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x", "c": null}},
+      {"id": "b", "source": "l", "time": "2026-01-01T11:00:00Z", "fields": {"u": "y"}},
+      {"id": "c", "source": "l", "time": "2026-01-01T11:00:00Z", "fields": {"u": "z", "c": 1}},
+      {"id": "p", "source": "r", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x", "c": 9}},
+      {"id": "q", "source": "r", "time": "2026-01-01T11:00:00Z", "fields": {"u": "y", "c": 9}},
+      {"id": "r", "source": "r", "time": "2026-01-01T11:00:00Z", "fields": {"u": "z", "c": 9}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a", "p"], "columns": {"u": "x", "c": 9}},
+        {"events": ["b", "q"], "columns": {"u": "y", "c": 9}},
+        {"events": ["c", "r"], "columns": {"u": "z", "c": 1}}
+      ]
+    }
+  ]
+}

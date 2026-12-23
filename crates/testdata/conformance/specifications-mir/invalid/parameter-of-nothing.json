@@ -1,0 +1,17 @@
+{
+  "about": "a parameter that no apply or scalar passes in",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "u"}, "op": "eq", "values": [{"param": "who"}], "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "says": "plans.main: nothing gives param 'who'"
+}

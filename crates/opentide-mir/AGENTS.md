@@ -16,6 +16,11 @@ would be a hole in this one.
 | --- | --- |
 | `json` | a JSON value with its places, and the value of the formal definition it stands for |
 | `read` | the JSON reader: `read_text`, `DEEPEST` |
+| `module`, `value`, `words` | the types of a module; the words of options are `opentide-semantics`'s own types |
+| `view` | what each type is to the formal definition (`plan_of`, `term_of`, `chosen`, `named`) |
+| `moment`, `address`, `constant` | durations, times, addresses, and the value of a constant |
+| `shape` | what every part is read with: `find`, `Problem`, and the macros `must!`, `may!`, `or!`, `keys_of!`, `list!`, `choice!`, `by_name!` |
+| `form`, `alert`, `whole` | terms, predicates and plans; the alert; the module, `read_form` |
 
 ## Invariants
 
@@ -25,11 +30,15 @@ would be a hole in this one.
 - What a function must give is said in the words of `opentide-semantics`. When the definition is
   wrong or silent, `specs/mir.md` changes first.
 - A definition that a proof unfolds too often gets an `opaque` name of its own and lemmas about it
-  (`valued`, `itemed`, `numbered` in `read`).
+  (`valued`, `itemed`, `numbered` in `read`). The definitions of `opentide_semantics::form` that
+  read one part are `opaque`: only the function of the same name here reveals one, and the others
+  use its contract.
+- A default whose type is part of the recursion (`Reach`, a list of terms) comes from a function
+  with a contract (`whole_run`, `no_terms`): written in place, its view is not unfolded.
 
 ## Test
 
 ```bash
 cargo xtask verify -p opentide-mir
-cargo test -p opentide-mir
+cargo test -p opentide-mir   # with the specification's fixtures, crates/testdata/conformance/specifications-mir
 ```

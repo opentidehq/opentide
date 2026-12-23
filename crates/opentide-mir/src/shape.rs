@@ -12,6 +12,7 @@ use opentide_semantics::canonical::{get, member};
 use opentide_semantics::form::{self, deepest, depth, is_plain};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Word;
 
 use crate::json::{Json, Kind};
@@ -23,7 +24,10 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::value_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{amount_of, chosen, limit_of, names_of, option_of, span_of};
+use crate::view::{
+    amount_of, amounts_of, chosen, constants_of, counts_of, limit_of, named, names_of, option_of,
+    renames_of, span_of,
+};
 use crate::words::Worded;
 
 /// Something that is wrong with a module's text.
@@ -34,13 +38,62 @@ pub struct Problem {
     pub at: usize,
     /// What it is.
     pub says: &'static str,
+    /// The key it is about, where it is about one that is missing.
+    pub key: Option<&'static str>,
 }
 
 /// A problem of a value.
 #[verus_spec]
 pub(crate) fn wrong(j: &Json, says: &'static str) -> Problem {
-    Problem { at: j.at, says }
+    Problem {
+        at: j.at,
+        says,
+        key: None,
+    }
 }
+
+/// A key that an object must have and has not.
+#[verus_spec]
+pub(crate) fn lacks(j: &Json, key: &'static str) -> Problem {
+    Problem {
+        at: j.at,
+        says: "a key is missing",
+        key: Some(key),
+    }
+}
+
+/// What is under a key that must be there.
+macro_rules! must {
+    ($j:expr, $key:literal, $v:ident => $read:expr) => {
+        match find($j, $key) {
+            Some($v) => $read,
+            None => return Err(lacks($j, $key)),
+        }
+    };
+}
+pub(crate) use must;
+
+/// What is under a key that may be there.
+macro_rules! may {
+    ($j:expr, $key:literal, $v:ident => $read:expr) => {
+        match find($j, $key) {
+            Some($v) => Some($read),
+            None => None,
+        }
+    };
+}
+pub(crate) use may;
+
+/// What is under a key, or its default.
+macro_rules! or {
+    ($j:expr, $key:literal, $v:ident => $read:expr, $default:expr) => {
+        match find($j, $key) {
+            Some($v) => $read,
+            None => $default,
+        }
+    };
+}
+pub(crate) use or;
 
 verus! {
 
@@ -51,8 +104,15 @@ pub open spec fn inside(part: Json, of: Json) -> bool {
 
 /// Whether a value is one that a module can hold: every whole number fits 64
 /// bits, and no object names a member twice.
-pub open spec fn sound(j: Json) -> bool {
+pub closed spec fn sound(j: Json) -> bool {
     is_plain(json(j)) && sized(j)
+}
+
+/// What makes a value one that a module can hold.
+pub(crate) proof fn lemma_sound(j: Json)
+    ensures
+        sound(j) <==> is_plain(json(j)) && sized(j),
+{
 }
 
 /// A value nests one level at least.
@@ -60,10 +120,20 @@ pub(crate) proof fn lemma_some_depth(j: formal::Json)
     ensures
         depth(j) >= 1,
 {
+    reveal(form::depth);
+}
+
+/// A value nests one level more than the deepest it holds.
+pub(crate) proof fn lemma_depth(j: formal::Json)
+    ensures
+        depth(j) == 1 + deepest(j, form::width(j)),
+{
+    reveal_with_fuel(form::depth, 2);
+    reveal_with_fuel(form::deepest, 2);
 }
 
 /// A part nests less deep than the whole.
-proof fn lemma_part(j: formal::Json, n: nat, i: int)
+pub(crate) proof fn lemma_part(j: formal::Json, n: nat, i: int)
     requires
         0 <= i < n <= form::width(j),
     ensures
@@ -71,6 +141,8 @@ proof fn lemma_part(j: formal::Json, n: nat, i: int)
         j matches formal::Json::Object(of) ==> depth(of[i].1) <= deepest(j, n),
     decreases n,
 {
+    reveal_with_fuel(form::depth, 2);
+    reveal_with_fuel(form::deepest, 3);
     if i < n - 1 {
         lemma_part(j, (n - 1) as nat, i);
     }
@@ -81,17 +153,27 @@ pub(crate) proof fn lemma_inside(j: Json)
     requires
         sound(j),
     ensures
-        j.kind matches Kind::List(of) ==> json(j) == formal::Json::List(jsons(of@)) && forall|i: int|
+        j.kind matches Kind::List(of) ==> json(j) == formal::Json::List(jsons(of@)) && forall|
+            i: int,
+        |
             0 <= i < of@.len() ==> inside(#[trigger] of@[i], j),
-        j.kind matches Kind::Object(of) ==> json(j) == formal::Json::Object(members(of@))
-            && forall|i: int| 0 <= i < of@.len() ==> inside((#[trigger] of@[i]).1, j),
+        j.kind matches Kind::Object(of) ==> json(j) == formal::Json::Object(members(of@)) && forall|
+            i: int,
+        |
+            0 <= i < of@.len() ==> inside((#[trigger] of@[i]).1, j),
+        !(j.kind is Huge),
 {
+    reveal(is_plain);
+    lemma_depth(json(j));
     lemma_json(j);
     match j.kind {
         Kind::List(of) => {
             assert forall|i: int| 0 <= i < of@.len() implies inside(#[trigger] of@[i], j) by {
                 lemma_part(json(j), of@.len(), i);
                 assert(jsons(of@)[i] == json(of@[i]));
+                assert(is_plain(json(of@[i])));
+                assert(sized(of@[i]));
+                assert(depth(json(of@[i])) < depth(json(j)));
             }
         },
         Kind::Object(of) => {
@@ -120,7 +202,8 @@ proof fn lemma_member(of: Seq<(Seq<char>, formal::Json)>, name: Seq<char>, i: in
 {
     if of.len() > 0 && i < of.len() - 1 {
         assert(of.last() == of[of.len() - 1]);
-        assert forall|k: int| i < k < of.len() - 1 implies (#[trigger] of.drop_last()[k]).0 != name by {
+        assert forall|k: int| i < k < of.len() - 1 implies (#[trigger] of.drop_last()[k]).0
+            != name by {
             assert(of.drop_last()[k] == of[k]);
         }
         lemma_member(of.drop_last(), name, i);
@@ -224,13 +307,16 @@ proof fn lemma_either(a: Seq<Seq<char>>, b: Seq<Seq<char>>, name: Seq<char>)
     ensures
         r is Ok <==> form::exactly(json(*j), keys(first@) + keys(second@) + keys(third@)),
 )]
-pub(crate) fn keyed_by(
+pub(crate) fn has_only(
     j: &Json,
     first: &[&'static str],
     second: &[&'static str],
     third: &[&'static str],
 ) -> Result<(), Problem> {
-    proof! { lemma_inside(*j); }
+    proof! {
+        lemma_inside(*j);
+        reveal(form::exactly);
+    }
     proof_decl! { let ghost all_keys = keys(first@) + keys(second@) + keys(third@); }
     let Kind::Object(all) = &j.kind else {
         return Err(wrong(j, "an object is expected"));
@@ -249,9 +335,15 @@ pub(crate) fn keyed_by(
         proof! {
             lemma_either(keys(first@), keys(second@), name@);
             lemma_either(keys(first@) + keys(second@), keys(third@), name@);
+            assert(members(all@)[i as int].0 == name@);
             assert(json(*j)->Object_0[i as int].0 == name@);
         }
         if !one_of(name, first) && !one_of(name, second) && !one_of(name, third) {
+            proof! {
+                reveal(form::exactly);
+                assert(!all_keys.contains(members(all@)[i as int].0));
+                assert(!form::exactly(json(*j), all_keys));
+            }
             return Err(wrong(&all[i].1, "this key has no place here"));
         }
         i += 1;
@@ -269,10 +361,42 @@ pub(crate) fn keyed_by(
 pub(crate) fn exactly(j: &Json, of: &[&'static str]) -> Result<(), Problem> {
     let none: [&'static str; 0] = [];
     proof! { assert(keys(of@) + keys(none@) + keys(none@) =~= keys(of@)); }
-    keyed_by(j, of, &none, &none)
+    has_only(j, of, &none, &none)
 }
 
 verus! {
+
+/// An object with only some keys has no member but under these.
+pub(crate) proof fn lemma_key(j: formal::Json, keys: Seq<Seq<char>>, name: Seq<char>)
+    ensures
+        form::exactly(j, keys) && get(j, name) is Some ==> keys.contains(name),
+{
+    reveal(form::exactly);
+    if let formal::Json::Object(of) = j {
+        lemma_among(of, name);
+    }
+}
+
+/// A member that is found is one of them.
+proof fn lemma_among(of: Seq<(Seq<char>, formal::Json)>, name: Seq<char>)
+    ensures
+        member(of, name) is Some ==> exists|i: int|
+            0 <= i < of.len() && (#[trigger] of[i]).0 == name,
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        if of.last().0 == name {
+            assert(of[of.len() - 1].0 == name);
+        } else {
+            lemma_among(of.drop_last(), name);
+            if member(of.drop_last(), name) is Some {
+                let i = choose|i: int|
+                    0 <= i < of.drop_last().len() && (#[trigger] of.drop_last()[i]).0 == name;
+                assert(of[i].0 == name);
+            }
+        }
+    }
+}
 
 /// The keys that any node, predicate or term may have.
 proof fn lemma_anywhere()
@@ -379,10 +503,11 @@ fn origin(j: &Json) -> Result<(), Problem> {
 pub(crate) fn only(j: &Json, of: &[&'static str]) -> Result<(), Problem> {
     let none: [&'static str; 0] = [];
     proof! {
+        reveal(form::only);
         lemma_anywhere();
         assert(keys(of@) + keys(none@) =~= keys(of@));
     }
-    keyed_by(j, of, &none, &["at", "via", "written"])?;
+    has_only(j, of, &none, &["at", "via", "written"])?;
     origin(j)
 }
 
@@ -394,8 +519,11 @@ pub(crate) fn only(j: &Json, of: &[&'static str]) -> Result<(), Problem> {
         r is Ok <==> form::only(json(*j), form::call_keys(keys(of@))),
 )]
 pub(crate) fn called(j: &Json, of: &[&'static str]) -> Result<(), Problem> {
-    proof! { lemma_anywhere(); }
-    keyed_by(j, &["call", "args", "lists"], of, &["at", "via", "written"])?;
+    proof! {
+        reveal(form::only);
+        lemma_anywhere();
+    }
+    has_only(j, &["call", "args", "lists"], of, &["at", "via", "written"])?;
     origin(j)
 }
 
@@ -403,7 +531,11 @@ pub(crate) fn called(j: &Json, of: &[&'static str]) -> Result<(), Problem> {
 /// `called`.
 macro_rules! keys_of {
     ($check:ident, $j:expr, $($key:literal),*) => {{
-        proof! { assert(keys([$($key),*]@) =~= seq![$($key@),*]); }
+        proof! {
+            assert(keys([$($key),*]@) == seq![$($key@),*]) by {
+                assert(keys([$($key),*]@) =~= seq![$($key@),*]);
+            }
+        }
         $check($j, &[$($key),*])?;
     }};
 }
@@ -416,7 +548,7 @@ pub(crate) use keys_of;
     ensures
         r is Ok <==> form::is_span(json(*j)),
 )]
-fn span(j: &Json) -> Result<(), Problem> {
+pub(crate) fn span(j: &Json) -> Result<(), Problem> {
     proof! {
         lemma_inside(*j);
     }
@@ -441,6 +573,7 @@ fn span(j: &Json) -> Result<(), Problem> {
         },
 )]
 pub(crate) fn natural(j: &Json) -> Result<u64, Problem> {
+    proof! { lemma_inside(*j); }
     if let Kind::Int(n) = j.kind {
         if let Ok(n) = u64::try_from(n) {
             return Ok(n);
@@ -460,6 +593,7 @@ pub(crate) fn natural(j: &Json) -> Result<u64, Problem> {
         },
 )]
 pub(crate) fn whole_number(j: &Json) -> Result<i64, Problem> {
+    proof! { lemma_inside(*j); }
     match j.kind {
         Kind::Int(n) => Ok(n),
         _ => Err(wrong(j, "a whole number is expected")),
@@ -507,6 +641,7 @@ pub(crate) fn name(j: &Json) -> Result<String, Problem> {
         },
 )]
 pub(crate) fn number(j: &Json) -> Result<Value, Problem> {
+    proof! { lemma_inside(*j); }
     match j.kind {
         Kind::Int(n) => Ok(Value::Int(n)),
         Kind::Real(bits) => Ok(Value::Real(bits)),
@@ -523,6 +658,7 @@ pub(crate) fn number(j: &Json) -> Result<Value, Problem> {
         },
 )]
 pub(crate) fn duration(j: &Json) -> Result<i64, Problem> {
+    proof! { reveal(form::a_duration); }
     if let Kind::Str(s) = &j.kind {
         if let Some(n) = moment::duration(s.as_str()) {
             return Ok(n);
@@ -542,6 +678,10 @@ pub(crate) fn duration(j: &Json) -> Result<i64, Problem> {
         },
 )]
 pub(crate) fn number_or_duration(j: &Json) -> Result<Value, Problem> {
+    proof! {
+        reveal(form::number_or_duration);
+        reveal(form::a_duration);
+    }
     match duration(j) {
         Ok(n) => Ok(Value::Duration(n)),
         Err(_) => number(j),
@@ -583,21 +723,26 @@ pub(crate) fn set_by(j: &Json) -> Result<(), Problem> {
 verus! {
 
 /// Two ways to read one thing give one list.
-pub(crate) proof fn lemma_same<T>(
-    j: formal::Json,
-    one: spec_fn(formal::Json) -> Option<T>,
-)
+pub(crate) proof fn lemma_same<T>(j: formal::Json, one: spec_fn(formal::Json) -> Option<T>)
     ensures
         forall|other: spec_fn(formal::Json) -> Option<T>|
-            (forall|x: formal::Json| #[trigger] other(x) == one(x)) ==> #[trigger] form::all_of(j, other)
-                == form::all_of(j, one),
+            (forall|x: formal::Json| #[trigger] other(x) == one(x)) ==> #[trigger] form::all_of(
+                j,
+                other,
+            ) == form::all_of(j, one),
 {
     assert forall|other: spec_fn(formal::Json) -> Option<T>|
-        (forall|x: formal::Json| #[trigger] other(x) == one(x)) implies #[trigger] form::all_of(j, other)
-        == form::all_of(j, one) by {
+        (forall|x: formal::Json| #[trigger] other(x) == one(x)) implies #[trigger] form::all_of(
+        j,
+        other,
+    ) == form::all_of(j, one) by {
         if let formal::Json::List(of) = j {
-            assert(form::all_of(j, one) is Some ==> form::all_of(j, other) is Some && form::all_of(j, other)->0 =~= form::all_of(j, one)->0);
-            assert(form::all_of(j, other) is Some ==> forall|i: int| 0 <= i < of.len() ==> one(#[trigger] of[i]) == other(of[i]));
+            assert(form::all_of(j, one) is Some ==> form::all_of(j, other) is Some && form::all_of(
+                j,
+                other,
+            )->0 =~= form::all_of(j, one)->0);
+            assert(form::all_of(j, other) is Some ==> forall|i: int|
+                0 <= i < of.len() ==> one(#[trigger] of[i]) == other(of[i]));
         }
     }
 }
@@ -613,7 +758,8 @@ pub open spec fn first_are<T>(
     read: spec_fn(formal::Json) -> Option<T>,
     all: Seq<T>,
 ) -> bool {
-    all.len() <= of.len() && forall|k: int| 0 <= k < all.len() ==> read(#[trigger] of[k]) == Some(all[k])
+    all.len() <= of.len() && forall|k: int|
+        0 <= k < all.len() ==> read(#[trigger] of[k]) == Some(all[k])
 }
 
 /// All of them are the list.
@@ -631,6 +777,67 @@ pub(crate) proof fn lemma_all_are<T>(
     assert(form::all_of(formal::Json::List(of), read)->0 =~= all);
 }
 
+/// Whether every member's value is inside what holds it.
+pub open spec fn members_inside(of: Seq<(String, Json)>, j: Json) -> bool {
+    forall|k: int| 0 <= k < of.len() ==> inside((#[trigger] of[k]).1, j)
+}
+
+/// What the first members of an object were read as.
+pub open spec fn first_members_are<T>(
+    of: Seq<(Seq<char>, formal::Json)>,
+    read: spec_fn(formal::Json) -> Option<T>,
+    all: Seq<(Seq<char>, T)>,
+) -> bool {
+    all.len() <= of.len() && forall|k: int|
+        0 <= k < all.len() ==> read((#[trigger] of[k]).1) == Some(all[k].1) && of[k].0 == all[k].0
+}
+
+/// Members read one by one are the values by their names: a key stands once.
+pub(crate) proof fn lemma_named<T>(
+    j: formal::Json,
+    read: spec_fn(formal::Json) -> Option<T>,
+    all: Seq<(Seq<char>, T)>,
+)
+    requires
+        is_plain(j),
+        j matches formal::Json::Object(of) && of.len() == all.len() && first_members_are(
+            of,
+            read,
+            all,
+        ),
+    ensures
+        form::by_names(j, read) == Some(named(all)),
+{
+    reveal(is_plain);
+    let of = j->Object_0;
+    let names = Seq::new(all.len(), |i: int| all[i].0);
+    assert(of.map_values(|m: (Seq<char>, formal::Json)| m.0) =~= names);
+    let given = form::by_names(j, read)->0;
+    assert forall|name: Seq<char>| #[trigger] names.to_set().contains(name) implies given[name]
+        == named(all)[name] by {
+        let i = choose|i: int| 0 <= i < all.len() && (#[trigger] all[i]).0 == name;
+        assert(names.contains(name));
+        let n = choose|n: int| 0 <= n < names.len() && names[n] == name;
+        assert(all[n].0 == name);
+        assert(of[i].0 == name);
+        assert forall|k: int| i < k < of.len() implies (#[trigger] of[k]).0 != name by {
+            assert(of[i].0 != of[k].0);
+        }
+        lemma_member(of, name, i);
+    }
+    assert(given =~= named(all));
+}
+
+/// No names, no values.
+pub(crate) proof fn lemma_none_named<T>(all: Seq<(Seq<char>, T)>)
+    requires
+        all.len() == 0,
+    ensures
+        named(all) == Map::<Seq<char>, T>::empty(),
+{
+    assert(named(all) =~= Map::<Seq<char>, T>::empty());
+}
+
 } // verus!
 
 /// A list of things that one function reads: `$item` reads one, `$read` is
@@ -640,25 +847,28 @@ macro_rules! list {
     (
         $(#[$doc:meta])*
         $name:ident[$($g:tt)*]($($deep:ident, $rank:literal)?) -> $of:ty,
-        $item:ident, $read:expr, $v:ident => $view:expr, $all:ident => $views:expr
+        $item:ident, $read:expr, $j:ident => $spec:expr, $v:ident => $view:expr, $all:ident => $views:expr
     ) => {
         $(#[$doc])*
         #[verus_spec(r =>
             requires
-                sound(*j),
-                $(depth(json(*j)) <= $deep + 1,)?
+                sound(*$j),
+                $(depth(json(*$j)) <= $deep + 1,)?
             ensures
                 match r {
-                    Ok($all) => form::all_of(json(*j), $read) == Some($views),
-                    Err(_) => form::all_of(json(*j), $read) is None,
+                    Ok($all) => $spec == Some($views),
+                    Err(_) => $spec is None,
                 },
             $(decreases $deep, $rank as int,)?
         )]
-        pub(crate) fn $name $($g)* (j: &Json, $($deep: usize)?) -> Result<Vec<$of>, Problem> {
-            proof! { lemma_inside(*j); }
+        pub(crate) fn $name $($g)* ($j: &Json, $($deep: usize)?) -> Result<Vec<$of>, Problem> {
+            proof! {
+                lemma_inside(*$j);
+                lemma_same(json(*$j), $read);
+            }
             proof_decl! { let ghost read = $read; }
-            let Kind::List(of) = &j.kind else {
-                return Err(wrong(j, "a list is expected"));
+            let Kind::List(of) = &$j.kind else {
+                return Err(wrong($j, "a list is expected"));
             };
             let mut $all: Vec<$of> = Vec::new();
             proof_decl! { let ghost mut before = $views; }
@@ -666,10 +876,11 @@ macro_rules! list {
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     i <= of@.len(),
-                    $(depth(json(*j)) <= $deep + 1,)?
-                    json(*j) == formal::Json::List(jsons(of@)),
-                    all_inside(of@, *j),
+                    $(depth(json(*$j)) <= $deep + 1,)?
+                    json(*$j) == formal::Json::List(jsons(of@)),
+                    all_inside(of@, *$j),
                     read == $read,
+                    $spec == form::all_of(json(*$j), read),
                     before == $views,
                     before.len() == i,
                     first_are(jsons(of@), read, before),
@@ -698,11 +909,111 @@ pub(crate) use list;
 
 list! {
     /// Names.
-    name_list[]() -> String, name, |v: formal::Json| form::a_name(v), v => v.view(), all => names_of(all)
+    names[]() -> String, name, |v: formal::Json| form::a_name(v), j => form::names(json(*j)), v => v.view(), all => names_of(all)
 }
 list! {
     /// Words of an option.
-    word_list[<T: Worded>]() -> T, word, |v: formal::Json| form::word_of::<T>(v), v => v, all => all.view()
+    word_list[<T: Worded>]() -> T, word, |v: formal::Json| form::word_of::<T>(v), j => form::all_of(json(*j), |v: formal::Json| form::word_of::<T>(v)), v => v, all => all.view()
+}
+
+/// An object whose keys are names: `$item` reads a value, `$read` is what the
+/// definition has for it, `$view` what one is to the definition, and `$views`
+/// what the pairs of them are.
+macro_rules! by_name {
+    (
+        $(#[$doc:meta])*
+        $name:ident($($deep:ident, $rank:literal)?) -> $of:ty,
+        $item:ident, $read:expr, $j:ident => $spec:expr, $v:ident => $view:expr, $all:ident => $views:expr
+    ) => {
+        $(#[$doc])*
+        #[verus_spec(r =>
+            requires
+                sound(*$j),
+                $(depth(json(*$j)) <= $deep + 1,)?
+            ensures
+                match r {
+                    Ok($all) => $spec == Some(named($views)),
+                    Err(_) => $spec is None,
+                },
+            $(decreases $deep, $rank as int,)?
+        )]
+        pub(crate) fn $name($j: &Json, $($deep: usize)?) -> Result<Vec<(String, $of)>, Problem> {
+            proof! { lemma_inside(*$j); }
+            proof_decl! { let ghost read = $read; }
+            let Kind::Object(of) = &$j.kind else {
+                return Err(wrong($j, "an object is expected"));
+            };
+            let mut $all: Vec<(String, $of)> = Vec::new();
+            proof_decl! { let ghost mut before = $views; }
+            let mut i: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= of@.len(),
+                    $(depth(json(*$j)) <= $deep + 1,)?
+                    json(*$j) == formal::Json::Object(members(of@)),
+                    members_inside(of@, *$j),
+                    read == $read,
+                    $spec == form::by_names(json(*$j), read),
+                    before == $views,
+                    before.len() == i,
+                    first_members_are(members(of@), read, before),
+                decreases of@.len() - i,
+            ))]
+            while i < of.len() {
+                proof! { assert(members(of@)[i as int] == (of@[i as int].0@, json(of@[i as int].1))); }
+                let one = $item(&of[i].1, $($deep)?)?;
+                proof_decl! {
+                    let ghost next = { let $v = one; $view };
+                    let ghost read_as = before.push((of@[i as int].0@, next));
+                }
+                $all.push((of[i].0.clone(), one));
+                i += 1;
+                proof! {
+                    assert($views =~= read_as);
+                    before = read_as;
+                }
+            }
+            proof! {
+                lemma_sound(*$j);
+                lemma_named(json(*$j), read, before);
+            }
+            Ok($all)
+        }
+    };
+}
+pub(crate) use by_name;
+
+by_name! {
+    /// Names by names.
+    names_by_name() -> String, name, |v: formal::Json| form::a_name(v),
+    j => form::names_by_name(json(*j)), v => v.view(), all => renames_of(all)
+}
+
+/// A name, or two and more in a list.
+#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
+#[verus_spec(r =>
+    requires
+        sound(*j),
+    ensures
+        match r {
+            Ok(all) => form::one_or_more_names(json(*j)) == Some(names_of(all)),
+            Err(_) => form::one_or_more_names(json(*j)) is None,
+        },
+)]
+pub(crate) fn one_or_more_names(j: &Json) -> Result<Vec<String>, Problem> {
+    if let Kind::Str(_) = &j.kind {
+        let one = name(j)?;
+        let mut all: Vec<String> = Vec::new();
+        proof_decl! { let ghost given = seq![one@]; }
+        all.push(one);
+        proof! { assert(names_of(all) =~= given); }
+        return Ok(all);
+    }
+    let all = names(j)?;
+    if all.len() < 2 {
+        return Err(wrong(j, "a name is expected, or two and more"));
+    }
+    Ok(all)
 }
 
 /// An option, a limit or an order that is set or open: `$item` reads what it
@@ -772,6 +1083,82 @@ choice! {
 }
 choice! {
     /// An option that is a name.
-    name_option[]() -> String, name, name_list,
+    name_option[]() -> String, name, names,
     |v: formal::Json| form::a_name(v), j => form::name_option(json(*j)), c => option_of(c)
+}
+list! {
+    /// Whole numbers from 0.
+    naturals[]() -> u64, natural, |v: formal::Json| form::natural(v), j => form::all_of(json(*j), |v: formal::Json| form::natural(v)), v => v as nat, all => counts_of(all)
+}
+list! {
+    /// Durations.
+    durations[]() -> i64, duration, |v: formal::Json| form::a_duration(v), j => form::all_of(json(*j), |v: formal::Json| form::a_duration(v)), v => v as int, all => amounts_of(all)
+}
+list! {
+    /// Numbers and durations.
+    distances[]() -> Value, number_or_duration, |v: formal::Json| form::number_or_duration(v), j => form::all_of(json(*j), |v: formal::Json| form::number_or_duration(v)), v => value_of(v), all => constants_of(all)
+}
+choice! {
+    /// How many, set or open.
+    count_choice[]() -> u64, natural, naturals,
+    |v: formal::Json| form::natural(v), j => form::choice(json(*j), |v: formal::Json| form::natural(v)), c => limit_of(c)
+}
+choice! {
+    /// How long, set or open.
+    lasting_choice[]() -> i64, duration, durations,
+    |v: formal::Json| form::a_duration(v), j => form::choice(json(*j), |v: formal::Json| form::a_duration(v)), c => span_of(c)
+}
+choice! {
+    /// How far, set or open.
+    amount_choice[]() -> Value, number_or_duration, distances,
+    |v: formal::Json| form::number_or_duration(v), j => form::choice(json(*j), |v: formal::Json| form::number_or_duration(v)), c => amount_of(c)
+}
+
+/// A limit: the bare value, or `{"value", "from"}` where the query's text does
+/// not state it.
+macro_rules! limit {
+    (
+        $(#[$doc:meta])*
+        $name:ident -> $of:ty, $item:ident, $choice:ident, $read:expr, $j:ident => $spec:expr, $c:ident => $view:expr
+    ) => {
+        $(#[$doc])*
+        #[verus_spec(r =>
+            requires
+                sound(*$j),
+            ensures
+                match r {
+                    Ok($c) => $spec == Some($view),
+                    Err(_) => $spec is None,
+                },
+        )]
+        pub(crate) fn $name($j: &Json) -> Result<Choice<$of>, Problem> {
+            proof! {
+                reveal(form::$name);
+                if let formal::Json::Object(_) = json(*$j) {
+                    if let Some(of) = get(json(*$j), "open"@) {
+                        lemma_same(of, $read);
+                    }
+                }
+            }
+            let Some(from) = find($j, "from") else {
+                return $choice($j);
+            };
+            keys_of!(exactly, $j, "value", "from");
+            set_by(from)?;
+            Ok(Choice::Set(must!($j, "value", v => $item(v)?)))
+        }
+    };
+}
+
+limit! {
+    /// A limit that counts.
+    count -> u64, natural, count_choice, |v: formal::Json| form::natural(v), j => form::count(json(*j)), c => limit_of(c)
+}
+limit! {
+    /// A limit that is a duration.
+    lasting -> i64, duration, lasting_choice, |v: formal::Json| form::a_duration(v), j => form::lasting(json(*j)), c => span_of(c)
+}
+limit! {
+    /// A limit that is a number or a duration.
+    amount -> Value, number_or_duration, amount_choice, |v: formal::Json| form::number_or_duration(v), j => form::amount(json(*j)), c => amount_of(c)
 }

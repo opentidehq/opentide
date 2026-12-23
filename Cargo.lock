@@ -4088,6 +4088,7 @@ dependencies = [
 name = "opentide-mir"
 version = "1.4.1"
 dependencies = [
+ "insta",
  "opentide-real",
  "opentide-semantics",
  "opentide-spec",

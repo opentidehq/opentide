@@ -1,0 +1,68 @@
+{
+  "about": "text functions, and what a missing argument does",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["spread", {"call": "concat", "args": [{"const": "a"}, {"field": "none"}]}],
+          ["shown", {"call": "concat", "args": [{"const": "a"}, {"field": "none"}], "missing": "null"}],
+          ["bytes", {"call": "length", "args": [{"const": "é"}], "unit": "byte"}],
+          ["sub", {"call": "substring", "args": [{"const": "abcdef"}, {"const": 1}, {"const": 3}], "unit": "char"}],
+          [
+            "cap",
+            {
+              "call": "capture",
+              "args": [{"const": "C:\\x\\cmd.exe"}],
+              "pattern": "\\\\(?<file>[^\\\\]+)$",
+              "dialect": "re2",
+              "case": "exact",
+              "group": "file"
+            }
+          ],
+          ["all", {"call": "capture", "args": [{"const": "a1b22"}], "pattern": "[0-9]+", "dialect": "re2", "case": "exact", "all": true}],
+          ["rep", {"call": "replace", "args": [{"const": "a.b.c"}, {"const": "."}, {"const": "-"}], "first": true}],
+          ["hex", {"call": "format_number", "args": [{"const": 255}], "base": 16, "width": 4}],
+          ["up", {"call": "lower", "args": [{"const": "ABCÉ"}], "case": "ascii"}],
+          ["bad", {"call": "cast", "args": [{"const": "x"}], "to": "int"}],
+          ["dec", {"call": "base64_decode", "args": [{"const": "Y21k"}]}],
+          ["cut", {"call": "truncate", "args": [{"const": "abcdef"}], "max": {"value": 3, "from": "engine"}, "unit": "char", "past": "cut"}],
+          ["last", {"call": "get", "args": [{"call": "split", "args": [{"const": "a/b/c"}, {"const": "/"}]}, {"const": -1}]}],
+          ["even", {"call": "round", "args": [{"const": 2.5}], "half": "even"}],
+          ["away", {"call": "round", "args": [{"const": 2.5}], "half": "away"}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {
+            "shown": "anull",
+            "bytes": 2,
+            "sub": "bcd",
+            "cap": "cmd.exe",
+            "all": ["1", "22"],
+            "rep": "a-b.c",
+            "hex": "00ff",
+            "up": "abcÉ",
+            "dec": "cmd",
+            "cut": "abc",
+            "last": "c",
+            "even": 2,
+            "away": 3
+          }
+        }
+      ]
+    }
+  ]
+}

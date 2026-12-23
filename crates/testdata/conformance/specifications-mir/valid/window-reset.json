@@ -1,0 +1,34 @@
+{
+  "about": "SPL: reset_after starts the count again after a row",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "window",
+          "input": {"node": "source", "name": "events"},
+          "partition": [],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "frame": {"rows": [null, 0]},
+          "aggs": [{"name": "s", "agg": "sum", "of": {"field": "n"}}],
+          "reset": {"after": {"test": {"field": "n"}, "op": "eq", "values": [{"const": 2}], "missing": false}}
+        },
+        "set": [],
+        "keep": ["s"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:05:00Z", "fields": {"n": 2}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:10:00Z", "fields": {"n": 4}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"], "columns": {"s": 1}}, {"events": ["b"], "columns": {"s": 3}}, {"events": ["c"], "columns": {"s": 4}}]}]
+}

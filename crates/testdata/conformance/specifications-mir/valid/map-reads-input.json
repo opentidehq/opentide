@@ -1,0 +1,19 @@
+{
+  "about": "terms of one map read the input row, so they do not see each other",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "set": [["n", {"call": "add", "args": [{"field": "n"}, {"const": 1}]}], ["m", {"field": "n"}]],
+        "keep": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1, "z": 1}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"m": 1, "n": 2}}]}]
+}

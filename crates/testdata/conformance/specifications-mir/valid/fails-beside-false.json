@@ -1,0 +1,28 @@
+{
+  "about": "a part that fails is a failure beside a part that is false",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "all": [
+            {"lit": false},
+            {
+              "test": {"call": "cast", "args": [{"field": "n"}], "to": "int", "on_fail": "error"},
+              "op": "eq",
+              "values": [{"const": 1}],
+              "missing": false
+            }
+          ]
+        }
+      }
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "2h"}, "unit": "run", "trigger": {"op": "lt", "count": 1}}
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": "x"}}]},
+  "expect": [{"rows": [], "alerts": []}]
+}

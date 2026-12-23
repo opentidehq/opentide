@@ -1,0 +1,63 @@
+{
+  "about": "a map with the keys `type` and `value` in a module is a map",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keep": [],
+        "set": [
+          [
+            "v",
+            {
+              "call": "get",
+              "args": [
+                {
+                  "const": {
+                    "type": "time",
+                    "value": "x"
+                  }
+                },
+                {
+                  "const": "value"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {}
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "v": "x"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "about": "the text of a duration: each unit up to a day once, the largest first, and none of 0",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keep": [],
+        "set": [
+          [
+            "short",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": "90m",
+                  "type": "duration"
+                }
+              ],
+              "to": "string"
+            }
+          ],
+          [
+            "week",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": "1w",
+                  "type": "duration"
+                }
+              ],
+              "to": "string"
+            }
+          ],
+          [
+            "none",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": "0h",
+                  "type": "duration"
+                }
+              ],
+              "to": "string"
+            }
+          ],
+          [
+            "back",
+            {
+              "call": "cast",
+              "args": [
+                {
+                  "const": "-1500ms",
+                  "type": "duration"
+                }
+              ],
+              "to": "string"
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {}
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "short": "1h30m",
+            "week": "7d",
+            "none": "0s",
+            "back": "-1s500ms"
+          }
+        }
+      ]
+    }
+  ]
+}

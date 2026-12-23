@@ -19,7 +19,7 @@ use opentide_semantics::words::{
 use crate::json::json;
 use crate::json::{Json, Kind as Is};
 #[cfg(verus_keep_ghost)]
-use crate::shape::sound;
+use crate::shape::{lemma_inside, sound};
 
 /// A word of an option.
 #[verus_verify]
@@ -101,6 +101,7 @@ impl Worded for OfOne {
     #[verus_spec]
     fn read(j: &Json) -> Option<Self> {
         proof! {
+            lemma_inside(*j);
             assert(OfOne::Missing.word() == Value::Str("missing"@));
             assert(OfOne::Zero.word() == Value::Int(0));
             assert forall|a: OfOne, b: OfOne| #[trigger] a.word() == #[trigger] b.word() implies a == b by {}

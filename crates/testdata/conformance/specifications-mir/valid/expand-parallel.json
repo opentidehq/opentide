@@ -1,0 +1,42 @@
+{
+  "about": "KQL: mv-expand of two lists walks them together, and pads the shorter one",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "expand",
+          "input": {"node": "source", "name": "events"},
+          "columns": [["ip", "i"], ["host", "h"]],
+          "index": "n",
+          "missing": "drop",
+          "empty": "keep"
+        },
+        "set": [],
+        "keep": ["i", "h", "n"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": ["1", "2", "3"], "host": ["x", "y"]}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": [], "host": []}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"i": "1", "h": "x", "n": 0}},
+        {"events": ["a"], "columns": {"i": "2", "h": "y", "n": 1}},
+        {"events": ["a"], "columns": {"i": "3", "n": 2}},
+        {"events": ["c"], "columns": {"n": 0}}
+      ]
+    }
+  ]
+}

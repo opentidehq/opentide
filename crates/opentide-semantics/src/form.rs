@@ -34,6 +34,7 @@ pub ghost struct Readers {
 }
 
 /// Those for objects that nest at most so deep.
+#[verifier::opaque]
 pub open spec fn readers(deep: nat) -> Readers
     decreases deep,
 {
@@ -50,6 +51,7 @@ pub open spec fn readers(deep: nat) -> Readers
 }
 
 /// How deep a value nests: 1 for one that holds no other.
+#[verifier::opaque]
 pub open spec fn depth(j: Json) -> nat
     decreases j, width(j) + 1,
 {
@@ -67,6 +69,7 @@ pub open spec fn width(j: Json) -> nat {
 
 /// How deep the deepest of the first `n` values nests that a value holds
 /// itself; 0 for none.
+#[verifier::opaque]
 pub open spec fn deepest(j: Json, n: nat) -> nat
     decreases j, n,
 {
@@ -89,6 +92,7 @@ pub open spec fn deepest(j: Json, n: nat) -> nat
 
 /// Whether no object names a member twice and every whole number fits an
 /// `int`, everywhere in a value.
+#[verifier::opaque]
 pub open spec fn is_plain(j: Json) -> bool
     decreases j,
 {
@@ -105,6 +109,7 @@ pub open spec fn is_plain(j: Json) -> bool
 }
 
 /// Whether a value is an object with no key but these.
+#[verifier::opaque]
 pub open spec fn exactly(j: Json, keys: Seq<Text>) -> bool {
     match j {
         Json::Object(of) => forall|i: int|
@@ -134,6 +139,7 @@ pub open spec fn is_via(j: Json) -> bool {
 
 /// The same for a node, predicate or term, on which `at`, `via` and `written`
 /// may stand as well.
+#[verifier::opaque]
 pub open spec fn only(j: Json, keys: Seq<Text>) -> bool {
     &&& exactly(j, keys + seq!["at"@, "via"@, "written"@])
     &&& get(j, "at"@) matches Some(at) ==> is_span(at)
@@ -311,6 +317,7 @@ pub open spec fn a_number(j: Json) -> Option<Value> {
 }
 
 /// A duration that fits its type.
+#[verifier::opaque]
 pub open spec fn a_duration(j: Json) -> Option<int> {
     match j {
         Json::Str(s) => match read_duration(s) {
@@ -322,6 +329,7 @@ pub open spec fn a_duration(j: Json) -> Option<int> {
 }
 
 /// A number or a duration.
+#[verifier::opaque]
 pub open spec fn number_or_duration(j: Json) -> Option<Value> {
     match a_duration(j) {
         Some(n) => Some(Value::Duration(n)),
@@ -426,16 +434,19 @@ pub open spec fn limit<T>(j: Json, read: spec_fn(Json) -> Option<T>) -> Option<C
 }
 
 /// A limit that counts.
+#[verifier::opaque]
 pub open spec fn count(j: Json) -> Option<Choice<nat>> {
     limit(j, |v: Json| natural(v))
 }
 
 /// A limit that is a duration.
+#[verifier::opaque]
 pub open spec fn lasting(j: Json) -> Option<Choice<int>> {
     limit(j, |v: Json| a_duration(v))
 }
 
 /// A limit that is a number or a duration.
+#[verifier::opaque]
 pub open spec fn amount(j: Json) -> Option<Choice<Value>> {
     limit(j, |v: Json| number_or_duration(v))
 }
@@ -452,6 +463,7 @@ pub open spec fn keyed(j: Json, terms: Seq<Term>) -> Option<Keyed> {
 }
 
 /// The same, with the terms under a key.
+#[verifier::opaque]
 pub open spec fn keyed_by(r: Readers, j: Json, key: Text) -> Option<Keyed> {
     match need(j, key, |v: Json| all_of(v, r.term)) {
         Some(terms) => keyed(j, terms),
@@ -535,6 +547,7 @@ pub open spec fn order_keys(r: Readers, j: Json) -> Option<Seq<OrderKey>> {
 }
 
 /// A day of the week, 1 for Monday.
+#[verifier::opaque]
 pub open spec fn day(j: Json) -> Option<nat> {
     match natural(j) {
         Some(n) if 1 <= n <= 7 => Some(n),
@@ -548,6 +561,7 @@ pub open spec fn order(r: Readers, j: Json) -> Option<Choice<Seq<OrderKey>>> {
 }
 
 /// One of its keys.
+#[verifier::opaque]
 pub open spec fn order_key(r: Readers, j: Json) -> Option<OrderKey> {
     if !exactly(j, seq!["by"@, "dir"@, "missing"@]) {
         None
@@ -564,6 +578,7 @@ pub open spec fn order_key(r: Readers, j: Json) -> Option<OrderKey> {
 }
 
 /// "`window`: `run` (default), `all`, or `{\"from\": t, \"to\": t}`."
+#[verifier::opaque]
 pub open spec fn reach(r: Readers, j: Json) -> Option<Reach> {
     if j == Json::Str("run"@) {
         Some(Reach::Run)
@@ -580,6 +595,7 @@ pub open spec fn reach(r: Readers, j: Json) -> Option<Reach> {
 }
 
 /// "`reset`: `{\"before\": p, \"after\": p}`", one of them at least.
+#[verifier::opaque]
 pub open spec fn resets(r: Readers, j: Json) -> Option<(Option<Predicate>, Option<Predicate>)> {
     if !exactly(j, seq!["before"@, "after"@]) {
         None
@@ -603,6 +619,7 @@ pub open spec fn ends<T>(j: Json, read: spec_fn(Json) -> Option<T>) -> Option<
 }
 
 /// "A **frame** says which rows of the partition a `window` aggregate reads."
+#[verifier::opaque]
 pub open spec fn frame(r: Readers, j: Json) -> Option<Frame> {
     let rows = |v: Json| ends(v, |n: Json| whole_number(n));
     if j == Json::Str("all"@) {
@@ -630,6 +647,7 @@ pub open spec fn frame(r: Readers, j: Json) -> Option<Frame> {
 }
 
 /// "`steps`: `[{\"when\": p, \"set\": […]}]`."
+#[verifier::opaque]
 pub open spec fn scan_step(r: Readers, j: Json) -> Option<(Predicate, Seq<(Text, Term)>)> {
     if !exactly(j, seq!["when"@, "set"@]) {
         None
@@ -642,6 +660,7 @@ pub open spec fn scan_step(r: Readers, j: Json) -> Option<(Predicate, Seq<(Text,
 }
 
 /// A step of a sequence.
+#[verifier::opaque]
 pub open spec fn step(r: Readers, j: Json) -> Option<Step> {
     if !exactly(
         j,
@@ -690,6 +709,7 @@ pub open spec fn step(r: Readers, j: Json) -> Option<Step> {
 }
 
 /// "`until`: `{\"input\", \"by\", \"edges\"}`."
+#[verifier::opaque]
 pub open spec fn until(r: Readers, j: Json) -> Option<Until> {
     if !exactly(j, seq!["input"@, "by"@, "edges"@]) {
         None
@@ -706,6 +726,7 @@ pub open spec fn until(r: Readers, j: Json) -> Option<Until> {
 }
 
 /// Which aggregate, with the options that are its own.
+#[verifier::opaque]
 pub open spec fn agg(j: Json) -> Option<Agg> {
     let spread = (
         need(j, "over"@, |v: Json| option::<Over>(v)),
@@ -805,6 +826,7 @@ pub open spec fn on_nothing(j: Json, agg: Agg) -> Option<Value> {
 }
 
 /// What a vendor says of an estimate: one guarantee at most.
+#[verifier::opaque]
 pub open spec fn estimate(j: Json) -> Option<Estimate> {
     if !exactly(j, seq!["exact_up_to"@, "close_up_to"@, "rank_within"@, "side"@, "typical"@]) || !(
     j matches Json::Object(of) && of.len() <= 1) {
@@ -834,6 +856,7 @@ pub open spec fn estimate(j: Json) -> Option<Estimate> {
 }
 
 /// "`{\"name\": …, \"agg\": …, \"of\": term, \"where\": predicate, …}`."
+#[verifier::opaque]
 pub open spec fn aggregate(r: Readers, j: Json) -> Option<Aggregate> {
     if !only(
         j,
@@ -919,6 +942,7 @@ pub open spec fn is_why(j: Json) -> bool {
 }
 
 /// A box's call and signature. What it leaves out is "the worst case".
+#[verifier::opaque]
 pub open spec fn opaque(r: Readers, j: Json) -> Option<Opaque> {
     if !(get(j, "why"@) matches Some(why) && is_why(why)) {
         None
@@ -969,6 +993,7 @@ pub open spec fn plain(j: Json, f: Function) -> Option<Function> {
 }
 
 /// "`{\"const\": v}`, with `\"type\"` for `time`, `duration`, `ip` and `real`."
+#[verifier::opaque]
 pub open spec fn constant(j: Json) -> Option<Value> {
     match (get(j, "const"@), get(j, "type"@)) {
         (Some(v), None) => Some(value_of(v)),
@@ -1011,6 +1036,7 @@ pub open spec fn named_term(j: Json, key: Text) -> Option<Text> {
 }
 
 /// "A term is an object with exactly one of these keys."
+#[verifier::opaque]
 pub open spec fn term_form(r: Readers, j: Json) -> Option<Term> {
     if has_key(j, "field"@) {
         match (
@@ -1138,6 +1164,7 @@ pub open spec fn quantified(r: Readers, j: Json, key: Text) -> Option<
 }
 
 /// "A predicate is an object with exactly one of these keys."
+#[verifier::opaque]
 pub open spec fn predicate_form(r: Readers, j: Json) -> Option<Predicate> {
     if has_key(j, "all"@) {
         match (only(j, seq!["all"@]), need(j, "all"@, |v: Json| all_of(v, r.predicate))) {
@@ -1203,6 +1230,7 @@ pub open spec fn predicate_form(r: Readers, j: Json) -> Option<Predicate> {
 
 /// How a test compares: `dialect`, `span` and `flags` stand on a `regex` only,
 /// `tokenizer` and `part` on a `word`.
+#[verifier::opaque]
 pub open spec fn op_form(j: Json) -> Option<Op> {
     let of_regex = has_key(j, "dialect"@) || has_key(j, "span"@) || has_key(j, "flags"@);
     let of_word = has_key(j, "tokenizer"@) || has_key(j, "part"@);
@@ -1264,6 +1292,7 @@ pub open spec fn op_form(j: Json) -> Option<Op> {
 }
 
 /// A test.
+#[verifier::opaque]
 pub open spec fn test_form(r: Readers, j: Json) -> Option<Test> {
     if !only(
         j,
@@ -1337,6 +1366,7 @@ pub open spec fn test_form(r: Readers, j: Json) -> Option<Test> {
 }
 
 /// "`schedule`: `{\"every\" L, …}`, or `{\"stream\": true, …}`."
+#[verifier::opaque]
 pub open spec fn schedule(j: Json) -> Option<Schedule> {
     let nothing = Choice::Set(0int);
     if has_key(j, "stream"@) {
@@ -1396,6 +1426,7 @@ pub open spec fn schedule(j: Json) -> Option<Schedule> {
 }
 
 /// "`[{\"days\", \"from\", \"to\", \"zone\"}]`."
+#[verifier::opaque]
 pub open spec fn hours(j: Json) -> Option<Hours> {
     if !exactly(j, seq!["days"@, "from"@, "to"@, "zone"@]) {
         None
@@ -1413,6 +1444,7 @@ pub open spec fn hours(j: Json) -> Option<Hours> {
 }
 
 /// "`trigger`: `{\"op\", \"count\" L}`."
+#[verifier::opaque]
 pub open spec fn trigger(j: Json) -> Option<(TriggerOp, Choice<nat>)> {
     match (
         exactly(j, seq!["op"@, "count"@]),
@@ -1425,6 +1457,7 @@ pub open spec fn trigger(j: Json) -> Option<(TriggerOp, Choice<nat>)> {
 }
 
 /// "`cap`: `{\"n\" L, \"order\", \"past\"}`", and `per`.
+#[verifier::opaque]
 pub open spec fn cap(r: Readers, j: Json) -> Option<Cap> {
     if !exactly(j, seq!["n"@, "per"@, "order"@, "past"@]) {
         None
@@ -1443,6 +1476,7 @@ pub open spec fn cap(r: Readers, j: Json) -> Option<Cap> {
 
 /// "`dedup`: `{\"by\": \"events\" or terms, \"for\": duration or null}` […] or
 /// `{\"open_for\", \"at_most\", \"by\"}`."
+#[verifier::opaque]
 pub open spec fn dedup(r: Readers, j: Json) -> Option<Dedup> {
     if has_key(j, "open_for"@) {
         match (
@@ -1476,6 +1510,7 @@ pub open spec fn dedup(r: Readers, j: Json) -> Option<Dedup> {
 }
 
 /// "`consumes`: `{\"per\": terms}`."
+#[verifier::opaque]
 pub open spec fn consumes(r: Readers, j: Json) -> Option<Seq<Term>> {
     if exactly(j, seq!["per"@]) {
         need(j, "per"@, |v: Json| all_of(v, r.term))
@@ -1486,6 +1521,7 @@ pub open spec fn consumes(r: Readers, j: Json) -> Option<Seq<Term>> {
 
 /// "`suppression`: `{\"for\" L, \"by\": terms, \"missing_key\", \"what\": \"alert\"
 /// or \"notification\"}`."
+#[verifier::opaque]
 pub open spec fn suppression(r: Readers, j: Json) -> Option<(Choice<int>, Keyed, bool)> {
     match (
         exactly(j, seq!["by"@, "missing_key"@, "what"@, "for"@]),
@@ -1505,6 +1541,7 @@ pub open spec fn suppression(r: Readers, j: Json) -> Option<(Choice<int>, Keyed,
 }
 
 /// "`guardrails`: a list of `{\"n\" L, \"per\" L, \"of\"}`."
+#[verifier::opaque]
 pub open spec fn guardrail(j: Json) -> Option<(Choice<nat>, Choice<int>, Option<Text>)> {
     match (
         exactly(j, seq!["n"@, "per"@, "of"@]),
@@ -1518,6 +1555,7 @@ pub open spec fn guardrail(j: Json) -> Option<(Choice<nat>, Choice<int>, Option<
 }
 
 /// "`alert` says when the plan `main` runs and what its rows raise."
+#[verifier::opaque]
 pub open spec fn alert_form(r: Readers, j: Json) -> Option<Alert> {
     let some = |of: Option<Seq<Term>>| of matches Some(of) ==> of.len() > 0;
     if !exactly(
@@ -1589,6 +1627,7 @@ pub open spec fn alert_form(r: Readers, j: Json) -> Option<Alert> {
 
 /// "A limit no node can state […] is a `bound` of the module: `{\"name\",
 /// \"max\" L, \"reason\", \"at\"}`."
+#[verifier::opaque]
 pub open spec fn bound(j: Json) -> Option<(Text, Choice<Value>)> {
     match (
         exactly(j, seq!["name"@, "max"@, "reason"@, "at"@]) && (get(j, "at"@) matches Some(at)
@@ -1604,6 +1643,7 @@ pub open spec fn bound(j: Json) -> Option<(Text, Choice<Value>)> {
 
 /// The module a JSON value writes; `None` when it is not the form of one.
 /// "A module is one JSON object."
+#[verifier::opaque]
 pub open spec fn module_of(j: Json) -> Option<Module> {
     let r = readers(depth(j));
     if !is_plain(j) || get(j, "mir"@) != Some(Json::Str("1.0"@)) || !exactly(
@@ -1659,6 +1699,7 @@ pub open spec fn module_of(j: Json) -> Option<Module> {
 }
 
 /// "`name`: a name or a list; `clock`; `window`."
+#[verifier::opaque]
 pub open spec fn source_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "name"@, "clock"@, "window"@]) {
         None
@@ -1675,6 +1716,7 @@ pub open spec fn source_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`name`, `columns`."
+#[verifier::opaque]
 pub open spec fn reference_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "name"@, "columns"@]) {
         None
@@ -1687,6 +1729,7 @@ pub open spec fn reference_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`rule`, `clock`, `window`."
+#[verifier::opaque]
 pub open spec fn alerts_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "rule"@, "clock"@, "window"@]) {
         None
@@ -1703,6 +1746,7 @@ pub open spec fn alerts_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`columns`, `rows`."
+#[verifier::opaque]
 pub open spec fn values_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "columns"@, "rows"@]) {
         None
@@ -1715,6 +1759,7 @@ pub open spec fn values_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`plan`."
+#[verifier::opaque]
 pub open spec fn ref_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "plan"@]) {
         None
@@ -1727,6 +1772,7 @@ pub open spec fn ref_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`, `where`; `from` when the query does not write it."
+#[verifier::opaque]
 pub open spec fn filter_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "input"@, "where"@, "from"@]) {
         None
@@ -1743,6 +1789,7 @@ pub open spec fn filter_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`, `set`; `keep`: a list of names, or `drop`: a list of names."
+#[verifier::opaque]
 pub open spec fn map_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "input"@, "set"@, "keep"@, "drop"@]) {
         None
@@ -1767,6 +1814,7 @@ pub open spec fn map_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`; `columns`; `index`; `missing`, `empty`; `maps`."
+#[verifier::opaque]
 pub open spec fn expand_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "input"@, "columns"@, "missing"@, "empty"@, "index"@, "maps"@]) {
         None
@@ -1793,6 +1841,7 @@ pub open spec fn expand_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`, `time`; `size`, `step`; `origin`; `as`: two names; `partial`."
+#[verifier::opaque]
 pub open spec fn hop_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "input"@, "time"@, "size"@, "step"@, "as"@, "origin"@, "partial"@]) {
         None
@@ -1836,6 +1885,7 @@ pub open spec fn hop_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`inputs`; `tag`: a name."
+#[verifier::opaque]
 pub open spec fn union_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "inputs"@, "tag"@]) {
         None
@@ -1851,6 +1901,7 @@ pub open spec fn union_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`; `keys`; `aggs`; key options; `max_groups`, `past`; `on_empty`."
+#[verifier::opaque]
 pub open spec fn group_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -1902,6 +1953,7 @@ pub open spec fn group_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`; `partition`; key options; `order`; `frame`; `reset`; `aggs`."
+#[verifier::opaque]
 pub open spec fn window_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -1951,6 +2003,7 @@ pub open spec fn window_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`; `partition`; key options; `order`; `time`; `starts`, `ends`; `max_gap`, `max_span`, `max_rows`; `edge`; `as`; `first`."
+#[verifier::opaque]
 pub open spec fn session_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -2023,6 +2076,7 @@ pub open spec fn session_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`; `partition`; key options; `order`; `state`; `steps`; `emit`."
+#[verifier::opaque]
 pub open spec fn scan_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -2062,6 +2116,7 @@ pub open spec fn scan_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`; `keys`; `axis`; `from`, `to`; `step`; `set`; `on_empty`."
+#[verifier::opaque]
 pub open spec fn fill_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -2095,6 +2150,7 @@ pub open spec fn fill_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`; `n`; `per`; key options; `order`; `ties`; `past`."
+#[verifier::opaque]
 pub open spec fn keep_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -2136,6 +2192,7 @@ pub open spec fn keep_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`kind`; `left`, `right`; `on`; key options; `where`; `names`; `clash`."
+#[verifier::opaque]
 pub open spec fn join_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -2185,6 +2242,7 @@ pub open spec fn join_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// The keys of a sequence ("Sequences").
+#[verifier::opaque]
 pub open spec fn sequence_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -2255,6 +2313,7 @@ pub open spec fn sequence_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`link`; `from`, `to`; `min`, `max`; `time`; `start`, `end`; `as`."
+#[verifier::opaque]
 pub open spec fn path_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -2309,6 +2368,7 @@ pub open spec fn path_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`; `params`; `plan`; `kind`: `inner`, `left`; `max`, `past`."
+#[verifier::opaque]
 pub open spec fn apply_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "input"@, "params"@, "plan"@, "kind"@, "max"@, "past"@]) {
         None
@@ -2339,6 +2399,7 @@ pub open spec fn apply_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`box`: its name; `inputs`; `args`; signature."
+#[verifier::opaque]
 pub open spec fn box_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(
         j,
@@ -2373,6 +2434,7 @@ pub open spec fn box_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// "`input`, `target`."
+#[verifier::opaque]
 pub open spec fn write_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "input"@, "target"@]) {
         None
@@ -2388,6 +2450,7 @@ pub open spec fn write_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// A plan node: "[the] schema says which keys each node takes and which it requires".
+#[verifier::opaque]
 pub open spec fn plan_form(r: Readers, j: Json) -> Option<Plan> {
     match get(j, "node"@) {
         Some(Json::Str(kind)) => if kind == "source"@ {
@@ -2442,6 +2505,7 @@ pub open spec fn plan_form(r: Readers, j: Json) -> Option<Plan> {
 }
 
 /// `lower` and its options.
+#[verifier::opaque]
 pub open spec fn lower_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["case"@])) {
         None
@@ -2454,6 +2518,7 @@ pub open spec fn lower_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `upper` and its options.
+#[verifier::opaque]
 pub open spec fn upper_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["case"@])) {
         None
@@ -2466,6 +2531,7 @@ pub open spec fn upper_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `length` and its options.
+#[verifier::opaque]
 pub open spec fn length_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["unit"@])) {
         None
@@ -2478,6 +2544,7 @@ pub open spec fn length_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `substring` and its options.
+#[verifier::opaque]
 pub open spec fn substring_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["unit"@])) {
         None
@@ -2490,6 +2557,7 @@ pub open spec fn substring_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `concat` and its options.
+#[verifier::opaque]
 pub open spec fn concat_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["missing"@])) {
         None
@@ -2510,6 +2578,7 @@ pub open spec fn concat_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `trim` and its options.
+#[verifier::opaque]
 pub open spec fn trim_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["chars"@, "side"@])) {
         None
@@ -2525,6 +2594,7 @@ pub open spec fn trim_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `replace` and its options.
+#[verifier::opaque]
 pub open spec fn replace_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["dialect"@, "flags"@, "case"@, "first"@])) {
         None
@@ -2551,6 +2621,7 @@ pub open spec fn replace_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `capture` and its options.
+#[verifier::opaque]
 pub open spec fn capture_form(r: Readers, j: Json) -> Option<Function> {
     if !only(
         j,
@@ -2588,6 +2659,7 @@ pub open spec fn capture_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `truncate` and its options.
+#[verifier::opaque]
 pub open spec fn truncate_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["max"@, "unit"@, "past"@])) {
         None
@@ -2604,6 +2676,7 @@ pub open spec fn truncate_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `cast` and its options.
+#[verifier::opaque]
 pub open spec fn cast_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["to"@, "on_fail"@, "unit"@, "fraction"@])) {
         None
@@ -2623,6 +2696,7 @@ pub open spec fn cast_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `divide` and its options.
+#[verifier::opaque]
 pub open spec fn divide_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["result"@])) {
         None
@@ -2635,6 +2709,7 @@ pub open spec fn divide_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `modulo` and its options.
+#[verifier::opaque]
 pub open spec fn modulo_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["result"@])) {
         None
@@ -2647,6 +2722,7 @@ pub open spec fn modulo_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `log` and its options.
+#[verifier::opaque]
 pub open spec fn log_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["base"@])) {
         None
@@ -2659,6 +2735,7 @@ pub open spec fn log_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `round` and its options.
+#[verifier::opaque]
 pub open spec fn round_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["half"@, "digits"@])) {
         None
@@ -2674,6 +2751,7 @@ pub open spec fn round_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `coalesce` and its options.
+#[verifier::opaque]
 pub open spec fn coalesce_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["empty"@])) {
         None
@@ -2686,6 +2764,7 @@ pub open spec fn coalesce_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `bin` and its options.
+#[verifier::opaque]
 pub open spec fn bin_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["width"@, "origin"@])) {
         None
@@ -2701,6 +2780,7 @@ pub open spec fn bin_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `date_diff` and its options.
+#[verifier::opaque]
 pub open spec fn date_diff_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["unit"@, "count"@, "zone"@])) {
         None
@@ -2717,6 +2797,7 @@ pub open spec fn date_diff_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `date_part` and its options.
+#[verifier::opaque]
 pub open spec fn date_part_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["part"@, "zone"@])) {
         None
@@ -2732,6 +2813,7 @@ pub open spec fn date_part_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `format_time` and its options.
+#[verifier::opaque]
 pub open spec fn format_time_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["format"@, "zone"@])) {
         None
@@ -2747,6 +2829,7 @@ pub open spec fn format_time_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `parse_time` and its options.
+#[verifier::opaque]
 pub open spec fn parse_time_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["format"@, "zone"@, "on_fail"@])) {
         None
@@ -2765,6 +2848,7 @@ pub open spec fn parse_time_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `format_number` and its options.
+#[verifier::opaque]
 pub open spec fn format_number_form(r: Readers, j: Json) -> Option<Function> {
     if !only(
         j,
@@ -2808,6 +2892,7 @@ pub open spec fn format_number_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `parse_json` and its options.
+#[verifier::opaque]
 pub open spec fn parse_json_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["on_fail"@])) {
         None
@@ -2820,6 +2905,7 @@ pub open spec fn parse_json_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `list_map` and its options.
+#[verifier::opaque]
 pub open spec fn list_map_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["as"@, "do"@])) {
         None
@@ -2832,6 +2918,7 @@ pub open spec fn list_map_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `list_filter` and its options.
+#[verifier::opaque]
 pub open spec fn list_filter_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["as"@, "where"@])) {
         None
@@ -2847,6 +2934,7 @@ pub open spec fn list_filter_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `url_decode` and its options.
+#[verifier::opaque]
 pub open spec fn url_decode_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["plus"@, "on_fail"@, "charset"@])) {
         None
@@ -2885,6 +2973,7 @@ pub open spec fn base64_decode_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `hex_decode` and its options.
+#[verifier::opaque]
 pub open spec fn hex_decode_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["on_fail"@, "charset"@])) {
         None
@@ -2900,6 +2989,7 @@ pub open spec fn hex_decode_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// `hash` and its options.
+#[verifier::opaque]
 pub open spec fn hash_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["algorithm"@])) {
         None
@@ -2912,6 +3002,7 @@ pub open spec fn hash_form(r: Readers, j: Json) -> Option<Function> {
 }
 
 /// A function: "a call names a function of this table and gives its options".
+#[verifier::opaque]
 pub open spec fn function_form(r: Readers, j: Json) -> Option<Function> {
     match get(j, "call"@) {
         Some(Json::Str(name)) => if name == "lower"@ {

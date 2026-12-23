@@ -49,7 +49,7 @@ opentide-schema = 43.2
 opentide-sigma = 4.0
 # Measured locally on a shared 4-core machine, as opentide-sigma.
 opentide-semantics = 62.0
-opentide-mir = 20.0
+opentide-mir = 95.0
 opentide-real = 4.0
 opentide-spec = 3.8
 opentide-spl = 48.4

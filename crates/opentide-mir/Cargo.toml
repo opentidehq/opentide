@@ -23,6 +23,7 @@ opentide-spec.workspace = true
 vstd.workspace = true
 
 [dev-dependencies]
+insta.workspace = true
 proptest.workspace = true
 # Another reader of JSON, to compare with.
 serde_json.workspace = true
