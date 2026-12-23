@@ -879,7 +879,7 @@ impl Assembly<'_> {
             );
         }
         // `meta.os`: one system, or a list of them (harfanglab-1.0 1.14, #4222), each value
-        // naming the systems it joins with commas (1.38, #4600).
+        // naming the systems it joins with commas (1.32, #4600).
         let os_path = meta_field("os");
         let os_items = self.items(&strs(&os_path));
         let os = self.scalar(&strs(&os_path));

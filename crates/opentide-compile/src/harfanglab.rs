@@ -655,7 +655,7 @@ fn yara(
 fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
     use opentide_schema::objects::platform::harfanglab::HarfangLabYaraOs;
     let meta = yara.meta.as_ref().filter(|_| yara.signature.is_none())?;
-    // Each value names the systems it joins with commas (harfanglab-1.0 1.38, #4600).
+    // Each value names the systems it joins with commas (harfanglab-1.0 1.32, #4600).
     let empty_list = matches!(&meta.os, HarfangLabYaraOs::Several(names) if names.is_empty());
     if let Some(problem) = yara_meta::os_problem(&meta.os.names(), empty_list) {
         return Some(
@@ -1475,7 +1475,7 @@ mod tests {
         );
     }
 
-    /// harfanglab-1.0 1.38 (#4600): a HarfangLab 6.3.25 tenant reads a comma-joined meta `os` as
+    /// harfanglab-1.0 1.32 (#4600): a HarfangLab 6.3.25 tenant reads a comma-joined meta `os` as
     /// several systems, so `os: 'Windows,Linux'` deploys what `os: [Windows, Linux]` does, `file`
     /// rewritten to each system's file context; 1.21 refused it, and before that it left `file`.
     #[test]
@@ -1561,7 +1561,7 @@ mod tests {
             ("        os: Plan9\n", "harfanglab_yara_os", "os"),
             ("        os: ''\n", "harfanglab_yara_os", "os"),
             ("        os: windows\n", "harfanglab_yara_os", "os"),
-            // harfanglab-1.0 1.38 (#4600): each system a comma-joined value names is checked.
+            // harfanglab-1.0 1.32 (#4600): each system a comma-joined value names is checked.
             (
                 "        os: 'Windows,Plan9'\n",
                 r#""Plan9" is not Windows"#,

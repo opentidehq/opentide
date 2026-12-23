@@ -378,7 +378,7 @@ pub enum HarfangLabYaraOs {
 
 impl HarfangLabYaraOs {
     /// The systems, in the order written: each value split at its commas
-    /// ([`yara::os_systems`], harfanglab-1.0 1.38).
+    /// ([`yara::os_systems`], harfanglab-1.0 1.32).
     #[must_use]
     pub fn names(&self) -> Vec<&str> {
         match self {

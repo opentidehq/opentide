@@ -400,7 +400,7 @@ pub fn is_known_os(name: &str) -> bool {
 }
 
 /// The systems the decomposed form's `meta.os` values name, in order: each value split at its
-/// commas, as HarfangLab reads a comma-joined meta `os` (harfanglab-1.0 1.38, #4600), so
+/// commas, as HarfangLab reads a comma-joined meta `os` (harfanglab-1.0 1.32, #4600), so
 /// `'Windows,Linux'` names `Windows` and `Linux`, and `'Windows,'` an empty system after `Windows`.
 #[must_use]
 pub fn os_systems<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
@@ -412,7 +412,7 @@ pub fn os_systems<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<&'a str>
 
 /// Why harfanglab-1.0 1.21 refuses the decomposed form's `meta.os` (`harfanglab_yara_os`), the
 /// systems it names ([`os_systems`]): a list written empty (`empty_list`), a system that is not
-/// known ([`is_known_os`]; one with a blank beside a comma is told to drop it, 1.38, #4600), or a
+/// known ([`is_known_os`]; one with a blank beside a comma is told to drop it, 1.32, #4600), or a
 /// system named twice. `None` when it is valid.
 #[must_use]
 pub fn os_problem(systems: &[&str], empty_list: bool) -> Option<String> {
@@ -856,7 +856,7 @@ mod tests {
     #[test]
     fn block_codes_refuse_an_os_that_is_not_a_known_system() {
         // #4372, harfanglab-1.0 1.21: each system, alone or in a list, is one of three. A value
-        // may join several with commas, as HarfangLab reads it (1.38, #4600).
+        // may join several with commas, as HarfangLab reads it (1.32, #4600).
         let meta = |meta: &str| block(&format!("yara: {{condition: x, meta: {meta}}}"));
         for os in [
             "Windows",
@@ -904,7 +904,7 @@ mod tests {
             os_problem(&["Plan9"], false).as_deref(),
             Some("meta.os \"Plan9\" is not Windows, MacOS or Linux")
         );
-        // harfanglab-1.0 1.38 (#4600): the systems a comma-joined value names are each checked.
+        // harfanglab-1.0 1.32 (#4600): the systems a comma-joined value names are each checked.
         assert_eq!(os_problem(&os_systems(["Windows,Linux"]), false), None);
         assert_eq!(
             os_problem(&os_systems(["Windows,Plan9"]), false).as_deref(),
