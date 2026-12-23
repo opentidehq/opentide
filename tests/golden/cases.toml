@@ -734,6 +734,12 @@ args = ["deploy", "retire-staging", "--help"]
 fixtures = ["none"]
 
 [[case]]
+command = "deploy change-states"
+variant = "help"
+args = ["deploy", "change-states", "--help"]
+fixtures = ["none"]
+
+[[case]]
 command = "share"
 variant = "help"
 args = ["share", "--help"]
@@ -3231,6 +3237,21 @@ command = "deploy retire-staging"
 variant = "change-without-forge"
 args = ["deploy", "retire-staging", "--closed-unmerged", "41"]
 fixtures = ["none"]
+
+# Outside CI without --forge: no forge to ask (change_forge_unknown, exit 1).
+[[case]]
+command = "deploy change-states"
+variant = "default"
+args = ["deploy", "change-states", "--output", "change-states.json"]
+fixtures = ["none"]
+
+# The forge's variables are not set: no request, no file
+# (change_states_unanswered, exit 1).
+[[case]]
+command = "deploy change-states"
+variant = "github-unset"
+args = ["deploy", "change-states", "--forge", "github", "--output", "change-states.json"]
+fixtures = ["tide-corpus"]
 
 # UC-4.4 (#834): ids moved into a shard and dropped as unused, then a rule
 # refused, on the Rust command line as on the oracle.

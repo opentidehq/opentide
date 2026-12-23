@@ -758,7 +758,7 @@ A token is sent over `https` only (or to this machine). Each change number is a 
 | Closed without merging (`closed`, `abandoned`) | `closed` |
 | A passing state (GitLab `locked`, Azure DevOps `notSet`) | Left out, and reported in `unanswered` with a `change_state_unknown` warning |
 
-The default branch is `OPENTIDE_DEFAULT_BRANCH`, else the CI's (on GitHub, the pull request's own `base.repo.default_branch` too). An answer for another number than the one asked fails the run.
+The default branch is the one `deploy retire-staging` takes for the tip: `OPENTIDE_DEFAULT_BRANCH`, else the CI's, else the branch `refs/remotes/origin/HEAD` names. A forge's answer never names it. A merged change with no default branch known fails the run. So does an answer for another number than the one asked, and an HTTP 404 (a deleted change, or a number from another repository): nothing is guessed. Each request times out after 30 seconds, retried as the command line's other requests are (honouring `Retry-After`), and the questions stop after 5 minutes in all.
 
 The file is all or nothing: it is written only once every change is answered, checked against the rules of `--change-states`, and renamed into place whole. Any fault (a record that does not read, a variable that is not set, a request that fails or answers anything but HTTP 200, an answer that does not read) writes no file and removes the one `--output` names, so no stale answer is left (`change_states_unanswered`, exit `1`). The cleanup then runs `retire-staging` without `--change-states`. On GitLab, an HTTP 401, 403 or 404 names `OPENTIDE_FORGE_TOKEN`, a `read_api` token to set when the job token may not read merge requests.
 

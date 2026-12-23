@@ -55,6 +55,11 @@ pub const UNANSWERED: &str = "change_states_unanswered";
 /// A request's timeout: the job falls back to the age rule rather than wait.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The longest the questions may take in all, retries and `Retry-After`
+/// waits included: past it no further change is asked, and no file is
+/// written.
+const TOTAL: Duration = Duration::from_secs(300);
+
 /// The variable a GitLab project sets when its job token may not read merge
 /// requests: a `read_api` token, sent as `PRIVATE-TOKEN`.
 pub const GITLAB_TOKEN: &str = "OPENTIDE_FORGE_TOKEN";
@@ -233,7 +238,8 @@ fn run(args: &Args, cx: &Context<'_>, output: &Path) -> Result<Answers, (&'stati
     let (_, options) = super::placement(cx.repo, cx.env, cx.cwd);
     let workspace = super::open(options).map_err(|message| (super::COMMAND_FAILED, message))?;
     let numbers = recorded_changes(workspace.root(), forge).map_err(|why| (UNANSWERED, why))?;
-    let asker = Asker::new(forge, cx).map_err(|why| (UNANSWERED, why))?;
+    let asker = Asker::new(forge, workspace.root(), cx).map_err(|why| (UNANSWERED, why))?;
+    let started = std::time::Instant::now();
     let mut states = BTreeMap::new();
     let mut unanswered = Vec::new();
     for number in numbers {
@@ -241,6 +247,15 @@ fn run(args: &Args, cx: &Context<'_>, output: &Path) -> Result<Answers, (&'stati
             return Err((
                 UNANSWERED,
                 "interrupted before every change was asked".to_owned(),
+            ));
+        }
+        if started.elapsed() > TOTAL {
+            return Err((
+                UNANSWERED,
+                format!(
+                    "the forge was not done answering after {} seconds",
+                    TOTAL.as_secs()
+                ),
             ));
         }
         match asker.ask(number).map_err(|why| (UNANSWERED, why))? {
@@ -417,7 +432,7 @@ struct Asker {
 
 impl Asker {
     /// The asker of *forge*, from the job's variables.
-    fn new(forge: Forge, cx: &Context<'_>) -> Result<Self, String> {
+    fn new(forge: Forge, root: &Path, cx: &Context<'_>) -> Result<Self, String> {
         let var = |name: &str| {
             cx.env
                 .get(name)
@@ -431,7 +446,12 @@ impl Asker {
             Forge::GitLab => Ci::GitLab,
             Forge::Azure => Ci::Azure,
         };
-        let default_branch = opentide_compile::git::default_branch(ci, &lookup);
+        // The branch `retire-staging` takes for the tip
+        // (`head_is_default_tip`): the two never disagree on what merged.
+        let os = |name: &str| cx.env.get(name).map(std::ffi::OsString::from);
+        let default_branch = opentide_compile::git::default_branch(ci, &lookup).or_else(|| {
+            opentide_compile::git::checkout(root, &os).and_then(|checkout| checkout.default_branch)
+        });
         let (base, segments, query, headers) = request_of(forge, &var)?;
         let base = url::Url::parse(&base)
             .ok()
@@ -634,9 +654,8 @@ pub fn state_of(
     if answer.get(id).and_then(Value::as_u64) != Some(number) {
         return Err(format!("names another change (its {id} is not {number})"));
     }
-    let default = |found: Option<&str>| -> Result<String, String> {
+    let default = || -> Result<String, String> {
         default_branch
-            .or(found)
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
             .ok_or_else(|| {
@@ -661,7 +680,7 @@ pub fn state_of(
                         .pointer("/merged_at")
                         .is_some_and(|at| at.is_string());
                 if merged {
-                    let default = default(text("/base/repo/default_branch"))?;
+                    let default = default()?;
                     merged_into(text("/base/ref"), &default).map(Some)
                 } else {
                     Ok(Some(State::Closed))
@@ -673,7 +692,7 @@ pub fn state_of(
             Some("opened") => Ok(Some(State::Open)),
             Some("closed") => Ok(Some(State::Closed)),
             Some("merged") => {
-                let default = default(None)?;
+                let default = default()?;
                 merged_into(text("/target_branch"), &default).map(Some)
             }
             Some("locked") => Ok(None),
@@ -683,7 +702,7 @@ pub fn state_of(
             Some("active") => Ok(Some(State::Open)),
             Some("abandoned") => Ok(Some(State::Closed)),
             Some("completed") => {
-                let default = default(None)?;
+                let default = default()?;
                 let target = text("/targetRefName")
                     .map(|name| name.strip_prefix("refs/heads/").unwrap_or(name));
                 merged_into(target, &default).map(Some)
@@ -705,7 +724,7 @@ mod tests {
             json!({"number": 41, "state": state, "merged": merged,
                    "base": {"ref": base, "repo": {"default_branch": "main"}}})
         };
-        let ask = |answer: &Value| state_of(Forge::GitHub, answer, 41, None);
+        let ask = |answer: &Value| state_of(Forge::GitHub, answer, 41, Some("main"));
         assert_eq!(ask(&pr("open", false, "main")), Ok(Some(State::Open)));
         assert_eq!(ask(&pr("closed", false, "main")), Ok(Some(State::Closed)));
         assert_eq!(ask(&pr("closed", true, "main")), Ok(Some(State::Merged)));
@@ -713,7 +732,7 @@ mod tests {
             ask(&pr("closed", true, "feat/base")),
             Ok(Some(State::Closed))
         );
-        // OPENTIDE_DEFAULT_BRANCH wins over the answer's.
+        // The default branch is opentide's, never the answer's own.
         assert_eq!(
             state_of(
                 Forge::GitHub,
@@ -727,6 +746,7 @@ mod tests {
                         "base": {"ref": "main", "repo": {"default_branch": "main"}}});
         assert_eq!(ask(&at), Ok(Some(State::Merged)));
         assert!(ask(&json!({"number": 41, "state": "draft"})).is_err());
+        assert!(state_of(Forge::GitHub, &pr("closed", true, "main"), 41, None).is_err());
         assert!(state_of(Forge::GitHub, &pr("open", false, "main"), 42, None).is_err());
     }
 

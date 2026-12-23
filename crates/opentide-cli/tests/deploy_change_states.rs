@@ -648,3 +648,67 @@ fn the_generated_step_goes_on_without_a_file_when_the_forge_fails() {
         "{stderr}"
     );
 }
+
+/// Without `OPENTIDE_DEFAULT_BRANCH` or the CI's own, the default branch is
+/// the one `origin/HEAD` names, as `retire-staging` takes it; the answer's
+/// own `default_branch` is never read.
+#[test]
+fn the_default_branch_is_the_one_retire_staging_reads() {
+    let ws = workspace();
+    git(
+        ws.path(),
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    write_record(
+        ws.path(),
+        UUID,
+        &[change("github", 42), change("github", 44)],
+    );
+    let forge = Stand::new();
+    for (number, base) in [(42, "main"), (44, "trunk")] {
+        forge.answer(
+            &format!("/repos/acme/detections/pulls/{number}"),
+            ("authorization", "Bearer gh-token"),
+            // The answer claims `trunk` is the default branch.
+            &json!({"number": number, "state": "closed", "merged": true,
+                    "merged_at": "2026-12-22T00:00:00Z",
+                    "base": {"ref": base, "repo": {"default_branch": "trunk"}}}),
+        );
+    }
+
+    let api = forge.server.uri();
+    let env = github_env(&api);
+    let report = ask(ws.path(), Some("github"), &env[..3]);
+
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(
+        written(ws.path()),
+        json!({"github": {"42": "merged", "44": "closed"}})
+    );
+}
+
+/// A merged change whose default branch nothing names writes no file: it
+/// is never guessed from the answer.
+#[test]
+fn a_merge_into_an_unknown_default_branch_writes_no_file() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 42)]);
+    write_stale(ws.path());
+    let forge = Stand::new();
+    forge.answer(
+        "/repos/acme/detections/pulls/42",
+        ("authorization", "Bearer gh-token"),
+        &github_pr(42, "closed", true, "main"),
+    );
+
+    let api = forge.server.uri();
+    let env = github_env(&api);
+    let report = ask(ws.path(), Some("github"), &env[..3]);
+
+    let message = assert_no_file(&report, ws.path());
+    assert!(message.contains("default branch is not known"), "{message}");
+}
