@@ -1026,7 +1026,14 @@ mod tests {
             ("2023-02-28", true),
             ("1900-02-29", false),
             ("2000-02-29", true),
+            ("2023-04-30", true),
             ("2023-04-31", false),
+            ("2023-06-30", true),
+            ("2023-06-31", false),
+            ("2023-09-30", true),
+            ("2023-09-31", false),
+            ("2023-11-30", true),
+            ("2023-11-31", false),
             ("2023-13-01", false),
             ("2023-01-00", false),
         ] {
@@ -1280,6 +1287,32 @@ mod tests {
             })
             .map(|(c, m, at)| (c, m, at.to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn aliases_map_names_to_mappings() {
+        let aliases = |text: &str| {
+            let source = format!("{CORRELATION}  condition:\n    gte: 1\n  aliases: {text}\n");
+            coded(&source, codes::SIGMA_ATTRIBUTE_TYPE)
+                .into_iter()
+                .map(|(m, at)| (m, at.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(aliases("{user: {r: User}}"), []);
+        assert_eq!(
+            aliases("5"),
+            one("`aliases` must be a mapping, not an integer", "5")
+        );
+        assert_eq!(
+            aliases("{user: {r: User}, ip: x}"),
+            one("an alias maps rule names to field names", "x")
+        );
+        // A YAML alias is not judged, for the mapping and for one of its values.
+        assert_eq!(aliases("{user: &u {r: User}, ip: *u}"), []);
+        let anchored = format!(
+            "custom: &m {{user: {{r: User}}}}\n{CORRELATION}  condition:\n    gte: 1\n  aliases: *m\n"
+        );
+        assert_eq!(coded(&anchored, codes::SIGMA_ATTRIBUTE_TYPE), []);
     }
 
     #[test]
