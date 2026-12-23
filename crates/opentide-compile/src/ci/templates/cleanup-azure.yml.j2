@@ -7,11 +7,18 @@
 [[ cleanup_header ]]trigger: none
 pr: none
 
-# Every day: every id a record lists under displaced or duplicates, and the
-# staging copies of a change gone stale (no run recorded it for
-# inflight_max_age, 14 days by default, and its versions are not on the
-# default branch), are deleted. Azure runs no job when a pull request
-# closes, so a closed pull request's copies go once it is stale.
+# Every day: Azure DevOps is asked which recorded pull requests merged, are
+# open or closed (opentide deploy change-states, with System.AccessToken),
+# and the copies of those closed without merging are deleted, with every id
+# a record lists under displaced or duplicates. Azure runs no job when a
+# pull request closes, so this schedule is its cleanup. An open pull request
+# with no run for inflight_max_age (14 days by default), whose versions are
+# not on the default branch, counts as closed: its copies are deleted and
+# its next run deploys them again (raise inflight_max_age to wait longer).
+# Azure's answer comes first: a pull request it answers open is never
+# retired. A PREVIEW-only tenant's copies the default branch no longer holds
+# are pruned too. Records keyed by name (Falco definitions, Splunk macros)
+# are not read yet (#4383).
 schedules:
   - cron: "[[ cleanup_cron ]]"
     displayName: opentide staging cleanup
@@ -66,16 +73,16 @@ jobs:
                 [[ sh.reset_markers() ]]
                 set -- [[ credentials | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
                 [[ sh.cleanup_tip(branch) | indent(16) ]]
+                [[ sh.ask_forge() | indent(16) ]]
                 echo "##vso[task.setvariable variable=OPENTIDE_RETIRE_STARTED]true"
                 [[ sh.deploy_started() ]]
                 [[ staging_retire ]]
               displayName: Delete the staging copies
-{% if credentials %}
               env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 {% for name in credentials %}
                 [[ name | scalar(16) ]]: $([[ name ]])
 {% endfor %}
-{% endif %}
             # A retire that failed, was cancelled or timed out still
             # publishes the records it changed (CI requirement 9).
             - script: |
