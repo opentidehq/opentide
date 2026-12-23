@@ -73,6 +73,32 @@ A `sigma` block's `logsource` sets `product` and a `category`, a `service`, or b
 
 A rule whose block changes kind keeps its uuid, and HarfangLab keeps the old rule beside the new one. After writing a YARA file, `opentide deploy` reads the Sigma rule of the same uuid once: one in the tenant's Sigma source is the warning [`harfanglab_rule_leftover`](../../cli/diagnostics.md#harfanglab_rule_leftover), which `opentide drift` also notes on the rule's finding. opentide never deletes it: remove it in the console if the YARA file replaces it. After writing a Sigma rule, it looks for a YARA file that carries the rule's marker in the YARA listing the run already made for its YARA rules: one in the tenant's YARA source is the same warning, naming the file. It looks only when the run's YARA rules made a complete listing: a run that deploys no YARA rule, whose listing did not complete, or whose YARA rules are all already bound (written by `PUT` at their recorded ids, with no lookup) does not look.
 
+### Two tenants of one backend
+
+With one SIEM, you can give it two tenants: one accepting `PREVIEW` for pull requests and one accepting `RELEASE` for production. Both reach the same rules, so a pull request run through the `PREVIEW` tenant can update production's rule, which is how a rule is tuned against production's logs. What it never does is delete or replace production's rule, or stop tracking it. A pull request run, and `opentide deploy retire-staging`, treat the `PREVIEW` tenant as production's too: the row is `skipped` with [`deployment_state_shard_kept`](../../cli/deploy.md), or the staging copy is left, and the reason names the production tenant when the default branch deploys the rule there. The production run deletes the rule after merge.
+
+A Sysdig tuning, a Falco definition and a Splunk macro carry no marker, so the files of one tenant say what the other holds. Through the `PREVIEW` tenant, a pull request updates the one that production's state file (or, for a tuning, the rule's shard) names, instead of failing with `sysdig_falco_name_taken`, `sysdig_rule_name_taken` or `splunk_macro_name_taken`. After merge, production takes the one the pull request created from the `PREVIEW` tenant's inflight record. Both need values that show one backend. In particular, give two tenants of one Sysdig organization the same `api_token`: with two tokens, each still fails on the other's definitions and tunings. Deploy to one of the two tenants per run (`--strategy PREVIEW` in a pull request, `--strategy RELEASE` after merge): a run that opens both creates a new definition through each.
+
+opentide tells two backends apart by these `setup` values:
+
+| Platform | Compared |
+|---|---|
+| Microsoft Sentinel | `azure_subscription_id`, `resource_group`, `workspace_name` |
+| Microsoft Defender | `tenant_id` |
+| Splunk | `url` (its host), `port`, `app` (not for search macros) |
+| SentinelOne | `url`, `account_id`, `site_id` |
+| CrowdStrike | `customer_id` |
+| HarfangLab, Graylog | `url` |
+| Carbon Black Cloud | `url`, `org_key` |
+| Elastic | `url`, `space` |
+| Sysdig | `url`, `api_token` |
+| Bitdefender | `url`, `api_key` |
+| Exabeam | `region` or `api_url`, `client_id` |
+| Google SecOps | `instance` |
+| Datadog | `site` or `api_url`, `api_key` |
+
+When the values cannot tell, opentide assumes one backend. That happens when a value names a variable the job does not set, as a production secret often is in a staging job, or when only a credential (`api_token`, `api_key`, `client_id`) differs, since one organization can issue several. The reason then says the tenants *may reach* the same backend. If yours are separate, give the staging job the production tenant's address values (not its secrets), or delete the copy it leaves by hand. The values are those of the job that runs. If two separate backends name the same variable, such as `$SYSDIG_SECURE_API_TOKEN` with a value per CI environment, they look like one: give each tenant its own variable. An address is compared as written: one console under an IP address and under a host name counts as two. Each tenant of a [platform plugin](../../sdk/platforms.md#platform-plugins) is a backend of its own.
+
 ### CrowdStrike: the offline CQL checks
 
 `opentide validate`, `validate query --platform crowdstrike`, `lint`, [`opentide lsp`](../../cli/lsp.md) and MCP `validate_query` parse `configurations.crowdstrike.query`, a hunt's query with `system: crowdstrike`, and a `.cql` file, following CrowdStrike's published grammar and function reference:

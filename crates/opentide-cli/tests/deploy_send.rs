@@ -18557,3 +18557,50 @@ fn sysdig_a_merged_staging_rename_is_not_productions_without_the_promotion() {
     );
     assert_eq!(run.left().0, "42", "{log}");
 }
+
+/// #4614 (deployment-state 1.44): pull requests 41 and 52 both rename the
+/// tuning, and 41 merges in a push that cannot read the rule: its status is
+/// unknown, or its file does not parse. The push says so and leaves the
+/// binding to both. The next one, with the file fixed, finishes the rename
+/// while 52 is still open.
+#[test]
+fn sysdig_a_tuning_rename_merged_with_an_unreadable_rule_finishes_once_it_reads() {
+    for (block, says) in [
+        (
+            "    status: NO_SUCH_STATUS\n    append_to_rule: New name\n    condition: and not \
+             proc.name in (sh)\n",
+            "maps to no strategy",
+        ),
+        ("    status: [\n", "the rule file a.yaml does not read"),
+    ] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000341", true);
+        run.pull_request(41, "New name");
+        run.pull_request(52, "New name");
+        let record = |run: &SysdigRename| -> serde_json::Value {
+            serde_json::from_str(&record_of(run.ws.path(), run.uuid)).unwrap()
+        };
+        let before = record(&run);
+        let log = run.merged_41_beside(block);
+        assert!(log.contains("sysdig_production_name_unread"), "{log}");
+        assert!(log.contains(says), "{log}");
+        let after = record(&run);
+        assert_eq!(after["platforms"], before["platforms"], "{block}");
+        let holds = after["changes"]["sysdig"]["lab"].as_array().unwrap();
+        let holds: Vec<_> = holds.iter().map(|change| &change["number"]).collect();
+        assert_eq!(holds, [41, 52], "{block}");
+        // The next push's `change-states` asks for both again.
+        let forge = opentide_workspace::state::inflight::Forge::GitHub;
+        let asked =
+            opentide_cli::commands::deploy_change_states::recorded_changes(run.ws.path(), forge)
+                .unwrap();
+        assert_eq!(asked.into_keys().collect::<Vec<_>>(), [41, 52], "{block}");
+
+        run.production(
+            "New name",
+            Some(r#"{"github": {"41": "merged", "52": "open"}}"#),
+        );
+        let (bound, rules) = run.left();
+        let only = vec![("43".to_owned(), "New name".to_owned())];
+        assert_eq!((bound.as_str(), rules), ("43", only), "{block}");
+    }
+}

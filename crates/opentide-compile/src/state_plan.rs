@@ -22,7 +22,9 @@ use std::path::Path;
 use opentide_workspace::FileSystem;
 use opentide_workspace::state::inflight::DeploymentRecord;
 use opentide_workspace::state::shard::{Shard, StateError};
+use opentide_workspace::state::sysdig;
 
+use crate::backend::{self, Peer};
 use crate::git::{self, Env, IgnoreRule, OsEnv};
 use crate::strategy::StatusStrategy;
 
@@ -36,6 +38,32 @@ const CHANGE_REQUEST: &str = "pull or merge request";
 /// The ignore line `opentide setup` writes, which a workspace that ignores
 /// deployment state should use instead.
 pub const SHARING_IGNORE: &str = ".opentide/states/sharing.jsonl";
+
+/// Nothing is recorded for a rule to disable or delete, and its platform
+/// finds none by a marker.
+fn nothing_bound(
+    uuid: &str,
+    platform: &str,
+    tenant: &str,
+    shard: &Shard,
+    strategy: StatusStrategy,
+) -> StateError {
+    StateError {
+        code: "external_id_missing",
+        message: format!(
+            "rule {uuid} has no {platform} id for tenant {:?} in {}, so nothing is known \
+             to exist on that tenant and there is nothing to {}. If a remote copy \
+             exists, it must be removed by hand.",
+            tenant.trim(),
+            shard.path.display(),
+            if matches!(strategy, StatusStrategy::Deletion) {
+                "delete"
+            } else {
+                "disable"
+            }
+        ),
+    }
+}
 
 /// The refusal while git ignores the shards, naming the replacement line.
 #[must_use]
@@ -98,6 +126,20 @@ pub struct Settings<'a> {
     /// [`Planned::Adopt`], and the refusal of a create whose id nobody would
     /// commit ([`Settings::unpersisted`]) does not apply to it.
     pub adopting: &'a dyn Fn(&str) -> bool,
+    /// The other tenants of a platform (first argument) that accept
+    /// `RELEASE` and are, or may be, of one backend with a tenant (second
+    /// argument): [`backend::release_peers`]. What production deploys on
+    /// them, a request to the tenant reaches too, so the guards of a run that
+    /// cannot persist state keep it as on a tenant that accepts `RELEASE`
+    /// itself (deployment-state 1.45, #4606).
+    pub peers: &'a dyn Fn(&str, &str) -> Vec<Peer>,
+}
+
+/// Production's binding of a rule on another tenant of the backend a request
+/// reaches ([`Settings::peers`]).
+struct Elsewhere {
+    peer: Peer,
+    id: String,
 }
 
 impl std::fmt::Debug for Settings<'_> {
@@ -230,21 +272,160 @@ impl Settings<'_> {
         self.cannot_persist() == Some(CHANGE_REQUEST)
     }
 
-    /// Whether this run leaves what production deployed on a tenant that
-    /// accepts `RELEASE` (*release_tenant*): it cannot persist state, so it
-    /// deletes nothing production may own there (deployment 1.21, "In a run
-    /// that cannot persist state"), a Splunk rename's earlier names included.
+    /// Whether this run leaves what production deployed on *tenant* of
+    /// *platform*: it accepts `RELEASE` (*release_tenant*), or a tenant of
+    /// its backend does ([`Settings::peers`]), and this run cannot persist
+    /// state, so it deletes nothing production may own there (deployment
+    /// 1.21, "In a run that cannot persist state"), a Splunk rename's earlier
+    /// names included.
     #[must_use]
-    pub fn leaves_production(&self, release_tenant: bool) -> bool {
-        release_tenant && self.cannot_persist().is_some()
+    pub fn leaves_production(&self, platform: &str, tenant: &str, release_tenant: bool) -> bool {
+        self.guarded(platform, tenant, release_tenant, None)
+            .is_some()
+    }
+
+    /// [`leaves_production`](Self::leaves_production) through another tenant
+    /// of the backend, as a message says it; `None` when *tenant* accepts
+    /// `RELEASE` itself (*release_tenant*), or when nothing is left.
+    #[must_use]
+    pub fn production_elsewhere(
+        &self,
+        platform: &str,
+        tenant: &str,
+        release_tenant: bool,
+    ) -> Option<String> {
+        self.cannot_persist().filter(|_| !release_tenant)?;
+        let peer = (self.peers)(platform, tenant).into_iter().next()?;
+        Some(peer.describe(tenant))
+    }
+
+    /// The [`SHARD_KEPT`] warning for a delete, on *tenant*, of the Sysdig
+    /// rule *id* of *uuid* that the inflight id record binds, while the
+    /// binding *shard* holds on another tenant of the backend still
+    /// `replaces` a rule ([`backend::unfinished`], row 3c). `None` when the
+    /// delete may go.
+    #[must_use]
+    pub fn unfinished_kept(
+        &self,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+        id: &str,
+        shard: &Shard,
+    ) -> Option<StateError> {
+        let place = self
+            .cannot_persist()
+            .filter(|_| platform == sysdig::PLATFORM)?;
+        let (peer, old) = backend::unfinished(shard, tenant, (self.peers)(platform, tenant))?;
+        Some(StateError {
+            code: SHARD_KEPT,
+            message: format!(
+                "rule {uuid} is bound to {platform} id {id} on tenant {:?} by the inflight id \
+                 record; {}, and its binding on tenant {:?} still replaces id {old}: production \
+                 has not finished, and this {place} run cannot persist state, so nothing was \
+                 sent. The production run (--strategy RELEASE on the default branch) finishes \
+                 after merge, and opentide deploy retire-staging deletes the copies left.",
+                tenant.trim(),
+                peer.describe(tenant),
+                peer.tenant.trim(),
+            ),
+        })
+    }
+
+    /// Where this run is and why production may own what it reaches on
+    /// *tenant*, as a message ends: nothing to add when the tenant accepts
+    /// `RELEASE` itself, else the tenant of its backend that does. A tenant
+    /// whose binding in the rule's shard (*bound*) is another id than the one
+    /// asked about deploys another copy of the rule, and is not counted.
+    /// `None` when no tenant does, or in a run that persists state.
+    fn guarded(
+        &self,
+        platform: &str,
+        tenant: &str,
+        release_tenant: bool,
+        bound: Option<(&Shard, &str)>,
+    ) -> Option<(&'static str, String)> {
+        let place = self.cannot_persist()?;
+        if release_tenant {
+            return Some((place, String::new()));
+        }
+        let peer = (self.peers)(platform, tenant).into_iter().find(|peer| {
+            bound.is_none_or(|(shard, id)| backend::may_own(shard, platform, peer, id))
+        })?;
+        Some((place, format!(" ({})", peer.describe(tenant))))
+    }
+
+    /// The binding *shard* holds, on another tenant of the backend, of the
+    /// rule a request to *tenant* reaches ([`backend::binding_of`]); `None` in a
+    /// run that persists state.
+    fn elsewhere(
+        &self,
+        shard: &Shard,
+        record: Option<&DeploymentRecord>,
+        platform: &str,
+        tenant: &str,
+    ) -> Option<Elsewhere> {
+        self.cannot_persist()?;
+        let (peer, id) = backend::binding_of(
+            shard,
+            record,
+            platform,
+            tenant,
+            (self.peers)(platform, tenant),
+        )?;
+        Some(Elsewhere { peer, id })
+    }
+
+    /// [`elsewhere`](Self::elsewhere) for the rule *uuid*, its shard and the
+    /// record this run reads loaded through *fs*. A record that does not read
+    /// tells no id: any binding of the rule on the backend is then taken for
+    /// the one reached.
+    fn elsewhere_of(
+        &self,
+        fs: &dyn FileSystem,
+        shard: &Shard,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+    ) -> Option<Elsewhere> {
+        let record = self
+            .records_inflight()
+            .then(|| DeploymentRecord::load(fs, self.root, uuid).ok())
+            .flatten();
+        self.elsewhere(shard, record.as_ref(), platform, tenant)
+    }
+
+    /// The [`SHARD_KEPT`] warning for a delete, on *tenant*, of the rule that
+    /// the shard at *path* binds for another tenant of its backend.
+    fn elsewhere_kept(
+        &self,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+        held: &Elsewhere,
+        path: &Path,
+    ) -> Option<StateError> {
+        let place = self.cannot_persist()?;
+        Some(StateError {
+            code: SHARD_KEPT,
+            message: format!(
+                "rule {uuid} is bound to {platform} id {} on tenant {:?} in {}; {}, and this \
+                 {place} run cannot persist state, so it does not delete the rule: nothing was \
+                 sent. The production run (--strategy RELEASE on the default branch) deletes it \
+                 after merge.",
+                held.id,
+                held.peer.tenant.trim(),
+                path.display(),
+                held.peer.describe(tenant),
+            ),
+        })
     }
 
     /// Row 3c's guard, shared by a status-driven deletion and a `--prune`
     /// retirement: the [`SHARD_KEPT`] warning when a delete of the rule
     /// *uuid*, which the shard at *path* binds to *id* on *tenant* of
     /// *platform*, must not be sent: the tenant accepts `RELEASE`
-    /// (*release_tenant*) and this run cannot persist state. `None` when the
-    /// delete may go (a `PREVIEW`-only tenant, or a run that persists).
+    /// (*release_tenant*), or one of its backend does ([`Settings::peers`]),
+    /// and this run cannot persist state. `None` when the delete may go (a
+    /// `PREVIEW`-only tenant of a backend of its own, a rule the shard shows
+    /// production does not deploy there, or a run that persists).
     #[must_use]
     pub fn shard_kept(
         &self,
@@ -252,22 +433,19 @@ impl Settings<'_> {
         platform: &str,
         tenant: &str,
         id: &str,
-        path: &Path,
+        shard: &Shard,
         release_tenant: bool,
     ) -> Option<StateError> {
-        if !release_tenant {
-            return None;
-        }
-        let place = self.cannot_persist()?;
+        let (place, why) = self.guarded(platform, tenant, release_tenant, Some((shard, id)))?;
         Some(StateError {
             code: SHARD_KEPT,
             message: format!(
                 "rule {uuid} is bound to {platform} id {id} on tenant {:?} in {}, and \
                  this {place} run cannot persist state, so it neither deletes the rule \
                  nor removes its binding: nothing was sent. The production run \
-                 (--strategy RELEASE on the default branch) deletes it after merge.",
+                 (--strategy RELEASE on the default branch) deletes it after merge.{why}",
                 tenant.trim(),
-                path.display(),
+                shard.path.display(),
             ),
         })
     }
@@ -288,17 +466,14 @@ impl Settings<'_> {
         address: &str,
         release_tenant: bool,
     ) -> Option<StateError> {
-        if !release_tenant {
-            return None;
-        }
-        let place = self.cannot_persist()?;
+        let (place, why) = self.guarded(platform, tenant, release_tenant, None)?;
         Some(StateError {
             code: SHARD_KEPT,
             message: format!(
                 "rule {uuid} is addressed on {platform} tenant {:?} by {address}, which the \
                  default branch may deploy there, and this {place} run cannot persist state, \
                  so it does not delete it: nothing was sent. The production run \
-                 (--strategy RELEASE on the default branch) deletes it after merge.",
+                 (--strategy RELEASE on the default branch) deletes it after merge.{why}",
                 tenant.trim(),
             ),
         })
@@ -319,15 +494,19 @@ impl Settings<'_> {
         uuid: &str,
         (platform, tenant): (&str, &str),
         id: &str,
+        shard: &Shard,
         release_tenant: bool,
     ) -> Option<StateError> {
         if platform == crate::harfanglab::PLATFORM && id == uuid {
             return self.address_kept(uuid, platform, tenant, id, release_tenant);
         }
+        if let Some(kept) = self.unfinished_kept(uuid, (platform, tenant), id, shard) {
+            return Some(kept);
+        }
         if self.held_by_this_change(record, platform, tenant) {
             return None;
         }
-        self.record_kept(uuid, platform, tenant, id, release_tenant)
+        self.record_kept(uuid, platform, tenant, id, shard, release_tenant)
     }
 
     /// Whether *record*'s binding of *platform* and *tenant* is held by the
@@ -363,12 +542,10 @@ impl Settings<'_> {
         platform: &str,
         tenant: &str,
         id: &str,
+        shard: &Shard,
         release_tenant: bool,
     ) -> Option<StateError> {
-        if !release_tenant {
-            return None;
-        }
-        let place = self.cannot_persist()?;
+        let (place, why) = self.guarded(platform, tenant, release_tenant, Some((shard, id)))?;
         Some(StateError {
             code: SHARD_KEPT,
             message: format!(
@@ -376,7 +553,7 @@ impl Settings<'_> {
                  record, which lists another pull or merge request for it, and this {place} run \
                  cannot persist state, so it does not delete it: nothing was sent. The production run \
                  (--strategy RELEASE on the default branch) deletes it after merge, or opentide \
-                 deploy retire-staging once no open change lists it.",
+                 deploy retire-staging once no open change lists it.{why}",
                 tenant.trim(),
             ),
         })
@@ -385,7 +562,9 @@ impl Settings<'_> {
     /// [`shard_kept`](Self::shard_kept) for the binding of *uuid* on
     /// *tenant*, read from the shard through *fs*: a `--prune` retirement,
     /// or any request whose deployer could delete or replace the bound rule
-    /// (a Sysdig rename). `None` without a binding, or when it may change.
+    /// (a Sysdig rename). With no binding there, the one the shard holds for
+    /// another tenant of the backend, when that is the rule the request
+    /// reaches. `None` without either, or when it may change.
     #[must_use]
     pub fn bound_kept(
         &self,
@@ -396,12 +575,16 @@ impl Settings<'_> {
         release_tenant: bool,
     ) -> Option<StateError> {
         let shard = Shard::load(fs, self.root, uuid).ok()?;
-        let id = shard.get(platform, tenant)?;
-        self.shard_kept(uuid, platform, tenant, id, &shard.path, release_tenant)
+        if let Some(id) = shard.get(platform, tenant) {
+            return self.shard_kept(uuid, platform, tenant, id, &shard, release_tenant);
+        }
+        let held = self.elsewhere_of(fs, &shard, uuid, (platform, tenant))?;
+        self.elsewhere_kept(uuid, (platform, tenant), &held, &shard.path)
     }
 
-    /// The id the shard of *uuid* binds on *tenant* of *platform*, read
-    /// through *fs*: the rule row 3c keeps. `None` without one, or when the
+    /// The id the shard of *uuid* binds on *tenant* of *platform*, or that
+    /// [`bound_kept`](Self::bound_kept) reads on another tenant of its
+    /// backend, read through *fs*: the rule row 3c keeps. `None` without one, or when the
     /// shard cannot be read.
     #[must_use]
     pub fn shard_bound(
@@ -412,7 +595,11 @@ impl Settings<'_> {
         tenant: &str,
     ) -> Option<String> {
         let shard = Shard::load(fs, self.root, uuid).ok()?;
-        shard.get(platform, tenant).map(str::to_owned)
+        if let Some(id) = shard.get(platform, tenant) {
+            return Some(id.to_owned());
+        }
+        let held = self.elsewhere_of(fs, &shard, uuid, (platform, tenant))?;
+        Some(held.id)
     }
 
     /// The id of the Sysdig rule that the shard's binding of *uuid* on
@@ -422,7 +609,14 @@ impl Settings<'_> {
     #[must_use]
     pub fn shard_replaces(&self, fs: &dyn FileSystem, uuid: &str, tenant: &str) -> Option<String> {
         let shard = Shard::load(fs, self.root, uuid).ok()?;
-        let replaced = shard.sysdig_binding(tenant)?.recorded.replaces?;
+        let own = shard.get(sysdig::PLATFORM, tenant).is_some();
+        let bound = if own {
+            tenant.to_owned()
+        } else {
+            let held = self.elsewhere_of(fs, &shard, uuid, (sysdig::PLATFORM, tenant))?;
+            held.peer.tenant
+        };
+        let replaced = shard.sysdig_binding(&bound)?.recorded.replaces?;
         Some(replaced.id)
     }
 
@@ -494,7 +688,7 @@ impl Settings<'_> {
             // tenant's state: a pull request deletes through it.
             if strategy == StatusStrategy::Deletion
                 && let Some(error) =
-                    self.shard_kept(uuid, platform, tenant, id, &shard.path, release_tenant)
+                    self.shard_kept(uuid, platform, tenant, id, &shard, release_tenant)
             {
                 return Err(error);
             }
@@ -514,6 +708,16 @@ impl Settings<'_> {
                 ignored: git::state_ignore(self.root, self.os_env),
             });
         }
+        // The rule the request reaches is the one the shard binds for a
+        // tenant of the same backend that production deploys to: no
+        // pull request deletes it, whatever its record says of it.
+        if strategy == StatusStrategy::Deletion
+            && let Some(error) = self
+                .elsewhere(&shard, record.as_ref(), platform, tenant)
+                .and_then(|held| self.elsewhere_kept(uuid, (platform, tenant), &held, &shard.path))
+        {
+            return Err(error);
+        }
         // A pull or merge request run reads the inflight id record after the
         // shard: the binding an earlier run of a change made (this one's or
         // another's) is updated, or deleted, through it. Deleting it is not
@@ -523,8 +727,14 @@ impl Settings<'_> {
             .and_then(|record| record.get(platform, tenant).map(|id| (record, id)))
         {
             if strategy == StatusStrategy::Deletion
-                && let Some(error) =
-                    self.record_delete_kept(record, uuid, (platform, tenant), id, release_tenant)
+                && let Some(error) = self.record_delete_kept(
+                    record,
+                    uuid,
+                    (platform, tenant),
+                    id,
+                    &shard,
+                    release_tenant,
+                )
             {
                 return Err(error);
             }
@@ -560,21 +770,7 @@ impl Settings<'_> {
             });
         }
         if removes {
-            return Err(StateError {
-                code: "external_id_missing",
-                message: format!(
-                    "rule {uuid} has no {platform} id for tenant {:?} in {}, so nothing is known \
-                     to exist on that tenant and there is nothing to {}. If a remote copy \
-                     exists, it must be removed by hand.",
-                    tenant.trim(),
-                    shard.path.display(),
-                    if matches!(strategy, StatusStrategy::Deletion) {
-                        "delete"
-                    } else {
-                        "disable"
-                    }
-                ),
-            });
+            return Err(nothing_bound(uuid, platform, tenant, &shard, strategy));
         }
         if let Some(rule) = git::state_ignore(self.root, self.os_env) {
             return Err(StateError {
@@ -608,6 +804,10 @@ mod tests {
         None
     }
 
+    fn no_peers(_: &str, _: &str) -> Vec<Peer> {
+        Vec::new()
+    }
+
     fn none_os(_: &str) -> Option<std::ffi::OsString> {
         None
     }
@@ -631,6 +831,7 @@ mod tests {
             env,
             os_env: &none_os,
             adopting: &never,
+            peers: &no_peers,
         }
     }
 
@@ -789,6 +990,7 @@ mod tests {
             ] {
                 let cx = Settings {
                     adopting: &s1_adopts,
+                    peers: &no_peers,
                     ..settings(dir.path(), runs, env)
                 };
                 let persists =
@@ -823,6 +1025,7 @@ mod tests {
         for (place, env) in runs_in() {
             let cx = Settings {
                 adopting: &s1_adopts,
+                peers: &no_peers,
                 ..settings(dir.path(), &[StatusStrategy::Preview], env)
             };
             let planning = cx
@@ -876,6 +1079,7 @@ mod tests {
         for (place, env) in runs_in() {
             let cx = Settings {
                 adopting: &s1_adopts,
+                peers: &no_peers,
                 ..settings(dir.path(), &preview, env)
             };
             let plan = |strategy| {
@@ -908,6 +1112,7 @@ mod tests {
         for env in [pull_request, push] {
             let cx = Settings {
                 adopting: &s1_adopts,
+                peers: &no_peers,
                 ..settings(dir.path(), &preview, env)
             };
             let refused = cx
@@ -942,6 +1147,7 @@ mod tests {
         // A local run creates on both.
         let cx = Settings {
             adopting: &s1_adopts,
+            peers: &no_peers,
             ..settings(dir.path(), &preview, local)
         };
         assert_eq!(
@@ -970,6 +1176,7 @@ mod tests {
         for env in [pull_request, push] {
             let cx = Settings {
                 adopting: &adopts_all,
+                peers: &no_peers,
                 ..settings(dir.path(), &preview, env)
             };
             for (kind, platform) in [("sysdig-falco", "sysdig"), ("splunk-macros", "splunk")] {
@@ -1005,6 +1212,7 @@ mod tests {
             Settings {
                 persist,
                 adopting,
+                peers: &no_peers,
                 ..settings(dir.path(), runs, env)
             }
             .plan(
@@ -1050,6 +1258,7 @@ mod tests {
             for env in [pull_request, push] {
                 let cx = Settings {
                     adopting,
+                    peers: &no_peers,
                     ..settings(dir.path(), &release, env)
                 };
                 assert_eq!(
@@ -1070,6 +1279,7 @@ mod tests {
                 for strategy in [StatusStrategy::Preview, StatusStrategy::Disablement] {
                     let cx = Settings {
                         adopting,
+                        peers: &no_peers,
                         ..settings(dir.path(), &release, env)
                     };
                     assert_eq!(
@@ -1339,5 +1549,104 @@ mod tests {
                 "{place}"
             );
         }
+    }
+
+    /// `production` shares its backend with `staging`, certainly or perhaps.
+    fn beside_production(certain: bool) -> impl Fn(&str, &str) -> Vec<Peer> {
+        move |_, tenant| {
+            assert_eq!(tenant, "staging");
+            vec![Peer {
+                tenant: "production".into(),
+                certain,
+            }]
+        }
+    }
+
+    fn pull_request(name: &str) -> Option<String> {
+        match name {
+            "GITHUB_ACTIONS" => Some("true".into()),
+            "GITHUB_EVENT_NAME" => Some("pull_request".into()),
+            _ => None,
+        }
+    }
+
+    /// #4606: with nothing recorded on `staging`, the rule its marker finds
+    /// may be production's: a pull request's deletion does not look it up, a
+    /// request that adopts it keeps it, and the binding named is
+    /// production's. A run that persists state goes by the tenant's own.
+    #[test]
+    fn an_unbound_rule_is_productions_on_a_backend_it_shares() {
+        let bound = tempfile::tempdir().unwrap();
+        let mut shard = Shard::load(&OsFs, bound.path(), UUID).unwrap();
+        shard
+            .set("sentinel_one", "production", &ExternalId::Int(7))
+            .unwrap();
+        shard.save(&OsFs).unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        let s1 = "sentinel_one";
+        for certain in [true, false] {
+            let peers = beside_production(certain);
+            let reach = if certain { "reaches" } else { "may reach" };
+            let why =
+                format!("tenant \"staging\" {reach} the same backend as tenant \"production\"");
+            for (dir, id) in [(&bound, Some("7")), (&empty, None)] {
+                let mut cx = settings(dir.path(), &[], &pull_request);
+                cx.adopting = &s1_adopts;
+                cx.peers = &peers;
+                let deletion = cx
+                    .plan(&OsFs, UUID, s1, "staging", false, StatusStrategy::Deletion)
+                    .unwrap_err();
+                assert_eq!(deletion.code, SHARD_KEPT);
+                assert!(deletion.message.contains(&why), "{}", deletion.message);
+                assert_eq!(
+                    deletion.message.contains("id 7 on tenant \"production\""),
+                    id.is_some(),
+                    "{}",
+                    deletion.message
+                );
+                let deploy = cx.plan(&OsFs, UUID, s1, "staging", false, StatusStrategy::Release);
+                assert_eq!(deploy.unwrap().action, Planned::Adopt);
+                let kept = cx.bound_kept(&OsFs, UUID, s1, "staging", false);
+                assert_eq!(kept.is_some(), id.is_some());
+                assert_eq!(cx.shard_bound(&OsFs, UUID, s1, "staging").as_deref(), id);
+                assert!(cx.leaves_production(s1, "staging", false));
+
+                let mut local = settings(dir.path(), &[], &none);
+                local.adopting = &s1_adopts;
+                local.peers = &peers;
+                let deletion =
+                    local.plan(&OsFs, UUID, s1, "staging", false, StatusStrategy::Deletion);
+                assert_eq!(deletion.unwrap().action, Planned::Adopt);
+                assert_eq!(local.bound_kept(&OsFs, UUID, s1, "staging", false), None);
+                assert_eq!(local.shard_bound(&OsFs, UUID, s1, "staging"), None);
+                assert!(!local.leaves_production(s1, "staging", false));
+            }
+        }
+    }
+
+    /// #4606 on Sysdig: the rule production's binding still replaces is the
+    /// one a request to `staging` must keep too.
+    #[test]
+    fn the_rule_productions_binding_replaces_is_read_through_its_backend() {
+        use opentide_workspace::state::sysdig::{Recorded, Replaced, SysdigBinding};
+        let dir = tempfile::tempdir().unwrap();
+        let mut shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        let recorded = Recorded::new("New", []).replacing(Some(Replaced::new("41", "Old")));
+        shard
+            .set_sysdig("production", &SysdigBinding::new("42", recorded))
+            .unwrap();
+        shard.save(&OsFs).unwrap();
+        let peers = beside_production(true);
+        let mut cx = settings(dir.path(), &[], &pull_request);
+        assert_eq!(cx.shard_replaces(&OsFs, UUID, "staging"), None);
+        cx.peers = &peers;
+        assert_eq!(
+            cx.shard_replaces(&OsFs, UUID, "staging").as_deref(),
+            Some("41")
+        );
+        assert_eq!(
+            cx.shard_replaces(&OsFs, UUID, "production").as_deref(),
+            Some("41")
+        );
     }
 }

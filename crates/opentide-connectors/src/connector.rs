@@ -118,7 +118,7 @@ pub enum RenameCleanup {
     /// Every earlier name the cleanup finds: a run that persists state.
     #[default]
     All,
-    /// None, on a tenant that accepts `RELEASE` in a run that cannot
+    /// None, on a tenant that accepts `RELEASE`, in a run that cannot
     /// persist state: an earlier name is production's, left with
     /// `deployment_state_shard_kept`, except *own*, the name the inflight id
     /// record binds for this change alone, which the record moves to its
@@ -134,6 +134,15 @@ pub enum RenameCleanup {
     Only {
         /// The earlier name this change alone recorded, if any.
         name: Option<String>,
+    },
+    /// As [`RenameCleanup::Nothing`], on a tenant whose backend another
+    /// tenant that accepts `RELEASE` reaches, or may reach (deployment-state
+    /// 1.45, #4606).
+    NothingShared {
+        /// The earlier name this change alone recorded, if any.
+        own: Option<String>,
+        /// How the two tenants stand to each other, as the warning says it.
+        shared: String,
     },
 }
 

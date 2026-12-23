@@ -475,6 +475,8 @@ pub fn tenant_names(
             Ok(Some((snapshot, _))) => {
                 let mut names = snapshot.names();
                 names.recorded = recorded_entries(fs, root, &tenant);
+                let elsewhere = recorded_elsewhere(fs, root, &tenant, &names);
+                names.recorded.extend(elsewhere);
                 Some((tenant, std::sync::Arc::new(names)))
             }
             Ok(None) => None,
@@ -530,6 +532,54 @@ fn recorded_entries(
         }));
     }
     recorded
+}
+
+/// The bases of *names*, *tenant*'s snapshot, that the state file or the
+/// inflight record of another Sysdig tenant names: two tenants of one backend
+/// hold the same definitions, and deploy binds each through the other
+/// (deployment-state 1.46, "Tenants of one backend"), so the name is not
+/// taken by someone else's. The snapshot holds the id, which tells the
+/// backends apart where this offline read has no setup to compare. An append
+/// is left out: the snapshot's text of a name holds it whether or not the
+/// file gives it to *tenant*.
+fn recorded_elsewhere(
+    fs: &dyn FileSystem,
+    root: &Path,
+    tenant: &str,
+    names: &opentide_core::sysdig::TenantNames,
+) -> Vec<opentide_core::sysdig::RecordedEntry> {
+    use opentide_core::sysdig::DefinitionKind;
+    let mut others: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for dir in [
+        crate::sysdig_falco::state_path(root, tenant)
+            .parent()
+            .map(Path::to_path_buf),
+        Some(crate::state::inflight::falco_record_dir(root)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for entry in fs.read_dir(&dir).unwrap_or_default() {
+            if let Some(stem) = entry.name.strip_suffix(".json")
+                && stem != tenant
+            {
+                others.insert(stem.to_owned());
+            }
+        }
+    }
+    others
+        .iter()
+        .flat_map(|other| recorded_entries(fs, root, other))
+        .filter(|entry| {
+            let held = match entry.kind {
+                DefinitionKind::Macro => names.macro_entries.get(&entry.name),
+                DefinitionKind::List => names.list_entries.get(&entry.name),
+            };
+            !entry.append
+                && !names.recorded.contains(entry)
+                && held.is_some_and(|held| held.iter().any(|e| e.id == entry.id && !e.append))
+        })
+        .collect()
 }
 
 /// `tenant`'s snapshot in the workspace at `root`, `None` when it has none
@@ -991,6 +1041,59 @@ mod tests {
         );
         fs.write(record, "{");
         assert_eq!(recorded(&fs), [("l".to_owned(), false, 9)]);
+    }
+
+    /// deployment-state 1.46, "Tenants of one backend" (#4633): a base of the
+    /// snapshot that another tenant's state file or record names by the same
+    /// id is the workspace's. An append, another id and a name the snapshot
+    /// does not hold add nothing.
+    #[test]
+    fn a_base_another_tenants_files_name_by_its_id_is_recorded() {
+        let root = Path::new("/ws");
+        let mut snapshot = snapshot();
+        snapshot.macros[0].name = "m".into();
+        snapshot.macros[0].entries = vec![
+            MacroEntry {
+                condition: "x".into(),
+                id: 4,
+            },
+            MacroEntry {
+                condition: "or y".into(),
+                id: 12,
+            },
+        ];
+        snapshot.lists[0].name = "l".into();
+        snapshot.lists[0].entries = vec![ListEntry {
+            id: 7,
+            items: vec!["z".into()],
+        }];
+        let fs = written(&snapshot, "eu3");
+        let recorded = |fs: &crate::fs::MemoryFs| -> Vec<(String, bool, i64)> {
+            tenant_names(fs, root, |_, _| {})["eu3"]
+                .recorded
+                .iter()
+                .map(|r| (r.name.clone(), r.append, r.id))
+                .collect()
+        };
+        let state = |list: &str, base: &str| {
+            format!(
+                r#"{{"entries":[{{"append":false,"id":"{list}","kind":"list","name":"l"}},{{"append":false,"id":"{base}","kind":"macro","name":"m"}},{{"append":true,"id":"12","kind":"macro","name":"m"}},{{"append":false,"id":"4","kind":"macro","name":"n"}}],"schema":"sysdig.falco.state::1.0","tenant":"stage"}}"#
+            )
+        };
+        let path = "/ws/.opentide/states/sysdig-falco/stage.json";
+        fs.write(path, state("7", "4"));
+        assert_eq!(
+            recorded(&fs),
+            [("l".to_owned(), false, 7), ("m".to_owned(), false, 4)]
+        );
+        // Another backend's: its ids are its own.
+        fs.write(path, state("70", "40"));
+        assert_eq!(recorded(&fs), []);
+        fs.write(
+            "/ws/.opentide/inflight/sysdig-falco/lab.json",
+            r#"{"entries":[{"append":false,"changes":[{"number":4,"platform":"github","recorded_at":"2026-12-21T10:15:00+00:00","url":"https://github.com/o/r/pull/4"}],"id":"4","kind":"macro","name":"m","version":1}],"schema":"sysdig.falco.inflight::1.0","tenant":"lab"}"#,
+        );
+        assert_eq!(recorded(&fs), [("m".to_owned(), false, 4)]);
     }
 
     #[test]

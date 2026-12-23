@@ -519,24 +519,28 @@ pub(crate) fn fold_before_planning(
     };
     // A Sysdig rename makes another rule, so a merged copy is production's
     // only under the name and kind the pushed workspace gives it
-    // (deployment-state 1.42). A rule that cannot be read is not: the shard
-    // keeps its rule, and a later push takes the copy back if it deploys it.
+    // (deployment-state 1.42). When the rule cannot be read, the fold leaves
+    // the binding as it is, for a later push to decide (1.44).
     let rules = std::cell::OnceCell::new();
     let names = |uuid: &str, tenant: &str, copy: (&str, bool)| {
         let rules = rules.get_or_init(|| derived::workspace_rules(workspace));
-        routes::sysdig_named(&compile_cx, rules, uuid, tenant, copy, runs).unwrap_or_else(|why| {
+        let read = match derived::unread_rule(workspace, rules, uuid) {
+            Some(why) => Err(why),
+            None => routes::sysdig_named(&compile_cx, rules, uuid, tenant, copy, runs),
+        };
+        if let Err(why) = &read {
             tracing::warn!(
                 detail = why.as_str(),
                 object_uuid = uuid,
                 tenant,
                 "sysdig_production_name_unread"
             );
-            false
-        })
+        }
+        read.ok()
     };
     let production_deploys =
         |uuid: &str, platform: &str, tenant: &str, copy: ProductionCopy<'_>| match copy {
-            ProductionCopy::Address(address) => derives(platform, tenant, address),
+            ProductionCopy::Address(address) => Some(derives(platform, tenant, address)),
             ProductionCopy::SysdigRule { name, tuning } => names(uuid, tenant, (name, tuning)),
         };
     fold::fold_records(
@@ -645,6 +649,94 @@ impl<'a> Ownership<'a> {
             Self::PullRequest | Self::PreviewOnly => true,
         }
     }
+
+    /// The other tenants of *tenant*'s backend whose files bind its name-keyed
+    /// entries too (deployment-state 1.46, "Tenants of one backend"), by
+    /// whether *tenant* accepts `RELEASE` (*release*): only those the setup
+    /// shows to reach it.
+    pub(crate) fn across(
+        self,
+        release: bool,
+        (config, env): (&opentide_compile::config::Config, &Env),
+        (platform, tenant): (&str, &str),
+    ) -> Across {
+        use opentide_compile::backend::{Holds, staging_peers};
+        let text = |name: &str| env.get(name).map(str::to_owned);
+        match self {
+            Self::Production(_) if release => Across {
+                records: staging_peers(config, platform, tenant, Holds::Named, &text),
+                ..Across::default()
+            },
+            Self::PullRequest | Self::PreviewOnly if !release => Across {
+                states: named_peers(config, platform, tenant, env)
+                    .into_iter()
+                    .filter(|peer| peer.certain)
+                    .map(|peer| peer.tenant)
+                    .collect(),
+                ..Across::default()
+            },
+            _ => Across::default(),
+        }
+    }
+
+    /// Why a name-keyed entry that left its file is not deleted on *tenant*
+    /// (deployment-state 1.46, "What left the file stays for production"),
+    /// as a message ends: the run cannot persist state, and the tenant accepts
+    /// `RELEASE` (*release*) or one of its backend does. `None` when it is.
+    /// *retire* for one that only `--retire-definitions` deletes.
+    pub(crate) fn keeps_removed(
+        self,
+        release: bool,
+        (config, env): (&opentide_compile::config::Config, &Env),
+        (platform, tenant): (&str, &str),
+        retire: bool,
+    ) -> Option<String> {
+        if !matches!(self, Self::StateFile | Self::PullRequest) {
+            return None;
+        }
+        let kept = "this run cannot persist state, so it does not delete it: nothing was sent";
+        if release {
+            let with = if retire {
+                ", when it runs with --retire-definitions"
+            } else {
+                ""
+            };
+            return Some(format!(
+                "{kept}. The production run (--strategy RELEASE on the default branch) deletes \
+                 it after merge{with}."
+            ));
+        }
+        let peer = named_peers(config, platform, tenant, env)
+            .into_iter()
+            .next()?;
+        Some(format!(
+            "{kept} ({}). Delete it in the console once production does not use it.",
+            peer.describe(tenant)
+        ))
+    }
+}
+
+/// The tenants whose files bind a tenant's name-keyed entries beside its own
+/// ([`Ownership::across`]).
+#[derive(Debug, Default)]
+pub(crate) struct Across {
+    /// Production's, whose state files are read before the tenant's record.
+    pub states: Vec<String>,
+    /// Pull requests', whose inflight records are read after the tenant's own.
+    pub records: Vec<String>,
+}
+
+/// The other tenants of *platform* that accept `RELEASE` and are, or may be,
+/// of one backend with *tenant*, for its name-keyed entries.
+pub(crate) fn named_peers(
+    config: &opentide_compile::config::Config,
+    platform: &str,
+    tenant: &str,
+    env: &Env,
+) -> Vec<opentide_compile::backend::Peer> {
+    let text = |name: &str| env.get(name).map(str::to_owned);
+    let named = opentide_compile::backend::Holds::Named;
+    opentide_compile::backend::release_peers(config, platform, tenant, named, &text)
 }
 
 /// The `[[macros]]` and `[[lists]]` of `sysdig.toml` this run deploys to Sysdig
@@ -655,6 +747,7 @@ impl<'a> Ownership<'a> {
 /// Sysdig.
 fn falco_definitions(
     args: &Args,
+    cx: &Context<'_>,
     workspace: &Workspace,
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
@@ -670,6 +763,7 @@ fn falco_definitions(
         selecting: args.narrowed(),
         keys: &args.definitions,
         rules,
+        env: cx.env,
         ownership,
     });
     if let Some(issue) = run.issues.first() {
@@ -689,6 +783,7 @@ fn falco_definitions(
 /// is enabled); a file that breaks a constraint is reported by the run itself.
 fn falco_pending(
     args: &Args,
+    cx: &Context<'_>,
     workspace: &Workspace,
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
@@ -701,6 +796,7 @@ fn falco_pending(
             && args.files.is_empty()))
         && falco_definitions(
             args,
+            cx,
             workspace,
             owned,
             runs,
@@ -824,7 +920,7 @@ pub(crate) fn kept_delete(
     let platform = change.platform.as_str();
     let release_tenant =
         retire::accepts_release(plan::tenants(config, &PlatformKey::new(platform)), tenant);
-    with_settings(root, runs, persist, env, |settings| {
+    with_settings(Some(config), root, runs, persist, env, |settings| {
         let uuid = change.uuid.as_str();
         if let Some(kept) = settings.bound_kept(fs, uuid, platform, tenant, release_tenant) {
             return Some(kept);
@@ -862,8 +958,14 @@ pub(crate) fn kept_delete(
             .and_then(|record| record.get(platform, tenant).map(|id| (record, id)))
         {
             Some((_, id)) if harfanglab && id == uuid => kept(id),
-            Some((record, _)) if settings.held_by_this_change(record, platform, tenant) => None,
-            Some((_, id)) => settings.record_kept(uuid, platform, tenant, id, release_tenant),
+            Some((record, id)) => {
+                let shard = opentide_workspace::state::shard::Shard::load(fs, root, uuid).ok()?;
+                let unfinished = settings.unfinished_kept(uuid, (platform, tenant), id, &shard);
+                if unfinished.is_some() || settings.held_by_this_change(record, platform, tenant) {
+                    return unfinished;
+                }
+                settings.record_kept(uuid, platform, tenant, id, &shard, release_tenant)
+            }
             None if harfanglab || adopts(platform) => kept("its marker"),
             None => None,
         }
@@ -886,10 +988,7 @@ pub(crate) fn kept_binding(
         plan::tenants(config, &PlatformKey::new(&change.platform)),
         tenant,
     );
-    if !release_tenant {
-        return None;
-    }
-    with_settings(root, runs, persist, env, |settings| {
+    with_settings(Some(config), root, runs, persist, env, |settings| {
         settings.bound_kept(fs, &change.uuid, &change.platform, tenant, release_tenant)
     })
 }
@@ -912,7 +1011,7 @@ pub(crate) fn kept_address(
     let platform = change.platform.as_str();
     let release_tenant =
         retire::accepts_release(plan::tenants(config, &PlatformKey::new(platform)), tenant);
-    with_settings(root, runs, persist, env, |settings| {
+    with_settings(Some(config), root, runs, persist, env, |settings| {
         settings.address_kept(&change.uuid, platform, tenant, address, release_tenant)
     })
 }
@@ -947,7 +1046,7 @@ pub(crate) fn records_inflight(
     persist: bool,
     env: &Env,
 ) -> bool {
-    with_settings(root, runs, persist, env, |settings| {
+    with_settings(None, root, runs, persist, env, |settings| {
         settings.records_inflight()
     })
 }
@@ -956,11 +1055,18 @@ pub(crate) fn records_inflight(
 /// can persist state, and so reads the name-keyed inflight records for
 /// ownership ([`opentide_compile::state_plan::Settings::persists`]).
 pub(crate) fn persists(root: &Path, runs: &[StatusStrategy], persist: bool, env: &Env) -> bool {
-    with_settings(root, runs, persist, env, |settings| settings.persists())
+    with_settings(None, root, runs, persist, env, |settings| {
+        settings.persists()
+    })
 }
 
 /// *then* on the planning settings of a run outside a [`Sender`].
+///
+/// *config* names the tenants of one backend
+/// ([`opentide_compile::backend::release_peers`]); a caller that asks only
+/// what the run itself is gives none.
 fn with_settings<R>(
+    config: Option<&opentide_compile::config::Config>,
     root: &Path,
     runs: &[StatusStrategy],
     persist: bool,
@@ -979,7 +1085,51 @@ fn with_settings<R>(
         env: &text,
         os_env: &os,
         adopting: &|_| false,
+        peers: &|platform, tenant| {
+            config.map_or_else(Vec::new, |config| {
+                release_peers(config, platform, tenant, env)
+            })
+        },
     })
+}
+
+/// The other tenants of *platform* that accept `RELEASE` and are, or may be,
+/// of one backend with *tenant*, for its rules
+/// ([`opentide_compile::backend::release_peers`]).
+pub(crate) fn release_peers(
+    config: &opentide_compile::config::Config,
+    platform: &str,
+    tenant: &str,
+    env: &Env,
+) -> Vec<opentide_compile::backend::Peer> {
+    let text = |name: &str| env.get(name).map(str::to_owned);
+    let rules = opentide_compile::backend::Holds::Rules;
+    opentide_compile::backend::release_peers(config, platform, tenant, rules, &text)
+}
+
+/// *shard* as a request to *tenant* of *platform* meets it
+/// ([`opentide_compile::backend::as_reached`]): production's binding on
+/// another tenant of the backend is read as the tenant's own. As it is in a
+/// run that does not record (*records*): one that persists state goes by
+/// each tenant's own binding.
+pub(crate) fn reached_shard(
+    shard: opentide_workspace::state::shard::Shard,
+    workspace: &opentide_workspace::Workspace,
+    (config, env): (&opentide_compile::config::Config, &Env),
+    (platform, tenant): (&str, &str),
+    records: bool,
+) -> opentide_workspace::state::shard::Shard {
+    if !records {
+        return shard;
+    }
+    let record = opentide_workspace::state::inflight::DeploymentRecord::load(
+        workspace.fs().as_ref(),
+        workspace.root(),
+        &shard.object_uuid,
+    )
+    .ok();
+    let peers = release_peers(config, platform, tenant, env);
+    opentide_compile::backend::as_reached(shard, record.as_ref(), platform, tenant, peers)
 }
 
 /// A run that would change more rules on a tenant than `max_changed_rules`
@@ -1033,6 +1183,7 @@ fn definitions_and_macros(
     );
     let definitions = falco_definitions(
         args,
+        cx,
         workspace,
         owned,
         runs,
@@ -1131,7 +1282,7 @@ fn deploy(
         // before.
         // Only a full run reconciles the file; a narrowed one writes what its
         // rules name and has nothing to send when no rule changed.
-        let falco = falco_pending(args, workspace, &owned, &runs)
+        let falco = falco_pending(args, cx, workspace, &owned, &runs)
             || splunk_macros_pending(args, cx, workspace, &owned, &runs);
         let deployment = deployment(
             args,
@@ -2142,6 +2293,9 @@ impl<'c> Sender<'_, 'c> {
             env: &text,
             os_env: &os,
             adopting: &adopting,
+            peers: &|platform, tenant| {
+                release_peers(self.compile.config, platform, tenant, self.cx.env)
+            },
         })
     }
 

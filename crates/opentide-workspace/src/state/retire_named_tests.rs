@@ -85,6 +85,8 @@ struct Given {
     release: bool,
     /// Names the tip's file holds for the tenant.
     tip: Vec<&'static str>,
+    /// Names the tip's file holds for a production tenant of the backend.
+    taken: Vec<&'static str>,
     /// Names, or ids, the state file holds.
     state: Vec<&'static str>,
 }
@@ -106,6 +108,7 @@ fn falco_plan(record: &FalcoRecord, given: &Given) -> NamedPlan<FalcoRecord, Key
             closed: &closed_41,
             release_tenant: &release,
             tip_holds: &tip,
+            production_takes: &|key| Ok(given.taken.contains(&key.name.as_str())),
             owned_elsewhere: &owned,
             id_bound: &|id| Ok(given.state.contains(&id)),
         },
@@ -123,6 +126,7 @@ fn macros_plan(record: &MacrosRecord, given: &Given) -> NamedPlan<MacrosRecord, 
             closed: &closed_41,
             release_tenant: &release,
             tip_holds: &tip,
+            production_takes: &|key| Ok(given.taken.contains(&key.name.as_str())),
             owned_elsewhere: &owned,
             id_bound: &|_| Ok(false),
         },
@@ -411,6 +415,7 @@ fn a_fact_that_cannot_be_read_fails_the_record() {
             closed: &closed_41,
             release_tenant: &ok,
             tip_holds: &no,
+            production_takes: &|_| Ok(false),
             owned_elsewhere: &fail_owned,
             id_bound: &|_| Ok(false),
         },
@@ -418,6 +423,7 @@ fn a_fact_that_cannot_be_read_fails_the_record() {
             closed: &closed_41,
             release_tenant: &fail,
             tip_holds: &no,
+            production_takes: &|_| Ok(false),
             owned_elsewhere: &owned_no,
             id_bound: &|_| Ok(false),
         },
@@ -430,6 +436,7 @@ fn a_fact_that_cannot_be_read_fails_the_record() {
         closed: &closed_41,
         release_tenant: &release,
         tip_holds: &fail_key,
+        production_takes: &|_| Ok(false),
         owned_elsewhere: &owned_no,
         id_bound: &|_| Ok(false),
     };
@@ -441,6 +448,7 @@ fn a_fact_that_cannot_be_read_fails_the_record() {
         closed: &closed_41,
         release_tenant: &ok,
         tip_holds: &no,
+        production_takes: &|_| Ok(false),
         owned_elsewhere: &owned_no,
         id_bound: &|_| Err("state unread".to_owned()),
     };
@@ -490,4 +498,33 @@ fn a_splunk_macro_on_a_release_tenant_the_tip_holds_is_left() {
     );
     // Handed to production: the record keeps the macro and its closed change.
     assert_eq!(settle_macros(plan, &[Outcome::Left]), record);
+}
+
+/// deployment-state 1.46 (#4633): on a tenant that does not accept `RELEASE`,
+/// an entry the tip defines for a production tenant of the backend is left in
+/// the record for production to take; another is deleted.
+#[test]
+fn an_entry_production_takes_through_another_tenant_is_left() {
+    let given = Given {
+        taken: vec!["m"],
+        ..Given::default()
+    };
+    let changes = [change(CLOSED, false)];
+    let record = falco(&[("m", false, "7", &changes), ("n", false, "8", &changes)]);
+    let plan = falco_plan(&record, &given);
+    assert_eq!(
+        actions(&plan),
+        [
+            (id("7"), NamedHeld::Entry, Action::Leave(Left::Production)),
+            (id("8"), NamedHeld::Entry, Action::Delete),
+        ]
+    );
+    let plan = macros_plan(&macros(&[("m", &changes), ("n", &changes)]), &given);
+    assert_eq!(
+        actions(&plan),
+        [
+            (None, NamedHeld::Entry, Action::Leave(Left::Production)),
+            (None, NamedHeld::Entry, Action::Delete),
+        ]
+    );
 }

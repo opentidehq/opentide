@@ -153,6 +153,37 @@ pub(crate) fn paren_pairs(source: &str) -> Vec<(usize, usize)> {
     pairs
 }
 
+/// The innermost `(` still open at `offset`, and the commas of its own list
+/// before it. Both are tokens, so those inside a string, a regexp or a comment
+/// are none (#4635). A keyword that starts a rule or a section closes the
+/// parentheses left open above it.
+pub(crate) fn open_paren(source: &str, offset: usize) -> Option<(usize, u32)> {
+    let mut open: Vec<(usize, u32)> = Vec::new();
+    for t in parsed_leaves(source).iter() {
+        let start = t.span().start();
+        if start >= offset {
+            break;
+        }
+        match t.kind() {
+            SyntaxKind::L_PAREN => open.push((start, 0)),
+            SyntaxKind::R_PAREN => {
+                open.pop();
+            }
+            SyntaxKind::COMMA => {
+                if let Some((_, commas)) = open.last_mut() {
+                    *commas += 1;
+                }
+            }
+            SyntaxKind::RULE_KW
+            | SyntaxKind::META_KW
+            | SyntaxKind::STRINGS_KW
+            | SyntaxKind::CONDITION_KW => open.clear(),
+            _ => {}
+        }
+    }
+    open.pop()
+}
+
 /// The span of each `rule` keyword, in source order: a rule that does not
 /// parse has its own, and a `rule` in a name, a comment or a string is none.
 pub(crate) fn rule_keywords(source: &str) -> Vec<(usize, usize)> {

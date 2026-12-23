@@ -21,7 +21,9 @@
 //!    left: production owns it).
 //! 3. On a `PREVIEW`-only tenant, an entry only merged changes hold is
 //!    retired once the tip's file no longer holds its key for the tenant:
-//!    that tenant's own prune.
+//!    that tenant's own prune. An entry the tip's file holds for a production
+//!    tenant of the same backend is left as by the guard of 2, here and there
+//!    (deployment-state 1.46).
 //! 4. Every Sysdig `displaced` and `duplicates` id is retired after the
 //!    ownership check, without the guard: production deploys the key under
 //!    the state file's id, not this one.
@@ -100,6 +102,11 @@ pub struct NamedFacts<'f, K> {
     /// Whether the tip's definitions or macros file holds the key for the
     /// record's tenant.
     pub tip_holds: &'f dyn Fn(&K) -> Answer,
+    /// Whether the tip's file holds the key for another tenant that accepts
+    /// `RELEASE` and certainly is of the backend: production takes the entry
+    /// from this record there (deployment-state 1.46), so it is left as the
+    /// `RELEASE`-tenant guard leaves one.
+    pub production_takes: &'f dyn Fn(&K) -> Answer,
     /// Whether the tenant's state file names the key, or (Sysdig) the id.
     pub owned_elsewhere: &'f dyn Fn(&K, Option<&str>) -> Answer,
     /// (Sysdig) Whether the tenant's state file binds the id, under any key:
@@ -161,7 +168,9 @@ fn fate<K: Clone>(
     };
     let action = if (facts.owned_elsewhere)(held.key, held.id)? {
         Action::Leave(Left::OwnedElsewhere)
-    } else if (facts.release_tenant)()? && (facts.tip_holds)(held.key)? {
+    } else if ((facts.release_tenant)()? && (facts.tip_holds)(held.key)?)
+        || (facts.production_takes)(held.key)?
+    {
         Action::Leave(Left::Production)
     } else {
         Action::Delete

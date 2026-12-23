@@ -64,7 +64,7 @@ impl Sender<'_, '_> {
         // A Splunk tenant's search macros, callees first, before its saved
         // searches (splunk-macros-1.0, "Ordering").
         if PlatformId::parse(platform) == Some(PlatformId::Splunk)
-            && self.macros.of(&tenant).next().is_some()
+            && self.macros.of(&tenant).any(|item| item.kept.is_none())
             && self.splunk_macros_apply(batch, &connection, log)?
         {
             return Ok(());
@@ -320,8 +320,9 @@ impl Sender<'_, '_> {
         // is not looked up to be deleted, in a run that cannot persist state
         // on a tenant that accepts RELEASE.
         if request.operation == opentide_connectors::connector::Operation::Delete
-            && release_tenant
-            && !self.with_planning(|planning| planning.persists())
+            && self.with_planning(|planning| {
+                planning.leaves_production(PLATFORM, &tenant, release_tenant)
+            })
         {
             request = request.without_gone_lookup();
         }

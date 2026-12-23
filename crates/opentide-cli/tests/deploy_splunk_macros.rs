@@ -1657,3 +1657,128 @@ fn a_pull_request_run_whose_update_fails_does_not_list_its_change() {
     );
     assert!(state(ws.path()).is_none());
 }
+
+/// Adds the `PREVIEW`-only tenant `stage`, of `prod`'s instance and app.
+fn beside_stage(ws: &Path) {
+    let path = ws.join(".opentide/configurations/platforms/splunk.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        text.replacen(
+            MACROS,
+            &format!(
+                "[[tenants]]\nname = \"stage\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\n\
+                 url = \"splunk.invalid\"\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n{MACROS}"
+            ),
+            1,
+        ),
+    )
+    .unwrap();
+}
+
+/// `prod`'s state file, naming `noisy`; its text.
+fn record_noisy(ws: &Path) -> String {
+    let text = serde_json::to_string_pretty(&json!({
+        "entries": [{"app": "search", "arity": 0, "name": "noisy", "owner": "nobody",
+            "sharing": "app", "updated": HELD_UPDATED}],
+        "schema": "splunk.macros.state::1.0",
+        "tenant": "prod",
+    }))
+    .unwrap();
+    let folder = ws.join(".opentide/states/splunk-macros");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("prod.json"), &text).unwrap();
+    text
+}
+
+/// deployment-state 1.46, "What left the file stays for production" (#4632):
+/// a pull request with `--retire-definitions` leaves the macro production's
+/// state file names, and its dry run says so.
+#[test]
+fn a_pull_request_does_not_retire_productions_macro() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=main");
+    let ws = workspace("");
+    let before = record_noisy(ws.path());
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request(events.path(), 42);
+    let pairs: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let retire = "--retire-definitions";
+    let (code, document, err) =
+        json_run_with_env(&stand, ws.path(), &[retire, "--dry-run"], &pairs);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let Some(Json::Array(changes)) = document.get("changes") else {
+        panic!("{}", document.to_compact())
+    };
+    assert_eq!(changes.len(), 1, "{}", document.to_compact());
+    assert_eq!(changes[0].get("kept"), Some(&Json::Bool(true)));
+    let (_, document, err) = json_run_with_env(&stand, ws.path(), &[retire], &pairs);
+    assert_eq!(
+        results(&document)
+            .into_iter()
+            .map(|(id, status, _)| (id, status))
+            .collect::<Vec<_>>(),
+        [("splunk_macro/search/noisy".to_owned(), "skipped".to_owned())],
+        "{}\n{err}",
+        document.to_compact()
+    );
+    assert!(err.contains("deployment_state_shard_kept"), "{err}");
+    assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
+    let path = ws.path().join(".opentide/states/splunk-macros/prod.json");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), before);
+}
+
+/// #4633: a pull request through a `PREVIEW`-only tenant of production's
+/// instance updates the macro production's state file names, and records it
+/// for its own tenant.
+#[test]
+fn a_pull_request_updates_productions_macro_through_the_staging_tenant() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=old");
+    let ws = workspace(&OWNED.replace("[\"prod\"]", "[\"stage\"]"));
+    beside_stage(ws.path());
+    let before = record_noisy(ws.path());
+    let (code, document, err) = pull_request_run(&stand, ws.path(), 42);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        writes(&stand),
+        ["POST /servicesNS/nobody/search/configs/conf-macros/noisy"]
+    );
+    let path = ws.path().join(".opentide/states/splunk-macros/prod.json");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), before);
+    let text = std::fs::read_to_string(
+        ws.path()
+            .join(".opentide/inflight/splunk-macros/stage.json"),
+    )
+    .unwrap();
+    assert_eq!(holders(&serde_json::from_str(&text).unwrap()), [42]);
+}
+
+/// #4633, the other way: a production run takes over a macro its file defines
+/// from the staging tenant's record, and writes it into its state file.
+#[test]
+fn production_takes_over_the_macro_the_staging_tenant_recorded() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=old");
+    let ws = workspace(OWNED);
+    beside_stage(ws.path());
+    let text = inflight(ws.path()).replace("\"prod\"", "\"stage\"");
+    std::fs::remove_file(ws.path().join(INFLIGHT)).unwrap();
+    let record = ws
+        .path()
+        .join(".opentide/inflight/splunk-macros/stage.json");
+    std::fs::write(&record, &text).unwrap();
+    let push = [("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")];
+    let (code, document, err) = json_run_with_env(&stand, ws.path(), &[], &push);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        writes(&stand),
+        ["POST /servicesNS/nobody/search/configs/conf-macros/noisy"]
+    );
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["entries"][0]["name"], "noisy", "{recorded}");
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), text);
+}

@@ -416,6 +416,61 @@ fn hover_and_signature_help() {
 }
 
 #[test]
+fn signature_help_reads_no_string_and_no_comment() {
+    // #4635: comments, and the strings that are not between `"`, were code.
+    let active = |src: &str| {
+        let help = signature_help(src, src.len())?;
+        Some((
+            help.signatures[0].label.split('(').next()?.to_owned(),
+            help.active_parameter,
+        ))
+    };
+    for text in [
+        r#""a, (b)""#,
+        r#""""a, "(b""""#,
+        r"'a, (b'",
+        r#"?"a\, b)""#,
+        "`a, (b)`",
+        "a /* b, (c */",
+        "a // b, (c)\n",
+    ] {
+        assert_eq!(
+            active(&format!("process where between({text}, ")),
+            Some(("between".to_owned(), 1)),
+            "{text}"
+        );
+    }
+    // The cursor in a comment or a string that closes after it.
+    for source in [
+        "process where between(a, /* b, c| */ x, y)",
+        "process where between(a, /* b (c| */ x, y)",
+        "process where between(a, /* b) c| */ x, y)",
+        r#"process where between(a, """b "c, (d|""", x)"#,
+        "process where between(a, b // c, (d|\n)",
+    ] {
+        let at = source.find('|').unwrap();
+        let help = signature_help(&source.replacen('|', "", 1), at).expect(source);
+        assert!(help.signatures[0].label.starts_with("between("), "{source}");
+        assert_eq!(help.active_parameter, 1, "{source}");
+    }
+    // A string left open on a line above hides that line only.
+    for quote in ["'", "\"", "`"] {
+        assert_eq!(
+            active(&format!(
+                "process where x == {quote}foo, (\nand between(a, "
+            )),
+            Some(("between".to_owned(), 1)),
+            "{quote}"
+        );
+    }
+    // A string still open holds the cursor: its text is no argument.
+    assert_eq!(
+        active("process where between(a, \"b, c("),
+        Some(("between".to_owned(), 1))
+    );
+}
+
+#[test]
 fn completion_contexts() {
     assert!(completions("", 0).iter().any(|i| i.label == "sequence"));
     assert!(
