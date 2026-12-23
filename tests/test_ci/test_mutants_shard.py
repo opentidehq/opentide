@@ -188,10 +188,11 @@ def test_a_const_fn_that_never_ends_fails_its_build_under_the_cap(tmp_path: Path
         "}\n"
         "pub const N: usize = n();\n"
     )
-    for cap in ("1024", None):
+    # The cap bounds the time too: rustc fills what it is given. It starts under 512 MB.
+    for cap in ("640", None):
         done = run_rustc(tmp_path, loop.replace("STEP", "+="), cap)
         assert done.returncode == 0, done.stderr
-    done = run_rustc(tmp_path, loop.replace("STEP", "*="), "1024")
+    done = run_rustc(tmp_path, loop.replace("STEP", "*="), "640")
     assert done.returncode != 0 and "memory allocation" in done.stderr, done.stderr
 
 

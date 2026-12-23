@@ -192,7 +192,7 @@ jobs:
 
       - name: CI contracts
         if: env.CI_CONTRACTS == 'true'
-        run: uv run --no-sync pytest tests/test_ci -q --no-cov -p no:cacheprovider
+        run: uv run --no-sync pytest tests/test_ci -q --no-cov -p no:cacheprovider -n 4
 
       # As VS Code reads them.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
