@@ -25,7 +25,9 @@ use opentide_connectors::deploy::outcome::RuleOutcome;
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::fs::OsFs;
 use opentide_workspace::state::inflight::DeploymentRecord;
-use opentide_workspace::state::{inflight_deleted, inflight_derived, stores_ids};
+use opentide_workspace::state::{
+    inflight_deleted, inflight_derived, inflight_superseded, stores_ids,
+};
 
 use super::Sender;
 
@@ -56,8 +58,10 @@ impl Sender<'_, '_> {
     /// [`inflight_derived`]), and a delete removes the binding when it is that
     /// address. On a tenant that accepts `RELEASE` (*release_tenant*), only
     /// an address production does not deploy there
-    /// ([`production_deploys`](Self::production_deploys)) is bound. `None`
-    /// for anything else: a rule the tenant did not take, a run that does not
+    /// ([`production_deploys`](Self::production_deploys)) is bound; a rule
+    /// now at an address production deploys lets go of the record's binding,
+    /// which goes to `duplicates` when production does not deploy it
+    /// ([`inflight_superseded`]: a rename back). `None` for anything else: a rule the tenant did not take, a run that does not
     /// record.
     pub(super) fn derived_effect(
         &self,
@@ -101,8 +105,23 @@ impl Sender<'_, '_> {
             let now_production = held
                 .as_deref()
                 .is_some_and(|held| self.production_deploys(platform, table, held) == Some(true));
-            if self.production_deploys(platform, table, &address) != Some(false) {
-                return now_production.then(forget);
+            let production = self.production_deploys(platform, table, &address);
+            if production != Some(false) {
+                if now_production {
+                    return Some(forget());
+                }
+                // Renamed back to an address production deploys: the one
+                // the record held is this change's staging copy, which moves
+                // to `duplicates` for the cleanup (splunk-1.0 1.10).
+                let staged = held.as_deref().is_some_and(|held| {
+                    self.production_deploys(platform, table, held) == Some(false)
+                });
+                return (production == Some(true) && staged).then(|| {
+                    match inflight_superseded(&OsFs, root, uuid, platform, tenant) {
+                        Ok(_) => StateEffect::Forgotten,
+                        Err(error) => StateEffect::Refused(error),
+                    }
+                });
             }
             if now_production && let StateEffect::Refused(error) = forget() {
                 return Some(StateEffect::Refused(error));
@@ -146,7 +165,7 @@ impl Sender<'_, '_> {
     }
 
     /// *tenant*'s table in *platform*'s configuration.
-    fn tenant_table(&self, platform: &str, tenant: &str) -> Option<&TenantTable> {
+    pub(super) fn tenant_table(&self, platform: &str, tenant: &str) -> Option<&TenantTable> {
         opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform))
             .iter()
             .find(|table| table.name == tenant)
@@ -170,7 +189,7 @@ impl Sender<'_, '_> {
     /// routed): the run then records no derived address on a `RELEASE`
     /// tenant, and warns why once (`derived_address_tip_unread`,
     /// deployment-state 1.26).
-    fn production_deploys(
+    pub(super) fn production_deploys(
         &self,
         platform: &str,
         table: &TenantTable,

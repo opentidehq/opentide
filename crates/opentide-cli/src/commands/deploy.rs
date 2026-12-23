@@ -656,7 +656,7 @@ fn with_kept(
                         workspace.fs().as_ref(),
                         &change,
                         workspace.root(),
-                        (&runs, false),
+                        (&runs, args.persist_state_externally),
                         cx.env,
                         &owned.config,
                         &adopts,
@@ -665,7 +665,13 @@ fn with_kept(
                     // A Splunk rename another open change's copy holds back
                     // (splunk-1.0 1.10, #4587).
                     .or_else(|| {
-                        super::deploy_send::kept_rename(workspace, owned, &change, &runs, cx.env)
+                        super::deploy_send::kept_rename(
+                            workspace,
+                            owned,
+                            &change,
+                            (&runs, args.persist_state_externally),
+                            cx.env,
+                        )
                     })
                 });
             match (kept, row) {

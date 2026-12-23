@@ -186,6 +186,24 @@ impl Stand {
                     .collect();
                 (200, feed(&found))
             }
+            // retire-staging's read before a delete (`output_mode=json`).
+            ("GET", name) if query.get("output_mode").map(String::as_str) == Some("json") => {
+                match held.saved.get(name) {
+                    Some(settings) => (
+                        200,
+                        serde_json::json!({"entry": [{"name": name, "content": settings}]})
+                            .to_string()
+                            .into_bytes(),
+                    ),
+                    None => (
+                        404,
+                        serde_json::json!({"messages": [{"type": "ERROR",
+                            "text": format!("Could not find object id={name}")}]})
+                        .to_string()
+                        .into_bytes(),
+                    ),
+                }
+            }
             ("GET", name) => match held.saved.get_key_value(name) {
                 Some(found) => (200, feed(&[found])),
                 None => (404, not_found(name)),
@@ -263,8 +281,13 @@ fn marked() -> String {
 }
 
 /// A workspace whose Splunk tenant `lab` has *strategies* (TOML), holding
-/// the rule `UUID` under its new name, `NEW`.
+/// the rule `UUID` under its new name, `NEW`, in `STAGING`.
 fn workspace(strategies: &str) -> tempfile::TempDir {
+    workspace_as(strategies, NEW, "STAGING")
+}
+
+/// [`workspace`] with the rule named *name* in *status*.
+fn workspace_as(strategies: &str, name: &str, status: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let platforms = dir.path().join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&platforms).unwrap();
@@ -277,31 +300,22 @@ fn workspace(strategies: &str) -> tempfile::TempDir {
         ),
     )
     .unwrap();
-    let rules = dir.path().join("objects/rules");
-    std::fs::create_dir_all(&rules).unwrap();
-    std::fs::write(
-        rules.join("renamed.yaml"),
-        format!(
-            "name: {NEW}\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 2\n  \
-             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\
-             description: A renamed rule.\nresponse:\n  alert_severity: High\n\
-             configurations:\n  splunk:\n    status: STAGING\n    query: index=main EventCode=4688\n\
-             \x20   scheduling:\n      schedule:\n        cron: \"0 * * * *\"\n"
-        ),
-    )
-    .unwrap();
+    rule_file(dir.path(), "renamed.yaml", UUID, name, status);
     dir
 }
 
-/// Production's binding of the rule on `lab`: its old name, in the shard.
-fn bound_in_shard(ws: &Path) {
-    let states = ws.join(".opentide/states/deployment");
-    std::fs::create_dir_all(&states).unwrap();
+/// Writes the Splunk rule *uuid* named *name* in *status* to *file*.
+fn rule_file(ws: &Path, file: &str, uuid: &str, name: &str, status: &str) {
+    let rules = ws.join("objects/rules");
+    std::fs::create_dir_all(&rules).unwrap();
     std::fs::write(
-        states.join(format!("{UUID}.json")),
+        rules.join(file),
         format!(
-            "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"splunk\": {{\"lab\": \
-             \"{OLD}\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+            "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 2\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n\
+             description: A renamed rule.\nresponse:\n  alert_severity: High\n\
+             configurations:\n  splunk:\n    status: {status}\n    query: index=main EventCode=4688\n\
+             \x20   scheduling:\n      schedule:\n        cron: \"0 * * * *\"\n"
         ),
     )
     .unwrap();
@@ -375,6 +389,20 @@ fn run(
     place: &[(&str, &str)],
     dry: bool,
 ) -> (i32, Json, String) {
+    let mut args = vec!["deploy", "--platform", "splunk"];
+    for strategy in strategies {
+        args.extend(["--strategy", strategy]);
+    }
+    args.push("--all");
+    if dry {
+        args.push("--dry-run");
+    }
+    cli(stand, ws, &args, place)
+}
+
+/// `opentide --json` with *args* in *ws* against *stand*, in the CI
+/// *place*: the exit code, the document and stderr.
+fn cli(stand: &Stand, ws: &Path, args: &[&str], place: &[(&str, &str)]) -> (i32, Json, String) {
     use opentide_cli::logging::Sink;
     use opentide_cli::{Host, run as run_cli};
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -390,15 +418,10 @@ fn run(
         width: None,
         interrupt: opentide_cli::app::Interrupt::default(),
     };
-    let mut argv = vec!["--json", "deploy", "--platform", "splunk"];
-    for strategy in strategies {
-        argv.extend(["--strategy", strategy]);
-    }
-    argv.push("--all");
-    if dry {
-        argv.push("--dry-run");
-    }
-    let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+    let command: Vec<String> = std::iter::once("--json")
+        .chain(args.iter().copied())
+        .map(str::to_owned)
+        .collect();
     let env = Env::from_pairs(
         isolate::env()
             .into_iter()
@@ -411,7 +434,7 @@ fn run(
     );
     let mut out = Vec::new();
     let mut err = stderr.clone();
-    let code = run_cli(&argv, &env, &host, &mut out, &mut err);
+    let code = run_cli(&command, &env, &host, &mut out, &mut err);
     let out = String::from_utf8(out).unwrap();
     let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
     let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{text}"));
@@ -439,7 +462,6 @@ fn row(document: &Json) -> String {
 #[test]
 fn a_pull_request_rename_leaves_productions_old_saved_search_on_a_release_tenant() {
     let ws = workspace("[\"PREVIEW\", \"RELEASE\"]");
-    bound_in_shard(ws.path());
     let stand = Stand::holding(&[(OLD, marked())]);
     let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW", "RELEASE"], PR_41);
     assert_eq!(code, 0, "{}\n{err}", document.to_compact());
@@ -523,7 +545,6 @@ fn a_pull_request_rename_deletes_its_own_staging_copy_on_a_preview_tenant() {
 #[test]
 fn a_push_rename_deletes_the_old_saved_search() {
     let ws = workspace("[\"PREVIEW\", \"RELEASE\"]");
-    bound_in_shard(ws.path());
     let stand = Stand::holding(&[(OLD, marked())]);
     let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW", "RELEASE"], PUSH);
     assert_eq!(code, 0, "{}\n{err}", document.to_compact());
@@ -564,21 +585,10 @@ fn git(dir: &Path, args: &[&str]) {
 #[test]
 fn a_pull_request_renaming_twice_moves_its_interim_name_to_duplicates() {
     let ws = workspace("[\"PREVIEW\", \"RELEASE\"]");
-    bound_in_shard(ws.path());
-    git(ws.path(), &["init", "-q"]);
-    git(ws.path(), &["add", "-A"]);
-    git(ws.path(), &["commit", "-q", "-m", "tip"]);
-    git(
-        ws.path(),
-        &["update-ref", "refs/remotes/origin/main", "HEAD"],
-    );
+    tip(ws.path());
     recorded_as(ws.path(), MIDDLE, &[41]);
     let stand = Stand::holding(&[(OLD, marked()), (MIDDLE, marked())]);
-    let place: Vec<(&str, &str)> = PR_41
-        .iter()
-        .copied()
-        .chain([("GITHUB_BASE_REF", "main")])
-        .collect();
+    let place = pr_41_on_main();
     let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW", "RELEASE"], &place);
     assert_eq!(code, 0, "{}\n{err}", document.to_compact());
     assert_eq!(row(&document), "deployed", "{}", document.to_compact());
@@ -645,4 +655,246 @@ fn a_dry_run_plans_a_held_back_rename_kept() {
     assert_eq!(code, 0, "{}\n{err}", document.to_compact());
     let row = planned(&document);
     assert_eq!(row.get("kept"), None, "{}", row.to_compact());
+}
+
+/// Commits *ws* as the target branch's tip, `main`, as the pull request's
+/// CI fetched it.
+fn tip(ws: &Path) {
+    git(ws, &["init", "-q"]);
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "-m", "tip"]);
+    git(ws, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+/// Pull request 41's CI with its target branch, `main`.
+fn pr_41_on_main() -> Vec<(&'static str, &'static str)> {
+    PR_41
+        .iter()
+        .copied()
+        .chain([("GITHUB_BASE_REF", "main")])
+        .collect()
+}
+
+/// S2 of #4589's review on a tenant that accepts `RELEASE`: production
+/// deploys the rule as `OLD`, the pull request renamed it to `MIDDLE` (its
+/// record binds that for pull request 41 alone) and back to `OLD`. The run
+/// deletes nothing, and the interim name, which production never deployed,
+/// moves to the record's `duplicates`: the binding goes, since `OLD` is
+/// production's (splunk-1.0 1.10). The staging cleanup then deletes `MIDDLE`
+/// and leaves production's `OLD` (a `duplicates` entry goes whatever the
+/// change's state).
+#[test]
+fn a_pull_request_renaming_back_to_productions_name_hands_its_interim_name_to_the_cleanup() {
+    let ws = workspace_as("[\"PREVIEW\", \"RELEASE\"]", OLD, "PRODUCTION");
+    tip(ws.path());
+    recorded_as(ws.path(), MIDDLE, &[41]);
+    let stand = Stand::holding(&[(OLD, marked()), (MIDDLE, marked())]);
+    let place = pr_41_on_main();
+    let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW", "RELEASE"], &place);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(row(&document), "deployed", "{}", document.to_compact());
+    assert_eq!(
+        stand.deletes(),
+        Vec::<String>::new(),
+        "{:?}\n{err}",
+        stand.seen()
+    );
+    assert_eq!(stand.names(), [MIDDLE, OLD], "{err}");
+    let record: serde_json::Value = serde_json::from_str(&record(ws.path())).unwrap();
+    assert_eq!(record["platforms"], serde_json::json!({}), "{record}");
+    assert_eq!(
+        record["duplicates"]["splunk"]["lab"],
+        serde_json::json!([MIDDLE]),
+        "{record}"
+    );
+
+    let (code, document, err) = cli(
+        &stand,
+        ws.path(),
+        &[
+            "deploy",
+            "retire-staging",
+            "--forge",
+            "github",
+            "--closed-unmerged",
+            "41",
+        ],
+        &[("OPENTIDE_DEFAULT_BRANCH", "main")],
+    );
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(stand.deletes(), [MIDDLE], "{:?}\n{err}", stand.seen());
+    assert_eq!(stand.names(), [OLD], "{err}");
+}
+
+/// S2 of #4589's review: with the target branch's tip unread, the record
+/// write keeps the interim name bound, so the cleanup does not say it moved
+/// to `duplicates`: it leaves `MIDDLE` with `deployment_state_shard_kept`,
+/// as an earlier name the production run deletes after merge.
+#[test]
+fn a_rename_with_the_tip_unread_does_not_say_the_interim_name_moved() {
+    let ws = workspace("[\"PREVIEW\", \"RELEASE\"]");
+    recorded_as(ws.path(), MIDDLE, &[41]);
+    let before = record(ws.path());
+    let stand = Stand::holding(&[(OLD, marked()), (MIDDLE, marked())]);
+    let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW", "RELEASE"], PR_41);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        stand.deletes(),
+        Vec::<String>::new(),
+        "{:?}\n{err}",
+        stand.seen()
+    );
+    assert!(err.contains("derived_address_tip_unread"), "{err}");
+    assert!(!err.contains("record's duplicates"), "{err}");
+    assert!(
+        err.lines()
+            .any(|line| line.contains(MIDDLE) && line.contains("deployment_state_shard_kept")),
+        "{err}"
+    );
+    assert_eq!(record(ws.path()), before);
+}
+
+/// S3 of #4589's review: pull request 41's branch deletes the rule file,
+/// whose staging copy its record binds for it alone on a `PREVIEW`-only
+/// tenant, and its `--prune` retires that copy. The retirement's cleanup is
+/// limited as a `DELETION`'s is: another change's copy under an earlier
+/// name is left with `splunk_renamed_search_kept`.
+#[test]
+fn a_pull_request_prune_leaves_another_changes_copy_on_a_preview_tenant() {
+    let ws = workspace("[\"PREVIEW\"]");
+    // A rule the run reads, so that it runs.
+    rule_file(
+        ws.path(),
+        "other.yaml",
+        "00000000-0000-4000-8099-000000004588",
+        "Other rule",
+        "STAGING",
+    );
+    git(ws.path(), &["init", "-q"]);
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "base"]);
+    git(ws.path(), &["checkout", "-q", "-b", "feature"]);
+    git(ws.path(), &["rm", "-q", "objects/rules/renamed.yaml"]);
+    git(ws.path(), &["commit", "-q", "-m", "delete"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/main", "main"],
+    );
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/feature", "feature"],
+    );
+    recorded_as(ws.path(), NEW, &[41]);
+    let stand = Stand::holding(&[(NEW, marked()), (OLD, marked())]);
+    let place: Vec<(&str, &str)> = PR_41
+        .iter()
+        .copied()
+        .chain([("GITHUB_HEAD_REF", "feature"), ("GITHUB_BASE_REF", "main")])
+        .collect();
+    let (code, document, err) = cli(
+        &stand,
+        ws.path(),
+        &[
+            "deploy",
+            "--platform",
+            "splunk",
+            "--strategy",
+            "RELEASE",
+            "--keep-deprecated",
+            "--prune",
+        ],
+        &place,
+    );
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        stand.deletes(),
+        [NEW],
+        "{:?}\n{}\n{err}",
+        stand.seen(),
+        document.to_compact()
+    );
+    assert_eq!(stand.names(), [OLD], "{err}");
+    assert!(
+        err.contains("splunk_renamed_search_kept"),
+        "{:?}\n{}\n{err}",
+        stand.seen(),
+        document.to_compact()
+    );
+}
+
+/// S1 of #4589's review: `--persist-state-externally` makes a pull request
+/// run one that persists state, which reads no inflight id record and cleans
+/// up every earlier name. Its bulk guard counts the rename it sends, so two
+/// changed rules on a tenant whose `max_changed_rules` is 1 stop the run
+/// before any call (`--uuid`: `--all` passes the guard).
+#[test]
+fn the_bulk_guard_counts_a_rename_a_run_that_persists_state_sends() {
+    let ws = workspace("[\"PREVIEW\"]");
+    bound_in_record(ws.path(), &[7]);
+    rule_file(
+        ws.path(),
+        "other.yaml",
+        "00000000-0000-4000-8099-000000004588",
+        "Other rule",
+        "STAGING",
+    );
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[deployment]\nmax_changed_rules = 1\n",
+    )
+    .unwrap();
+    let stand = Stand::holding(&[(OLD, marked())]);
+    let (code, document, err) = cli(
+        &stand,
+        ws.path(),
+        &[
+            "deploy",
+            "--platform",
+            "splunk",
+            "--strategy",
+            "PREVIEW",
+            "--uuid",
+            UUID,
+            "--uuid",
+            "00000000-0000-4000-8099-000000004588",
+            "--persist-state-externally",
+        ],
+        PR_41,
+    );
+    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(
+        document.to_compact().contains("max_changed_rules") || err.contains("max_changed_rules"),
+        "{}\n{err}",
+        document.to_compact()
+    );
+    assert_eq!(writes(&stand), Vec::<String>::new(), "{err}");
+}
+
+/// The dry run reads `--persist-state-externally` as the run does: a
+/// `DELETION` on a tenant that accepts `RELEASE` in a pull request run is
+/// planned kept (the run cannot persist state), and planned sent with the
+/// flag.
+#[test]
+fn a_dry_run_reads_persist_state_externally_for_a_kept_delete() {
+    let ws = workspace_as("[\"PREVIEW\", \"RELEASE\"]", NEW, "REMOVED");
+    let stand = Stand::holding(&[(NEW, marked())]);
+    let dry = |extra: &[&str]| {
+        let mut args = vec![
+            "deploy",
+            "--platform",
+            "splunk",
+            "--strategy",
+            "RELEASE",
+            "--all",
+            "--keep-deprecated",
+            "--dry-run",
+        ];
+        args.extend_from_slice(extra);
+        let (code, document, err) = cli(&stand, ws.path(), &args, PR_41);
+        assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+        planned(&document).get("kept").cloned()
+    };
+    assert_eq!(dry(&[]), Some(Json::Bool(true)));
+    assert_eq!(dry(&["--persist-state-externally"]), None);
+    assert_eq!(stand.seen(), Vec::<String>::new());
 }

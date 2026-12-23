@@ -35,23 +35,29 @@ pub(super) enum Rename {
     Shared(StateError),
 }
 
+/// The inflight id record a run reads for a Splunk rule: `None` in a run
+/// that does not record, the error when it does not read.
+pub(super) type Record<'a> = Option<Result<&'a DeploymentRecord, &'a StateError>>;
+
 /// How a run that cannot persist state may clean up after a Splunk rule
-/// written at *address* on *tenant*: *leaves_production*, the tenant
-/// accepts `RELEASE` and the run cannot persist state; *records*, the run
-/// reads and writes the inflight id *record* (a pull or merge request run),
-/// whose *change* this run is; *deleting*, the rule is retired rather than
-/// written. Every other run cleans up every earlier name.
+/// written at *address* on *tenant* (retired, when *deleting*):
+/// *leaves_production*, the tenant accepts `RELEASE` and the run cannot
+/// persist state; *record*, the inflight id record a pull or merge request
+/// run reads, whose *change* this run is. On such a tenant *staged* says
+/// whether the record write moves a name it binds to `duplicates` (the
+/// target branch's tip read, the name not production's). Every other run
+/// cleans up every earlier name.
 pub(super) fn decide(
     leaves_production: bool,
-    records: bool,
-    record: Option<&DeploymentRecord>,
+    record: Record<'_>,
     (tenant, uuid, address): (&str, &str, &str),
     change: Option<ChangeId>,
-    deleting: bool,
+    (deleting, staged): (bool, &dyn Fn(&str) -> bool),
 ) -> Rename {
+    let read = record.and_then(Result::ok);
     // The earlier name the record binds for this change alone.
     let own = || {
-        let record = record?;
+        let record = read?;
         let change = change?;
         held_by(record, PLATFORM, tenant, change)
             .then(|| record.get(PLATFORM, tenant))
@@ -60,26 +66,55 @@ pub(super) fn decide(
             .map(str::to_owned)
     };
     if leaves_production {
-        return Rename::Send(RenameCleanup::Nothing { own: own() });
+        return Rename::Send(RenameCleanup::Nothing {
+            own: own().filter(|own| staged(own)),
+        });
     }
-    if !records {
+    let Some(record) = record else {
         return Rename::Send(RenameCleanup::All);
+    };
+    if deleting {
+        return Rename::Send(RenameCleanup::Only { name: own() });
     }
-    if !deleting
-        && let Some(record) = record
-        && let Some(held) = record.get(PLATFORM, tenant).filter(|held| *held != address)
+    let record = match record {
+        Ok(record) => record,
+        // What the record binds is not known: another change may hold an
+        // earlier name, which a write under this one would take from it.
+        Err(error) => {
+            return Rename::Shared(StateError {
+                code: RENAMED_KEPT,
+                message: format!(
+                    "the inflight id record of rule {uuid} cannot be read ({}), so whether \
+                     another open pull or merge request holds an earlier name of it on tenant \
+                     {:?} is not known: nothing was sent. Fix the record and run again.",
+                    error.message,
+                    tenant.trim()
+                ),
+            });
+        }
+    };
+    if let Some(held) = record.get(PLATFORM, tenant).filter(|held| *held != address)
         && record
             .changes_of(PLATFORM, tenant)
             .iter()
             .any(|listed| change != Some((listed.forge, listed.number)))
     {
+        let why = if change.is_some() {
+            "which another open pull or merge request also holds in the inflight id record"
+        } else {
+            "which an open pull or merge request holds in the inflight id record, and this run \
+             names no change of its own"
+        };
+        let staged = if change.is_some() {
+            " The rename is staged by the first run in which this change holds the binding alone."
+        } else {
+            ""
+        };
         return Rename::Shared(StateError {
             code: RENAMED_KEPT,
             message: format!(
-                "rule {uuid} is recorded on tenant {:?} as saved search {held:?}, which another \
-                 open pull or merge request also holds in the inflight id record, so this run \
-                 neither creates {address:?} nor deletes {held:?}: nothing was sent. The rename \
-                 is staged by the first run in which this change holds the binding alone.",
+                "rule {uuid} is recorded on tenant {:?} as saved search {held:?}, {why}, so this \
+                 run neither creates {address:?} nor deletes {held:?}: nothing was sent.{staged}",
                 tenant.trim()
             ),
         });
@@ -101,7 +136,7 @@ impl Sender<'_, '_> {
         log: &mut super::DeployLog<'_>,
     ) -> super::Prep {
         let address = request.rule_id.clone();
-        match self.splunk_rename(batch, rule, &address, deleting) {
+        match self.splunk_rename(batch, &rule.uuid, &address, deleting) {
             Rename::Send(cleanup) => super::Prep::Send(Box::new(super::Outgoing {
                 result,
                 request: request.with_rename_cleanup(cleanup),
@@ -120,13 +155,32 @@ impl Sender<'_, '_> {
         }
     }
 
-    /// [`decide`] for *rule* written at *address* (or retired, *deleting*)
-    /// on the tenant of *batch*. A record that cannot be read binds nothing
-    /// here: no earlier name is then this change's to delete.
+    /// A `--prune` retirement's *request* on *platform*: on Splunk, its
+    /// rename cleanup limited as [`decide`] says for a retirement of the rule
+    /// *uuid* on the tenant of *batch*, as a `DELETION` status's is. A
+    /// retirement is never held back.
+    pub(super) fn splunk_retirement(
+        &self,
+        platform: &str,
+        batch: &Batch,
+        uuid: &str,
+        request: opentide_connectors::connector::DeployRequest,
+    ) -> opentide_connectors::connector::DeployRequest {
+        if platform != PLATFORM {
+            return request;
+        }
+        match self.splunk_rename(batch, uuid, &request.rule_id, true) {
+            Rename::Send(cleanup) => request.with_rename_cleanup(cleanup),
+            Rename::Shared(_) => request,
+        }
+    }
+
+    /// [`decide`] for the rule *uuid* written at *address* (or retired,
+    /// *deleting*) on the tenant of *batch*.
     pub(super) fn splunk_rename(
         &self,
         batch: &Batch,
-        rule: &opentide_compile::Rule,
+        uuid: &str,
         address: &str,
         deleting: bool,
     ) -> Rename {
@@ -136,33 +190,42 @@ impl Sender<'_, '_> {
             .contains(&StatusStrategy::Release);
         let leaves_production =
             self.with_planning(|planning| planning.leaves_production(release_tenant));
-        let records = self.records();
-        let record = records
-            .then(|| DeploymentRecord::load(&OsFs, self.workspace.root(), &rule.uuid).ok())
-            .flatten();
+        let record = self
+            .records()
+            .then(|| DeploymentRecord::load(&OsFs, self.workspace.root(), uuid));
+        // The record write moves a name this change held to `duplicates`
+        // only when the tip says what production deploys, and not that name
+        // (`derived_effect`).
+        let staged = |held: &str| {
+            !deleting
+                && self.tenant_table(PLATFORM, tenant).is_some_and(|table| {
+                    self.production_deploys(PLATFORM, table, address).is_some()
+                        && self.production_deploys(PLATFORM, table, held) == Some(false)
+                })
+        };
         decide(
             leaves_production,
-            records,
-            record.as_ref(),
-            (tenant, &rule.uuid, address),
+            record.as_ref().map(Result::as_ref),
+            (tenant, uuid, address),
             this_change(self.cx.env),
-            deleting,
+            (deleting, &staged),
         )
     }
 }
 
 /// The dry run's [`decide`] for a planned *change* (`kept: true` and the
 /// reason on its row, as a kept delete has): the warning when the run would
-/// send nothing for a Splunk rule whose record binding another open change
-/// also holds under an earlier name, on a `PREVIEW`-only tenant of a pull or
-/// merge request run (*runs*, *env*). The record is read through the
-/// workspace's file system: the folded scratch for a dry run. `None` for
-/// any other change.
+/// send nothing for a Splunk rule written on a `PREVIEW`-only tenant of a
+/// run that records the inflight id record (*runs*, *persist*, *env*): its
+/// binding another open change also holds under an earlier name, or a
+/// record that does not read. The record is read through the workspace's
+/// file system: the folded scratch for a dry run. `None` for any other
+/// change.
 pub(crate) fn kept_rename(
     workspace: &opentide_workspace::Workspace,
     owned: &opentide_compile::Owned,
     change: &opentide_compile::plan::Change,
-    runs: &[StatusStrategy],
+    (runs, persist): (&[StatusStrategy], bool),
     env: &crate::env::Env,
 ) -> Option<StateError> {
     if change.platform != PLATFORM || change.action == "delete" || change.retired {
@@ -178,10 +241,10 @@ pub(crate) fn kept_rename(
         .strategies
         .contains(&StatusStrategy::Release);
     let root = workspace.root();
-    if release_tenant || !super::records_inflight(root, runs, false, env) {
+    if release_tenant || !super::records_inflight(root, runs, persist, env) {
         return None;
     }
-    let record = DeploymentRecord::load(workspace.fs().as_ref(), root, &change.uuid).ok()?;
+    let record = DeploymentRecord::load(workspace.fs().as_ref(), root, &change.uuid);
     let rule = workspace
         .index()
         .get("rule", &change.uuid)
@@ -197,11 +260,10 @@ pub(crate) fn kept_rename(
         .flatten()?;
     match decide(
         false,
-        true,
-        Some(&record),
+        Some(record.as_ref()),
         (tenant, &change.uuid, &address),
         this_change(env),
-        false,
+        (false, &|_| false),
     ) {
         Rename::Shared(error) => Some(error),
         Rename::Send(_) => None,
@@ -255,11 +317,26 @@ mod tests {
     fn preview(record: &DeploymentRecord, change: Option<ChangeId>, deleting: bool) -> Rename {
         decide(
             false,
-            true,
-            Some(record),
+            Some(Ok(record)),
             ("lab", UUID, "New"),
             change,
-            deleting,
+            (deleting, &|_| true),
+        )
+    }
+
+    /// [`decide`] on a tenant that accepts `RELEASE`, in a run that cannot
+    /// persist state, whose record write moves *staged* names.
+    fn release(
+        record: &DeploymentRecord,
+        change: Option<ChangeId>,
+        staged: &dyn Fn(&str) -> bool,
+    ) -> Rename {
+        decide(
+            true,
+            Some(Ok(record)),
+            ("lab", UUID, "New"),
+            change,
+            (false, staged),
         )
     }
 
@@ -276,10 +353,46 @@ mod tests {
     #[test]
     fn a_run_naming_no_change_owns_no_binding_and_renames_no_held_one() {
         let (_dir, record) = record("Old", &[41]);
-        assert!(matches!(preview(&record, None, false), Rename::Shared(_)));
+        let Rename::Shared(kept) = preview(&record, None, false) else {
+            panic!("held back");
+        };
+        assert!(kept.message.contains("names no change of its own"));
+        assert!(!kept.message.contains("this change holds"));
+        let (_dir, shared) = self::record("Old", &[7, 41]);
+        let Rename::Shared(kept) = preview(&shared, pr(41), false) else {
+            panic!("held back");
+        };
+        assert!(
+            kept.message
+                .contains("another open pull or merge request also holds")
+        );
         assert_eq!(
-            decide(true, true, Some(&record), ("lab", UUID, "New"), None, false),
+            release(&record, None, &|_| true),
             Rename::Send(RenameCleanup::Nothing { own: None })
+        );
+    }
+
+    #[test]
+    fn a_record_that_does_not_read_holds_back_a_write_but_not_a_retirement() {
+        let error = StateError {
+            code: "deployment_state_shape",
+            message: "bad".to_owned(),
+        };
+        let unread = |deleting| {
+            decide(
+                false,
+                Some(Err(&error)),
+                ("lab", UUID, "New"),
+                pr(41),
+                (deleting, &|_| true),
+            )
+        };
+        assert!(
+            matches!(unread(false), Rename::Shared(kept) if kept.code == RENAMED_KEPT && kept.message.contains("cannot be read (bad)"))
+        );
+        assert_eq!(
+            unread(true),
+            Rename::Send(RenameCleanup::Only { name: None })
         );
     }
 
@@ -292,14 +405,7 @@ mod tests {
         );
         let (_dir, alone) = record_alone();
         assert_eq!(
-            decide(
-                true,
-                true,
-                Some(&alone),
-                ("lab", UUID, "New"),
-                pr(41),
-                false
-            ),
+            release(&alone, pr(41), &|_| true),
             Rename::Send(RenameCleanup::Nothing { own: None })
         );
     }
@@ -319,26 +425,24 @@ mod tests {
             })
         );
         assert_eq!(
-            decide(
-                true,
-                true,
-                Some(&record),
-                ("lab", UUID, "New"),
-                pr(41),
-                false
-            ),
+            release(&record, pr(41), &|_| true),
             Rename::Send(RenameCleanup::Nothing {
                 own: Some("Old".to_owned())
             })
         );
+        // The tip unread, or the name production's: the record keeps it, so
+        // the cleanup does not say it moved.
+        assert_eq!(
+            release(&record, pr(41), &|_| false),
+            Rename::Send(RenameCleanup::Nothing { own: None })
+        );
         assert_eq!(
             decide(
                 false,
-                false,
-                Some(&record),
+                None,
                 ("lab", UUID, "New"),
                 pr(41),
-                false
+                (false, &|_| true)
             ),
             Rename::Send(RenameCleanup::All)
         );

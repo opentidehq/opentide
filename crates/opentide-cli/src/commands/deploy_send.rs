@@ -1126,7 +1126,14 @@ fn deploy(
             )
             .is_some()
                 // A Splunk rename held back sends nothing either (#4587).
-                || kept_rename(workspace, &owned, change, &runs, cx.env).is_some()
+                || kept_rename(
+                    workspace,
+                    &owned,
+                    change,
+                    (&runs, args.persist_state_externally),
+                    cx.env,
+                )
+                .is_some()
         };
         let retired = found.retirements.iter().filter_map(|retirement| {
             let change = retirement.change();
