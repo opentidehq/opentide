@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use opentide_workspace::MemoryFs;
-use opentide_workspace::state::fold::{self, ChangeStates, Folded, Merged, Outcome as Fate};
+use opentide_workspace::state::fold::{
+    self, ChangeStates, Folded, Merged, Outcome as Fate, ProductionCopy,
+};
 use opentide_workspace::state::inflight::{Change, DeploymentRecord};
 use opentide_workspace::state::replay::replay_deployment;
 use opentide_workspace::state::retire::{
@@ -101,7 +103,13 @@ impl Answers {
             &|change| self.ask(change),
             &|platform, tenant| self.release(platform, tenant) == Some(true),
             self.facts.tip_version,
-            &|platform, tenant, id| self.derives(platform, tenant, id) == Some(true),
+            &|platform, tenant, copy| match copy {
+                ProductionCopy::Address(id) => self.derives(platform, tenant, id) == Some(true),
+                ProductionCopy::SysdigRule { name, tuning } => {
+                    self.deploys(platform, tenant, TipCopy::SysdigRule { name, tuning })
+                        == Some(true)
+                }
+            },
         )
     }
 
@@ -333,7 +341,9 @@ fn fate(
         "Moved"
     } else if shards == Some(id) {
         "Confirmed"
-    } else if !marked.confirmed {
+    } else if left_to_open(before, (platform, tenant), marked, answers) {
+        "Kept"
+    } else if !marked.confirmed || !productions(before.0, platform, tenant, answers) {
         "Duplicate"
     } else if before.0.replaces_shards(before.1, platform, tenant) {
         "Moved"
@@ -345,6 +355,39 @@ fn fate(
     } else {
         "Displaced"
     }
+}
+
+/// Whether a merged binding of another id than the shard's stays with the
+/// changes that did not merge: production does not deploy it
+/// (deployment-state 1.42).
+fn left_to_open(
+    before: (&DeploymentRecord, &Shard),
+    (platform, tenant): (&str, &str),
+    marked: &Marked,
+    answers: &Answers,
+) -> bool {
+    let shards = before.1.get(platform, tenant);
+    shards.is_some()
+        && shards != before.0.get(platform, tenant)
+        && !productions(before.0, platform, tenant, answers)
+        && marked.list.iter().any(|change| !change.merged)
+}
+
+/// Whether a merged binding is a rule production deploys: a Sysdig one only
+/// under its name and kind (deployment-state 1.42), any other always.
+fn productions(record: &DeploymentRecord, platform: &str, tenant: &str, answers: &Answers) -> bool {
+    if platform != sysdig::PLATFORM {
+        return true;
+    }
+    let Some(object) = record.sysdig.get(tenant) else {
+        return false;
+    };
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let tuning = object.get("tuning").is_some();
+    answers.deploys(platform, tenant, TipCopy::SysdigRule { name, tuning }) == Some(true)
 }
 
 /// The name of an outcome or an action, without what it carries.
@@ -392,12 +435,15 @@ fn by_the_rules(
         let stays = matches!(binding.outcome, Fate::Kept | Fate::Abandoned);
         let wrong = |what: &str| format!("{what}: {binding:?}\nof {list:?}");
         let release = answers.release(platform, tenant) == Some(true);
-        let marked = Marked::of(
+        let mut marked = Marked::of(
             list,
             &|change| answers.ask(change),
             answers.facts.tip_version,
         );
         let expected = fate(before, (platform, tenant), &marked, answers);
+        if expected == "Kept" && marked.folds(release) {
+            marked.list.retain(|change| !change.merged);
+        }
         ensure(named(&binding.outcome) == expected, || {
             wrong(&format!("not {expected}"))
         })?;

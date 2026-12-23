@@ -437,6 +437,40 @@ fn a_sysdig_duplicate_the_shard_binds_stays_listed_beside_a_binding() {
     }
 }
 
+/// Only a Sysdig rule stays listed: another platform's duplicate of the same
+/// id and tenant is retired, though production is about to take the Sysdig one.
+#[test]
+fn another_platforms_duplicate_of_a_listed_sysdig_id_is_retired() {
+    let mut record = record();
+    let entry = serde_json::json!({"id": "43", "name": "New", "policies": []});
+    record
+        .set_duplicates(sysdig::PLATFORM, T, vec![entry])
+        .expect("lists");
+    record
+        .set_duplicates("sentinel_one", T, vec!["43".into()])
+        .expect("lists");
+    let new = TipCopy::SysdigRule {
+        name: "New",
+        tuning: false,
+    };
+    let facts = Facts {
+        closed: &|_| false,
+        release_tenant: &|_, _| Ok(true),
+        release_in_org: &|_, _| Ok(true),
+        tip_deploys: &|_, _, copy| Ok(copy == new),
+        tip_targets: &|_, _| Ok(true),
+        tip_derives: &|_, _, _| Ok(false),
+        owned_elsewhere: &|_, _, _| Ok(false),
+    };
+    let plan = plan(&record, &shard(), &facts).expect("plans");
+    let retired: Vec<_> = plan
+        .retirements
+        .iter()
+        .map(|retirement| (retirement.platform.as_str(), retirement.action))
+        .collect();
+    assert_eq!(retired, [("sentinel_one", Action::Delete)]);
+}
+
 /// The binding retired beside it must be that tenant's: another tenant's
 /// binding, retired by the same plan, leaves the entry listed.
 #[test]

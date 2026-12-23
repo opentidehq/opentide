@@ -1456,8 +1456,11 @@ def read_harfanglab(coretide: Path) -> dict:
 OVERLAY_KEYS = {
     "categories": ({"product", "name", "summary"}, {"documented"}),
     "fields": ({"product", "category", "name", "summary"}, set()),
-    "field_sets": ({"name", "summary", "categories"}, {"prefixes"}),
+    "category_fields": ({"product", "category", "fields"}, set()),
+    "removed_fields": ({"product", "category", "name", "reason"}, set()),
+    "field_sets": ({"name", "summary", "categories"}, {"prefixes", "fields"}),
     "set_fields": ({"set", "name", "summary"}, set()),
+    "summaries": ({"name", "summary"}, set()),
     "modifiers": ({"name", "summary"}, set()),
     "refused_modifiers": ({"name", "issue"}, set()),
 }
@@ -1497,6 +1500,27 @@ def merge_harfanglab(data: dict, overlay: dict[str, list[dict]]) -> dict:
         )
         categories[product].append((name, row["summary"], row.get("documented", True)))
     fields = {key: list(rows) for key, rows in data["fields"].items()}
+    # One summary per field name, for the names `[[category_fields]]` and a family's `fields`
+    # list; each is used at least once.
+    summaries: dict[str, str] = {}
+    for row in overlay.get("summaries", []):
+        expect(row["name"] not in summaries, f"overlay: summary of {row['name']} twice")
+        summaries[row["name"]] = row["summary"]
+    used: set[str] = set()
+
+    def summary_of(name: str, where: str) -> str:
+        expect(name in summaries, f"overlay: {name} of {where} has no [[summaries]] row")
+        used.add(name)
+        return summaries[name]
+
+    for row in overlay.get("removed_fields", []):
+        key = (row["product"], row["category"])
+        rows = fields.get(key, [])
+        expect(
+            any(row["name"] == n for n, _ in rows),
+            f"overlay: removed field {row['name']} is no field of {key}",
+        )
+        fields[key] = [(n, s) for n, s in rows if n != row["name"]]
     for row in overlay["fields"]:
         key = (row["product"], row["category"])
         expect(
@@ -1506,6 +1530,16 @@ def merge_harfanglab(data: dict, overlay: dict[str, list[dict]]) -> dict:
         rows = fields.setdefault(key, [])
         expect(all(row["name"] != n for n, _ in rows), f"overlay: {key} has {row['name']}")
         rows.append((row["name"], row["summary"]))
+    for row in overlay.get("category_fields", []):
+        key = (row["product"], row["category"])
+        expect(
+            any(key[1] == c for c, _, _ in categories.get(key[0], [])),
+            f"overlay: fields of {key}, which is no category",
+        )
+        rows = fields.setdefault(key, [])
+        for name in row["fields"]:
+            expect(all(name != n for n, _ in rows), f"overlay: {key} has {name}")
+            rows.append((name, summary_of(name, f"{key[0]}/{key[1]}")))
     sets = overlay["field_sets"]
     names = [s["name"] for s in sets]
     expect(len(set(names)) == len(names), "overlay: a field set is named twice")
@@ -1518,13 +1552,26 @@ def merge_harfanglab(data: dict, overlay: dict[str, list[dict]]) -> dict:
             else:
                 product, _, category = target.partition("/")
                 expect((product, category) in pairs, f"overlay: {target} is no category")
-                expect((product, category) in fields, f"overlay: {target} lists no field")
+                expect(
+                    (product, category) in fields or bool(field_set.get("fields")),
+                    f"overlay: {target} lists no field",
+                )
                 chosen = [(product, category)]
             for key in chosen:
                 own = attached.setdefault(key, [])
                 expect(field_set["name"] not in own, f"overlay: {field_set['name']} twice on {key}")
                 own.append(field_set["name"])
-    for row in overlay["set_fields"]:
+    set_fields = list(overlay["set_fields"])
+    for field_set in sets:
+        for name in field_set.get("fields", []):
+            set_fields.append(
+                {
+                    "set": field_set["name"],
+                    "name": name,
+                    "summary": summary_of(name, field_set["name"]),
+                }
+            )
+    for row in set_fields:
         expect(row["set"] in names, f"overlay: {row['set']} is no field set")
     modifiers = list(data["modifiers"])
     for row in overlay["modifiers"]:
@@ -1539,14 +1586,16 @@ def merge_harfanglab(data: dict, overlay: dict[str, list[dict]]) -> dict:
             f"overlay: refused modifier {row['name']} is not listed",
         )
         modifiers = [(name, text) for name, text in modifiers if name != row["name"]]
-    members = [(row["set"], row["name"]) for row in overlay["set_fields"]]
+    members = [(row["set"], row["name"]) for row in set_fields]
     expect(len(set(members)) == len(members), "overlay: a field set lists a member twice")
+    unused = sorted(set(summaries) - used)
+    expect(not unused, f"overlay: summaries no field uses: {unused}")
     return {
         "products": products,
         "categories": categories,
         "fields": fields,
         "field_sets": sets,
-        "set_fields": overlay["set_fields"],
+        "set_fields": set_fields,
         "attached": attached,
         "modifiers": modifiers,
     }

@@ -324,7 +324,7 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
 | `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the times to their budgets, `--check` for the pin alone |
 | `cargo xtask verify-scope` | the scope gate: every crate verified or classified, every module proved or classified (section 1); and an `allow`/`expect` of `unsafe_code` anywhere but `std_specs.rs`, in `src/`, `tests/`, `benches/`, `examples/` or `build.rs` (ADR 0021); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left |
-| `export PATH="$(scripts/verusfmt-install.sh):$PATH"`, `cargo xtask verusfmt [--check] [FILES]` | format what stays in `verus!` with the pinned verusfmt (`xtask/verus.toml`'s `[verusfmt]`, version and SHA-256; `--verus-only`, `cargo fmt` owns the rest). By default the files of `[verusfmt] files`, which CI's `engine-lint` holds to it; `FILES` or `--all` for any file with a `verus!` block. **A migrated file joins the list**, formatted in the same commit (the migration's own diff stays the move; run `verus-migrate`, `cargo fmt`, `cargo xtask verusfmt <file>`, then add the file). A `verus!` block verusfmt cannot parse leaves its file off the list, with the construct named in the issue |
+| `cargo xtask verusfmt [--check] [FILES]` | format what stays in `verus!` with the pinned verusfmt (`xtask/verus.toml`'s `[verusfmt]`, version and SHA-256; installed on the first run on Linux x86_64, elsewhere by the `cargo install` the command prints; `--verus-only`, `cargo fmt` owns the rest). By default every file under `crates/` with a `verus!` block, which CI's `engine-lint` holds to it: run it after every edit of a proof and before every commit. After a migration run `verus-migrate`, `cargo fmt`, then `cargo xtask verusfmt` |
 | `export PATH="$(scripts/verus-install.sh):$(scripts/verusdoc-install.sh):$PATH"`, `cargo xtask verusdoc [-p <crate>]` | the verified crates' rustdoc with every `requires` and `ensures` shown, in `target/verusdoc/doc` (the nightly's `verusdoc` artifact): read a contract there rather than in a table of prose (`docs/internal/proofs.md` says what each module proves in a line). `scripts/verusdoc-install.sh` builds Verus's `verusdoc` post-processor, which the release does not ship, from the pinned commit's `source/verusdoc`, checked against a SHA-256. An `exec const … ensures` in a `verus!` block needs nothing extra: never hide one from the docs, the command shows its clauses and fails when a page lacks them (`xtask/verus/src/doc/consts.rs`). An associated const with an `ensures`, `#[verus_spec(ensures …)]` on a const and a `spec const` of `int` are not handled, and rustdoc refuses them (E0015): write the last as a `spec fn` with no parameters |
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
 | `cargo verus focus --locked -p <crate> --target-dir <dir> -- --verify-only-module <m> --verify-function <f>` | a proof loop of about a minute instead of the crate's three (run with `RUSTUP_TOOLCHAIN` set) |
@@ -364,7 +364,7 @@ changes, under `PR gate`, and on every push and the nightly.
 - **An item outside `verus!`.** A constant or helper a contract names moves inside the block.
 - **`rustfmt` does not format inside `verus!`.** Exec code in `verus_spec` style is plain Rust and
   rustfmt formats it. What stays in `verus!` (specs, lemmas, the contract block, and exec code not
-  yet moved) is formatted by hand, a table's entries one per line, until #4122 adds verusfmt.
+  yet moved) is formatted by `cargo xtask verusfmt`, never by hand.
 - **A doc link to a `spec` or `proof` item** (erased in a normal build) breaks the Engine lint
   (`RUSTDOCFLAGS=-D warnings`): write it as a code span (#3117, #3126).
 - **`u8::is_ascii_digit` is unsupported** inside `verus!`: compare a range.
@@ -395,7 +395,7 @@ changes, under `PR gate`, and on every push and the nightly.
       an `assume_specification` is in `opentide-spec`'s `std_specs.rs` and nowhere else.
 - [ ] A loosened `ensures` or a strengthened `requires` is called out in the PR body: it is an API change.
 - [ ] The file is formatted by `cargo fmt` and, when it holds a `verus!` block, by `cargo xtask
-      verusfmt` (a file of `[verusfmt] files`; a newly migrated one joins it).
+      verusfmt`.
 - [ ] Lints still hold on what `verus!` expands to (`deny(unsafe_code)`, `clippy::pedantic`,
       `missing_docs`).
 

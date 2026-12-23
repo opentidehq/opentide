@@ -23,7 +23,7 @@ pub struct Pin {
     /// The modules that may hold no proof and no classification yet.
     #[serde(default)]
     pub modules: Modules,
-    /// The formatter of what stays in `verus!`, and the files it holds.
+    /// The formatter of what stays in `verus!`.
     pub verusfmt: Verusfmt,
     /// The documentation post-processor of the release.
     pub verusdoc: Verusdoc,
@@ -39,7 +39,7 @@ pub struct Verusdoc {
 }
 
 /// The `[verusfmt]` table: the formatter `cargo xtask verusfmt` runs
-/// (`scripts/verusfmt-install.sh` installs it) and the files CI holds to it.
+/// (`scripts/verusfmt-install.sh` installs it).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Verusfmt {
@@ -49,11 +49,6 @@ pub struct Verusfmt {
     pub version: String,
     /// The SHA-256 of the release's `verusfmt-x86_64-unknown-linux-gnu.tar.xz`.
     pub sha256: String,
-    /// The source files, from the repository root, whose `verus!` blocks CI
-    /// holds to the formatter: sorted, each holding a `verus!` block. A
-    /// migrated file joins the list; a file leaves it when its last `verus!`
-    /// block goes.
-    pub files: Vec<String>,
 }
 
 /// The `[verus]` table: what CI builds and the workspace depends on.
@@ -265,7 +260,6 @@ verified = ["a", "b"]
 repository = "https://github.com/verus-lang/verusfmt"
 version = "0.1.0"
 sha256 = "00"
-files = []
 
 [verusdoc]
 sha256 = "00"
