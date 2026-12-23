@@ -93,3 +93,143 @@ source = "| bucket "
 citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Bin"
 expect = ["bins", "minspan", "span", "start", "end", "aligntime"]
 absent = ["json_extract", "lower"]
+
+[[cases]]
+command = "dedup"
+source = "index=main | dedup host keep"
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Dedup"
+expect = ["keepevents", "keepempty", "consecutive", "sortby"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "transaction"
+source = "index=main | transaction host max"
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+expect = ["name", "maxspan", "maxpause", "maxevents", "startswith", "endswith", "connected", "unifyends", "keeporphans", "maxopentxn", "maxopenevents", "keepevicted", "delim", "mvlist", "mvraw", "nullstr"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "streamstats"
+source = "index=main | streamstats win"
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+expect = ["reset_on_change", "reset_before", "reset_after", "current", "window", "time_window", "global", "allnum", "by", "sum"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "eventstats"
+source = "index=main | eventstats "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Eventstats"
+expect = ["allnum", "by", "sum"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "mvexpand"
+source = "index=main | mvexpand "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Mvexpand"
+expect = ["limit"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "top"
+source = "index=main | top "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+expect = ["limit", "countfield", "percentfield", "showcount", "showperc", "useother", "otherstr", "by"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "rare"
+source = "index=main | rare "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rare"
+expect = ["limit", "countfield", "percentfield", "showcount", "showperc", "by"]
+absent = ["json_extract", "cidrmatch", "useother", "otherstr"]
+
+[[cases]]
+command = "head"
+source = "index=main | head "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+expect = ["limit", "null", "keeplast"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "map"
+source = "index=main | map "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Map"
+expect = ["search", "maxsearches"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "append"
+source = "index=main | append "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Append"
+expect = ["extendtimerange", "maxtime", "maxout"]
+absent = ["json_extract", "cidrmatch", "timeout"]
+
+[[cases]]
+command = "makemv"
+source = "index=main | makemv "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makemv"
+expect = ["delim", "tokenizer", "allowempty", "setsv"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "spath"
+source = "index=main | spath "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Spath"
+expect = ["input", "output", "path"]
+absent = ["json_extract", "cidrmatch"]
+
+[[cases]]
+command = "dedup"
+source = "index=main | dedup host keepempty="
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Dedup"
+expect = ["true", "false"]
+absent = ["keepevents", "coalesce"]
+
+[[cases]]
+command = "transaction"
+source = "index=main | transaction host startswith=eval("
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+expect = ["if", "like", "cidrmatch"]
+absent = ["maxspan"]
+
+[[cases]]
+command = "transaction"
+source = "index=main | transaction host startswith=eval(like(x, \"(\")) "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+expect = ["maxspan"]
+absent = ["cidrmatch"]
+
+[[cases]]
+command = "streamstats"
+source = "index=main | streamstats reset_before=("
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+expect = ["if", "like"]
+absent = ["window"]
+
+[[cases]]
+command = "streamstats"
+source = "index=main | streamstats reset_after = (match(a, b) AND "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+expect = ["if", "like"]
+absent = ["window"]
+
+[[cases]]
+command = "streamstats"
+source = "index=main | streamstats sum("
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+expect = ["sum", "window"]
+absent = ["cidrmatch"]
+
+[[cases]]
+command = "head"
+source = "index=main | head ("
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+expect = ["if", "like"]
+absent = ["keeplast"]
+
+[[cases]]
+command = "head"
+source = "index=main | head (x > 1) "
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+expect = ["keeplast"]
+absent = ["cidrmatch"]

@@ -645,7 +645,26 @@ fn argument_completion_matches_search_reference_fixture() {
         "/crates/testdata/conformance/spl/argument-completion.toml"
     ));
     let fixture: ArgumentFixture = toml::from_str(raw).expect("argument fixture");
-    let required = ["tstats", "stats", "rex", "lookup", "join", "timechart"];
+    let required = [
+        "tstats",
+        "stats",
+        "rex",
+        "lookup",
+        "join",
+        "timechart",
+        "dedup",
+        "transaction",
+        "streamstats",
+        "eventstats",
+        "mvexpand",
+        "top",
+        "rare",
+        "head",
+        "map",
+        "append",
+        "makemv",
+        "spath",
+    ];
     for command in required {
         assert!(
             fixture.cases.iter().any(|c| c.command == command),
@@ -678,6 +697,46 @@ fn argument_completion_matches_search_reference_fixture() {
                 case.command
             );
         }
+    }
+}
+
+/// The same word is an option of one command and a clause of another.
+#[test]
+fn a_signature_writes_options_with_their_equals_sign_and_clauses_bare() {
+    for (source, written) in [
+        ("| map ", "[search=]"),
+        ("| datamodel ", "[search]"),
+        ("| spath ", "[output=]"),
+        ("| lookup ", "[output]"),
+        ("| dedup host ", "[sortby]"),
+        ("| dedup host ", "[keepevents=]"),
+        ("| streamstats ", "[by]"),
+        ("| from ", "[datamodel]"),
+        ("| tstats ", "[datamodel=]"),
+    ] {
+        let help = signature_help(source, source.len()).expect(source);
+        let label = &help.signatures[0].label;
+        assert!(label.contains(written), "{written} missing from {label}");
+    }
+}
+
+/// A command's option is named once, and every row's command is a known one.
+#[test]
+fn command_option_rows_are_unique_and_name_known_commands() {
+    let catalog = Catalog::cached();
+    let mut seen = std::collections::BTreeSet::new();
+    for option in &catalog.options {
+        assert!(
+            catalog.command(&option.command).is_some(),
+            "{} is not a command",
+            option.command
+        );
+        assert!(
+            seen.insert((option.command.as_str(), option.name.as_str())),
+            "{} {} is listed twice",
+            option.command,
+            option.name
+        );
     }
 }
 
