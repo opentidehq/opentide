@@ -11,7 +11,7 @@
 //! clause, in the form Verus's macros give a function's and its `verusdoc` post-processor reads.
 //! The clause is the source's text at the spans `verus_syn`, the syntax crate of Verus's macros,
 //! parses, so what is shown is what `cargo xtask verify` proves. No line moves, but the docs'
-//! Source page of the file is the copy: [`MARKER`] says so on each const.
+//! Source page of the file is the copy: `MARKER` says so on each const.
 //! [`mirror`] is the workspace with those files in place of the originals and a symlink for
 //! everything else. [`missing`] then holds the built pages to every clause.
 
