@@ -394,6 +394,7 @@ impl<'a> Tenants<'a> {
             &Reads {
                 auditor,
                 root,
+                records: false,
                 host,
                 shards: None,
                 versions: &self.versions,
