@@ -10,8 +10,8 @@
 //! `datadog_ocsf_value`. The checks are called from the one walk of `check.rs` and read the nodes
 //! it hands them; they never walk the tree themselves. Wildcards, comparisons and ranges are
 //! never checked as values, nor are the uids of an OCSF extension the catalogue lacks, a
-//! vendor's ([`is_unheld_extension_uid`]); the Windows, Linux and macOS extensions are in the
-//! catalogue and checked.
+//! vendor's ([`opentide_ocsf::is_unheld_extension_uid`]); the Windows, Linux and macOS extensions are
+//! in the catalogue and checked.
 //!
 //! Verus: out of scope (rule 1): a near-miss and enum check over OCSF's catalogue: no exact spec ("a good suggestion"), held by unit tests and the pipeline paths.
 
@@ -20,7 +20,7 @@ use crate::catalog::Sources;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_core::CompletionItem;
 use opentide_core::codes;
-use opentide_ocsf::{EnumValue, Resolved, ValueKind};
+use opentide_ocsf::{EnumValue, LIST_LIMIT, Resolved, ValueKind, is_unheld_extension_uid, listed};
 use opentide_parse::ast::AstNode;
 use rowan::{NodeOrToken, TextRange};
 use std::collections::HashSet;
@@ -34,50 +34,6 @@ pub(crate) const PREFIX: &str = "@ocsf.";
 /// OCSF 1.10 lacks), each spared with everything under it. A published query is the evidence for
 /// an entry: add one only for a path Datadog's published queries use.
 const DATADOG_EXTENSIONS: [&str; 1] = ["metadata.environment"];
-
-/// Whether `number` of the event's uid attribute `name` belongs to an OCSF extension the
-/// catalogue does not hold, so it cannot be checked ([`opentide_ocsf`] holds the core schema and
-/// the Windows, Linux and macOS extensions; a vendor's own is not in it).
-///
-/// An extension's class is numbered `extension_uid * 100000 + category_uid * 1000 + uid` (the
-/// Windows extension, uid 2, has `registry_key_activity` as class 201001) and its type
-/// `class_uid * 100 + activity_id`; the platform extensions are uids 1 to 3 and a vendor's are
-/// registered from 4 to 999 (`extensions.md` of ocsf-schema). The core schema's classes are four
-/// digits and its types six or seven, so a class from 100000 and a type from 10000000 are an
-/// extension's, and the extension is the number divided by 100000 (a class) or 10000000 (a
-/// type). One the catalogue holds is checked like a core value (`201001` is a class,
-/// `201099` is not, and neither is `101001`, for Linux defines no class); one it does not hold
-/// is never reported: whether it exists is that extension's to say. An extension's category is
-/// defined with an id of 30 or more (the README of ocsf-schema's `extensions/`: "Category IDs
-/// must be >= 30 to avoid collisions with core"; the core ones are 1 to 8, and no platform
-/// extension defines one), so a category from 30 is a vendor's and is spared too.
-fn is_unheld_extension_uid(name: &str, number: i64) -> bool {
-    let unheld = |first: i64| {
-        // The extension's uid: 0 is a core value, and one the catalogue holds is checked.
-        u32::try_from(number / first)
-            .ok()
-            .filter(|&extension| extension > 0)
-            .is_some_and(|extension| opentide_ocsf::extension_by_uid(extension).is_none())
-    };
-    match name {
-        "class_uid" => unheld(EXTENSION_CLASS_UID),
-        "type_uid" => unheld(EXTENSION_TYPE_UID),
-        "category_uid" => number >= EXTENSION_CATEGORY_UID,
-        _ => false,
-    }
-}
-
-/// The first `class_uid` of an OCSF extension (extension uid 1, category 0, class 0), and the
-/// divisor that gives the extension's uid.
-const EXTENSION_CLASS_UID: i64 = 100_000;
-/// The first `type_uid` of an OCSF extension: [`EXTENSION_CLASS_UID`] times 100, and the divisor
-/// that gives the extension's uid.
-const EXTENSION_TYPE_UID: i64 = 10_000_000;
-/// The first `category_uid` an extension defines.
-const EXTENSION_CATEGORY_UID: i64 = 30;
-
-/// The longest enum a message lists whole.
-const LIST_LIMIT: usize = 12;
 
 /// One finding of an OCSF check: its code, what it says, where, and the text that fixes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,18 +187,6 @@ fn literals(value: &ast::FieldValue, source: &str) -> Vec<(String, TextRange)> {
         .filter(|n| n.parent().is_none_or(|p| p.kind() != K::COMPARISON))
         .filter_map(|n| Some((literal(&n, source)?, n.text_range())))
         .collect()
-}
-
-/// How an enum's values read in a message: all of them when they are few.
-fn listed(values: &[&EnumValue]) -> String {
-    if values.len() > LIST_LIMIT {
-        return format!("{} values", values.len());
-    }
-    values
-        .iter()
-        .map(|v| v.value.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// `value` as a spelling a query takes for the caption: quoted when it holds a space.
@@ -666,19 +610,6 @@ mod tests {
         assert_eq!(ocsf("@ocsf.actor.user.type_id:5").len(), 1);
         assert_eq!(ocsf("@ocsf.type_uid:300201").len(), 0);
         assert_eq!(ocsf("@ocsf.type_uid:300250").len(), 1);
-    }
-
-    #[test]
-    fn twelve_values_are_listed_and_thirteen_are_counted() {
-        let values: Vec<_> = (1..=13)
-            .map(|n| opentide_ocsf::EnumValue::from((n.to_string(), String::new())))
-            .collect();
-        let values: Vec<_> = values.iter().collect();
-        assert_eq!(
-            super::listed(&values[..12]),
-            "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12"
-        );
-        assert_eq!(super::listed(&values), "13 values");
     }
 
     #[test]

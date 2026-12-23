@@ -11,7 +11,8 @@
 //! A field path gets at most one hint: `s1ql_field_near_miss` (a near miss of a field of
 //! SentinelOne's catalogue) or `s1ql_ocsf_field` (a near miss of an OCSF attribute path, read on
 //! `opentide-ocsf`, for a path that is not under one of the catalogue's roots), both from
-//! `Walker::field`.
+//! `Walker::field`. A literal compared with an OCSF enum attribute (`severity_id = 7`) gets the hint
+//! `s1ql_ocsf_value` from `Walker::ocsf_value`, a check of the comparison.
 //!
 //! Verus: out of scope (rule 5): the spec's rule profile mirrors what SentinelOne accepts
 
@@ -22,6 +23,7 @@ use crate::highlight::capture;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::{ByteSpan, Severity, codes};
 use opentide_highlight::Capture;
+use opentide_ocsf::ValueKind;
 use opentide_parse::ast::AstNode;
 use opentide_parse::{Ancestors, walk_once};
 use rowan::{NodeOrToken, TextRange};
@@ -47,7 +49,7 @@ pub struct Finding {
     /// Where it is, in bytes.
     pub span: ByteSpan,
     /// The text to write in place of the span, for a finding that names one
-    /// (`s1ql_field_near_miss`).
+    /// (`s1ql_field_near_miss`, `s1ql_ocsf_field`, `s1ql_ocsf_value`).
     pub suggestion: Option<String>,
 }
 
@@ -447,6 +449,80 @@ impl Walker<'_> {
             );
         }
         self.event_type_case(&op, lhs.as_ref(), rhs.as_ref());
+        self.ocsf_value(&op, lhs.as_ref(), rhs.as_ref());
+    }
+
+    /// `s1ql_ocsf_value`: each literal an OCSF enum attribute ([`ocsf_enum`]) is compared with that
+    /// OCSF does not give it.
+    fn ocsf_value(
+        &mut self,
+        op: &SyntaxToken,
+        lhs: Option<&ast::Expr>,
+        rhs: Option<&ast::Operand>,
+    ) {
+        if !matches!(op.kind(), K::EQ | K::EQ_EQ | K::BANG_EQ | K::IN_KW) {
+            return;
+        }
+        let Some(ast::Expr::Field(field)) = lhs else {
+            return;
+        };
+        let Some(name) = field.name().filter(|t| t.kind() == K::IDENT) else {
+            return;
+        };
+        if field.accessors().next().is_some() {
+            return;
+        }
+        let literals: Vec<(Held, TextRange)> = match rhs {
+            Some(ast::Operand::Expr(rhs)) => held_operand(rhs).into_iter().collect(),
+            Some(ast::Operand::List(list)) => list
+                .literals()
+                .filter_map(|lit| Some((held(&lit, false)?, lit.syntax().text_range())))
+                .collect(),
+            None => return,
+        };
+        // Most comparisons end here or at the gate's first test: nothing is resolved for them.
+        if literals.is_empty() {
+            return;
+        }
+        let path = name.text();
+        let Some(attribute) = ocsf_enum(path) else {
+            return;
+        };
+        let values = attribute.enum_values();
+        let version = opentide_ocsf::catalog().version();
+        for (literal, range) in literals {
+            let (what, suggestion) = match literal {
+                Held::Number(number) => {
+                    if number.is_some_and(|n| {
+                        values.iter().any(|v| v.number() == Some(n))
+                            || opentide_ocsf::is_unheld_extension_uid(attribute.name(), n)
+                    }) {
+                        continue;
+                    }
+                    let what = format!(
+                        "`{}` is not a value of `{path}` in OCSF {version}",
+                        self.text(range)
+                    );
+                    (what, None)
+                }
+                Held::Text(text) => captioned(&attribute, path, version, &text),
+            };
+            let meant = suggestion
+                .as_ref()
+                .map(|s| format!("; did you mean `{s}`?"))
+                .unwrap_or_default();
+            self.findings.push(Finding {
+                code: codes::S1QL_OCSF_VALUE,
+                severity: Severity::Hint,
+                message: format!(
+                    "{what} (it takes {}), so an OCSF-normalised event never carries it{meant} \
+                     (other sources may have a field of this name, so this is a hint)",
+                    opentide_ocsf::listed(&values)
+                ),
+                span: span(range),
+                suggestion,
+            });
+        }
     }
 
     /// `s1ql_event_type_case`: a string that is a documented value of `event.type` or
@@ -790,7 +866,7 @@ fn next_significant(token: &SyntaxToken) -> Option<SyntaxToken> {
 }
 
 /// The text of the string `token` holds (a quoted or raw or triple-quoted string), decoded.
-fn string_value(token: &SyntaxToken) -> Option<String> {
+pub(crate) fn string_value(token: &SyntaxToken) -> Option<String> {
     let inner = string_inner(token)?;
     Some(if token.kind() == K::STRING {
         decode(inner)
@@ -996,6 +1072,117 @@ fn ocsf_near_miss(name: &str) -> Option<String> {
     }
     opentide_ocsf::resolve(&fixed).ok()?;
     Some(fixed)
+}
+
+/// The OCSF attribute `path` names when its numbers are a fixed list (`severity_id`, `class_uid`,
+/// `actor.user.type_id`), for `s1ql_ocsf_value` and the hover of such a number: a path that is not
+/// under one of SentinelOne's own roots, that OCSF resolves, not in a free-form value, to an
+/// integer with an enum. An escape, a `:` or a hyphen is in no OCSF name, so a path that holds one
+/// does not resolve.
+///
+/// Unlike `s1ql_ocsf_field`, a one-segment name counts: it is the left side of a comparison, so it
+/// is a field, and the ids of an event are at its root.
+///
+/// The name attributes (`class_name`, `severity`) are left out: they are text any source writes at
+/// the shared root, where an id's name is OCSF's own.
+pub(crate) fn ocsf_enum(path: &str) -> Option<opentide_ocsf::Resolved> {
+    // `first_miss` allocates nothing and searches no near miss, as `resolve` does for a miss.
+    if under_catalogued_root(path) || opentide_ocsf::first_miss(path).is_some() {
+        return None;
+    }
+    let resolved = opentide_ocsf::resolve(path).ok()?;
+    let numeric = matches!(resolved.kind, ValueKind::Integer | ValueKind::Long);
+    // A path in a free-form value has no enum.
+    (numeric && !resolved.enum_values().is_empty()).then_some(resolved)
+}
+
+/// What a literal compared with a numeric field is.
+enum Held {
+    /// A number, or a string S1QL reads as one; `None` when it is no integer (`4.5`, or one too
+    /// large for any enum).
+    Number(Option<i64>),
+    /// Any other string.
+    Text(String),
+}
+
+/// The literal the right side of a comparison is, with the range that holds its sign: `7`, `'7'`,
+/// `-1`. A negative number is a prefix `-` and a number outside a list.
+fn held_operand(rhs: &ast::Expr) -> Option<(Held, TextRange)> {
+    let (literal, negated) = match rhs {
+        ast::Expr::Literal(lit) => (lit.clone(), false),
+        ast::Expr::PrefixExpr(minus) if minus.operator()?.kind() == K::MINUS => {
+            match minus.operand()? {
+                ast::Expr::Literal(lit) => (lit, true),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some((held(&literal, negated)?, rhs.syntax().text_range()))
+}
+
+/// `lit` as a numeric field is compared with it; `None` for a boolean, `null` and the negation of
+/// a string, which are no value of the field's to check.
+fn held(lit: &ast::Literal, negated: bool) -> Option<Held> {
+    let value = lit.value()?;
+    let negative = negated || lit.sign().is_some();
+    match value.kind() {
+        K::NUMBER => Some(Held::Number(
+            integer(&value.text().replace('_', "")).map(|n| if negative { -n } else { n }),
+        )),
+        K::STRING | K::RAW_STRING | K::TRIPLE_STRING if !negative => {
+            let text = string_value(&value)?;
+            Some(if numeric(&text).is_some() {
+                Held::Number(integer(&text))
+            } else {
+                Held::Text(text)
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The integer a number equals: `4`, `4.0`; `None` for `4.5`.
+pub(crate) fn integer(text: &str) -> Option<i64> {
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    if fraction.bytes().any(|digit| digit != b'0') {
+        return None;
+    }
+    whole.parse().ok()
+}
+
+/// What is wrong with the string `text` where `attribute` holds a number, and the number to write
+/// when the string is the caption of exactly one: `'High'` is 4 of `severity_id`, and `'Create'`
+/// is 1 or 6 of `activity_id`, by the event's class.
+fn captioned(
+    attribute: &opentide_ocsf::Resolved,
+    path: &str,
+    version: &str,
+    text: &str,
+) -> (String, Option<String>) {
+    let captions = attribute.captions();
+    let mut same: Vec<_> = captions
+        .iter()
+        .filter(|v| v.caption.eq_ignore_ascii_case(text))
+        .collect();
+    // In order of number: one number captioned twice, in two cases, is one.
+    same.dedup_by_key(|v| v.number());
+    let holds = format!("`{path}` holds a number in OCSF {version}");
+    let Some(first) = same.first() else {
+        return (format!("this string is no number, and {holds}"), None);
+    };
+    let numbers: Vec<&str> = same.iter().map(|v| v.value.as_str()).collect();
+    let by_class = if numbers.len() > 1 {
+        ", by the event's class"
+    } else {
+        ""
+    };
+    let what = format!(
+        "`{}` is the caption of {}{by_class}, and {holds}",
+        first.caption,
+        numbers.join(" or ")
+    );
+    (what, (numbers.len() == 1).then(|| first.value.clone()))
 }
 
 /// A pure rejection gate for a miss at the first segment: false only when no attribute of the
@@ -1293,7 +1480,7 @@ fn literal_key(lit: &ast::Literal, negated: bool) -> Option<Key> {
 }
 
 /// The number a string of digits (with a fraction and a sign) reads as.
-fn numeric(text: &str) -> Option<f64> {
+pub(crate) fn numeric(text: &str) -> Option<f64> {
     let body = text.strip_prefix('-').unwrap_or(text);
     let digits = !body.is_empty()
         && body.chars().all(|c| c.is_ascii_digit() || c == '.')
