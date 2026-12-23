@@ -315,18 +315,19 @@ impl<'a> P<'a> {
         true
     }
 
-    /// Consumes the anchors and tags before a value; defines the anchors. Whether there was a tag.
-    fn properties(&mut self) -> bool {
-        let mut tagged = false;
+    /// Consumes the anchors and tags before a value; defines the anchors. The last tag's text.
+    fn properties(&mut self) -> Option<&'a str> {
+        let mut tag = None;
         while matches!(self.k(0), K::ANCHOR | K::TAG) {
-            tagged |= self.at(K::TAG);
-            if self.at(K::ANCHOR) {
+            if self.at(K::TAG) {
+                tag = Some(self.text(0));
+            } else {
                 let name = self.text(0).get(1..).unwrap_or("");
                 self.anchors.insert(name);
             }
             self.bump();
         }
-        tagged
+        tag
     }
 
     /// Consumes an alias, an error when no anchor of the document has its name.
@@ -453,7 +454,7 @@ fn node(p: &mut P<'_>, ctx: Ctx, parent: i64, how: How) {
     }
     let props = matches!(p.k(0), K::ANCHOR | K::TAG);
     let props_line = p.line(0);
-    let tagged = p.properties();
+    let tag = p.properties();
     if props && properties_only(p, parent, how, props_line) {
         p.complete(m, K::SCALAR);
         return;
@@ -462,10 +463,7 @@ fn node(p: &mut P<'_>, ctx: Ctx, parent: i64, how: How) {
         block_mapping(p, m, ctx);
         return;
     }
-    // A null is no condition but a null scalar, as in any other value (`~`, `null`); a tag may make
-    // it a string (`!!str null`), so a tagged one is read as a condition.
-    let null = !tagged && p.at(K::PLAIN) && resolve::resolve(p.text(0)) == K::NULL;
-    if ctx == Ctx::Condition && !null && is_condition_start(p) {
+    if ctx == Ctx::Condition && !is_null(p, tag) && is_condition_start(p) {
         condition(p, m);
         return;
     }
@@ -496,6 +494,17 @@ fn node(p: &mut P<'_>, ctx: Ctx, parent: i64, how: How) {
             m.abandon(&mut p.p);
             p.err_and_bump(UNEXPECTED);
         }
+    }
+}
+
+/// Whether the value at the current token, after `tag`, is a null, which is no condition but a null
+/// scalar as in any other value: `!!null` makes one of any scalar, no tag (or `!`, which names
+/// none) leaves `~` and `null` one, and another tag may make a string of them (`!!str null`).
+fn is_null(p: &P<'_>, tag: Option<&str>) -> bool {
+    match tag {
+        Some("!!null") => true,
+        None | Some("!") => p.at(K::PLAIN) && resolve::resolve(p.text(0)) == K::NULL,
+        Some(_) => false,
     }
 }
 

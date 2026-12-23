@@ -263,10 +263,22 @@ pub(crate) fn entries(node: &SyntaxNode) -> Vec<ast::MappingEntry> {
 
 /// The items of a sequence node, each as its shape.
 pub(crate) fn items(node: &SyntaxNode) -> Vec<Shape> {
+    items_at(node).into_iter().map(|(item, _)| item).collect()
+}
+
+/// The items of a sequence node, each as its shape and where all of it is, its dash included.
+pub(crate) fn items_at(node: &SyntaxNode) -> Vec<(Shape, ByteSpan)> {
     if let Some(s) = ast::BlockSequence::cast(node.clone()) {
-        s.sequence_entries().map(|e| Shape::of(e.value())).collect()
+        s.sequence_entries()
+            .map(|e| (Shape::of(e.value()), span(e.syntax().text_range())))
+            .collect()
     } else if let Some(s) = ast::FlowSequence::cast(node.clone()) {
-        s.flow_items().map(Shape::of_item).collect()
+        s.flow_items()
+            .map(|item| {
+                let whole = span(item.syntax().text_range());
+                (Shape::of_item(item), whole)
+            })
+            .collect()
     } else {
         Vec::new()
     }

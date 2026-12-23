@@ -2019,11 +2019,28 @@ fn a_null_condition_is_no_identifier() {
             "{null}"
         );
     }
-    // An item of nothing is a null too, reported on its list.
+    // An item of nothing is a null too, each reported on its dash.
     assert_eq!(
         found("\n    - sel\n    -"),
-        [(item.to_owned(), "- sel\n    -".to_owned())]
+        [(item.to_owned(), "-".to_owned())]
     );
+    assert_eq!(
+        found("\n    -\n    -"),
+        vec![(item.to_owned(), "-".to_owned()); 2]
+    );
+    // `!!null` makes a null of any scalar, and `!` leaves one a null.
+    for (null, at) in [
+        ("!!null null", "null"),
+        ("!!null ~", "~"),
+        ("! null", "null"),
+        ("! ~", "~"),
+    ] {
+        let on = |message: &str| vec![(message.to_owned(), at.to_owned())];
+        assert_eq!(found(null), on(not_null), "{null}");
+        assert_eq!(found(&format!("[sel, {null}]")), on(item), "{null}");
+    }
+    assert_eq!(found("!!null sel").len(), 1, "{:?}", found("!!null sel"));
+    assert_eq!(found("! sel"), []);
     let unknown = |word: &str| {
         vec![
             (

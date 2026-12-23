@@ -180,8 +180,8 @@ pub(crate) fn ast(source: &str) -> AST<'_> {
 }
 
 /// [`ast`] from the tree the editor features share (`cst.rs`), which is
-/// parsed once for one text. It holds no syntax error: the tree gives them
-/// after its last node, where the AST is already built.
+/// parsed once for one text. For its rules: the tree gives the syntax errors
+/// after its last node, so do not rely on their order.
 pub(crate) fn ast_of_tree(source: &str) -> AST<'_> {
     #[cfg(debug_assertions)]
     ASTS.set(ASTS.get() + 1);

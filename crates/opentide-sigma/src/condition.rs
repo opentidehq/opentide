@@ -118,18 +118,24 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
         match Shape::of(entry.value()) {
             Shape::Condition(_) | Shape::Alias(_) => {}
             Shape::Seq(seq) => {
-                for item in model::items(&seq) {
+                for (item, whole) in model::items_at(&seq) {
                     if !matches!(item, Shape::Condition(_) | Shape::Alias(_)) {
                         sink.error(
                             codes::SIGMA_ATTRIBUTE_TYPE,
-                            // An item of nothing (`-`) has no text of its own: the list has.
-                            item.span().unwrap_or_else(|| model::span(seq.text_range())),
+                            // An item of nothing (`-`) has no text of its own: its dash has.
+                            item.span().unwrap_or(whole),
                             "a condition is a string".to_owned(),
                         );
                     }
                 }
             }
-            Shape::Missing => {}
+            // Nothing, or an anchor or a tag alone: PyYAML's null (or an empty string).
+            Shape::Missing => sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                model::key_of(&entry)
+                    .map_or_else(|| model::span(entry.syntax().text_range()), |k| k.1),
+                "`condition` has no value: it is a string, or a list of strings".to_owned(),
+            ),
             Shape::Scalar(s) if s.ty == Type::Null => sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 s.span,
@@ -510,10 +516,18 @@ mod tests {
 
     #[test]
     fn a_condition_is_a_string_or_a_list_of_strings() {
-        // Properties alone are no value: an unset condition, as `condition:` is.
-        assert_eq!(condition_type(" &a"), []);
-        assert_eq!(condition_type(" !!null"), []);
-        assert_eq!(condition_type(""), []);
+        // Properties alone are no value: a null condition, as `condition:` is, which pySigma
+        // refuses. It has no text of its own, so the finding is at the key.
+        for empty in [" &a", " !!null", ""] {
+            assert_eq!(
+                condition_type(empty),
+                [(
+                    "`condition` has no value: it is a string, or a list of strings".to_owned(),
+                    "condition".to_owned()
+                )],
+                "{empty:?}"
+            );
+        }
         // A key spelt with an escape is the condition, to the parser as to the checks
         // (opentide#4312): its `~` is a null, and its `5` a condition naming `5`.
         let rule = |key: &str, value: &str| {

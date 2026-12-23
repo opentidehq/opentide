@@ -69,7 +69,9 @@ pub struct Parse {
     pub depth: usize,
 }
 
-/// The deepest tree [`build`] makes, in nodes (the root is 1).
+/// The deepest tree [`build`] makes, in nodes (the root is 1); the error node
+/// of a repair can be one more around it, never on a [`Parser`](crate::Parser)'s
+/// events.
 ///
 /// rowan drops a green tree recursively, a few stack frames per level: on a
 /// 1 MB stack (the browser WASM module's) a debug build holds about 10 000
@@ -161,6 +163,10 @@ pub fn repairs() -> usize {
 
 /// The replay's state: the builder, where it is in the input, and the open
 /// nodes.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of one replay, each read alone"
+)]
 #[verus_verify]
 struct Replay<'s> {
     builder: Builder<'s>,

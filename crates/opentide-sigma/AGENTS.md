@@ -80,8 +80,9 @@ is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one 
   YAML refuses is one syntax error at the escape (`parser::P::bad_escape`,
   `errors::describe`), and its scalar is never cut. An escaped line break stands for no character:
   the piece before it covers it, so the pieces still tile.
-- A null condition (`~`, `null`, `Null`, `NULL`, untagged) is a null `SCALAR`, not a `CONDITION`, and
-  one `sigma_attribute_type`: pySigma refuses it.
+- A null condition (`~`, `null`, `Null`, `NULL`, untagged or after `!`, and any scalar after
+  `!!null`) is a null `SCALAR`, not a `CONDITION`, and one `sigma_attribute_type`, as a `condition:`
+  with no value is: pySigma refuses it.
 - Typing follows PyYAML (YAML 1.1: `yes`, `on`, `0o17` is a string, `1e5` is a string, `1_000` is
   an int), not YAML 1.2: rules are loaded by pySigma with PyYAML.
 - Errors are recorded once per piece of broken input, and recovery never nests: a line the
