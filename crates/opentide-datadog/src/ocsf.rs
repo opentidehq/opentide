@@ -669,6 +669,19 @@ mod tests {
     }
 
     #[test]
+    fn twelve_values_are_listed_and_thirteen_are_counted() {
+        let values: Vec<_> = (1..=13)
+            .map(|n| opentide_ocsf::EnumValue::from((n.to_string(), String::new())))
+            .collect();
+        let values: Vec<_> = values.iter().collect();
+        assert_eq!(
+            super::listed(&values[..12]),
+            "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12"
+        );
+        assert_eq!(super::listed(&values), "13 values");
+    }
+
+    #[test]
     fn a_vendor_extension_uid_is_never_reported() {
         // An extension the catalogue lacks (4 and up: a vendor's) says what it defines.
         for source in [

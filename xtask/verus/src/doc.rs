@@ -364,6 +364,7 @@ mod tests {
         let env = driver_env(METADATA, Path::new("/verus")).unwrap();
         let (_, packed) = env.iter().find(|(key, _)| key == DRIVER_ARGS).unwrap();
         let args: Vec<&str> = packed.split(DRIVER_ARGS_SEP).skip(1).collect();
+        let vstd = format!("vstd={}", Path::new("/verus").join("vstd.vir").display());
         assert_eq!(
             args,
             [
@@ -373,7 +374,7 @@ mod tests {
                 "compile-when-not-primary-package",
                 "--no-verify",
                 "--import",
-                "vstd=/verus/vstd.vir",
+                vstd.as_str(),
                 "--VIA-CARGO",
                 "import-dep-if-present=a",
                 "--VIA-CARGO",
@@ -413,7 +414,8 @@ mod tests {
         assert!(matches!(env_of(&command, DRIVER_ARGS), Var::Set(_)));
         // VERUSDOC is the wrapper's to set, for rustdoc alone.
         assert_eq!(env_of(&command, "VERUSDOC"), Var::Removed);
-        let wrapper = Var::Set("/w/scripts/ci/verusdoc-wrapper.sh".to_owned());
+        let wrapper = Path::new("/w").join("scripts/ci/verusdoc-wrapper.sh");
+        let wrapper = Var::Set(wrapper.display().to_string());
         assert_eq!(env_of(&command, "RUSTC_WORKSPACE_WRAPPER"), wrapper);
         assert_eq!(env_of(&command, "RUSTDOC"), wrapper);
         assert_eq!(

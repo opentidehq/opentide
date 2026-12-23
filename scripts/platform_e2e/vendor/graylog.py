@@ -4,8 +4,9 @@ without opentide.
 How opentide names a definition here: Graylog gives each event definition its
 own 24-hex `id`, which `opentide deploy` records in
 `.opentide/states/deployment/<uuid>.json` under `platforms.graylog.<tenant>`
-(`opentide-connectors`' `graylog.rs`; it never lists definitions and never
-looks one up by title). On Graylog 7.2 and later the definition also carries
+(`opentide-connectors`' `graylog.rs`; it lists definitions only to find a
+rule with no recorded id by its marker, and never looks one up by title).
+On Graylog 7.2 and later the definition also carries
 the tag `opentide.<uuid>` (`opentide-compile`'s `graylog.rs`, `uuid_tag`),
 which the "create got no answer" failure tells a person to search for; before
 7.2 (6.3, 7.0 and 7.1) a definition has no tags, so only its title (the

@@ -133,6 +133,8 @@ pub const FIXTURES: &[&str] = &[
     "vscode-docs-folder",
     "vscode-own-pipeline",
     "tenants",
+    "cleanup-user-file",
+    "cleanup-generated",
     "live-tenants",
     "defender-output",
     "deploy-tenants",
@@ -242,6 +244,11 @@ pub fn fixture(name: &str, ws: &Path) {
         "skills-merge" => copy_tree(&repo().join("tests/golden/fixtures/skills-merge"), ws),
         // The stand-in tenants of the cassette cases (UC-4.2c): `query`'s.
         "tenants" => copy_tree(&repo().join("tests/golden/fixtures/tenants"), ws),
+        // The staging cleanup's own file, the user's or opentide's.
+        "cleanup-user-file" | "cleanup-generated" => {
+            fixture("tenants", ws);
+            apply_edits(name, ws);
+        }
         "live-tenants" => copy_tree(&repo().join("tests/golden/fixtures/live-tenants"), ws),
         "defender-output" => copy_tree(&repo().join("tests/golden/fixtures/defender-output"), ws),
         "deploy-tenants" => copy_tree(&repo().join("tests/golden/fixtures/deploy-tenants"), ws),

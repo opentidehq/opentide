@@ -1850,6 +1850,31 @@ mod tests {
         assert_eq!(yaml_spelling("'it\"s'"), "\"it\\\"s\"");
     }
 
+    /// Only an entry with a `reuse`, or a `uuid` that is no UUIDv4, has the objective read again.
+    #[test]
+    fn a_signal_entry_is_read_again_only_for_a_reuse_or_a_bad_uuid() {
+        const V4: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+        const V1: &str = "0b4d0e4e-1c33-1f53-8a6b-4c5b6e7f8a9b";
+        let candidate = |text: &str| {
+            let document = opentide_schema::node::load(text).expect("YAML");
+            has_signal_uuid_candidate(document.root_node().expect("a root"))
+        };
+        for text in [
+            "name: x\n".to_owned(),
+            "objective: {}\n".to_owned(),
+            "objective:\n  signals: []\n".to_owned(),
+            format!("objective:\n  signals:\n    - uuid: {V4}\n    - name: s\n"),
+        ] {
+            assert!(!candidate(&text), "{text}");
+        }
+        for text in [
+            format!("objective:\n  signals:\n    - name: s\n    - reuse: {V4}\n"),
+            format!("objective:\n  signals:\n    - uuid: {V4}\n    - uuid: {V1}\n"),
+        ] {
+            assert!(candidate(&text), "{text}");
+        }
+    }
+
     #[test]
     fn a_deprecated_field_is_a_warning_on_the_object_at_its_field() {
         let document = Arc::new(opentide_schema::node::load("name: A\nold: x\nkept: y\n").unwrap());

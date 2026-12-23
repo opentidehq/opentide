@@ -58,9 +58,14 @@ class AdaptTests(unittest.TestCase):
         held = lib.adapt(self.entity, (7, 1, 0))
         self.assertNotIn("tags", held)
         self.assertNotIn("tactics_techniques", held)
-        self.assertEqual(held["description"], "d\n\nATT&CK: T1218.005")
+        self.assertEqual(held["description"], f"d\n\nATT&CK: T1218.005\n\nopentide: {UUID}")
         self.assertIn("attack_techniques", held["field_spec"])
         self.assertEqual(held["priority"], 0)
+
+    def test_before_7_2_the_marker_ends_the_description_and_from_7_2_it_is_the_tag(self) -> None:
+        entity = {"description": "d", "tags": [f"opentide.{UUID}", "opentide"]}
+        self.assertEqual(lib.adapt(entity, (7, 1, 9)), {"description": f"d\n\nopentide: {UUID}"})
+        self.assertEqual(lib.adapt(entity, (7, 2, 0)), entity)
 
     def test_before_7_1_no_summary_and_informational_is_low(self) -> None:
         held = lib.adapt(self.entity, (6, 3, 5))

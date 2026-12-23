@@ -416,6 +416,10 @@ mod tests {
             let _ = subject_public_key_info(&CertificateDer::from(flipped));
         }
         assert_eq!(der_element(&[0x30, 0x80, 0x00, 0x00]), None, "indefinite");
+        // Nor is it a length of 128 when that many bytes follow.
+        let mut indefinite = vec![0x30, 0x80];
+        indefinite.resize(2 + 128, 0);
+        assert_eq!(der_element(&indefinite), None, "indefinite, 128 bytes");
         assert_eq!(
             der_element(&[0x30, 0x85, 1, 0, 0, 0, 0]),
             None,

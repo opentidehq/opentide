@@ -9,8 +9,10 @@
 //! connection is refused, and the held socket keeps every other socket off
 //! it: neither std's nor tokio's listeners set `SO_REUSEPORT`.
 //!
-//! Windows has no `SO_REUSEPORT`; there the port is not held and the race
-//! this closes remains.
+//! Linux only. On macOS a second socket bound to the port makes a connection
+//! refused while the listener is still open (#4123), and Windows has no
+//! `SO_REUSEPORT`. There the port is not held and the race this closes
+//! remains.
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
@@ -30,7 +32,7 @@ pub fn listener() -> (TcpListener, Held) {
     listening.bind(&any.into()).unwrap();
     listening.listen(128).unwrap();
     let address = listening.local_addr().unwrap();
-    let held = if cfg!(unix) {
+    let held = if cfg!(target_os = "linux") {
         let held = socket();
         held.bind(&address).unwrap();
         Some(held)
@@ -43,7 +45,7 @@ pub fn listener() -> (TcpListener, Held) {
 /// A TCP socket that shares its port with the stand-in's other one.
 fn socket() -> socket2::Socket {
     let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     socket.set_reuse_port(true).unwrap();
     socket
 }
