@@ -856,3 +856,26 @@ fn the_policies_a_rule_binds_to_on_a_tenant() {
         (vec![1, 3], vec![])
     );
 }
+
+/// The name a rule has on Sysdig: its block's, else the rule's own, or that
+/// of the rule its block tunes.
+#[test]
+fn the_deployed_name_is_the_blocks_the_rules_or_the_tuned_rules() {
+    let named = |block: &str| {
+        let workspace = workspace(block);
+        let index = workspace.index().clone();
+        let object = index.get("rule", UUID).unwrap();
+        let rule = Rule::new(object.root().unwrap(), None);
+        sysdig::deployed_name(&rule).unwrap()
+    };
+    let own = "    status: STAGING\n    condition: proc.name = x\n";
+    assert_eq!(named(own), ("Rule".to_owned(), false));
+    assert_eq!(
+        named(&format!("{own}    name: Blocks\n")),
+        ("Blocks".to_owned(), false)
+    );
+    assert_eq!(
+        named("    status: STAGING\n    append_to_rule: Tuned\n    condition: and proc.name = x\n"),
+        ("Tuned".to_owned(), true)
+    );
+}
