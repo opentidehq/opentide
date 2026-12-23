@@ -537,7 +537,7 @@ fn shard_wins(
 
 /// [`inflight_used`] for Sysdig: *binding*, as the run left it, is recorded
 /// whole with *change*, unless the shard's binding is the one it used: the
-/// change then leaves an older record binding of its own ([`leave_older`]).
+/// change then leaves an older record binding of its own (`leave_older`).
 ///
 /// # Errors
 ///
@@ -1955,6 +1955,7 @@ mod inflight_tests {
             let facts = Facts {
                 closed: &|_| false,
                 release_tenant: &|_, _| Ok(true),
+                release_in_org: &|_, _| Ok(true),
                 tip_deploys: &|_, _, _| Ok(false),
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(false),
@@ -2017,6 +2018,7 @@ mod inflight_tests {
             let facts = Facts {
                 closed: &|_| true,
                 release_tenant: &|_, _| Ok(true),
+                release_in_org: &|_, _| Ok(true),
                 // The rule, under the shard's name: not as 43's.
                 tip_deploys: &|_, _, copy| Ok(copy == TipCopy::Any),
                 tip_targets: &|_, _| Ok(true),

@@ -864,6 +864,15 @@ impl Retiring<'_> {
             && self.routes_yara(uuid, (platform, tenant)).unwrap_or(false)
     }
 
+    /// Whether the tip deploys *copy* of the rule *uuid* to the tenant.
+    fn deploys(&self, uuid: &str, at: (&str, &str), copy: TipCopy<'_>) -> Answer {
+        match copy {
+            TipCopy::Any => self.routes(uuid, at, StatusStrategy::Release),
+            TipCopy::YaraFile => self.routes_yara(uuid, at),
+            TipCopy::SysdigRule { name, tuning } => self.routes_named(uuid, at, (name, tuning)),
+        }
+    }
+
     /// Whether the tip deploys the rule *uuid* to the HarfangLab tenant as a
     /// YARA file: [`routes`](Self::routes) in a `RELEASE` run, over the rules
     /// whose block is a `yara` one as that tenant is sent it, its
@@ -963,12 +972,8 @@ impl Retiring<'_> {
             let release_in_org = |platform: &str, tenant: &str| -> Answer {
                 Ok(self.release_in_org(platform, tenant))
             };
-            let deploys = |platform: &str, tenant: &str, copy: TipCopy<'_>| match copy {
-                TipCopy::Any => self.routes(uuid, (platform, tenant), StatusStrategy::Release),
-                TipCopy::YaraFile => self.routes_yara(uuid, (platform, tenant)),
-                TipCopy::SysdigRule { name, tuning } => {
-                    self.routes_named(uuid, (platform, tenant), (name, tuning))
-                }
+            let deploys = |platform: &str, tenant: &str, copy: TipCopy<'_>| {
+                self.deploys(uuid, (platform, tenant), copy)
             };
             let derives = |platform: &str, tenant: &str, address: &str| -> Answer {
                 for name in self.same_org(platform, tenant) {

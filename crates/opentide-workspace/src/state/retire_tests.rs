@@ -372,6 +372,7 @@ fn a_sysdig_duplicate_production_takes_back_stays_listed_while_the_tip_has_its_n
             let facts = Facts {
                 closed: &|_| false,
                 release_tenant: &|_, _| Ok(release),
+                release_in_org: &|_, _| Ok(release),
                 tip_deploys: &|_, _, copy| Ok(copy == tip),
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(false),
@@ -699,6 +700,7 @@ fn a_sysdig_binding_beside_another_shard_rule_is_guarded_by_its_name() {
         let facts = Facts {
             closed: &|_| true,
             release_tenant: &|_, _| Ok(true),
+            release_in_org: &|_, _| Ok(true),
             tip_deploys: &tip(name, tuning),
             tip_targets: &|_, _| Ok(true),
             tip_derives: &|_, _, _| Ok(false),
@@ -783,6 +785,7 @@ fn a_closed_sysdig_binding_beside_production_is_deleted_only_on_a_tip_that_was_r
             let facts = Facts {
                 closed: &|_| true,
                 release_tenant,
+                release_in_org: release_tenant,
                 tip_deploys,
                 tip_targets: &|_, _| Ok(true),
                 tip_derives: &|_, _, _| Ok(false),
