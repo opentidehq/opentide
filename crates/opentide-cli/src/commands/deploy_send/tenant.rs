@@ -224,6 +224,17 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
             }
             None => out.request,
         };
+        // deployment 1.20: on a tenant that accepts RELEASE, a run that
+        // cannot persist state takes a gone binding for no binding, and does
+        // not look an unbound rule up to delete it.
+        let request = if request.operation == opentide_connectors::connector::Operation::Delete
+            && self.release_tenant
+            && !self.sender.with_planning(|planning| planning.persists())
+        {
+            request.without_gone_lookup()
+        } else {
+            request
+        };
         let request = if self.adopts {
             let elsewhere = self
                 .bound

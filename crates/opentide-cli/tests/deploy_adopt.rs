@@ -464,6 +464,29 @@ fn assert_exit(run: &Run, status: Status, exit: ExitCode, place: &str) {
     assert_eq!(run.sent.result.exit, exit, "{place}");
 }
 
+/// deployment 1.20: a pull request's deletion of a rule no shard binds, on a
+/// tenant that accepts RELEASE, is never looked for by marker, since it could
+/// find the default branch's rule. Nothing is sent, the rule is skipped with
+/// `deployment_state_shard_kept`, and the run succeeds.
+fn assert_kept_for_production(run: &Run, place: &str) {
+    assert_eq!((run.lookups(), run.calls()), (0, 0), "{place}");
+    assert_eq!(applied(&run.seen), [], "{place}");
+    let row = run.row();
+    assert_eq!(text(row, "status"), Some("skipped"), "{place}");
+    let reason = text(row, "reason").unwrap();
+    assert!(
+        reason.contains("by its marker") && reason.contains("nothing was sent"),
+        "{place}: {reason}"
+    );
+    assert!(
+        run.log.contains("deployment_state_shard_kept"),
+        "{place}: {}",
+        run.log
+    );
+    assert_eq!(run.shard(), "", "{place}");
+    assert_exit(run, Status::Completed, ExitCode::Success, place);
+}
+
 /// A rule with no id whose lookup finds none is created, after one lookup,
 /// and the id the tenant returned is recorded.
 #[test]
@@ -654,7 +677,8 @@ fn a_disablement_adopts_the_rule_it_finds_and_records_its_id() {
     }
 }
 
-/// A delete finds the rule by its marker and deletes it, recording nothing.
+/// A delete finds the rule by its marker and deletes it, recording nothing;
+/// a pull request's leaves it to the production run.
 #[test]
 fn a_deletion_adopts_the_rule_it_finds_and_records_nothing() {
     for (place, env) in PLACES {
@@ -663,6 +687,10 @@ fn a_deletion_adopts_the_rule_it_finds_and_records_nothing() {
             ("RELEASE", "REMOVED", None),
             (true, vec![ids(&[FOUND])]),
         );
+        if place == "pull request" {
+            assert_kept_for_production(&run, place);
+            continue;
+        }
         assert_eq!((run.lookups(), run.calls()), (1, 1), "{place}");
         assert_eq!(
             applied(&run.seen),
@@ -689,13 +717,18 @@ fn a_deletion_adopts_the_rule_it_finds_and_records_nothing() {
 
 /// A disable or a delete that finds no rule carrying the marker has nothing to
 /// act on: the rule is skipped with a warning, as a rule with no id always
-/// was; nothing is applied and the run does not fail.
+/// was; nothing is applied and the run does not fail. A pull request's
+/// delete does not look ([`assert_kept_for_production`]).
 #[test]
 fn a_disablement_or_deletion_that_finds_nothing_is_skipped_with_a_warning() {
     for (place, env) in PLACES {
         for (status, verb) in [("DISABLED", "disable"), ("REMOVED", "delete")] {
             let run = run_in(env, ("RELEASE", status, None), (true, vec![ids(&[])]));
             let at = format!("{place} {status}");
+            if place == "pull request" && status == "REMOVED" {
+                assert_kept_for_production(&run, &at);
+                continue;
+            }
             assert_eq!((run.lookups(), run.calls()), (1, 1), "{at}");
             assert_eq!(applied(&run.seen), [], "{at}");
             let row = run.row();
@@ -1939,4 +1972,78 @@ fn an_unreadable_record_fails_the_lookup_rather_than_adopt() {
         "{error}"
     );
     assert!(!shard(ws.path()).contains(FOUND));
+}
+
+/// The inflight id record of the rule, binding `lab` to `id` for the pull
+/// requests *numbers*.
+fn record_held_by(ws: &Path, id: &str, numbers: &[u64]) -> std::path::PathBuf {
+    let changes: Vec<String> = numbers
+        .iter()
+        .map(|number| {
+            format!(
+                "{{\"number\": {number}, \"platform\": \"github\", \"recorded_at\": \
+                 \"2026-12-21T10:15:00+00:00\", \"url\": \"https://github.com/o/r/pull/{number}\", \
+                 \"version\": 1}}"
+            )
+        })
+        .collect();
+    let path = write_record(ws, id, 1);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (head, tail) = text.split_once("\"lab\": [").unwrap();
+    let (_, tail) = tail.split_once(']').unwrap();
+    std::fs::write(
+        &path,
+        format!("{head}\"lab\": [{}]{tail}", changes.join(", ")),
+    )
+    .unwrap();
+    path
+}
+
+/// deployment 1.20, on a tenant that accepts RELEASE in a pull request run:
+/// a `DELETION` of the copy the inflight id record binds for this change
+/// alone deletes it, and when the tenant answers that copy gone, the rule is
+/// not then looked up by its marker (which could find the default branch's
+/// rule): the delete is done, nothing else is sent, and the record forgets the
+/// id. A binding another pull request lists too is not deleted at all: it is
+/// skipped with `deployment_state_shard_kept` and stays in the record.
+#[test]
+fn a_pull_request_deletion_deletes_only_its_own_copy_and_never_looks_it_up_once_gone() {
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_41(events.path());
+
+    let ws = workspace("REMOVED", None);
+    let record = record_held_by(ws.path(), GONE, &[41]);
+    let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+    let (sent, _, log) = deploy(ws.path(), "RELEASE", &env, &registry);
+    assert_eq!(seen.lookups.load(Ordering::SeqCst), 0, "{log}");
+    assert_eq!(
+        applied(&seen),
+        [(
+            Target::Existing(GONE.into()),
+            (GONE.to_owned(), Operation::Delete, false)
+        )],
+        "{log}"
+    );
+    assert_eq!(sent.result.exit, ExitCode::Success, "{log}");
+    assert!(!log.contains("deployment_state_shard_kept"), "{log}");
+    let left = std::fs::read_to_string(&record).unwrap_or_default();
+    assert!(!left.contains(GONE), "{left}");
+
+    for numbers in [&[40][..], &[40, 41][..]] {
+        let ws = workspace("REMOVED", None);
+        let record = record_held_by(ws.path(), GONE, numbers);
+        let (registry, seen) = fake(true, vec![ids(&[FOUND])]);
+        let (sent, _, log) = deploy(ws.path(), "RELEASE", &env, &registry);
+        assert_eq!(seen.calls.load(Ordering::SeqCst), 0, "{numbers:?}: {log}");
+        let row = row(&sent);
+        assert_eq!(text(row, "status"), Some("skipped"), "{numbers:?}");
+        let reason = text(row, "reason").unwrap_or_default();
+        assert!(
+            reason.contains(GONE) && reason.contains("another pull or merge request"),
+            "{numbers:?}: {reason}"
+        );
+        assert!(log.contains("deployment_state_shard_kept"), "{log}");
+        assert_eq!(sent.result.exit, ExitCode::Success, "{log}");
+        assert!(std::fs::read_to_string(&record).unwrap().contains(GONE));
+    }
 }

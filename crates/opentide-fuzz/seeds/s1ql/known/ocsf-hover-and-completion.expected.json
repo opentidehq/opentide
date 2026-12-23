@@ -1,0 +1,114 @@
+{
+  "at": [
+    3,
+    14,
+    23,
+    41,
+    61,
+    82,
+    90,
+    110
+  ],
+  "complete": [
+    138
+  ],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "severity_id = 4 and actor.user.type_id = 1 and activity_id = 14 and activity_id = 1 and unmapped.x = 2 and actor.usr.name = 1 and actor.us",
+    "diagnostics": [
+      {
+        "code": "s1ql_contradiction",
+        "severity": "error",
+        "range": "0:68-0:83",
+        "message": "`activity_id` is compared with `=` to two different values in an AND: no event carries both, so the rule matches nothing; write `activity_id in (…)` for either"
+      },
+      {
+        "code": "s1ql_ocsf_field",
+        "severity": "hint",
+        "range": "0:107-0:121",
+        "message": "`actor.usr.name` is not an OCSF attribute path; did you mean `actor.user.name`? (OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event; other sources carry fields of their own, so this is a hint)",
+        "suggestion": "actor.user.name"
+      }
+    ],
+    "tokens": [
+      "0:0-0:11 property",
+      "0:12-0:13 operator",
+      "0:14-0:15 number",
+      "0:16-0:19 keyword",
+      "0:20-0:38 property",
+      "0:39-0:40 operator",
+      "0:41-0:42 number",
+      "0:43-0:46 keyword",
+      "0:47-0:58 property",
+      "0:59-0:60 operator",
+      "0:61-0:63 number",
+      "0:64-0:67 keyword",
+      "0:68-0:79 property",
+      "0:80-0:81 operator",
+      "0:82-0:83 number",
+      "0:84-0:87 keyword",
+      "0:88-0:98 property",
+      "0:99-0:100 operator",
+      "0:101-0:102 number",
+      "0:103-0:106 keyword",
+      "0:107-0:121 property",
+      "0:122-0:123 operator",
+      "0:124-0:125 number",
+      "0:126-0:129 keyword",
+      "0:130-0:138 property"
+    ],
+    "at": [
+      {
+        "offset": 3,
+        "hover": "**severity_id** (integer): OCSF 1.10.0 attribute, Severity ID."
+      },
+      {
+        "offset": 14,
+        "hover": "**4** (High): a value of OCSF 1.10.0 `severity_id`."
+      },
+      {
+        "offset": 23,
+        "hover": "**actor.user.type_id** (integer): OCSF 1.10.0 attribute, Type ID."
+      },
+      {
+        "offset": 41,
+        "hover": "**1** (User): a value of OCSF 1.10.0 `actor.user.type_id`."
+      },
+      {
+        "offset": 61,
+        "hover": "**14**: a value of OCSF 1.10.0 `activity_id`, whose caption depends on the event's class: Assign Privileges, Check Out, Open."
+      },
+      {
+        "offset": 82,
+        "hover": "**1**: a value of OCSF 1.10.0 `activity_id`, whose caption depends on the event's class (30 captions)."
+      },
+      {
+        "offset": 90,
+        "hover": "**unmapped.x** (json): OCSF 1.10.0 attribute, Unmapped Data. Free-form: any child is allowed."
+      },
+      {
+        "offset": 110
+      }
+    ],
+    "complete": [
+      {
+        "offset": 138,
+        "items": [
+          "actor.app_name (property)",
+          "actor.app_uid (property)",
+          "actor.application (module)",
+          "actor.authorizations (module)",
+          "actor.iam_role (module)",
+          "actor.idp (module)",
+          "actor.invoked_by (property)",
+          "actor.process (module)",
+          "actor.session (module)",
+          "actor.user (module)"
+        ]
+      }
+    ]
+  }
+}

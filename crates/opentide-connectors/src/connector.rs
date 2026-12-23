@@ -210,6 +210,14 @@ pub struct DeployRequest {
     /// (deployment-state 1.39) by this list and the name the tenant holds it
     /// under. Empty on any other platform.
     pub tunings_listed: Vec<(String, String)>,
+    /// Whether a delete whose recorded rule the tenant answers gone is done
+    /// there, without the lookup by marker row 3b makes otherwise
+    /// ([`crate::deploy::adopt`]): `opentide deploy` sets it on a run that
+    /// cannot persist state, on a tenant that accepts `RELEASE` (deployment
+    /// 1.20, "In a run that cannot persist state"), where a gone binding is no
+    /// binding and an unbound rule is not looked up to be deleted, since the
+    /// lookup could find the default branch's rule. `false` otherwise.
+    pub no_gone_lookup: bool,
     /// Row 3c (deployment-state 1.22): the rule deployment state binds on
     /// this tenant must stay as it is, because this run cannot persist state
     /// and the tenant accepts `RELEASE`. A deployer that would delete or
@@ -252,6 +260,7 @@ impl DeployRequest {
             recorded: None,
             now: None,
             recreate_refusal: None,
+            no_gone_lookup: false,
             adopt: false,
             uuid: None,
             bound_elsewhere: Vec::new(),
@@ -406,6 +415,15 @@ impl DeployRequest {
     #[must_use]
     pub fn at(mut self, now: jiff::Timestamp) -> Self {
         self.now = Some(now);
+        self
+    }
+
+    /// The same request, a delete of a recorded rule the tenant answers gone
+    /// being done without a lookup by marker
+    /// ([`DeployRequest::no_gone_lookup`]).
+    #[must_use]
+    pub fn without_gone_lookup(mut self) -> Self {
+        self.no_gone_lookup = true;
         self
     }
 

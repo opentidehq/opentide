@@ -45,8 +45,14 @@ pub fn query(u: &mut Unstructured<'_>, platform: &str) -> String {
 /// (drawn first, whatever the platform): one drawn none is a query Lucene's
 /// grammar accepts, and the `lucene` target holds it to that.
 pub fn drawn(u: &mut Unstructured<'_>, platform: &str) -> (String, bool) {
+    drawn_from(Draw::new(u), platform)
+}
+
+/// [`drawn`] from choices another generator has begun to read (ES|QL's
+/// `QSTR("…")`).
+pub fn drawn_from(d: Draw<'_, '_>, platform: &str) -> (String, bool) {
     let catalog = fields(platform);
-    let mut cx = Cx::new(Draw::new(u), 3);
+    let mut cx = Cx::new(d, 3);
     let slipped = cx.slips.pending();
     (
         cx.expression(&SPELLING, &mut |cx| term(cx, catalog)),

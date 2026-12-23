@@ -2962,6 +2962,17 @@ variant = "dry-run-sysdig-replace"
 args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-sysdig-renamed"]
 
+# #4549: the same plan in a pull request's run, which cannot persist state
+# (deployment-state, row 3c): the disable of the renamed rule writes nothing,
+# so its row is `kept` with why, names no replacement or policies, and is not
+# counted to disable.
+[[case]]
+command = "deploy"
+variant = "dry-run-sysdig-kept-disable"
+args = ["deploy", "--dry-run", "--platform", "sysdig", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
+fixtures = ["deploy-sysdig-renamed"]
+env = { GITHUB_ACTIONS = "true", GITHUB_EVENT_NAME = "pull_request", GITHUB_WORKSPACE = "<WS>" }
+
 # #3457: the dry run shows one row per entry and tenant (`create`, `update`,
 # `delete`, `retirable`) with its `kind` and `append`, and sends nothing.
 [[case]]

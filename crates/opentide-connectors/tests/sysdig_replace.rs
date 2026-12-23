@@ -440,6 +440,7 @@ fn sysdig_a_rename_creates_the_new_rule_joins_its_policies_then_retires_the_old_
             .to_vec(),
             gone: false,
             marked: Vec::new(),
+            kept: false,
             lost: false,
             ended: retired("42"),
             released: None,
@@ -819,6 +820,7 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
             .to_vec(),
             gone: false,
             marked: Vec::new(),
+            kept: false,
             lost: false,
             ended: retired("42"),
             released: None,
@@ -2398,6 +2400,15 @@ fn sysdig_a_kept_disable_renamed_again_disables_the_rule_the_change_made() {
             assert_eq!(binding.recorded.replaces, Some(old()));
             json!([OLD])
         };
+        // Kept only where nothing was written (#4549).
+        assert_eq!(
+            done.events
+                .iter()
+                .any(|event| event.name == sysdig::RULE_KEPT),
+            tuning,
+            "{:?}",
+            done.events
+        );
         assert_eq!(stand.names(7), seven);
         assert_eq!(stand.names(9), json!([OLD]));
         assert_eq!(stand.rules(), [42, 43]);

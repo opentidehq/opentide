@@ -165,6 +165,38 @@ impl Retirement {
             Request::Unsupported(_) | Request::Refused(_) => None,
         }
     }
+
+    /// The address this retirement deletes that the default branch may
+    /// deploy on its tenant, for deployment 1.20's "In a run that cannot
+    /// persist state": the address derived from the rule, its HarfangLab
+    /// Sigma rule's UUID (whether or not the record binds it), or `its
+    /// marker` for a HarfangLab YARA file found by it. `None` for a shard
+    /// binding, which row 3c guards; for a record binding of an id the tenant
+    /// gave this change's own copy; and for a retirement that sends nothing.
+    pub fn production_address(&self) -> Option<String> {
+        let Request::Delete {
+            rule_id,
+            body,
+            binding,
+        } = &self.request
+        else {
+            return None;
+        };
+        match binding {
+            Binding::Shard => None,
+            Binding::None if *body == yara_delete_body() => Some("its marker".to_owned()),
+            Binding::None => Some(rule_id.clone()),
+            // A HarfangLab record binding that is the rule's UUID is a Sigma
+            // rule's derived address ([`state_retirements`]).
+            Binding::Record { .. }
+                if self.platform == opentide_compile::harfanglab::PLATFORM
+                    && *rule_id == self.uuid =>
+            {
+                Some(rule_id.clone())
+            }
+            Binding::Record { .. } => None,
+        }
+    }
 }
 
 /// What the search found.
@@ -561,29 +593,19 @@ fn recorded_orphans(
 
 /// Whether *record*'s binding of *platform* and *tenant* is held by
 /// *change* alone: the only binding a pull or merge request run's
-/// `--prune` retires. One that another change lists too, open or merged,
-/// stays for that change, and `opentide deploy retire-staging` removes it
-/// once no open change lists it.
+/// `--prune` retires ([`inflight::held_alone`]).
+///
+/// [`inflight::held_alone`]: opentide_compile::generate::inflight::held_alone
 fn held_by(record: &DeploymentRecord, platform: &str, tenant: &str, change: ChangeId) -> bool {
-    matches!(
-        record.changes_of(platform, tenant),
-        [only] if (only.forge, only.number) == change
-    )
+    opentide_compile::generate::inflight::held_alone(record, platform, tenant, Some(change))
 }
 
 /// The pull or merge request the run's CI metadata names, as the inflight
 /// id record lists it; `None` when it names none (such a run records
 /// nothing either).
 fn this_change(env: &Env) -> Option<ChangeId> {
-    use opentide_compile::generate::inflight;
     let text = |name: &str| env.get(name).map(str::to_owned);
-    let ci = opentide_compile::git::ci(&text);
-    let event = env
-        .get("GITHUB_EVENT_PATH")
-        .filter(|path| !path.is_empty())
-        .and_then(|path| std::fs::read_to_string(path).ok());
-    let meta = inflight::change(&text, ci, "", event.as_deref(), "");
-    inflight::pull_request(&meta).map(|pull| (pull.forge, pull.number))
+    opentide_compile::generate::inflight::this_change(&text)
 }
 
 /// The inflight id record of *uuid*, in a run that records (*records*).
