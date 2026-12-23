@@ -3029,13 +3029,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "753 diagnostic codes",
+  "message": "754 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 753
+    "codes": 754
   }
 }
 
