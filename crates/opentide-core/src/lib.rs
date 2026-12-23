@@ -5071,9 +5071,9 @@ pub mod codes {
         SIGMA_DUPLICATE_KEY = "sigma_duplicate_key"
             => "A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test.";
         SIGMA_MISSING_ATTRIBUTE = "sigma_missing_attribute"
-            => "A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.";
+            => "A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource` (with a `category`, a `product` or a `service`), `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.";
         SIGMA_ATTRIBUTE_TYPE = "sigma_attribute_type"
-            => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `condition` that is null or not a string, or a `timespan` that is not `<n>[smhdMy]`.";
+            => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is `.inf` or `.nan`, or a `timespan` that is not `<n>[smhdMy]`.";
         SIGMA_UNKNOWN_IDENTIFIER = "sigma_unknown_identifier" suggests Replacement
             => "A Sigma condition names a search identifier the detection does not define.";
         SIGMA_PATTERN_MATCHES_NONE = "sigma_pattern_matches_none"
@@ -5085,7 +5085,7 @@ pub mod codes {
         SIGMA_INVALID_REGEX = "sigma_invalid_regex"
             => "A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).";
         SIGMA_INVALID_CIDR = "sigma_invalid_cidr"
-            => "A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block.";
+            => "A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block, or is one with host bits set (`10.0.0.1/8` for `10.0.0.0/8`).";
         SIGMA_COMPARISON_DECIMAL = "sigma_comparison_decimal"
             => "A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only).";
         SIGMA_AGGREGATION = "sigma_aggregation"

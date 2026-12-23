@@ -368,6 +368,7 @@ mod tests {
                     | "sysdig"
                     | "elastic"
                     | "splunk"
+                    | "sentinel"
                     | "microsoft_defender"
             );
             let deployer = registry

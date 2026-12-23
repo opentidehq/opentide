@@ -311,10 +311,26 @@ impl<'a> Checker<'a> {
     /// (`yara_x_syntax`), naming the construct and the profile.
     fn yara_x_only(&mut self, feature: &str, at: (usize, usize)) {
         if self.ctx.yara_x_syntax == crate::YaraXSyntax::Refused {
-            let who = self.ctx.profile.map_or("this context", Dialect::display);
+            let refused = match self.ctx.profile {
+                Some(profile) => {
+                    let who = profile.display();
+                    let engines = &Catalog::cached().profiles[profile.key()].engines;
+                    match engines.split_last() {
+                        Some((last, rest)) if !rest.is_empty() => format!(
+                            "{who}'s agents refuse: they run YARA {} or {last}",
+                            rest.join(", ")
+                        ),
+                        Some((only, _)) => {
+                            format!("{who}'s agents refuse: they run YARA {only}")
+                        }
+                        None => format!("{who} refuses: its engine is libyara"),
+                    }
+                }
+                None => "this context refuses".to_owned(),
+            };
             self.error(
                 codes::YARA_X_ONLY_SYNTAX,
-                format!("{feature} is YARA-X syntax, and {who} has `yara_x_syntax: refused`: its engine is not known to take it"),
+                format!("{feature} is YARA-X syntax, which {refused}"),
                 at,
             );
         }
@@ -3411,6 +3427,37 @@ mod tests {
             "A percentage in `for … in`",
         ),
     ];
+
+    #[test]
+    fn yara_x_only_syntax_names_the_engines_that_refuse_it() {
+        let source = "rule r { condition: with x = 1 : (x == 1) }";
+        let message = |ctx: &crate::Context| {
+            crate::diagnostics(source, ctx)
+                .into_iter()
+                .filter(|d| d.code == codes::YARA_X_ONLY_SYNTAX)
+                .map(|d| d.message)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            message(&crate::Context::for_profile(Dialect::Harfanglab)),
+            [
+                "The `with` statement is YARA-X syntax, which HarfangLab's agents refuse: they run YARA 4.5, 4.3 or 4.2"
+            ]
+        );
+        assert_eq!(
+            message(&crate::Context::for_profile(Dialect::Bitdefender)),
+            [
+                "The `with` statement is YARA-X syntax, which Bitdefender refuses: its engine is libyara"
+            ]
+        );
+        assert_eq!(
+            message(&crate::Context {
+                profile: None,
+                yara_x_syntax: crate::YaraXSyntax::Refused,
+            }),
+            ["The `with` statement is YARA-X syntax, which this context refuses"]
+        );
+    }
 
     #[test]
     fn a_finding_about_an_expression_holds_the_parentheses_it_starts_in() {

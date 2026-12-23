@@ -17,15 +17,27 @@ use opentide_connectors::connector::{
     Retired, StagedDelete, TenantContext, TimeWindow,
 };
 use opentide_connectors::credentials::Mode as Resolve;
+use opentide_connectors::deploy::adopt::Listing;
 use opentide_connectors::exabeam::{
     self, Action, Exabeam, IdChange, Listings, RuleDeploy, RuleOutcome, Session, deploy_rule,
-    rules_marked,
 };
 use opentide_connectors::pace::{Clock, Pacer};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Platform, Tenant};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+/// The ids `exabeam::rules_marked` finds for a rule with no recorded id.
+async fn rules_marked(
+    session: &Session<'_>,
+    listings: &Listings,
+    uuid: &str,
+) -> Result<Vec<String>, exabeam::Failure> {
+    match exabeam::rules_marked(session, listings, uuid, None).await? {
+        Listing::Complete(ids) => Ok(ids),
+        other => panic!("a whole listing, not {other:?}"),
+    }
+}
 
 const FIRST_ID: &str = "016dbc1d-a727-43df-a143-9546dcc81a5a";
 const NAME: &str = "Password spraying from outside the network";
@@ -2483,10 +2495,7 @@ impl Stand {
 #[tokio::test]
 async fn a_recorded_rule_that_is_gone_adopts_the_one_holding_its_marker() {
     let stand = Stand::start().await;
-    // The gone id's own listed entry (still holding the marker) is excluded.
-    stand
-        .listing(serde_json::json!([held(FIRST_ID), held(ADOPTED_ID)]))
-        .await;
+    stand.listing(serde_json::json!([held(ADOPTED_ID)])).await;
     stand.gone(FIRST_ID).await;
     stand
         .on(
@@ -2518,13 +2527,33 @@ async fn a_recorded_rule_that_is_gone_adopts_the_one_holding_its_marker() {
     );
 }
 
+/// #4507: Exabeam answers 404 for the recorded rule and still lists it, marked
+/// or not: it is not known to be gone, so nothing more is written beside it
+/// and its id is kept.
+#[tokio::test]
+async fn a_recorded_rule_answered_404_that_is_still_listed_fails_the_lookup() {
+    for listed in [held(FIRST_ID), plain(FIRST_ID, "by hand")] {
+        let stand = Stand::start().await;
+        stand
+            .listing(serde_json::json!([listed, held(ADOPTED_ID)]))
+            .await;
+        stand.gone(FIRST_ID).await;
+        let error = stand
+            .platform()
+            .deploy(stand.cx(), &recorded_update())
+            .await
+            .unwrap_err();
+        assert_eq!(error.failure.code, "exabeam_rule_lookup_failed");
+        assert_eq!(error.failure.field("rule_id"), Some(FIRST_ID));
+        assert!(error.partial.is_none());
+        assert_eq!(stand.writes().await, [format!("PUT {RULES}/{FIRST_ID}")]);
+    }
+}
+
 #[tokio::test]
 async fn a_recorded_rule_that_is_gone_and_unmarked_elsewhere_is_created_again() {
     let stand = Stand::start().await;
-    // Only the gone id holds the marker: it is no candidate.
-    stand
-        .listing(serde_json::json!([held(FIRST_ID), plain("a", "x")]))
-        .await;
+    stand.listing(serde_json::json!([plain("a", "x")])).await;
     stand.gone(FIRST_ID).await;
     stand.on("POST", RULES, created()).await;
     let done = stand

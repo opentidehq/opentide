@@ -18,7 +18,7 @@ pub enum YaraXSyntax {
     /// YARA-X's syntax is the language: a raw `.yar` file.
     #[default]
     Allowed,
-    /// The platform's engine is not known to take it: the profile's start.
+    /// The platform's engine is libyara, which refuses it.
     Refused,
 }
 

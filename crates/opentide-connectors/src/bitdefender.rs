@@ -44,7 +44,7 @@ use opentide_compile::bitdefender::{
 use opentide_compile::json::Object;
 use opentide_compile::marker::{self, Marked};
 
-use crate::deploy::adopt::{Sent, Target};
+use crate::deploy::adopt::{self, Sent, Target, looks_up_gone};
 use crate::deploy::listing::{ListedRule, Listings, Moment};
 use opentide_schema::objects::platform::bitdefender::Kind as RuleKind;
 use serde::Deserialize;
@@ -825,6 +825,38 @@ struct Lookup<'s> {
 }
 
 impl Lookup<'_> {
+    /// What the seam's lookup read ([`adopt::Listing`]): as [`Lookup::ids`], and
+    /// [`adopt::Listing::StillListed`] when the tenant still lists *gone*, the
+    /// recorded id it answered not found ([`Listings::proving`]).
+    async fn listing(
+        &self,
+        client: &Client<'_>,
+        gone: Option<&str>,
+    ) -> Result<Result<adopt::Listing, String>, CallError> {
+        let load = || list_marked_calls(client);
+        let listing = self.marked.proving(client.tenant(), gone, load).await;
+        Ok(match rule_or_tenant(listing)? {
+            Ok(Some(listing)) => Ok(adopt::Listing::Complete(self.marked_in(&listing))),
+            Ok(None) => Ok(adopt::Listing::StillListed),
+            Err(reason) => Err(unlisted(client, &reason)),
+        })
+    }
+
+    /// The ids of the rules of *listing* that carry the marker, in order,
+    /// each once, but the ids bound to other rules.
+    fn marked_in(&self, listing: &[Listed]) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for rule in listing {
+            if rule.uuids.iter().any(|uuid| uuid == self.uuid)
+                && !self.bound.contains(&rule.id)
+                && !ids.contains(&rule.id)
+            {
+                ids.push(rule.id.clone());
+            }
+        }
+        ids
+    }
+
     /// The ids of the rules that carry the marker, in listing order, each
     /// once, but the ids bound to other rules; `Ok(Err)` is a listing that
     /// failed for the rule, `Err` the tenant's failure. The run's listing is
@@ -836,22 +868,8 @@ impl Lookup<'_> {
         since: Option<Moment>,
     ) -> Result<Result<Vec<String>, String>, CallError> {
         Ok(match marked_listing(self.marked, client, since).await? {
-            Ok(listing) => {
-                let mut ids: Vec<String> = Vec::new();
-                for rule in listing.iter() {
-                    if rule.uuids.iter().any(|uuid| uuid == self.uuid)
-                        && !self.bound.contains(&rule.id)
-                        && !ids.contains(&rule.id)
-                    {
-                        ids.push(rule.id.clone());
-                    }
-                }
-                Ok(ids)
-            }
-            Err(reason) => Err(format!(
-                "the GravityZone rules of tenant {:?} could not be listed ({reason})",
-                client.tenant()
-            )),
+            Ok(listing) => Ok(self.marked_in(&listing)),
+            Err(reason) => Err(unlisted(client, &reason)),
         })
     }
 
@@ -873,6 +891,14 @@ impl Lookup<'_> {
     }
 }
 
+/// Why the rule cannot be looked up: the tenant's rules could not be listed.
+fn unlisted(client: &Client<'_>, reason: &str) -> String {
+    format!(
+        "the GravityZone rules of tenant {:?} could not be listed ({reason})",
+        client.tenant()
+    )
+}
+
 /// The run's listing of the tenant's marked rules, listed now when there is
 /// none, or none begun after *since*: `Ok(Err)` is a listing that failed for
 /// the rule, `Err` the tenant's failure. Neither is kept, and the listing
@@ -887,7 +913,13 @@ async fn marked_listing(
         Some(since) => marked.after(client.tenant(), since, load).await,
         None => marked.get(client.tenant(), load).await,
     };
-    match listing {
+    rule_or_tenant(listing)
+}
+
+/// *listed*, a listing's failure told apart: `Ok(Err)` the rule's, `Err` the
+/// tenant's.
+fn rule_or_tenant<T>(listed: Result<T, ListError>) -> Result<Result<T, String>, CallError> {
+    match listed {
         Ok(listing) => Ok(Ok(listing)),
         Err(ListError::Call(CallError::Api(error))) => Ok(Err(error.to_string())),
         Err(ListError::Call(error)) => Err(error),
@@ -1193,10 +1225,16 @@ async fn recreate(
     create(client, rule, outcome, None).await
 }
 
+/// A lookup by marker that did not read (*message*), as a rule's failure:
+/// nothing is written.
+fn unread(message: String, located: impl Fn(DeployFailure) -> DeployFailure) -> DeployError {
+    DeployError::rule(located(DeployFailure::new(RULE_LOOKUP_FAILED, message)))
+}
+
 /// The listing of a request whose UUID names no marker: an adoption must
 /// be looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written;
 /// any other request has nothing to find.
-fn unmarked(request: &DeployRequest) -> Result<crate::deploy::adopt::Listing, DeployFailure> {
+fn unmarked(request: &DeployRequest) -> Result<adopt::Listing, DeployFailure> {
     if request.adopt {
         return Err(DeployFailure::new(
             RULE_LOOKUP_FAILED,
@@ -1206,7 +1244,7 @@ fn unmarked(request: &DeployRequest) -> Result<crate::deploy::adopt::Listing, De
             ),
         ));
     }
-    Ok(crate::deploy::adopt::Listing::Complete(Vec::new()))
+    Ok(adopt::Listing::Complete(Vec::new()))
 }
 
 impl Lookup<'_> {
@@ -1228,7 +1266,8 @@ impl Lookup<'_> {
 /// rule created (*addressed* is `None`) is noted under its marker, so the
 /// rest of the run finds it; the rule *addressed*, when it was deleted or
 /// found gone, is dropped, so the rest of the run never addresses it (a
-/// delete then a create of the same rule on one SDK connection, #4323).
+/// delete then a create of the same rule on one SDK connection, #4323). One
+/// the seam is about to look up is left for that lookup to judge (#4507).
 fn noted(
     sent: &Result<Sent, DeployError>,
     request: &DeployRequest,
@@ -1242,7 +1281,20 @@ fn noted(
                 lookup.created(id);
             }
         }
-        (Some(id), Ok(Sent::Gone(_))) => marked.forget(tenant, id),
+        (Some(id), Ok(Sent::Gone(_))) => {
+            if lookup.is_none() || !looks_up_gone(request, id) {
+                marked.forget(tenant, id);
+            }
+        }
+        // The rule addressed was gone, and created again under a new id by a
+        // request the seam does not look up.
+        (Some(id), Ok(Sent::Done(done))) if matches!(&done.id_change, Some(IdChange::Record(new)) if new != id) =>
+        {
+            marked.forget(tenant, id);
+            if let (Some(IdChange::Record(new)), Some(lookup)) = (&done.id_change, lookup) {
+                lookup.created(new);
+            }
+        }
         (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
             marked.forget(tenant, id);
         }
@@ -1559,18 +1611,16 @@ impl Bitdefender {
                 bound: &request.bound_elsewhere,
                 seam: request.adopt || request.uuid.is_some(),
             });
-            let find = || async {
-                let Some(lookup) = &lookup else {
-                    return unmarked(request)
-                        .map_err(|failure| DeployError::rule(located(failure)));
-                };
-                match lookup.ids(&client, None).await {
-                    Ok(Ok(ids)) => Ok(crate::deploy::adopt::Listing::Complete(ids)),
-                    Ok(Err(message)) => Err(DeployError::rule(located(DeployFailure::new(
-                        RULE_LOOKUP_FAILED,
-                        message,
-                    )))),
-                    Err(error) => Err(tenant_failure(tenant_error(error, tenant))),
+            let find = |gone: Option<String>| {
+                let (lookup, client) = (&lookup, &client);
+                async move {
+                    let Some(lookup) = lookup else {
+                        return unmarked(request)
+                            .map_err(|failure| DeployError::rule(located(failure)));
+                    };
+                    let read = lookup.listing(client, gone.as_deref()).await;
+                    read.map_err(|error| tenant_failure(tenant_error(error, tenant)))?
+                        .map_err(|message| unread(message, located))
                 }
             };
             // A create after the recorded rule answered gone (row 3b) is the
