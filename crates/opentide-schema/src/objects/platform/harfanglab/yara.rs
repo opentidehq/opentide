@@ -399,20 +399,31 @@ pub fn is_known_os(name: &str) -> bool {
     OS_FILE_CONTEXT.iter().any(|(known, _)| *known == name)
 }
 
+/// The systems the decomposed form's `meta.os` values name, in order: each value split at its
+/// commas, as HarfangLab reads a comma-joined meta `os` (harfanglab-1.0 1.38, #4600), so
+/// `'Windows,Linux'` names `Windows` and `Linux`, and `'Windows,'` an empty system after `Windows`.
+#[must_use]
+pub fn os_systems<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    values
+        .into_iter()
+        .flat_map(|value| value.split(','))
+        .collect()
+}
+
 /// Why harfanglab-1.0 1.21 refuses the decomposed form's `meta.os` (`harfanglab_yara_os`), the
-/// systems as written: a list written empty (`empty_list`), a value that is not a known system
-/// ([`is_known_os`]; one with a comma is told to be a list, #4372), or a system named twice.
-/// `None` when it is valid.
+/// systems it names ([`os_systems`]): a list written empty (`empty_list`), a system that is not
+/// known ([`is_known_os`]; one with a blank beside a comma is told to drop it, 1.38, #4600), or a
+/// system named twice. `None` when it is valid.
 #[must_use]
 pub fn os_problem(systems: &[&str], empty_list: bool) -> Option<String> {
     if empty_list {
         return Some("meta.os is an empty list".to_owned());
     }
     if let Some(name) = systems.iter().find(|name| !is_known_os(name)) {
-        let hint = if name.contains(',') {
-            "; write several systems as a list, as in [Windows, Linux]"
-        } else {
+        let hint = if name.trim() == *name {
             ""
+        } else {
+            "; join several systems with commas and no blanks, as in Windows,Linux"
         };
         return Some(format!(
             "meta.os {} is not Windows, MacOS or Linux{hint}",
@@ -464,13 +475,13 @@ pub fn decomposed_context(contexts: &[String], os: &[&str]) -> String {
         .join(",")
 }
 
-/// The systems a `meta.os` *node* names: one string, or the strings of a
+/// The systems a `meta.os` *node* names ([`os_systems`]): one string's, or each string's of a
 /// list, in order; nothing for any other value.
 #[must_use]
 pub fn os_names(os: Option<Node<'_>>) -> Vec<&str> {
     match os.map(|os| (os, os.value())) {
-        Some((os, Value::Str(_))) => os.as_str().into_iter().collect(),
-        Some((_, Value::Seq(items))) => items.iter().filter_map(|item| item.as_str()).collect(),
+        Some((os, Value::Str(_))) => os_systems(os.as_str()),
+        Some((_, Value::Seq(items))) => os_systems(items.iter().filter_map(|item| item.as_str())),
         _ => Vec::new(),
     }
 }
@@ -549,14 +560,10 @@ pub fn block_codes(block: Node<'_>) -> BTreeSet<&'static str> {
         // A value that is not a string is the schema check's type error.
         if let Some(os) = entry(meta, "os") {
             let problem = match os.value() {
-                Value::Seq(systems) => {
-                    let names: Vec<&str> = systems
-                        .iter()
-                        .filter_map(|system| system.as_str())
-                        .collect();
-                    os_problem(&names, systems.is_empty())
-                }
-                _ => os.as_str().and_then(|name| os_problem(&[name], false)),
+                Value::Seq(values) => os_problem(&os_names(Some(os)), values.is_empty()),
+                _ => os
+                    .as_str()
+                    .and_then(|_| os_problem(&os_names(Some(os)), false)),
             };
             if problem.is_some() {
                 found.insert(codes::YARA_OS);
@@ -848,21 +855,33 @@ mod tests {
 
     #[test]
     fn block_codes_refuse_an_os_that_is_not_a_known_system() {
-        // #4372, harfanglab-1.0 1.21: each value, alone or in a list, is one of three systems.
+        // #4372, harfanglab-1.0 1.21: each system, alone or in a list, is one of three. A value
+        // may join several with commas, as HarfangLab reads it (1.38, #4600).
         let meta = |meta: &str| block(&format!("yara: {{condition: x, meta: {meta}}}"));
-        for os in ["Windows", "MacOS", "Linux", "[Windows, MacOS, Linux]"] {
+        for os in [
+            "Windows",
+            "MacOS",
+            "Linux",
+            "[Windows, MacOS, Linux]",
+            "'Windows,Linux'",
+            "'Linux,MacOS,Windows'",
+            "['Windows,Linux', MacOS]",
+        ] {
             assert!(meta(&format!("{{os: {os}}}")).is_empty(), "{os}");
         }
         for os in [
             "Plan9",
             "''",
-            "'Windows,Linux'",
             "windows",
             "macOS",
             "LINUX",
             "[Windows, Plan9]",
             "[linux]",
-            "['Windows,Linux']",
+            "'Windows,Plan9'",
+            "'Windows, Linux'",
+            "'Windows,'",
+            "'Windows,Windows'",
+            "['Windows,Linux', Linux]",
         ] {
             assert_eq!(
                 meta(&format!("{{os: {os}}}")),
@@ -885,13 +904,32 @@ mod tests {
             os_problem(&["Plan9"], false).as_deref(),
             Some("meta.os \"Plan9\" is not Windows, MacOS or Linux")
         );
+        // harfanglab-1.0 1.38 (#4600): the systems a comma-joined value names are each checked.
+        assert_eq!(os_problem(&os_systems(["Windows,Linux"]), false), None);
         assert_eq!(
-            os_problem(&["Windows,Linux"], false).as_deref(),
+            os_problem(&os_systems(["Windows,Plan9"]), false).as_deref(),
+            Some("meta.os \"Plan9\" is not Windows, MacOS or Linux")
+        );
+        assert_eq!(
+            os_problem(&os_systems(["Windows, Linux"]), false).as_deref(),
             Some(
-                "meta.os \"Windows,Linux\" is not Windows, MacOS or Linux; write several systems \
-                 as a list, as in [Windows, Linux]"
+                "meta.os \" Linux\" is not Windows, MacOS or Linux; join several systems with \
+                 commas and no blanks, as in Windows,Linux"
             )
         );
+        assert_eq!(
+            os_problem(&os_systems(["Windows,"]), false).as_deref(),
+            Some("meta.os \"\" is not Windows, MacOS or Linux")
+        );
+        assert_eq!(
+            os_problem(&os_systems(["Windows,Linux", "Linux"]), false).as_deref(),
+            Some("meta.os names Linux twice")
+        );
+        assert_eq!(
+            os_systems(["MacOS", "Windows,Linux"]),
+            ["MacOS", "Windows", "Linux"]
+        );
+        assert_eq!(os_systems([",Linux"]), ["", "Linux"]);
         assert_eq!(
             os_problem(&["Linux", "Windows", "Linux"], false).as_deref(),
             Some("meta.os names Linux twice")
@@ -923,6 +961,11 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(names("os: Linux"), ["Linux"]);
+        assert_eq!(names("os: 'Windows,Linux'"), ["Windows", "Linux"]);
+        assert_eq!(
+            names("os: [MacOS, 'Linux,Windows']"),
+            ["MacOS", "Linux", "Windows"]
+        );
         assert_eq!(names("os: [Windows, 3, MacOS]"), ["Windows", "MacOS"]);
         assert!(names("os: 3").is_empty());
         assert!(names("other: 3").is_empty());

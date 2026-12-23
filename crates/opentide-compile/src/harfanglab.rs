@@ -655,14 +655,9 @@ fn yara(
 fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
     use opentide_schema::objects::platform::harfanglab::HarfangLabYaraOs;
     let meta = yara.meta.as_ref().filter(|_| yara.signature.is_none())?;
-    let (systems, empty_list) = match &meta.os {
-        HarfangLabYaraOs::One(name) => (vec![name.as_str()], false),
-        HarfangLabYaraOs::Several(names) => (
-            names.iter().map(String::as_str).collect::<Vec<_>>(),
-            names.is_empty(),
-        ),
-    };
-    if let Some(problem) = yara_meta::os_problem(&systems, empty_list) {
+    // Each value names the systems it joins with commas (harfanglab-1.0 1.38, #4600).
+    let empty_list = matches!(&meta.os, HarfangLabYaraOs::Several(names) if names.is_empty());
+    if let Some(problem) = yara_meta::os_problem(&meta.os.names(), empty_list) {
         return Some(
             CompileError::new(
                 CompileCode::InvalidValue,
@@ -1480,6 +1475,41 @@ mod tests {
         );
     }
 
+    /// harfanglab-1.0 1.38 (#4600): a HarfangLab 6.3.25 tenant reads a comma-joined meta `os` as
+    /// several systems, so `os: 'Windows,Linux'` deploys what `os: [Windows, Linux]` does, `file`
+    /// rewritten to each system's file context; 1.21 refused it, and before that it left `file`.
+    #[test]
+    fn a_comma_joined_os_deploys_as_the_list_of_its_systems() {
+        let content = |os: &str| {
+            decomposed_content(
+                &format!(
+                    "      meta:\n        context: [memory, file]\n        os: {os}\n      \
+                     condition: 'true'\n"
+                ),
+                "",
+            )
+        };
+        let list = content("[Windows, Linux]");
+        assert!(
+            list.contains(
+                "\n        context = \"memory,file.pe,file.elf\"\n        os = \"Windows,Linux\"\n"
+            ),
+            "{list}"
+        );
+        for os in [
+            "'Windows,Linux'",
+            "Windows,Linux",
+            "['Windows,Linux']",
+            "[Windows, Linux]",
+        ] {
+            assert_eq!(content(os), list, "{os}");
+        }
+        assert!(
+            content("[MacOS, 'Linux,Windows']")
+                .contains("context = \"memory,file.macho,file.elf,file.pe\"\n        os = \"MacOS,Linux,Windows\"\n")
+        );
+    }
+
     #[test]
     fn a_numeric_score_is_written_as_it_is_and_a_word_by_the_table() {
         // #4222: a number is the meta score; a known word overrides the severity's;
@@ -1531,9 +1561,20 @@ mod tests {
             ("        os: Plan9\n", "harfanglab_yara_os", "os"),
             ("        os: ''\n", "harfanglab_yara_os", "os"),
             ("        os: windows\n", "harfanglab_yara_os", "os"),
+            // harfanglab-1.0 1.38 (#4600): each system a comma-joined value names is checked.
             (
-                "        os: 'Windows,Linux'\n",
-                "write several systems as a list",
+                "        os: 'Windows,Plan9'\n",
+                r#""Plan9" is not Windows"#,
+                "os",
+            ),
+            (
+                "        os: 'Windows,Windows'\n",
+                "names Windows twice",
+                "os",
+            ),
+            (
+                "        os: 'Windows, Linux'\n",
+                "with commas and no blanks",
                 "os",
             ),
             (

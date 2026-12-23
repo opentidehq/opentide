@@ -377,12 +377,13 @@ pub enum HarfangLabYaraOs {
 }
 
 impl HarfangLabYaraOs {
-    /// The systems, in the order written.
+    /// The systems, in the order written: each value split at its commas
+    /// ([`yara::os_systems`], harfanglab-1.0 1.38).
     #[must_use]
     pub fn names(&self) -> Vec<&str> {
         match self {
-            Self::One(name) => vec![name.as_str()],
-            Self::Several(names) => names.iter().map(String::as_str).collect(),
+            Self::One(name) => yara::os_systems([name.as_str()]),
+            Self::Several(names) => yara::os_systems(names.iter().map(String::as_str)),
         }
     }
 }
@@ -414,8 +415,9 @@ pub struct HarfangLabYaraMeta {
     /// `Windows` → `file.pe`, `MacOS` → `file.macho`, `Linux` → `file.elf`, so `os: [Windows,
     /// Linux]` writes `file.pe,file.elf`. Other context values are kept in place.
     pub context: Vec<String>,
-    /// `Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to
-    /// meta `os`, a list joined with commas (`os = "Windows,Linux"`).
+    /// `Windows`, `MacOS`, or `Linux`, or a non-empty list of them; a value may join several with
+    /// commas and no blanks (`'Windows,Linux'`), as HarfangLab reads it. No system twice. Written to
+    /// meta `os`, the systems joined with commas (`os = "Windows,Linux"`).
     pub os: HarfangLabYaraOs,
     /// Architectures, joined with commas.
     #[serde(default, skip_serializing_if = "Option::is_none")]

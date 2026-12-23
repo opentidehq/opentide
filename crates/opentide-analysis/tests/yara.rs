@@ -336,6 +336,22 @@ fn signature_under_each_profile() {
             ),
         ]
     );
+    // #4600: a HarfangLab 6.3.25 tenant refuses YARA-X's `with`, so a HarfangLab signature that
+    // uses it is the error `yara_x_only_syntax`, as the profile's `yara_x_syntax: refused` has it.
+    let with =
+        "rule a {\n  meta:\n    context = \"file\"\n  condition:\n    with n = 1 : (n == 1)\n}";
+    let found = analyse(&sig("harfanglab", with));
+    let x_only: Vec<_> = found
+        .iter()
+        .filter(|d| d.code == "yara_x_only_syntax")
+        .collect();
+    assert_eq!(x_only.len(), 1, "{found:?}");
+    assert_eq!(x_only[0].severity, opentide_core::Severity::Error);
+    assert!(
+        x_only[0].message.contains("`with`"),
+        "{}",
+        x_only[0].message
+    );
     // A blank signature holds no rule to analyse: `yara_empty_signature` is
     // the block's, which the HarfangLab and Bitdefender rows that model
     // `signature` bring.
@@ -423,6 +439,31 @@ fn decomposed_assembly_is_what_deploy_writes() {
         "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"attack.t1059;cmd\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}"
     );
     assert_eq!(yara(DEPLOYED_RULE), []);
+}
+
+/// #4600, harfanglab-1.0 1.38: a comma-joined `os` names the systems it joins, as HarfangLab
+/// reads it, so the editor assembles what deploy writes: `file` as each system's file context,
+/// the same as the list.
+#[test]
+fn a_comma_joined_os_is_assembled_as_the_list_of_its_systems() {
+    let assembled = |os: &str| {
+        let source = DEPLOYED_RULE.replace("        os: Windows\n", &format!("        os: {os}\n"));
+        opentide_analysis::tide::extract_injections(&source)
+            .into_iter()
+            .find(|q| q.language == opentide_core::LanguageId::Yara)
+            .expect("a YARA injection")
+            .inner
+    };
+    let list = assembled("[Windows, Linux]");
+    for os in ["'Windows,Linux'", "Windows,Linux", "['Windows,Linux']"] {
+        assert_eq!(assembled(os), list, "{os}");
+    }
+    assert!(
+        list.contains(
+            "        context = \"file.pe,file.elf,memory\"\n        os = \"Windows,Linux\"\n"
+        ),
+        "{list}"
+    );
 }
 
 /// #4222: several systems, a numeric score and no `strings` are assembled as deploy writes

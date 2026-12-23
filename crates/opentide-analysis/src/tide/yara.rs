@@ -33,7 +33,7 @@ use opentide_core::tree::{Node, NodeRef, Value};
 use opentide_core::yara::escape_string as escape;
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, codes};
 use opentide_schema::objects::platform::harfanglab::yara::{
-    derived_rule_name, file_context, rule_name_problem,
+    derived_rule_name, file_context, os_systems, rule_name_problem,
 };
 
 /// harfanglab-1.0 `SCORE_OVERRIDE_MAP`.
@@ -878,14 +878,15 @@ impl Assembly<'_> {
                 ";",
             );
         }
-        // `meta.os`: one system, or a list of them (harfanglab-1.0 1.14, #4222).
+        // `meta.os`: one system, or a list of them (harfanglab-1.0 1.14, #4222), each value
+        // naming the systems it joins with commas (1.38, #4600).
         let os_path = meta_field("os");
         let os_items = self.items(&strs(&os_path));
         let os = self.scalar(&strs(&os_path));
         let os_names: Vec<&str> = if os_items.is_empty() {
-            os.iter().map(|(text, _)| text.as_str()).collect()
+            os_systems(os.iter().map(|(text, _)| text.as_str()))
         } else {
-            os_items.iter().map(|item| item.text.as_str()).collect()
+            os_systems(os_items.iter().map(|item| item.text.as_str()))
         };
         let file = file_context(&os_names);
         let context_path = meta_field("context");
