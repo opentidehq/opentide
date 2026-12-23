@@ -366,6 +366,7 @@ mod tests {
                     | "datadog"
                     | "exabeam"
                     | "sysdig"
+                    | "splunk"
             );
             let deployer = registry
                 .get(platform)

@@ -119,6 +119,21 @@ impl Reply {
             )
     }
 
+    /// [`Reply::object_missing`], said in JSON (`output_mode=json`): HTTP
+    /// 404 and a `messages` entry whose `text` is Splunk's not-found.
+    fn object_missing_json(&self) -> bool {
+        self.answer.status == 404
+            && self.answer.json().is_some_and(|body| {
+                matches!(body.get("messages"), Some(Json::Array(messages))
+                if messages.iter().any(|message| {
+                    message
+                        .get("text")
+                        .and_then(Json::as_str)
+                        .is_some_and(|text| text.starts_with(NOT_FOUND))
+                }))
+            })
+    }
+
     /// The error a failed answer is for a call that is not about one saved
     /// search: a `401` refuses the token and a `403` the account's rights, so
     /// the tenant ([`ConnectorError::Authentication`], `authentication_failed`),
@@ -1915,6 +1930,29 @@ impl Prober for Splunk {
 }
 
 impl Deployer for Splunk {
+    /// A closed change's staging copy (splunk 1.7, retiring a closed pull
+    /// request): the saved search of the recorded name, in the tenant's app,
+    /// read with `output_mode=json`, then deleted only when its description's
+    /// last non-empty line is `opentide rule <uuid>`, the rule's marker.
+    /// Splunk's own not-found, to the read or the delete, is gone.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or is not that saved search, or a `DELETE` Splunk
+    /// refuses (the rule's failure: the caller keeps the binding); a refused
+    /// token or a connection that fails (the tenant's).
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a crate::connector::StagedDelete,
+    ) -> BoxFuture<'a, Result<crate::connector::Retired, crate::connector::DeployError>> {
+        Box::pin(Self::retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+
     /// The tenant's address, app and token: nothing is sent.
     fn open<'a>(
         &'a self,
@@ -2254,6 +2292,108 @@ impl crate::connector::Auditor for Splunk {
             Ok(audit_held_with(request, held.as_ref(), &inherited))
         })
     }
+}
+
+impl Splunk {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        cx: TenantContext<'_>,
+        request: &crate::connector::StagedDelete,
+    ) -> Result<crate::connector::Retired, crate::connector::DeployError> {
+        use crate::connector::Retired;
+        let tenant = cx.tenant.label.tenant.as_str();
+        let name = request.id();
+        let namespace = Self::namespace(cx)?;
+        if name.trim().is_empty() {
+            return Ok(Retired::Left(
+                "an empty saved-search name is not a Splunk staging copy".to_owned(),
+            ));
+        }
+        let path = format!("{namespace}{SAVED_SEARCHES}{}", entity_name(name));
+        let read = Self::send(
+            cx,
+            crate::transport::Method::GET,
+            &format!("{path}?output_mode=json"),
+            None,
+        )
+        .await?;
+        if read.object_missing_json() || read.object_missing() {
+            return Ok(Retired::Gone);
+        }
+        read.log_failure();
+        if read.failed() {
+            return Err(refused_call(cx, &read).into());
+        }
+        // A `200` that is not this saved search (a proxy's `{}`, another
+        // name, no `content`) proves nothing: nothing is deleted on it.
+        let Some(description) = retired_description(&read.answer, name) else {
+            return Err(ConnectorError::refused(
+                PLATFORM,
+                tenant,
+                Some(read.answer.status),
+                format!(
+                    "Splunk's answer for the saved search {name:?} in {namespace} is not that \
+                     saved search; it is left for the next run"
+                ),
+                None,
+            )
+            .into());
+        };
+        let marker = format!(
+            "{}{}",
+            opentide_compile::splunk::RULE_MARKER,
+            request.uuid()
+        );
+        let last = description
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty());
+        if last != Some(marker.as_str()) {
+            return Ok(Retired::Left(format!(
+                "the saved search {name:?} in {namespace} of tenant {tenant:?} does not carry \
+                 its rule's marker, {marker:?}, as its description's last line: not proven \
+                 opentide's"
+            )));
+        }
+        let deleted = Self::send(cx, crate::transport::Method::DELETE, &path, None).await?;
+        if deleted.object_missing() || deleted.object_missing_json() {
+            return Ok(Retired::Gone);
+        }
+        deleted.log_failure();
+        if deleted.failed() {
+            return Err(refused_call(cx, &deleted).into());
+        }
+        Ok(Retired::Deleted)
+    }
+}
+
+/// The description of the saved search *name* that *answer*
+/// (`output_mode=json`) holds, empty when it has none (which carries no
+/// marker); `None` when the
+/// answer is not that saved search (not an object whose `entry` holds
+/// exactly one item, named *name* exactly, with a `content` object).
+fn retired_description(answer: &Answer, name: &str) -> Option<String> {
+    let body = answer.json()?;
+    let Some(Json::Array(entries)) = body.get("entry") else {
+        return None;
+    };
+    let [entry] = entries.as_slice() else {
+        return None;
+    };
+    if entry.get("name").and_then(Json::as_str) != Some(name) {
+        return None;
+    }
+    let Some(Json::Object(content)) = entry.get("content") else {
+        return None;
+    };
+    Some(
+        content
+            .get("description")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    )
 }
 
 #[cfg(test)]
