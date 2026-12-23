@@ -683,13 +683,14 @@ When the checkout's shard holds another id for a binding the commit changed, the
 The inflight records a pull-request run publishes (`.opentide/inflight/deployment/`, `.opentide/inflight/sysdig-falco/`, `.opentide/inflight/splunk-macros/`) are replayed too, per binding and per change, as the staging job needs when its publish meets a record another run changed (deployment-state "Concurrency"):
 
 - a change the commit added or updated joins the checkout's list; a change on both sides keeps the newer `version`, then `recorded_at`, and stays `merged` if either side says so. A change the commit's parent held that the checkout no longer holds stays out: another run (a retire, a fold) removed it;
-- a change the commit removed is removed, and a binding left with no change is removed;
-- a binding the commit set to another id takes it. When the checkout holds a third id there, the commit's is kept, the other moves to the record's `duplicates` (one already under `displaced` stays there), and a `deployment_state_conflict <record> <platform>/<tenant>: kept "<id>", the default branch had "<id>" (moved to duplicates)` line is printed; a Sysdig Falco entry names its `<kind>/<name>`. A Splunk macro has no id: an entry the commit changed takes the commit's sharing;
+- a change the commit removed is removed, and a binding left with no change is removed. When the checkout still binds an id there, that id moves to `duplicates`, for the staging cleanup to delete, unless the commit itself took it out of its record (a retire deleted it);
+- a binding the commit set to another id takes it, with the commit's changes even when another run (a fold) removed them all. When the checkout holds a third id there, the commit's is kept, the other moves to the record's `duplicates` (one already under `displaced` stays there), and a `deployment_state_conflict <record> <platform>/<tenant>: kept "<id>", the default branch had "<id>" (moved to duplicates)` line is printed; a Sysdig Falco entry names its `<kind>/<name>`;
+- a binding whose id the commit kept, changing only what the record holds beside it (a Sysdig rule's policies, a Falco entry's version, a Splunk macro's sharing), takes the commit's values while the checkout binds the same id; a checkout bound to another id keeps its own, with no conflict;
 - an id the commit added to `displaced` or `duplicates` is added, one it took out is taken out, and neither list keeps the id the binding holds.
 
 A record side that does not read fails the command (exit `1`); nothing is guessed.
 
-`--json` returns `state_commit`, `written` and `removed` (shard paths), and `conflicts`, with their counts under `summary`. It exits `0` after a replay, conflicts included, and `1` when git cannot read the commit or a shard does not parse. Through 1.0.0-rc.5 the command was hidden from `--help` and printed one line of text whatever the output mode.
+`--json` returns `state_commit`, `written` and `removed` (the paths of the shards and inflight records), and `conflicts`, with their counts under `summary`. It exits `0` after a replay, conflicts included, and `1` when git cannot read the commit or a shard or record does not parse. Through 1.0.0-rc.5 the command was hidden from `--help` and printed one line of text whatever the output mode.
 
 ### deploy retire-staging
 

@@ -1,6 +1,7 @@
 //! The record replay: each rule of deployment-state "Concurrency" (publishing
 //! merges per binding), and the merge's properties.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use proptest::prelude::*;
@@ -301,6 +302,112 @@ fn a_sysdig_binding_keeps_its_object_and_its_duplicate_loses_the_replacement() {
     DeploymentRecord::from_file(&fs, &path, None).unwrap();
 }
 
+#[test]
+fn a_rebind_the_fold_raced_keeps_the_new_id_with_the_runs_changes() {
+    // The fold took 100 (change 1 merged) while this run recreated the rule
+    // as 300 for change 1: 300 is held by no other record.
+    let base = bound(S1, "100", &[change(1)]);
+    let ours = bound(S1, "300", &[at(1, 2, 5)]);
+    let mut tip = record();
+    let conflicts = replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert!(conflicts.is_empty());
+    assert_eq!(tip.get(S1, T), Some("300"));
+    assert_eq!(tip.changes_of(S1, T), [at(1, 2, 5)]);
+}
+
+#[test]
+fn a_rebind_whose_changes_the_tip_lost_keeps_both_ids() {
+    // The run dropped change 2 and rebound to 300 for change 1; another run
+    // folded change 1 and rebound to 200 for change 2.
+    let base = bound(S1, "100", &[change(1), change(2)]);
+    let ours = bound(S1, "300", &[change(1)]);
+    let mut tip = bound(S1, "200", &[change(2)]);
+    let conflicts = replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+    assert_eq!(tip.get(S1, T), Some("300"));
+    assert_eq!(numbers(tip.changes_of(S1, T)), [1]);
+    assert_eq!(tip.duplicates[S1][T], [json!("200")]);
+}
+
+#[test]
+fn a_binding_the_run_retired_sets_aside_the_tips_other_id() {
+    // The run (a retire) removed change 1's binding to 100; another run of
+    // change 1 had rebound it to 200, which the retire did not delete.
+    let base = bound(S1, "100", &[change(1)]);
+    let mut tip = bound(S1, "200", &[change(1)]);
+    let conflicts = replay_deployment(&base, &record(), &mut tip, PATH).unwrap();
+    assert!(conflicts.is_empty());
+    assert_eq!(tip.get(S1, T), None);
+    assert_eq!(tip.duplicates[S1][T], [json!("200")]);
+}
+
+#[test]
+fn a_binding_both_sides_emptied_is_set_aside() {
+    // Each side's retire removed one closed change and left the rule, which
+    // the other change still held; together they removed every change.
+    let base = bound(S1, "200", &[change(2), change(3), change(4)]);
+    let ours = bound(S1, "200", &[change(3)]);
+    let mut tip = bound(S1, "200", &[change(4)]);
+    let conflicts = replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert!(conflicts.is_empty());
+    assert_eq!(tip.get(S1, T), None);
+    assert_eq!(tip.duplicates[S1][T], [json!("200")]);
+}
+
+#[test]
+fn an_id_the_run_retired_is_not_set_aside_again() {
+    // The run deleted its duplicate 100 and bound 200; the tip binds 100.
+    let mut base = record();
+    base.set_duplicates(S1, T, vec![json!("100")]).unwrap();
+    let ours = bound(S1, "200", &[change(4)]);
+    let mut tip = bound(S1, "100", &[change(3)]);
+    let conflicts = replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+    assert_eq!(tip.get(S1, T), Some("200"));
+    assert!(tip.duplicates.is_empty(), "{:?}", tip.duplicates);
+    let once = tip.clone();
+    replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert_eq!(tip, once);
+}
+
+fn sysdig_bound(id: &str, policies: Vec<i64>, changes: &[Change]) -> DeploymentRecord {
+    use crate::state::sysdig::{Recorded, SysdigBinding};
+    let mut record = record();
+    for change in changes {
+        record
+            .bind_sysdig(
+                T,
+                &SysdigBinding::new(id.to_owned(), Recorded::new("rule", policies.clone())),
+                change.clone(),
+            )
+            .unwrap();
+    }
+    record
+}
+
+#[test]
+fn a_sysdig_policy_change_is_no_rebind_of_the_tips_other_id() {
+    // The run changed only 100's policies; another run rebound to 200.
+    let base = sysdig_bound("100", vec![1], &[change(1)]);
+    let ours = sysdig_bound("100", vec![1, 2], &[change(1), change(3)]);
+    let mut tip = sysdig_bound("200", vec![1], &[change(2)]);
+    let conflicts = replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+    let held = tip.sysdig_binding(T).unwrap();
+    assert_eq!(
+        (held.id.as_str(), held.recorded.policies.clone()),
+        ("200", vec![1])
+    );
+    assert_eq!(numbers(tip.changes_of(S1_SYSDIG, T)), [2, 3]);
+    assert!(tip.duplicates.is_empty(), "{:?}", tip.duplicates);
+    // The same id on every side: the run's policies are set.
+    let mut tip = sysdig_bound("100", vec![1], &[change(1), change(2)]);
+    replay_deployment(&base, &ours, &mut tip, PATH).unwrap();
+    assert_eq!(tip.sysdig_binding(T).unwrap().recorded.policies, vec![1, 2]);
+}
+
+const S1_SYSDIG: &str = sysdig::PLATFORM;
+
 // --- the name-keyed records ---
 
 fn falco(entries: &[(&str, &str, &[u64])]) -> FalcoRecord {
@@ -345,6 +452,43 @@ fn a_falco_entry_bound_to_two_ids_keeps_this_runs_and_lists_the_other() {
     assert_eq!(numbers(&tip.get(&key("m")).unwrap().changes), [1, 2]);
     assert_eq!(tip.get(&key("n")).unwrap().id, "9");
     assert_eq!(tip.duplicates, [FalcoId::new(key("m"), "8")]);
+}
+
+fn versioned(name: &str, id: &str, version: u64, changes: &[u64]) -> FalcoRecord {
+    let mut record = falco(&[]);
+    for number in changes {
+        record
+            .bind(&key(name), id, Some(version), pr(*number))
+            .unwrap();
+    }
+    record
+}
+
+#[test]
+fn a_falco_version_change_is_no_rebind_of_the_tips_other_id() {
+    // Every write raises the version: the run's update of 7 is not a rebind.
+    let base = versioned("m", "7", 1, &[1]);
+    let ours = versioned("m", "7", 2, &[1]);
+    let mut tip = versioned("m", "8", 1, &[2]);
+    let conflicts = replay_falco(&base, &ours, &mut tip, "f.json").unwrap();
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+    assert_eq!(tip.get(&key("m")).unwrap().id, "8");
+    assert!(tip.duplicates.is_empty(), "{:?}", tip.duplicates);
+    // The same id on every side: the run's version is set.
+    let mut tip = versioned("m", "7", 1, &[1, 2]);
+    replay_falco(&base, &ours, &mut tip, "f.json").unwrap();
+    assert_eq!(tip.get(&key("m")).unwrap().version, Some(2));
+}
+
+#[test]
+fn a_falco_rebind_the_fold_raced_keeps_the_new_id() {
+    let base = falco(&[("m", "7", &[1])]);
+    let ours = falco(&[("m", "9", &[1])]);
+    let mut tip = falco(&[]);
+    let conflicts = replay_falco(&base, &ours, &mut tip, "f.json").unwrap();
+    assert!(conflicts.is_empty());
+    assert_eq!(tip.get(&key("m")).unwrap().id, "9");
+    assert_eq!(numbers(&tip.get(&key("m")).unwrap().changes), [1]);
 }
 
 #[test]
@@ -419,10 +563,17 @@ fn a_macro_the_run_changed_takes_its_fields_and_the_others_keep_the_tips() {
 // --- properties ---
 
 /// A change list over numbers 1 to 4: each present or not, with a version,
-/// a minute, a url and a merged flag from small sets, so sides collide.
+/// a minute (written `+00:00` or `Z`, one instant either way), a url and a
+/// merged flag from small sets, so sides collide.
 fn list() -> impl Strategy<Value = Vec<Change>> {
     proptest::collection::vec(
-        proptest::option::of((1..=3_u64, 0..=1_u32, any::<bool>(), any::<bool>())),
+        proptest::option::of((
+            1..=3_u64,
+            0..=1_u32,
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+        )),
         4,
     )
     .prop_map(|slots| {
@@ -430,10 +581,13 @@ fn list() -> impl Strategy<Value = Vec<Change>> {
             .into_iter()
             .zip(1..)
             .filter_map(|(slot, number)| {
-                slot.map(|(version, minute, other_url, merged)| {
+                slot.map(|(version, minute, other_url, merged, zulu)| {
                     let mut change = at(number, version, minute);
                     if other_url {
                         change.url.push_str("/again");
+                    }
+                    if zulu {
+                        change.recorded_at = change.recorded_at.replace("+00:00", "Z");
                     }
                     change.merged = merged;
                     change
@@ -441,6 +595,54 @@ fn list() -> impl Strategy<Value = Vec<Change>> {
             })
             .collect()
     })
+}
+
+const IDS: [&str; 3] = ["100", "200", "300"];
+
+/// One side's record for `(S1, T)`: a binding (one of three ids, held by a
+/// non-empty change list) or none, and `displaced` and `duplicates` drawn
+/// from the same ids, never the bound one.
+fn side() -> impl Strategy<Value = DeploymentRecord> {
+    (
+        proptest::option::of((0..3_usize, list())),
+        proptest::collection::btree_set(0..3_usize, 0..=2),
+        proptest::collection::btree_set(0..3_usize, 0..=2),
+    )
+        .prop_map(|(binding, displaced, duplicates)| {
+            let mut record = record();
+            let mut bound_id = None;
+            if let Some((id, changes)) = binding
+                && !changes.is_empty()
+            {
+                record = bound(S1, IDS[id], &changes);
+                bound_id = Some(id);
+            }
+            let others = |set: &BTreeSet<usize>, skip: &BTreeSet<usize>| -> Vec<Value> {
+                set.iter()
+                    .filter(|id| Some(**id) != bound_id && !skip.contains(id))
+                    .map(|id| json!(IDS[*id]))
+                    .collect()
+            };
+            let displaced_ids = others(&displaced, &BTreeSet::new());
+            let duplicate_ids = others(&duplicates, &displaced);
+            if !displaced_ids.is_empty() {
+                record.set_displaced(S1, T, displaced_ids).unwrap();
+            }
+            if !duplicate_ids.is_empty() {
+                record.set_duplicates(S1, T, duplicate_ids).unwrap();
+            }
+            record
+        })
+}
+
+/// Every id a record holds for `(S1, T)`: its binding, `displaced` and
+/// `duplicates`.
+fn held_ids(record: &DeploymentRecord) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = record.get(S1, T).map(str::to_owned).into_iter().collect();
+    for held in [&record.displaced, &record.duplicates] {
+        out.extend(ids(held, S1, T).iter().map(|item| id_of(item).to_owned()));
+    }
+    out
 }
 
 proptest! {
@@ -469,5 +671,40 @@ proptest! {
     #[test]
     fn a_run_that_changed_nothing_leaves_the_tip(base in list(), tip in list()) {
         prop_assert_eq!(merge_changes(&base, &base, &tip), tip);
+    }
+
+    /// No id is forgotten: every id *ours* or the tip holds is bound,
+    /// displaced or a duplicate after the replay, unless the other side
+    /// dropped one *base* held (a retire deleted it, or the fold moved it
+    /// into the shard).
+    #[test]
+    fn a_replay_forgets_no_id(base in side(), ours in side(), tip in side()) {
+        let mut merged = tip.clone();
+        replay_deployment(&base, &ours, &mut merged, PATH).unwrap();
+        let (before, mine, theirs) = (held_ids(&base), held_ids(&ours), held_ids(&tip));
+        let after = held_ids(&merged);
+        for id in mine.union(&theirs) {
+            let dropped = before.contains(id) && !(mine.contains(id) && theirs.contains(id));
+            prop_assert!(
+                dropped || after.contains(id),
+                "{id} lost: base {before:?}, ours {mine:?}, tip {theirs:?}, merged {after:?}"
+            );
+        }
+        // Nor is one listed twice, or the bound id listed at all.
+        let bound_id = merged.get(S1, T);
+        for list in [ids(&merged.displaced, S1, T), ids(&merged.duplicates, S1, T)] {
+            prop_assert!(list.iter().all(|item| Some(id_of(item)) != bound_id));
+        }
+    }
+
+    /// A run replayed twice onto a tip changes nothing the second time.
+    #[test]
+    fn a_record_replayed_twice_is_replayed_once(base in side(), ours in side(), tip in side()) {
+        let mut once = tip;
+        replay_deployment(&base, &ours, &mut once, PATH).unwrap();
+        let mut twice = once.clone();
+        let conflicts = replay_deployment(&base, &ours, &mut twice, PATH).unwrap();
+        prop_assert!(conflicts.is_empty(), "{conflicts:?}");
+        prop_assert_eq!(twice, once);
     }
 }
