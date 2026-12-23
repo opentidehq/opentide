@@ -14110,6 +14110,45 @@ fn sysdig_a_pruned_rule_leaves_the_policies_holding_its_recorded_name() {
     assert_eq!(stand.holding("Recorded rule"), Vec::<String>::new());
 }
 
+/// A prune whose rule its read found, but which the lookup of the recorded
+/// name does not list, fails with nothing written (sysdig-1.25, Retire one
+/// rule step 1): the read and the lookup disagree, so neither proves the
+/// rule gone, and the policies keep the name.
+#[test]
+fn sysdig_a_pruned_rule_its_lookup_does_not_list_fails_with_nothing_written() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Renamed on the tenant", &[(101, &["Recorded rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000307";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        None,
+        r#"{"id": "42", "name": "Recorded rule", "policies": [101]}"#,
+    );
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        prune: true,
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 1);
+    let rows = rows(&sent);
+    assert_eq!(rows.len(), 1, "{err}");
+    assert_eq!(rows[0].0, "failed", "{err}");
+    assert!(
+        rows[0].1.as_deref().is_some_and(|error| error.contains(
+            "its read found rule 42, but the lookup does not list it; rule 42 was not taken out \
+             of its policies or deleted"
+        )),
+        "{rows:?}"
+    );
+    assert!(err.contains("sysdig_rule_lookup_failed"), "{err}");
+    assert_eq!(stand.holding("Recorded rule"), ["101".to_owned()]);
+}
+
 /// Mounts the runtime policy `p7` (id 7) on *server*, listed and read by id,
 /// already holding *names*: a Sysdig rule names a policy to run in (#3448),
 /// and one these stand-ins create joins it with no write.

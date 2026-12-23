@@ -278,7 +278,7 @@ pub(super) fn identified_rules(answer: &Json) -> Option<Vec<&Object>> {
 }
 
 /// The rules of a rule-name lookup's answer as a retire reads them
-/// (sysdig-1.24, Retire one rule): each one's id as text, its name when it
+/// (sysdig-1.25, Retire one rule): each one's id as text, its name when it
 /// has one, and the object; `None` unless the answer is a list of objects
 /// that each have an `id` ([`identifies`]) and no `name` but a string (a
 /// rule that cannot be matched is not read as "no other rule"). No `tags`

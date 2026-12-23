@@ -494,7 +494,7 @@ fn a_delete_leaves_every_holding_policy_first() {
 
 /// A tuning's name is its base rule's: its delete leaves no policy, whose
 /// rule names hold the rule it tunes, and looks up no other rule of the name
-/// (sysdig-1.24, Retire one rule).
+/// (sysdig-1.25, Retire one rule).
 #[test]
 fn a_tuning_delete_leaves_the_policies_of_the_rule_it_tunes_alone() {
     let stand = Stand::new(&[(101, &["Base rule"])]).with(|held| {
@@ -516,7 +516,7 @@ fn a_tuning_delete_leaves_the_policies_of_the_rule_it_tunes_alone() {
     );
 }
 
-/// Retire one rule, step 1 (sysdig-1.24): a delete whose name another rule
+/// Retire one rule, step 1 (sysdig-1.25): a delete whose name another rule
 /// that is not a tuning holds, custom or Sysdig's own, fails with
 /// `sysdig_rule_name_taken` naming it, writes nothing and keeps the binding:
 /// leaving the policies would take that rule out of them too.
@@ -552,7 +552,7 @@ fn a_delete_whose_name_another_rule_holds_fails_with_nothing_written() {
     }
 }
 
-/// The retire's lookup is sent afresh (sysdig-1.24, Retire one rule): the
+/// The retire's lookup is sent afresh (sysdig-1.25, Retire one rule): the
 /// [`PolicyIndex`] outlives a run, so the lookup an earlier step kept, which
 /// listed the rule alone, is not what a delete decides from once a second
 /// rule of the name was made in Sysdig.
@@ -747,7 +747,7 @@ fn a_run_decides_from_its_one_listing_and_its_own_writes() {
         .skip_while(|request| request.ends_with("/101"))
         .collect();
     // The delete reads the rule first, to tell it held from gone (#3849),
-    // then looks up the rules of its name (sysdig-1.24, Retire one rule).
+    // then looks up the rules of its name (sysdig-1.25, Retire one rule).
     assert_eq!(
         delete_part,
         [
@@ -818,7 +818,7 @@ fn a_delete_of_a_rule_sysdig_no_longer_has_writes_nothing_and_is_gone() {
 
 /// A delete of a rule Sysdig holds is no gone rule: its read answers it,
 /// and, once the rule-name lookup lists no other rule of its name
-/// (sysdig-1.24, Retire one rule), it leaves its policies and is deleted.
+/// (sysdig-1.25, Retire one rule), it leaves its policies and is deleted.
 #[test]
 fn a_delete_of_a_rule_the_read_answers_retires_it() {
     let stand = Stand::new(&[(101, &[NAME])]);
@@ -1231,7 +1231,7 @@ fn a_prune_decides_from_the_binding_and_leaves_the_policies_holding_its_name() {
     done.unwrap();
     assert!(!stand.has_rule(42));
     assert_eq!(stand.holding(NAME), Vec::<i64>::new());
-    // The read of the rule (held), the lookup of its name (sysdig-1.24,
+    // The read of the rule (held), the lookup of its name (sysdig-1.25,
     // Retire one rule), the listing, the leave (read, write, read back),
     // then the delete.
     assert_eq!(

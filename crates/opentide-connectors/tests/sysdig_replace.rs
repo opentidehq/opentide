@@ -465,7 +465,7 @@ fn sysdig_a_rename_to_a_name_another_rule_has_fails_before_any_write() {
     assert_eq!(stand.names(7), json!([OLD]));
 }
 
-/// Retire one rule, step 1 (sysdig-1.24), in a replacement: another rule
+/// Retire one rule, step 1 (sysdig-1.25), in a replacement: another rule
 /// that holds the old name, not a tuning, would lose the policies with it.
 /// The new rule stays created and joined, the old one is neither taken out
 /// of a policy nor deleted, and `replaces` stays for the next deploy to
@@ -815,7 +815,7 @@ fn sysdig_the_next_deploy_finishes_a_pending_replacement() {
         "GET /api/v2/policies".to_owned(),
         // The join already landed: the policy is read and not written.
         "GET /api/v2/policies/7".to_owned(),
-        // The old name is held by rule 42 alone (sysdig-1.24, Retire one
+        // The old name is held by rule 42 alone (sysdig-1.25, Retire one
         // rule).
         OLD_LOOKUP.to_owned(),
     ];
@@ -884,7 +884,7 @@ fn sysdig_a_pending_replacement_whose_old_rule_is_gone_is_finished() {
     assert!(outcome.warnings.is_empty());
 }
 
-/// Retire one rule, step 1 (sysdig-1.24): a pending replacement whose old
+/// Retire one rule, step 1 (sysdig-1.25): a pending replacement whose old
 /// rule was deleted by hand, while another rule, not a tuning, now holds the
 /// old name. The lookup lists no rule 42, so it is gone already: the
 /// replacement completes, its `replaces` dropped, with the other rule left in
@@ -915,7 +915,7 @@ fn sysdig_a_replacement_whose_old_rule_is_gone_and_name_retaken_is_finished() {
     assert_eq!(stand.rules(), [43, 60]);
 }
 
-/// The same binding under a `DELETION` (sysdig-1.24): the old rule is gone,
+/// The same binding under a `DELETION` (sysdig-1.25): the old rule is gone,
 /// so only the bound rule leaves its policies and is deleted, and the other
 /// rule of the old name keeps its policies.
 #[test]

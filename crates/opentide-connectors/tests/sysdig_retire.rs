@@ -587,7 +587,7 @@ async fn a_policy_that_cannot_be_left_keeps_the_rule() {
     assert_eq!(stand.sent().await, [READ, LOOKUP, LIST, GET_7, PUT_7]);
 }
 
-/// Retire one rule, step 1 (sysdig-1.24): a rule of the same name that is
+/// Retire one rule, step 1 (sysdig-1.25): a rule of the same name that is
 /// not a tuning, custom or Sysdig's own, would lose its policies with the
 /// name, so nothing is written. Tunings of the name, the rule itself and a
 /// rule the lookup matched loosely do not hold it.
@@ -643,7 +643,7 @@ async fn a_rule_that_shares_its_name_with_another_is_kept_with_nothing_written()
     assert_eq!(stand.retire(&binding()).await.unwrap(), Retired::Deleted);
 }
 
-/// Retire one rule, step 1 (sysdig-1.24), asks each rule of the answer for
+/// Retire one rule, step 1 (sysdig-1.25), asks each rule of the answer for
 /// an id, not for `tags` or `details`: a rule listed without them still holds
 /// its name, and the rule itself listed without them alone lets the retire go
 /// on.
@@ -665,7 +665,7 @@ async fn a_lookup_of_rules_without_tags_is_read() {
 }
 
 /// A rule listed without a `name` holds it: the lookup was by that name, so
-/// it is not read as absent (sysdig-1.24). One named otherwise does not.
+/// it is not read as absent (sysdig-1.25). One named otherwise does not.
 #[tokio::test]
 async fn a_rule_listed_without_a_name_holds_the_name() {
     let stand = Stand::holding(Some(rule())).await;
@@ -680,21 +680,24 @@ async fn a_rule_listed_without_a_name_holds_the_name() {
     assert_eq!(stand.sent().await, [READ, LOOKUP]);
 }
 
-/// Retire one rule, step 1 (sysdig-1.24): a lookup that lists no rule of the
-/// id finds the copy gone, whatever else holds the name: no policy is left
-/// and no `DELETE` is sent.
+/// Retire one rule, step 1 (sysdig-1.25): a copy its read found that the
+/// lookup of its name does not list fails with `sysdig_rule_lookup_failed`,
+/// whatever else holds the name: the read and the lookup disagree, so no
+/// policy is left and no `DELETE` is sent.
 #[tokio::test]
-async fn a_copy_the_name_lookup_no_longer_lists_is_gone_with_nothing_written() {
+async fn a_copy_its_read_found_that_the_lookup_does_not_list_fails_with_nothing_written() {
     for listed in [
         json!([]),
         json!([{"id": 43, "name": NAME, "details": {"append": false}}]),
     ] {
         let stand = Stand::holding(Some(rule())).await;
         stand.look_up(listed.clone());
-        assert_eq!(
-            stand.retire(&binding()).await.unwrap(),
-            Retired::Gone,
-            "{listed}"
+        let error = stand.retire(&binding()).await.unwrap_err();
+        assert_rule_failure(
+            &error,
+            "sysdig_rule_lookup_failed",
+            None,
+            "its read found rule 42, but the lookup does not list it",
         );
         assert_eq!(stand.sent().await, [READ, LOOKUP], "{listed}");
         assert_eq!(stand.names(7), json!([NAME, "kept"]));
