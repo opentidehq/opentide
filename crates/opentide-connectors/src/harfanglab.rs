@@ -148,22 +148,19 @@ pub enum FilterCheck {
     Unlisted(Vec<String>),
 }
 
+/// The lookups a field listed by its base name takes: `exact`, `gte` and `lte` were recorded
+/// working on a 6.3.25 tenant (#4216); `gt` and `lt` are Django's other range lookups, not yet
+/// recorded. Any other suffix is confirmed only by its own name in the list.
+const BASE_LOOKUPS: [&str; 5] = ["exact", "gte", "lte", "gt", "lt"];
+
 /// Whether the filter *field* is one the answer *listed*: by its own name, or by its base name,
-/// the part before its last `__` (`commandline` of `commandline__icontains`), since a list may
-/// name a field once for every lookup it takes. A list that names one of the field's lookups
-/// (`commandline__icontains`) names them all: the base name then takes no other lookup, so a
-/// misspelt one (`commandline__icontain`) is refused, not sent to be ignored. That a list
-/// names base names alone is the largest assumption here: no tenant has confirmed the list's
-/// shape (#4216).
+/// the part before its last `__`, when its lookup is one of [`BASE_LOOKUPS`]
+/// (`commandline__exact` when the list names `commandline`). Any other suffix, a misspelt one
+/// (`commandline__icontain`) or one no tenant has confirmed (`__endswith`), is not listed, so it
+/// carries a warning rather than passing unconfirmed (#4216).
 fn is_listed(field: &str, listed: &[String]) -> bool {
-    let base = field
-        .rsplit_once("__")
-        .map(|(base, _)| base)
-        .filter(|base| !base.is_empty());
-    let by_base = base.is_some_and(|base| {
-        let lookup = format!("{base}__");
-        listed.iter().any(|name| name == base)
-            && !listed.iter().any(|name| name.starts_with(&lookup))
+    let by_base = field.rsplit_once("__").is_some_and(|(base, lookup)| {
+        !base.is_empty() && BASE_LOOKUPS.contains(&lookup) && listed.iter().any(|name| name == base)
     });
     by_base || listed.iter().any(|name| name == field)
 }
@@ -2618,74 +2615,61 @@ mod tests {
             check_filters(&pairs(&[("process_name ", "a")]), Some(&listed)),
             FilterCheck::NotListed(names(&["process_name "]))
         );
-        // A lookup's base name, before its last `__`, may be what the list names.
-        let bases = names(&["commandline", "agent.hostname", "a__b"]);
+        // A range or exact lookup on a listed base name is listed: the part before the last
+        // `__`, for `exact`, `gte`, `lte`, `gt` and `lt` only.
+        let bases = names(&["commandline", "agent.hostname", "a__b", "pid"]);
         assert_eq!(
             check_filters(
                 &pairs(&[
-                    ("commandline__icontains", "x"),
-                    ("agent.hostname__in", "y"),
-                    ("a__b__c", "z"),
+                    ("commandline__exact", "x"),
+                    ("agent.hostname__exact", "y"),
+                    ("a__b__gte", "z"),
                     ("a__b", "w"),
+                    ("pid__gte", "1"),
+                    ("pid__lte", "2"),
+                    ("pid__gt", "3"),
+                    ("pid__lt", "4"),
                 ]),
                 Some(&bases)
             ),
             FilterCheck::Listed
         );
+        // Any other suffix on a listed base name is not listed: a misspelt lookup, or one no
+        // tenant has confirmed, carries a warning rather than passing (#4216 review).
         assert_eq!(
             check_filters(
                 &pairs(&[
-                    ("commandlin__icontains", "x"),
+                    ("commandline__icontain", "x"),
+                    ("commandline__endswith", "y"),
+                    ("commandline__iexact", "y"),
+                    ("commandlin__exact", "x"),
                     ("a__c", "y"),
                     ("__commandline", "z"),
-                    ("commandline_icontains", "w"),
+                    ("commandline_exact", "w"),
+                    ("pid__exacts", "v"),
                 ]),
                 Some(&bases)
             ),
             FilterCheck::NotListed(names(&[
-                "commandlin__icontains",
+                "commandline__icontain",
+                "commandline__endswith",
+                "commandline__iexact",
+                "commandlin__exact",
                 "a__c",
                 "__commandline",
-                "commandline_icontains"
+                "commandline_exact",
+                "pid__exacts",
             ]))
         );
-        // A list that names a field's lookups names them all: the base name takes no other.
-        let lookups = names(&["commandline", "commandline__icontains", "hostname"]);
+        // The full name listed takes it whatever its suffix.
         assert_eq!(
             check_filters(
-                &pairs(&[
-                    ("commandline__icontains", "x"),
-                    ("commandline", "y"),
-                    ("hostname__in", "z"),
-                ]),
-                Some(&lookups)
+                &pairs(&[("x__endswith", "a")]),
+                Some(&names(&["x__endswith"]))
             ),
             FilterCheck::Listed
         );
-        assert_eq!(
-            check_filters(
-                &pairs(&[("commandline__icontain", "x"), ("commandline__in", "y")]),
-                Some(&lookups)
-            ),
-            FilterCheck::NotListed(names(&["commandline__icontain", "commandline__in"]))
-        );
-        // Another field's lookups do not make a list authoritative for this one.
-        assert_eq!(
-            check_filters(
-                &pairs(&[("hostname__in", "z")]),
-                Some(&names(&["hostname", "hostnames__in"]))
-            ),
-            FilterCheck::Listed
-        );
-        // The full name listed takes it whatever its base.
-        assert_eq!(
-            check_filters(
-                &pairs(&[("x__icontains", "a")]),
-                Some(&names(&["x__icontains"]))
-            ),
-            FilterCheck::Listed
-        );
-        assert!(!is_listed("__x", &names(&[""])));
+        assert!(!is_listed("__exact", &names(&[""])));
     }
 
     proptest::proptest! {

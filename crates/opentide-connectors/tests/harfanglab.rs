@@ -818,6 +818,17 @@ fn a_filter_the_wildcard_list_lacks_is_a_warning() {
     let applied = telemetry_at(&listed, "processes process_name=a hostname__exact=b").unwrap();
     assert_eq!(applied.rows.len(), 1);
     assert_eq!(applied.warnings, Vec::<String>::new());
+    // A misspelt lookup on a listed field is not taken through its base name (#4216 review).
+    assert_eq!(
+        telemetry_at(&listed, "processes process_name__icontain=a")
+            .unwrap()
+            .warnings,
+        [
+            "HarfangLab's processes telemetry on hl does not list the filter \
+             process_name__icontain among its wildcard filters: HarfangLab answers rows \
+             unfiltered by a filter it does not know, so check that the rows match"
+        ]
+    );
 
     // The shape a tenant was once expected to answer, an array, lists nothing.
     for body in [
