@@ -783,4 +783,76 @@ pub proof fn lemma_reads_back(j: Json)
     assert(json_text(j) + Seq::<char>::empty() =~= json_text(j));
 }
 
+/// Every `real` that a text writes is a number.
+pub proof fn lemma_read_is_finite(s: Text)
+    ensures
+        read_json(s) matches Some(j) ==> is_finite(j),
+{
+    lemma_value_finite(s);
+}
+
+/// The same for the value at its start.
+proof fn lemma_value_finite(s: Text)
+    ensures
+        value(s) matches Some((j, _)) ==> is_finite(j),
+    decreases s.len(), 2nat,
+{
+    reveal(is_finite);
+    lemma_unspaced(s);
+    let t = unspaced(s);
+    if t.len() > 0 {
+        let inner = unspaced(t.skip(1));
+        lemma_unspaced(t.skip(1));
+        if t[0] == '[' {
+            lemma_items_finite(inner);
+        } else if t[0] == '{' {
+            lemma_members_finite(inner);
+        }
+    }
+}
+
+/// For the values of a list.
+proof fn lemma_items_finite(s: Text)
+    ensures
+        items(s) matches Some((of, _)) ==> forall|i: int|
+            0 <= i < of.len() ==> is_finite(#[trigger] of[i]),
+    decreases s.len(), 3nat,
+{
+    lemma_value_finite(s);
+    lemma_value(s);
+    if let Some((_, rest)) = value(s) {
+        lemma_unspaced(rest);
+        if unspaced(rest).len() > 0 {
+            lemma_items_finite(unspaced(rest).skip(1));
+        }
+    }
+}
+
+/// And for the members of an object.
+proof fn lemma_members_finite(s: Text)
+    ensures
+        members(s) matches Some((of, _)) ==> forall|i: int|
+            0 <= i < of.len() ==> is_finite((#[trigger] of[i]).1),
+    decreases s.len(), 3nat,
+{
+    lemma_unspaced(s);
+    let t = unspaced(s);
+    if t.len() > 0 {
+        if let Some((_, rest)) = string_rest(t.skip(1)) {
+            let colon = unspaced(rest);
+            if starts(colon, seq![':']) && colon.len() <= s.len() {
+                let body = colon.skip(1);
+                lemma_value_finite(body);
+                lemma_value(body);
+                if let Some((_, rest)) = value(body) {
+                    lemma_unspaced(rest);
+                    if unspaced(rest).len() > 0 {
+                        lemma_members_finite(unspaced(rest).skip(1));
+                    }
+                }
+            }
+        }
+    }
+}
+
 } // verus!

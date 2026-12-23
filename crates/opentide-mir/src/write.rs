@@ -67,6 +67,17 @@ proof fn lemma_held(j: formal::Json, i: int)
     reveal(form::is_finite);
 }
 
+/// What a plain value holds is plain.
+pub(crate) proof fn lemma_plain(j: formal::Json, i: int)
+    requires
+        is_plain(j),
+    ensures
+        j matches formal::Json::List(of) ==> 0 <= i < of.len() ==> is_plain(of[i]),
+        j matches formal::Json::Object(of) ==> 0 <= i < of.len() ==> is_plain(of[i].1),
+{
+    reveal(is_plain);
+}
+
 /// What a value that can be written holds can be, too.
 proof fn lemma_within(j: Json, i: int)
     requires
@@ -135,7 +146,6 @@ fn number(out: &mut String, n: u64) {
     if n >= 10 {
         number(out, n / 10);
     }
-    #[expect(clippy::cast_possible_truncation, reason = "below 10")]
     let last = (n % 10) as u8;
     let c = (48 + last) as char;
     proof! {
@@ -431,24 +441,31 @@ pub(crate) fn value(out: &mut String, j: &Json) {
         Kind::Huge(..) => {}
         Kind::Real(bits) => real(out, *bits),
         Kind::Str(s) => string(out, s),
-        Kind::List(of) => list(out, j, of),
-        Kind::Object(of) => object(out, j, of),
+        Kind::List(of) => {
+            proof_with! { Ghost(*j) }
+            list(out, of);
+        }
+        Kind::Object(of) => {
+            proof_with! { Ghost(*j) }
+            object(out, of);
+        }
     }
 }
 
 /// Writes a list.
 #[verus_spec(
+    with Ghost(j): Ghost<Json>
     requires
-        writable(*j),
+        writable(j),
         j.kind == Kind::List(*of),
     ensures
-        final(out)@ == old(out)@ + json_text(json(*j)),
-    decreases *j, 0nat,
+        final(out)@ == old(out)@ + json_text(json(j)),
+    decreases j, 0nat,
 )]
-fn list(out: &mut String, j: &Json, of: &Vec<Json>) {
+fn list(out: &mut String, of: &Vec<Json>) {
     proof! {
-        lemma_json(*j);
-        lemma_within(*j, 0);
+        lemma_json(j);
+        lemma_within(j, 0);
     }
     proof_decl! { let ghost all = item_texts(jsons(of@)); }
     out.push('[');
@@ -460,7 +477,7 @@ fn list(out: &mut String, j: &Json, of: &Vec<Json>) {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of@.len(),
-            writable(*j),
+            writable(j),
             j.kind == Kind::List(*of),
             all == item_texts(jsons(of@)),
             out@ == old(out)@ + seq!['['] + first(all, i as int),
@@ -468,7 +485,7 @@ fn list(out: &mut String, j: &Json, of: &Vec<Json>) {
     ))]
     while i < of.len() {
         proof! {
-            lemma_within(*j, i as int);
+            lemma_within(j, i as int);
             lemma_first(all, i as int);
         }
         if i > 0 {
@@ -481,23 +498,24 @@ fn list(out: &mut String, j: &Json, of: &Vec<Json>) {
     out.push(']');
     proof! {
         assert(all.take(all.len() as int) =~= all);
-        assert(out@ =~= old(out)@ + json_text(json(*j)));
+        assert(out@ =~= old(out)@ + json_text(json(j)));
     }
 }
 
 /// Writes an object.
 #[verus_spec(
+    with Ghost(j): Ghost<Json>
     requires
-        writable(*j),
+        writable(j),
         j.kind == Kind::Object(*of),
     ensures
-        final(out)@ == old(out)@ + json_text(json(*j)),
-    decreases *j, 0nat,
+        final(out)@ == old(out)@ + json_text(json(j)),
+    decreases j, 0nat,
 )]
-fn object(out: &mut String, j: &Json, of: &Vec<(String, Json)>) {
+fn object(out: &mut String, of: &Vec<(String, Json)>) {
     proof! {
-        lemma_json(*j);
-        lemma_within(*j, 0);
+        lemma_json(j);
+        lemma_within(j, 0);
     }
     proof_decl! { let ghost all = member_texts(members(of@)); }
     out.push('{');
@@ -509,7 +527,7 @@ fn object(out: &mut String, j: &Json, of: &Vec<(String, Json)>) {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of@.len(),
-            writable(*j),
+            writable(j),
             j.kind == Kind::Object(*of),
             all == member_texts(members(of@)),
             out@ == old(out)@ + seq!['{'] + first(all, i as int),
@@ -517,7 +535,7 @@ fn object(out: &mut String, j: &Json, of: &Vec<(String, Json)>) {
     ))]
     while i < of.len() {
         proof! {
-            lemma_within(*j, i as int);
+            lemma_within(j, i as int);
             lemma_first(all, i as int);
         }
         if i > 0 {
@@ -532,6 +550,6 @@ fn object(out: &mut String, j: &Json, of: &Vec<(String, Json)>) {
     out.push('}');
     proof! {
         assert(all.take(all.len() as int) =~= all);
-        assert(out@ =~= old(out)@ + json_text(json(*j)));
+        assert(out@ =~= old(out)@ + json_text(json(j)));
     }
 }

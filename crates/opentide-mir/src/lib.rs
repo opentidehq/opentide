@@ -47,6 +47,7 @@
 mod address;
 mod alert;
 mod check;
+mod checked;
 mod constant;
 mod form;
 mod free;
@@ -75,6 +76,7 @@ mod write;
 
 pub use address::{Network, network};
 pub use check::{Fault, Where, check};
+pub use checked::{Checked, read};
 pub use json::{Json, Kind};
 pub use module::*;
 pub use moment::{duration, time};
@@ -83,5 +85,4 @@ pub use read::{DEEPEST, read_text};
 pub use shape::Problem;
 pub use value::Value;
 pub use walk::{Found, all_parts};
-pub use whole::read;
 pub use words::Worded;

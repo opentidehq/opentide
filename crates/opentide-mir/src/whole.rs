@@ -1,4 +1,4 @@
-//! A module as a whole, from its text.
+//! A module as a whole, from its JSON.
 
 use vstd::prelude::*;
 
@@ -7,18 +7,14 @@ use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form::{self, deepest, depth, is_plain, readers, width};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::{each_once, well_formed};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::grammar::read_json;
+use opentide_semantics::formed::each_once;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::module as means;
 
 use crate::alert::{alert, bounds, no_bounds};
+use crate::check::Where;
 #[cfg(verus_keep_ghost)]
 use crate::check::named_once;
-use crate::check::{Where, check};
 use crate::form::{no_names, no_renames, plans_by_name, says};
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
@@ -26,7 +22,6 @@ use crate::json::{json, jsons, lemma_json, members, sized};
 use crate::module::Module;
 #[cfg(verus_keep_ghost)]
 use crate::read::DEEPEST;
-use crate::read::read_text;
 #[cfg(verus_keep_ghost)]
 use crate::rules::first_names;
 use crate::shape::*;
@@ -257,73 +252,13 @@ pub(crate) fn module(j: &Json) -> Result<Module, Problem> {
     })
 }
 
-/// The module that a text writes: the JSON form of a well-formed one, which
-/// nests no deeper than [`DEEPEST`](crate::DEEPEST).
-///
-/// # Errors
-///
-/// What is wrong, and where in the text: at least one problem.
-#[verus_spec(r =>
-    ensures
-        match r {
-            Ok(it) => named_once(it) && writes(text@, module_of(it)),
-            Err(all) => all@.len() > 0 && forall|m: means::Module| !#[trigger] writes(text@, m),
-        },
-)]
-pub fn read(text: &str) -> Result<Module, Vec<Problem>> {
-    match read_text(text) {
-        Ok(j) => match module(&j) {
-            Ok(it) => match check(&it) {
-                Ok(()) => Ok(it),
-                Err(fault) => {
-                    let at = place_of(&j, &fault.place);
-                    Err(only(Problem {
-                        at,
-                        says: fault.says,
-                        name: fault.name,
-                    }))
-                }
-            },
-            Err(problem) => Err(only(problem)),
-        },
-        Err(at) => Err(only(Problem {
-            at,
-            says: "this is no JSON",
-            name: None,
-        })),
-    }
-}
-
-verus! {
-
-/// Whether a text is the JSON form of a well-formed module that nests no
-/// deeper than what is read.
-pub open spec fn writes(text: Seq<char>, m: means::Module) -> bool {
-    &&& well_formed(m)
-    &&& read_json(text) matches Some(j) && depth(j) <= DEEPEST && form::module_of(j) == Some(m)
-}
-
-} // verus!
-
-/// One problem, as a list.
-#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
-#[verus_spec(r =>
-    ensures
-        r@.len() == 1,
-)]
-fn only(problem: Problem) -> Vec<Problem> {
-    let mut all = Vec::new();
-    all.push(problem);
-    all
-}
-
 /// Where in the text the plan or the alert level is that a fault is in; the
 /// start of the module for a fault in neither.
 #[verus_spec(
     requires
         sound(*j),
 )]
-fn place_of(j: &Json, place: &Where) -> usize {
+pub(crate) fn place_of(j: &Json, place: &Where) -> usize {
     let part = match place {
         Where::Module => None,
         Where::Plan(i, _) => match find(j, "plans") {

@@ -177,7 +177,7 @@ spec fn after<T>(before: Seq<T>, rest: grammar::Read<Seq<T>>) -> grammar::Read<S
 }
 
 /// The first values of a value are within a depth exactly when each is.
-proof fn lemma_deepest(j: formal::Json, n: nat, deep: nat)
+pub(crate) proof fn lemma_deepest(j: formal::Json, n: nat, deep: nat)
     requires
         n <= width(j),
     ensures
@@ -809,7 +809,7 @@ fn numeral(s: &[char], at: usize) -> Option<(Json, usize)> {
     ensures
         r == is_finite(bits),
 )]
-fn finite(bits: u64) -> bool {
+pub(crate) fn finite(bits: u64) -> bool {
     proof! {
         assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
         assert((bits >> 52) & 0x7ff == (bits / 0x10_0000_0000_0000) % 2048) by (bit_vector);
