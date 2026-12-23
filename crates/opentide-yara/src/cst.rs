@@ -52,7 +52,7 @@ pub(crate) fn parsed_leaves(source: &str) -> Rc<[Tok]> {
 /// tree, and once read its tokens ([`parsed_leaves`]) with the nodes above
 /// them, a few times the size of the last buffer, freed when the next text
 /// replaces it.
-fn parsed(source: &str) -> Rc<CST> {
+pub(crate) fn parsed(source: &str) -> Rc<CST> {
     if let Some(cst) = LAST.with_borrow(|last| {
         last.as_ref()
             .filter(|m| &*m.source == source)
@@ -153,6 +153,16 @@ pub(crate) fn paren_pairs(source: &str) -> Vec<(usize, usize)> {
     pairs
 }
 
+/// The span of each `rule` keyword, in source order: a rule that does not
+/// parse has its own, and a `rule` in a name, a comment or a string is none.
+pub(crate) fn rule_keywords(source: &str) -> Vec<(usize, usize)> {
+    parsed_leaves(source)
+        .iter()
+        .filter(|t| t.kind() == SyntaxKind::RULE_KW)
+        .map(|t| (t.span().start(), t.span().end()))
+        .collect()
+}
+
 /// Fold ranges as byte spans: each rule, each section, and each multi-line
 /// hex string or comment.
 pub(crate) fn folding(source: &str) -> Vec<(usize, usize)> {
@@ -236,6 +246,26 @@ mod tests {
         assert_eq!(PARSES.get() - before, 2);
         assert_eq!(highlight_spans(a), spans, "a after b: the same result");
         assert_eq!(PARSES.get() - before, 3);
+    }
+
+    /// Completion reads the memo's tree, for the rules and for the strings: a
+    /// keystroke's text is parsed once, whoever asks first.
+    #[test]
+    fn completion_shares_the_parse() {
+        let source = "rule a { condition: true } rule b { condition: a and $ }";
+        let before = PARSES.get();
+        #[cfg(debug_assertions)]
+        let asts = crate::asts_built();
+        let _ = highlight_spans(source);
+        let names = crate::assist::completions(source, source.len() - 2);
+        assert!(!names.iter().any(|c| c.kind == "keyword"), "{names:?}");
+        #[cfg(debug_assertions)]
+        assert_eq!(crate::asts_built() - asts, 0, "the strings read no AST");
+        let rules = crate::assist::completions(source, source.len() - 3);
+        assert!(rules.iter().any(|c| c.label == "a"), "{rules:?}");
+        #[cfg(debug_assertions)]
+        assert_eq!(crate::asts_built() - asts, 1);
+        assert_eq!(PARSES.get() - before, 1);
     }
 
     #[test]

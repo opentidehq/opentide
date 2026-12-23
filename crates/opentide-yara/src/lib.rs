@@ -172,11 +172,20 @@ pub fn asts_built() -> usize {
 }
 
 /// `source`'s AST, by `yara-x-parser`: every AST the crate builds is built
-/// here, so [`asts_built`] counts them all.
+/// here or in [`ast_of_tree`], so [`asts_built`] counts them all.
 pub(crate) fn ast(source: &str) -> AST<'_> {
     #[cfg(debug_assertions)]
     ASTS.set(ASTS.get() + 1);
     AST::from(Parser::new(source.as_bytes()))
+}
+
+/// [`ast`] from the tree the editor features share (`cst.rs`), which is
+/// parsed once for one text. For its rules: the tree gives the syntax errors
+/// after its last node, so do not rely on their order.
+pub(crate) fn ast_of_tree(source: &str) -> AST<'_> {
+    #[cfg(debug_assertions)]
+    ASTS.set(ASTS.get() + 1);
+    AST::new(source.as_bytes(), cst::parsed(source).iter())
 }
 
 /// [`analyze`] and the document's outline ([`assist::symbols`]) from one

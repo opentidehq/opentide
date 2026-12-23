@@ -680,7 +680,7 @@ pub(crate) fn gated(source: &str, lexemes: Vec<Lexeme>, grammar: Grammar) -> Inp
 pub(crate) enum SplitKind {
     /// A mapping key of a search identifier: `Image|endswith`.
     Key,
-    /// A condition: a plain scalar, a quoted one without escapes, or a block scalar's body.
+    /// A condition: a plain scalar, a quoted one, or a block scalar's body.
     Condition,
 }
 
@@ -856,6 +856,16 @@ fn split_quoted(
     } else {
         read_quotes(body, Some(&mut at))
     };
+    if text.is_empty() {
+        // Escaped line breaks alone: they stand for nothing, and the tokens still tile the body.
+        out.push(lexeme(K::WHITESPACE, start, end));
+        return;
+    }
+    // An escaped line break stands for nothing, so the character before it covers it; before the
+    // first character, that one does.
+    if let Some(first) = at.first_mut() {
+        *first = 0;
+    }
     let mut pieces = Vec::new();
     split(&mut pieces, text.as_bytes(), 0, text.len());
     for piece in pieces {
@@ -873,54 +883,146 @@ fn split_quoted(
     }
 }
 
-/// A double-quoted scalar's body with its escapes read: `\\`, `\"`, `\n`, `\t`, `\xNN` and
-/// `\uNNNN`; any other escape is kept as written. With `at`, where each byte of the result
-/// stands in `body`, and one more entry, `body`'s length.
+/// Why YAML refuses an escape of a double-quoted scalar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EscapeFault {
+    /// No escape of YAML's: `\q`.
+    Unknown,
+    /// `\x`, `\u` or `\U` before fewer hexadecimal digits than it takes, which is this many.
+    Digits(usize),
+    /// `\u` or `\U` before a number that is no Unicode character: a surrogate, or past U+10FFFF.
+    NoCharacter,
+}
+
+impl EscapeFault {
+    /// The syntax error's message.
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::Unknown => {
+                "unknown escape in a double-quoted string (a backslash is written `\\\\`, or in single quotes)"
+            }
+            Self::Digits(2) => "expected 2 hexadecimal digits after `\\x`",
+            Self::Digits(4) => "expected 4 hexadecimal digits after `\\u`",
+            Self::Digits(_) => "expected 8 hexadecimal digits after `\\U`",
+            Self::NoCharacter => "the escape's number is no Unicode character",
+        }
+    }
+}
+
+/// The line break `rest` starts with and its width: as PyYAML's `scan_line_break` reads it, `\r\n`,
+/// `\r`, `\n` and U+0085 are a line feed, U+2028 and U+2029 themselves.
+fn line_break(rest: &str) -> Option<(char, usize)> {
+    match rest.chars().next()? {
+        '\r' if rest.starts_with("\r\n") => Some(('\n', 2)),
+        c @ ('\r' | '\n' | '\u{85}') => Some(('\n', c.len_utf8())),
+        c @ ('\u{2028}' | '\u{2029}') => Some((c, c.len_utf8())),
+        _ => None,
+    }
+}
+
+/// The escape `rest` starts with, a backslash its first byte: the character it stands for (`None`
+/// for an escaped line break, which stands for nothing) and its width, or why YAML refuses it and
+/// the width of what is wrong. The escapes are PyYAML's (`ESCAPE_REPLACEMENTS`, `ESCAPE_CODES`), and
+/// a surrogate is refused as libyaml (`SigmaRule.from_yaml`'s loader) refuses it: PyYAML's Python
+/// scanner makes a string that no UTF-8 can hold of it.
+fn escape_at(rest: &str) -> Result<(Option<char>, usize), (EscapeFault, usize)> {
+    let after = rest.get(1..).unwrap_or_default();
+    let Some(marker) = after.chars().next() else {
+        return Err((EscapeFault::Unknown, rest.len()));
+    };
+    if let Some((_, width)) = line_break(after) {
+        return Ok((None, 1 + width));
+    }
+    let digits = match marker {
+        '0' => return Ok((Some('\0'), 2)),
+        'a' => return Ok((Some('\u{7}'), 2)),
+        'b' => return Ok((Some('\u{8}'), 2)),
+        't' | '\t' => return Ok((Some('\t'), 2)),
+        'n' => return Ok((Some('\n'), 2)),
+        'v' => return Ok((Some('\u{b}'), 2)),
+        'f' => return Ok((Some('\u{c}'), 2)),
+        'r' => return Ok((Some('\r'), 2)),
+        'e' => return Ok((Some('\u{1b}'), 2)),
+        ' ' | '"' | '\\' | '/' => return Ok((Some(marker), 2)),
+        'N' => return Ok((Some('\u{85}'), 2)),
+        '_' => return Ok((Some('\u{a0}'), 2)),
+        'L' => return Ok((Some('\u{2028}'), 2)),
+        'P' => return Ok((Some('\u{2029}'), 2)),
+        'x' => 2,
+        'u' => 4,
+        'U' => 8,
+        _ => return Err((EscapeFault::Unknown, 1 + marker.len_utf8())),
+    };
+    let hex = after.get(1..).unwrap_or_default();
+    let found = hex
+        .bytes()
+        .take(digits)
+        .take_while(u8::is_ascii_hexdigit)
+        .count();
+    let width = 2 + found;
+    if found < digits {
+        return Err((EscapeFault::Digits(digits), width));
+    }
+    hex.get(..digits)
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .and_then(char::from_u32)
+        .map(|c| (Some(c), width))
+        .ok_or((EscapeFault::NoCharacter, width))
+}
+
+/// The first escape YAML refuses in the double-quoted scalar `body`: where it is, and why.
+pub(crate) fn bad_escape(body: &str) -> Option<(std::ops::Range<usize>, EscapeFault)> {
+    let mut i = 0;
+    loop {
+        i += body.get(i..)?.find('\\')?;
+        match escape_at(body.get(i..)?) {
+            Ok((_, width)) => i += width,
+            Err((fault, width)) => return Some((i..i + width, fault)),
+        }
+    }
+}
+
+/// A double-quoted scalar's body with its escapes read, every one of YAML 1.1's (`escape_at`). An
+/// escaped line break stands for nothing, and the blanks and line breaks after it for those line
+/// breaks alone, as PyYAML folds it. An escape YAML refuses, a syntax error of its own
+/// ([`bad_escape`]), is kept as written. With `at`, where each byte of the result stands in `body`,
+/// and one more entry, `body`'s length.
 pub(crate) fn read_escapes(body: &str, mut at: Option<&mut Vec<usize>>) -> String {
     let mut out = String::with_capacity(body.len());
-    let mut put = |out: &mut String, c: char, from: usize| {
+    let mut put = |c: char, from: usize| {
         if let Some(at) = at.as_deref_mut() {
             at.extend(std::iter::repeat_n(from, c.len_utf8()));
         }
         out.push(c);
     };
     let mut i = 0;
-    while let Some(rest) = body.get(i..).filter(|r| !r.is_empty()) {
-        let mut chars = rest.chars();
-        let c = chars.next().unwrap_or('\\');
-        if c != '\\' {
-            put(&mut out, c, i);
-            i += c.len_utf8();
-            continue;
-        }
-        let mut read = |decoded: char, width: usize| {
-            put(&mut out, decoded, i);
-            i += width;
+    while let Some(c) = body.get(i..).and_then(|rest| rest.chars().next()) {
+        let escape = if c == '\\' {
+            escape_at(body.get(i..).unwrap_or_default()).ok()
+        } else {
+            None
         };
-        match chars.next() {
-            Some('n') => read('\n', 2),
-            Some('t') => read('\t', 2),
-            Some('\\') => read('\\', 2),
-            Some('"') => read('"', 2),
-            Some(marker @ ('x' | 'u')) => {
-                let width = if marker == 'x' { 2 } else { 4 };
-                let hex = chars.as_str().get(..width).unwrap_or("");
-                let decoded = (hex.len() == width && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-                    .then(|| u32::from_str_radix(hex, 16).ok().and_then(char::from_u32))
-                    .flatten();
-                match decoded {
-                    Some(decoded) => read(decoded, 2 + width),
-                    None => {
-                        read('\\', 1);
-                        read(marker, 1);
-                    }
+        match escape {
+            Some((Some(decoded), width)) => {
+                put(decoded, i);
+                i += width;
+            }
+            Some((None, width)) => {
+                i += width;
+                loop {
+                    let rest = body.get(i..).unwrap_or_default();
+                    i += rest.bytes().take_while(|&b| is_blank(b)).count();
+                    let Some((c, width)) = body.get(i..).and_then(line_break) else {
+                        break;
+                    };
+                    put(c, i);
+                    i += width;
                 }
             }
-            Some(other) => {
-                read('\\', 1);
-                read(other, other.len_utf8());
+            None => {
+                put(c, i);
+                i += c.len_utf8();
             }
-            None => read('\\', 1),
         }
     }
     if let Some(at) = at {
@@ -955,7 +1057,7 @@ pub(crate) fn read_quotes(body: &str, mut at: Option<&mut Vec<usize>>) -> String
 
 #[cfg(test)]
 mod tests {
-    use super::{K, lex, split_condition, split_key};
+    use super::{EscapeFault, K, bad_escape, lex, read_escapes, split_condition, split_key};
 
     /// The lexemes of `source`, each its kind and text.
     fn lexed(source: &str) -> Vec<(K, &str)> {
@@ -1233,6 +1335,182 @@ mod tests {
         assert_eq!(super::read_escapes(r"\x+1", None), r"\x+1");
         assert_eq!(super::read_escapes(r"\u+041", None), r"\u+041");
         assert_eq!(super::read_escapes(r"\x41\u0042", None), "AB");
+    }
+
+    /// `body` with its escapes read, and where each byte of the result stands.
+    fn read(body: &str) -> (String, Vec<usize>) {
+        let mut at = Vec::new();
+        let text = read_escapes(body, Some(&mut at));
+        assert_eq!(read_escapes(body, None), text, "{body:?}");
+        (text, at)
+    }
+
+    /// The escapes of one character, each with what PyYAML reads it as.
+    const NAMED: [(char, char); 18] = [
+        ('0', '\0'),
+        ('a', '\u{7}'),
+        ('b', '\u{8}'),
+        ('t', '\t'),
+        ('\t', '\t'),
+        ('n', '\n'),
+        ('v', '\u{b}'),
+        ('f', '\u{c}'),
+        ('r', '\r'),
+        ('e', '\u{1b}'),
+        (' ', ' '),
+        ('"', '"'),
+        ('\\', '\\'),
+        ('/', '/'),
+        ('N', '\u{85}'),
+        ('_', '\u{a0}'),
+        ('L', '\u{2028}'),
+        ('P', '\u{2029}'),
+    ];
+
+    #[test]
+    fn every_named_escape_is_the_character_it_stands_for() {
+        for (marker, c) in NAMED {
+            let body = format!("x\\{marker}y");
+            let mut at = vec![0];
+            at.extend(vec![1; c.len_utf8()]);
+            at.extend([3, 4]);
+            assert_eq!(read(&body), (format!("x{c}y"), at), "{marker:?}");
+            assert_eq!(bad_escape(&body), None, "{marker:?}");
+        }
+    }
+
+    #[test]
+    fn every_other_escape_is_unknown() {
+        let known = |c: char| {
+            NAMED.iter().any(|&(marker, _)| marker == c)
+                || matches!(c, 'x' | 'u' | 'U' | '\n' | '\r' | '\u{85}')
+        };
+        for c in ('\u{1}'..='\u{ff}')
+            .chain(['€', '😀'])
+            .filter(|&c| !known(c))
+        {
+            let body = format!("x\\{c}y");
+            assert_eq!(
+                bad_escape(&body),
+                Some((1..2 + c.len_utf8(), EscapeFault::Unknown)),
+                "{c:?}"
+            );
+            // It is kept as written.
+            assert_eq!(read(&body).0, body, "{c:?}");
+        }
+        assert_eq!(bad_escape("a\\"), Some((1..2, EscapeFault::Unknown)));
+        assert_eq!(read("a\\"), ("a\\".to_owned(), vec![0, 1, 2]));
+    }
+
+    #[test]
+    fn a_numbered_escape_takes_all_its_digits_and_no_more() {
+        for (body, text, at) in [
+            (r"\x413", "A3", vec![0, 4, 5]),
+            (r"\xe9.", "é.", vec![0, 0, 4, 5]),
+            (r"\xE9", "é", vec![0, 0, 4]),
+            (r"\u00413", "A3", vec![0, 6, 7]),
+            (r"\u20aC", "€", vec![0, 0, 0, 6]),
+            (r"\U000000413", "A3", vec![0, 10, 11]),
+            (r"-\U0001F600", "-😀", vec![0, 1, 1, 1, 1, 11]),
+            // The characters around the surrogates, and the last one.
+            (r"\uD7FF", "\u{d7ff}", vec![0, 0, 0, 6]),
+            (r"\uE000", "\u{e000}", vec![0, 0, 0, 6]),
+            (r"\U0010FFFF", "\u{10ffff}", vec![0, 0, 0, 0, 10]),
+            // A decoded backslash starts no escape.
+            (r"\x5cn", r"\n", vec![0, 4, 5]),
+            (r"\\n", r"\n", vec![0, 2, 3]),
+        ] {
+            assert_eq!(read(body), (text.to_owned(), at), "{body}");
+            assert_eq!(bad_escape(body), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_numbered_escape_without_its_digits_or_a_character_is_refused() {
+        use EscapeFault::{Digits, NoCharacter};
+        for (body, at, fault) in [
+            (r"a\x", 1..3, Digits(2)),
+            (r"a\x4", 1..4, Digits(2)),
+            (r"a\x4g", 1..4, Digits(2)),
+            (r"a\x+1", 1..3, Digits(2)),
+            (r"a\x4é", 1..4, Digits(2)),
+            (r"a\u004", 1..6, Digits(4)),
+            (r"a\u004g", 1..6, Digits(4)),
+            (r"a\U0000004", 1..10, Digits(8)),
+            (r"a\U0000004g", 1..10, Digits(8)),
+            (r"a\uD800b", 1..7, NoCharacter),
+            (r"a\uDFFFb", 1..7, NoCharacter),
+            (r"a\uD83D\uDE00", 1..7, NoCharacter),
+            (r"a\U0000D800b", 1..11, NoCharacter),
+            (r"a\U00110000b", 1..11, NoCharacter),
+            (r"a\UFFFFFFFFb", 1..11, NoCharacter),
+            // The first one, past the good ones before it.
+            (r"\\\x41é\q\x", 8..10, EscapeFault::Unknown),
+        ] {
+            assert_eq!(bad_escape(body), Some((at, fault)), "{body}");
+        }
+        assert_eq!(read(r"a\uD800b").0, r"a\uD800b");
+    }
+
+    #[test]
+    fn an_escaped_line_break_folds_as_pyyaml_folds_it() {
+        for (body, text, at) in [
+            ("a\\\nb", "ab", vec![0, 3, 4]),
+            ("a\\\n \t b", "ab", vec![0, 6, 7]),
+            ("a\\\r\n  b", "ab", vec![0, 6, 7]),
+            ("a\\\r  b", "ab", vec![0, 5, 6]),
+            ("a\\\u{85} b", "ab", vec![0, 5, 6]),
+            ("a\\\u{2028} b", "ab", vec![0, 6, 7]),
+            ("a\\\u{2029}b", "ab", vec![0, 5, 6]),
+            // The blanks before the backslash stay, and those an escape spells after it.
+            ("a \\\n  b", "a b", vec![0, 1, 6, 7]),
+            ("a\\\n  \\  b", "a  b", vec![0, 5, 7, 8, 9]),
+            // Each line break after it is one, and the blanks around them are none.
+            ("a\\\n\nb", "a\nb", vec![0, 3, 4, 5]),
+            ("a\\\n  \t \n  b", "a\nb", vec![0, 7, 10, 11]),
+            ("a\\\r\n\r\n b", "a\nb", vec![0, 4, 7, 8]),
+            ("a\\\r\r b", "a\nb", vec![0, 3, 5, 6]),
+            (
+                "\\\n\u{2028}\u{2029}\u{85}b",
+                "\u{2028}\u{2029}\nb",
+                vec![2, 2, 2, 5, 5, 5, 8, 10, 11],
+            ),
+            // At either end, and alone.
+            ("\\\n  b", "b", vec![4, 5]),
+            ("a\\\n  ", "a", vec![0, 5]),
+            ("\\\n ", "", vec![3]),
+        ] {
+            assert_eq!(read(body), (text.to_owned(), at), "{body:?}");
+            assert_eq!(bad_escape(body), None, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn each_fault_has_its_message() {
+        for (fault, message) in [
+            (
+                EscapeFault::Unknown,
+                "unknown escape in a double-quoted string (a backslash is written `\\\\`, or in single quotes)",
+            ),
+            (
+                EscapeFault::Digits(2),
+                "expected 2 hexadecimal digits after `\\x`",
+            ),
+            (
+                EscapeFault::Digits(4),
+                "expected 4 hexadecimal digits after `\\u`",
+            ),
+            (
+                EscapeFault::Digits(8),
+                "expected 8 hexadecimal digits after `\\U`",
+            ),
+            (
+                EscapeFault::NoCharacter,
+                "the escape's number is no Unicode character",
+            ),
+        ] {
+            assert_eq!(fault.message(), message);
+        }
     }
 
     #[test]

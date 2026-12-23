@@ -159,9 +159,12 @@ fn insert_sorted(list: &mut Vec<FalcoId>, id: FalcoId) {
 /// Folds one tenant's Sysdig Falco *record* into its *state* file.
 ///
 /// *ask* says what the forge reports of a change; *release* whether the
-/// tenant accepts `RELEASE`. Afterwards the caller saves the state file and
-/// the record ([`FalcoRecord::save`], which deletes an empty one) where each
-/// differs from what it loaded, and commits both together.
+/// tenant accepts `RELEASE`. Afterwards the caller saves in the order of the
+/// module's "Saving a fold": the record [`with_displaced`] builds, from a
+/// clone of *record* taken before this call, when an entry was displaced;
+/// then the state file; then the record ([`FalcoRecord::save`], which
+/// deletes an empty one), each where it differs from what was loaded; and
+/// commits them together.
 ///
 /// # Errors
 ///
@@ -254,9 +257,10 @@ pub struct FoldedMacros {
 ///
 /// A macro has no id, so nothing is displaced: an entry a merged change
 /// holds moves into the state file, or, when the state file holds its key
-/// already, is dropped (confirmed); either way it leaves the record. Afterwards the caller writes [`FoldedMacros::write`] into the
-/// state file, saves it and the record ([`MacrosRecord::save`]) where each
-/// changed, and commits both together.
+/// already, is dropped (confirmed); either way it leaves the record.
+/// Afterwards the caller writes [`FoldedMacros::write`] into the state file,
+/// saves it and then the record ([`MacrosRecord::save`]) where each changed,
+/// and commits both together.
 ///
 /// # Errors
 ///

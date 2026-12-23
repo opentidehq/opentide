@@ -645,7 +645,26 @@ fn argument_completion_matches_search_reference_fixture() {
         "/crates/testdata/conformance/spl/argument-completion.toml"
     ));
     let fixture: ArgumentFixture = toml::from_str(raw).expect("argument fixture");
-    let required = ["tstats", "stats", "rex", "lookup", "join", "timechart"];
+    let required = [
+        "tstats",
+        "stats",
+        "rex",
+        "lookup",
+        "join",
+        "timechart",
+        "dedup",
+        "transaction",
+        "streamstats",
+        "eventstats",
+        "mvexpand",
+        "top",
+        "rare",
+        "head",
+        "map",
+        "append",
+        "makemv",
+        "spath",
+    ];
     for command in required {
         assert!(
             fixture.cases.iter().any(|c| c.command == command),
@@ -678,6 +697,69 @@ fn argument_completion_matches_search_reference_fixture() {
                 case.command
             );
         }
+    }
+}
+
+/// The same word is an option of one command and a clause of another.
+#[test]
+fn a_signature_writes_options_with_their_equals_sign_and_clauses_bare() {
+    for (source, written) in [
+        ("| map ", "[search=]"),
+        ("| datamodel ", "[search]"),
+        ("| spath ", "[output=]"),
+        ("| lookup ", "[output]"),
+        ("| dedup host ", "[sortby]"),
+        ("| dedup host ", "[keepevents=]"),
+        ("| streamstats ", "[by]"),
+        ("| from ", "[datamodel]"),
+        ("| tstats ", "[datamodel=]"),
+    ] {
+        let help = signature_help(source, source.len()).expect(source);
+        let label = &help.signatures[0].label;
+        assert!(label.contains(written), "{written} missing from {label}");
+    }
+}
+
+/// In an expression a name is the expression's, though the command has an option so named.
+#[test]
+fn hover_reads_an_option_outside_an_expression_only() {
+    let hovered = |source: &str, word: &str| hover(source, source.find(word).unwrap() + 1);
+    let option = hovered("| head null=true (x>1)", "null").expect("option");
+    assert!(option.contains("`head` argument"), "{option}");
+    let function = hovered("| head (x=null())", "null").expect("function");
+    assert!(!function.contains("argument)"), "{function}");
+    assert_eq!(function, hovered("| where x=null()", "null").unwrap());
+}
+
+/// An option named in an earlier stage is not the one being written.
+#[test]
+fn the_active_option_is_of_the_stage_the_cursor_is_in() {
+    let source = "| stats count by host | top ";
+    let help = signature_help(source, source.len()).expect("top");
+    assert_eq!(help.active_parameter, 0);
+    let source = "| stats count by host | top showperc=";
+    let help = signature_help(source, source.len()).expect("top");
+    let active = &help.signatures[0].parameters[help.active_parameter as usize];
+    assert_eq!(active.label, "showperc");
+}
+
+/// A command's option is named once, and every row's command is a known one.
+#[test]
+fn command_option_rows_are_unique_and_name_known_commands() {
+    let catalog = Catalog::cached();
+    let mut seen = std::collections::BTreeSet::new();
+    for option in &catalog.options {
+        assert!(
+            catalog.command(&option.command).is_some(),
+            "{} is not a command",
+            option.command
+        );
+        assert!(
+            seen.insert((option.command.as_str(), option.name.as_str())),
+            "{} {} is listed twice",
+            option.command,
+            option.name
+        );
     }
 }
 

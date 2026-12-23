@@ -1,0 +1,1 @@
+- **The SPL operators `=<`, `=>`, `<>` and `!~` in a search are coloured as operators in the editor** ([#4337](https://github.com/opentidehq/opentide/issues/4337)). They had no colour at all, while `=` and `==` did. They are still reported as `spl_search_operator`.

@@ -678,4 +678,29 @@ mod tests {
             assert!(!is_timestamp(&text), "{text:?}");
         }
     }
+
+    /// The Sigma engine reads each escape the assembled document holds as the character it is
+    /// written for (#4354): the key that spells it by number is the same key.
+    #[test]
+    fn the_sigma_engine_reads_every_escape_written() {
+        for c in ('\0'..='\u{2fff}')
+            .chain('\u{fe00}'..='\u{ffff}')
+            .chain('\u{1f600}'..='\u{1f610}')
+        {
+            let Some(escape) = escape_of(c) else {
+                continue;
+            };
+            let source = format!(
+                "detection:\n  s:\n    \"a{escape}\": 1\n    \"a\\U{:08X}\": 2\n  condition: s\n",
+                c as u32
+            );
+            assert!(opentide_sigma::parses(&source), "{c:?}");
+            assert!(
+                opentide_sigma::findings(&source, opentide_sigma::Dialect::HarfangLab)
+                    .iter()
+                    .any(|f| f.code == opentide_core::codes::SIGMA_DUPLICATE_KEY),
+                "{c:?}"
+            );
+        }
+    }
 }

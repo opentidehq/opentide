@@ -16,7 +16,7 @@ use crate::ast;
 use crate::attributes::{Ctx, Top};
 use crate::catalog::Document;
 use crate::check::Sink;
-use crate::model::{self, Doc, Shape};
+use crate::model::{self, Doc, Shape, Type};
 use crate::search::{Id, identifiers, section_of};
 use crate::syntax::SyntaxKind as K;
 use foldhash::HashMap;
@@ -118,17 +118,31 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
         match Shape::of(entry.value()) {
             Shape::Condition(_) | Shape::Alias(_) => {}
             Shape::Seq(seq) => {
-                for item in model::items(&seq) {
+                for (item, whole) in
+                    model::items_at(&seq, |item, node| (item, model::span(node.text_range())))
+                {
                     if !matches!(item, Shape::Condition(_) | Shape::Alias(_)) {
                         sink.error(
                             codes::SIGMA_ATTRIBUTE_TYPE,
-                            item.span().unwrap_or_else(|| ByteSpan::new(0, 0)),
+                            // An item of nothing (`-`) has no text of its own: its dash has.
+                            item.span().unwrap_or(whole),
                             "a condition is a string".to_owned(),
                         );
                     }
                 }
             }
-            Shape::Missing => {}
+            // Nothing, or an anchor or a tag alone: PyYAML's null (or an empty string).
+            Shape::Missing => sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                model::key_of(&entry)
+                    .map_or_else(|| model::span(entry.syntax().text_range()), |k| k.1),
+                "`condition` has no value: it is a string, or a list of strings".to_owned(),
+            ),
+            Shape::Scalar(s) if s.ty == Type::Null => sink.error(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                s.span,
+                "`condition` is a string, or a list of strings, not null".to_owned(),
+            ),
             other => sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 other.span().unwrap_or_else(|| ByteSpan::new(0, 0)),
@@ -504,12 +518,20 @@ mod tests {
 
     #[test]
     fn a_condition_is_a_string_or_a_list_of_strings() {
-        // Properties alone are no value: an unset condition, as `condition:` is.
-        assert_eq!(condition_type(" &a"), []);
-        assert_eq!(condition_type(" !!null"), []);
-        assert_eq!(condition_type(""), []);
+        // Properties alone are no value: a null condition, as `condition:` is, which pySigma
+        // refuses. It has no text of its own, so the finding is at the key.
+        for empty in [" &a", " !!null", ""] {
+            assert_eq!(
+                condition_type(empty),
+                [(
+                    "`condition` has no value: it is a string, or a list of strings".to_owned(),
+                    "condition".to_owned()
+                )],
+                "{empty:?}"
+            );
+        }
         // A key spelt with an escape is the condition, to the parser as to the checks
-        // (opentide#4312): its `~` is no value, and its `5` a condition naming `5`.
+        // (opentide#4312): its `~` is a null, and its `5` a condition naming `5`.
         let rule = |key: &str, value: &str| {
             let source = format!(
                 "title: t\nlogsource:\n  product: linux\ndetection:\n  selection:\n    a: 1\n  {key}: {value}\n"
@@ -519,7 +541,13 @@ mod tests {
                 .map(|f| (f.code, f.message))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(rule("\"\\x63ondition\"", "~"), []);
+        assert_eq!(
+            rule("\"\\x63ondition\"", "~"),
+            [(
+                codes::SIGMA_ATTRIBUTE_TYPE,
+                "`condition` is a string, or a list of strings, not null".to_owned()
+            )]
+        );
         assert_eq!(
             rule("\"\\x63ondition\"", "5"),
             [

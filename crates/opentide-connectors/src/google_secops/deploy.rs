@@ -619,7 +619,7 @@ async fn update(
         Ok(read) => read,
         Err(failure) => {
             let error = api(failure)?;
-            if error.not_found() {
+            if rule_not_found(&error) {
                 return gone(client, rule, outcome).await;
             }
             outcome.request_failed(&error);
@@ -671,8 +671,7 @@ async fn update(
     }
     if archived {
         if let Err(failure) = client.set_archived(rule_id, false).await {
-            outcome.deployment_failed(rule_id, &api(failure)?);
-            return Ok(());
+            return deployment_refused(client, rule, rule_id, outcome, failure).await;
         }
         if let Json::Object(object) = &mut deployment {
             object.insert("archived".into(), Json::Bool(false));
@@ -684,7 +683,7 @@ async fn update(
             Ok(patched) => tag = etag(&patched).or(tag),
             Err(failure) => {
                 let error = api(failure)?;
-                if error.not_found() {
+                if rule_not_found(&error) {
                     return gone(client, rule, outcome).await;
                 }
                 outcome.write_failed(rule_id, &error);
@@ -730,7 +729,7 @@ async fn settle(
         && let Err(failure) = client.update_scope(rule_id, &wanted, tag).await
     {
         let error = api(failure)?;
-        if error.not_found() {
+        if rule_not_found(&error) {
             return gone(client, rule, outcome).await;
         }
         outcome.write_failed(rule_id, &error);
@@ -742,8 +741,29 @@ async fn settle(
         return Ok(());
     };
     if let Err(failure) = client.update_deployment(rule_id, &update).await {
-        outcome.deployment_failed(rule_id, &api(failure)?);
+        return deployment_refused(client, rule, rule_id, outcome, failure).await;
     }
+    Ok(())
+}
+
+/// An `update deployment` of a bound rule that failed: Google's "no such
+/// rule" ([`rule_not_found`]) is the rule [`gone`], as it is for its other
+/// calls (google-secops-1.0, "A recorded rule gone"); anything else fails the
+/// rule, which stays bound. The
+/// deployment of a rule just created is not one: its id is recorded, so a
+/// `404` there is a failure.
+async fn deployment_refused(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    rule_id: &str,
+    outcome: &mut Traced,
+    failure: Failure,
+) -> Result<(), CodedError> {
+    let error = api(failure)?;
+    if rule_not_found(&error) {
+        return gone(client, rule, outcome).await;
+    }
+    outcome.deployment_failed(rule_id, &error);
     Ok(())
 }
 
@@ -869,12 +889,23 @@ impl<'s> Lookup<'s> {
 
 /// The bound rule no longer exists: forgotten when retiring it, left
 /// [`RuleOutcome::missing`] for the adoption seam to look up, or else
-/// created again.
+/// created again. What was raised so far is dropped: it is about the lost
+/// rule, or the text, which a create or the update of an adopted rule
+/// compiles again. A failure (a DISABLEMENT whose text does not compile) is
+/// dropped for the seam alone, which looks the rule up whatever its text, so
+/// that a marked copy is disabled; where nothing looks it up, the failure
+/// stays, with its warnings.
 async fn gone(
     client: &Client<'_>,
     rule: &RuleDeploy,
     outcome: &mut Traced,
 ) -> Result<(), CodedError> {
+    if rule.adopting {
+        outcome.failures.clear();
+    }
+    if outcome.failures.is_empty() {
+        outcome.warnings.clear();
+    }
     if rule.adopting {
         // The seam looks the rule up. A retired rule's binding is forgotten
         // with `google_secops_rule_missing` (the spec's Errors row); a create
@@ -908,7 +939,7 @@ async fn gone(
     create(client, rule, outcome).await
 }
 
-/// Whether a DELETION's failed request is Google's "no such rule": `404`
+/// Whether a bound rule's failed request is Google's "no such rule": `404`
 /// with `NOT_FOUND` in Google's error envelope. A `404` without it (a proxy's
 /// page, an endpoint that is not the Chronicle API) is the route's, and
 /// fails the rule. A project, location or instance that does not exist may
