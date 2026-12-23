@@ -1455,6 +1455,42 @@ fn sysdig_a_pending_tuning_that_becomes_a_rule_joins_no_tuned_rule() {
     assert_eq!(stand.rules(), [10, 11, 44]);
 }
 
+/// #4626 with nothing failed before: a run that keeps the bound rule leaves
+/// the tuning's replacement pending (row 3c), and the next one finds the block
+/// a rule of its own.
+#[test]
+fn sysdig_a_kept_tuning_that_becomes_a_rule_joins_no_tuned_rule() {
+    const THIRD: &str = "Third";
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::new(&[], &[]);
+    stand.hold(42, OLD, true).hold(43, NEW, true);
+    stand.hold(10, OLD, false).hold(11, NEW, false);
+    stand.0.lock().unwrap().next_id = 44;
+    let request = DeployRequest::new(
+        "43",
+        Operation::Update,
+        serde_json::to_vec(&body(THIRD, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["7".to_owned()]))
+    .with_recorded(Some(
+        Recorded::new(NEW, Vec::new())
+            .with_tuning(true)
+            .replacing(Some(old().with_tuning(true))),
+    ))
+    .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+        "deployment_state_shard_kept",
+        "this run cannot persist state: the bound rule is kept",
+    ))
+    .with_shard_bound("42");
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    assert_eq!(done.unwrap().remote_id.as_deref(), Some("44"), "{sent:?}");
+    assert_eq!(stand.names(7), json!([THIRD]), "{sent:?}");
+    assert!(stand.rules().contains(&42), "the shard's stays");
+}
+
 /// A pending replacement runs the preflight again before its joins: a
 /// desired policy Sysdig now manages, or of another type, is refused, and
 /// nothing is written (sysdig-1.1, Replacement).
