@@ -108,11 +108,10 @@ fn tenants(
     tenants
 }
 
+/// *path* under *root*, with `/` separators on every OS: what `--json`
+/// carries.
 fn relative(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .into_owned()
+    crate::tui::text::slashed(path.strip_prefix(root).unwrap_or(path))
 }
 
 fn write_failed(path: &Path, error: &std::io::Error) -> StateError {

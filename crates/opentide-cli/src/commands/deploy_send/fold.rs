@@ -158,7 +158,7 @@ impl Folds {
             result.exit = ExitCode::Failure;
             result.failure.code = Some(FOLD_FAILED.to_owned());
             result.message = Some(format!(
-                "{count} inflight id record{} could not be folded into the deployment state; \
+                "{count} inflight record{} could not be folded into the deployment state; \
                  fix or remove {}",
                 if count == 1 { "" } else { "s" },
                 self.failed

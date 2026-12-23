@@ -211,9 +211,15 @@ fn macro_key() -> MacroKey {
 }
 
 fn macros(root: &Path) -> PathBuf {
+    macros_updated(root, None)
+}
+
+/// `lab`'s macros record binding `corp` for the merged change, its stanza's
+/// `updated` *updated*.
+fn macros_updated(root: &Path, updated: Option<&str>) -> PathBuf {
     let mut record = MacrosRecord::load(&OsFs, root, "lab").unwrap();
     record
-        .bind(&macro_key(), Sharing::Global, None, change(MERGED))
+        .bind(&macro_key(), Sharing::Global, updated, change(MERGED))
         .unwrap();
     std::fs::create_dir_all(record.path.parent().unwrap()).unwrap();
     record.save(&OsFs).unwrap();
@@ -280,4 +286,49 @@ fn the_tenant_is_asked_under_its_platform() {
     assert!(record_path(dir.path()).exists());
     assert!(record.exists());
     assert!(!sysdig_falco::state_path(dir.path(), "eu3").exists());
+}
+
+/// A moved macro carries its stanza's `updated` into the state file: the
+/// next update's check reads it.
+#[test]
+fn a_moved_macro_keeps_its_updated() {
+    let dir = tempfile::tempdir().unwrap();
+    macros_updated(dir.path(), Some("2026-12-20T09:00:00+00:00"));
+    let folded = fold_macros_one(&OsFs, dir.path(), "lab", &merged, true).unwrap();
+    assert_eq!(folded[0].outcome, NamedOutcome::Moved);
+    let state = macro_state(dir.path());
+    assert_eq!(
+        state.entries[0].updated.as_deref(),
+        Some("2026-12-20T09:00:00+00:00")
+    );
+}
+
+/// A merged macro the state file already holds is confirmed: the record
+/// lets go of it, and the state file, its own `updated` and `sharing` and
+/// every other entry, is left byte for byte.
+#[test]
+fn a_macro_the_state_file_holds_is_confirmed_and_the_state_left_alone() {
+    use opentide_connectors::splunk::macros::state::{StateEntry as Stanza, save_state};
+    use opentide_connectors::splunk::macros::{Identity, Sharing as Wire};
+    let dir = tempfile::tempdir().unwrap();
+    let record = macros_updated(dir.path(), Some("2026-12-20T09:00:00+00:00"));
+    let mut state = MacroState::empty("lab");
+    state.put(Stanza::new(
+        &Identity::new("search", "corp", 0),
+        Wire::App,
+        Some("2026-12-01T00:00:00+00:00".to_owned()),
+    ));
+    state.put(Stanza::new(
+        &Identity::new("search", "other", 1),
+        Wire::Global,
+        None,
+    ));
+    let path = opentide_connectors::splunk::macros::state::state_path(dir.path(), "lab");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    save_state(&OsFs, dir.path(), &state).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let folded = fold_macros_one(&OsFs, dir.path(), "lab", &merged, true).unwrap();
+    assert_eq!(folded[0].outcome, NamedOutcome::Confirmed);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(!record.exists());
 }
