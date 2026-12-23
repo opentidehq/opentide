@@ -532,6 +532,8 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
     let numeric = any_of(&[
         "lt", "lte", "gt", "gte", "minute", "hour", "day", "week", "month", "year",
     ]) && !has("version");
+    // The modifier that reads its value as text; a chain's first is the one a finding names.
+    let text = mods.iter().map(|(m, _)| *m).find(|m| reads_text(m));
     for s in scalars() {
         if has("exists") && s.ty != Type::Bool {
             sink.error(
@@ -568,23 +570,10 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
         if ctx.dialect == Dialect::HarfangLab && s.ty == Type::Float && !has("version") {
             comparison_decimal(mods, s, sink);
         }
-        if any_of(&["contains", "startswith", "endswith", "windash"]) && s.ty.is_number() {
-            sink.error(
-                code,
-                s.span,
-                "a string modifier takes text: quote the number".to_owned(),
-            );
-        }
-        if any_of(&["fieldref", "re"]) && s.ty != Type::Str {
-            sink.error(
-                code,
-                s.span,
-                format!(
-                    "`{}` takes a string, not {}",
-                    if has("re") { "re" } else { "fieldref" },
-                    s.ty.name()
-                ),
-            );
+        if let Some(name) = text
+            && !takes_text(name, s.ty)
+        {
+            sink.error(code, s.span, not_text(name, s.ty));
         }
         if any_of(&["base64", "base64offset"]) && s.ty == Type::Str && has_wildcard(&s.text) {
             sink.error(code, s.span, "a base64 value has no wildcard".to_owned());
@@ -607,6 +596,51 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
             }
         }
     }
+}
+
+/// Whether a modifier takes a string (sigma-1.0, "Value modifiers"): pySigma refuses the rule on
+/// any other value.
+fn reads_text(modifier: &str) -> bool {
+    matches!(
+        modifier,
+        "contains"
+            | "startswith"
+            | "endswith"
+            | "windash"
+            | "cased"
+            | "expand"
+            | "base64"
+            | "base64offset"
+            | "utf16"
+            | "utf16le"
+            | "utf16be"
+            | "wide"
+            | "cidr"
+            | "re"
+            | "fieldref"
+    )
+}
+
+/// Whether a modifier that reads text takes a value of this type. A date is let through but for
+/// `re` and `fieldref`: a date is refused as any field value, with or without a modifier, which
+/// is a check of its own (#4529).
+fn takes_text(modifier: &str, ty: Type) -> bool {
+    match ty {
+        Type::Str => true,
+        Type::Timestamp => !matches!(modifier, "re" | "fieldref"),
+        _ => false,
+    }
+}
+
+/// The message for a value a text modifier does not take, and what to write in its place.
+fn not_text(modifier: &str, ty: Type) -> String {
+    let advice = match ty {
+        Type::Null => ": to match an empty field, write the field without a modifier",
+        // A quoted number is text, and still no network.
+        _ if modifier == "cidr" => ": write a network, such as `10.0.0.0/8`",
+        _ => ": quote the value",
+    };
+    format!("`{modifier}` takes a string, not {}{advice}", ty.name())
 }
 
 /// Whether a value beside HarfangLab's `version` is a version: a string of digits separated by
