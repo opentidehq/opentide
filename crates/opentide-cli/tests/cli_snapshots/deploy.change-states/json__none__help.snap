@@ -10,7 +10,8 @@ Ask the forge which recorded changes merged, are open or closed (CI staging clea
 
 Reads the change numbers the inflight id records under .opentide/inflight/
 name for the forge, asks the forge for each one with the job's read token
-(GITHUB_TOKEN; CI_JOB_TOKEN, or OPENTIDE_FORGE_TOKEN when set; SYSTEM_ACCESSTOKEN),
+(GITHUB_TOKEN; CI_JOB_TOKEN, or OPENTIDE_FORGE_TOKEN when set; SYSTEM_ACCESSTOKEN;
+OPENTIDE_FORGE_TOKEN on an Azure pipeline that builds a GitHub repository),
 and writes the answers to --output as a --change-states file for
 retire-staging. A change merged into a branch other than the default branch
 is written closed. Any fault writes no file and removes --output

@@ -157,7 +157,10 @@ fn sysdig_with_an_unset_variable_sends_nothing() {
     });
 }
 
-// ---- Graylog: no sign-in, `GET /api/events/definitions/paginated` ----
+// ---- Graylog: no sign-in, `GET` of an event definition no tenant has ----
+
+/// The id no definition has: what Graylog answers says what the token reads.
+const GRAYLOG_UNKNOWN: &str = "/api/events/definitions/000000000000000000000000";
 
 fn graylog_probe(url: &str) -> impl std::future::Future<Output = Result<(), DeployError>> {
     let setup = format!("url = \"{url}\"\ntoken = \"$GRAYLOG_TEST_TOKEN\"\n");
@@ -174,36 +177,89 @@ fn graylog_probe(url: &str) -> impl std::future::Future<Output = Result<(), Depl
     }
 }
 
+/// A stand-in that answers the probe's one read with *status* and *body*, and
+/// lists no definition, as Graylog does for a token that may read none.
+async fn graylog_answering(status: u16, body: &serde_json::Value) -> MockServer {
+    let server = MockServer::start().await;
+    answering(&server, "GET", "/api/events/definitions/paginated", 200).await;
+    Mock::given(method("GET"))
+        .and(path(GRAYLOG_UNKNOWN))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// The answers real servers gave to three tokens: only the one that may read
+/// every definition passes. The other two are answered `200` by the listing
+/// (#4472), so the probe does not ask it.
 #[test]
-fn graylog_reads_one_definition_and_judges_only_the_status() {
+fn graylog_passes_only_a_token_that_reads_every_definition() {
     runtime().block_on(async {
-        // The answer holds no version: a deploy would refuse it, a probe
-        // only asks whether the tenant answers with these credentials.
-        let server = MockServer::start().await;
-        answering(&server, "GET", "/api/events/definitions/paginated", 200).await;
-        graylog_probe(&server.uri()).await.unwrap();
-        assert_eq!(
-            taken(&server).await,
-            [pair("GET", "/api/events/definitions/paginated")]
-        );
+        for release in ["6.3.5", "7.2.2"] {
+            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/fixtures/graylog/tokens-{release}.json"));
+            let tokens: Vec<serde_json::Value> =
+                serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+            let mut verdicts = Vec::new();
+            for token in &tokens {
+                let answer = &token["missing_definition"];
+                let status = u16::try_from(answer["status"].as_u64().unwrap()).unwrap();
+                let server = graylog_answering(status, &answer["body"]).await;
+                let verdict = graylog_probe(&server.uri())
+                    .await
+                    .map_err(|error| (error.failure.code.to_string(), error.failure.message));
+                verdicts.push((token["token"].as_str().unwrap().to_owned(), verdict));
+                assert_eq!(taken(&server).await, [pair("GET", GRAYLOG_UNKNOWN)]);
+            }
+            let refused = Err((
+                "authentication_failed".to_owned(),
+                "graylog tenant 'prod' refused the credentials (reading every event \
+                 definition, which needs eventdefinitions:read): HTTP 403"
+                    .to_owned(),
+            ));
+            assert_eq!(
+                verdicts,
+                [
+                    ("reads none".to_owned(), refused.clone()),
+                    ("reads only some".to_owned(), refused),
+                    ("reads all".to_owned(), Ok(())),
+                ],
+                "{release}"
+            );
+        }
     });
 }
 
+/// A refused token fails authentication; an answer that does not show what
+/// the token reads is refused: a server error, a route's `404` (a wrong
+/// address) and a `2xx`, which no definition of that id can give.
 #[test]
-fn graylog_refusing_the_token_fails_authentication_and_a_5xx_is_refused() {
+fn graylog_refusing_the_token_fails_authentication_and_any_other_answer_is_refused() {
     runtime().block_on(async {
         for (status, expected) in [
             (401, "authentication_failed"),
-            (403, "authentication_failed"),
             (500, "tenant_refused"),
+            (404, "tenant_refused"),
+            (200, "tenant_refused"),
         ] {
-            let server = MockServer::start().await;
-            answering(&server, "GET", "/api/events/definitions/paginated", status).await;
-            assert_eq!(
-                code(graylog_probe(&server.uri()).await),
-                expected,
-                "{status}"
-            );
+            let server = graylog_answering(
+                status,
+                &serde_json::json!({"type": "ApiError", "message": "HTTP 404 Not Found"}),
+            )
+            .await;
+            let error = graylog_probe(&server.uri()).await.unwrap_err();
+            assert_eq!(error.failure.code, expected, "{status}");
+            if status != 401 {
+                assert_eq!(
+                    error.failure.message,
+                    format!(
+                        "graylog tenant 'prod' answered HTTP {status} to GET {GRAYLOG_UNKNOWN}, \
+                         not Graylog's own 404 for an event definition that does not exist: \
+                         check the tenant's url"
+                    )
+                );
+            }
         }
     });
 }

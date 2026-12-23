@@ -3465,13 +3465,9 @@ async fn a_marked_rule_gone_under_a_disable_or_delete_acts_on_the_tagged_copy() 
             .deploy(stand.cx(), &request)
             .await
             .unwrap();
-        // The recorded rule's own answer comes first (the seam keeps it): a
-        // delete's `rule_gone`, a disable's none.
+        // The copy was acted on: a delete says no `rule_gone` (#4345).
         let (events, kept): (&[&str], _) = if operation == Operation::Delete {
-            (
-                &["rule_gone", "datadog_rule_adopted", "datadog_rule_deleted"],
-                None,
-            )
+            (&["datadog_rule_adopted", "datadog_rule_deleted"], None)
         } else {
             (
                 &["datadog_rule_adopted", "datadog_rule_disabled"],

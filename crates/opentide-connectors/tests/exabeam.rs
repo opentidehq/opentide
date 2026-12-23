@@ -2726,13 +2726,12 @@ async fn a_marked_rule_gone_under_a_disable_or_delete_acts_on_the_marked_copy() 
         } else {
             ("exabeam_rule_disabled", Some(ADOPTED_ID))
         };
-        // The recorded rule's own answer comes first (the seam keeps it): a
-        // delete's `rule_gone`, a disable's none.
-        let mut expected = vec!["exabeam_rule_adopted", event];
-        if operation == Operation::Delete {
-            expected.insert(0, "rule_gone");
-        }
-        assert_eq!(event_names(&done), expected, "{operation:?}");
+        // The copy was acted on: a delete says no `rule_gone` (#4345).
+        assert_eq!(
+            event_names(&done),
+            ["exabeam_rule_adopted", event],
+            "{operation:?}"
+        );
         assert_eq!(done.remote_id.as_deref(), kept, "{operation:?}");
         assert!(done.warnings.is_empty(), "{operation:?}");
         assert_eq!(

@@ -74,6 +74,15 @@ is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one 
   backslashes), proved: `search` asks `has_wildcard`, the highlight's pieces use `wildcards`. The
   crate computes no `base64offset` encoding and no `cidr` expansion: both modifiers are only
   validated (`search::combinations`, `is_network`).
+- A double-quoted scalar's escapes are PyYAML's, all of them (`lexer::escape_at`, #4354). A
+  surrogate (`\uD800`) is refused, as libyaml refuses it (`SigmaRule.from_yaml`'s loader); PyYAML's
+  Python scanner (`SigmaCollection.from_yaml`'s) makes a string no UTF-8 can hold of it. An escape
+  YAML refuses is one syntax error at the escape (`parser::P::bad_escape`,
+  `errors::describe`), and its scalar is never cut. An escaped line break stands for no character:
+  the piece before it covers it, so the pieces still tile.
+- A null condition (`~`, `null`, `Null`, `NULL`, untagged or after `!`, and any scalar after
+  `!!null`) is a null `SCALAR`, not a `CONDITION`, and one `sigma_attribute_type`, as a `condition:`
+  with no value is: pySigma refuses it.
 - Typing follows PyYAML (YAML 1.1: `yes`, `on`, `0o17` is a string, `1e5` is a string, `1_000` is
   an int), not YAML 1.2: rules are loaded by pySigma with PyYAML.
 - Errors are recorded once per piece of broken input, and recovery never nests: a line the
