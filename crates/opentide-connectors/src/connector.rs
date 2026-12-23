@@ -127,6 +127,14 @@ pub enum RenameCleanup {
         /// The earlier name this change alone recorded, if any.
         own: Option<String>,
     },
+    /// Only *name*, on a `PREVIEW`-only tenant in a pull or merge request
+    /// run: the name the inflight id record binds for this change alone, if
+    /// any. Every other earlier name is left with
+    /// `splunk_renamed_search_kept`.
+    Only {
+        /// The earlier name this change alone recorded, if any.
+        name: Option<String>,
+    },
     /// As [`RenameCleanup::Nothing`], on a tenant whose backend another
     /// tenant that accepts `RELEASE` reaches, or may reach (deployment-state
     /// 1.45, #4606).
@@ -135,14 +143,6 @@ pub enum RenameCleanup {
         own: Option<String>,
         /// How the two tenants stand to each other, as the warning says it.
         shared: String,
-    },
-    /// Only *name*, on a `PREVIEW`-only tenant in a pull or merge request
-    /// run: the name the inflight id record binds for this change alone, if
-    /// any. Every other earlier name is left with
-    /// `splunk_renamed_search_kept`.
-    Only {
-        /// The earlier name this change alone recorded, if any.
-        name: Option<String>,
     },
 }
 
