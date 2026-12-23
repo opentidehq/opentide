@@ -12,6 +12,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -338,6 +339,125 @@ def test_the_base_is_the_last_nights_commit_or_a_day_back(repo: Path) -> None:
     base, reason = nm.choose_base(side, head, git)
     assert base == yesterday and "not behind the head" in reason
     assert nm.choose_base(None, old, git)[0] is None  # nothing a day before the first commit
+
+
+def item(name: str, value: int) -> str:
+    """A function whose lines are its own, as a file's are."""
+    return (
+        f"/// The {name} of an object.\npub fn {name}(size: usize) -> usize {{\n"
+        f"    let {name}_total = size + {value};\n    {name}_total.saturating_mul({value})\n}}\n\n"
+    )
+
+
+def rewritten(repo: Path, before: dict[str, str], after: dict[str, str], **options: Any) -> str:
+    """The night's diff between two trees."""
+    base = commit(repo, before, "before", 1_790_000_000)
+    head = commit(repo, after, "after", 1_790_000_100)
+    return nm.night_diff(base, head, {}, git_in(repo), **options)
+
+
+def added(diff: str) -> dict[str, list[str]]:
+    """The lines each file's diff adds and a mutant can stand on, trimmed: no blank line, no
+    comment, no lone bracket."""
+    found: dict[str, list[str]] = {}
+    for file, text in nm.cut(diff).items():
+        lines = [t[1:].strip() for t in text.split("\n@@ ", 1)[1].split("\n") if t[:1] == "+"]
+        if kept := [line for line in lines if len(line) > 1 and not line.startswith("//")]:
+            found[file] = kept
+    return found
+
+
+ITEMS = [item(name, value) for value, name in enumerate(("alpha", "beta", "gamma", "delta"), 3)]
+
+
+def test_splitting_a_file_is_no_new_code(repo: Path) -> None:
+    """`git diff -M` reports each line of a split as added, and a night then mutated all of it."""
+    whole, parts = "".join(ITEMS), {"src/a.rs": "".join(ITEMS[:2]), "src/b.rs": "".join(ITEMS[2:])}
+    diff = rewritten(repo, {"src/a.rs": whole}, parts)
+    assert added(diff) == {}
+    # Into a module, one level in: the indentation is no edit.
+    inner = "mod parts {\n" + "".join(f"    {line}\n" for line in ITEMS[1].splitlines()) + "}\n"
+    diff = rewritten(repo, {"src/c.rs": whole}, {"src/c.rs": whole.replace(ITEMS[1], inner)})
+    assert added(diff) == {"src/c.rs": ["mod parts {"]}
+
+
+def test_a_line_edited_in_a_move_is_new_and_only_it(repo: Path) -> None:
+    edited = ITEMS[3].replace("+ 6", "+ 7")
+    parts = {"src/a.rs": "".join(ITEMS[:2]), "src/b.rs": ITEMS[2] + edited}
+    assert added(rewritten(repo, {"src/a.rs": "".join(ITEMS)}, parts)) == {
+        "src/b.rs": ["let delta_total = size + 7;"]
+    }
+
+
+def test_a_line_taken_out_in_a_move_leaves_the_ones_beside_it_new(repo: Path) -> None:
+    """No added line says that it is gone: cargo-mutants would mutate neither side of the gap."""
+    body = "".join(f"    check_{n}_of_the_object(size);\n" for n in range(6))
+    whole = ITEMS[0] + f"fn all(size: usize) {{\n{body}}}\n"
+    shorter = f"fn all(size: usize) {{\n{body}}}\n".replace(
+        "    check_2_of_the_object(size);\n", ""
+    )
+    diff = rewritten(repo, {"src/a.rs": whole}, {"src/a.rs": ITEMS[0], "src/b.rs": shorter})
+    assert added(diff) == {
+        "src/b.rs": ["check_1_of_the_object(size);", "check_3_of_the_object(size);"]
+    }
+
+
+def test_a_copy_is_new_code(repo: Path) -> None:
+    whole = "".join(ITEMS)
+    diff = rewritten(repo, {"src/a.rs": whole}, {"src/a.rs": whole, "src/b.rs": ITEMS[1]})
+    assert "let beta_total = size + 4;" in added(diff)["src/b.rs"]
+    # Moved once and copied once: one removed line pays for one added line.
+    twice = {"src/a.rs": whole.replace(ITEMS[2], ""), "src/c.rs": ITEMS[2], "src/d.rs": ITEMS[2]}
+    diff = rewritten(repo, {"src/a.rs": whole, "src/b.rs": ""}, twice)
+    assert sorted(added(diff)) in (["src/c.rs"], ["src/d.rs"])
+
+
+def test_code_no_night_could_mutate_is_new_where_it_moves(repo: Path) -> None:
+    """A `verus!` block is a macro, which cargo-mutants leaves alone; an excluded file too. What
+    comes out of either was never tested (#4146: 60 survivors, 13 spec gaps)."""
+    proved = "verus! {\n\n" + ITEMS[1] + "} // verus!\n"
+    out = {"src/a.rs": ITEMS[0], "src/b.rs": ITEMS[1], "src/c.rs": ITEMS[3]}
+    diff = rewritten(repo, {"src/a.rs": ITEMS[0] + proved + ITEMS[3]}, out)
+    assert added(diff) == {"src/b.rs": [line.strip() for line in ITEMS[1].splitlines()[1:4]]}
+    tool = {"xtask/src/a.rs": "".join(ITEMS)}
+    after = {"xtask/src/a.rs": ITEMS[0] + ITEMS[1] + ITEMS[3], "src/d.rs": ITEMS[2]}
+    assert "src/d.rs" in added(rewritten(repo, tool, after, excluded=["xtask/**"]))
+
+
+def test_a_move_out_of_a_carried_file_is_seen_and_its_untested_code_stays_new(repo: Path) -> None:
+    """A carried file is diffed from its own, older base, the rest from last night's: `alpha`, there
+    before the older base, only moved; `beta`, written since and not reached, is still new."""
+    old = commit(repo, {"src/a.rs": ITEMS[0] + ITEMS[3]}, "old", 1_790_000_000)
+    last = commit(repo, {"src/a.rs": ITEMS[0] + ITEMS[1] + ITEMS[3]}, "last", 1_790_000_100)
+    head = commit(
+        repo, {"src/a.rs": ITEMS[3], "src/b.rs": ITEMS[0] + ITEMS[1]}, "head", 1_790_000_200
+    )
+    new = added(nm.night_diff(last, head, {"src/a.rs": old}, git_in(repo)))["src/b.rs"]
+    assert "let beta_total = size + 4;" in new and "let alpha_total = size + 3;" not in new
+
+
+def test_the_rewritten_hunks_count_their_lines_and_stay_in_order(repo: Path) -> None:
+    """cargo-mutants drops the hunks after one with a wrong header, and refuses overlapping ones."""
+    filler = "".join(f"static LINE_{n}_THAT_STAYS: u8 = {n};\n" for n in range(30))
+    before = {"src/a.rs": "".join(ITEMS) + filler, "src/b.rs": filler}
+    after = {
+        "src/a.rs": "// new\n" + ITEMS[3] + filler + ITEMS[0].replace("+ 3", "+ 9"),
+        "src/b.rs": ITEMS[1] + filler.replace("= 20;", "= 21;") + ITEMS[2],
+    }
+    diff = rewritten(repo, before, after)
+    for text in nm.cut(diff).values():
+        old_end = new_end = 0
+        for hunk in text.split("\n@@ ")[1:]:
+            ranges, *body = hunk.removesuffix("\n").split("\n")
+            old, old_count, new, new_count = map(
+                int, re.match(r"-(\d+),(\d+) \+(\d+),(\d+) @@", ranges).groups()
+            )
+            signs = [line[0] for line in body]
+            assert signs.count(" ") + signs.count("-") == old_count
+            assert signs.count(" ") + signs.count("+") == new_count
+            assert old >= old_end and new >= new_end
+            old_end, new_end = old + old_count, new + new_count
+    assert added(diff)["src/b.rs"] == ["static LINE_20_THAT_STAYS: u8 = 21;"]
 
 
 COSTS = {"slow": {"seconds": 100.0, "mutants": 50.0}, "fast": {"seconds": 5.0, "mutants": 50.0}}
