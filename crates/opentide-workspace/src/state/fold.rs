@@ -74,18 +74,22 @@ pub struct Folded {
 }
 
 /// A binding's list after step 1.
-struct Marked {
-    list: Vec<Change>,
-    closed: Vec<(Forge, u64)>,
+pub(super) struct Marked {
+    pub(super) list: Vec<Change>,
+    pub(super) closed: Vec<(Forge, u64)>,
     /// Whether the forge itself reports one of the list's changes merged.
-    confirmed: bool,
+    pub(super) confirmed: bool,
     /// Whether every change of the list was closed.
-    abandoned: bool,
+    pub(super) abandoned: bool,
 }
 
 /// Step 1 for one list: each change marked merged or not, the closed ones
 /// taken out unless that would leave none (the record holds no empty list).
-fn mark(list: &[Change], ask: &dyn Fn(&Change) -> Merged, tip_version: Option<u64>) -> Marked {
+pub(super) fn mark(
+    list: &[Change],
+    ask: &dyn Fn(&Change) -> Merged,
+    tip_version: Option<u64>,
+) -> Marked {
     let mut held = Vec::with_capacity(list.len());
     let mut closed = Vec::new();
     let mut confirmed = false;
