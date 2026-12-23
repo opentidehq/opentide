@@ -388,7 +388,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     // as the push's deploy will (#1653, smoke E13).
     let preview = match preview(args, cx, &workspace, &owned, options) {
         Ok(preview) => preview,
-        Err(message) => return failed(message),
+        Err(message) => return stopped(message, &folds),
     };
     let (workspace, promoted, stops) = match preview {
         Some(super::promotion_preview::Preview::Promoted {
@@ -405,7 +405,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
     };
     let workspace = match folded_workspace(workspace, scratch, cx) {
         Ok(workspace) => workspace,
-        Err(message) => return failed(message),
+        Err(message) => return stopped(message, &folds),
     };
     let request = request_of(args, cx, &workspace, &folds);
     let env = |name: &str| cx.env.get(name).map(str::to_owned);
@@ -544,6 +544,15 @@ fn folded_workspace(
     .map_err(|error| error.to_string());
     crate::app::release(workspace);
     reopened
+}
+
+/// A dry run that stopped before it planned, on *message*: it still reports
+/// the records the fold could not fold (`inflight_fold_failed`), as the
+/// deploy's `fail_run` does for a run that stops.
+fn stopped(message: String, folds: &super::deploy_send::Folds) -> DryRun {
+    let mut dry = failed(message);
+    fold_failures(&mut dry, folds);
+    dry
 }
 
 /// A record the fold could not fold fails the dry run as it fails the
@@ -1595,6 +1604,29 @@ fn plan_view(result: &Json, summary: &Object, names: &Names) -> Vec<(Text, Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #4359: a dry run that stops before it plans (the promotion preview,
+    /// or the workspace reopened over the fold's writes) keeps its own
+    /// failure and still reports the records the fold could not fold.
+    #[test]
+    fn a_dry_run_that_stops_still_reports_the_records_it_could_not_fold() {
+        let folds = super::super::deploy_send::Folds::failing(
+            "u-1",
+            opentide_workspace::state::shard::StateError::new("deployment_state_shape", "bad"),
+        );
+        let dry = stopped("the workspace no longer opens".to_owned(), &folds);
+        let records = Json::Array(vec![Json::object([
+            ("object_uuid", Json::str("u-1")),
+            ("code", Json::str("deployment_state_shape")),
+            ("message", Json::str("bad")),
+        ])]);
+        assert_eq!(dry.outcome.data.get(FOLD_FAILED), Some(&records));
+        assert_eq!(dry.result.get(FOLD_FAILED), Some(&records));
+        assert_eq!(dry.outcome.exit_code, ExitCode::Failure);
+        let failure = dry.outcome.failure.as_ref().expect("a failure");
+        assert_eq!(failure.code, COMMAND_FAILED);
+        assert_eq!(failure.message, "the workspace no longer opens");
+    }
 
     /// The rules the plan sends to each tenant of a platform, in the plan's
     /// order: a tenant whose entry is no list is left out, and so is an entry

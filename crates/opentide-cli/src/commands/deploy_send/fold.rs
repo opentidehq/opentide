@@ -139,6 +139,15 @@ pub(crate) struct Folds {
 }
 
 impl Folds {
+    /// The fold of a run that could not fold *uuid*'s record, for *error*.
+    #[cfg(test)]
+    pub(crate) fn failing(uuid: &str, error: StateError) -> Self {
+        Self {
+            failed: BTreeMap::from([(uuid.to_owned(), error)]),
+            named: Vec::new(),
+        }
+    }
+
     /// The rules whose records were not folded, each with why it is not
     /// deployed ([`Folds::refusal`]).
     pub(crate) fn refusals(&self) -> BTreeMap<String, StateError> {

@@ -57,9 +57,14 @@ fn sysdig_rule(uuid: &str, status: &str) -> String {
 
 /// A Sentinel rule file.
 fn sentinel_rule(uuid: &str) -> String {
+    sentinel_rule_at(uuid, "PRODUCTION")
+}
+
+/// A Sentinel rule file at *status*.
+fn sentinel_rule_at(uuid: &str, status: &str) -> String {
     format!(
         "name: Sentinel rule\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n\
-         description: d\nresponse:\n  alert_severity: High\nconfigurations:\n  sentinel:\n    status: PRODUCTION\n    query: \
+         description: d\nresponse:\n  alert_severity: High\nconfigurations:\n  sentinel:\n    status: {status}\n    query: \
          SecurityEvent\n    scheduling:\n      frequency: PT1H\n      lookback: PT1H\n    \
          alert:\n      create_incident: true\n    grouping:\n      event: SingleAlert\n      \
          alert:\n        enabled: false\n"
@@ -750,4 +755,76 @@ fn the_dry_runs_log_says_what_the_fold_would_do() {
     assert_eq!(dry.exit_code, 0, "{}", dry.stderr);
     assert!(dry.stderr.contains("inflight_would_fold"), "{}", dry.stderr);
     assert!(!dry.stderr.contains("inflight_folded"), "{}", dry.stderr);
+}
+
+/// S2: the fold reads the workspace before the promotion, as the deploy
+/// folds before it promotes. A merged pull request's record holds the derived
+/// address of a `STAGING` rule on Sentinel's `lab` (its uuid): unpromoted,
+/// production does not deploy that address, so the fold leaves it to the
+/// staging cleanup as a duplicate. Folded over the promoted workspace, the
+/// rule would be production's and the address dropped.
+#[test]
+fn a_promoting_push_dry_run_folds_the_workspace_as_it_was_before_the_promotion() {
+    let forge = tempfile::tempdir().unwrap();
+    let states = merged(forge.path());
+    let ws = tempfile::tempdir().unwrap();
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/sentinel.toml",
+        SENTINEL,
+    );
+    git(ws.path(), &["init", "-q"]);
+    git(ws.path(), &["commit", "-q", "--allow-empty", "-m", "base"]);
+    write(
+        ws.path(),
+        "objects/rules/s.yaml",
+        &sentinel_rule_at(KEPT, "STAGING"),
+    );
+    write(
+        ws.path(),
+        &format!(".opentide/inflight/deployment/{KEPT}.json"),
+        &format!(
+            "{{\"changes\": {{\"sentinel\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{KEPT}\", \"platforms\": {{\"sentinel\": {{\"lab\": \"{KEPT}\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    );
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "a staging rule"]);
+    let before = files_of(ws.path());
+    let mut env = push(ws.path());
+    env.push(("OPENTIDE_DEBUG".to_owned(), "1".to_owned()));
+    let dry = dry_run(
+        ws.path(),
+        &["--strategy", "RELEASE", "--change-states", &states],
+        &env,
+    );
+    assert_eq!(
+        dry.exit_code,
+        0,
+        "{}\n{}",
+        dry.document.to_compact(),
+        dry.stderr
+    );
+    let duplicate: Vec<&str> = dry
+        .stderr
+        .lines()
+        .filter(|line| line.contains("inflight_would_duplicate"))
+        .collect();
+    assert_eq!(duplicate.len(), 1, "{}", dry.stderr);
+    assert!(duplicate[0].contains(KEPT), "{}", dry.stderr);
+    let folded: Vec<&str> = dry
+        .stderr
+        .lines()
+        .filter(|line| line.contains("inflight_would_fold"))
+        .collect();
+    assert_eq!(folded.len(), 1, "{}", dry.stderr);
+    assert!(
+        folded[0].contains("\"outcome\":\"duplicate\""),
+        "{}",
+        dry.stderr
+    );
+    assert_eq!(files_of(ws.path()), before);
 }
