@@ -161,7 +161,9 @@ impl Sender<'_, '_> {
                         release_tenant,
                     );
                 }
-                if release_tenant && !planning.persists() && retirement.unfinished().is_some() {
+                if retirement.unfinished().is_some()
+                    && planning.leaves_production(platform, &retirement.tenant, release_tenant)
+                {
                     return unfinished_kept(retirement);
                 }
                 let address = retirement.production_address()?;
@@ -227,9 +229,10 @@ impl Sender<'_, '_> {
         // is not looked up, on a tenant that accepts RELEASE in a run that
         // cannot persist state (an unbound file is kept before it is sent).
         let tables = plan::tenants(self.compile.config, &PlatformKey::new(platform));
-        if accepts_release(tables, &retirement.tenant)
-            && !self.with_planning(|planning| planning.persists())
-        {
+        let release_tenant = accepts_release(tables, &retirement.tenant);
+        if self.with_planning(|planning| {
+            planning.leaves_production(platform, &retirement.tenant, release_tenant)
+        }) {
             request = request.without_gone_lookup();
         }
         if state { request } else { request.adopting() }
@@ -402,7 +405,7 @@ pub(crate) fn unfinished_kept(
         code: opentide_compile::state_plan::SHARD_KEPT,
         message: format!(
             "rule {} has no file; its inflight id record binds sysdig id {id} on tenant {:?}, \
-             where the deployment shard's binding still replaces id {old}: production has not \
+             on whose backend the deployment shard's binding still replaces id {old}: production has not \
              finished, and this pull or merge request run cannot persist state, so nothing was \
              sent. The production run (--strategy RELEASE on the default branch) finishes after \
              merge, and opentide deploy retire-staging deletes the copies left.",

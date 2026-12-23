@@ -202,7 +202,7 @@ fn sysdig_items(
     let names: Vec<&str> = in_scope.iter().map(|table| table.name.as_str()).collect();
     let mut found = Vec::new();
     if wanted(selected, kinds::FALCO_DEFINITION) {
-        found.extend(falco(workspace, owned, &names));
+        found.extend(falco(workspace, owned, scope.env, &names));
     }
     if wanted(selected, kinds::POLICY_MEMBERSHIP) {
         let records = |tenant: &str| super::inflight::takes_shards(owned, PLATFORM, tenant);
@@ -219,7 +219,7 @@ fn sysdig_items(
 /// append the file no longer holds, which the state records, is expected
 /// gone. A base it no longer holds is retirable, which is not drift, and is
 /// not read.
-fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
+fn falco(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&str]) -> Vec<Item> {
     let runs = [StatusStrategy::Release, StatusStrategy::Preview];
     let none = IndexMap::new();
     let run = deploy_definitions::plan(&Search {
@@ -231,6 +231,7 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
         selecting: false,
         keys: &[],
         rules: &none,
+        env,
         // A `PREVIEW`-only tenant's record is its state, read as a
         // pull-request run reads it (deployment-state "Drift").
         ownership: crate::commands::deploy_send::Ownership::PreviewOnly,
@@ -260,6 +261,8 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
         run.items
             .iter()
             .filter(|item| in_scope.contains(&item.tenant.as_str()))
+            // Production's through this tenant: compared on production's.
+            .filter(|item| item.elsewhere.is_none())
             .filter_map(|item| {
                 let content = item.want.as_ref().map(deploy_definitions::content);
                 if content.is_none() && !item.key.append {
@@ -427,6 +430,8 @@ fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&s
         run.items
             .iter()
             .filter(|item| in_scope.contains(&item.tenant.as_str()))
+            // Production's through this tenant: compared on production's.
+            .filter(|item| !item.elsewhere)
             .map(|item| {
                 let expected = expected_on(
                     deploy_macros::PLATFORM,

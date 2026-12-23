@@ -1219,3 +1219,48 @@ fn a_dry_run_keeps_a_pull_request_deletion_only_on_a_release_tenant() {
         );
     }
 }
+
+/// #4606: a derived address is the same on every tenant of one backend, so a
+/// `PREVIEW`-only tenant beside a `RELEASE` one of the same setup sends no
+/// delete to it from a pull request, for a `DELETION` status.
+#[test]
+fn a_pull_request_sends_no_delete_to_an_address_production_shares_the_backend_of() {
+    for (platform, setup, block, address) in derived() {
+        let removed = block.replacen("PRODUCTION", "REMOVED", 1);
+        let ws = workspace_taking(
+            "\"PREVIEW\"",
+            platform,
+            setup,
+            &[("gone.yaml", rule("Gone rule", GONE, &block))],
+        );
+        let config = ws.path().join(format!(
+            ".opentide/configurations/platforms/{platform}.toml"
+        ));
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(
+            &config,
+            format!(
+                "{text}\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n\
+                 [tenants.setup]\n{setup}"
+            ),
+        )
+        .unwrap();
+        changed_by_the_change(
+            ws.path(),
+            "gone.yaml",
+            Some(&rule("Gone rule", GONE, &removed)),
+        );
+        let (registry, recorder) = recorder(platform);
+        let mut args = release(platform);
+        args.strategies = vec!["PREVIEW".into()];
+        args.wide = true;
+        let (sent, log) = deploy(ws.path(), &args, Place::PullRequest, &registry);
+        let seen = recorder.seen.lock().unwrap().clone();
+        assert_eq!(seen, [], "{platform}: {log}");
+        assert_kept(&sent, &log, &address);
+        assert!(
+            log.contains("reaches the same backend as tenant"),
+            "{platform}: {log}"
+        );
+    }
+}

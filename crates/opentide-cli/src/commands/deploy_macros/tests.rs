@@ -416,6 +416,8 @@ fn removals_go_before_the_removed_macros_they_call() {
             None,
         )),
         from_record: false,
+        elsewhere: false,
+        kept: None,
     };
     let mut snapshots = BTreeMap::new();
     snapshots.insert(

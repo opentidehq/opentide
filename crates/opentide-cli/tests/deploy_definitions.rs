@@ -104,6 +104,27 @@ impl Held {
         rule
     }
 
+    /// The answer to *verb* on the rule *id*; an update raises its version.
+    fn rule(&mut self, verb: &str, id: i64, request: &wiremock::Request) -> ResponseTemplate {
+        let Some(rule) = self.rules.get(&id).cloned() else {
+            return ResponseTemplate::new(404).set_body_json(json!({"message": "not found"}));
+        };
+        match verb {
+            "GET" => ResponseTemplate::new(200).set_body_json(rule),
+            "PUT" => {
+                let mut taken: Value = request.body_json().unwrap();
+                taken["version"] = (rule["version"].as_i64().unwrap() + 1).into();
+                self.rules.insert(id, taken.clone());
+                ResponseTemplate::new(200).set_body_json(taken)
+            }
+            "DELETE" => {
+                self.rules.remove(&id);
+                ResponseTemplate::new(204)
+            }
+            _ => ResponseTemplate::new(405).set_body_json(json!({"message": "no such call"})),
+        }
+    }
+
     /// Whether a rule the tenant holds names the macro (Sysdig then refuses
     /// to delete it).
     fn names_macro(&self, name: &str) -> bool {
@@ -178,14 +199,7 @@ impl wiremock::Respond for Tenant {
             .strip_prefix("/api/secure/rules/")
             .and_then(|id| id.parse::<i64>().ok())
         {
-            return match (verb.as_str(), held.rules.get(&id).cloned()) {
-                ("GET", Some(rule)) => ok(rule),
-                ("DELETE", Some(_)) => {
-                    held.rules.remove(&id);
-                    ResponseTemplate::new(204)
-                }
-                _ => gone(),
-            };
+            return held.rule(&verb, id, request);
         }
         let kind = if path.starts_with("/api/secure/falco/macros") {
             "macro"
@@ -3120,4 +3134,557 @@ fn an_unreadable_inflight_record_is_its_own_tenants_alone_in_drift() {
         [("eu3", "unreadable"), ("lab", "not_deployed")],
         "{out}"
     );
+}
+
+/// The arguments of a run of *strategies*, with *extra*.
+fn argv_of<'a>(strategies: &[&'a str], extra: &[&'a str]) -> Vec<&'a str> {
+    let mut argv = vec!["--json", "deploy", "--platform", "sysdig", "--all"];
+    for strategy in strategies {
+        argv.extend(["--strategy", strategy]);
+    }
+    argv.extend(extra);
+    argv
+}
+
+/// The run of *argv* in *ws*, as pull request *number*'s or, with none, as
+/// the push that merges it.
+fn ci_run(ws: &Path, number: Option<u64>, argv: &[&str]) -> (i32, Json, String) {
+    let events = tempfile::tempdir().unwrap();
+    let env = match number {
+        Some(number) => pull_request(events.path(), number),
+        None => vec![
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ],
+    };
+    let pairs: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let (code, out, err) = cli_in(ws, argv, &pairs);
+    (
+        code,
+        Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}")),
+        err,
+    )
+}
+
+/// `sysdig.toml` with production's tenant `eu3` (`RELEASE`) and `stage`
+/// (`PREVIEW`) at *url*, `stage` with *token*, and the entries *falco*.
+fn two_tenants(ws: &Path, url: &str, token: &str, falco: &str) {
+    std::fs::write(
+        ws.join(".opentide/configurations/platforms/sysdig.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Sysdig\"\n\n\
+             [[tenants]]\nname = \"eu3\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\n\
+             url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n\n\
+             [[tenants]]\nname = \"stage\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\n\
+             url = \"{url}\"\napi_token = \"{token}\"\n{ENTRIES}{falco}"
+        ),
+    )
+    .unwrap();
+}
+
+/// `sysdig.toml`'s `ci_runners` on both tenants, with *item*.
+fn shared_runners(item: &str) -> String {
+    format!(
+        "[[lists]]\nname = \"ci_runners\"\ntenants = [\"eu3\", \"stage\"]\nitems = [\"{item}\"]\n"
+    )
+}
+
+/// The JSON file *path* of the workspace.
+fn json_file(ws: &Path, path: &str) -> Value {
+    let text = std::fs::read_to_string(ws.join(path)).unwrap_or_else(|_| panic!("no {path}"));
+    serde_json::from_str(&text).unwrap()
+}
+
+const SAME_TOKEN: &str = "$SYSDIG_SECURE_API_TOKEN";
+
+/// The rule's shard and its inflight id record.
+fn rule_files() -> (String, String) {
+    (
+        format!(".opentide/states/deployment/{RULE}.json"),
+        format!(".opentide/inflight/deployment/{RULE}.json"),
+    )
+}
+
+/// deployment-state 1.46, "What left the file stays for production" (#4632):
+/// a pull request that removes an append, and with `--retire-definitions` a
+/// base, from a tenant that accepts `RELEASE` sends nothing for them; its dry
+/// run says the same; the push after the merge deletes them.
+#[test]
+fn a_pull_request_leaves_what_left_the_file_to_the_production_run() {
+    let tenant = holding(7, OWNED_CONDITION);
+    tenant.hold(
+        "macro",
+        8,
+        "added_to",
+        true,
+        json!({"condition": "or proc.name = sh"}),
+    );
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), "", &[]);
+    let entries = [
+        json!({"append": true, "id": "8", "kind": "macro", "name": "added_to", "version": 1}),
+        json!({"append": false, "id": "7", "kind": "macro", "name": "noisy_shell", "version": 1}),
+    ];
+    record(ws.path(), &entries);
+    let before = state(ws.path());
+    let both = ["PREVIEW", "RELEASE"];
+    let retire = "--retire-definitions";
+    let (code, document, err) =
+        ci_run(ws.path(), Some(42), &argv_of(&both, &["--dry-run", retire]));
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let kept: Vec<(&str, bool)> = rows(&document, "changes")
+        .into_iter()
+        .map(|row| {
+            (
+                text(row, "name"),
+                row.get("kept") == Some(&Json::Bool(true)),
+            )
+        })
+        .collect();
+    assert_eq!(kept.len(), 2, "{}", document.to_compact());
+    assert!(
+        kept.contains(&("noisy_shell", true)) && kept.contains(&("added_to", true)),
+        "{kept:?}"
+    );
+    for (extra, names) in [
+        (vec![], vec!["added_to"]),
+        (vec![retire], vec!["added_to", "noisy_shell"]),
+    ] {
+        let (code, document, err) = ci_run(ws.path(), Some(42), &argv_of(&both, &extra));
+        assert!(
+            writes(&rt, &server).is_empty(),
+            "{:?}",
+            writes(&rt, &server)
+        );
+        assert_eq!(state(ws.path()), before);
+        // What stays is shown kept, so the bulk guard does not count it.
+        assert!(
+            rows(&document, "changes")
+                .iter()
+                .all(|row| text(row, "action") == "retirable"
+                    || row.get("kept") == Some(&Json::Bool(true))),
+            "{}",
+            document.to_compact()
+        );
+        for name in names {
+            let row = rows(&document, "results")
+                .into_iter()
+                .find(|row| text(row, "name") == name)
+                .unwrap_or_else(|| panic!("{name}: {}\n{err}", document.to_compact()));
+            assert_eq!(text(row, "status"), "skipped", "{}", row.to_compact());
+        }
+        assert!(err.contains("deployment_state_shard_kept"), "{code} {err}");
+    }
+    // The push that merges it deletes the append.
+    let (code, document, err) = ci_run(ws.path(), None, &argv_of(&both, &[]));
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["DELETE /api/secure/falco/macros/8"]);
+}
+
+/// The guard reads the backend, not the tenant's strategies alone: an append
+/// that left the file of a `PREVIEW`-only tenant stays while a `RELEASE`
+/// tenant is, or may be, of its backend, and is deleted on a backend of its
+/// own.
+#[test]
+fn an_append_of_a_preview_tenant_goes_only_where_production_does_not_reach() {
+    for (token, own_url, deleted) in [
+        (SAME_TOKEN, false, false),
+        ("$UNSET_TOKEN_NAME", false, false),
+        (SAME_TOKEN, true, true),
+    ] {
+        let tenant = Tenant::new();
+        tenant.hold(
+            "macro",
+            8,
+            "added_to",
+            true,
+            json!({"condition": "or proc.name = sh"}),
+        );
+        let (rt, server) = serve(&tenant);
+        let ws = workspace(&server.uri(), "", &[]);
+        two_tenants(ws.path(), &server.uri(), token, "");
+        if own_url {
+            let config = ws
+                .path()
+                .join(".opentide/configurations/platforms/sysdig.toml");
+            let text = std::fs::read_to_string(&config).unwrap().replacen(
+                &format!("url = \"{}\"", server.uri()),
+                "url = \"https://production.invalid\"",
+                1,
+            );
+            std::fs::write(&config, text).unwrap();
+        }
+        let states = ws.path().join(".opentide/states/sysdig-falco");
+        std::fs::create_dir_all(&states).unwrap();
+        std::fs::write(
+            states.join("stage.json"),
+            json!({"entries": [{"append": true, "id": "8", "kind": "macro",
+                    "name": "added_to", "version": 1}],
+                   "schema": "sysdig.falco.state::1.0", "tenant": "stage"})
+            .to_string(),
+        )
+        .unwrap();
+        let mut extra = vec![("SYSDIG_SECURE_API_TOKEN", TOKEN)];
+        if token != SAME_TOKEN {
+            extra.push(("UNSET_TOKEN_NAME", "another-token-0123"));
+        }
+        let events = tempfile::tempdir().unwrap();
+        let env = pull_request(events.path(), 42);
+        extra.extend(
+            env.iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
+        let (_, out, err) = cli_in(ws.path(), &argv_of(&["PREVIEW", "RELEASE"], &[]), &extra);
+        let sent = writes(&rt, &server);
+        assert_eq!(
+            sent == ["DELETE /api/secure/falco/macros/8"],
+            deleted,
+            "{token} {own_url}: {sent:?}\n{out}\n{err}"
+        );
+        assert!(deleted || sent.is_empty(), "{sent:?}");
+    }
+}
+
+/// #4633, a pull request through a `PREVIEW`-only tenant of production's
+/// backend: the list and the tuning production deployed carry no marker, so
+/// production's state file and shard bind them. Both are updated in place and
+/// recorded for the staging tenant; production's files stay as they are.
+#[test]
+fn a_pull_request_updates_productions_list_and_tuning_through_the_staging_tenant() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        "",
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    two_tenants(ws.path(), &server.uri(), SAME_TOKEN, &shared_runners("a"));
+    let (code, document, err) = ci_run(ws.path(), None, &argv_of(&["RELEASE"], &[]));
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let created = writes(&rt, &server);
+    assert_eq!(
+        created,
+        ["POST /api/secure/falco/lists", "POST /api/secure/rules"]
+    );
+    let (shard, id_record) = rule_files();
+    let production = (state(ws.path()), json_file(ws.path(), &shard));
+
+    two_tenants(ws.path(), &server.uri(), SAME_TOKEN, &shared_runners("b"));
+    std::fs::write(
+        ws.path().join("objects/rules/shell.yaml"),
+        tuning_rule("STAGING").replace("and not proc.name", "and evt.num > 0 and not proc.name"),
+    )
+    .unwrap();
+    for run in 0..2 {
+        let (code, document, err) = ci_run(ws.path(), Some(42), &argv_of(&["PREVIEW"], &[]));
+        assert_eq!(code, 0, "run {run}: {}\n{err}", document.to_compact());
+        assert_eq!(
+            writes(&rt, &server)[2..],
+            [
+                "PUT /api/secure/falco/lists/7000",
+                "PUT /api/secure/rules/7001"
+            ],
+            "run {run}: {err}"
+        );
+    }
+    assert_eq!(production, (state(ws.path()), json_file(ws.path(), &shard)));
+    let record = json_file(ws.path(), ".opentide/inflight/sysdig-falco/stage.json");
+    assert_eq!(record["entries"][0]["id"], "7000", "{record}");
+    let record = json_file(ws.path(), &id_record);
+    assert_eq!(
+        record["platforms"]["sysdig"]["stage"]["id"], "7001",
+        "{record}"
+    );
+}
+
+/// #4633, the other way: what a pull request created through the staging
+/// tenant, the push that merges it takes over by the records, writes into
+/// production's state file and shard, and creates nothing a second time.
+#[test]
+fn production_takes_over_the_list_and_tuning_the_staging_tenant_recorded() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), "", &[("shell.yaml", tuning_rule("STAGING"))]);
+    two_tenants(ws.path(), &server.uri(), SAME_TOKEN, &shared_runners("a"));
+    let (code, document, err) = ci_run(ws.path(), Some(42), &argv_of(&["PREVIEW"], &[]));
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let created = writes(&rt, &server);
+    assert_eq!(
+        created,
+        ["POST /api/secure/falco/lists", "POST /api/secure/rules"]
+    );
+    std::fs::write(
+        ws.path().join("objects/rules/shell.yaml"),
+        tuning_rule("PRODUCTION"),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path().join("states.json"),
+        r#"{"github": {"42": "merged"}}"#,
+    )
+    .unwrap();
+    let (code, document, err) = ci_run(
+        ws.path(),
+        None,
+        &argv_of(&["RELEASE"], &["--change-states", "states.json"]),
+    );
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(
+        writes(&rt, &server)
+            .iter()
+            .all(|line| !line.starts_with("DELETE"))
+    );
+    assert_eq!(
+        writes(&rt, &server)
+            .iter()
+            .filter(|line| line.starts_with("POST"))
+            .count(),
+        2
+    );
+    let recorded = state(ws.path()).unwrap();
+    assert_eq!(recorded["entries"][0]["id"], "7000", "{recorded}");
+    let shard = json_file(ws.path(), &rule_files().0);
+    assert_eq!(shard["platforms"]["sysdig"]["eu3"]["id"], "7001", "{shard}");
+    assert_eq!(
+        shard["platforms"]["sysdig"]["eu3"]["tuning"], true,
+        "{shard}"
+    );
+}
+
+/// Where the setup does not show the two tenants to be one backend, nothing
+/// is taken: the entry could be another organization's.
+#[test]
+fn nothing_is_taken_from_a_tenant_that_only_may_reach_the_same_backend() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), "", &[]);
+    let entry = OWNED.replace("[\"eu3\"]", "[\"stage\"]");
+    two_tenants(ws.path(), &server.uri(), "$STAGE_TOKEN", &entry);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "7", "kind": "macro", "name": "noisy_shell", "version": 1}),
+        ],
+    );
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request(events.path(), 42);
+    let mut extra = vec![("STAGE_TOKEN", "another-token-0123")];
+    extra.extend(
+        env.iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    );
+    let (code, out, err) = cli_in(ws.path(), &argv_of(&["PREVIEW", "RELEASE"], &[]), &extra);
+    assert_ne!(code, 0, "{out}\n{err}");
+    assert!(
+        writes(&rt, &server).is_empty(),
+        "{:?}",
+        writes(&rt, &server)
+    );
+    assert!(out.contains("sysdig_falco_name_taken"), "{out}\n{err}");
+}
+
+/// A workspace after pull request 42 staged `shell.yaml`'s tuning (and
+/// `ci_runners`) through `stage`, with production's status set in the file.
+fn staged_tuning(url: &str) -> tempfile::TempDir {
+    let ws = workspace(url, "", &[("shell.yaml", tuning_rule("STAGING"))]);
+    two_tenants(ws.path(), url, SAME_TOKEN, &shared_runners("a"));
+    let (code, document, err) = ci_run(ws.path(), Some(42), &argv_of(&["PREVIEW"], &[]));
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    set_rule(ws.path(), &tuning_rule("PRODUCTION"));
+    ws
+}
+
+fn set_rule(ws: &Path, text: &str) {
+    std::fs::write(ws.join("objects/rules/shell.yaml"), text).unwrap();
+}
+
+/// The rule's id in *file* on *tenant*.
+fn rule_id_in(ws: &Path, file: &str, tenant: &str) -> Value {
+    json_file(ws, file)["platforms"]["sysdig"][tenant]["id"].clone()
+}
+
+/// The cleanup may run before production deploys, and then lists the tuning
+/// under the record's `duplicates` on the staging tenant: production still
+/// takes it.
+#[test]
+fn production_takes_a_tuning_the_staging_record_lists_as_a_duplicate() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = staged_tuning(&server.uri());
+    let (_, id_record) = rule_files();
+    let mut record = json_file(ws.path(), &id_record);
+    let binding = record["platforms"]["sysdig"]["stage"].take();
+    record["platforms"] = json!({});
+    record["duplicates"] = json!({"sysdig": {"stage": [binding]}});
+    record["changes"] = json!({});
+    std::fs::write(ws.path().join(&id_record), record.to_string()).unwrap();
+    let (code, document, err) = ci_run(ws.path(), None, &argv_of(&["RELEASE"], &[]));
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let posts = writes(&rt, &server);
+    assert_eq!(
+        posts.iter().filter(|line| line.starts_with("POST")).count(),
+        2,
+        "{posts:?}"
+    );
+    assert_eq!(rule_id_in(ws.path(), &rule_files().0, "eu3"), "7001");
+}
+
+/// A rule the default branch turns off takes nothing from an open pull
+/// request's record: its staged tuning stays.
+#[test]
+fn a_disabled_or_deleted_rule_does_not_remove_the_staged_tuning() {
+    for status in ["DISABLED", "REMOVED"] {
+        let tenant = Tenant::new();
+        let (rt, server) = serve(&tenant);
+        let ws = staged_tuning(&server.uri());
+        set_rule(ws.path(), &tuning_rule(status));
+        let argv = [
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "RELEASE",
+            "--uuid",
+            RULE,
+        ];
+        let (code, document, err) = ci_run(ws.path(), None, &argv);
+        assert_ne!(code, 2, "{status}: {}", document.to_compact());
+        assert!(
+            !writes(&rt, &server)
+                .iter()
+                .any(|line| line.starts_with("DELETE")),
+            "{status}: {}\n{err}",
+            document.to_compact()
+        );
+        assert!(tenant.0.lock().unwrap().rules.contains_key(&7001));
+    }
+}
+
+/// A pull request that changes which rule a tuning tunes: staging creates
+/// the tuning of the other rule and keeps production's; after the merge
+/// production takes the new one and deletes its own former one.
+#[test]
+fn production_finishes_a_retargeted_tuning_the_staging_tenant_created() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(
+        &server.uri(),
+        "",
+        &[("shell.yaml", tuning_rule("PRODUCTION"))],
+    );
+    two_tenants(ws.path(), &server.uri(), SAME_TOKEN, &shared_runners("a"));
+    let (code, document, err) = ci_run(ws.path(), None, &argv_of(&["RELEASE"], &[]));
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let other = |status: &str| {
+        tuning_rule(status).replace("Terminal shell in container", "Write below etc")
+    };
+    set_rule(ws.path(), &other("STAGING"));
+    let (code, document, err) = ci_run(ws.path(), Some(42), &argv_of(&["PREVIEW"], &[]));
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    let held = || -> Vec<i64> { tenant.0.lock().unwrap().rules.keys().copied().collect() };
+    assert_eq!(held(), [7001, 7002]);
+    set_rule(ws.path(), &other("PRODUCTION"));
+    let (code, document, err) = ci_run(ws.path(), None, &argv_of(&["RELEASE"], &[]));
+    assert_eq!(
+        code,
+        0,
+        "{}\n{err}\n{:?}",
+        document.to_compact(),
+        writes(&rt, &server)
+    );
+    assert_eq!(held(), [7002]);
+    assert_eq!(rule_id_in(ws.path(), &rule_files().0, "eu3"), "7002");
+}
+
+/// Production's state names an entry the tenant lost: the pull request
+/// creates it once, and its reruns, then production, go by the new one, a
+/// base as an append.
+#[test]
+fn a_lost_entry_is_created_once_through_the_staging_tenant() {
+    for append in [false, true] {
+        let tenant = Tenant::new();
+        tenant.hold(
+            "macro",
+            5,
+            "noisy_shell",
+            !append,
+            json!({"condition": "or proc.name = zsh"}),
+        );
+        let (rt, server) = serve(&tenant);
+        let file =
+            format!("{OWNED}append = {append}\n").replace("[\"eu3\"]", "[\"eu3\", \"stage\"]");
+        // An append's condition starts with `or`.
+        let file = if append {
+            file.replace("\"proc.name", "\"or proc.name")
+        } else {
+            file
+        };
+        let text = tuning_rule("STAGING").replace("not proc.name in (ci_runners)", "noisy_shell");
+        let ws = workspace(&server.uri(), "", &[("shell.yaml", text.clone())]);
+        two_tenants(ws.path(), &server.uri(), SAME_TOKEN, &file);
+        record(
+            ws.path(),
+            &[
+                json!({"append": append, "id": "8", "kind": "macro", "name": "noisy_shell", "version": 1}),
+            ],
+        );
+        let creates = || {
+            writes(&rt, &server)
+                .iter()
+                .filter(|line| *line == "POST /api/secure/falco/macros")
+                .count()
+        };
+        for run in 0..3 {
+            let (code, document, err) = ci_run(ws.path(), Some(42), &argv_of(&["PREVIEW"], &[]));
+            assert_eq!(code, 0, "{append} {run}: {}\n{err}", document.to_compact());
+            assert_eq!(creates(), 1, "{append} {run}");
+        }
+        set_rule(ws.path(), &text.replace("STAGING", "PRODUCTION"));
+        let (code, document, err) = ci_run(ws.path(), None, &argv_of(&["RELEASE"], &[]));
+        assert_eq!(code, 0, "{append}: {}\n{err}", document.to_compact());
+        assert_eq!(creates(), 1, "{append}");
+        assert_eq!(tenant.ids("macro"), [5, 7000]);
+        assert_eq!(state(ws.path()).unwrap()["entries"][0]["id"], "7000");
+    }
+}
+
+/// Drift compares production's entry on production's tenant alone: the
+/// staging tenant, which only binds it through production's state file, does
+/// not report it a second time.
+#[test]
+fn drift_reports_an_entry_two_tenants_share_once() {
+    let tenant = holding(7, "proc.name = sh");
+    let (_rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), "", &[]);
+    let entry = OWNED.replace("[\"eu3\"]", "[\"eu3\", \"stage\"]");
+    two_tenants(ws.path(), &server.uri(), SAME_TOKEN, &entry);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "7", "kind": "macro", "name": "noisy_shell", "version": 1}),
+        ],
+    );
+    let (_, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "drift",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--strategy",
+            "RELEASE",
+        ],
+    );
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    let tenants: Vec<&str> = rows(&document, "findings")
+        .into_iter()
+        .map(|row| text(row, "tenant"))
+        .collect();
+    assert_eq!(tenants, ["eu3"], "{out}\n{err}");
 }

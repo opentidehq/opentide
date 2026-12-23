@@ -218,7 +218,11 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         ));
         let uuid = &rule.rule().uuid;
         // Row 3c: a binding this run may not change, whatever the request.
-        let kept = out.stored.as_ref().and(self.keep_bound(uuid));
+        // A rule to look up by its marker may be one the shard binds for
+        // another tenant of the backend.
+        let kept = (out.stored.is_some() || out.request.adopt)
+            .then(|| self.keep_bound(uuid))
+            .flatten();
         let change = self.sender.inflight_change(rule.rule());
         let request = match kept {
             Some(warning) => {
@@ -239,14 +243,19 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         // cannot persist state takes a gone binding for no binding, and does
         // not look an unbound rule up to delete it.
         let request = if request.operation == opentide_connectors::connector::Operation::Delete
-            && self.release_tenant
-            && !self.sender.with_planning(|planning| planning.persists())
-        {
+            && self.sender.with_planning(|planning| {
+                planning.leaves_production(self.platform, self.tenant, self.release_tenant)
+            }) {
             request.without_gone_lookup()
         } else {
             request
         };
         let request = if self.adopts {
+            let removes = matches!(
+                request.operation,
+                opentide_connectors::connector::Operation::Delete
+                    | opentide_connectors::connector::Operation::Disable
+            );
             let elsewhere = self
                 .bound
                 .ids
@@ -259,7 +268,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                 .marked(uuid.clone(), elsewhere)
                 .with_retiring(self.bound.retiring_ids())
                 .with_tunings_bound(self.bound.tunings.clone())
-                .with_tunings_listed(self.bound.own_tunings(uuid));
+                .with_tunings_listed(self.bound.own_tunings(uuid, removes));
             match &self.bound.unknown {
                 Some(why) => request.bound_unknown(why.clone()),
                 None => request,
@@ -448,7 +457,11 @@ impl<'s, 'c> Sender<'s, 'c> {
         let adopts = self.adopts_by_marker(platform);
         let bound = if adopts {
             let staging = self.with_planning(|planning| planning.records_inflight());
-            bound_on(&root, platform, tenant, staging)
+            let mut bound = bound_on(&root, platform, tenant, staging);
+            if platform == opentide_schema::platforms::PlatformId::Sysdig.as_str() {
+                bound.shared_tunings = self.shared_tunings(tenant, release_tenant);
+            }
+            bound
         } else {
             Bound::default()
         };
@@ -467,6 +480,74 @@ impl<'s, 'c> Sender<'s, 'c> {
             release_tenant,
         };
         drive_tenant_at_once(rules, &mut run, &OsFs, &root, width)
+    }
+}
+
+impl Sender<'_, '_> {
+    /// The Sysdig tunings another tenant that certainly is of *tenant*'s
+    /// backend holds, each with its rule, id and name (deployment-state 1.46,
+    /// "Tenants of one backend"): a tuning carries no marker, so only a file
+    /// says whose it is, and its rule takes it by that name and id. In a pull
+    /// or merge request run on a tenant that does not accept `RELEASE`
+    /// (*release*), those the shards bind on production's tenant; in a run
+    /// that persists state on one that does, those the inflight id records
+    /// bind, or list under `duplicates`, on a pull request's.
+    fn shared_tunings(&self, tenant: &str, release: bool) -> Vec<(String, String, String)> {
+        use opentide_compile::backend::{Holds, staging_peers};
+        use opentide_workspace::state::{inflight, shard, shard::tenant_key, shard_bindings_whole};
+        let (config, root) = (self.compile.config, self.workspace.root());
+        let platform = opentide_schema::platforms::PlatformId::Sysdig.as_str();
+        let mut shared = Vec::new();
+        if release && self.with_planning(|planning| planning.persists()) {
+            let env = |name: &str| self.cx.env.get(name).map(str::to_owned);
+            let peers = staging_peers(config, platform, tenant, Holds::Rules, &env);
+            if peers.is_empty() {
+                return shared;
+            }
+            for held in inflight::record_bindings(&OsFs, root).0 {
+                let on = |peer: &String| tenant_key(peer) == tenant_key(&held.tenant);
+                if held.platform != platform || !peers.iter().any(on) {
+                    continue;
+                }
+                match held.owner {
+                    RecordOwner::Rule(uuid) if held.tuning => {
+                        let name = inflight::DeploymentRecord::load(&OsFs, root, &uuid)
+                            .ok()
+                            .and_then(|record| record.sysdig_binding(&held.tenant));
+                        if let Some(binding) = name {
+                            shared.push((uuid, held.id, binding.recorded.name));
+                        }
+                    }
+                    RecordOwner::Rule(_) => {}
+                    RecordOwner::Retiring => {
+                        if let (Some(uuid), Some(name)) = (held.duplicate_of, held.listed_tuning) {
+                            shared.push((uuid, held.id, name));
+                        }
+                    }
+                }
+            }
+        } else if !release && self.records() {
+            let peers = super::release_peers(config, platform, tenant, self.cx.env);
+            for peer in peers.iter().filter(|peer| peer.certain) {
+                for (uuid, bindings) in shard_bindings_whole(&OsFs, root).0 {
+                    let tuned = bindings.iter().any(|found| {
+                        found.tuning
+                            && found.binding.platform == platform
+                            && tenant_key(&found.binding.tenant) == tenant_key(&peer.tenant)
+                    });
+                    if !tuned {
+                        continue;
+                    }
+                    let held = shard::Shard::load(&OsFs, root, &uuid)
+                        .ok()
+                        .and_then(|shard| shard.sysdig_binding(&peer.tenant));
+                    if let Some(held) = held.filter(|held| held.recorded.tuning) {
+                        shared.push((uuid, held.id, held.recorded.name));
+                    }
+                }
+            }
+        }
+        shared
     }
 }
 
@@ -555,6 +636,7 @@ pub(super) fn bound_on(
         ids,
         retiring,
         listed_tunings,
+        shared_tunings: Vec::new(),
         tunings,
         unknown,
     }
@@ -573,6 +655,9 @@ pub(super) struct Bound {
     /// Of [`Self::retiring`], those listed as tunings, which carry no marker:
     /// the rule that may take each back, its id and the name it is listed by.
     pub listed_tunings: Vec<(String, String, String)>,
+    /// The tunings the files of another tenant of the backend hold, as
+    /// [`Self::listed_tunings`] ([`Sender::shared_tunings`]).
+    pub shared_tunings: Vec<(String, String, String)>,
     /// The ids a shard's or a record's binding names as a Sysdig tuning,
     /// every rule's (this one's included): a binding names its tuning
     /// (sysdig-1.1, line 591), so none takes a tuning's name.
@@ -597,10 +682,14 @@ impl Bound {
             .map(|(id, _)| id.clone())
     }
 
-    /// The tunings the rule *uuid* takes back, by id and name.
-    fn own_tunings(&self, uuid: &str) -> Vec<(String, String)> {
+    /// The tunings the rule *uuid* takes back, by id and name; those of
+    /// another tenant only for a run that does not remove the rule
+    /// (*removes*).
+    fn own_tunings(&self, uuid: &str, removes: bool) -> Vec<(String, String)> {
+        let shared = self.shared_tunings.iter().filter(|_| !removes);
         self.listed_tunings
             .iter()
+            .chain(shared)
             .filter(|(owner, _, _)| owner == uuid)
             .map(|(_, id, name)| (id.clone(), name.clone()))
             .collect()
@@ -689,7 +778,7 @@ mod tests {
         record(ONE, Some("48"), &["43", "44"], "45");
         let bound = bound_on(ws.path(), "sysdig", "lab", false);
         assert_eq!(others(&bound, ONE), ["44", "45", "46", "47"]);
-        assert_eq!(bound.own_tunings(ONE), []);
+        assert_eq!(bound.own_tunings(ONE, false), []);
         // 43 and the bound rule of one name: two runs created it at once.
         let path = records.join(format!("{ONE}.json"));
         let text = std::fs::read_to_string(&path).unwrap();
@@ -707,8 +796,8 @@ mod tests {
         .unwrap();
         let bound = bound_on(ws.path(), "sysdig", "lab", false);
         let own = vec![("44".to_owned(), "N44".to_owned())];
-        assert_eq!(bound.own_tunings(ONE), own);
-        assert_eq!(bound.own_tunings(TWO), []);
+        assert_eq!(bound.own_tunings(ONE, false), own);
+        assert_eq!(bound.own_tunings(TWO, false), []);
         // Once a shard binds 44, which stays listed for the fold, it is that
         // rule's: named for every rule's tuning of its name, taken by none.
         assert_eq!(bound.tunings, Vec::<String>::new());
@@ -726,7 +815,7 @@ mod tests {
             assert_eq!(bound.unknown, None);
             assert_eq!(bound.retiring_ids(), ["43", "45", "46", "47"]);
             assert_eq!(bound.tunings, ["44"]);
-            assert_eq!(bound.own_tunings(ONE), []);
+            assert_eq!(bound.own_tunings(ONE, false), []);
         }
     }
 

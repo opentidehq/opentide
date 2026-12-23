@@ -792,3 +792,141 @@ fn a_falco_entry_sysdig_no_longer_lists_is_forgotten_and_an_unread_one_kept() {
     );
     assert!(ws.path().join(FALCO_RECORD).exists());
 }
+
+/// Adds the `RELEASE` tenant `production` to both platforms, of the backends
+/// `eu3` and `lab` reach; Sysdig's token is *token*, Splunk's app `other`.
+fn beside(ws: &Path, token: &str) {
+    for (platform, setup) in [
+        (
+            "sysdig",
+            format!("url = \"https://sysdig.invalid\"\napi_token = \"{token}\"\n"),
+        ),
+        (
+            "splunk",
+            "url = \"splunk.invalid\"\napp = \"other\"\ntoken = \"$SPLUNK_TOKEN\"\n".to_owned(),
+        ),
+    ] {
+        let config = ws.join(format!(
+            ".opentide/configurations/platforms/{platform}.toml"
+        ));
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(
+            &config,
+            format!(
+                "{text}\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n\
+                 [tenants.setup]\n{setup}"
+            ),
+        )
+        .unwrap();
+    }
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "-m", "production"]);
+    git(ws, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+/// #4606: a Falco definition a closed change recorded on a `PREVIEW`-only
+/// tenant is left, and forgotten, when a `RELEASE` tenant of the same backend
+/// binds it; where the logins do not tell the backends apart, another id
+/// there is another definition. One the tip defines there and no state file
+/// binds is handed to production, which takes it from the record (#4633),
+/// so the record keeps it; where the backends only may be one, production
+/// does not take it, and it is deleted.
+#[test]
+fn a_falco_definition_production_holds_on_a_shared_backend_is_left() {
+    const SAME: &str = "$SYSDIG_SECURE_API_TOKEN";
+    const UNSET: &str = "$PRODUCTION_TOKEN";
+    let on_production = SYSDIG_MACRO.replace("eu3", "production");
+    let cases = [
+        (SAME, "", Some("7"), true),
+        (SAME, "", Some("8"), true),
+        (UNSET, "", Some("7"), true),
+        (UNSET, on_production.as_str(), Some("8"), false),
+        (SAME, on_production.as_str(), Some("7"), true),
+        (SAME, on_production.as_str(), None, true),
+        (UNSET, on_production.as_str(), None, false),
+        (SAME, "", None, false),
+    ];
+    for (token, defined, bound, left) in cases {
+        let case = format!("{token} {bound:?} {}", defined.is_empty());
+        let mut files = vec![(
+            FALCO_RECORD,
+            falco_record(&[("macro", "m", false, "7", &[41])]),
+        )];
+        if let Some(id) = bound {
+            let state = json!({
+                "entries": [{"append": false, "id": id, "kind": "macro", "name": "m"}],
+                "schema": "sysdig.falco.state::1.0",
+                "tenant": "production",
+            });
+            files.push((
+                ".opentide/states/sysdig-falco/production.json",
+                state.to_string(),
+            ));
+        }
+        let ws = workspace("[\"PREVIEW\"]", (defined, ""), &files);
+        beside(ws.path(), token);
+        let stand = Stand::new(|method, path| match (method, path) {
+            ("GET", "/api/secure/falco/macros/7") => (200, falco(7, "m", false)),
+            ("GET", "/api/secure/falco/macros/groups?name=m") => {
+                (200, json!([falco(7, "m", false)]))
+            }
+            ("DELETE", _) => (200, json!({})),
+            _ => not_found(),
+        });
+        let report = retire(ws.path(), &stand);
+        let outcome = if left { "left" } else { "deleted" };
+        assert_eq!(
+            outcomes(&report, "staging_retired"),
+            [pair("7", outcome)],
+            "{case}: {report:?}"
+        );
+        assert_eq!(stand.seen().is_empty(), left, "{case}: {:?}", stand.seen());
+        // Only what production has yet to take stays in the record.
+        assert_eq!(
+            ws.path().join(FALCO_RECORD).exists(),
+            left && bound.is_none(),
+            "{case}"
+        );
+    }
+}
+
+/// #4606: a Splunk macro is one on its instance and app, so one the state
+/// file of a `RELEASE` tenant of the instance names is left and forgotten.
+/// One only the tip defines there is handed to production, which takes it
+/// from the record (#4633), so the record keeps it; one nothing of
+/// production's holds is deleted.
+#[test]
+fn a_splunk_macro_production_holds_on_the_same_instance_is_left() {
+    let on_production = SPLUNK_MACRO.replace("[\"lab\"]", "[\"production\"]\napp = \"search\"");
+    for (held, defined, left) in [
+        ("corp", on_production.as_str(), true),
+        ("another", on_production.as_str(), true),
+        ("", on_production.as_str(), true),
+        ("another", "", false),
+    ] {
+        let mut files = vec![(MACROS_RECORD, macros_record(&[("corp", &[41])]))];
+        if !held.is_empty() {
+            let state = json!({
+                "entries": [{"app": "search", "arity": 0, "name": held, "owner": "nobody",
+                    "sharing": "app"}],
+                "schema": "splunk.macros.state::1.0",
+                "tenant": "production",
+            });
+            files.push((
+                ".opentide/states/splunk-macros/production.json",
+                state.to_string(),
+            ));
+        }
+        let ws = workspace("[\"PREVIEW\"]", ("", defined), &files);
+        beside(ws.path(), "$SYSDIG_SECURE_API_TOKEN");
+        let stand = splunk("1", json!({"entry": []}), 200);
+        let report = retire(ws.path(), &stand);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        assert_eq!(deletes(&stand) == 0, left, "{held}: {report:?}");
+        assert_eq!(
+            ws.path().join(MACROS_RECORD).exists(),
+            left && held != "corp",
+            "{held}: {report:?}"
+        );
+    }
+}

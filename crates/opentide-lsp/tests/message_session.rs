@@ -1135,3 +1135,75 @@ fn selection_range_at_the_end_of_the_text_nests_for_every_language() {
         }
     }
 }
+
+/// Every kind an engine gives a completion item has its LSP kind: an item the
+/// server does not know is listed as plain text (kind 1), as YARA-L's and
+/// Exabeam's fields were (#4636).
+#[test]
+fn a_completion_is_never_listed_as_plain_text() {
+    const TEXT: u64 = 1;
+    const FIELD: u64 = 5;
+    // The language, a text the caret ends, and a label it offers with its kind.
+    let cases = [
+        ("kql", "SecurityEvent | where ", "Account", FIELD),
+        ("spl", "index=main | ", "stats", 14),
+        ("esql", "FROM logs | ", "WHERE", 14),
+        (
+            "eql",
+            "process where process.name == \"a\" and ",
+            "process.name",
+            FIELD,
+        ),
+        ("falco", "evt.type in (", "open", 21),
+        ("cql", "", "groupBy", 3),
+        (
+            "yara",
+            "import \"pe\"\nrule a { condition: pe.",
+            "exports",
+            3,
+        ),
+        ("exabeam", "", "user", FIELD),
+        (
+            "yaral",
+            "rule a {\n events:\n  $e.metadata.",
+            "event_type",
+            FIELD,
+        ),
+        (
+            "yaral",
+            "rule a {\n events:\n  $e.metadata.event_type = 1\n  ",
+            "$e",
+            6,
+        ),
+        ("datadog", "", "service", FIELD),
+        ("s1ql", "", "event.type", FIELD),
+    ];
+    let mut session = start(json!({}));
+    for (n, (extension, text, label, kind)) in cases.into_iter().enumerate() {
+        let uri = format!("file:///w/kinds-{n}.{extension}");
+        open(&mut session, &uri, extension, text);
+        let line = text.matches('\n').count();
+        let character = text.rsplit('\n').next().unwrap_or_default().len();
+        let reply = request(
+            &mut session,
+            9,
+            "textDocument/completion",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character },
+            }),
+        );
+        let items = reply
+            .as_array()
+            .or_else(|| reply["items"].as_array())
+            .unwrap_or_else(|| panic!("{extension}: {reply}"));
+        let plain: Vec<&Value> = items.iter().filter(|i| i["kind"] == TEXT).collect();
+        assert!(plain.is_empty(), "{extension}: {plain:?}");
+        let labels: Vec<&Value> = items.iter().map(|i| &i["label"]).take(30).collect();
+        let item = items
+            .iter()
+            .find(|i| i["label"] == label)
+            .unwrap_or_else(|| panic!("{extension}: no {label} in {labels:?}"));
+        assert_eq!(item["kind"], kind, "{extension}: {item}");
+    }
+}

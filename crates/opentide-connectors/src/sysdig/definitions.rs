@@ -112,6 +112,10 @@ pub struct DefinitionDeploy {
     pub content: Content,
     /// What the tenant's state file records for the entry's key.
     pub recorded: Option<StateEntry>,
+    /// What other files record for the key, by other ids, in order: the first
+    /// the tenant holds as this entry is taken when [`Self::recorded`] is gone
+    /// from it (deployment-state 1.46, "Tenants of one backend").
+    pub also_recorded: Vec<StateEntry>,
     /// A base of this name is written to the tenant earlier in the run: an
     /// append's base exists then, even where the tenant lacks it yet.
     pub base_in_run: bool,
@@ -154,6 +158,7 @@ impl DefinitionDeploy {
             append,
             content,
             recorded: None,
+            also_recorded: Vec::new(),
             base_in_run: false,
             create_refusal: None,
             staging: None,
@@ -173,6 +178,13 @@ impl DefinitionDeploy {
     #[must_use]
     pub fn with_create_refusal(mut self, refusal: Option<(&'static str, String)>) -> Self {
         self.create_refusal = refusal;
+        self
+    }
+
+    /// The same entry, recorded by other files as *entries* say too.
+    #[must_use]
+    pub fn with_also_recorded(mut self, entries: Vec<StateEntry>) -> Self {
+        self.also_recorded = entries;
         self
     }
 
@@ -840,17 +852,21 @@ impl Client<'_> {
         outcome: &mut DefinitionOutcome,
     ) -> Result<(), Failure> {
         let kind = def.content.kind();
-        let Some(bound) = def.recorded.clone() else {
+        let Some(recorded) = def.recorded.clone() else {
             return self.create_new(def, outcome).await;
         };
-        let Some(held) = self.get_entry(kind, &bound.id).await? else {
+        let found = match self.get_entry(kind, &recorded.id).await? {
+            Some(held) => Some((recorded.clone(), held)),
+            None => self.also_held(def).await?,
+        };
+        let Some((bound, held)) = found else {
             outcome.warn(
                 RECREATED,
                 format!(
                     "the {} '{}' (id {}) is gone from the tenant, so it is created again",
                     kind.as_str(),
                     def.name,
-                    bound.id
+                    recorded.id
                 ),
             );
             return self.create_new(def, outcome).await;
@@ -880,7 +896,7 @@ impl Client<'_> {
         if same_content(&def.content, &content) {
             outcome.action = Some(DefinitionAction::Unchanged);
             let entry = state_of(def, &bound.id, Some(version));
-            if entry != bound {
+            if entry != recorded {
                 outcome.state = BindingChange::Record(entry);
             }
             return Ok(());
@@ -935,6 +951,24 @@ impl Client<'_> {
         outcome.action = Some(DefinitionAction::Update);
         outcome.state = BindingChange::Record(state_of(def, &bound.id, Some(back_version)));
         Ok(())
+    }
+
+    /// The first of [`DefinitionDeploy::also_recorded`] the tenant holds as
+    /// this entry, with what it holds.
+    async fn also_held(
+        &self,
+        def: &DefinitionDeploy,
+    ) -> Result<Option<(StateEntry, Entry)>, Failure> {
+        for other in &def.also_recorded {
+            let held = self.get_entry(def.content.kind(), &other.id).await?;
+            if let Some(held) = held
+                && held.name == def.name
+                && held.append == def.append
+            {
+                return Ok(Some((other.clone(), held)));
+            }
+        }
+        Ok(None)
     }
 
     /// The preflight (sysdig-falco-1.0, "Preflight"), then the create.

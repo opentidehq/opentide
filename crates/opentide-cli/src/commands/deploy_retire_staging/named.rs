@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use opentide_compile::Owned;
+use opentide_compile::backend::{self, Holds, Peer};
 use opentide_connectors::splunk::Splunk;
 use opentide_connectors::splunk::macros::state::{StateEntry as MacroStateEntry, load_state};
 use opentide_connectors::splunk::macros::{
@@ -218,6 +219,21 @@ fn holds<K: Ord>(
     }
 }
 
+/// Whether *tips* holds *key* for one of *peers* that certainly is of the
+/// backend: production takes the entry there (deployment-state 1.46).
+fn holds_any<K: Ord, S>(
+    tips: &Result<BTreeMap<String, BTreeSet<K>>, String>,
+    peers: &[(Peer, S)],
+    key: &K,
+) -> Answer {
+    for (peer, _) in peers.iter().filter(|(peer, _)| peer.certain) {
+        if holds(tips, &peer.tenant, key)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn falco_key_json(key: &Key) -> Json {
     Json::Object(Object::from([
         ("kind".to_owned(), Json::str(key.kind.as_str())),
@@ -304,27 +320,68 @@ impl Retiring<'_> {
         ))
     }
 
+    /// The tenants of *platform* that accept `RELEASE` and are, or may be, of
+    /// one backend with *tenant*, for its name-keyed entries: Falco
+    /// definitions, or Splunk macros, whose key names their app.
+    fn named_peers(&self, platform: &str, tenant: &str) -> Vec<Peer> {
+        let env = |name: &str| self.env.get(name).map(str::to_owned);
+        backend::release_peers(self.compile.config, platform, tenant, Holds::Named, &env)
+    }
+
     fn falco(&self, record: &FalcoRecord, tips: &Tips, tenants: &mut Tenants<'_>, ran: &mut Ran) {
         let tenant = record.tenant.as_str();
         let path = relative(self.root, &record.path);
         let planned = sysdig_falco::load_state(&OsFs, self.root, tenant)
             .map_err(|error| error.to_string())
             .and_then(|state| {
+                // What production's state file names through another tenant
+                // of the backend is its own to keep or delete, never this
+                // record's. An entry only the tip defines there is handed to
+                // it when the backend certainly is the same; else it is this
+                // record's still, since production does not take it.
+                let mut others = Vec::new();
+                for peer in self.named_peers(SYSDIG, tenant) {
+                    let state = sysdig_falco::load_state(&OsFs, self.root, &peer.tenant)
+                        .map_err(|error| error.to_string())?;
+                    others.push((peer, state));
+                }
                 let is_closed = |change: &Change| self.closed(change, None);
                 let release = || self.release_tenant(SYSDIG, tenant);
                 let tip = |key: &Key| holds(&tips.falco, tenant, key);
+                let taken = |key: &Key| holds_any(&tips.falco, &others, key);
                 let owned = |key: &Key, id: Option<&str>| -> Answer {
-                    Ok(state.get(key).is_some()
-                        || id.is_some_and(|id| state.entries.iter().any(|held| held.id == id)))
+                    if state.get(key).is_some()
+                        || id.is_some_and(|id| state.entries.iter().any(|held| held.id == id))
+                    {
+                        return Ok(true);
+                    }
+                    for (peer, state) in &others {
+                        // The key bound to another id there is another
+                        // definition when the two may be two backends.
+                        let held = match state.get(key) {
+                            Some(held) => peer.certain || id == Some(held.id.as_str()),
+                            None => {
+                                id.is_some_and(|id| state.entries.iter().any(|held| held.id == id))
+                            }
+                        };
+                        if held {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
                 };
-                let bound =
-                    |id: &str| -> Answer { Ok(state.entries.iter().any(|held| held.id == id)) };
+                let bound = |id: &str| -> Answer {
+                    Ok(std::iter::once(&state)
+                        .chain(others.iter().map(|(_, state)| state))
+                        .any(|state| state.entries.iter().any(|held| held.id == id)))
+                };
                 retire_named::plan_falco(
                     record,
                     &NamedFacts {
                         closed: &is_closed,
                         release_tenant: &release,
                         tip_holds: &tip,
+                        production_takes: &taken,
                         owned_elsewhere: &owned,
                         id_bound: &bound,
                     },
@@ -430,11 +487,25 @@ impl Retiring<'_> {
         let planned = load_state(&OsFs, self.root, tenant)
             .map_err(|error| error.to_string())
             .and_then(|state| {
+                // As for a Falco definition; a macro has no id to tell two
+                // instances' apart, so one that may be production's is left.
+                let mut others = Vec::new();
+                for peer in self.named_peers(SPLUNK, tenant) {
+                    let state = load_state(&OsFs, self.root, &peer.tenant)
+                        .map_err(|error| error.to_string())?;
+                    others.push((peer, state));
+                }
                 let is_closed = |change: &Change| self.closed(change, None);
                 let release = || self.release_tenant(SPLUNK, tenant);
                 let tip = |key: &MacroKey| holds(&tips.macros, tenant, key);
+                let taken = |key: &MacroKey| holds_any(&tips.macros, &others, key);
                 let owned = |key: &MacroKey, _: Option<&str>| -> Answer {
-                    Ok(state.get(&identity(key)).is_some())
+                    if state.get(&identity(key)).is_some() {
+                        return Ok(true);
+                    }
+                    Ok(others
+                        .iter()
+                        .any(|(_, state)| state.get(&identity(key)).is_some()))
                 };
                 retire_named::plan_macros(
                     record,
@@ -442,6 +513,7 @@ impl Retiring<'_> {
                         closed: &is_closed,
                         release_tenant: &release,
                         tip_holds: &tip,
+                        production_takes: &taken,
                         owned_elsewhere: &owned,
                         id_bound: &|_| Ok(false),
                     },

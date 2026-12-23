@@ -4285,6 +4285,81 @@ mod tests {
     }
 
     #[test]
+    fn signature_help_reads_no_string_and_no_comment() {
+        // #4635: the scan counted the commas, parentheses and pipes of
+        // strings and comments.
+        let at = |src: &str| {
+            let help = signature_help(src, src.len(), Dialect::Sentinel)
+                .unwrap_or_else(|| panic!("{src}"));
+            let name = help.signatures[0]
+                .label
+                .split('(')
+                .next()
+                .unwrap()
+                .to_owned();
+            (name, help.active_parameter)
+        };
+        for text in [
+            r#""a, b""#,
+            r#""a)""#,
+            r#""(a""#,
+            "'a, (b)'",
+            r#"@"a\", 1"#,
+            "h'a)'",
+            "```a,(\n)```",
+            "1 // a, (b\n",
+            "1 // it's)\n",
+        ] {
+            // `@"a\", 1` is a string that ends at its second quote, then an argument.
+            let commas = if text.starts_with('@') { 2 } else { 1 };
+            assert_eq!(
+                at(&format!("T | extend x = replace_string({text}, ")),
+                ("replace_string".to_owned(), commas),
+                "{text}"
+            );
+        }
+        // In a string that is still open, the argument is the string's.
+        assert_eq!(
+            at("T | extend x = replace_string(a, \"b, c("),
+            ("replace_string".to_owned(), 1)
+        );
+        // A named argument is read past a comma in its own value.
+        let named = "T | evaluate bag_unpack(Parsed, columnsConflict=\"a, b";
+        let help = signature_help(named, named.len(), Dialect::Sentinel).unwrap();
+        assert_eq!(
+            help.signatures[0].parameters[help.active_parameter as usize].label,
+            "columnsConflict"
+        );
+        // A string left open above the cursor's line hides that line only.
+        for open in ["\"foo", "'it", "@\"c:\\", "h\"x"] {
+            assert_eq!(
+                at(&format!(
+                    "T | where a == {open}\n| extend x = replace_string(b, "
+                )),
+                ("replace_string".to_owned(), 1),
+                "{open}"
+            );
+            let sum = format!("T | where a == {open}\n| summarize ");
+            let help = signature_help(&sum, sum.len(), Dialect::Sentinel).unwrap();
+            assert!(help.signatures[0].label.contains("summarize"), "{open}");
+        }
+        // A parenthesis too many leaves the step its operator.
+        for source in ["T | where a) and b == ", "T | where strcat(a, b)) and "] {
+            let help = signature_help(source, source.len(), Dialect::Sentinel).expect(source);
+            assert!(help.signatures[0].label.contains("where"), "{source}");
+        }
+        // The operator is the step's, not the word after a `|` in a string.
+        let join = "T | where a == \"x | take on \" | join kind=inner (S | where b) on ";
+        assert!(
+            signature_help(join, join.len(), Dialect::Sentinel)
+                .unwrap()
+                .signatures[0]
+                .label
+                .contains("join")
+        );
+    }
+
+    #[test]
     fn nested_call_commas_stay_inside_the_inner_signature() {
         let outer = "T | evaluate bag_unpack(Parsed, strcat(\"a\", \"b\"), ";
         let help = signature_help(outer, outer.len(), Dialect::Sentinel).expect("bag_unpack");
@@ -4369,8 +4444,8 @@ mod tests {
         assert_eq!(word_at("éa", "é".len()).as_deref(), Some("a"));
         assert_eq!(word_at("é!has", "é".len() + 1).as_deref(), Some("!has"));
         assert_eq!(
-            innermost_call("T | extend x = strcat(\"é\", '😀', "),
-            Some(("strcat".to_owned(), 2))
+            innermost_call("T | extend x = strcat(\"é\", '😀', ").map(|c| (c.name, c.commas)),
+            Some(("strcat", 2))
         );
         assert_eq!(innermost_call("é😀(é"), None);
         let labels = |sig: &str| -> Vec<String> {
