@@ -75,7 +75,7 @@ pub const DECLARED_DATASET_CODES: [&str; 3] = [
 
 /// Code prefix, then the language and the reference a finding without a
 /// suggestion points at.
-pub const ENGINE_REFERENCES: [(&str, &str, &str); 16] = [
+pub const ENGINE_REFERENCES: [(&str, &str, &str); 17] = [
     ("kql_", "KQL", "https://learn.microsoft.com/kusto/query/"),
     (
         "spl_",
@@ -101,6 +101,11 @@ pub const ENGINE_REFERENCES: [(&str, &str, &str); 16] = [
         "lucene_",
         "Lucene query string",
         "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query",
+    ),
+    (
+        "cbc_",
+        "Carbon Black Cloud search fields",
+        "https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/",
     ),
     (
         "ecs_",
@@ -1800,6 +1805,65 @@ mod tests {
         for foreign in ["microsoft_defender_xdr_schedule", "nope", ""] {
             assert!(!lint_owned(foreign), "{foreign}");
         }
+    }
+
+    /// The codes the queries check of lint does not own, by the start of the code: those of the
+    /// Tide objects, the configuration files and the platform blocks, errors and warnings, which
+    /// other checks report. A prefix a query language's findings use is never here: it goes in
+    /// [`ENGINE_REFERENCES`].
+    const NOT_LINTS: [&str; 23] = [
+        // Tide objects.
+        "schema_validation",
+        "vocab_unknown",
+        "invalid_uuid",
+        "binding_requires_1_1",
+        "search_language",
+        "signal_entry_mixed",
+        "self_signal",
+        "duplicate_",
+        "signal_tlp",
+        "invalid_ref",
+        "chaining_relation_",
+        "deprecated_field",
+        // Configuration files, macros and budgets.
+        "config_check_failed",
+        "splunk_macro_",
+        "backtest_",
+        // Where a query sits.
+        "query_",
+        // Platform blocks.
+        "sysdig_",
+        "harfanglab_",
+        "bitdefender_",
+        "google_secops_",
+        "sentinel_",
+        "microsoft_defender_",
+        "defender_output_columns",
+    ];
+
+    /// #4486: `cbc_unknown_field` was a warning no command reported, because its prefix had no
+    /// owner. Every engine code has one: lint, or a prefix of [`NOT_LINTS`].
+    #[test]
+    fn every_engine_code_has_an_owner() {
+        let orphans: Vec<&str> = opentide_core::codes::ALL
+            .iter()
+            .copied()
+            .filter(|code| {
+                !lint_owned(code) && !NOT_LINTS.iter().any(|prefix| code.starts_with(prefix))
+            })
+            .collect();
+        assert!(
+            orphans.is_empty(),
+            "no command reports these codes' warnings: add the language to ENGINE_REFERENCES, or \
+             the prefix to NOT_LINTS when it is not a query language's: {orphans:?}"
+        );
+        for (prefix, _, _) in ENGINE_REFERENCES {
+            assert!(
+                !NOT_LINTS.iter().any(|other| prefix.starts_with(other)),
+                "{prefix} is a query language's"
+            );
+        }
+        assert!(lint_owned(opentide_core::codes::CBC_UNKNOWN_FIELD));
     }
 
     #[test]

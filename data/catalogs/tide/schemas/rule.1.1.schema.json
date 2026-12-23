@@ -5248,6 +5248,42 @@
     "ResponseSearch": {
       "additionalProperties": false,
       "properties": {
+        "language": {
+          "anyOf": [
+            {
+              "enum": [
+                "kuery",
+                "lucene",
+                "eql",
+                "esql"
+              ],
+              "enumDescriptions": [
+                "Kibana KQL.",
+                "The Lucene query string syntax.",
+                "Event Query Language.",
+                "ES|QL."
+              ],
+              "markdownEnumDescriptions": [
+                "Kibana KQL.",
+                "The Lucene query string syntax.",
+                "Event Query Language.",
+                "ES|QL."
+              ],
+              "type": "string",
+              "x-enumDescriptions": [
+                "Kibana KQL.",
+                "The Lucene query string syntax.",
+                "Event Query Language.",
+                "ES|QL."
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Query language, for a system with more than one. Omitted with system: elastic: unknown.",
+          "markdownDescription": "Query language, for a `system` with more than one. Omitted with `system: elastic`: unknown."
+        },
         "purpose": {
           "description": "Why this search is run.",
           "type": "string"
