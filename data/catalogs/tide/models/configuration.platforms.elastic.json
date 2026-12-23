@@ -1,0 +1,375 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ElasticConfiguration",
+  "description": "Merged `platforms/elastic.toml`.",
+  "type": "object",
+  "properties": {
+    "modifiers": {
+      "description": "Deploy-time rule modifiers.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Modifier"
+      }
+    },
+    "platform": {
+      "description": "Platform identity.",
+      "$ref": "#/$defs/PlatformIdentity",
+      "default": {
+        "description": "",
+        "enabled": false,
+        "name": null
+      }
+    },
+    "tenants": {
+      "description": "The platform's `[[tenants]]`: one per tenant a rule can be deployed to.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ElasticTenant"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "BoolOrPlaceholder": {
+      "description": "A boolean, or a `$NAME` placeholder.",
+      "anyOf": [
+        {
+          "description": "A boolean.",
+          "type": "boolean"
+        },
+        {
+          "description": "A placeholder.",
+          "type": "string",
+          "pattern": "^\\$"
+        }
+      ]
+    },
+    "ElasticBacktest": {
+      "description": "`[tenants.backtest]` for Elastic Security.",
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "description": "Replaces `setup`'s `api_key` for a backtest: a `$NAME` placeholder.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\$",
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElasticSetup": {
+      "description": "`[tenants.setup]` for Elastic Security.",
+      "type": "object",
+      "properties": {
+        "api_key": {
+          "description": "API key: a `$NAME` placeholder.",
+          "type": "string",
+          "pattern": "^\\$"
+        },
+        "elasticsearch_url": {
+          "description": "Elasticsearch URL.",
+          "type": "string"
+        },
+        "index": {
+          "description": "Index patterns rules search.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "space": {
+          "description": "Kibana space the rules are saved in.",
+          "type": "string",
+          "default": "default"
+        },
+        "ssl": {
+          "description": "Verify the tenant's TLS certificate.",
+          "$ref": "#/$defs/SslValue",
+          "default": true
+        },
+        "suppression": {
+          "description": "Apply alert suppression settings.",
+          "$ref": "#/$defs/BoolOrPlaceholder",
+          "default": true
+        },
+        "tags": {
+          "description": "Tags added to every rule.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "url": {
+          "description": "Kibana URL.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Stack version the tenant runs.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "pattern": "^(?:[0-9]+\\.[0-9]+|serverless)$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "elasticsearch_url",
+        "api_key"
+      ]
+    },
+    "ElasticTenant": {
+      "description": "`[[tenants]]` for Elastic Security.",
+      "type": "object",
+      "properties": {
+        "backtest": {
+          "description": "`[tenants.backtest]`: the credentials a backtest reads in place of\n`setup`'s, and, for Datadog, `native_jobs`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElasticBacktest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "description": "What the tenant is.",
+          "type": "string",
+          "default": ""
+        },
+        "manual": {
+          "description": "Only rules whose platform block lists this tenant reach it.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Tenant name a rule's platform block may list.",
+          "type": "string",
+          "minLength": 1
+        },
+        "setup": {
+          "description": "Connection settings.",
+          "$ref": "#/$defs/ElasticSetup"
+        },
+        "strategies": {
+          "description": "Status strategies the tenant accepts; `None` for both.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Strategies"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "setup"
+      ]
+    },
+    "Modifier": {
+      "description": "`[[modifiers]]`: edits of a rule's platform block, made as the rule is\nsent to a tenant, when the conditions hold. Each operation is a table of\nthe block's fields, nested as the block nests them\n([`super::modifiers`]).",
+      "type": "object",
+      "properties": {
+        "conditions": {
+          "description": "When the modifier applies.",
+          "$ref": "#/$defs/ModifierConditions"
+        },
+        "description": {
+          "description": "What the modifier is for.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fill": {
+          "description": "Fields to set to these values where the rule leaves them unset.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "name": {
+          "description": "Modifier name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "prefix": {
+          "description": "Text fields to write this text before.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "set": {
+          "description": "Fields to set to these values.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "suffix": {
+          "description": "Text fields to write this text after.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        },
+        "unset": {
+          "description": "Fields to remove: `<field> = true`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conditions"
+      ]
+    },
+    "ModifierConditions": {
+      "description": "`[modifiers.conditions]`: every condition set must hold. The checks the\nmodel cannot state (an empty list, `default` beside another condition, a\nstatus or tenant that does not exist) are\n[`super::modifiers::read`]'s.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "`true` alone: apply to every rule.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "flags": {
+          "description": "Flags it applies to: the rule's platform block has one of them in its `flags`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "description": "Statuses it applies to: the `status` of the rule's platform block is one of them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "tenants": {
+          "description": "Names of the tenants it applies to.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlatformIdentity": {
+      "description": "`[platform]`: whether the platform is loaded and deployed to, and what it is\ncalled.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What the platform is.",
+          "type": "string",
+          "default": ""
+        },
+        "enabled": {
+          "description": "Load and deploy to this platform.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Display name of the platform.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "SslValue": {
+      "description": "A tenant `ssl`: a boolean, a `$NAME` placeholder, or a boolean word.",
+      "anyOf": [
+        {
+          "description": "A boolean.",
+          "type": "boolean"
+        },
+        {
+          "description": "A placeholder.",
+          "type": "string",
+          "pattern": "^\\$"
+        },
+        {
+          "description": "A word.",
+          "type": "string",
+          "pattern": "^\\s*([tT][rR][uU][eE]|[yY][eE][sS]|[oO][nN]|1|[fF][aA][lL][sS][eE]|[nN][oO]|[oO][fF][fF]|0)\\s*$"
+        }
+      ]
+    },
+    "Strategies": {
+      "description": "A tenant's `strategies`: a list of at least one, or one strategy.",
+      "anyOf": [
+        {
+          "description": "A list.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        {
+          "description": "One strategy.",
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

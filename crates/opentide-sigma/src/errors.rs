@@ -61,6 +61,14 @@ fn describe(root: &SyntaxNode, error: &SyntaxError, source: &str) -> (String, By
         span = ByteSpan::new(usize::from(range.start()), usize::from(range.end()));
     }
     let message = error.message.as_str();
+    // An escape YAML refuses is reported at the escape, not at the whole scalar that holds it.
+    if let Some(token) = next.filter(|t| t.kind() == SyntaxKind::DQUOTED)
+        && let Some((at, fault)) = crate::model::bad_escape(token.text())
+        && fault.message() == message
+    {
+        let start = usize::from(token.text_range().start());
+        span = ByteSpan::new(start + at.start, start + at.end);
+    }
     let shown = source.get(span.start..span.end).unwrap_or("");
     let shown = shown.lines().next().unwrap_or("");
     let text = if matches!(error.kind, ErrorKind::TooDeep { .. }) || shown.is_empty() {
@@ -201,6 +209,62 @@ mod tests {
                 "and"
             )
         );
+    }
+
+    #[test]
+    fn an_escape_yaml_refuses_is_reported_at_the_escape() {
+        let unknown = "unknown escape in a double-quoted string (a backslash is written `\\\\`, or in single quotes)";
+        let detection = |entry: &str| format!("title: t\ndetection:\n  s:\n    a: b\n{entry}\n");
+        for (source, at, message) in [
+            // A value, a key, a field key, an item and a flow collection's key.
+            (r#"title: "a\qb""#.to_owned(), r"\q", unknown),
+            (r#""ti\qtle": a"#.to_owned(), r"\q", unknown),
+            (detection(r#"    "Image|\qre": b"#), r"\q", unknown),
+            (r#"a: [b, "\é"]"#.to_owned(), r"\é", unknown),
+            (r#"a: {"\'": b}"#.to_owned(), r"\'", unknown),
+            // A condition, on its key's line and below it.
+            (detection(r#"  condition: "s\q""#), r"\q", unknown),
+            (detection("  condition:\n    \"s\\q\""), r"\q", unknown),
+            (
+                detection("  condition:\n    - s\n    - \"\\q\""),
+                r"\q",
+                unknown,
+            ),
+            // On a later line of the scalar, and after a good escape.
+            (
+                "title: \"a\n  \\x41 b\n  \\q c\"".to_owned(),
+                r"\q",
+                unknown,
+            ),
+            (
+                r#"title: "\x4 b""#.to_owned(),
+                r"\x4",
+                "expected 2 hexadecimal digits after `\\x`",
+            ),
+            (
+                r#"title: "\uD800""#.to_owned(),
+                r"\uD800",
+                "the escape's number is no Unicode character",
+            ),
+        ] {
+            assert_eq!(
+                first(&source),
+                (format!("Sigma syntax error near `{at}`: {message}"), at),
+                "{source}"
+            );
+            // Once, however many scalars the parse cuts.
+            assert_eq!(crate::parser::parse(&source).1.errors.len(), 1, "{source}");
+        }
+        // One scalar's faults are one error, its first.
+        let two = r#"title: "\q \w""#;
+        assert_eq!(crate::parser::parse(two).1.errors.len(), 1);
+        assert_eq!(first(two).1, r"\q");
+        // Another error at such a scalar is still at the whole scalar.
+        assert_eq!(first("a: 'x' \"\\q\"\n").1, "\"\\q\"");
+        // No escape is read in a single-quoted, a plain or a block scalar.
+        for source in [r"title: 'a\q'", r"title: a\q", "title: |\n  \"a\\q\"\n"] {
+            assert!(crate::parser::parse(source).1.errors.is_empty(), "{source}");
+        }
     }
 
     #[test]

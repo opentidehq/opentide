@@ -39,6 +39,7 @@ use crate::connector::{
     TenantState,
 };
 use crate::deploy::adopt::{Listing, Sent, Target};
+use crate::deploy::listing::{ListedRule, Listings};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, Obj, lenient, object};
@@ -52,9 +53,13 @@ pub const PLATFORM: &str = "graylog";
 /// does, so a token with only the permissions deploy documents reads the
 /// version.
 pub const ROOT_PATH: &str = "/api/";
-/// A read every token that deploys may make (`eventdefinitions:read`), one row
-/// of it: the probe's proof that Graylog accepts the token.
-pub const PROBE_PATH: &str = "/api/events/definitions/paginated?page=1&per_page=1";
+/// The id of no event definition: Graylog gives a definition a `MongoDB`
+/// `ObjectId`, which starts with the time it was made. What a read of it
+/// answers says what the token may read ([`Client::reads_every_definition`]).
+const NO_DEFINITION: &str = "000000000000000000000000";
+/// The permission a deploy's lookup by marker, and `doctor --live`, need: held
+/// whole, not for named definitions (`eventdefinitions:read:<id>`).
+const READ_PERMISSION: &str = "eventdefinitions:read";
 /// The message search.
 pub const MESSAGES_PATH: &str = "/api/search/messages";
 /// The header Graylog requires on every write.
@@ -773,6 +778,47 @@ impl<'a> Client<'a> {
         Ok(Self::json(&answer, &method, &path))
     }
 
+    /// Whether the token may read every event definition: `GET
+    /// /api/events/definitions/{id}` of an id no definition has
+    /// ([`NO_DEFINITION`]). Graylog checks the permission before it looks the
+    /// id up, so its own `404` ([`ApiError::definition_missing`]) means the
+    /// token holds `eventdefinitions:read` whole, and a `403` that it holds
+    /// none, or only that of named definitions (one shared with its user, or
+    /// that its user made). Recorded from Graylog 6.3.5 and 7.2.2; 6.3.0,
+    /// 7.0.16, 7.1.13 and 7.2.3 answer the same.
+    ///
+    /// The listing cannot say so: it answers `200` and leaves out, of
+    /// `pagination.total` too, each definition the token may not read (#4472).
+    ///
+    /// Any other answer proves nothing, a `2xx` included, and is the error.
+    async fn reads_every_definition(&self) -> Result<Result<(), ApiError>, CodedError> {
+        let unproven = |status: u16, message: String| ApiError {
+            method: crate::transport::Method::GET.as_str().to_owned(),
+            path: delete_path(NO_DEFINITION),
+            status,
+            message,
+            errors: Vec::new(),
+        };
+        Ok(match self.get(NO_DEFINITION).await? {
+            Err(error) if error.definition_missing(NO_DEFINITION) => Ok(()),
+            Err(error) if error.forbidden() => Err(unproven(
+                error.status,
+                format!(
+                    "the token's user may not read every event definition ({READ_PERMISSION}), \
+                     and Graylog leaves the ones it may not read out of its listing: {}",
+                    error.detail()
+                ),
+            )),
+            Err(error) => Err(error),
+            Ok(_) => Err(unproven(
+                200,
+                "an answer for an event definition that does not exist, so it does not say \
+                 what the token may read"
+                    .to_owned(),
+            )),
+        })
+    }
+
     /// `GET /api/events/notifications/{id}`: whether Graylog holds the
     /// notification (`eventnotifications:read`). A `404` is the rule's
     /// [`ApiError`] ([`ApiError::notification_missing`] tells a notification
@@ -834,7 +880,8 @@ pub const RULE_ADOPTED: &str = "graylog_rule_adopted";
 /// Several definitions of the tenant carry one rule's marker: the rule fails
 /// and nothing is written.
 pub const RULE_DUPLICATED: &str = "graylog_rule_duplicated";
-/// The lookup by marker failed (a refused or unreadable listing, a page
+/// The lookup by marker failed (a token that may not read every definition, a
+/// refused or unreadable listing, a page
 /// short of its total, or more than [`LISTING_MAX_PAGES`] pages): the rule
 /// fails and nothing is created.
 pub const RULE_LOOKUP_FAILED: &str = "graylog_rule_lookup_failed";
@@ -905,6 +952,12 @@ impl Listed {
     }
 }
 
+impl ListedRule for Listed {
+    fn is(&self, id: &str) -> bool {
+        self.id == id
+    }
+}
+
 /// The marker of the rule *uuid* on a server of *version*, as a message
 /// names it: the tag from 7.2, the description line before.
 fn marker_text(uuid: &str, version: Version) -> String {
@@ -949,94 +1002,29 @@ impl From<ApiError> for Unlisted {
     }
 }
 
-/// A tenant's listing, shared by the rules that look it up.
-type Kept = std::sync::Arc<tokio::sync::OnceCell<std::sync::Arc<Vec<Listed>>>>;
-
-/// The tenants' listings a run took, one a tenant: a tenant is listed at
-/// most once per run, lazily, however many rules look for their marker, and
-/// rules that look at once wait for the one listing. A listing that failed
-/// is not kept.
-#[derive(Debug, Default)]
-struct Listings {
-    taken: std::sync::Mutex<std::collections::BTreeMap<String, Kept>>,
-}
-
-impl Listings {
-    /// The tenant's listing, taken now when the run has none.
-    async fn of(&self, client: &Client<'_>) -> Result<std::sync::Arc<Vec<Listed>>, Unlisted> {
-        let cell = std::sync::Arc::clone(
-            self.taken
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(client.tenant().to_owned())
-                .or_default(),
-        );
-        cell.get_or_try_init(|| async { list_definitions(client).await.map(std::sync::Arc::new) })
-            .await
-            .map(std::sync::Arc::clone)
-    }
-
-    /// Keeps the tenant's listing in step with what deploying *target*
-    /// did: a definition recorded under *state* that is not *target* (a
-    /// create, or a definition gone created again) is added from *compiled*,
-    /// so a later lookup of its marker finds it rather than create a second;
-    /// *target* deleted or found gone (*forgotten*) is taken out, so a later
-    /// lookup does not adopt a definition that is no longer there.
-    fn created(
-        &self,
-        cx: TenantContext<'_>,
-        target: &str,
-        (state, forgotten): (&IdChange, bool),
-        compiled: &CompiledDefinition,
-    ) {
-        match state {
-            IdChange::Record(id) if id != target => {
-                // The definition as the listing shows it: the bare one, as
-                // the update sends it (the create wraps it in `entity` from
-                // 7.0).
-                if let Some(listed) = Listed::of(&update_body(compiled, id)) {
-                    self.replace(cx, |rules| {
-                        let mut grown = Vec::clone(rules);
-                        grown.push(listed);
-                        grown
-                    });
-                }
+/// Keeps *tenant*'s listing of the run (in *listings*) in step with what
+/// deploying *target* did: a definition recorded under *state* that is not
+/// *target* (a create, or a definition gone created again) is added from
+/// *compiled*, so a later lookup of its marker finds it rather than create a
+/// second; *target* deleted or found gone (*forgotten*) is taken out, so a
+/// later lookup does not adopt a definition that is no longer there.
+fn noted(
+    listings: &Listings<Vec<Listed>>,
+    tenant: &str,
+    target: &str,
+    (state, forgotten): (&IdChange, bool),
+    compiled: &CompiledDefinition,
+) {
+    match state {
+        IdChange::Record(id) if id != target => {
+            // The definition as the listing shows it: the bare one, as the
+            // update sends it (the create wraps it in `entity` from 7.0).
+            if let Some(listed) = Listed::of(&update_body(compiled, id)) {
+                listings.record(tenant, id, listed);
             }
-            _ if forgotten || matches!(state, IdChange::Forget) => self.replace(cx, |rules| {
-                rules
-                    .iter()
-                    .filter(|listed| listed.id != target)
-                    .cloned()
-                    .collect()
-            }),
-            _ => {}
         }
-    }
-
-    /// The tenant's kept listing, when it has one, replaced by *change*'s.
-    fn replace(&self, cx: TenantContext<'_>, change: impl FnOnce(&Vec<Listed>) -> Vec<Listed>) {
-        let mut taken = self
-            .taken
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(cell) = taken.get_mut(&cx.tenant.label.tenant) else {
-            return;
-        };
-        let Some(rules) = cell.get() else {
-            return;
-        };
-        let changed = change(rules);
-        *cell = std::sync::Arc::new(tokio::sync::OnceCell::new_with(Some(std::sync::Arc::new(
-            changed,
-        ))));
-    }
-
-    /// Forgets the tenant's listing: a run never answers with an older run's.
-    fn forget(&self, tenant: &str) {
-        self.taken
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(tenant);
+        _ if forgotten || matches!(state, IdChange::Forget) => listings.forget(tenant, target),
+        _ => {}
     }
 }
 
@@ -1057,6 +1045,10 @@ fn total_of(body: &Json) -> Option<u64> {
 /// leaves the count below the total while short of [`LISTING_PAGE_SIZE`] (or empty) is a shortfall, not an end; an
 /// answer that is not a page of definitions, or has no such total, fails; and
 /// the [`LISTING_MAX_PAGES`]th page read short of the total is the cap.
+///
+/// The token is first shown to read every definition
+/// ([`Client::reads_every_definition`]): the listing leaves out the ones it
+/// may not read without a word, and the marked one could be among them.
 async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> {
     let method = crate::transport::Method::GET;
     let failed = |path: &str, status: u16, message: &str| ApiError {
@@ -1066,6 +1058,7 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
         message: message.to_owned(),
         errors: Vec::new(),
     };
+    client.reads_every_definition().await??;
     let mut found: Vec<Listed> = Vec::new();
     let mut ids = std::collections::BTreeSet::new();
     let mut without_id = 0_usize;
@@ -1117,7 +1110,7 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
 /// `metadata.uuid` and the tenant's version.
 #[derive(Clone, Copy)]
 struct Lookup<'a> {
-    listings: &'a Listings,
+    listings: &'a Listings<Vec<Listed>>,
     uuid: &'a str,
     version: Version,
 }
@@ -1138,7 +1131,10 @@ impl Lookup<'_> {
         client: &Client<'_>,
         located: impl Fn(DeployFailure) -> DeployFailure,
     ) -> Result<Listing, DeployError> {
-        match self.listings.of(client).await {
+        let listed = self
+            .listings
+            .get(client.tenant(), || list_definitions(client));
+        match listed.await {
             Ok(listed) => Ok(Listing::Complete(
                 listed
                     .iter()
@@ -2016,7 +2012,7 @@ fn refused(tenant: &str, error: &ApiError) -> ConnectorError {
 pub struct Graylog {
     /// The tenants' listings of the run, which a rule with no recorded id is
     /// looked up in by its marker ([`Deployer::begin`] forgets a tenant's).
-    listings: Listings,
+    listings: Listings<Vec<Listed>>,
 }
 
 impl Graylog {
@@ -2076,28 +2072,38 @@ fn resolve(cx: TenantContext<'_>) -> Result<(), ConnectorError> {
 
 impl Prober for Graylog {
     /// The credentials resolved as a deploy resolves them (Graylog has no
-    /// sign-in), then one page of one definition ([`PROBE_PATH`]): the root
-    /// ([`ROOT_PATH`]) answers anyone, so it says nothing of the token, and
-    /// the list needs the token and `eventdefinitions:read`, which every
-    /// deploy needs. Only the answer's status is judged. A 401 is
-    /// `authentication_failed`, a 403 too; any other non-2xx `tenant_refused`.
+    /// sign-in), then the read that says whether the token may read every
+    /// event definition (`Client::reads_every_definition`), which every
+    /// deploy needs. Neither the root ([`ROOT_PATH`]), which answers anyone,
+    /// nor the definitions listing, which answers `200` and an empty page to
+    /// a token that may read none, says so. A 401 is `authentication_failed`,
+    /// a 403 too; any answer but Graylog's own 404 `tenant_refused`.
     fn probe<'a>(&'a self, cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
         crate::connector::probing(async move {
             resolve(cx)?;
             let tenant = &cx.tenant.label.tenant;
-            let status = match Client::new(cx)
-                .send(crate::transport::Method::GET, PROBE_PATH, None, None)
-                .await?
-            {
-                Ok(answer) => answer.status,
-                Err(error) => error.status,
+            let Err(error) = Client::new(cx).reads_every_definition().await? else {
+                return Ok(());
             };
-            crate::connector::probe_verdict(
+            if error.forbidden() {
+                return crate::connector::probe_verdict(
+                    PLATFORM,
+                    tenant,
+                    &format!("reading every event definition, which needs {READ_PERMISSION}"),
+                    error.status,
+                );
+            }
+            Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
-                "reading the event definitions",
-                status,
-            )
+                Some(error.status),
+                format!(
+                    "{PLATFORM} tenant '{tenant}' answered HTTP {} to {} {}, not Graylog's own \
+                     404 for an event definition that does not exist: check the tenant's url",
+                    error.status, error.method, error.path
+                ),
+                None,
+            ))
         })
     }
 }
@@ -2128,7 +2134,7 @@ impl Deployer for Graylog {
                 failed
             })?;
             // A run never answers with an older run's listing.
-            self.listings.forget(&cx.tenant.label.tenant);
+            self.listings.invalidate(&cx.tenant.label.tenant);
             Ok(TenantState::of(Self::read_version(cx).await?))
         })
     }
@@ -2232,8 +2238,13 @@ impl Deployer for Graylog {
                     marked: marker.is_some(),
                 };
                 let mut outcome = deploy_rule(cx, &rule).await.map_err(tenant_failure)?;
-                self.listings
-                    .created(cx, &target_id, (&outcome.state, outcome.gone), &compiled);
+                noted(
+                    &self.listings,
+                    tenant,
+                    &target_id,
+                    (&outcome.state, outcome.gone),
+                    &compiled,
+                );
                 let gone = outcome.gone;
                 if gone {
                     was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2340,7 +2351,7 @@ impl Graylog {
         let held = match client.get(id).await.map_err(tenant_failure)? {
             Ok(held) => held,
             Err(error) if error.definition_missing(id) => {
-                self.forget_definition(cx, id);
+                self.listings.forget(tenant, id);
                 return Ok(Retired::Gone);
             }
             Err(error) => return Err(failed(&error)),
@@ -2375,20 +2386,8 @@ impl Graylog {
             Err(error) if error.definition_missing(id) => Retired::Gone,
             Err(error) => return Err(failed(&error)),
         };
-        self.forget_definition(cx, id);
+        self.listings.forget(tenant, id);
         Ok(retired)
-    }
-
-    /// Takes the definition *id*, deleted or found gone, out of the run's
-    /// listing of the tenant.
-    fn forget_definition(&self, cx: TenantContext<'_>, id: &str) {
-        self.listings.replace(cx, |rules| {
-            rules
-                .iter()
-                .filter(|listed| listed.id != id)
-                .cloned()
-                .collect()
-        });
     }
 }
 
@@ -4288,25 +4287,8 @@ mod tests {
     /// A definition recorded under another id than the one sent to is added
     /// to the kept listing; one recorded under the id sent to is there
     /// already, and is not listed twice.
-    #[test]
-    fn the_kept_listing_takes_a_definition_recorded_under_a_new_id_once() {
-        let env = crate::Environment::from_pairs(Vec::<(String, String)>::new());
-        let tenant = crate::Tenant::from_setup(
-            PLATFORM,
-            "lab",
-            &Object::new(),
-            &env,
-            crate::credentials::Mode::Counting,
-            &HttpSettings::default(),
-        )
-        .unwrap();
-        let http = crate::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let cx = TenantContext {
-            tenant: &tenant,
-            http: &http,
-            cancel: &cancel,
-        };
+    #[tokio::test]
+    async fn the_kept_listing_takes_a_definition_recorded_under_a_new_id_once() {
         let compiled = CompiledDefinition {
             uuid: "u1".into(),
             title: "t".into(),
@@ -4320,23 +4302,24 @@ mod tests {
             tags: Vec::new(),
             description: description.into(),
         };
-        let kept_after = |target: &str, state: &IdChange| {
+        let kept_after = async |target: &str, state: &IdChange| {
             let listings = Listings::default();
-            let kept = std::sync::Arc::new(vec![listed("d1", "held")]);
-            listings.taken.lock().unwrap().insert(
-                "lab".into(),
-                std::sync::Arc::new(tokio::sync::OnceCell::new_with(Some(kept))),
-            );
-            listings.created(cx, target, (state, false), &compiled);
-            let taken = listings.taken.lock().unwrap();
-            Vec::clone(taken["lab"].get().unwrap())
+            let read = async || {
+                let kept = listings.get("lab", || async {
+                    Ok::<_, std::convert::Infallible>(vec![listed("d1", "held")])
+                });
+                Vec::clone(&*kept.await.unwrap())
+            };
+            assert_eq!(read().await, [listed("d1", "held")]);
+            noted(&listings, "lab", target, (state, false), &compiled);
+            read().await
         };
         assert_eq!(
-            kept_after("d1", &IdChange::Record("d1".into())),
+            kept_after("d1", &IdChange::Record("d1".into())).await,
             [listed("d1", "held")]
         );
         assert_eq!(
-            kept_after("d1", &IdChange::Record("d2".into())),
+            kept_after("d1", &IdChange::Record("d2".into())).await,
             [listed("d1", "held"), listed("d2", "new")]
         );
     }

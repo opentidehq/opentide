@@ -1416,7 +1416,7 @@ pub(crate) fn scope_walk(depths: &[usize], opens: &[bool]) -> Option<ScopeWalk> 
             opens@.len() == 0 || opens@.len() == ds.len(),
             frame(ds, os, index as int, pv, sv, bv, nv, path),
             open_ok(ds, index as int, bv, nv, open@),
-            open_complete(ds, os, index as int, nv, open@, ANY_DEPTH),
+            open_complete(ds, os, index as int, nv, open@, any_depth()),
             index > 0 ==> ds[0] == 0,
             chain_ok(pv, path, index as int),
             forall|i: int| 1 <= i < index ==> #[trigger] ds[i] <= ds[i - 1] + 1,
@@ -1897,10 +1897,9 @@ spec fn frame(
 }
 
 /// No depth reaches this bound: `open_complete` with it holds every function.
-// Not in the proof docs (`cargo xtask verusdoc`): rustdoc evaluates each const it shows,
-// and in ghost mode this one reaches proof code, which no const may call (#4123).
-#[cfg_attr(verusdoc, doc(hidden))]
-spec const ANY_DEPTH: int = usize::MAX as int + 1;
+spec fn any_depth() -> int {
+    usize::MAX as int + 1
+}
 
 /// Popping a function no deeper than `depth` keeps the open layers and every
 /// function less deep than `depth`.
@@ -1955,8 +1954,8 @@ proof fn lemma_complete_under(
     depth: int,
 )
     requires
-        open_complete(ds, opens, index, node, open, ANY_DEPTH),
-        depth <= ANY_DEPTH,
+        open_complete(ds, opens, index, node, open, any_depth()),
+        depth <= any_depth(),
     ensures
         open_complete(ds, opens, index, node, open, depth),
 {
@@ -2199,7 +2198,7 @@ proof fn lemma_add_layer(
             &&& layers_ok(ds, opens, index + 1, below2, node2)
             &&& scopes_ok(ds, index + 1, scope, below2, node2)
             &&& open_ok(ds, index + 1, below2, node2, open2)
-            &&& open_complete(ds, opens, index + 1, node2, open2, ANY_DEPTH)
+            &&& open_complete(ds, opens, index + 1, node2, open2, any_depth())
         }),
 {
     reveal(layers_ok);
@@ -2279,7 +2278,7 @@ proof fn lemma_add_layer(
     #[trigger] open2[u]).1 by {}
     assert forall|j: int|
         0 <= j < index + 1 && #[trigger] opens[j] && covers(ds, j, index) && ds[j]
-            < ANY_DEPTH implies exists|t: int|
+            < any_depth() implies exists|t: int|
         0 <= t < open2.len() && node2[(#[trigger] open2[t]).1 as int] == j by {
         if j == index {
             assert(node2[open2[open.len() as int].1 as int] == j);
@@ -2309,7 +2308,7 @@ proof fn lemma_no_layer(
                 0 <= t < open.len() && node[(#[trigger] open[t]).1 as int] == j,
     ensures
         layers_ok(ds, opens, index + 1, below, node),
-        open_complete(ds, opens, index + 1, node, open, ANY_DEPTH),
+        open_complete(ds, opens, index + 1, node, open, any_depth()),
 {
     reveal(layers_ok);
     reveal(open_complete);

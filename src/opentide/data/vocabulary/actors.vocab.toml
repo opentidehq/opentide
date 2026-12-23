@@ -3,6 +3,7 @@ field = "actors"
 generated_at = "2026-11-23T00:00:00.000Z"
 key = "id"
 name = "Threat Actors"
+scoped = true
 source = "mitre-attack+misp"
 source_fetched_at = "2026-11-23T00:00:00.000Z"
 source_misp_sha256 = "5bffee604295db1dbf811f00628d0a668b11797cd0e123d720011a477ed050ad"

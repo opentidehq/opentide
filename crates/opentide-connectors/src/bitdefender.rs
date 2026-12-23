@@ -45,6 +45,8 @@ use opentide_compile::json::Object;
 use opentide_compile::marker::{self, Marked};
 
 use crate::deploy::adopt::{Sent, Target};
+use crate::deploy::listing::{ListedRule, Listings, Moment};
+use opentide_schema::objects::platform::bitdefender::Kind as RuleKind;
 use serde::Deserialize;
 
 use crate::connector::{
@@ -673,9 +675,10 @@ pub struct RuleOutcome {
     /// A delete GravityZone answered with [`NOT_FOUND`]: the rule was gone
     /// already, and nothing was deleted (#3849).
     pub gone: bool,
-    /// The id of the rule found by its opentide marker and updated in place
-    /// of a create (a create refused for its name) or of a recorded rule the
-    /// tenant lost: [`RULE_ADOPTED`] (#4228).
+    /// The id of the rule found by its opentide marker and adopted in place
+    /// of a create refused for its name: [`RULE_ADOPTED`] (#4228). Set
+    /// beside a [`RuleOutcome::failure`] too, when what was sent to the rule
+    /// after it was found failed (#4323).
     pub adopted: Option<String>,
     /// The recorded rule GravityZone does not have ([`NOT_FOUND`] to its
     /// update), left to the caller to look up and create again
@@ -698,6 +701,19 @@ impl RuleOutcome {
             error,
             detail,
         });
+    }
+
+    /// The rule under *rule_id* is of another kind than the block, as
+    /// *detail* says.
+    fn fail_kind_changed(&mut self, rule_id: &str, detail: String) {
+        self.fail(
+            KIND_CHANGED,
+            format!(
+                "GravityZone rule {rule_id} is of another kind; changing the kind means \
+                 DELETION, then a new deploy"
+            ),
+            Some(detail),
+        );
     }
 }
 
@@ -740,19 +756,21 @@ pub async fn deploy_rule_with(
     rule: &RuleDeploy,
     pacer: &Pacer,
 ) -> Result<RuleOutcome, CodedError> {
-    deploy_on(&Client::new(cx, pacer), rule, None).await
+    let (outcome, sent) = deploy_on(&Client::new(cx, pacer), rule, None).await;
+    sent.map(|()| outcome)
 }
 
 /// One rule deployed through *client*. With a *lookup* (the adoption seam's
 /// deploy), a create refused for its name adopts the rule that carries the
 /// opentide marker, and a recorded rule that is gone is left
 /// [`RuleOutcome::missing`] for the seam to look up; without one, it is
-/// created again here.
+/// created again here. The outcome is what was done, also before the tenant's
+/// failure beside it.
 async fn deploy_on(
     client: &Client<'_>,
     rule: &RuleDeploy,
     lookup: Option<&Lookup<'_>>,
-) -> Result<RuleOutcome, CodedError> {
+) -> (RuleOutcome, Result<(), CodedError>) {
     let mut outcome = RuleOutcome {
         state: IdChange::Keep,
         warnings: Vec::new(),
@@ -761,27 +779,43 @@ async fn deploy_on(
         adopted: None,
         missing: false,
     };
-    run(client, rule, &mut outcome, lookup)
+    let sent = run(client, rule, &mut outcome, lookup)
         .await
-        .map_err(|error| tenant_error(error, client.tenant()))?;
-    Ok(outcome)
+        .map_err(|error| tenant_error(error, client.tenant()));
+    (outcome, sent)
 }
 
-/// What a listing of the tenant's marked rules came to for this run: the
-/// rules, or why they could not be listed (the [`RULE_LOOKUP_FAILED`]
-/// message). A failure that stops the tenant is never kept: it ends the
-/// tenant's run.
-type MarkedListing = Result<std::sync::Arc<Vec<Marked>>, String>;
+/// One rule of a tenant's listing, as the lookup by marker reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Listed {
+    /// Its id, trimmed and lower-cased.
+    id: String,
+    /// The UUIDs of its marker tags ([`tag_uuids`]).
+    uuids: Vec<String>,
+    /// Its kind, `None` when its `subtype` is absent or names no kind
+    /// ([`kind_of`]).
+    kind: Option<RuleKind>,
+}
 
-/// A tenant's [`MarkedListing`] for the run, behind a lock a lookup holds
-/// while it lists the tenant: `None` until listed.
-type MarkedSlot = std::sync::Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
+impl ListedRule for Listed {
+    /// Whatever the case of *id*: the listing's are lower-cased, an id given
+    /// may not be.
+    fn is(&self, id: &str) -> bool {
+        self.id.eq_ignore_ascii_case(id)
+    }
+}
 
 /// The lookup by opentide marker (a tag `opentide:<uuid>`) of one rule on
 /// one tenant, over the run's listing of that tenant.
 struct Lookup<'s> {
-    slot: MarkedSlot,
+    marked: &'s Listings<Vec<Listed>>,
+    tenant: &'s str,
     uuid: &'s str,
+    /// The kind of the rule's block.
+    kind: RuleKind,
+    /// The request's own rule id ([`DeployRequest::rule_id`]): a rule
+    /// addressed under any other id was found by its marker.
+    named: &'s str,
     /// The ids bound to other rules ([`DeployRequest::bound_elsewhere`]):
     /// never this rule's, whatever marker they carry.
     bound: &'s [String],
@@ -791,48 +825,73 @@ struct Lookup<'s> {
 }
 
 impl Lookup<'_> {
-    /// The ids of the rules that carry the marker, in listing order, but
-    /// the ids bound to other rules; `Ok(Err)` is a listing that failed for the rule, `Err` the
-    /// tenant's failure. The run's listing is read once and kept, unless
-    /// *fresh* asks for the tenant to be listed again (the listing it
-    /// replaces may predate a rule this run created). A listing that fails
-    /// is never kept: the next lookup lists again, and a failed listing
-    /// again leaves the one before it in place.
+    /// The ids of the rules that carry the marker, in listing order, each
+    /// once, but the ids bound to other rules; `Ok(Err)` is a listing that
+    /// failed for the rule, `Err` the tenant's failure. The run's listing is
+    /// read once and kept, unless *since* asks for one begun after it (the
+    /// listing it replaces may predate a rule this run created).
     async fn ids(
         &self,
         client: &Client<'_>,
-        fresh: bool,
+        since: Option<Moment>,
     ) -> Result<Result<Vec<String>, String>, CallError> {
-        let listing = if fresh {
-            list_into(&mut *self.slot.lock().await, client).await?
-        } else {
-            marked_listing(&self.slot, client).await?
-        };
-        Ok(match listing {
-            Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
-                .into_iter()
-                .filter(|id| !self.bound.iter().any(|bound| bound == id))
-                .map(str::to_owned)
-                .collect()),
+        Ok(match marked_listing(self.marked, client, since).await? {
+            Ok(listing) => {
+                let mut ids: Vec<String> = Vec::new();
+                for rule in listing.iter() {
+                    if rule.uuids.iter().any(|uuid| uuid == self.uuid)
+                        && !self.bound.contains(&rule.id)
+                        && !ids.contains(&rule.id)
+                    {
+                        ids.push(rule.id.clone());
+                    }
+                }
+                Ok(ids)
+            }
             Err(reason) => Err(format!(
                 "the GravityZone rules of tenant {:?} could not be listed ({reason})",
                 client.tenant()
             )),
         })
     }
+
+    /// The kind the run's listing gives the rule adopted under *rule_id*,
+    /// when it is not the block's: GravityZone cannot change it, so nothing
+    /// is to be sent. `None` for the request's own recorded rule, which was
+    /// not looked up, and for a rule whose `subtype` the listing does not
+    /// say. The spec leaves the listing's items unverified, so that fails
+    /// neither the listing nor the rule: the update is sent, and GravityZone's
+    /// own refusal ([`ApiError::type_mismatch`]) still says
+    /// [`KIND_CHANGED`].
+    fn other_kind(&self, rule_id: &str) -> Option<RuleKind> {
+        if rule_id == self.named {
+            return None;
+        }
+        let listing = self.marked.kept(self.tenant)?;
+        let listed = listing.iter().find(|rule| rule.is(rule_id))?;
+        listed.kind.filter(|kind| *kind != self.kind)
+    }
 }
 
-/// The run's listing of the tenant's marked rules from *slot*, listed now
-/// when it holds none: `Ok(Err)` is a listing that failed for the rule, which
-/// is never kept, `Err` the tenant's failure.
+/// The run's listing of the tenant's marked rules, listed now when there is
+/// none, or none begun after *since*: `Ok(Err)` is a listing that failed for
+/// the rule, `Err` the tenant's failure. Neither is kept, and the listing
+/// kept before it stays.
 async fn marked_listing(
-    slot: &MarkedSlot,
+    marked: &Listings<Vec<Listed>>,
     client: &Client<'_>,
-) -> Result<MarkedListing, CallError> {
-    let mut held = slot.lock().await;
-    match held.as_ref() {
-        Some(listing) => Ok(listing.clone()),
-        None => list_into(&mut held, client).await,
+    since: Option<Moment>,
+) -> Result<Result<std::sync::Arc<Vec<Listed>>, String>, CallError> {
+    let load = || list_marked_calls(client);
+    let listing = match since {
+        Some(since) => marked.after(client.tenant(), since, load).await,
+        None => marked.get(client.tenant(), load).await,
+    };
+    match listing {
+        Ok(listing) => Ok(Ok(listing)),
+        Err(ListError::Call(CallError::Api(error))) => Ok(Err(error.to_string())),
+        Err(ListError::Call(error)) => Err(error),
+        Err(ListError::Read(error)) => Ok(Err(error.reason())),
     }
 }
 
@@ -842,24 +901,6 @@ fn is_rule_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// The tenant listed afresh into *held*, which keeps the listing only when
-/// it was read whole (a failure leaves the one before it in place).
-async fn list_into(
-    held: &mut Option<MarkedListing>,
-    client: &Client<'_>,
-) -> Result<MarkedListing, CallError> {
-    let listing = match list_marked_calls(client).await {
-        Ok(listing) => Ok(std::sync::Arc::new(listing)),
-        Err(ListError::Call(CallError::Api(error))) => Err(error.to_string()),
-        Err(ListError::Call(error)) => return Err(error),
-        Err(ListError::Read(error)) => Err(error.reason()),
-    };
-    if listing.is_ok() {
-        *held = Some(listing.clone());
-    }
-    Ok(listing)
 }
 
 async fn run(
@@ -895,7 +936,7 @@ async fn run(
     let Some(rule_id) = rule_id else {
         return create(client, rule, outcome, lookup).await;
     };
-    if update(client, rule, rule_id, outcome).await? {
+    if update(client, rule, rule_id, outcome, lookup).await? {
         Ok(())
     } else if lookup.is_some_and(|lookup| lookup.seam) {
         outcome.missing = true;
@@ -906,13 +947,29 @@ async fn run(
 }
 
 /// Updates the rule under *rule_id*: `false` when GravityZone does not have
-/// it ([`NOT_FOUND`]); a refusal is the outcome's failure.
+/// it ([`NOT_FOUND`]); a refusal is the outcome's failure. A rule adopted
+/// that the listing says is of another kind is refused with nothing sent
+/// ([`Lookup::other_kind`]).
 async fn update(
     client: &Client<'_>,
     rule: &RuleDeploy,
     rule_id: &str,
     outcome: &mut RuleOutcome,
+    lookup: Option<&Lookup<'_>>,
 ) -> Result<bool, CallError> {
+    if let Some(lookup) = lookup
+        && let Some(kind) = lookup.other_kind(rule_id)
+    {
+        outcome.fail_kind_changed(
+            rule_id,
+            format!(
+                "{LIST} lists it as a {} rule and the block is a {} one; no update was sent",
+                kind.name(),
+                lookup.kind.name()
+            ),
+        );
+        return Ok(true);
+    }
     match client
         .call(UPDATE, &update_params(&rule.compiled, rule_id))
         .await
@@ -920,14 +977,7 @@ async fn update(
         Ok(_) => Ok(true),
         Err(CallError::Api(error)) if error.code == Some(NOT_FOUND) => Ok(false),
         Err(CallError::Api(error)) if error.type_mismatch() => {
-            outcome.fail(
-                KIND_CHANGED,
-                format!(
-                    "GravityZone rule {rule_id} is of another kind; changing the kind means \
-                     DELETION, then a new deploy"
-                ),
-                Some(error.to_string()),
-            );
+            outcome.fail_kind_changed(rule_id, error.to_string());
             Ok(true)
         }
         Err(CallError::Api(error)) => {
@@ -939,19 +989,23 @@ async fn update(
 }
 
 /// The rule found under *rule_id* by its opentide marker, updated and
-/// adopted: its id is recorded as a create's ([`RULE_ADOPTED`]).
+/// adopted: its id is recorded as a create's ([`RULE_ADOPTED`]). As the seam
+/// does ([`crate::deploy::adopt`]), whatever fails after the lookup leaves it
+/// adopted, so the next run updates it by id (#4323); only a rule that is
+/// gone is not, and it leaves the run's listing.
 async fn adopt_found(
     client: &Client<'_>,
     rule: &RuleDeploy,
     rule_id: &str,
     outcome: &mut RuleOutcome,
+    lookup: &Lookup<'_>,
 ) -> Result<(), CallError> {
-    if update(client, rule, rule_id, outcome).await? {
-        if outcome.failure.is_none() {
-            outcome.state = IdChange::Record(rule_id.to_owned());
-            outcome.adopted = Some(rule_id.to_owned());
-        }
-    } else {
+    outcome.state = IdChange::Record(rule_id.to_owned());
+    outcome.adopted = Some(rule_id.to_owned());
+    if !update(client, rule, rule_id, outcome, Some(lookup)).await? {
+        lookup.marked.forget(lookup.tenant, rule_id);
+        outcome.state = IdChange::Keep;
+        outcome.adopted = None;
         outcome.fail(
             REQUEST_FAILED,
             format!(
@@ -965,8 +1019,8 @@ async fn adopt_found(
 }
 
 /// A create refused for its name, or a create that may have landed: the
-/// tenant is listed again and the one rule that carries the marker is
-/// adopted. With no lookup, or none carrying it, *otherwise* says why the
+/// tenant is listed again, after that answer, and the one rule that carries
+/// the marker is adopted. With no lookup, or none carrying it, *otherwise* says why the
 /// rule failed; several carrying it is [`RULE_DUPLICATED`]. A listing that
 /// fails keeps *otherwise*'s failure, after a [`RULE_LOOKUP_FAILED`]
 /// warning.
@@ -981,14 +1035,14 @@ async fn adopt_named(
         otherwise(outcome);
         return Ok(());
     };
-    match lookup.ids(client, true).await? {
+    match lookup.ids(client, Some(lookup.marked.now())).await? {
         Err(message) => {
             outcome.warn(RULE_LOOKUP_FAILED, message);
             otherwise(outcome);
         }
         Ok(ids) => match ids.as_slice() {
             [] => otherwise(outcome),
-            [one] => adopt_found(client, rule, one, outcome).await?,
+            [one] => adopt_found(client, rule, one, outcome, lookup).await?,
             several => outcome.failure = Some(Failure::Duplicated(several.to_vec())),
         },
     }
@@ -1156,56 +1210,43 @@ fn unmarked(request: &DeployRequest) -> Result<crate::deploy::adopt::Listing, De
 }
 
 impl Lookup<'_> {
-    /// Adds the rule this run just created, *id*, to the kept listing under
+    /// Adds the rule this run just created, *id*, to the run's listing under
     /// the lookup's marker, so a later lookup of the same rule in the run
     /// finds it rather than creating it again (a rule renamed meanwhile
-    /// would not meet GravityZone's name check). Nothing is kept when the
-    /// tenant has not been listed yet: its listing will hold the rule.
-    async fn created(&self, id: &str) {
-        let mut held = self.slot.lock().await;
-        if let Some(Ok(listing)) = held.as_mut() {
-            std::sync::Arc::make_mut(listing).push(Marked {
-                id: id.to_owned(),
-                uuids: vec![self.uuid.to_owned()],
-            });
-        }
+    /// would not meet GravityZone's name check).
+    fn created(&self, id: &str) {
+        let listed = Listed {
+            id: id.to_owned(),
+            uuids: vec![self.uuid.to_owned()],
+            kind: Some(self.kind),
+        };
+        self.marked.record(self.tenant, id, listed);
     }
 }
 
-/// Keeps the run's listing of the tenant (*slot*) in step with *sent*: a
+/// Keeps the run's listing of *tenant* (in *marked*) in step with *sent*: a
 /// rule created (*addressed* is `None`) is noted under its marker, so the
 /// rest of the run finds it; the rule *addressed*, when it was deleted or
 /// found gone, is dropped, so the rest of the run never addresses it (a
 /// delete then a create of the same rule on one SDK connection, #4323).
-async fn noted(
+fn noted(
     sent: &Result<Sent, DeployError>,
     request: &DeployRequest,
     addressed: Option<&str>,
-    slot: &MarkedSlot,
+    (marked, tenant): (&Listings<Vec<Listed>>, &str),
     lookup: Option<&Lookup<'_>>,
 ) {
     match (addressed, sent) {
         (None, Ok(Sent::Done(done))) => {
             if let (Some(IdChange::Record(id)), Some(lookup)) = (&done.id_change, lookup) {
-                lookup.created(id).await;
+                lookup.created(id);
             }
         }
-        (Some(id), Ok(Sent::Gone(_))) => forget(slot, id).await,
+        (Some(id), Ok(Sent::Gone(_))) => marked.forget(tenant, id),
         (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
-            forget(slot, id).await;
+            marked.forget(tenant, id);
         }
         _ => {}
-    }
-}
-
-/// Drops the rule *id* from the tenant's kept listing in *slot*. Nothing
-/// happens when the tenant has not been listed.
-async fn forget(slot: &MarkedSlot, id: &str) {
-    let mut held = slot.lock().await;
-    if let Some(Ok(listing)) = held.as_mut()
-        && listing.iter().any(|marked| marked.id == id)
-    {
-        std::sync::Arc::make_mut(listing).retain(|marked| marked.id != id);
     }
 }
 
@@ -1213,7 +1254,8 @@ async fn forget(slot: &MarkedSlot, id: &str) {
 /// a *create* the seam then makes is the rule created again, and leads with
 /// [`RULE_RECREATED`] (bitdefender-1.0, Errors), on the outcome or on what a
 /// failed create did. A create that adopted the rule carrying the marker
-/// instead (its name was taken) created nothing: [`RULE_ADOPTED`] alone.
+/// instead (its name was taken) created nothing, whether or not the rule then
+/// took the update: [`RULE_ADOPTED`] alone.
 fn after_lost(
     sent: Result<Sent, DeployError>,
     create: bool,
@@ -1229,10 +1271,10 @@ fn after_lost(
         RULE_RECREATED,
         "the recorded rule no longer exists on the tenant; creating it again",
     );
+    let adopted = |done: &DeployOutcome| done.events.iter().any(|event| event.name == RULE_ADOPTED);
     match sent {
-        Ok(Sent::Done(done)) if done.events.iter().any(|event| event.name == RULE_ADOPTED) => {
-            Ok(Sent::Done(done))
-        }
+        Ok(Sent::Done(done)) if adopted(&done) => Ok(Sent::Done(done)),
+        Err(error) if error.partial.as_deref().is_some_and(adopted) => Err(error),
         Ok(Sent::Done(mut done)) => {
             done.warnings.insert(0, warning);
             Ok(Sent::Done(done))
@@ -1253,39 +1295,31 @@ fn after_lost(
 /// query runner.
 ///
 /// A run of `opentide drift` lists each tenant's detection rules once, however
-/// many rules it compares (`Listings`); `Auditor::begin_run` forgets the
-/// listings, so the next run reads the tenant afresh. A deploy keeps nothing.
+/// many rules it compares (`DriftListings`); `Auditor::begin_run` forgets the
+/// listings, so the next run reads the tenant afresh. A run of deploys keeps
+/// its own (`marked`).
 #[derive(Debug, Default)]
 pub struct Bitdefender {
-    listings: std::sync::Mutex<Listings>,
+    listings: std::sync::Mutex<DriftListings>,
     /// Each tenant's marked rules, listed once a run for adoption by marker
     /// (#4228). A registry, so a run, has its own platform.
-    marked: std::sync::Mutex<std::collections::BTreeMap<String, MarkedSlot>>,
+    marked: Listings<Vec<Listed>>,
 }
 
 /// The listing of each tenant (by name) a run has made, behind a lock a read
 /// holds while it asks the tenant, so that two audits of one tenant never
 /// list it twice. `None` until read; a failure is kept as the listing.
-type Listings =
+type DriftListings =
     std::collections::BTreeMap<String, std::sync::Arc<tokio::sync::Mutex<Option<Listing>>>>;
 
 /// A tenant's listing, or why it is not complete.
 type Listing = Result<std::sync::Arc<Vec<Json>>, AuditError>;
 
 impl Bitdefender {
-    /// The slot of *tenant*'s listing for this run.
+    /// The slot of *tenant*'s listing for this run of `opentide drift`.
     fn slot(&self, tenant: &str) -> std::sync::Arc<tokio::sync::Mutex<Option<Listing>>> {
         let mut kept = self
             .listings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        std::sync::Arc::clone(kept.entry(tenant.to_owned()).or_default())
-    }
-
-    /// The slot of *tenant*'s marked rules for this run.
-    fn marked_slot(&self, tenant: &str) -> MarkedSlot {
-        let mut kept = self
-            .marked
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         std::sync::Arc::clone(kept.entry(tenant.to_owned()).or_default())
@@ -1312,10 +1346,7 @@ impl Deployer for Bitdefender {
         &'a self,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
-        self.marked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&cx.tenant.label.tenant);
+        self.marked.invalidate(&cx.tenant.label.tenant);
         Box::pin(async move {
             self.open(cx)
                 .await
@@ -1410,9 +1441,8 @@ impl Bitdefender {
                 )));
             }
             let client = Client::new(cx, pacer);
-            let slot = self.marked_slot(tenant);
             if request.marker_required() {
-                let listing = match marked_listing(&slot, &client).await {
+                let listing = match marked_listing(&self.marked, &client, None).await {
                     Ok(Ok(listing)) => listing,
                     Ok(Err(reason)) => {
                         return Err(failed(
@@ -1443,7 +1473,7 @@ impl Bitdefender {
                 }
                 Err(error) => return Err(tenant_failure(tenant_error(error, tenant))),
             };
-            forget(&slot, id).await;
+            self.marked.forget(tenant, id);
             Ok(retired)
         })
     }
@@ -1479,7 +1509,7 @@ impl Bitdefender {
             let compiled = if request.operation == Operation::Delete && request.body.is_empty() {
                 Some(GravityZoneRule {
                     uuid: String::new(),
-                    kind: opentide_schema::objects::platform::bitdefender::Kind::Detection,
+                    kind: RuleKind::Detection,
                     name: String::new(),
                     description: String::new(),
                     tags: Vec::new(),
@@ -1520,10 +1550,12 @@ impl Bitdefender {
                     .unwrap_or_default()
                     .to_owned()
             };
-            let slot = self.marked_slot(tenant);
             let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                slot: std::sync::Arc::clone(&slot),
+                marked: &self.marked,
+                tenant,
                 uuid: &uuid,
+                kind: compiled.kind,
+                named: &request.rule_id,
                 bound: &request.bound_elsewhere,
                 seam: request.adopt || request.uuid.is_some(),
             });
@@ -1532,7 +1564,7 @@ impl Bitdefender {
                     return unmarked(request)
                         .map_err(|failure| DeployError::rule(located(failure)));
                 };
-                match lookup.ids(&client, false).await {
+                match lookup.ids(&client, None).await {
                     Ok(Ok(ids)) => Ok(crate::deploy::adopt::Listing::Complete(ids)),
                     Ok(Err(message)) => Err(DeployError::rule(located(DeployFailure::new(
                         RULE_LOOKUP_FAILED,
@@ -1558,10 +1590,16 @@ impl Bitdefender {
                     lookup.as_ref(),
                     located,
                 );
-                let (lost, lookup, slot) = (&lost, lookup.as_ref(), &slot);
+                let (lost, lookup) = (&lost, lookup.as_ref());
                 async move {
                     let sent = sent.await;
-                    noted(&sent, request, addressed.as_deref(), slot, lookup).await;
+                    noted(
+                        &sent,
+                        request,
+                        addressed.as_deref(),
+                        (&self.marked, tenant),
+                        lookup,
+                    );
                     after_lost(sent, addressed.is_none(), lost)
                 }
             };
@@ -1604,9 +1642,13 @@ impl Bitdefender {
         // Row 3b is the seam's only where the request names the rule's UUID
         // (`opentide deploy` does): a recorded rule that is gone is then left
         // to it, whatever the tag; without one, it is created again here.
+        let unlisted = Listings::default();
         let seam = Lookup {
-            slot: MarkedSlot::default(),
+            marked: &unlisted,
+            tenant: client.tenant(),
             uuid: "",
+            kind: rule.compiled.kind,
+            named: &request.rule_id,
             bound: &[],
             seam: true,
         };
@@ -1616,9 +1658,7 @@ impl Bitdefender {
         } else {
             lookup
         };
-        let outcome = deploy_on(client, &rule, lookup)
-            .await
-            .map_err(tenant_failure)?;
+        let (outcome, sent) = deploy_on(client, &rule, lookup).await;
         let warnings: Vec<DeployWarning> = outcome
             .warnings
             .iter()
@@ -1631,6 +1671,18 @@ impl Bitdefender {
                 }
             })
             .collect();
+        if let Err(error) = sent {
+            let failed = tenant_failure(error);
+            // The tenant failed on the rule a create refused for its name
+            // adopted: the id found is kept, as the seam keeps it (#4323).
+            // The warnings before it (a create sent again) are kept either way.
+            let done = DeployOutcome::new(None, request.operation).with_warnings(warnings);
+            return Err(match &outcome.adopted {
+                Some(id) => failed.with_partial(crate::deploy::adopt::adopted(&CODES, id, done)),
+                None if done.warnings.is_empty() => failed,
+                None => failed.with_partial(done),
+            });
+        }
         if outcome.missing {
             // Nothing written: the seam looks the rule up, then adopts, creates
             // or reports the rule gone with this outcome. A disable's binding
@@ -1732,9 +1784,12 @@ fn reported(
                 }
             }
         };
-        // A failure leaves no id to record: only the warnings before it.
-        done.remote_id = None;
-        done.events.clear();
+        // A failure leaves no id to record, only the warnings before it: but
+        // a rule adopted before it failed keeps its id and its event (#4323).
+        if outcome.adopted.is_none() {
+            done.remote_id = None;
+            done.events.clear();
+        }
         Err(DeployError::rule(failed).with_partial(done))
     }
 }
@@ -1865,11 +1920,7 @@ fn is_empty(value: &Json) -> bool {
 pub fn compiled_from_create(body: &[u8]) -> Option<GravityZoneRule> {
     let body: Json = serde_json::from_slice(body).ok()?;
     let params = body.get("params").unwrap_or(&body);
-    let kind = match params.get("subtype")? {
-        Json::Int(1) => opentide_schema::objects::platform::bitdefender::Kind::Yara,
-        Json::Int(0) => opentide_schema::objects::platform::bitdefender::Kind::Detection,
-        _ => return None,
-    };
+    let kind = kind_of(params)?;
     let text = |key: &str| params.get(key).and_then(Json::as_str).map(str::to_owned);
     Some(GravityZoneRule {
         uuid: String::new(),
@@ -1887,6 +1938,17 @@ pub fn compiled_from_create(body: &[u8]) -> Option<GravityZoneRule> {
         targets: params.get("targets").cloned(),
         company_id: text("companyId"),
     })
+}
+
+/// The kind a `subtype` member names, in `createCustomRule` params or a
+/// `getCustomRulesList` item: 0 is a Basic rule, 1 a YARA rule, and any other
+/// value, or none, no kind.
+fn kind_of(rule: &Json) -> Option<RuleKind> {
+    match rule.get("subtype")? {
+        Json::Int(0) => Some(RuleKind::Detection),
+        Json::Int(1) => Some(RuleKind::Yara),
+        _ => None,
+    }
 }
 
 /// The method drift reads with: one page of the company's custom rules.
@@ -2058,9 +2120,9 @@ fn distinct(rules: &[Json]) -> u64 {
     u64::try_from(ids.len() + unnamed).unwrap_or(u64::MAX)
 }
 
-/// [`list_marked`], its failed call kept as it is.
-async fn list_marked_calls(client: &Client<'_>) -> Result<Vec<Marked>, ListError> {
-    marked_of(&list_rules_calls(client).await?).map_err(ListError::Read)
+/// [`list_marked`] with each rule's kind, its failed call kept as it is.
+async fn list_marked_calls(client: &Client<'_>) -> Result<Vec<Listed>, ListError> {
+    listed_of(&list_rules_calls(client).await?).map_err(ListError::Read)
 }
 
 /// What a tag starts with when it is opentide's marker: `opentide:`.
@@ -2087,6 +2149,18 @@ pub fn tag_uuids(tags: &[Json]) -> Vec<String> {
 /// non-blank `id`, or has no `tags` array is unreadable and fails the whole
 /// listing: a rule that cannot be read must never read as no rule.
 pub fn marked_of(rules: &[Json]) -> Result<Vec<Marked>, AuditError> {
+    Ok(listed_of(rules)?
+        .into_iter()
+        .map(|rule| Marked {
+            id: rule.id,
+            uuids: rule.uuids,
+        })
+        .collect())
+}
+
+/// [`marked_of`], with each rule's kind: a `subtype` that is absent or names
+/// no kind is `None`, never an unreadable listing ([`Lookup::other_kind`]).
+fn listed_of(rules: &[Json]) -> Result<Vec<Listed>, AuditError> {
     let unreadable = || AuditError::new(AuditFailure::Unreadable);
     rules
         .iter()
@@ -2101,11 +2175,12 @@ pub fn marked_of(rules: &[Json]) -> Result<Vec<Marked>, AuditError> {
                 .get("tags")
                 .and_then(Json::as_array)
                 .ok_or_else(unreadable)?;
-            Ok(Marked {
+            Ok(Listed {
                 // Lower case, as a stored id is (bitdefender-1.0): matching
                 // a recorded id, and forgetting one, never misses on case.
                 id: id.to_ascii_lowercase(),
                 uuids: tag_uuids(tags),
+                kind: kind_of(rule),
             })
         })
         .collect()
@@ -2261,7 +2336,7 @@ impl crate::connector::Auditor for Bitdefender {
     }
 
     /// The company's detection rules, listed once per tenant for the run
-    /// (`getCustomRulesList`, `type: 1`, paged; kept in `Listings`)
+    /// (`getCustomRulesList`, `type: 1`, paged; kept in `DriftListings`)
     /// and scanned for the rule's id; the verdict of [`unchanged`]. A listing
     /// that did not complete is its error for every rule, never `missing`.
     fn audit<'a>(
@@ -2475,6 +2550,17 @@ mod tests {
         marked_of(parsed(text).as_array().unwrap())
     }
 
+    /// The run forgets a rule by the id it was sent to, which a caller may
+    /// have written in upper case.
+    #[test]
+    fn a_listed_rule_is_told_by_its_id_in_any_case() {
+        let rule = &listed_of(&[parsed(r#"{"id": "AB12", "tags": []}"#)]).unwrap()[0];
+        assert!(rule.is("ab12"));
+        assert!(rule.is("AB12"));
+        assert!(!rule.is("ab1"));
+        assert!(!rule.is("ab13"));
+    }
+
     #[test]
     fn a_listed_rule_is_its_trimmed_text_id_and_its_marker_uuids() {
         let listing = marked_from(&format!(
@@ -2494,6 +2580,31 @@ mod tests {
             ]
         );
         assert_eq!(marked_of(&[]).unwrap(), Vec::<Marked>::new());
+    }
+
+    /// The kind is the item's `subtype`; one that is absent or names no kind
+    /// is no kind, and the item is still read.
+    #[test]
+    fn a_listed_rule_has_the_kind_its_subtype_names() {
+        for (subtype, kind) in [
+            (r#", "subtype": 0"#, Some(RuleKind::Detection)),
+            (r#", "subtype": 1"#, Some(RuleKind::Yara)),
+            (r#", "subtype": 2"#, None),
+            (r#", "subtype": "1""#, None),
+            (r#", "subtype": null"#, None),
+            ("", None),
+        ] {
+            let item = parsed(&format!(r#"{{"id": " AB ", "tags": []{subtype}}}"#));
+            assert_eq!(
+                listed_of(&[item]),
+                Ok(vec![Listed {
+                    id: "ab".to_owned(),
+                    uuids: Vec::new(),
+                    kind,
+                }]),
+                "{subtype}"
+            );
+        }
     }
 
     #[test]

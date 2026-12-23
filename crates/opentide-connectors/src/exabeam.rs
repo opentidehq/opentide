@@ -1159,105 +1159,34 @@ pub fn marked_ids(rules: &[Object], uuid: &str) -> Vec<String> {
         .collect()
 }
 
-/// One run's tenant listings: each tenant's unfiltered rule list
-/// ([`Session::all_rules`]) is taken at most once, whatever the number of
-/// rules looked up in it. Keyed by tenant name and base URL. A failed
-/// listing is not kept: the next lookup lists again (a rule's adoption must
-/// not inherit another's transient failure), and callers that wait on the
-/// same listing share its result.
-#[derive(Debug, Default)]
-pub struct Listings {
-    taken: std::sync::Mutex<Taken>,
+/// One run's tenant listings, by name and base URL: each tenant's unfiltered
+/// rule list ([`Session::all_rules`]). A failed listing is not kept: the next
+/// lookup lists again.
+pub type Listings = crate::deploy::listing::Listings<Vec<Object>>;
+
+impl crate::deploy::listing::ListedRule for Object {
+    fn is(&self, id: &str) -> bool {
+        self.get("id").map(Json::to_text).as_deref() == Some(id)
+    }
 }
 
-/// The listings by tenant key: a cell filled by the first successful listing.
-type Taken = std::collections::BTreeMap<String, Arc<tokio::sync::OnceCell<Arc<Vec<Object>>>>>;
-
-impl Listings {
-    /// The tenant's rules: the run's listing when one succeeded, else
-    /// [`Session::all_rules`]'s, which is then kept.
-    ///
-    /// # Errors
-    ///
-    /// The listing's failure ([`Session::all_rules`]); it is not kept.
-    pub async fn get_or_list(&self, session: &Session<'_>) -> Result<Arc<Vec<Object>>, Failure> {
-        let key = listing_key(session);
-        let cell = Arc::clone(
-            self.taken
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(key)
-                .or_default(),
-        );
-        cell.get_or_try_init(|| async { session.all_rules().await.map(Arc::new) })
-            .await
-            .cloned()
-    }
-
-    /// Forgets the tenant's listing an earlier run took: a run's lookup by
-    /// marker reads the tenant as this run finds it ([`Deployer::begin`]).
-    fn forget(&self, session: &Session<'_>) {
-        self.taken
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&listing_key(session));
-    }
-
-    /// Keeps the tenant's listing in step with what deploying *target*
-    /// did: a rule recorded under *state* that is not *target* (a create,
-    /// the first or a retried one, or a rule gone created again) is
-    /// [`add`](Self::add)ed from *body*; *target* deleted or found gone
-    /// (*forgotten*) is [`remove`](Self::remove)d, so a later lookup of its
-    /// marker does not adopt a rule that is no longer there.
-    fn created(
-        &self,
-        session: &Session<'_>,
-        target: &str,
-        (state, forgotten): (&IdChange, bool),
-        body: &Json,
-    ) {
-        match state {
-            IdChange::Record(id) if id != target => self.add(session, listed(id, body)),
-            _ if forgotten || matches!(state, IdChange::Forget) => self.remove(session, target),
-            _ => {}
-        }
-    }
-
-    /// The rule *id* taken out of the tenant's kept listing.
-    fn remove(&self, session: &Session<'_>, id: &str) {
-        self.replace(session, |rules| {
-            rules
-                .iter()
-                .filter(|rule| rule.get("id").map(Json::to_text).as_deref() != Some(id))
-                .cloned()
-                .collect()
-        });
-    }
-
-    /// The rule *created* this run, added to the tenant's kept listing, so a
-    /// later lookup of its marker finds it rather than create a second.
-    fn add(&self, session: &Session<'_>, created: Object) {
-        self.replace(session, |rules| {
-            let mut grown = Vec::clone(rules);
-            grown.push(created);
-            grown
-        });
-    }
-
-    /// The tenant's kept listing, when it has one, replaced by *change*'s.
-    fn replace(&self, session: &Session<'_>, change: impl FnOnce(&Vec<Object>) -> Vec<Object>) {
-        let mut taken = self
-            .taken
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(cell) = taken.get_mut(&listing_key(session)) else {
-            return;
-        };
-        let Some(rules) = cell.get() else {
-            return;
-        };
-        let changed = change(rules);
-        *cell = Arc::new(tokio::sync::OnceCell::new_with(Some(Arc::new(changed))));
+/// Keeps the tenant's listing in step with what deploying *target* did: a
+/// rule recorded under *state* that is not *target* (a create, the first or a
+/// retried one, or a rule gone created again) is recorded from *body*;
+/// *target* deleted or found gone (*forgotten*) is forgotten, so a later
+/// lookup of its marker does not adopt a rule that is no longer there.
+fn noted(
+    listings: &Listings,
+    session: &Session<'_>,
+    target: &str,
+    (state, forgotten): (&IdChange, bool),
+    body: &Json,
+) {
+    let tenant = listing_key(session);
+    match state {
+        IdChange::Record(id) if id != target => listings.record(&tenant, id, listed(id, body)),
+        _ if forgotten || matches!(state, IdChange::Forget) => listings.forget(&tenant, target),
+        _ => {}
     }
 }
 
@@ -1299,8 +1228,8 @@ fn listing_key(session: &Session<'_>) -> String {
 }
 
 /// The ids of the tenant's rules marked with `uuid` ([`marked_ids`] over the
-/// run's cached listing, [`Listings::get_or_list`]), in listing order. An
-/// empty listing is no match.
+/// run's listing, [`Listings`]), in listing order. An empty listing is no
+/// match.
 ///
 /// # Errors
 ///
@@ -1312,7 +1241,9 @@ pub async fn rules_marked(
     listings: &Listings,
     uuid: &str,
 ) -> Result<Vec<String>, Failure> {
-    let rules = listings.get_or_list(session).await?;
+    let rules = listings
+        .get(&listing_key(session), || session.all_rules())
+        .await?;
     let readable = rules
         .iter()
         .any(|rule| matches!(rule.get("description"), Some(Json::Str(_))));
@@ -2373,7 +2304,7 @@ impl Deployer for Exabeam {
                 failed.scope = crate::connector::DeployScope::Tenant;
                 failed
             })?;
-            self.listings.forget(&session);
+            self.listings.invalidate(&listing_key(&session));
             Ok(crate::connector::TenantState::none())
         })
     }
@@ -2459,7 +2390,8 @@ impl Deployer for Exabeam {
                         marked: request.adopt || request.uuid.is_some(),
                     };
                     let mut outcome = deploy_rule(session, &rule).await.map_err(tenant_failed)?;
-                    self.listings.created(
+                    noted(
+                        &self.listings,
                         session,
                         &target,
                         (&outcome.state, outcome.gone),
@@ -2639,7 +2571,7 @@ impl Exabeam {
                 Err(failure) => return Err(failed_call(failure)),
             }
         };
-        self.listings.remove(session, id);
+        self.listings.forget(&listing_key(session), id);
         Ok(retired)
     }
 }

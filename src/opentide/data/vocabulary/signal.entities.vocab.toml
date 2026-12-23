@@ -1,5 +1,6 @@
 name = "Signal Entities"
 field = "signal.entities"
+scoped = true
 description = "Core objects or attributes that a detection signal focuses on.\nStages group keys, and an authored value is ALWAYS prefixed with its stage id (for example Host::Process, or Network::IP Address). The prefix is what tells two stages' identically-named keys apart: Account, User, Email, Token, Authentication, Permissions and API Call are each defined under two stages. These entities align with common detection methodologies and frameworks such as MITRE ATT&CK.\n"
 key = "name"
 [[stages]]
