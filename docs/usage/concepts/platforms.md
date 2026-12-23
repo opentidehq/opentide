@@ -256,7 +256,7 @@ An exclusion that is not one rule's goes in [`exclusions.toml`](../configuration
 
 The other platforms read the key but compile nothing from it, so `validate` refuses a live entry there (`exclusion_unsupported`).
 
-An entry written with `query` or `tenant`, the earlier form, is not read: `validate` fails it (`exclusion_invalid`) and it does not deploy. See `opentide migrate`: write `query` as `raw` and `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`.
+An entry written with `query` or `tenant`, the earlier form, is not read: `validate` fails it (`exclusion_invalid`) and it does not deploy. [`opentide migrate`](../../cli/migrate.md#old-sentinel-and-defender-exclusions) rewrites it, or by hand: write `query` as `raw` and `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`.
 
 ## Platform block schemas
 

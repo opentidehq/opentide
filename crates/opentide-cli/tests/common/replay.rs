@@ -400,7 +400,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "vscode-folded-comment"
         | "vscode-config-parse"
         | "vscode-own-pipeline"
-        | "vscode-long-query" => {
+        | "vscode-long-query"
+        | "vscode-legacy-exclusions" => {
             fixture("vscode", ws);
             apply_edits(name, ws);
         }

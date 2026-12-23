@@ -5118,6 +5118,167 @@ exit: 0
       "title": "MigrateCarbonBlackReportResult",
       "type": "object"
     },
+    "MigrateExclusionsResult": {
+      "additionalProperties": true,
+      "description": "``opentide migrate``: the Sentinel and Defender exclusions written before exclusions 1.0, rewritten.",
+      "properties": {
+        "applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied"
+        },
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Files",
+          "type": "array"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "entries": {
+          "description": "The old entries found",
+          "title": "Entries",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failed_files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Failed Files",
+          "type": "object"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "missing_options": {
+          "description": "The options an entry needs and the run was not given",
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Options",
+          "type": "array"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "scanned": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scanned"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "waiting_files": {
+          "description": "The files with old entries that nothing was written to for want of those options",
+          "items": {
+            "type": "string"
+          },
+          "title": "Waiting Files",
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure"
+      ],
+      "title": "MigrateExclusionsResult",
+      "type": "object"
+    },
     "MigrateStateError": {
       "additionalProperties": true,
       "properties": {
@@ -18563,16 +18724,69 @@ exit: 0
     {
       "arguments": [],
       "deprecated": false,
-      "example": "opentide migrate vocab-scope",
+      "example": "opentide migrate --exclusions-owner soc --exclusions-expire-in 90d",
       "group": true,
-      "help": "Rewrite objects for a newer opentide model",
+      "help": "Rewrite objects for a newer opentide model\n\nWithout a command, rewrites the Sentinel and Microsoft Defender exclusions\nwritten as query and tenant into name, owner, expires, raw and tenants. It\nasks for --exclusions-owner and --exclusions-expire-in where an entry needs\nthem, and writes nothing until it has them. A dry run unless --apply.",
       "name": "migrate",
-      "options": [],
+      "options": [
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--apply"
+          ],
+          "help": "Rewrite the old exclusion entries (default: dry-run report)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "apply",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-owner"
+          ],
+          "help": "The owner of each old Sentinel or Defender exclusion that has none",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_owner",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-expire-in"
+          ],
+          "help": "When each old exclusion of a tenant ends: days from today, as <n>d",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_expire_in",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
       "output_schema": {
-        "$ref": "#/$defs/CommandError"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MigrateExclusionsResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
       },
       "path": "migrate",
-      "runs_alone": false,
+      "runs_alone": true,
       "subcommands": [
         "vocab-scope",
         "carbon-black-report"

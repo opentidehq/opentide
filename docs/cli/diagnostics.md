@@ -513,7 +513,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`modifier_legacy_syntax`](#modifier_legacy_syntax) | A platform file's `[[modifiers]]` entry has a `modifications` table, which opentide no longer reads. Nothing in it is applied. |
 | [`name_invalid`](#name_invalid) | A `sharing.toml` block name is not 1-64 lowercase letters, digits, `-` or `_`. |
 | [`name_missing`](#name_missing) | An object has no `name`, so lint cannot derive its file name. |
-| [`needs_human_decision`](#needs_human_decision) | `migrate vocab-scope` left values that only a person can place. |
+| [`needs_human_decision`](#needs_human_decision) | `migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end. |
 | [`nested_object_file`](#nested_object_file) | A YAML file sits in a subfolder of an object folder, so it is not an object and no command reads it. |
 | [`no_tenant_reached`](#no_tenant_reached) | `validate query --live` sent no query, because no configured tenant takes the rules. |
 | [`not_a_configuration_file`](#not_a_configuration_file) | The file is not one opentide reads as configuration, or it has no configuration model to check it against. |
@@ -5731,14 +5731,20 @@ exclusions:
 
 Follow the message: give each condition one operator and the entry exactly one of `match` and `raw`.
 
-Rewrite a Sentinel or Defender entry that has `query` or `tenant` (see `opentide migrate`):
+Rewrite a Sentinel or Defender entry that has `query` or `tenant`. `opentide migrate` does it for every rule; it is a dry run unless you add `--apply`:
+
+```bash
+opentide migrate --exclusions-owner <team> --exclusions-expire-in <n>d --apply
+```
+
+By hand:
 
 | Before | After |
 |--------|-------|
 | `query` | `raw`, the same text |
 | `tenant: a` | `tenants: [a]` |
 | `let` | `let`, unchanged |
-| no `name`, `owner` | add both |
+| no `name`, `owner` | add both (`migrate` writes `legacy-<n>` and the owner you give) |
 | no `expires` | add one when the entry has `tenants` |
 
 ## exclusion_let
@@ -9995,19 +10001,20 @@ Give the object a `name`. The file name is derived from it.
 
 ## needs_human_decision
 
-`migrate vocab-scope` left values that only a person can place.
+`migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end.
 
-Exit 2, as `failure.code`. The document lists the values.
+Exit 2, as `failure.code`. The document lists the values, or the options in `missing_options`.
 
 ### Example
 
 ```text
 opentide migrate vocab-scope
+opentide migrate
 ```
 
 ### How to fix
 
-Edit each listed value by hand, then run the migration again.
+For `vocab-scope`, edit each listed value by hand, then run the migration again. For exclusions, run `opentide migrate` with `--exclusions-owner <team>` and, where a tenant's entry has no `expires`, `--exclusions-expire-in <n>d`; nothing is written until both are there.
 
 ## nested_object_file
 

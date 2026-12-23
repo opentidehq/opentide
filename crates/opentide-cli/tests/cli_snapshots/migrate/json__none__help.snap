@@ -8,18 +8,33 @@ exit: 0
 ━━━ stdout
 Rewrite objects for a newer opentide model
 
-Usage: opentide migrate <COMMAND>
+Without a command, rewrites the Sentinel and Microsoft Defender exclusions
+written as query and tenant into name, owner, expires, raw and tenants. It
+asks for --exclusions-owner and --exclusions-expire-in where an entry needs
+them, and writes nothing until it has them. A dry run unless --apply.
+
+Usage: opentide migrate [OPTIONS] [COMMAND]
 
 Commands:
   vocab-scope          Re-prefix stage-scoped vocabulary values
   carbon-black-report  Remove the Carbon Black Cloud block's report key
 
 Options:
+      --apply
+          Rewrite the old exclusion entries (default: dry-run report)
+
+      --exclusions-owner <TEAM>
+          The owner of each old Sentinel or Defender exclusion that has none
+
+      --exclusions-expire-in <DAYS>
+          When each old exclusion of a tenant ends: days from today, as <n>d
+
       --help
           Print help
 
 Examples:
-  $ opentide migrate vocab-scope
+  $ opentide migrate --exclusions-owner soc --exclusions-expire-in 90d
+  $ opentide migrate --exclusions-owner soc --exclusions-expire-in 90d --apply
   $ opentide migrate vocab-scope --apply
   $ opentide migrate carbon-black-report --apply
 

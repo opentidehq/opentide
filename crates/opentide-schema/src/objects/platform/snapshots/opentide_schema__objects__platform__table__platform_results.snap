@@ -493,7 +493,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "query"
         ],
         "input": null,
-        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`",
+        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; or run `opentide migrate --exclusions-owner <team> --exclusions-expire-in <n>d`",
         "span": [
           25,
           27,
@@ -3675,7 +3675,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "query"
         ],
         "input": null,
-        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`",
+        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; or run `opentide migrate --exclusions-owner <team> --exclusions-expire-in <n>d`",
         "span": [
           17,
           16,
@@ -3695,7 +3695,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "query"
         ],
         "input": null,
-        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`",
+        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; or run `opentide migrate --exclusions-owner <team> --exclusions-expire-in <n>d`",
         "span": [
           18,
           8,
@@ -3759,7 +3759,7 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "query"
         ],
         "input": null,
-        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`",
+        "msg": "`query` and `tenant` are the form before exclusions 1.0, which is not read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`; or run `opentide migrate --exclusions-owner <team> --exclusions-expire-in <n>d`",
         "span": [
           16,
           26,

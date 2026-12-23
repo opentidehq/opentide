@@ -229,6 +229,12 @@ source = "tests/golden/fixtures/vscode-workspace"
 about = "vscode with signal entities written without their stage or in the wrong case, which `migrate vocab-scope --apply` rewrites in place"
 edits = [{ path = "objects/objectives/detect-lsass-access.yaml", find = "\n  tlp: amber\n", replace = "\n  tlp: amber\nobjective:\n  signals:\n    - name: LSASS handle\n      entities:\n        - hostname  # no stage\n        - 'host::command line'\n    - name: Dump\n      entities: [Process, Host::Hostname]\n" }]
 
+[fixtures.vscode-legacy-exclusions]
+kind = "copy"
+source = "tests/golden/fixtures/vscode-workspace"
+about = "vscode with the Sentinel rule holding two exclusions written before exclusions 1.0 (`query`, `tenant`), one of a tenant that already has its `expires`, which `migrate --exclusions-owner` rewrites in place"
+edits = [{ path = "detections/rules/custom-folder-rule.yaml", find = "\"procdump.exe\"\n", replace = "\"procdump.exe\"\n    exclusions:\n      # The build agents dump on purpose.\n      - query: '| where DeviceName != build'\n        reason: Build agents.  # nightly\n        tenant: lab\n        expires: 2027-06-30\n        let:\n          build: build-01\n      - query: |\n          | where AccountName != \"svc\"\n        reason: The service account.\n" }]
+
 [fixtures.vscode-folded-comment]
 kind = "copy"
 source = "tests/golden/fixtures/vscode-workspace"
@@ -4002,6 +4008,26 @@ command = "migrate vocab-scope"
 variant = "default"
 args = ["migrate", "vocab-scope"]
 fixtures = ["tide-corpus-folders", "vscode", "fault"]
+
+# The old Sentinel and Defender exclusions (#4468): the owner is not given
+# (exit 2, nothing written), a dry run, and the file --apply writes.
+[[case]]
+command = "migrate"
+variant = "exclusions-no-owner"
+args = ["migrate", "--apply"]
+fixtures = ["vscode-legacy-exclusions"]
+
+[[case]]
+command = "migrate"
+variant = "exclusions"
+args = ["migrate", "--exclusions-owner", "soc"]
+fixtures = ["vscode-legacy-exclusions"]
+
+[[case]]
+command = "migrate"
+variant = "exclusions-apply"
+args = ["migrate", "--exclusions-owner", "soc", "--apply"]
+fixtures = ["vscode-legacy-exclusions"]
 
 # Outside a workspace: workspace_not_found, not "0 files scanned" (#1659).
 [[case]]

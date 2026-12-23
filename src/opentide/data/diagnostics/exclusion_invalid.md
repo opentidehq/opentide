@@ -32,12 +32,18 @@ exclusions:
 
 Follow the message: give each condition one operator and the entry exactly one of `match` and `raw`.
 
-Rewrite a Sentinel or Defender entry that has `query` or `tenant` (see `opentide migrate`):
+Rewrite a Sentinel or Defender entry that has `query` or `tenant`. `opentide migrate` does it for every rule; it is a dry run unless you add `--apply`:
+
+```bash
+opentide migrate --exclusions-owner <team> --exclusions-expire-in <n>d --apply
+```
+
+By hand:
 
 | Before | After |
 |--------|-------|
 | `query` | `raw`, the same text |
 | `tenant: a` | `tenants: [a]` |
 | `let` | `let`, unchanged |
-| no `name`, `owner` | add both |
+| no `name`, `owner` | add both (`migrate` writes `legacy-<n>` and the owner you give) |
 | no `expires` | add one when the entry has `tenants` |

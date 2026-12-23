@@ -678,6 +678,25 @@ pub struct TuiArgs {}
 /// `opentide migrate`.
 #[derive(Debug, Args)]
 pub struct MigrateArgs {
+    #[arg(
+        long = "apply",
+        help = "Rewrite the old exclusion entries (default: dry-run report)"
+    )]
+    pub apply: bool,
+    #[arg(
+        long = "exclusions-owner",
+        help = "The owner of each old Sentinel or Defender exclusion that has none",
+        value_name = "TEAM",
+        value_parser = crate::commands::migrate_exclusions::owner
+    )]
+    pub exclusions_owner: Option<String>,
+    #[arg(
+        long = "exclusions-expire-in",
+        help = "When each old exclusion of a tenant ends: days from today, as <n>d",
+        value_name = "DAYS",
+        value_parser = crate::commands::migrate_exclusions::days
+    )]
+    pub exclusions_expire_in: Option<i32>,
     #[command(subcommand)]
     pub command: Option<MigrateCommand>,
 }
@@ -2307,8 +2326,8 @@ pub enum RootCommand {
     #[command(
         name = "migrate",
         about = "Rewrite objects for a newer opentide model",
-        after_help = "Examples:\n  $ opentide migrate vocab-scope\n  $ opentide migrate vocab-scope --apply\n  $ opentide migrate carbon-black-report --apply",
-        subcommand_required = true,
+        long_about = "Rewrite objects for a newer opentide model\n\nWithout a command, rewrites the Sentinel and Microsoft Defender exclusions\nwritten as query and tenant into name, owner, expires, raw and tenants. It\nasks for --exclusions-owner and --exclusions-expire-in where an entry needs\nthem, and writes nothing until it has them. A dry run unless --apply.",
+        after_help = "Examples:\n  $ opentide migrate --exclusions-owner soc --exclusions-expire-in 90d\n  $ opentide migrate --exclusions-owner soc --exclusions-expire-in 90d --apply\n  $ opentide migrate vocab-scope --apply\n  $ opentide migrate carbon-black-report --apply",
         subcommand_value_name = "COMMAND"
     )]
     Migrate(MigrateArgs),

@@ -28,6 +28,30 @@ fn compare_args(scope: &DriftScope, allow_drift: bool) -> crate::commands::drift
     }
 }
 
+/// The refusal of an option given to `opentide migrate` before a subcommand.
+fn misplaced_migrate_option(args: &MigrateArgs) -> crate::commands::Report {
+    let option = if args.apply {
+        "--apply"
+    } else if args.exclusions_owner.is_some() {
+        "--exclusions-owner"
+    } else {
+        "--exclusions-expire-in"
+    };
+    let advice = if args.apply {
+        "put it after the command"
+    } else {
+        "run opentide migrate without a command to rewrite exclusions"
+    };
+    crate::commands::Report::usage(
+        crate::commands::migrate_exclusions::COMMAND,
+        format!("{option} belongs to opentide migrate without a command: {advice}"),
+        crate::envelope::code::USAGE_ERROR,
+        option,
+        None,
+        &[],
+    )
+}
+
 /// The first option given to `opentide drift` itself while its subcommand
 /// `fix` was named: the options of the group before `fix` are not the
 /// fix's.
@@ -64,6 +88,9 @@ impl Run<'_> {
             RootCommand::Backtest(args) => self.backtest(args),
             RootCommand::Migrate(MigrateArgs {
                 command: Some(MigrateCommand::VocabScope(args)),
+                apply: false,
+                exclusions_owner: None,
+                exclusions_expire_in: None,
             }) => crate::commands::migrate::run(
                 &crate::commands::migrate::Args::from(args),
                 self.globals.repo.as_deref(),
@@ -72,12 +99,26 @@ impl Run<'_> {
             ),
             RootCommand::Migrate(MigrateArgs {
                 command: Some(MigrateCommand::CarbonBlackReport(args)),
+                apply: false,
+                exclusions_owner: None,
+                exclusions_expire_in: None,
             }) => crate::commands::migrate_carbon_black::run(
                 args.into(),
                 self.globals.repo.as_deref(),
                 self.env,
                 &self.cwd,
             ),
+            RootCommand::Migrate(args) if args.command.is_none() => {
+                crate::commands::migrate_exclusions::run(
+                    &args.into(),
+                    self.globals.repo.as_deref(),
+                    self.env,
+                    &self.cwd,
+                )
+            }
+            // What is left named a subcommand after an option of `migrate`
+            // itself, which the subcommand does not read.
+            RootCommand::Migrate(args) => misplaced_migrate_option(args),
             RootCommand::Sync(SyncArgs {
                 command: Some(SyncCommand::Sysdig(args)),
             }) => self.sync_sysdig(args),

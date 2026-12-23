@@ -56,7 +56,8 @@ const OPERATORS: [&str; 5] = ["is", "contains", "starts_with", "ends_with", "cid
 /// What an entry written before exclusions 1.0 is told: the rewrite.
 const LEGACY: &str = "`query` and `tenant` are the form before exclusions 1.0, which is not \
                       read: write `query` as `raw`, `tenant: a` as `tenants: [a]`, and add \
-                      `name`, `owner` and, with `tenants`, `expires`; see `opentide migrate`";
+                      `name`, `owner` and, with `tenants`, `expires`; or run `opentide migrate \
+                      --exclusions-owner <team> --exclusions-expire-in <n>d`";
 
 /// One exclusion of a block.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, FromNode)]

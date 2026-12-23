@@ -2014,7 +2014,7 @@ exit: 0
     },
     {
       "code": "needs_human_decision",
-      "meaning": "`migrate vocab-scope` left values that only a person can place."
+      "meaning": "`migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end."
     },
     {
       "code": "nested_object_file",

@@ -40,7 +40,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "rules",
             "sync",
         ],
-        30,
+        33,
     ),
     ("explain", &["explain"], 7),
     ("validate", &["validate"], 86),
