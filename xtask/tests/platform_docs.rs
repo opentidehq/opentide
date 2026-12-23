@@ -1025,9 +1025,7 @@ fn a_name_keyed_state_refuses_pull_request_creates_only_when_it_does_not_adopt()
 ///
 /// [`retires_staged`]: opentide_connectors::connector::Deployer::retires_staged
 const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[
-    ("sentinel", "#4434"),
     ("microsoft_defender", "#4434"),
-    ("harfanglab", "#4423"),
     ("carbon_black_cloud", "#4434"),
 ];
 

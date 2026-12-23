@@ -120,13 +120,24 @@ name, a path below a scalar, an accessor, an escape, a hyphen join or a `:`, and
 resolves is never a `s1ql_field_near_miss`. Hover on such an OCSF path gives its type, and `actor.`
 completes the attributes of the object.
 
+OCSF fixes the numbers of its id attributes too. The hint `s1ql_ocsf_value` (the specification's 1.3)
+is for a literal compared by `=`, `==`, `!=`, `in` or `in:anycase` with a whole path that OCSF
+resolves to an integer with an enum (`severity_id`, `class_uid`, `actor.user.type_id`), when no event
+class gives the attribute that number: `severity_id = 7`, `class_uid in (3002, 9999)`. Each literal
+of a list is judged on its own, and a quoted number is the number, since S1QL converts it. A caption
+(`severity_id = 'High'`) has its number as the suggestion when only one number has it: `Create` is
+1 or 6 of `activity_id`, by the event's class, so it has none. An ordering, a field with an accessor,
+a path under a catalogued root and the uids of an extension the catalogue lacks (SentinelOne's
+alerts are `class_uid` 99602001) are not checked, nor are the name attributes (`class_name`,
+`severity`), which any source writes at the shared root. Hover on such a number gives its caption.
+
 | Group | Codes |
 |-------|-------|
 | Refused by SentinelOne | `s1ql_pipe_in_rule`, `s1ql_bare_star`, `s1ql_not_star`, `s1ql_null_comparison`, `s1ql_shortcut_field`, `s1ql_any_quoted_field`, `s1ql_indexed_array`, `s1ql_bracket_key`, `s1ql_backtick`, `s1ql_unknown_function`, `s1ql_regex_too_long`, `s1ql_subquery_too_long` |
 | Accepted and never matching | `s1ql_legacy_operator`, `s1ql_unparenthesised_negation`, `s1ql_anycase_eq`, `s1ql_contradiction`, `s1ql_regex_backslash` |
 | Warnings (the reading depends on the data) | `s1ql_literal_backslash`, `s1ql_regex_dot`, `s1ql_hyphen_field`, `s1ql_all_field_search`, `s1ql_event_type_case`, `s1ql_subquery_leading_not` |
 | Syntax | `s1ql_parse_error` |
-| Hints (advice, never fails a run) | `s1ql_field_near_miss`, `s1ql_ocsf_field` |
+| Hints (advice, never fails a run) | `s1ql_field_near_miss`, `s1ql_ocsf_field`, `s1ql_ocsf_value` |
 
 `s1ql_legacy_operator` is a warning for `In (` (the 1.0 spelling of `in (`) and an error for the
 operators, and `s1ql_regex_backslash` is a warning before a dot or other punctuation.

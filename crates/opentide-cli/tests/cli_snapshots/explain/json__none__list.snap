@@ -2137,6 +2137,10 @@ exit: 0
       "meaning": "A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event."
     },
     {
+      "code": "s1ql_ocsf_value",
+      "meaning": "A literal compared with an OCSF enum attribute in an S1QL query (`severity_id`, `class_uid`, any `*_id`) is not one of the numbers OCSF defines for it, so no OCSF-normalised event carries it."
+    },
+    {
       "code": "s1ql_parse_error",
       "meaning": "The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`."
     },
@@ -2193,6 +2197,10 @@ exit: 0
       "meaning": "A `--file`, `--uuid` or `--type` selection matched no object, so nothing was validated."
     },
     {
+      "code": "search_language",
+      "meaning": "A search under `response.procedure.searches` sets `language` with a `system` other than `elastic`, or to a value that is not one of Elastic's languages."
+    },
+    {
       "code": "self_signal",
       "meaning": "An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries."
     },
@@ -2246,7 +2254,7 @@ exit: 0
     },
     {
       "code": "sigma_attribute_type",
-      "meaning": "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `condition` that is null or not a string, or a `timespan` that is not `<n>[smhdMy]`."
+      "meaning": "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is `.inf` or `.nan`, or a `timespan` that is not `<n>[smhdMy]`."
     },
     {
       "code": "sigma_comparison_decimal",
@@ -2258,7 +2266,7 @@ exit: 0
     },
     {
       "code": "sigma_invalid_cidr",
-      "meaning": "A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block."
+      "meaning": "A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block, or is one with host bits set (`10.0.0.1/8` for `10.0.0.0/8`)."
     },
     {
       "code": "sigma_invalid_regex",
@@ -2266,11 +2274,11 @@ exit: 0
     },
     {
       "code": "sigma_missing_attribute",
-      "meaning": "A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource`, `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory."
+      "meaning": "A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource` (with a `category`, a `product` or a `service`), `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory."
     },
     {
       "code": "sigma_modifier_combination",
-      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`)."
+      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`)."
     },
     {
       "code": "sigma_modifier_unsupported",
@@ -3025,13 +3033,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "753 diagnostic codes",
+  "message": "755 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 753
+    "codes": 755
   }
 }
 

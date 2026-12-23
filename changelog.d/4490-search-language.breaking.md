@@ -1,0 +1,1 @@
+- **Rust: `ResponseSearch` has a `language` field** ([#4490](https://github.com/opentidehq/opentide/issues/4490)). Code that builds the struct sets it (`None` for none). The Python model takes it as an optional keyword.
