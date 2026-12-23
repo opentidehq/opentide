@@ -75,11 +75,20 @@ pub(crate) struct Embedded {
 
 /// The query of a call of `KQL` or `QSTR` whose first argument is a string literal. `None` for
 /// any other node, and for a string with an invalid escape, which is reported as that.
+#[inline]
 pub(crate) fn query(node: &SyntaxNode, source: &str) -> Option<Embedded> {
+    // Asked of every named node: the kind is read before the call.
+    if node.kind() != K::FUNCTION_CALL {
+        return None;
+    }
+    query_of_call(node, source)
+}
+
+/// [`query`] of a function call.
+#[inline(never)]
+fn query_of_call(node: &SyntaxNode, source: &str) -> Option<Embedded> {
     // The name is read from the text: most calls are neither, and reading a child allocates.
-    if node.kind() != K::FUNCTION_CALL
-        || !starts_a_call(source.get(span_of(node).start..).unwrap_or(""))
-    {
+    if !starts_a_call(source.get(span_of(node).start..).unwrap_or("")) {
         return None;
     }
     let mut children = node.children();
