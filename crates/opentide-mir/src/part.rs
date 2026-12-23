@@ -4,6 +4,10 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::{
+    alert_parts, cap_terms, dedup_terms, maybe_terms, suppression_terms,
+};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 use opentide_semantics::part::Role;
 #[cfg(verus_keep_ghost)]
@@ -934,4 +938,59 @@ pub fn parts(of: Part<'_>) -> Vec<Own<'_>> {
         Part::Predicate(p) => of_predicate(p),
         Part::Term(x) => of_term(x),
     }
+}
+
+adds! {
+    /// The terms of a cap's order.
+    of_cap(all, of: Option<Cap>) => cap_terms(match *of { Some(v) => Some(cap_of(v)), None => None }), {
+        if let Some(of) = of {
+            if let Some(by) = &of.order {
+                order(all, by);
+            }
+        }
+    }
+}
+adds! {
+    /// The terms by which an alert is not raised again.
+    of_dedup(all, of: Option<Dedup>) => dedup_terms(match *of { Some(v) => Some(dedup_of(v)), None => None }), {
+        match of {
+            Some(Dedup::SameValues(of, _) | Dedup::Joins(_, _, of)) => terms(all, of),
+            _ => {}
+        }
+    }
+}
+adds! {
+    /// Terms that may be left out.
+    of_consumed(all, of: Option<Vec<Term>>) => maybe_terms(match *of { Some(v) => Some(terms_of(v)), None => None }), {
+        if let Some(of) = of {
+            terms(all, of);
+        }
+    }
+}
+adds! {
+    /// The terms of a suppression's key.
+    of_suppression(all, of: Option<(Choice<i64>, Keyed, bool)>) =>
+    suppression_terms(match *of { Some(v) => Some((span_of(v.0), keyed_of(v.1), v.2)), None => None }), {
+        if let Some(of) = of {
+            by_keys(all, &of.1);
+        }
+    }
+}
+
+/// The parts of the alert level that are terms.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    ensures
+        owns(r@) == alert_parts(alert_of(*of)),
+)]
+pub fn parts_of_alert(of: &Alert) -> Vec<Own<'_>> {
+    let mut all = Vec::new();
+    proof! { lemma_alone(owns(all@)); }
+    terms(&mut all, &of.group_by);
+    of_cap(&mut all, &of.cap);
+    of_dedup(&mut all, &of.dedup);
+    of_consumed(&mut all, &of.consumes);
+    of_suppression(&mut all, &of.suppression);
+    columns(&mut all, &of.payload);
+    all
 }

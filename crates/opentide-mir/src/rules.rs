@@ -976,3 +976,119 @@ proof fn lemma_before(a: Seq<char>, b: Seq<char>, c: Seq<char>)
 }
 
 } // verus!
+
+/// The same for the names of plans.
+#[verus_spec(r =>
+    ensures
+        r == formed::each_once(first_names(named_plans_of(*of))),
+)]
+pub(crate) fn plans_once(of: &Vec<(String, Plan)>) -> bool {
+    proof! { reveal(formed::each_once); }
+    let mut j: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= of@.len(),
+            first_names(named_plans_of(*of)).len() == of@.len(),
+            forall|a: int, b: int| 0 <= a < b < j ==> #[trigger] first_names(named_plans_of(*of))[a] != #[trigger] first_names(named_plans_of(*of))[b],
+        decreases of@.len() - j,
+    ))]
+    while j < of.len() {
+        let mut i: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= j < of@.len(),
+                first_names(named_plans_of(*of)).len() == of@.len(),
+                forall|a: int| 0 <= a < i ==> #[trigger] first_names(named_plans_of(*of))[a] != first_names(named_plans_of(*of))[j as int],
+            decreases j - i,
+        ))]
+        while i < j {
+            if of[i].0.as_str() == of[j].0.as_str() {
+                proof! {
+                    reveal(formed::each_once);
+                    assert(first_names(named_plans_of(*of))[i as int] == first_names(named_plans_of(*of))[j as int]);
+                }
+                return false;
+            }
+            i += 1;
+        }
+        j += 1;
+    }
+    proof! { reveal(formed::each_once); }
+    true
+}
+
+/// The same for the names of tokenizers.
+#[verus_spec(r =>
+    ensures
+        r == formed::each_once(first_names(renames_of(*of))),
+)]
+pub(crate) fn tokenizers_once(of: &Vec<(String, String)>) -> bool {
+    proof! { reveal(formed::each_once); }
+    let mut j: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= of@.len(),
+            first_names(renames_of(*of)).len() == of@.len(),
+            forall|a: int, b: int| 0 <= a < b < j ==> #[trigger] first_names(renames_of(*of))[a] != #[trigger] first_names(renames_of(*of))[b],
+        decreases of@.len() - j,
+    ))]
+    while j < of.len() {
+        let mut i: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= j < of@.len(),
+                first_names(renames_of(*of)).len() == of@.len(),
+                forall|a: int| 0 <= a < i ==> #[trigger] first_names(renames_of(*of))[a] != first_names(renames_of(*of))[j as int],
+            decreases j - i,
+        ))]
+        while i < j {
+            if of[i].0.as_str() == of[j].0.as_str() {
+                proof! {
+                    reveal(formed::each_once);
+                    assert(first_names(renames_of(*of))[i as int] == first_names(renames_of(*of))[j as int]);
+                }
+                return false;
+            }
+            i += 1;
+        }
+        j += 1;
+    }
+    proof! { reveal(formed::each_once); }
+    true
+}
+
+verus! {
+
+/// The names of what is named.
+pub open spec fn first_names<T>(of: Seq<(Seq<char>, T)>) -> Seq<Seq<char>> {
+    of.map_values(|x: (Seq<char>, T)| x.0)
+}
+
+/// Where each name stands once, a name leads to what it stands with.
+pub(crate) proof fn lemma_named<T>(of: Seq<(Seq<char>, T)>)
+    requires
+        formed::each_once(first_names(of)),
+    ensures
+        forall|i: int| 0 <= i < of.len() ==> named(of).contains_key((#[trigger] of[i]).0) && named(of)[of[i].0] == of[i].1,
+        forall|name: Seq<char>| #[trigger] named(of).contains_key(name) ==> exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == name,
+        named(of).dom().len() == of.len(),
+{
+    reveal(formed::each_once);
+    let names = first_names(of);
+    assert(names =~= Seq::new(of.len(), |i: int| of[i].0));
+    assert forall|i: int| 0 <= i < of.len() implies named(of).contains_key((#[trigger] of[i]).0) && named(of)[of[i].0] == of[i].1 by {
+        lemma_has(of, of[i].0, i);
+        let j = choose|j: int| 0 <= j < of.len() && (#[trigger] of[j]).0 == of[i].0;
+        assert(names[i] == names[j]);
+    }
+    assert forall|name: Seq<char>| #[trigger] named(of).contains_key(name) implies exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == name by {
+        if !exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == name {
+            lemma_has_not(of, name);
+        }
+    }
+    assert(names.no_duplicates());
+    names.unique_seq_to_set();
+    assert(named(of).dom() =~= names.to_set());
+}
+
+} // verus!
