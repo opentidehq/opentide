@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1108,7 +1109,8 @@ def test_compiler_caches_are_saved_per_run_and_restored_newest_first() -> None:
     steps = {step.get("id"): step for step in setup["runs"]["steps"]}
     key = steps["key"]["run"]
     assert 'week="${PREFIX}$(date -u +%G-W%V)-"' in key
-    assert 'echo "key=${week}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"' in key
+    # The time is what sccache-save reads a copy's age from.
+    assert 'echo "key=${week}$(date +%s)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"' in key
     restore = steps["restore"]["with"]
     assert restore["restore-keys"].splitlines() == [
         "${{ steps.key.outputs.week }}",
@@ -1122,12 +1124,72 @@ def test_compiler_caches_are_saved_per_run_and_restored_newest_first() -> None:
     assert stats["id"] == "stats"
     assert store["if"] == "steps.stats.outputs.save == 'true'"
     assert store["with"]["key"] == "${{ inputs.key }}"
-    script = stats["run"]
-    # No copy, a copy of an earlier week, or a stale one: the three reasons to save.
-    assert '-z "${SCCACHE_MATCHED_KEY:-}"' in script
-    assert '"${SCCACHE_MATCHED_KEY}" != "${SCCACHE_WEEK_PREFIX:-}"*' in script
-    assert "hits * 100 < STALE_PERCENT * (hits + misses)" in script
     assert stats["env"]["SAVE"] == "${{ inputs.save }}"
+
+
+WEEK = "sccache-build-0-2026-W52-"
+
+
+@pytest.mark.parametrize(
+    ("event", "age", "hits", "misses", "seconds", "saves"),
+    [
+        # No copy of the family, and one of an earlier week.
+        ("push", None, 0, 0, 0, True),
+        ("push", "sccache-build-0-2026-W51-1766000000-1-1", 900, 1, 1, True),
+        # Stale by its hit rate, whatever its age: a lockfile change.
+        ("workflow_dispatch", 60, 40, 100, 0, True),
+        ("push", 60, 10, 99, 299, False),
+        # Stale by what a pull request would compile again: on a push, once the copy is old.
+        ("push", 4 * 3600 + 5, 900, 30, 300, True),
+        ("push", 4 * 3600 + 5, 900, 30, 299, False),
+        ("push", 3600, 900, 30, 3000, False),
+        ("workflow_dispatch", 5 * 3600, 900, 30, 3000, False),
+        # A key of the form before, with no time in it: no age to read.
+        ("push", f"{WEEK}48099999999-1", 900, 30, 3000, False),
+    ],
+)
+def test_a_compiler_cache_is_saved_when_its_copy_no_longer_serves(
+    tmp_path: Path,
+    event: str,
+    age: int | str | None,
+    hits: int,
+    misses: int,
+    seconds: int,
+    saves: bool,
+) -> None:
+    action = load(ROOT / ".github" / "actions" / "sccache-save" / "action.yml")
+    step = action["runs"]["steps"][0]
+    counted = {
+        "stats": {
+            "cache_hits": {"counts": {"Rust": hits}},
+            "cache_misses": {"counts": {"Rust": misses}},
+            "compiler_write_duration": {"secs": seconds, "nanos": 0},
+        }
+    }
+    fake = tmp_path / "sccache"
+    fake.write_text(f"#!/bin/sh\necho '{json.dumps(counted)}'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    key = f"{WEEK}{int(time.time()) - age}-48099999999-1" if isinstance(age, int) else age or ""
+    limits = {name: value for name, value in step["env"].items() if name != "SAVE"}
+
+    def outcome(may_save: str) -> str:
+        output = tmp_path / f"output-{may_save}"
+        env = {
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_EVENT_NAME": event,
+            "SCCACHE_MATCHED_KEY": key,
+            "SCCACHE_WEEK_PREFIX": WEEK,
+            "SAVE": may_save,
+            **limits,
+        }
+        # As a composite's `shell: bash` runs it.
+        subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, check=True)
+        return output.read_text(encoding="utf-8").strip()
+
+    assert outcome("true") == f"save={str(saves).lower()}"
+    # The job's policy comes first.
+    assert outcome("false") == "save=false"
 
 
 def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
