@@ -1430,6 +1430,31 @@ fn sysdig_a_pending_replacement_of_a_tuning_leaves_no_policy() {
     assert_eq!(stand.names(7), json!([OLD]));
 }
 
+/// #4626: a tuning whose own replacement is pending becomes a rule of its
+/// own. The pending one is finished first, and the tuning's name, the tuned
+/// rule's, joins no policy: only the new rule does.
+#[test]
+fn sysdig_a_pending_tuning_that_becomes_a_rule_joins_no_tuned_rule() {
+    const THIRD: &str = "Third";
+    let stand = Stand::new(&[], &[]);
+    stand.hold(42, OLD, true).hold(43, NEW, true);
+    stand.hold(10, OLD, false).hold(11, NEW, false);
+    stand.0.lock().unwrap().next_id = 44;
+    let mut rule = update("43", THIRD, &["7"]);
+    rule.recorded = Some(
+        Recorded::new(NEW, Vec::new())
+            .with_tuning(true)
+            .replacing(Some(old().with_tuning(true))),
+    );
+    let (outcome, sent) = deploy(&stand, &rule);
+    assert_eq!(outcome.failure, None, "{sent:?}");
+    assert_eq!(outcome.state, IdChange::Record("44".to_owned()));
+    assert_eq!(outcome.replaces, None);
+    assert_eq!(outcome.binding, Some(Recorded::new(THIRD, vec![7])));
+    assert_eq!(stand.names(7), json!([THIRD]), "{sent:?}");
+    assert_eq!(stand.rules(), [10, 11, 44]);
+}
+
 /// A pending replacement runs the preflight again before its joins: a
 /// desired policy Sysdig now manages, or of another type, is refused, and
 /// nothing is written (sysdig-1.1, Replacement).
