@@ -22,7 +22,7 @@ use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DeployError, DeployEvent,
     DeployFailure, DeployOutcome, DeployRequest, DeployWarning, Deployer, LiveCheck, LiveValidator,
     Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner,
-    RULE_UNCHANGED, Row, TenantContext, columns_of, probe_verdict,
+    RULE_UNCHANGED, RenameCleanup, Row, TenantContext, columns_of, probe_verdict,
 };
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient};
@@ -1504,6 +1504,10 @@ impl Splunk {
                 }
             };
             for old in others {
+                if let Some(left) = left_by_cleanup(cx, &request.rename_cleanup, &uuid, &old) {
+                    warnings.push(left);
+                    continue;
+                }
                 if let Err(error) = self.delete_saved_search(cx, &old).await {
                     return Err(done.cleanup_failed(
                         Some(&old),
@@ -1870,9 +1874,66 @@ fn html_answer(cx: TenantContext<'_>, url: &str, answer: &Answer) -> ConnectorEr
 /// name.
 pub const RENAMED_DELETED: &str = "splunk_renamed_search_deleted";
 
+/// The warning of a saved search an earlier name of its rule left, which a
+/// pull or merge request run on a `PREVIEW`-only tenant did not delete:
+/// another open change's copy, or one no record holds (splunk-1.0 1.10,
+/// "Pull-request staging", #4587).
+pub const RENAMED_KEPT: &str = "splunk_renamed_search_kept";
+
 /// The code of a rule written under its name whose old saved search could
 /// not be looked up or deleted.
 pub const RENAMED_CLEANUP_FAILED: &str = "splunk_renamed_search_not_deleted";
+
+/// Why the rename cleanup of the rule *uuid* leaves its earlier name *old*
+/// under *cleanup* (deployment 1.21, splunk-1.0 1.10 "Pull-request
+/// staging", #4587), as the warning it is reported with; `None` when it is
+/// deleted. On a tenant that accepts `RELEASE` the run deletes none: the
+/// name this change alone recorded moves to the record's `duplicates`
+/// (logged), any other is production's (`deployment_state_shard_kept`). On
+/// a `PREVIEW`-only tenant it deletes only the name the record binds for
+/// this change alone; any other is `splunk_renamed_search_kept`.
+fn left_by_cleanup(
+    cx: TenantContext<'_>,
+    cleanup: &RenameCleanup,
+    uuid: &str,
+    old: &str,
+) -> Option<DeployWarning> {
+    let tenant = cx.tenant.label.tenant.trim();
+    match cleanup {
+        RenameCleanup::All => None,
+        RenameCleanup::Nothing { own } if own.as_deref() == Some(old) => Some(
+            // Said, not raised: the staging cleanup deletes it.
+            DeployWarning::new(
+                RENAMED_KEPT,
+                format!(
+                    "saved search {old:?}, an earlier name of rule {uuid} that this change \
+                     recorded on tenant {tenant:?}, was not deleted: it moves to the inflight \
+                     id record's duplicates, which the staging cleanup deletes"
+                ),
+            )
+            .unraised(),
+        ),
+        RenameCleanup::Nothing { .. } => Some(DeployWarning::new(
+            opentide_compile::state_plan::SHARD_KEPT,
+            format!(
+                "saved search {old:?} holds rule {uuid} under an earlier name on tenant \
+                 {tenant:?}, which accepts RELEASE, and this run cannot persist state, so it \
+                 was not deleted. The production run (--strategy RELEASE on the default branch) \
+                 deletes it after merge."
+            ),
+        )),
+        RenameCleanup::Only { name } if name.as_deref() == Some(old) => None,
+        RenameCleanup::Only { .. } => Some(DeployWarning::new(
+            RENAMED_KEPT,
+            format!(
+                "saved search {old:?} holds rule {uuid} under an earlier name on tenant \
+                 {tenant:?}, and this pull or merge request alone does not hold it in the \
+                 inflight id record (another open change's copy, or one no record holds), so it \
+                 was not deleted. Delete it by hand once no change uses it."
+            ),
+        )),
+    }
+}
 
 /// The saved search a deploy wrote (or, with `deleted`, retired) under the
 /// rule's name now, before it looked for the ones an earlier name left.

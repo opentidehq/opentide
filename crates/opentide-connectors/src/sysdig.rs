@@ -2509,11 +2509,22 @@ async fn replace(
         outcome.warnings.push(record_shared(client, rule, &old.id));
         return Ok(());
     }
+    // The rule this change made under an earlier name is not retired here (row
+    // 3c): under a marked rule that takes its place in the binding, it leaves
+    // its policies (#4535).
+    let leaves = rule.disable && !old.tuning && own_replacement(client, &old, outcome).is_some();
     let targets = replacement_targets(client, rule).await?;
     let mut todo: Vec<String> = targets
         .iter()
         .map(|(id, name)| format!("add the new rule to policy '{name}' ({id})"))
         .collect();
+    let left = leaves.then_some(&old.name);
+    let copied = (copy.is_some() && rule.disable).then_some(&rule.name);
+    todo.extend(
+        left.into_iter()
+            .chain(copied)
+            .map(|name| format!("remove '{name}' from the policies that hold it")),
+    );
     if client.kept.is_none() {
         todo.extend(retire_steps(&old));
     }
@@ -2525,6 +2536,9 @@ async fn replace(
         }
         None => create_rule_id(client, rule).await?,
     };
+    if leaves {
+        leave_earlier(client, rule, &old, &mut steps, outcome).await?;
+    }
     // Recorded at once, in no policy, the old rule pending: a step that
     // fails leaves a binding the next deploy finishes from.
     outcome.state = IdChange::Record(new_id);
@@ -2549,6 +2563,7 @@ async fn replace(
         reconcile(client, rule, recorded, outcome)
             .await
             .map_err(|failure| steps.unfinished(failure, true))?;
+        steps.next();
     }
     let switched = Switch {
         name: &rule.name,
@@ -2561,7 +2576,11 @@ async fn replace(
     switched
         .run(client, rule, &mut steps, outcome)
         .await
-        .map_err(|failure| steps.unfinished(failure, true))
+        .map_err(|failure| steps.unfinished(failure, true))?;
+    if leaves {
+        note_left(client, &old, outcome);
+    }
+    Ok(())
 }
 
 /// The rule the shard binds, when a run that keeps it takes it back
@@ -2749,6 +2768,74 @@ fn left_shared(client: &Client<'_>, rule: &RuleDeploy, old: &Replaced) -> Warnin
     }
 }
 
+/// The shard's rule, when *old* is a rule this change made in its place: the
+/// pending `replaces` of a record binding. `None` when *old* is the rule the
+/// shard binds, which may carry a replacement of its own, or when the shard's
+/// id is not known.
+fn own_replacement(client: &Client<'_>, old: &Replaced, outcome: &RuleOutcome) -> Option<Replaced> {
+    outcome
+        .replaces
+        .clone()
+        .filter(|_| client.shard_bound.as_deref().is_some_and(|id| id != old.id))
+}
+
+/// Takes *old*, a rule to disable whose block has another name now, out of
+/// its policies under the name the tenant holds it by. Not for a tuning: the
+/// policies that hold its name hold the rule it tunes.
+async fn leave_held(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    old: &Replaced,
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    let held = RuleDeploy {
+        name: old.name.clone(),
+        tuning: false,
+        ..rule.clone()
+    };
+    let recorded = rule
+        .recorded
+        .as_ref()
+        .map_or(&[][..], |recorded| recorded.policies.as_slice());
+    reconcile(client, &held, recorded, outcome).await
+}
+
+/// Takes *old*, the rule this change made under an earlier name, out of its
+/// policies, before the marked rule found takes its place in the binding. The
+/// binding stays as recorded until then: a failure leaves the rerun every
+/// policy either rule has to leave.
+async fn leave_earlier(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    old: &Replaced,
+    steps: &mut Steps,
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    let left = leave_held(client, rule, old, outcome).await;
+    outcome.binding = None;
+    if let Err(failure) = left {
+        // Not adopted yet: no event says it is.
+        outcome.marked.clear();
+        return Err(steps.unfinished(failure, client.has_landed()));
+    }
+    steps.next();
+    Ok(())
+}
+
+/// Adds to the warning of the shard's rule kept that *old* is disabled
+/// ([`leave_earlier`]).
+fn note_left(client: &Client<'_>, old: &Replaced, outcome: &mut RuleOutcome) {
+    let kept = (outcome.warnings.iter_mut())
+        .rev()
+        .find(|warning| Some(warning.event) == client.kept);
+    if let Some(warning) = kept {
+        warning.detail = format!(
+            "{}; rule {} ('{}'), which this change made before, is disabled",
+            warning.detail, old.id, old.name
+        );
+    }
+}
+
 /// A rule to disable that row 3c would replace by creating a rule in no policy,
 /// which the run could not record (sysdig-1.26; deployment-state 1.35, row
 /// 3c): none is created, and the name has been checked free. When *old* is
@@ -2773,10 +2860,7 @@ async fn keep_disabled(
     };
     // The change's own rule: a record binding, which a pending replacement of
     // the shard's rule names; never the shard's rule itself.
-    let own = outcome
-        .replaces
-        .clone()
-        .filter(|_| client.shard_bound.as_deref().is_some_and(|id| id != old.id));
+    let own = own_replacement(client, old, outcome);
     // A tuning the change made leaves no policy: nothing is written for it
     // either.
     outcome.kept = own.is_none() || old.tuning;
@@ -2791,16 +2875,7 @@ async fn keep_disabled(
             let done = if old.tuning {
                 "nothing was written".to_owned()
             } else {
-                let held = RuleDeploy {
-                    name: old.name.clone(),
-                    tuning: false,
-                    ..rule.clone()
-                };
-                let recorded = rule
-                    .recorded
-                    .as_ref()
-                    .map_or(&[][..], |recorded| recorded.policies.as_slice());
-                reconcile(client, &held, recorded, outcome).await?;
+                leave_held(client, rule, old, outcome).await?;
                 format!("it disables rule {} ('{}') instead", old.id, old.name)
             };
             format!(
@@ -3144,8 +3219,9 @@ async fn unrecorded(
     }
     let detail = if rule.disable {
         format!(
-            "the rule is still active in policies deployment state does not record, which \
+            "the rule '{}' is still active in policies deployment state does not record, which \
              deploy leaves alone: {}; remove it there by hand to stop it",
+            rule.name,
             others.join(", ")
         )
     } else {
