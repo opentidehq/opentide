@@ -1,0 +1,1 @@
+event.type = 'IP Connect' dst.port.number > 0 | let gap = dst.port.number-src.port.number

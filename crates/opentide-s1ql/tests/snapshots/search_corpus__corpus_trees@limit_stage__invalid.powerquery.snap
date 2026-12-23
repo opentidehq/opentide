@@ -1,0 +1,23 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/limit_stage__invalid.powerquery
+---
+QUERY@0..42
+  COMPARISON@0..31
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..31
+      STRING@13..31 "'Process Creation'"
+  WHITESPACE@31..32 "\n"
+  LIMIT_STAGE@32..42
+    PIPE@32..33 "|"
+    WHITESPACE@33..34 " "
+    COMMAND@34..39 "limit"
+    WHITESPACE@39..40 " "
+    ERROR@40..42
+      BAD_NUMBER@40..42 "7z"
+39..40: a word that starts with a digit must be a number: digits, `_` separators, an optional fraction (expected NUMBER)

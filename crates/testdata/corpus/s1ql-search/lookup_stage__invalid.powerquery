@@ -1,0 +1,3 @@
+// prod:lookup_stage invalid
+event.type = 'IP Connect'
+| lookup owner

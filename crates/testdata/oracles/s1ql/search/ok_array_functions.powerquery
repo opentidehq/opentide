@@ -1,0 +1,1 @@
+event.type = 'Process Creation' | let parts = array_split(src.process.image.path, '/') | let folder = array_to_string(array_slice(parts, 0, len(parts) - 1), '/')

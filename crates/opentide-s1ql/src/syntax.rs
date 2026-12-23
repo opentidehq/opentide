@@ -73,6 +73,17 @@ kinds! {
         L_PAREN, R_PAREN, L_BRACK, R_BRACK, COMMA,
         // A character no token takes, a quote that never closes, a backslash at the end.
         ERROR_TOKEN,
+        // Never lexed: the words of a pipeline (profile `search`), which the parser re-kinds where
+        // a stage reads them. A command (`filter`), a join's kind (`left`), `by`, `from`, `on`,
+        // `where`, `with_totals`, `transpose`'s `limit`, a sort key's `asc` or `desc`, `func`.
+        COMMAND, JOIN_KIND, BY_KW, FROM_KW, ON_KW, WHERE_KW, WITH_TOTALS_KW, LIMIT_KW, DIRECTION,
+        FUNC_KW,
+        // `:cidr`, `:wildcard`, … touching the `=` of a lookup's key.
+        LOOKUP_MODIFIER,
+        // The `$` that touches a field's name.
+        DOLLAR,
+        // What an unknown command holds, whatever the lexer cut it as.
+        SKIPPED,
         // Past the last token.
         EOF,
     ],
@@ -81,6 +92,12 @@ kinds! {
         QUERY, TERNARY_EXPR, OR_EXPR, AND_EXPR, COMPARISON, ADD_EXPR, MUL_EXPR, PREFIX_EXPR,
         PAREN_EXPR, FIELD_SET, CALL, ALL_FIELDS, SHORTCUT_FIELD, REGEX_SHORTHAND,
         FIELD, ACCESSOR, ARG_LIST, LIST, LITERAL,
+        // The nodes of a pipeline, which only the `search` profile reads ([`SyntaxKind::is_search_node`]).
+        FILTER_STAGE, COLUMNS_STAGE, LET_STAGE, GROUP_STAGE, SORT_STAGE, LIMIT_STAGE,
+        NOLIMIT_STAGE, PARSE_STAGE, LOOKUP_STAGE, DATASET_STAGE, SAVELOOKUP_STAGE,
+        DATASOURCE_STAGE, JOIN_STAGE, UNION_STAGE, TRANSPOSE_STAGE, COMPARE_STAGE, TOP_STAGE,
+        UNKNOWN_STAGE, ASSIGNMENT, BY_CLAUSE, FROM_CLAUSE, SORT_KEY, LOOKUP_COLUMN, LOOKUP_BY, LOOKUP_KEY,
+        SOURCE_NAME, BRANCH, ON_CLAUSE, SUBQUERY, WHERE_CLAUSE, LAMBDA, METHOD_CALL, QUOTED_KEY,
     ],
 }
 
@@ -121,6 +138,19 @@ impl SyntaxKind {
         matches!(self, Self::WHITESPACE | Self::COMMENT)
     }
 
+    /// Whether this is a node only the `search` profile reads: a stage of a pipeline or a part of
+    /// one. They are declared after every node of a rule body.
+    #[must_use]
+    pub const fn is_search_node(self) -> bool {
+        self as u16 >= Self::FILTER_STAGE as u16
+    }
+
+    /// Whether this is a stage of a pipeline: `|`, a command and what it takes.
+    #[must_use]
+    pub const fn is_stage(self) -> bool {
+        self as u16 >= Self::FILTER_STAGE as u16 && self as u16 <= Self::UNKNOWN_STAGE as u16
+    }
+
     /// Whether this is a word operator (`contains`, `matches`, `starts_with`, `ends_with`, `in`),
     /// with or without a modifier.
     #[must_use]
@@ -141,12 +171,22 @@ pub(crate) fn snake_case(kind: SyntaxKind) -> String {
     format!("{kind:?}").to_ascii_lowercase()
 }
 
-/// The `snake_case` names of the node kinds, the error node left out: the productions the
-/// corpus gate asks a fixture of.
+/// The `snake_case` names of the node kinds a rule body can have, the error node left out: the
+/// productions the corpus gate asks a fixture of.
 pub(crate) fn node_kinds() -> Vec<String> {
     NODES
         .iter()
-        .filter(|&&k| k != SyntaxKind::ERROR)
+        .filter(|&&k| k != SyntaxKind::ERROR && !k.is_search_node())
+        .map(|&k| snake_case(k))
+        .collect()
+}
+
+/// The `snake_case` names of the node kinds only a hunt can have: the productions the corpus gate
+/// asks a fixture of under `corpus/s1ql-search/`.
+pub(crate) fn search_node_kinds() -> Vec<String> {
+    NODES
+        .iter()
+        .filter(|k| k.is_search_node())
         .map(|&k| snake_case(k))
         .collect()
 }
@@ -219,6 +259,22 @@ macro_rules! T {
     [')'] => { $crate::SyntaxKind::R_PAREN };
     ['['] => { $crate::SyntaxKind::L_BRACK };
     [']'] => { $crate::SyntaxKind::R_BRACK };
+    [bad_number] => { $crate::SyntaxKind::BAD_NUMBER };
+    [|] => { $crate::SyntaxKind::PIPE };
+    [->] => { $crate::SyntaxKind::ARROW };
+    [command] => { $crate::SyntaxKind::COMMAND };
+    [join_kind] => { $crate::SyntaxKind::JOIN_KIND };
+    [by] => { $crate::SyntaxKind::BY_KW };
+    [from] => { $crate::SyntaxKind::FROM_KW };
+    [on] => { $crate::SyntaxKind::ON_KW };
+    [where] => { $crate::SyntaxKind::WHERE_KW };
+    [with_totals] => { $crate::SyntaxKind::WITH_TOTALS_KW };
+    [limit] => { $crate::SyntaxKind::LIMIT_KW };
+    [direction] => { $crate::SyntaxKind::DIRECTION };
+    [func] => { $crate::SyntaxKind::FUNC_KW };
+    [lookup_modifier] => { $crate::SyntaxKind::LOOKUP_MODIFIER };
+    [dollar] => { $crate::SyntaxKind::DOLLAR };
+    [skipped] => { $crate::SyntaxKind::SKIPPED };
 }
 
 #[cfg(test)]

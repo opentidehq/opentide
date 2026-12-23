@@ -53,7 +53,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `usage_unknown_option` | 2 | No such option for that command |
 | `usage_invalid_choice` | 2 | A value outside the accepted ones: `--platform`, `--type`, `--target`, an `info` section, a `generate` phase, a `--strategy` |
 | `usage_invalid_value` | 2 | A value that cannot be used, such as the removed `--plan` or a `rules unreviewed --older-than` that is not a window |
-| `usage_missing_option` | 2 | A required option or argument is missing (`--platform`, `--strategy`, `--technique`; `validate query --live` without `--platform`; `validate query --platform sentinel_one` without `--live`) |
+| `usage_missing_option` | 2 | A required option or argument is missing (`--platform`, `--strategy`, `--technique`; `validate query --live` without `--platform`) |
 | `usage_needs_input` | 2 | The command would prompt, but nobody can answer: `--json`, no terminal, or a coding agent. The message names the flags that answer the prompt |
 | `usage_tui_needs_tty` | 2 | `opentide tui` ran outside the `human` mode or without a terminal on stdin and stdout |
 | `usage_error` | 2 | Another usage error, such as options that cannot be combined, or a command group named without its subcommand (`opentide --json mcp`) |

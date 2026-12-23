@@ -348,6 +348,10 @@ pub fn exercise_at(language: LanguageId, text: &str, setting: &Setting, effort: 
     if let Some(tree) = tree_text(language, text) {
         oracles::lossless(text, &tree);
     }
+    // S1QL's parser reads the profile: a hunt's tree is another one of the same text.
+    if language == LanguageId::S1ql {
+        oracles::lossless(text, &opentide_s1ql::debug_roundtrip_as(text, true).0);
+    }
     // The work of the analysis in the default dialect, which the document API
     // reads.
     work.check(language, text.len());

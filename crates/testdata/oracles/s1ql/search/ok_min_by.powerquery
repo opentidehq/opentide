@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | group opener = min_by(event.dns.request, timestamp), closer = max_by(event.dns.request, timestamp) by endpoint.name

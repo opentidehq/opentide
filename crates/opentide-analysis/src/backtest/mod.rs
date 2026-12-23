@@ -15,8 +15,8 @@
 //!
 //! A language with no file here (the rest of [`LanguageId`]) has no analysis:
 //! [`QueryShape::Unknown`], never rebased, no source filter. SentinelOne's
-//! PowerQuery is not a language of the engine at all, and a streaming rule
-//! needs no classification.
+//! S1QL is one: its backtest is an estimate whatever the query, and a streaming
+//! rule needs no classification.
 
 use opentide_core::LanguageId;
 

@@ -1727,7 +1727,7 @@ pub const EMBEDDED_LIST_QUERIES: &[(&[&str], &str, &str, LanguageId)] = &[
     // A STAR rule's two S1QL bodies: `condition.single_event.query` (a mapping's key)
     // and `condition.correlation.sub_queries[].query`. The "list" is read as a regular
     // expression, so one row holds both; a hunt's PowerQuery is not under `configurations`
-    // and stays YAML (#1562).
+    // and stays YAML in this grammar (#1562), as every hunt's query does.
     (
         &["sentinel_one"],
         "single_event|sub_queries",

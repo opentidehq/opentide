@@ -1,5 +1,7 @@
 //! Hover, completion and signature help for S1QL: the fields, the functions, the operators and
-//! the `event.type` and `event.category` values of the catalogues, and the keywords.
+//! the `event.type` and `event.category` values of the catalogues, and the keywords; in a hunt
+//! (profile `search`) the commands of a pipeline and the words of its stages too, and the
+//! functions a rule body cannot call.
 //!
 //! An uncatalogued field that is an OCSF attribute path (SentinelOne AI SIEM keeps a normalised
 //! event's OCSF attributes at the event root) gets the OCSF type on hover, and `<object>.` offers
@@ -12,7 +14,8 @@
 //!
 //! Verus: out of scope (rule 2): hover, completion and signature help are read by a person
 
-use crate::catalog::Catalog;
+use crate::Context;
+use crate::catalog::{Catalog, Function, FunctionKind};
 use crate::check;
 use crate::lexer::lex;
 use crate::syntax::SyntaxKind as K;
@@ -36,6 +39,46 @@ pub const KEYWORDS: [(&str, &str); 6] = [
         "null",
         "No value: `field = null` is refused in a rule body, `field != null` is the same as \
          `field = *`.",
+    ),
+];
+
+/// What `null` does in a hunt.
+const NULL_IN_HUNT: &str = "No value: a value is compared with it in `let` and in an aggregate; in \
+                            a filter before the first `limit`, `group` or `lookup`, write \
+                            `!(field = *)`.";
+
+/// The words of a pipeline's stages, each with the commands that read it and what it does.
+const STAGE_WORDS: [(&str, &[&str], &str); 6] = [
+    (
+        "by",
+        &["group", "top", "lookup"],
+        "The keys: one row for each combination in `group` and `top`; in `lookup`, the table's \
+         column and the value it is matched to.",
+    ),
+    (
+        "from",
+        &["parse", "lookup", "datasource"],
+        "Where the values come from: a field in `parse`, a saved table in `lookup`.",
+    ),
+    (
+        "on",
+        &["join", "transpose"],
+        "The keys: the columns the queries of a `join` share, or the rows `transpose` keeps.",
+    ),
+    (
+        "where",
+        &["group", "top"],
+        "Ends an aggregate's argument: only the rows it holds for count (`sum(x where y = 1)`).",
+    ),
+    (
+        "limit",
+        &["transpose"],
+        "The most columns `transpose` makes.",
+    ),
+    (
+        "with_totals",
+        &["transpose"],
+        "Adds the totals of the rows.",
     ),
 ];
 
@@ -66,28 +109,145 @@ fn previous_significant(tokens: &[Tok<'_>], k: usize) -> Option<usize> {
     (0..k).rev().find(|&i| !tokens[i].0.is_trivia())
 }
 
-/// The hover of the token at byte `offset` of `source`: a field, a function, an operator or a
-/// shortcut of the catalogues, or a keyword.
+/// Where a token stands in a hunt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At<'a> {
+    /// A command: the first word after a `|`, or the words before `join`.
+    Command,
+    /// The body of the stage of this command, as it is written.
+    Stage(&'a str),
+    /// The initial filter of the query, a subquery or a branch.
+    Initial,
+}
+
+/// Where the token `k` of a hunt stands: one pass over the tokens before it, with where each open
+/// group stands on a stack, so a deep nest costs no more than a flat text.
+fn stands<'a>(tokens: &[Tok<'a>], k: usize) -> At<'a> {
+    let mut outer: Vec<At<'a>> = Vec::new();
+    let mut at = At::Initial;
+    // The token before, trivia aside.
+    let mut before: Option<(K, &str)> = None;
+    for &(kind, text, _) in &tokens[..k] {
+        if kind.is_trivia() {
+            continue;
+        }
+        match kind {
+            K::PIPE => at = At::Command,
+            K::IDENT if at == At::Command && !is_one_of(text, &JOIN_KINDS) => at = At::Stage(text),
+            K::L_PAREN => {
+                outer.push(at);
+                if opens_query(before, at) {
+                    at = At::Initial;
+                }
+            }
+            K::R_PAREN => at = outer.pop().unwrap_or(at),
+            _ => {}
+        }
+        before = Some((kind, text));
+    }
+    at
+}
+
+/// The words before `join`.
+const JOIN_KINDS: [&str; 4] = ["sql", "inner", "left", "outer"];
+
+/// The commands whose parentheses hold queries.
+const BRANCHED: [&str; 2] = ["join", "union"];
+
+fn is_one_of(word: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| w.eq_ignore_ascii_case(word))
+}
+
+/// Whether a `(` after the token `before`, where `at` says, opens a query: after `in`, or a branch
+/// of `join` or `union` (after the command, a comma or `name =`).
+fn opens_query(before: Option<(K, &str)>, at: At<'_>) -> bool {
+    match before {
+        Some((K::IN_KW, _)) => true,
+        Some((K::IDENT | K::EQ | K::COMMA, _)) => {
+            matches!(at, At::Stage(command) if is_one_of(command, &BRANCHED))
+        }
+        _ => false,
+    }
+}
+
+/// The hover of a word of a hunt that is a command, or a word its stage reads.
+fn stage_hover(tokens: &[Tok<'_>], k: usize) -> Option<String> {
+    let word = tokens[k].1;
+    match stands(tokens, k) {
+        At::Command => {
+            let command = Catalog::cached().command(word)?;
+            Some(format!("**{}**: {}", command.name, command.summary))
+        }
+        At::Stage(command) => STAGE_WORDS
+            .iter()
+            .find(|(name, commands, _)| {
+                name.eq_ignore_ascii_case(word) && is_one_of(command, commands)
+            })
+            .map(|(name, _, text)| format!("**{name}**: {text}")),
+        At::Initial => None,
+    }
+}
+
+/// The functions called `name` that a hunt (`search`) or a rule body can call, one for each kind the name has.
+fn functions<'c>(catalog: &'c Catalog, name: &str, search: bool) -> Vec<&'c Function> {
+    if search {
+        catalog.functions_named(name).collect()
+    } else {
+        catalog.function(name).into_iter().collect()
+    }
+}
+
+/// The hover of the token at byte `offset` of `source`, a rule body: a field, a function, an
+/// operator or a shortcut of the catalogues, or a keyword.
 #[must_use]
 pub fn hover(source: &str, offset: usize) -> Option<String> {
+    hover_with(source, offset, &Context::RULE)
+}
+
+/// [`hover`] of a body of `ctx`: in a hunt, of a command and of a stage's words too.
+#[must_use]
+pub fn hover_with(source: &str, offset: usize, ctx: &Context) -> Option<String> {
     let tokens = tokens(source);
     let k = token_at(&tokens, offset.min(source.len()))?;
     let (kind, text, _) = tokens[k];
     let catalog = Catalog::cached();
     match kind {
         K::IDENT => {
+            // A command can touch a group (`filter(a = 1)`), and be a function's name too.
+            let stage = if ctx.search {
+                stage_hover(&tokens, k)
+            } else {
+                None
+            };
+            if stage.is_some() && stands(&tokens, k) == At::Command {
+                return stage;
+            }
             let call = tokens.get(k + 1).is_some_and(|&(kind, _, start)| {
                 kind == K::L_PAREN && start == tokens[k].2 + text.len()
             });
             if call {
                 let name = text.rsplit('.').next().unwrap_or(text);
-                let function = catalog.function(name)?;
-                return Some(format!(
-                    "**{}**({}): {}",
-                    function.name,
-                    arguments(function.min_args, function.max_args),
-                    function.summary
-                ));
+                let all = functions(catalog, name, ctx.search);
+                if !all.is_empty() {
+                    let lines: Vec<String> = all
+                        .iter()
+                        .map(|function| {
+                            format!(
+                                "**{}**({}): {}",
+                                function.name,
+                                arguments(function.min_args, function.max_args),
+                                function.summary
+                            )
+                        })
+                        .collect();
+                    return Some(lines.join("\n\n"));
+                }
+            }
+            if stage.is_some() {
+                return stage;
+            }
+            if call {
+                return None;
             }
             let Some(field) = catalog.field(text) else {
                 return ocsf_hover(text);
@@ -100,9 +260,15 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
         K::SHORTCUT => {
             let shortcut = catalog.shortcut(text.trim_start_matches('#'))?;
             Some(format!(
-                "**#{}**: {}\n\nA shortcut field is refused in a rule body (`s1ql_shortcut_field`): \
+                "**#{}**: {}\n\nA shortcut field is refused {} (`s1ql_shortcut_field`): \
                  name the fields.",
-                shortcut.name, shortcut.summary
+                shortcut.name,
+                shortcut.summary,
+                if ctx.search {
+                    "after a `|`"
+                } else {
+                    "in a rule body"
+                }
             ))
         }
         K::IN_KW | K::CONTAINS_KW | K::MATCHES_KW | K::STARTS_WITH_KW | K::ENDS_WITH_KW => {
@@ -125,6 +291,9 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
         }
         K::AND_KW | K::OR_KW | K::NOT_KW | K::TRUE_KW | K::FALSE_KW | K::NULL_KW => {
             let word = text.to_ascii_lowercase();
+            if ctx.search && word == "null" {
+                return Some(format!("**null**: {NULL_IN_HUNT}"));
+            }
             let (name, doc) = KEYWORDS.iter().find(|(name, _)| *name == word)?;
             Some(format!("**{name}**: {doc}"))
         }
@@ -292,6 +461,13 @@ fn string_at(source: &str, toks: &[Tok<'_>], offset: usize) -> Option<usize> {
 /// the fields, the functions, the operators and the keywords.
 #[must_use]
 pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
+    completions_with(source, offset, &Context::RULE)
+}
+
+/// [`completions`] of a body of `ctx`: in a hunt, after a `|`, the commands; in a stage, its words
+/// and the functions it can call too.
+#[must_use]
+pub fn completions_with(source: &str, offset: usize, ctx: &Context) -> Vec<CompletionItem> {
     let offset = offset.min(source.len());
     if !source.is_char_boundary(offset) {
         return Vec::new();
@@ -329,22 +505,37 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     if !ocsf.is_empty() {
         return ocsf;
     }
+    // The word being typed is no part of what says where it stands.
+    let at = ctx.search.then(|| {
+        let typed = toks.partition_point(|&(_, text, start)| start + text.len() < offset);
+        let typed = typed.min(toks.len());
+        let word = toks.get(typed).is_some_and(|&(kind, _, start)| {
+            start < offset && !matches!(kind, K::PIPE | K::L_PAREN | K::R_PAREN)
+        });
+        stands(
+            &toks,
+            if word {
+                typed
+            } else {
+                (typed + 1).min(toks.len())
+            },
+        )
+    });
+    if at == Some(At::Command) {
+        // `where` is `filter` on one data source: hovered, not offered.
+        return catalog
+            .commands
+            .iter()
+            .filter(|c| c.name != "where")
+            .map(|c| CompletionItem::new(c.name.clone(), "keyword").with_detail(c.summary.clone()))
+            .collect();
+    }
     let mut items: Vec<CompletionItem> = catalog
         .fields
         .iter()
         .map(|f| CompletionItem::new(f.name.clone(), "property").with_detail(f.ty.clone()))
         .collect();
-    items.extend(catalog.functions.iter().map(|f| {
-        CompletionItem::new(f.name.clone(), "function").with_detail(format!(
-            "{}({})",
-            f.name,
-            arguments(f.min_args, f.max_args)
-        ))
-    }));
-    items
-        .extend(["any", "all"].map(|name| {
-            CompletionItem::new(name, "function").with_detail("any(field, …) = value")
-        }));
+    items.extend(function_items(catalog, at));
     items.extend(catalog.operators.iter().map(|o| {
         let mut item =
             CompletionItem::new(o.name.clone(), "keyword").with_detail(o.summary.clone());
@@ -359,13 +550,65 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             .iter()
             .map(|(name, text)| CompletionItem::new(*name, "keyword").with_detail(*text)),
     );
+    if let Some(At::Stage(command)) = at {
+        items.extend(
+            STAGE_WORDS
+                .iter()
+                .filter(|(_, commands, _)| is_one_of(command, commands))
+                .map(|(name, _, text)| CompletionItem::new(*name, "keyword").with_detail(*text)),
+        );
+    }
     items
+}
+
+/// The functions that can be called where `at` says (`None` is a rule body), and `any` and `all`.
+fn function_items(catalog: &Catalog, at: Option<At<'_>>) -> Vec<CompletionItem> {
+    // A name can have a function of each kind: it is offered once, as the first of them.
+    let mut offered = std::collections::HashSet::new();
+    let functions = catalog
+        .functions
+        .iter()
+        .filter(|f| callable(f.kind, at) && offered.insert(f.name.as_str()));
+    let mut items: Vec<CompletionItem> = functions
+        .map(|f| {
+            CompletionItem::new(f.name.clone(), "function").with_detail(format!(
+                "{}({})",
+                f.name,
+                arguments(f.min_args, f.max_args)
+            ))
+        })
+        .collect();
+    // In a stage that aggregates, `any` is the catalogue's aggregate, offered above.
+    items.extend(
+        ["any", "all"]
+            .into_iter()
+            .filter(|name| !offered.contains(name))
+            .map(|name| CompletionItem::new(name, "function").with_detail("any(field, …) = value")),
+    );
+    items
+}
+
+/// Whether a function of `kind` can be called where `at` says; `None` is a rule body.
+fn callable(kind: FunctionKind, at: Option<At<'_>>) -> bool {
+    match kind {
+        FunctionKind::Scalar => true,
+        FunctionKind::Array => at.is_some(),
+        FunctionKind::Window => matches!(at, Some(At::Stage(_))),
+        FunctionKind::Aggregate => matches!(at, Some(At::Stage(command))
+            if is_one_of(command, &["group", "top"])),
+    }
 }
 
 /// The signature help at byte `offset` of `source`: the function whose argument list the cursor
 /// is in, with the argument it is at.
 #[must_use]
 pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
+    signature_help_with(source, offset, &Context::RULE)
+}
+
+/// [`signature_help`] of a body of `ctx`: in a hunt, a signature for each kind of the function.
+#[must_use]
+pub fn signature_help_with(source: &str, offset: usize, ctx: &Context) -> Option<SignatureHelp> {
     let offset = offset.min(source.len());
     let toks = tokens(source);
     // Open parentheses: the call they open, if any, and the commas since.
@@ -395,25 +638,30 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     }
     let (name, commas) = open.iter().rev().find_map(|&(n, c)| n.map(|n| (n, c)))?;
     let name = name.rsplit('.').next().unwrap_or(name);
-    let function = Catalog::cached().function(name)?;
-    let params = parameters(function.min_args, function.max_args);
-    let label = format!("{}({})", function.name, params.join(", "));
-    let last = u32::try_from(params.len().saturating_sub(1)).unwrap_or(0);
+    let all = functions(Catalog::cached(), name, ctx.search);
+    let first = all.first()?;
+    let shown = parameters(first.min_args, first.max_args).len();
+    let last = u32::try_from(shown.saturating_sub(1)).unwrap_or(0);
     Some(SignatureHelp {
-        signatures: vec![SignatureInformation {
-            label,
-            documentation: Some(function.summary.clone()),
-            parameters: params
-                .into_iter()
-                .map(|label| ParameterInformation {
-                    label,
-                    documentation: None,
-                })
-                .collect(),
-        }],
+        signatures: all.into_iter().map(signature).collect(),
         active_signature: 0,
         active_parameter: commas.min(last),
     })
+}
+
+fn signature(function: &Function) -> SignatureInformation {
+    let params = parameters(function.min_args, function.max_args);
+    SignatureInformation {
+        label: format!("{}({})", function.name, params.join(", ")),
+        documentation: Some(function.summary.clone()),
+        parameters: params
+            .into_iter()
+            .map(|label| ParameterInformation {
+                label,
+                documentation: None,
+            })
+            .collect(),
+    }
 }
 
 #[cfg(test)]

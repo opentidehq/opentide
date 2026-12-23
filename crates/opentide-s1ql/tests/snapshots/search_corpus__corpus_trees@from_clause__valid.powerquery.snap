@@ -1,0 +1,25 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/from_clause__valid.powerquery
+---
+QUERY@0..49
+  PARSE_STAGE@0..49
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "parse"
+    WHITESPACE@7..8 " "
+    LITERAL@8..18
+      STRING@8..18 "\"host=$h$\""
+    WHITESPACE@18..19 " "
+    FROM_CLAUSE@19..49
+      FROM_KW@19..23 "from"
+      WHITESPACE@23..24 " "
+      ADD_EXPR@24..49
+        FIELD@24..43
+          IDENT@24..43 "src.process.cmdline"
+        WHITESPACE@43..44 " "
+        PLUS@44..45 "+"
+        WHITESPACE@45..46 " "
+        LITERAL@46..49
+          STRING@46..49 "' '"

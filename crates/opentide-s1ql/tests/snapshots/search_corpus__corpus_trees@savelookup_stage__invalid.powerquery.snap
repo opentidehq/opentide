@@ -1,0 +1,15 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/savelookup_stage__invalid.powerquery
+---
+QUERY@0..22
+  SAVELOOKUP_STAGE@0..22
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..12 "savelookup"
+    WHITESPACE@12..13 " "
+    ERROR@13..22
+      IDENT@13..22 "last_seen"
+12..13: expected a quoted name
+12..13: unexpected

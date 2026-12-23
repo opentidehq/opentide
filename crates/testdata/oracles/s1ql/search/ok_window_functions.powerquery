@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | group n = count(), rate = count() / queryspan('hours') by endpoint.name | sort -n | let share = percent_of_total(n), so_far = running_sum(n), position = running_count()

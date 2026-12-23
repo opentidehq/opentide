@@ -1,0 +1,1 @@
+src.process.user in (endpoint.name in (event.type = 'IP Connect' | group 1 by endpoint.name) | group 1 by src.process.user) | group n = count()
