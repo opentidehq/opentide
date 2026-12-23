@@ -52,8 +52,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT_UDM = ROOT / "catalogs" / "yaral" / "udm.toml"
-OUT_FUNCTIONS = ROOT / "catalogs" / "yaral" / "functions.toml"
+OUT_UDM = ROOT / "data" / "catalogs" / "yaral" / "udm.toml"
+OUT_FUNCTIONS = ROOT / "data" / "catalogs" / "yaral" / "functions.toml"
 USER_AGENT = "opentide-language-server catalog sync"
 
 DOCS = "https://docs.cloud.google.com/chronicle/docs"

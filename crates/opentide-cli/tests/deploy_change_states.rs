@@ -7,6 +7,9 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/output_schema.rs"]
+mod output_schema;
+
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -161,7 +164,7 @@ fn ask_with(
         env.iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
     );
-    report(
+    output_schema::checked(report(
         &Args {
             forge: forge.map(str::to_owned),
             output: output.to_owned(),
@@ -174,7 +177,7 @@ fn ask_with(
             interrupted,
             time_limit,
         },
-    )
+    ))
 }
 
 /// The GitHub job's variables, its API at *api*.

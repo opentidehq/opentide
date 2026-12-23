@@ -16,6 +16,8 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+#[path = "common/output_schema.rs"]
+mod output_schema;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -435,7 +437,7 @@ fn cli(stand: &Stand, ws: &Path, args: &[&str], place: &[(&str, &str)]) -> (i32,
     let mut out = Vec::new();
     let mut err = stderr.clone();
     let code = run_cli(&command, &env, &host, &mut out, &mut err);
-    let out = String::from_utf8(out).unwrap();
+    let out = output_schema::checked_stdout(String::from_utf8(out).unwrap());
     let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
     let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{text}"));
     (code, document, text)

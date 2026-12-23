@@ -7,6 +7,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/output_schema.rs"]
+mod output_schema;
+
 use std::path::Path;
 
 use opentide_cli::commands::backtest::{Args, Context, Scope, run};
@@ -1346,7 +1349,10 @@ fn cli(ws: &Path, args: &[&str]) -> (i32, String) {
     let mut out = Vec::new();
     let mut err = stderr.clone();
     let code = opentide_cli::run(&words, &env, &host, &mut out, &mut err);
-    (code, String::from_utf8(out).unwrap())
+    (
+        code,
+        output_schema::checked_stdout(String::from_utf8(out).unwrap()),
+    )
 }
 
 /// `--plan --format json` prints the plan document whole, and `--output`

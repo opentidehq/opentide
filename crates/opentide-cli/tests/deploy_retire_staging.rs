@@ -6,6 +6,9 @@
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/output_schema.rs"]
+mod output_schema;
+
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -175,7 +178,7 @@ fn retire_with(ws: &Path, args: &Args, env: &[(&str, &str)], registry: &Registry
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
     );
     let env = Env::from_pairs(pairs);
-    report(
+    output_schema::checked(report(
         args,
         &Context {
             repo: Some(ws.to_str().unwrap()),
@@ -186,7 +189,7 @@ fn retire_with(ws: &Path, args: &Args, env: &[(&str, &str)], registry: &Registry
             registry,
             now: "2026-12-22T12:00:00Z".parse().unwrap(),
         },
-    )
+    ))
 }
 
 /// `--forge github --closed-unmerged 41`.

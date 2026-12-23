@@ -13,6 +13,8 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+#[path = "common/output_schema.rs"]
+mod output_schema;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -73,7 +75,11 @@ fn cli_in(ws: &Path, argv: &[&str], extra: &[(&str, &str)]) -> (i32, String, Str
     );
     let code = run_cli(&argv, &env, &host, &mut out, &mut err);
     let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
-    (code, String::from_utf8(out).unwrap(), text)
+    (
+        code,
+        output_schema::checked_stdout(String::from_utf8(out).unwrap()),
+        text,
+    )
 }
 
 fn sent(rt: &tokio::runtime::Runtime, server: &MockServer) -> Vec<String> {

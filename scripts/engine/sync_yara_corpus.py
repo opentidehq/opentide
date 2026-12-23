@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "testdata" / "conformance" / "external" / "yara"
+OUT = ROOT / "crates" / "testdata" / "conformance" / "external" / "yara"
 
 RL_COMMIT = "e0a0be54aa1e11ccfd6854e4f19e9476f328fd84"
 SB_COMMIT = "de3c7252c22b3376352b5a68defa46459a12a693"

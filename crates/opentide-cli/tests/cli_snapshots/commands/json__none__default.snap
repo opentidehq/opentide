@@ -585,6 +585,30 @@ exit: 0
       "title": "BacktestException",
       "type": "object"
     },
+    "BacktestInert": {
+      "additionalProperties": true,
+      "description": "A rule block whose status deploys nothing.",
+      "properties": {
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "rule": {
+          "$ref": "#/$defs/BacktestRule"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "platform",
+        "status"
+      ],
+      "title": "BacktestInert",
+      "type": "object"
+    },
     "BacktestInfo": {
       "additionalProperties": true,
       "allOf": [
@@ -680,6 +704,314 @@ exit: 0
         "alerts"
       ],
       "title": "BacktestPeak",
+      "type": "object"
+    },
+    "BacktestPlan": {
+      "additionalProperties": true,
+      "description": "`backtest --plan`: what a backtest would measure, with no tenant asked.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/BacktestPlanEntry"
+          },
+          "title": "Entries",
+          "type": "array"
+        },
+        "inert": {
+          "items": {
+            "$ref": "#/$defs/BacktestInert"
+          },
+          "title": "Inert",
+          "type": "array"
+        },
+        "mode": {
+          "const": "plan",
+          "title": "Mode",
+          "type": "string"
+        },
+        "output": {
+          "description": "The file --output wrote",
+          "title": "Output",
+          "type": "string"
+        },
+        "selection": {
+          "enum": [
+            "all",
+            "changed",
+            "named"
+          ],
+          "title": "Selection",
+          "type": "string"
+        },
+        "selection_warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Selection Warnings",
+          "type": "array"
+        },
+        "summary": {
+          "$ref": "#/$defs/BacktestPlanSummary"
+        },
+        "unrouted": {
+          "items": {
+            "$ref": "#/$defs/BacktestUnrouted"
+          },
+          "title": "Unrouted",
+          "type": "array"
+        },
+        "window": {
+          "$ref": "#/$defs/BacktestWindow"
+        }
+      },
+      "required": [
+        "mode",
+        "selection",
+        "selection_warnings",
+        "window",
+        "entries",
+        "unrouted",
+        "inert",
+        "summary"
+      ],
+      "title": "BacktestPlan",
+      "type": "object"
+    },
+    "BacktestPlanEntry": {
+      "additionalProperties": true,
+      "description": "One rule on one tenant, and what a backtest would do with it.",
+      "properties": {
+        "alert_model": {
+          "additionalProperties": true,
+          "description": "How the platform turns matches into alerts",
+          "title": "Alert Model",
+          "type": "object"
+        },
+        "change": {
+          "title": "Change",
+          "type": "string"
+        },
+        "disposition": {
+          "enum": [
+            "measure",
+            "unsupported",
+            "retired",
+            "invalid"
+          ],
+          "title": "Disposition",
+          "type": "string"
+        },
+        "not_counted": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Not Counted"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "reached_as": {
+          "title": "Reached As",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it is not measured; null with measure",
+          "title": "Reason"
+        },
+        "retention": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Retention"
+        },
+        "rule": {
+          "$ref": "#/$defs/BacktestRule"
+        },
+        "schedule": {
+          "$ref": "#/$defs/BacktestPlanSchedule",
+          "description": "With measure, as are the keys after it"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Source"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "strategy": {
+          "title": "Strategy",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        },
+        "unverified": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unverified",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule",
+        "platform",
+        "tenant",
+        "status",
+        "strategy",
+        "reached_as",
+        "change",
+        "disposition",
+        "reason"
+      ],
+      "title": "BacktestPlanEntry",
+      "type": "object"
+    },
+    "BacktestPlanSchedule": {
+      "additionalProperties": true,
+      "description": "When the rule runs, durations written as in `backtest.toml` (`5m`, `2h`, `1d`).",
+      "properties": {
+        "clock": {
+          "title": "Clock",
+          "type": "string"
+        },
+        "cron": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cron"
+        },
+        "delay": {
+          "title": "Delay",
+          "type": "string"
+        },
+        "every": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Every"
+        },
+        "lookback": {
+          "title": "Lookback",
+          "type": "string"
+        },
+        "rrule": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Rrule"
+        },
+        "streaming": {
+          "title": "Streaming",
+          "type": "boolean"
+        },
+        "zone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time zone of cron or rrule",
+          "title": "Zone"
+        }
+      },
+      "required": [
+        "every",
+        "cron",
+        "rrule",
+        "zone",
+        "lookback",
+        "delay",
+        "clock",
+        "streaming"
+      ],
+      "title": "BacktestPlanSchedule",
+      "type": "object"
+    },
+    "BacktestPlanSummary": {
+      "additionalProperties": false,
+      "description": "How many entries have each disposition, and the blocks with none.",
+      "properties": {
+        "inert": {
+          "title": "Inert",
+          "type": "integer"
+        },
+        "invalid": {
+          "title": "Invalid",
+          "type": "integer"
+        },
+        "measure": {
+          "title": "Measure",
+          "type": "integer"
+        },
+        "retired": {
+          "title": "Retired",
+          "type": "integer"
+        },
+        "unrouted": {
+          "title": "Unrouted",
+          "type": "integer"
+        },
+        "unsupported": {
+          "title": "Unsupported",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "measure",
+        "unsupported",
+        "retired",
+        "invalid",
+        "unrouted",
+        "inert"
+      ],
+      "title": "BacktestPlanSummary",
       "type": "object"
     },
     "BacktestRange": {
@@ -1146,6 +1478,35 @@ exit: 0
         "skipped"
       ],
       "title": "BacktestSummary",
+      "type": "object"
+    },
+    "BacktestUnrouted": {
+      "additionalProperties": true,
+      "description": "A rule block that reaches no tenant.",
+      "properties": {
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "rule": {
+          "$ref": "#/$defs/BacktestRule"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "platform",
+        "status",
+        "reason"
+      ],
+      "title": "BacktestUnrouted",
       "type": "object"
     },
     "BacktestWindow": {
@@ -1619,6 +1980,171 @@ exit: 0
       "title": "CatalogTechniques",
       "type": "object"
     },
+    "ChangeNotFound": {
+      "additionalProperties": true,
+      "description": "A change the forge does not know, and the record that names it.",
+      "properties": {
+        "number": {
+          "title": "Number",
+          "type": "integer"
+        },
+        "record": {
+          "title": "Record",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "record"
+      ],
+      "title": "ChangeNotFound",
+      "type": "object"
+    },
+    "ChangeStatesResult": {
+      "additionalProperties": true,
+      "description": "``opentide deploy change-states``: the state of each pull or merge request the inflight records name.",
+      "properties": {
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "forge": {
+          "title": "Forge",
+          "type": "string"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "not_found": {
+          "description": "Changes the forge does not know",
+          "items": {
+            "$ref": "#/$defs/ChangeNotFound"
+          },
+          "title": "Not Found",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "The file written",
+          "title": "Path",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "states": {
+          "additionalProperties": {
+            "enum": [
+              "merged",
+              "open",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "description": "By change number",
+          "title": "States",
+          "type": "object"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "unanswered": {
+          "description": "Changes the forge gave no answer for",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Unanswered",
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure",
+        "forge",
+        "path",
+        "states",
+        "not_found",
+        "unanswered"
+      ],
+      "title": "ChangeStatesResult",
+      "type": "object"
+    },
     "CheckVerdict": {
       "additionalProperties": true,
       "description": "One check's verdict.",
@@ -1664,12 +2190,20 @@ exit: 0
     },
     "CommandError": {
       "additionalProperties": false,
-      "description": "A command that failed before it produced a result of its own.\n\nA usage error, a refused prompt or an error the command reports with\nnothing else to say: the envelope and ``error``, and no other key.",
+      "description": "A command that failed before it produced a result of its own.\n\nA usage error, a refused prompt or an error the command reports with\nnothing else to say: the envelope and ``error``, the ``diagnostics`` that\nplace the error in a file, and the ``platform`` it was run for.",
       "properties": {
         "command": {
           "description": "The command that ran, such as 'validate query'",
           "title": "Command",
           "type": "string"
+        },
+        "diagnostics": {
+          "description": "Present when the error has a place in a file: each one's code, message and file, with the line and column or the key when known",
+          "items": {
+            "$ref": "#/$defs/ConfigDiagnostic"
+          },
+          "title": "Diagnostics",
+          "type": "array"
         },
         "duration_ms": {
           "description": "Wall time of the command",
@@ -1705,6 +2239,11 @@ exit: 0
           "const": false,
           "title": "Ok",
           "type": "boolean"
+        },
+        "platform": {
+          "description": "The platform the command was run for, when it names one",
+          "title": "Platform",
+          "type": "string"
         },
         "schema_version": {
           "const": 1,
@@ -2098,6 +2637,120 @@ exit: 0
       "title": "CompileDiagnostic",
       "type": "object"
     },
+    "ConfigDiagnostic": {
+      "additionalProperties": true,
+      "description": "What is wrong in a configuration or rule file, and where.",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "column": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Column"
+        },
+        "end_column": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "End Column"
+        },
+        "end_line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "End Line"
+        },
+        "explain": {
+          "description": "The command that explains the code",
+          "title": "Explain",
+          "type": "string"
+        },
+        "file_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absolute",
+          "title": "File Path"
+        },
+        "help": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Help"
+        },
+        "key": {
+          "description": "The setting at fault, one item per level, when the file parses",
+          "items": {
+            "type": "string"
+          },
+          "title": "Key",
+          "type": "array"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Line"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "path": {
+          "description": "Workspace-relative; the file's own path outside the workspace",
+          "title": "Path",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "title": "ConfigDiagnostic",
+      "type": "object"
+    },
     "Counts": {
       "additionalProperties": true,
       "description": "Objects by family.",
@@ -2191,7 +2844,17 @@ exit: 0
           "anyOf": [
             {
               "items": {
-                "$ref": "#/$defs/PlannedChange"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PlannedChange"
+                  },
+                  {
+                    "$ref": "#/$defs/PlannedDefinition"
+                  },
+                  {
+                    "$ref": "#/$defs/PlannedMacro"
+                  }
+                ]
               },
               "type": "array"
             },
@@ -2200,7 +2863,7 @@ exit: 0
             }
           ],
           "default": null,
-          "description": "One entry per rule and tenant",
+          "description": "One entry per rule and tenant, and one per Falco definition or Splunk macro and tenant, in the order a deploy sends them",
           "title": "Changes"
         },
         "command": {
@@ -2241,7 +2904,14 @@ exit: 0
           "anyOf": [
             {
               "items": {
-                "$ref": "#/$defs/CompileDiagnostic"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/CompileDiagnostic"
+                  },
+                  {
+                    "$ref": "#/$defs/ConfigDiagnostic"
+                  }
+                ]
               },
               "type": "array"
             },
@@ -2250,7 +2920,7 @@ exit: 0
             }
           ],
           "default": null,
-          "description": "Dry run: one entry per rule that would fail to compile",
+          "description": "Dry run: one entry per rule that would fail to compile. Any run: the rule or configuration file that does not parse, and where",
           "title": "Diagnostics"
         },
         "dry_run": {
@@ -2940,6 +3610,723 @@ exit: 0
         "checks"
       ],
       "title": "DoctorResult",
+      "type": "object"
+    },
+    "DriftDifference": {
+      "additionalProperties": true,
+      "description": "One field that differs.",
+      "properties": {
+        "direction": {
+          "anyOf": [
+            {
+              "enum": [
+                "tenant",
+                "repository"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The side that is right, from --to or the drift policy; null for neither",
+          "title": "Direction"
+        },
+        "expected": {
+          "description": "What a deploy sends; null for added",
+          "title": "Expected"
+        },
+        "expressible": {
+          "description": "Whether drift fix can write it back to the rule file",
+          "title": "Expressible",
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "changed",
+            "missing",
+            "added"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "observed": {
+          "description": "What the tenant holds; null for missing",
+          "title": "Observed"
+        },
+        "path": {
+          "description": "Dotted, with list indexes, such as queries[0].query",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "expected",
+        "observed",
+        "direction",
+        "expressible"
+      ],
+      "title": "DriftDifference",
+      "type": "object"
+    },
+    "DriftFile": {
+      "additionalProperties": true,
+      "description": "A rule file drift fix writes, or would write.",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "paths": {
+          "description": "The fields written",
+          "items": {
+            "type": "string"
+          },
+          "title": "Paths",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "paths"
+      ],
+      "title": "DriftFile",
+      "type": "object"
+    },
+    "DriftFinding": {
+      "additionalProperties": true,
+      "description": "One object of one tenant that is not in sync, or has a note.",
+      "properties": {
+        "differences": {
+          "items": {
+            "$ref": "#/$defs/DriftDifference"
+          },
+          "title": "Differences",
+          "type": "array"
+        },
+        "expect": {
+          "enum": [
+            "enabled",
+            "disabled",
+            "absent"
+          ],
+          "title": "Expect",
+          "type": "string"
+        },
+        "inflight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DriftInflight"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Inflight"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An object that is not a rule, by its own key; uuid, name, status and expect are then absent; null for a file of theirs that can't be read",
+          "title": "Key"
+        },
+        "kind": {
+          "description": "rule, or another kind the platform compares",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the object could not be compared",
+          "title": "Reason"
+        },
+        "remote_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Remote Id"
+        },
+        "state": {
+          "enum": [
+            "in_sync",
+            "inflight",
+            "drifted",
+            "missing",
+            "lingering",
+            "not_deployed",
+            "unreadable",
+            "not_reached",
+            "unsupported"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        },
+        "uuid": {
+          "title": "Uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "platform",
+        "tenant",
+        "remote_id",
+        "state",
+        "differences",
+        "inflight",
+        "notes",
+        "reason"
+      ],
+      "title": "DriftFinding",
+      "type": "object"
+    },
+    "DriftFix": {
+      "additionalProperties": true,
+      "description": "What drift fix does, or would do, about one finding.",
+      "properties": {
+        "action": {
+          "enum": [
+            "deploy",
+            "write_back",
+            "delete",
+            "report"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "deploy": {
+          "description": "The deploy's own rows for the object, when one was sent",
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Deploy",
+          "type": "array"
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "enum": [
+                "tenant",
+                "repository"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The side that is right, from --to or the drift policy; null for neither",
+          "title": "Direction"
+        },
+        "files": {
+          "description": "With write_back",
+          "items": {
+            "$ref": "#/$defs/DriftFile"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An object that is not a rule, by its own key; uuid is then absent; null for a file of theirs that can't be read",
+          "title": "Key"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "reason_code": {
+          "title": "Reason Code",
+          "type": "string"
+        },
+        "result": {
+          "enum": [
+            "planned",
+            "applied",
+            "failed",
+            "not_expressible",
+            "no_direction",
+            "conflict",
+            "reported",
+            "excluded",
+            "not_attempted"
+          ],
+          "title": "Result",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "in_sync",
+            "inflight",
+            "drifted",
+            "missing",
+            "lingering",
+            "not_deployed",
+            "unreadable",
+            "not_reached",
+            "unsupported"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        },
+        "uuid": {
+          "title": "Uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "platform",
+        "tenant",
+        "state",
+        "direction",
+        "action",
+        "result"
+      ],
+      "title": "DriftFix",
+      "type": "object"
+    },
+    "DriftFixResult": {
+      "additionalProperties": true,
+      "description": "``opentide drift fix``: the findings, and what was done about each.",
+      "properties": {
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/DriftFinding"
+          },
+          "title": "Findings",
+          "type": "array"
+        },
+        "fixes": {
+          "items": {
+            "$ref": "#/$defs/DriftFix"
+          },
+          "title": "Fixes",
+          "type": "array"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "output": {
+          "description": "The file --output wrote",
+          "title": "Output",
+          "type": "string"
+        },
+        "platforms": {
+          "items": {
+            "$ref": "#/$defs/DriftPlatform"
+          },
+          "title": "Platforms",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "$ref": "#/$defs/DriftSummary"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "next_actions",
+        "failure",
+        "summary",
+        "platforms",
+        "findings",
+        "fixes"
+      ],
+      "title": "DriftFixResult",
+      "type": "object"
+    },
+    "DriftInflight": {
+      "additionalProperties": true,
+      "description": "The open pull request that changes the object.",
+      "properties": {
+        "differences": {
+          "description": "Against the pull request's version, when it differs too; here direction is always null and expressible always false",
+          "items": {
+            "$ref": "#/$defs/DriftDifference"
+          },
+          "title": "Differences",
+          "type": "array"
+        },
+        "number": {
+          "description": "The change's number",
+          "title": "Number"
+        },
+        "url": {
+          "description": "The change's address",
+          "title": "Url"
+        },
+        "written_at": {
+          "title": "Written At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "url",
+        "written_at"
+      ],
+      "title": "DriftInflight",
+      "type": "object"
+    },
+    "DriftPlatform": {
+      "additionalProperties": true,
+      "description": "A platform the run compared.",
+      "properties": {
+        "kinds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Kinds",
+          "type": "array"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "supported": {
+          "description": "false when its rules can't be read back",
+          "title": "Supported",
+          "type": "boolean"
+        },
+        "tenants": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tenants",
+          "type": "array"
+        }
+      },
+      "required": [
+        "platform",
+        "supported",
+        "kinds",
+        "tenants"
+      ],
+      "title": "DriftPlatform",
+      "type": "object"
+    },
+    "DriftResult": {
+      "additionalProperties": true,
+      "description": "``opentide drift``: each deployed object read back and compared with what a deploy sends.",
+      "properties": {
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/DriftFinding"
+          },
+          "title": "Findings",
+          "type": "array"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "output": {
+          "description": "The file --output wrote",
+          "title": "Output",
+          "type": "string"
+        },
+        "platforms": {
+          "items": {
+            "$ref": "#/$defs/DriftPlatform"
+          },
+          "title": "Platforms",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "$ref": "#/$defs/DriftSummary"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "next_actions",
+        "failure",
+        "summary",
+        "platforms",
+        "findings"
+      ],
+      "title": "DriftResult",
+      "type": "object"
+    },
+    "DriftSummary": {
+      "additionalProperties": true,
+      "description": "How many objects were compared, and how many have each state.",
+      "properties": {
+        "drifted": {
+          "title": "Drifted",
+          "type": "integer"
+        },
+        "in_sync": {
+          "title": "In Sync",
+          "type": "integer"
+        },
+        "inflight": {
+          "title": "Inflight",
+          "type": "integer"
+        },
+        "lingering": {
+          "title": "Lingering",
+          "type": "integer"
+        },
+        "missing": {
+          "title": "Missing",
+          "type": "integer"
+        },
+        "not_deployed": {
+          "title": "Not Deployed",
+          "type": "integer"
+        },
+        "not_reached": {
+          "title": "Not Reached",
+          "type": "integer"
+        },
+        "objects": {
+          "title": "Objects",
+          "type": "integer"
+        },
+        "unreadable": {
+          "title": "Unreadable",
+          "type": "integer"
+        },
+        "unsupported": {
+          "title": "Unsupported",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "objects",
+        "in_sync",
+        "inflight",
+        "drifted",
+        "missing",
+        "lingering",
+        "not_deployed",
+        "unreadable",
+        "not_reached",
+        "unsupported"
+      ],
+      "title": "DriftSummary",
       "type": "object"
     },
     "EngineDiagnosticModel": {
@@ -6063,6 +7450,75 @@ exit: 0
       "title": "PlannedChange",
       "type": "object"
     },
+    "PlannedDefinition": {
+      "additionalProperties": true,
+      "description": "What a deploy does, or would do, to one Sysdig Falco definition on one tenant.",
+      "properties": {
+        "action": {
+          "description": "retirable: left the file, and stays until --retire-definitions; retire: deleted by it",
+          "enum": [
+            "create",
+            "update",
+            "unchanged",
+            "delete",
+            "retire",
+            "retirable"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "append": {
+          "description": "Whether the entry adds to a definition another owns",
+          "title": "Append",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The entry, such as list/ci_runners",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "list",
+            "macro"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "platform": {
+          "const": "sysdig",
+          "title": "Platform",
+          "type": "string"
+        },
+        "referrers": {
+          "description": "With retire or retirable: what still names it",
+          "items": {
+            "type": "string"
+          },
+          "title": "Referrers",
+          "type": "array"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform",
+        "tenant",
+        "id",
+        "name",
+        "action",
+        "kind",
+        "append"
+      ],
+      "title": "PlannedDefinition",
+      "type": "object"
+    },
     "PlannedFile": {
       "additionalProperties": true,
       "description": "``setup --plan``: one file a step would write, remove, or leave as it is.",
@@ -6088,6 +7544,76 @@ exit: 0
         "action"
       ],
       "title": "PlannedFile",
+      "type": "object"
+    },
+    "PlannedMacro": {
+      "additionalProperties": true,
+      "description": "What a deploy does, or would do, to one Splunk macro on one tenant.",
+      "properties": {
+        "action": {
+          "description": "retirable: left the file, and stays until --retire-definitions; retire: deleted by it",
+          "enum": [
+            "create",
+            "update",
+            "unchanged",
+            "retire",
+            "retirable"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "arity": {
+          "description": "How many arguments it takes",
+          "title": "Arity",
+          "type": "integer"
+        },
+        "callers": {
+          "description": "With retire or retirable: what still calls it",
+          "items": {
+            "type": "string"
+          },
+          "title": "Callers",
+          "type": "array"
+        },
+        "id": {
+          "description": "The macro, such as splunk_macro/search/corp_index",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "splunk_macro",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "platform": {
+          "const": "splunk",
+          "title": "Platform",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform",
+        "tenant",
+        "id",
+        "name",
+        "action",
+        "kind",
+        "app",
+        "arity"
+      ],
+      "title": "PlannedMacro",
       "type": "object"
     },
     "PlatformInfo": {
@@ -7133,9 +8659,235 @@ exit: 0
       "title": "ReplayStateResult",
       "type": "object"
     },
+    "RetireStagingResult": {
+      "additionalProperties": true,
+      "description": "``opentide deploy retire-staging``: the staging copies of changes closed unmerged.",
+      "properties": {
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "records_unread": {
+          "description": "Records that could not be read or written, left as they are",
+          "items": {
+            "$ref": "#/$defs/UnreadRecord"
+          },
+          "title": "Records Unread",
+          "type": "array"
+        },
+        "removed": {
+          "description": "Records deleted",
+          "items": {
+            "type": "string"
+          },
+          "title": "Removed",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "staging_retire_failed": {
+          "description": "Each copy that could not be deleted, kept for the next run",
+          "items": {
+            "$ref": "#/$defs/RetiredCopy"
+          },
+          "title": "Staging Retire Failed",
+          "type": "array"
+        },
+        "staging_retired": {
+          "description": "Each copy that was deleted or left",
+          "items": {
+            "$ref": "#/$defs/RetiredCopy"
+          },
+          "title": "Staging Retired",
+          "type": "array"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "written": {
+          "description": "Records rewritten",
+          "items": {
+            "type": "string"
+          },
+          "title": "Written",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure",
+        "staging_retired",
+        "staging_retire_failed",
+        "records_unread",
+        "written",
+        "removed"
+      ],
+      "title": "RetireStagingResult",
+      "type": "object"
+    },
+    "RetiredCopy": {
+      "additionalProperties": true,
+      "description": "One staging copy on one tenant, and what came of it.",
+      "properties": {
+        "changes": {
+          "description": "The closed changes that created it",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Changes",
+          "type": "array"
+        },
+        "held": {
+          "description": "How the record holds the id",
+          "enum": [
+            "binding",
+            "displaced",
+            "duplicates",
+            "replaced",
+            "entry"
+          ],
+          "title": "Held",
+          "type": "string"
+        },
+        "id": {
+          "description": "The object's id on the tenant",
+          "title": "Id",
+          "type": "string"
+        },
+        "key": {
+          "additionalProperties": true,
+          "description": "An entry with no rule uuid: kind, name and append for a Falco definition; app, name and arity for a Splunk macro",
+          "title": "Key",
+          "type": "object"
+        },
+        "message": {
+          "description": "Why it failed",
+          "title": "Message",
+          "type": "string"
+        },
+        "object_uuid": {
+          "description": "The rule's uuid",
+          "title": "Object Uuid",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "deleted",
+            "left",
+            "failed"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it was left",
+          "title": "Reason",
+          "type": "string"
+        },
+        "tenant": {
+          "title": "Tenant",
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform",
+        "tenant",
+        "id",
+        "held",
+        "changes",
+        "outcome"
+      ],
+      "title": "RetiredCopy",
+      "type": "object"
+    },
     "RuleOutcome": {
       "additionalProperties": true,
-      "description": "How one rule on one tenant went in a real run (#675).",
+      "description": "How one rule, Falco definition or Splunk macro went on one tenant in a real run (#675).",
       "properties": {
         "action": {
           "anyOf": [
@@ -7147,7 +8899,9 @@ exit: 0
                 "disable",
                 "delete",
                 "unchanged",
-                "adopt"
+                "adopt",
+                "retire",
+                "retirable"
               ],
               "type": "string"
             },
@@ -7155,7 +8909,7 @@ exit: 0
               "type": "null"
             }
           ],
-          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, a Datadog `update` whose rule the tenant had lost, created again, reads `create`, a rule the tenant already held reads `unchanged`, and an `adopt` (a rule with no recorded id on a platform that looks it up by its opentide marker) reads what was applied: `create`, or with `adopted`, `update`, `disable` or `delete`; it stays `adopt` on a rule that failed or was skipped.",
+          "description": "The plan's action; an Elastic `upsert` reads `create` or `update` once sent, a Datadog `update` whose rule the tenant had lost, created again, reads `create`, a rule the tenant already held reads `unchanged`, and an `adopt` (a rule with no recorded id on a platform that looks it up by its opentide marker) reads what was applied: `create`, or with `adopted`, `update`, `disable` or `delete`; it stays `adopt` on a rule that failed or was skipped. Definitions and macros also read `retire` or `retirable`: left the file, and deleted by --retire-definitions or kept until it.",
           "title": "Action"
         },
         "adopted": {
@@ -7170,6 +8924,29 @@ exit: 0
           "default": null,
           "description": "true for a rule found on the tenant by its opentide marker and adopted: its id recorded as a create's, its action what was applied to it (#4228); absent otherwise",
           "title": "Adopted"
+        },
+        "app": {
+          "description": "Splunk macro: its app",
+          "title": "App",
+          "type": "string"
+        },
+        "append": {
+          "description": "Falco definition: whether it adds to one another owns",
+          "title": "Append",
+          "type": "boolean"
+        },
+        "arity": {
+          "description": "Splunk macro: how many arguments it takes",
+          "title": "Arity",
+          "type": "integer"
+        },
+        "callers": {
+          "description": "Splunk macro, with retire or retirable: what still calls it",
+          "items": {
+            "type": "string"
+          },
+          "title": "Callers",
+          "type": "array"
         },
         "changed": {
           "anyOf": [
@@ -7200,8 +8977,18 @@ exit: 0
           "title": "Error"
         },
         "id": {
-          "description": "The rule's UUID",
+          "description": "The rule's UUID, or the entry of a definition or macro, such as list/ci_runners",
           "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Of a definition or macro; absent for a rule",
+          "enum": [
+            "list",
+            "macro",
+            "splunk_macro"
+          ],
+          "title": "Kind",
           "type": "string"
         },
         "name": {
@@ -7224,6 +9011,14 @@ exit: 0
           "default": null,
           "description": "Why a skipped or not attempted rule was not sent",
           "title": "Reason"
+        },
+        "referrers": {
+          "description": "Falco definition, with retire or retirable: what still names it",
+          "items": {
+            "type": "string"
+          },
+          "title": "Referrers",
+          "type": "array"
         },
         "retired": {
           "anyOf": [
@@ -11456,6 +13251,26 @@ exit: 0
       "title": "TextEditModel",
       "type": "object"
     },
+    "UnreadRecord": {
+      "additionalProperties": true,
+      "description": "A record that could not be read or written.",
+      "properties": {
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "message"
+      ],
+      "title": "UnreadRecord",
+      "type": "object"
+    },
     "UnreviewedResult": {
       "additionalProperties": true,
       "description": "``opentide rules unreviewed``: rules due for review.",
@@ -14756,7 +16571,16 @@ exit: 0
           "type": "string"
         }
       ],
-      "output_schema": null,
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RetireStagingResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
       "path": "deploy retire-staging",
       "runs_alone": true,
       "subcommands": [],
@@ -14805,7 +16629,16 @@ exit: 0
           "type": "string"
         }
       ],
-      "output_schema": null,
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ChangeStatesResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
       "path": "deploy change-states",
       "runs_alone": true,
       "subcommands": [],
@@ -14940,7 +16773,16 @@ exit: 0
           "type": "boolean"
         }
       ],
-      "output_schema": null,
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DriftResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
       "path": "drift",
       "runs_alone": true,
       "subcommands": [
@@ -15129,7 +16971,16 @@ exit: 0
           "type": "boolean"
         }
       ],
-      "output_schema": null,
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DriftFixResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
       "path": "drift fix",
       "runs_alone": true,
       "subcommands": [],
@@ -15415,12 +17266,18 @@ exit: 0
         }
       ],
       "output_schema": {
-        "oneOf": [
+        "anyOf": [
+          {
+            "$ref": "#/$defs/BacktestPlan"
+          },
           {
             "$ref": "#/$defs/BacktestReport"
           },
           {
             "$ref": "#/$defs/BacktestCalibrationReport"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
           }
         ]
       },
