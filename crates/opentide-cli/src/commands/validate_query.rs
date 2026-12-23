@@ -17,6 +17,7 @@ use opentide_analysis::{LanguageId, QueryPosition, Severity as EngineSeverity};
 use opentide_compile::plan::Scope;
 use opentide_workspace::validate::QueriesMode;
 use opentide_workspace::{FileSystem as _, OsFs, Workspace};
+use rayon::prelude::*;
 
 use super::findings;
 use super::result::{CommandResult, ExitCode, FailureDetail, Status};
@@ -1013,18 +1014,31 @@ fn check_rule_files(
 ) -> RuleChecks {
     let mut checks: Vec<Check> = Vec::new();
     let mut unreadable: Vec<Diagnostic> = Vec::new();
-    for file in rule_files {
-        let bytes = fs.read(file).map_err(|error| os_problem(&error));
-        let text = bytes
-            .as_ref()
-            .ok()
-            .and_then(|bytes| crate::queries::decode(bytes).ok());
-        let found = text
-            .as_deref()
-            .map(|text| profiles.check_object(text))
-            .unwrap_or_default();
+    // The engines analyse the files on every core, as `validate` has them do;
+    // what they found is then gathered in the files' order.
+    let checked: Vec<_> = rule_files
+        .par_iter()
+        .map(|file| {
+            crate::app::catch_panic(|| {
+                let bytes = fs.read(file).map_err(|error| os_problem(&error));
+                let found = bytes
+                    .as_ref()
+                    .ok()
+                    .and_then(|bytes| crate::queries::decode(bytes).ok())
+                    .map(|text| profiles.check_object(&text))
+                    .unwrap_or_default();
+                // The bytes only say why a file has no query: not kept for the rest.
+                let bytes = found.is_empty().then_some(bytes);
+                (bytes, found)
+            })
+        })
+        .collect();
+    for (file, checked) in rule_files.iter().zip(checked) {
+        // A panic is the first file's, as if they were read one by one, and
+        // the crash report says where it was.
+        let (bytes, found) = checked.unwrap_or_else(|caught| caught.resume());
         let path = relative_path(file, Some(root));
-        if found.is_empty() {
+        if let Some(bytes) = bytes {
             // The engine finds no query in a file it cannot parse: say which.
             if let Some((problem, line, column)) = unreadable_rule(bytes) {
                 let mut item = Diagnostic::new(
@@ -1535,6 +1549,8 @@ fn rerun(args: &Args, queries: QueriesMode) -> String {
 
 #[cfg(test)]
 mod tests {
+    use opentide_workspace::fs::{DirEntry, EntryKind};
+
     use super::*;
 
     #[test]
@@ -1781,6 +1797,65 @@ mod tests {
             json.get("explain"),
             Some(&Json::str("opentide explain kql_parse_error"))
         );
+    }
+
+    /// A disk whose rules named `boom-*` panic when they are read.
+    struct Boom(opentide_workspace::MemoryFs);
+
+    impl opentide_workspace::FileSystem for Boom {
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            let name = path.file_name().unwrap().to_string_lossy();
+            assert!(!name.starts_with("boom-"), "{name}");
+            self.0.read(path)
+        }
+
+        fn kind(&self, path: &Path) -> std::io::Result<EntryKind> {
+            self.0.kind(path)
+        }
+
+        fn read_dir(&self, path: &Path) -> std::io::Result<Vec<DirEntry>> {
+            self.0.read_dir(path)
+        }
+
+        fn resolve(&self, path: &Path) -> PathBuf {
+            self.0.resolve(path)
+        }
+    }
+
+    /// The files are checked on every core, and reported in their order: the
+    /// queries, the files that cannot be read, and the first file's panic.
+    #[test]
+    fn the_rule_files_checked_at_once_are_reported_in_their_order() {
+        let fs = Boom(opentide_workspace::MemoryFs::new());
+        let root = Path::new("/ws");
+        let name = |at: usize| root.join(format!("{at:03}.yaml"));
+        for at in 0..200 {
+            let text = if at % 3 == 0 {
+                "name: [unclosed\n".to_owned()
+            } else {
+                format!("configurations:\n  graylog:\n    query: 'a{at}:b'\n")
+            };
+            fs.0.write(name(at), text);
+        }
+        let profiles = Profiles::install(&fs, None);
+        let run = |files: &[PathBuf]| check_rule_files(&fs, &profiles, files, root, &["graylog"]);
+        let files: Vec<PathBuf> = (0..200).map(name).collect();
+        let found = run(&files);
+        let (broken, whole): (Vec<usize>, Vec<usize>) = (0..200).partition(|at| at % 3 == 0);
+        let checked: Vec<PathBuf> = found.checks.into_iter().map(|c| c.file_path).collect();
+        assert_eq!(checked, whole.into_iter().map(name).collect::<Vec<_>>());
+        let unreadable: Vec<PathBuf> = found
+            .unreadable
+            .into_iter()
+            .filter_map(|item| item.file_path)
+            .collect();
+        assert_eq!(unreadable, broken.into_iter().map(name).collect::<Vec<_>>());
+
+        let files: Vec<PathBuf> = (0..200)
+            .map(|at| root.join(format!("boom-{at:03}.yaml")))
+            .collect();
+        let caught = crate::app::catch_panic(|| run(&files)).err().unwrap();
+        assert!(format!("{caught:?}").contains("boom-000"), "{caught:?}");
     }
 }
 
