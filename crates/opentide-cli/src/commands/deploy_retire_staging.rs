@@ -849,7 +849,7 @@ impl Retiring<'_> {
 
     /// Whether *retirement*, a copy of the rule *uuid*, is a HarfangLab value
     /// that is the rule's UUID on a tenant that accepts `RELEASE`, where the
-    /// tip deploys the rule as a YARA file (harfanglab-1.0 1.26): a file the
+    /// tip deploys the rule as a YARA file (harfanglab-1.0 1.27): a file the
     /// listing finds with the rule's marker is then production's. A tip that
     /// cannot be read counts as not deploying it, so such a file keeps the
     /// entry rather than be forgotten.

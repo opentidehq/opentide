@@ -312,7 +312,7 @@ fn a_uuid_value_not_found_with_a_marked_file_is_a_failure() {
 
 /// When the default branch deploys the rule to the tenant as a YARA file, a marked file of the
 /// YARA source is production's: it is left and the entry forgotten, nothing deleted
-/// (harfanglab-1.0 1.26). An unread listing still keeps the entry.
+/// (harfanglab-1.0 1.27). An unread listing still keeps the entry.
 #[test]
 fn a_uuid_value_not_found_with_productions_marked_file_is_left() {
     let stand = unfound(SOURCES, 200, page_of(&[("17", "yara-src", UUID)]));

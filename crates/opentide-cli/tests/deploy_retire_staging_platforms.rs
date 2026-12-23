@@ -1087,7 +1087,7 @@ fn harfanglab_deletes_a_yara_copy_while_the_tip_deploys_a_sigma_rule() {
 /// `RELEASE` tenant whose tip deploys the rule as a YARA file, both its reads
 /// answer not found, and the YARA file the listing finds with the rule's
 /// marker is production's: left, and the entry forgotten, nothing deleted
-/// (harfanglab-1.0 1.26).
+/// (harfanglab-1.0 1.27).
 #[test]
 fn harfanglab_leaves_productions_marked_file_for_a_uuid_record() {
     let sigma = format!("/api/data/threat_intelligence/SigmaRule/{UUID}/");

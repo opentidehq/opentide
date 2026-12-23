@@ -172,7 +172,7 @@ impl Copy<'_> {
     /// After both reads of a value that is the rule's UUID answered not found: gone only when
     /// no file of the YARA source carries the rule's marker (a tenant with no YARA source needs
     /// no listing). A marked file is production's, left and forgotten, when the tip deploys the
-    /// rule to the tenant as a YARA file (harfanglab-1.0 1.26); otherwise nothing proves which
+    /// rule to the tenant as a YARA file (harfanglab-1.0 1.27); otherwise nothing proves which
     /// copy it is, and the entry is kept.
     async fn both_gone(&self) -> Result<Retired, DeployError> {
         let source = yara::yara_source(self.client.cx)?;

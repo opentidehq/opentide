@@ -1553,7 +1553,7 @@ impl StagedDelete {
     }
 
     /// The same copy, of a rule the default-branch tip deploys to the tenant
-    /// as a YARA file when *deploys* (HarfangLab's, harfanglab-1.0 1.26): a
+    /// as a YARA file when *deploys* (HarfangLab's, harfanglab-1.0 1.27): a
     /// file carrying the rule's marker is then production's, never this
     /// copy's.
     #[must_use]
