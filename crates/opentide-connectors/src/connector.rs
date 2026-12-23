@@ -198,6 +198,12 @@ pub struct DeployRequest {
     /// is adopted, but a rule under one still holds its name. Sysdig's name
     /// check of a tuning, which carries no marker, reads them.
     pub retiring: Vec<String>,
+    /// The ids on the tenant that a deployment state binding names as a
+    /// Sysdig tuning (`tuning`), in any shard or inflight id record, this
+    /// rule's own included: a binding names its tuning (sysdig-1.1, line
+    /// 591), so Sysdig's name check of a tuning never counts one as taking
+    /// the name. Empty on any other platform.
+    pub tunings_bound: Vec<String>,
     /// Row 3c (deployment-state 1.22): the rule deployment state binds on
     /// this tenant must stay as it is, because this run cannot persist state
     /// and the tenant accepts `RELEASE`. A deployer that would delete or
@@ -231,6 +237,7 @@ impl DeployRequest {
             bound_elsewhere: Vec::new(),
             bound_unknown: None,
             retiring: Vec::new(),
+            tunings_bound: Vec::new(),
             keep_bound: None,
             state: TenantState::none(),
         }
@@ -259,6 +266,14 @@ impl DeployRequest {
     #[must_use]
     pub fn with_retiring(mut self, ids: Vec<String>) -> Self {
         self.retiring = ids;
+        self
+    }
+
+    /// The same request with the ids deployment state binds as Sysdig
+    /// tunings ([`DeployRequest::tunings_bound`]).
+    #[must_use]
+    pub fn with_tunings_bound(mut self, ids: Vec<String>) -> Self {
+        self.tunings_bound = ids;
         self
     }
 
@@ -1490,6 +1505,8 @@ pub struct StagedDelete {
     id: String,
     uuid: String,
     marker_required: bool,
+    name: Option<String>,
+    tuning: bool,
 }
 
 impl StagedDelete {
@@ -1500,6 +1517,8 @@ impl StagedDelete {
             id: id.into(),
             uuid: uuid.into(),
             marker_required: true,
+            name: None,
+            tuning: false,
         }
     }
 
@@ -1512,6 +1531,23 @@ impl StagedDelete {
             marker_required: false,
             ..Self::new(id, uuid)
         }
+    }
+
+    /// The same copy, deployed under the name *name*: what its binding
+    /// records (Sysdig's). A platform that checks a name leaves a copy whose
+    /// name is not known.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// The same copy, a tuning when *tuning* (Sysdig's: a rule appended to
+    /// another, which carries no marker), as its binding records.
+    #[must_use]
+    pub fn tuning(mut self, tuning: bool) -> Self {
+        self.tuning = tuning;
+        self
     }
 
     /// The platform's id of the copy (a derived platform's address).
@@ -1531,6 +1567,18 @@ impl StagedDelete {
     #[must_use]
     pub fn marker_required(&self) -> bool {
         self.marker_required
+    }
+
+    /// The name the copy was deployed under, when its binding records one.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Whether the binding records the copy as a tuning.
+    #[must_use]
+    pub fn is_tuning(&self) -> bool {
+        self.tuning
     }
 }
 

@@ -1,7 +1,9 @@
-//! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike and
-//! Google SecOps (#4228, #4233): a git workspace at its default-branch tip,
-//! an inflight id record, and a stand-in tenant of the platform that makes
-//! the ownership check. SentinelOne and Google SecOps are wiremock servers;
+//! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
+//! Google SecOps, Graylog, Datadog, Exabeam and Sysdig (#4228, #4232, #4233):
+//! a git workspace at its default-branch tip, an inflight id record, and a
+//! stand-in tenant of the platform that makes the ownership check.
+//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam and Sysdig are
+//! wiremock servers;
 //! CrowdStrike talks only to its region's URL, so it is replayed through the
 //! cassette proxy. Every answer is synthetic.
 
@@ -80,6 +82,11 @@ fn workspace(platform: &str, setup: &str) -> tempfile::TempDir {
 /// The record of [`UUID`]: its `platform` binding on `lab`, *id*, held by
 /// change 41.
 fn write_record(ws: &Path, platform: &str, id: &str) -> PathBuf {
+    write_binding(ws, platform, &Value::from(id))
+}
+
+/// [`write_record`], the binding *binding* as the record holds it.
+fn write_binding(ws: &Path, platform: &str, binding: &Value) -> PathBuf {
     let dir = ws.join(".opentide/inflight/deployment");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{UUID}.json"));
@@ -89,7 +96,7 @@ fn write_record(ws: &Path, platform: &str, id: &str) -> PathBuf {
             "{{\"changes\": {{\"{platform}\": {{\"lab\": [{{\"number\": 41, \"platform\": \
              \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
              \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
-             \"{UUID}\", \"platforms\": {{\"{platform}\": {{\"lab\": \"{id}\"}}}}, \"schema\": \
+             \"{UUID}\", \"platforms\": {{\"{platform}\": {{\"lab\": {binding}}}}}, \"schema\": \
              \"inflight.deployment::1.0\"}}\n"
         ),
     )
@@ -119,6 +126,7 @@ fn retire(ws: &Path, env: &[(String, String)]) -> Report {
             proxy: None,
             interrupted: &|| false,
             registry: &registry,
+            now: "2026-12-22T12:00:00Z".parse().unwrap(),
         },
     )
 }
@@ -457,4 +465,438 @@ fn crowdstrike_leaves_a_copy_with_another_rules_marker() {
         ]
     );
     assert_eq!(run.mismatches, 0);
+}
+
+/// The Graylog staging copy.
+const GRAYLOG_COPY: &str = "65f1c0de2a3b4c5d6e7f8091";
+const GRAYLOG_DEFINITION: &str = "/api/events/definitions/65f1c0de2a3b4c5d6e7f8091";
+
+/// A Graylog 7.2 server holding [`GRAYLOG_COPY`] in the `DEFAULT` scope, its
+/// marker the tag `opentide.<marker>`.
+fn graylog(marker: &str) -> Tenant {
+    let definition = json!({"id": GRAYLOG_COPY, "title": "Staged rule",
+        "description": "Finds X.", "tags": [format!("opentide.{marker}")], "_scope": "DEFAULT"});
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", "/api/") => ok(&json!({"version": "7.2.0"})),
+            ("GET", GRAYLOG_DEFINITION) => ok(&definition),
+            ("DELETE", GRAYLOG_DEFINITION) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// Runs the command on a Graylog record against *server*.
+fn retire_graylog(server: &Tenant) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "graylog",
+        &format!(
+            "url = \"{}\"\ntoken = \"$GRAYLOG_TOKEN\"\n",
+            server.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "graylog", GRAYLOG_COPY);
+    let report = retire(
+        ws.path(),
+        &[("GRAYLOG_TOKEN".to_owned(), "token".to_owned())],
+    );
+    (report, record, ws)
+}
+
+/// A Graylog copy that carries the rule's marker is read by its id, with the
+/// version that says where the marker is, then deleted, and its record
+/// removed.
+#[test]
+fn graylog_deletes_a_closed_changes_marked_copy() {
+    let server = graylog(UUID);
+    let (report, record, _ws) = retire_graylog(&server);
+    assert_deleted(&report, GRAYLOG_COPY, &record);
+    let calls = server.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| *call != "GET /api/")
+            .collect::<Vec<_>>(),
+        [
+            &format!("GET {GRAYLOG_DEFINITION}"),
+            &format!("DELETE {GRAYLOG_DEFINITION}"),
+        ]
+    );
+    assert!(calls.contains(&"GET /api/".to_owned()), "{calls:?}");
+}
+
+/// A Graylog copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn graylog_leaves_a_copy_with_another_rules_marker() {
+    let server = graylog(OTHER);
+    let (report, record, _ws) = retire_graylog(&server);
+    assert_left(&report, GRAYLOG_COPY, &record);
+    let calls = server.calls();
+    assert!(
+        !calls.iter().any(|call| call.starts_with("DELETE")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&format!("GET {GRAYLOG_DEFINITION}")),
+        "{calls:?}"
+    );
+}
+
+/// The Datadog staging copy.
+const DATADOG_COPY: &str = "q7x-2mf-k9d";
+const DATADOG_RULE: &str = "/api/v2/security_monitoring/rules/q7x-2mf-k9d";
+
+/// A Datadog org holding the custom rule [`DATADOG_COPY`], its marker the
+/// tag `opentide_uuid:<marker>`.
+fn datadog(marker: &str) -> Tenant {
+    let rule = json!({"id": DATADOG_COPY, "name": "Staged rule", "isDefault": false,
+        "isDeleted": false, "tags": [format!("opentide_uuid:{marker}")]});
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", DATADOG_RULE) => ok(&rule),
+            ("DELETE", DATADOG_RULE) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// Runs the command on a Datadog record against *org*.
+fn retire_datadog(org: &Tenant) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \
+             \"$DD_APP_KEY\"\napi_url = \"{}/\"\n",
+            org.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "datadog", DATADOG_COPY);
+    let report = retire(
+        ws.path(),
+        &[
+            ("DD_API_KEY".to_owned(), "api".to_owned()),
+            ("DD_APP_KEY".to_owned(), "app".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// A Datadog copy whose tags hold the rule's marker is read by its id, then
+/// deleted, and its record removed.
+#[test]
+fn datadog_deletes_a_closed_changes_marked_copy() {
+    let org = datadog(UUID);
+    let (report, record, _ws) = retire_datadog(&org);
+    assert_deleted(&report, DATADOG_COPY, &record);
+    assert_eq!(
+        org.calls(),
+        [
+            format!("GET {DATADOG_RULE}"),
+            format!("DELETE {DATADOG_RULE}")
+        ]
+    );
+}
+
+/// A Datadog copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn datadog_leaves_a_copy_with_another_rules_marker() {
+    let org = datadog(OTHER);
+    let (report, record, _ws) = retire_datadog(&org);
+    assert_left(&report, DATADOG_COPY, &record);
+    assert_eq!(org.calls(), [format!("GET {DATADOG_RULE}")]);
+}
+
+/// The Exabeam staging copy.
+const EXABEAM_COPY: &str = "7a1b2c3d-0000-4000-8000-00000000000a";
+const EXABEAM_RULE: &str = "/correlation-rules/v2/rules/7a1b2c3d-0000-4000-8000-00000000000a";
+
+/// An Exabeam tenant holding the correlation rule [`EXABEAM_COPY`], whose
+/// description ends with the marker of *marker*, with its token endpoint.
+fn exabeam(marker: &str) -> Tenant {
+    let rule = json!({"id": EXABEAM_COPY, "name": "Staged rule",
+        "description": format!("Finds X.\nopentide: {marker}\n")});
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("POST", "/auth/v1/token") => ok(&json!({
+            "access_token": "t1", "token_type": "Bearer", "expires_in": 14400})),
+            ("GET", EXABEAM_RULE) => ok(&rule),
+            ("DELETE", EXABEAM_RULE) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// Runs the command on an Exabeam record against *tenant*.
+fn retire_exabeam(tenant: &Tenant) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "exabeam",
+        &format!(
+            "region = \"eu\"\nclient_id = \"$EXABEAM_CLIENT_ID\"\nclient_secret = \
+             \"$EXABEAM_CLIENT_SECRET\"\napi_url = \"{}/\"\n",
+            tenant.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "exabeam", EXABEAM_COPY);
+    let report = retire(
+        ws.path(),
+        &[
+            ("EXABEAM_CLIENT_ID".to_owned(), "id".to_owned()),
+            ("EXABEAM_CLIENT_SECRET".to_owned(), "secret".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// An Exabeam copy whose description ends with the rule's marker is read by
+/// its id, then deleted, and its record removed.
+#[test]
+fn exabeam_deletes_a_closed_changes_marked_copy() {
+    let tenant = exabeam(UUID);
+    let (report, record, _ws) = retire_exabeam(&tenant);
+    assert_deleted(&report, EXABEAM_COPY, &record);
+    assert_eq!(
+        tenant.calls(),
+        [
+            "POST /auth/v1/token".to_owned(),
+            format!("GET {EXABEAM_RULE}"),
+            format!("DELETE {EXABEAM_RULE}"),
+        ]
+    );
+}
+
+/// An Exabeam copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn exabeam_leaves_a_copy_with_another_rules_marker() {
+    let tenant = exabeam(OTHER);
+    let (report, record, _ws) = retire_exabeam(&tenant);
+    assert_left(&report, EXABEAM_COPY, &record);
+    assert_eq!(
+        tenant.calls(),
+        [
+            "POST /auth/v1/token".to_owned(),
+            format!("GET {EXABEAM_RULE}")
+        ]
+    );
+}
+
+/// The Sysdig staging copy.
+const SYSDIG_COPY: &str = "4200";
+const SYSDIG_RULE: &str = "/api/secure/rules/4200";
+const SYSDIG_POLICIES: &str = "/api/v2/policies";
+const SYSDIG_POLICY: &str = "/api/v2/policies/7";
+const SYSDIG_LOOKUP: &str = "/api/secure/rules/groups";
+
+/// A Sysdig tenant holding the custom rule [`SYSDIG_COPY`], its marker the
+/// tag `opentide_uuid:<marker>`, alone of its name, and the policy 7 that
+/// names it until the name is taken out.
+fn sysdig(marker: &str) -> Tenant {
+    let rule = json!({"id": 4200, "name": "Staged rule", "origin": "Secure UI",
+        "details": {"append": false}, "tags": [format!("opentide_uuid:{marker}")]});
+    let policy = std::sync::Mutex::new(json!({"id": 7, "name": "lab policy", "type": "falco",
+        "version": 1, "ruleNames": ["Staged rule"],
+        "rules": [{"ruleName": "Staged rule", "enabled": true}]}));
+    Tenant::new(move |request| {
+        let mut policy = policy.lock().unwrap();
+        match (request.method.as_str(), request.url.path()) {
+            ("GET", SYSDIG_RULE) => ok(&rule),
+            ("GET", SYSDIG_LOOKUP) => ok(&json!([rule])),
+            ("GET", SYSDIG_POLICIES) => ok(&json!([*policy])),
+            ("GET", SYSDIG_POLICY) => ok(&policy),
+            ("PUT", SYSDIG_POLICY) => {
+                *policy = request.body_json().unwrap();
+                ok(&policy)
+            }
+            ("DELETE", SYSDIG_RULE) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        }
+    })
+}
+
+/// Runs the command on a Sysdig record, its binding *binding*, against
+/// *tenant*.
+fn retire_sysdig(tenant: &Tenant, binding: &Value) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "sysdig",
+        &format!(
+            "url = \"{}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            tenant.server.uri()
+        ),
+    );
+    let record = write_binding(ws.path(), "sysdig", binding);
+    let report = retire(
+        ws.path(),
+        &[("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())],
+    );
+    (report, record, ws)
+}
+
+/// The binding of a staged Sysdig rule, in policy 7.
+fn sysdig_binding() -> Value {
+    json!({"id": SYSDIG_COPY, "name": "Staged rule", "policies": [7]})
+}
+
+/// A Sysdig copy whose tags hold the rule's marker is read by its id, taken
+/// out of the policy that names it, then deleted, and its record removed.
+#[test]
+fn sysdig_deletes_a_closed_changes_marked_copy() {
+    let tenant = sysdig(UUID);
+    let (report, record, _ws) = retire_sysdig(&tenant, &sysdig_binding());
+    assert_deleted(&report, SYSDIG_COPY, &record);
+    assert_eq!(
+        tenant.calls(),
+        [
+            format!("GET {SYSDIG_RULE}"),
+            format!("GET {SYSDIG_LOOKUP}?name=Staged+rule"),
+            format!("GET {SYSDIG_POLICIES}"),
+            format!("GET {SYSDIG_POLICY}"),
+            format!("PUT {SYSDIG_POLICY}"),
+            format!("GET {SYSDIG_POLICY}"),
+            format!("DELETE {SYSDIG_RULE}"),
+        ]
+    );
+}
+
+/// A Sysdig copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn sysdig_leaves_a_copy_with_another_rules_marker() {
+    let tenant = sysdig(OTHER);
+    let (report, record, _ws) = retire_sysdig(&tenant, &sysdig_binding());
+    assert_left(&report, SYSDIG_COPY, &record);
+    assert_eq!(tenant.calls(), [format!("GET {SYSDIG_RULE}")]);
+}
+
+/// A Sysdig tuning, which carries no marker, is checked by its binding,
+/// which says it is one, and only deleted.
+#[test]
+fn sysdig_deletes_a_closed_changes_tuning() {
+    let rule = json!({"id": 4200, "name": "Staged rule", "origin": "Secure UI",
+        "details": {"append": true}, "tags": []});
+    let tenant = Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", SYSDIG_RULE) => ok(&rule),
+            ("DELETE", SYSDIG_RULE) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    );
+    let binding = json!({"id": SYSDIG_COPY, "name": "Staged rule", "policies": [],
+        "tuning": true});
+    let (report, record, _ws) = retire_sysdig(&tenant, &binding);
+    assert_deleted(&report, SYSDIG_COPY, &record);
+    assert_eq!(
+        tenant.calls(),
+        [
+            format!("GET {SYSDIG_RULE}"),
+            format!("DELETE {SYSDIG_RULE}")
+        ]
+    );
+}
+
+const SYSDIG_OLD: &str = "/api/secure/rules/4100";
+
+/// A Sysdig tenant after a rename: the staging copy [`SYSDIG_COPY`] and the
+/// rule 4100 it replaces, named `Old rule` and a tuning when *old_tuning*,
+/// both marked as [`UUID`]'s, and policy 7 naming both.
+fn sysdig_renamed(old_tuning: bool) -> Tenant {
+    let marker = vec![format!("opentide_uuid:{UUID}")];
+    let new = json!({"id": 4200, "name": "Staged rule", "origin": "Secure UI",
+        "details": {"append": false}, "tags": marker});
+    let old_tags = if old_tuning { Vec::new() } else { marker };
+    let old = json!({"id": 4100, "name": "Old rule", "origin": "Secure UI",
+        "details": {"append": old_tuning}, "tags": old_tags});
+    let policy = std::sync::Mutex::new(json!({"id": 7, "name": "lab policy", "type": "falco",
+        "version": 1, "ruleNames": ["Old rule", "Staged rule"],
+        "rules": [{"ruleName": "Old rule", "enabled": true},
+            {"ruleName": "Staged rule", "enabled": true}]}));
+    Tenant::new(move |request| {
+        let mut policy = policy.lock().unwrap();
+        let named = request
+            .url
+            .query_pairs()
+            .find(|(key, _)| key == "name")
+            .map(|(_, name)| name.into_owned());
+        match (request.method.as_str(), request.url.path()) {
+            ("GET", SYSDIG_RULE) => ok(&new),
+            ("GET", SYSDIG_OLD) => ok(&old),
+            ("GET", SYSDIG_LOOKUP) => match named.as_deref() {
+                Some("Staged rule") => ok(&json!([new])),
+                Some("Old rule") => ok(&json!([old])),
+                _ => ResponseTemplate::new(599),
+            },
+            ("GET", SYSDIG_POLICIES) => ok(&json!([*policy])),
+            ("GET", SYSDIG_POLICY) => ok(&policy),
+            ("PUT", SYSDIG_POLICY) => {
+                *policy = request.body_json().unwrap();
+                ok(&policy)
+            }
+            ("DELETE", SYSDIG_RULE | SYSDIG_OLD) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        }
+    })
+}
+
+/// A renamed Sysdig copy whose binding `replaces` a rule no shard binds:
+/// the replaced rule is retired first under `replaces_name`, as a tuning
+/// when `replaces_tuning` says so, then the copy, and the record removed.
+#[test]
+fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
+    for old_tuning in [false, true] {
+        let tenant = sysdig_renamed(old_tuning);
+        let mut binding = json!({"id": SYSDIG_COPY, "name": "Staged rule", "policies": [7],
+            "replaces": "4100", "replaces_name": "Old rule"});
+        if old_tuning {
+            binding["replaces_tuning"] = json!(true);
+        }
+        let (report, record, _ws) = retire_sysdig(&tenant, &binding);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        let retired: Vec<(&str, &str, &str)> = entries(&report, "staging_retired")
+            .iter()
+            .map(|entry| {
+                (
+                    field(entry, "id"),
+                    field(entry, "held"),
+                    field(entry, "outcome"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            retired,
+            [
+                ("4100", "replaced", "deleted"),
+                (SYSDIG_COPY, "binding", "deleted"),
+            ],
+            "{old_tuning}"
+        );
+        assert!(!record.exists());
+        // The old rule leaves policy 7 under its own name, unless it is a
+        // tuning; the policies are listed once for the run.
+        let mut old = vec![format!("GET {SYSDIG_OLD}")];
+        if !old_tuning {
+            old.extend([
+                format!("GET {SYSDIG_LOOKUP}?name=Old+rule"),
+                format!("GET {SYSDIG_POLICIES}"),
+                format!("GET {SYSDIG_POLICY}"),
+                format!("PUT {SYSDIG_POLICY}"),
+                format!("GET {SYSDIG_POLICY}"),
+            ]);
+        }
+        old.push(format!("DELETE {SYSDIG_OLD}"));
+        let mut new = vec![
+            format!("GET {SYSDIG_RULE}"),
+            format!("GET {SYSDIG_LOOKUP}?name=Staged+rule"),
+        ];
+        if old_tuning {
+            new.push(format!("GET {SYSDIG_POLICIES}"));
+        }
+        new.extend([
+            format!("GET {SYSDIG_POLICY}"),
+            format!("PUT {SYSDIG_POLICY}"),
+            format!("GET {SYSDIG_POLICY}"),
+            format!("DELETE {SYSDIG_RULE}"),
+        ]);
+        assert_eq!(tenant.calls(), [old, new].concat(), "{old_tuning}");
+    }
 }

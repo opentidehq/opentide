@@ -223,6 +223,7 @@ impl Run<'_> {
                         proxy: self.globals.proxy.as_deref(),
                         interrupted: &interrupted,
                         registry: &registry,
+                        now: jiff::Timestamp::now(),
                     },
                 );
                 self.emit_report(&report, out, err)

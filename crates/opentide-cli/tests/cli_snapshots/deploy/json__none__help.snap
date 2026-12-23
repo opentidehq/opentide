@@ -56,7 +56,7 @@ Options:
           Exit 0 when every platform with rules to deploy has no [[tenants]] block
 
       --persist-state-externally
-          Allow creates on the platforms that keep vendor ids in a CI run other than a RELEASE run on a push; this pipeline must commit .opentide/states/deployment/ itself
+          In a CI run other than a RELEASE run on a push, write .opentide/states/deployment/ rather than the inflight id record, and allow the creates refused as deployment_state_unpersisted (a platform plugin's rules); this pipeline must commit .opentide/states/ itself
 
       --change-states <FILE>
           A JSON file of what the forge says of each pull or merge request, {"github": {"41": "merged"}}: merged (into the default branch), open or closed. A RELEASE run on a push reads it to fold the inflight id records; the generated CI jobs will write it (planned, #4228). Without it, a change counts as merged only when the rule's version says so, and never displaces

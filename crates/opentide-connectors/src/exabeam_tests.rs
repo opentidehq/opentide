@@ -1258,3 +1258,51 @@ fn a_count_that_is_not_the_number_of_items_makes_the_list_incomplete() {
         assert_eq!(incomplete(&object(count.clone()), 2), None, "{count}");
     }
 }
+
+/// A failure that is the request's recreate refusal, its code and its
+/// message both, is the refusal as it was given (its status and fields);
+/// one that shares only the code or only the message is its own.
+#[test]
+fn only_the_refusal_itself_is_reported_as_the_refusal() {
+    let refusal = DeployFailure::new("deployment_state_unpersisted", "state is read-only")
+        .with_status(409)
+        .with_field("shard", "r.json");
+    let failed = |code, message: &str| {
+        let mut outcome = RuleOutcome::new();
+        outcome.failure = Some(Event::new(code, message).with("detail", "d"));
+        reported(
+            outcome,
+            "r1",
+            Operation::Update,
+            Some(&refusal),
+            &|failure: DeployFailure| {
+                failure
+                    .with_field("platform", PLATFORM)
+                    .with_field("tenant", "lab")
+            },
+        )
+        .unwrap_err()
+        .failure
+    };
+    let located = |failure: DeployFailure| {
+        failure
+            .with_field("platform", PLATFORM)
+            .with_field("tenant", "lab")
+            .with_field("detail", "d")
+    };
+    assert_eq!(
+        failed("deployment_state_unpersisted", "state is read-only"),
+        located(refusal.clone())
+    );
+    for (code, message) in [
+        ("deployment_state_unpersisted", "another reason"),
+        ("exabeam_name_conflict", "state is read-only"),
+        ("exabeam_name_conflict", "another reason"),
+    ] {
+        assert_eq!(
+            failed(code, message),
+            located(DeployFailure::new(code, message)),
+            "{code}: {message}"
+        );
+    }
+}

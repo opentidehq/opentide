@@ -14,7 +14,8 @@ use opentide_connectors::connector::{
     CodedError, Operation, QueryRequest, QueryRunner, TenantContext, TimeWindow,
 };
 use opentide_connectors::connector::{
-    DeployError, DeployRequest, DeployScope, Deployer, LiveValidator, TenantState,
+    DeployError, DeployRequest, DeployScope, Deployer, LiveValidator, Retired, StagedDelete,
+    TenantState,
 };
 use opentide_connectors::credentials::Mode as Resolve;
 use opentide_connectors::graylog::{
@@ -2312,20 +2313,37 @@ fn lined(id: &str) -> serde_json::Value {
     )
 }
 
-/// A page of the listing answering `total`.
+/// A page of the listing of a tenant of `total` definitions, with the members
+/// Graylog answers ([`recorded_listing`]). The `total` at the top is `0`, as
+/// 6.3.5 answers whatever it holds: only `pagination.total` counts them.
 fn page_of(definitions: &[serde_json::Value], total: u64) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(serde_json::json!({
-        "total": total,
-        "count": definitions.len(),
-        "page": 1,
-        "per_page": 100,
-        "event_definitions": definitions,
+        "query": "",
+        "pagination": {
+            "total": total, "count": definitions.len(), "page": 1, "per_page": 100,
+        },
+        "total": 0,
+        "sort": "title",
+        "order": "asc",
+        "elements": definitions,
+        "attributes": [],
+        "defaults": {"sort": {"id": "title", "direction": "ASC"}},
     }))
 }
 
 /// A listing of one page holding `definitions`.
 fn listing(definitions: &[serde_json::Value]) -> ResponseTemplate {
     page_of(definitions, definitions.len() as u64)
+}
+
+/// What a Graylog of *release* answered to
+/// `GET /api/events/definitions/paginated?page=1&per_page=100`, whole: the
+/// definition that carries [`UUID`]'s marker, and Graylog's own.
+fn recorded_listing(release: &str) -> serde_json::Value {
+    let file = repo().join(format!(
+        "crates/opentide-connectors/tests/fixtures/graylog/definitions-paginated-{release}.json"
+    ));
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
 /// Definitions that carry no marker, `from..from + count`.
@@ -2800,6 +2818,49 @@ fn a_trimmed_marker_matches_and_an_entry_without_an_id_does_not() {
     assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(CREATED));
 }
 
+/// The answers recorded from real servers are read as a whole listing: a rule
+/// whose marker a definition carries adopts that definition, and a rule whose
+/// marker none carries is created, never adopted (#4417: the listing was read
+/// under another call's member, so every deploy to a real Graylog failed).
+#[test]
+fn the_listing_graylog_answers_is_read() {
+    for (release, version) in [("6.3.5", Version(6, 3, 5)), ("7.2.2", Version(7, 2, 2))] {
+        let answer = recorded_listing(release);
+        let held = answer["elements"][0]["id"].as_str().unwrap().to_owned();
+        for (uuid, id, last) in [
+            (
+                UUID,
+                held.as_str(),
+                format!("PUT /api/events/definitions/{held}"),
+            ),
+            (OTHER, CREATED, "POST /api/events/definitions".to_owned()),
+        ] {
+            let request = adopting(uuid, Operation::Create, version);
+            let (outcome, requests) = deployed(
+                |server, runtime| {
+                    runtime.block_on(async {
+                        mount_listing(
+                            server,
+                            ResponseTemplate::new(200).set_body_json(answer.clone()),
+                        )
+                        .await;
+                        mount_writes(server, &held).await;
+                    });
+                },
+                &request,
+            );
+            let outcome = outcome.unwrap();
+            assert_eq!(
+                outcome.remote_id.as_deref(),
+                Some(id),
+                "{release} {uuid}: {outcome:?}"
+            );
+            assert_eq!(listings_read(&requests), 1, "{release} {uuid}");
+            assert_eq!(seen(&requests).last(), Some(&last), "{release} {uuid}");
+        }
+    }
+}
+
 /// Every way the listing can fail is the rule's `graylog_rule_lookup_failed`,
 /// and nothing is written.
 #[test]
@@ -2824,23 +2885,40 @@ fn a_listing_that_fails_fails_the_rule_and_creates_nothing() {
         ),
         (
             "not a page",
-            ResponseTemplate::new(200).set_body_json(serde_json::json!({"total": 0})),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": 0, "pagination": {"total": 0}
+            })),
         ),
         (
             "definitions not a list",
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"total": 0, "event_definitions": {}})),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": 0, "pagination": {"total": 0}, "elements": {}
+            })),
         ),
         (
             "no total",
             ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "count": 1, "event_definitions": [tagged(FIRST)]
+                "pagination": {"count": 1}, "elements": [tagged(FIRST)]
+            })),
+        ),
+        (
+            "only the total at the top",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": 0, "elements": [tagged(FIRST)]
             })),
         ),
         (
             "a total that is not a number",
             ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "total": "1", "event_definitions": [tagged(FIRST)]
+                "pagination": {"total": "1"}, "elements": [tagged(FIRST)]
+            })),
+        ),
+        (
+            "the page of the call without /paginated",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total": 1, "count": 1, "page": 1, "per_page": 100,
+                "pagination": {"total": 1},
+                "event_definitions": [tagged(FIRST)]
             })),
         ),
         // Short of the total: the page has fewer than a page, and fewer
@@ -2947,6 +3025,40 @@ fn the_listing_ends_when_the_definitions_read_reach_the_total() {
     assert_eq!(outcome.unwrap().remote_id.as_deref(), Some(FIRST));
     assert_eq!(listings_read(&requests), 2);
     assert_eq!(requests[1].url.query(), Some("page=2&per_page=100"));
+}
+
+/// A tenant that changes while its listing pages: a definition deleted (the
+/// total falls, and the marked one moved into the page already read) or
+/// created (one definition is read twice, and one never) leaves fewer distinct
+/// definitions than the largest total. The lookup fails: read as whole, it
+/// would create a second copy of the one it missed.
+#[test]
+fn a_listing_that_moves_between_pages_is_not_whole() {
+    let request = adopting(UUID, Operation::Create, Version(7, 2, 2));
+    let repeated = plain(99, 1);
+    for (what, second) in [
+        ("one deleted", page_of(&[], 100)),
+        ("one read twice", page_of(&repeated, 101)),
+        ("one created", page_of(&plain(99, 2), 102)),
+    ] {
+        let (outcome, requests) = deployed(
+            |server, runtime| {
+                runtime.block_on(async {
+                    mount_listing(server, page_of(&plain(0, 100), 101)).await;
+                    mount_page(server, 2, second).await;
+                    mount_writes(server, FIRST).await;
+                });
+            },
+            &request,
+        );
+        let error = outcome.unwrap_err();
+        assert_eq!(
+            error.failure.code, "graylog_rule_lookup_failed",
+            "{what}: {error:?}"
+        );
+        assert_eq!(listings_read(&requests), 2, "{what}");
+        assert!(!wrote(&requests), "{what}");
+    }
 }
 
 /// A page past the total's end is not read, and a total of none ends on the
@@ -3878,5 +3990,397 @@ fn a_definition_deleted_or_found_gone_is_not_adopted_later_in_the_run() {
         }
         let requests = runtime.block_on(server.received_requests()).unwrap();
         assert_eq!(creates(&requests), 2, "{operation:?}");
+    }
+}
+
+// --- retiring a staging copy -----------------------------------------------
+
+const OTHER_UUID: &str = "00000000-0000-4000-8003-000000000061";
+
+/// The path of the fixture definition.
+fn definition_path() -> String {
+    format!("/api/events/definitions/{DEFINITION_ID}")
+}
+
+/// The read of the fixture definition, holding `tags` and `description`.
+fn read_of(tags: &[&str], description: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(listed(DEFINITION_ID, tags, description))
+}
+
+/// What one retirement did, and the requests it sent.
+type Retirement = (Result<Retired, DeployError>, Vec<String>);
+
+/// Retires `request` on a tenant of `server_version` whose definition read
+/// answers `read` and whose `DELETE` answers `delete`; `deletes` is how many
+/// `DELETE`s it must send.
+fn retire(
+    server_version: &str,
+    read: ResponseTemplate,
+    delete: ResponseTemplate,
+    deletes: u64,
+    request: &StagedDelete,
+) -> Retirement {
+    let (runtime, server) = server();
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/"))
+            .respond_with(version(server_version))
+            .mount(&server)
+            .await;
+        mount_read(&server, read).await;
+        Mock::given(method("DELETE"))
+            .and(path(definition_path()))
+            .respond_with(delete)
+            .expect(deletes)
+            .mount(&server)
+            .await;
+    });
+    let (tenant, http) = tenant(&server.uri());
+    let cancel = CancellationToken::new();
+    let cx = TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let retired = runtime.block_on(Graylog::new().retire_staged(cx, request));
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    runtime.block_on(server.verify());
+    (retired, seen(&requests))
+}
+
+fn no_content() -> ResponseTemplate {
+    ResponseTemplate::new(204)
+}
+
+fn staged() -> StagedDelete {
+    StagedDelete::new(DEFINITION_ID, UUID)
+}
+
+/// The requests of a retirement that checked the marker and deleted.
+fn read_checked_deleted() -> [String; 3] {
+    [
+        format!("GET {}", definition_path()),
+        "GET /api/".to_owned(),
+        format!("DELETE {}", definition_path()),
+    ]
+}
+
+#[test]
+fn a_staged_copy_that_carries_its_marker_is_deleted() {
+    let tag = format!("opentide.{UUID}");
+    let line = format!("A description.\n\nopentide: {UUID}");
+    for (server_version, tags, description) in [
+        ("7.2.0", vec![tag.as_str(), "other"], "A description."),
+        ("7.1.0", vec![], line.as_str()),
+        ("7.2.0", vec!["other"], line.as_str()),
+    ] {
+        let (retired, sent) = retire(
+            server_version,
+            read_of(&tags, description),
+            no_content(),
+            1,
+            &staged(),
+        );
+        assert_eq!(retired.unwrap(), Retired::Deleted, "{server_version}");
+        assert_eq!(sent, read_checked_deleted(), "{server_version}");
+    }
+}
+
+#[test]
+fn a_staged_copy_without_its_marker_is_left() {
+    let own = format!("opentide.{UUID}");
+    let other = format!("opentide.{OTHER_UUID}");
+    let other_line = format!("opentide: {OTHER_UUID}");
+    let tag_text = format!("the tag opentide.{UUID}");
+    let line_text = format!("the description line `opentide: {UUID}`");
+    for (server_version, tags, description, marker) in [
+        ("7.2.0", vec!["opentide"], "Nothing.", &tag_text),
+        (
+            "7.2.0",
+            vec![other.as_str()],
+            other_line.as_str(),
+            &tag_text,
+        ),
+        // Before 7.2 a tag is no marker.
+        ("7.1.0", vec![own.as_str()], "Nothing.", &line_text),
+    ] {
+        let (retired, sent) = retire(
+            server_version,
+            read_of(&tags, description),
+            no_content(),
+            0,
+            &staged(),
+        );
+        assert_eq!(
+            retired.unwrap(),
+            Retired::Left(format!(
+                "Graylog definition {DEFINITION_ID} does not carry the marker of its rule, {marker}"
+            ))
+        );
+        assert_eq!(sent, read_checked_deleted()[..2]);
+    }
+}
+
+#[test]
+fn a_staged_copy_graylog_does_not_have_is_gone_and_not_deleted() {
+    for request in [staged(), StagedDelete::displaced(DEFINITION_ID, UUID)] {
+        let (retired, sent) = retire("7.2.0", gone(), no_content(), 0, &request);
+        assert_eq!(retired.unwrap(), Retired::Gone);
+        assert_eq!(sent, [format!("GET {}", definition_path())]);
+    }
+}
+
+#[test]
+fn a_staged_copy_whose_read_fails_is_not_deleted() {
+    for (status, body, code) in [
+        (
+            404,
+            serde_json::json!({"message": "HTTP 404 Not Found"}),
+            "graylog_request_failed",
+        ),
+        (
+            500,
+            serde_json::json!({
+                "message": format!("Event definition <{DEFINITION_ID}> doesn't exist"),
+            }),
+            "graylog_request_failed",
+        ),
+        (
+            403,
+            serde_json::json!({"message": "Not authorized"}),
+            "graylog_forbidden",
+        ),
+        // A `2xx` that is not the definition asked for.
+        (200, serde_json::json!({}), "graylog_request_failed"),
+        (200, listed(FIRST, &[], ""), "graylog_request_failed"),
+    ] {
+        for request in [staged(), StagedDelete::displaced(DEFINITION_ID, UUID)] {
+            let (retired, sent) = retire(
+                "7.2.0",
+                ResponseTemplate::new(status).set_body_json(body.clone()),
+                no_content(),
+                0,
+                &request,
+            );
+            let error = retired.unwrap_err();
+            assert_eq!(error.scope, DeployScope::Rule, "{status} {body}");
+            assert_eq!(error.failure.code, code, "{status} {body}");
+            assert_eq!(error.failure.status, Some(status), "{body}");
+            assert_eq!(sent, [format!("GET {}", definition_path())], "{body}");
+        }
+    }
+    let (retired, _) = retire(
+        "7.2.0",
+        ResponseTemplate::new(200).set_body_string("<html>"),
+        no_content(),
+        0,
+        &staged(),
+    );
+    let error = retired.unwrap_err();
+    assert_eq!(error.scope, DeployScope::Rule);
+    assert_eq!(error.failure.code, "graylog_request_failed");
+}
+
+#[test]
+fn a_displaced_copy_is_deleted_without_the_marker() {
+    let (retired, sent) = retire(
+        "7.2.0",
+        read_of(&[], "Nothing."),
+        no_content(),
+        1,
+        &StagedDelete::displaced(DEFINITION_ID, UUID),
+    );
+    assert_eq!(retired.unwrap(), Retired::Deleted);
+    assert_eq!(
+        sent,
+        [
+            format!("GET {}", definition_path()),
+            format!("DELETE {}", definition_path())
+        ]
+    );
+}
+
+#[test]
+fn a_refused_staging_delete_is_the_rules_failure_unless_the_copy_is_gone() {
+    let tag = format!("opentide.{UUID}");
+    let (retired, sent) = retire("7.2.0", read_of(&[&tag], ""), gone(), 1, &staged());
+    assert_eq!(retired.unwrap(), Retired::Gone);
+    assert_eq!(sent, read_checked_deleted());
+    for (status, message, code) in [
+        (404, "HTTP 404 Not Found", "graylog_request_failed"),
+        (500, "Internal error", "graylog_request_failed"),
+        (400, "the definition is in use", "graylog_definition_in_use"),
+        // A refusal of one definition (a stream permission): never gone,
+        // and the entry is kept.
+        (403, "Not authorized to delete", "graylog_forbidden"),
+    ] {
+        let (retired, sent) = retire(
+            "7.2.0",
+            read_of(&[&tag], ""),
+            ResponseTemplate::new(status).set_body_json(serde_json::json!({"message": message})),
+            1,
+            &staged(),
+        );
+        let error = retired.unwrap_err();
+        assert_eq!(error.scope, DeployScope::Rule, "{status}");
+        assert_eq!(error.failure.code, code, "{status}");
+        assert_eq!(error.failure.status, Some(status));
+        assert_eq!(sent, read_checked_deleted(), "{status}");
+    }
+}
+
+/// The caller compares ids as exact strings, so no variant of an id is
+/// normalised into one Graylog knows: each is left with nothing sent.
+#[test]
+fn a_staged_id_not_in_graylogs_own_form_is_left_with_nothing_sent() {
+    for id in [
+        String::new(),
+        format!(" {DEFINITION_ID}"),
+        format!("{DEFINITION_ID} "),
+        format!("{DEFINITION_ID}\n"),
+        DEFINITION_ID.to_uppercase(),
+        format!("{DEFINITION_ID},{DEFINITION_ID}"),
+        DEFINITION_ID.chars().skip(1).collect(),
+        format!("{DEFINITION_ID}1"),
+        DEFINITION_ID.replace('1', "g"),
+        "../../system/users/admin".to_owned(),
+    ] {
+        for request in [
+            StagedDelete::new(id.clone(), UUID),
+            StagedDelete::displaced(id.clone(), UUID),
+        ] {
+            let (runtime, server) = server();
+            runtime.block_on(async {
+                for verb in ["GET", "DELETE"] {
+                    Mock::given(method(verb))
+                        .respond_with(no_content())
+                        .expect(0)
+                        .mount(&server)
+                        .await;
+                }
+            });
+            let (tenant, http) = tenant(&server.uri());
+            let cancel = CancellationToken::new();
+            let cx = TenantContext {
+                tenant: &tenant,
+                http: &http,
+                cancel: &cancel,
+            };
+            let retired = runtime
+                .block_on(Graylog::new().retire_staged(cx, &request))
+                .unwrap();
+            assert_eq!(
+                retired,
+                Retired::Left(format!(
+                    "{id:?} is not a Graylog definition id (24 lower-case hex digits)"
+                ))
+            );
+            runtime.block_on(server.verify());
+        }
+    }
+}
+
+/// A definition of another scope (Graylog's own) is never deleted, marked or
+/// displaced; one that names the default scope is.
+#[test]
+fn a_staged_copy_of_another_scope_is_left() {
+    let held = |scope: &str| {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": DEFINITION_ID,
+            "tags": [format!("opentide.{UUID}")],
+            "_scope": scope,
+        }))
+    };
+    for request in [staged(), StagedDelete::displaced(DEFINITION_ID, UUID)] {
+        let (retired, sent) = retire("7.2.0", held("ILLUMINATE"), no_content(), 0, &request);
+        assert_eq!(
+            retired.unwrap(),
+            Retired::Left(format!(
+                "Graylog definition {DEFINITION_ID} is of scope ILLUMINATE, not the DEFAULT \
+                 scope opentide writes"
+            ))
+        );
+        assert_eq!(sent, [format!("GET {}", definition_path())]);
+        let (retired, _) = retire("7.2.0", held("DEFAULT"), no_content(), 1, &request);
+        assert_eq!(retired.unwrap(), Retired::Deleted);
+    }
+}
+
+#[test]
+fn a_refused_token_on_a_staging_retire_stops_the_tenant() {
+    let refused = ResponseTemplate::new(401);
+    let tag = format!("opentide.{UUID}");
+    for (read, delete, deletes) in [
+        (refused.clone(), no_content(), 0),
+        (read_of(&[&tag], ""), refused, 1),
+    ] {
+        let (retired, _) = retire("7.2.0", read, delete, deletes, &staged());
+        let error = retired.unwrap_err();
+        assert_eq!(error.scope, DeployScope::Tenant);
+        assert_eq!(error.failure.code, "graylog_tenant_unauthorized");
+    }
+    // A version that cannot be read deletes nothing.
+    let (retired, _) = retire("6.2.0", read_of(&[&tag], ""), no_content(), 0, &staged());
+    let error = retired.unwrap_err();
+    assert_eq!(error.scope, DeployScope::Tenant);
+    assert_eq!(error.failure.code, "graylog_version_unsupported");
+}
+
+/// A definition deleted, or found gone, leaves the run's listing; one whose
+/// `DELETE` was refused stays in it, so a later adoption still counts it.
+#[test]
+fn a_retired_definition_is_not_adopted_later_in_the_run() {
+    for (read_is_gone, delete) in [(false, 204), (true, 204), (false, 500)] {
+        let (runtime, server) = server();
+        runtime.block_on(async {
+            Mock::given(method("GET"))
+                .and(path("/api/"))
+                .respond_with(version("7.2.2"))
+                .mount(&server)
+                .await;
+            mount_listing(&server, listing(&[tagged(DEFINITION_ID), tagged(FIRST)])).await;
+            let read = if read_is_gone {
+                gone()
+            } else {
+                read_of(&[&format!("opentide.{UUID}")], "")
+            };
+            mount_read(&server, read).await;
+            Mock::given(method("DELETE"))
+                .and(path(definition_path()))
+                .respond_with(ResponseTemplate::new(delete))
+                .mount(&server)
+                .await;
+            mount_writes(&server, FIRST).await;
+        });
+        let (tenant, http) = tenant(&server.uri());
+        let cancel = CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let platform = Graylog::new();
+        let state = runtime.block_on(platform.begin(cx)).unwrap();
+        let adopt = adopting(UUID, Operation::Create, Version(7, 2, 2)).with_state(state);
+        // Two marked definitions fill the run's listing.
+        let duplicated = runtime.block_on(platform.deploy(cx, &adopt)).unwrap_err();
+        assert_eq!(duplicated.failure.code, "graylog_rule_duplicated");
+        let retired = runtime.block_on(platform.retire_staged(cx, &staged()));
+        if delete == 500 {
+            assert_eq!(retired.unwrap_err().scope, DeployScope::Rule);
+            let still = runtime.block_on(platform.deploy(cx, &adopt)).unwrap_err();
+            assert_eq!(still.failure.code, "graylog_rule_duplicated");
+        } else {
+            let expected = if read_is_gone {
+                Retired::Gone
+            } else {
+                Retired::Deleted
+            };
+            assert_eq!(retired.unwrap(), expected);
+            let adopted = runtime.block_on(platform.deploy(cx, &adopt)).unwrap();
+            assert_eq!(adopted.remote_id.as_deref(), Some(FIRST));
+        }
+        let requests = runtime.block_on(server.received_requests()).unwrap();
+        assert_eq!(listings_read(&requests), 1);
     }
 }

@@ -17,6 +17,11 @@
 //! run's id is kept (the newest record of what this run created) and both ids
 //! are printed as `deployment_state_conflict`, so the duplicate can be
 //! cleaned up.
+//!
+//! The inflight records under `.opentide/inflight/` (deployment, Sysdig
+//! Falco, Splunk macros) are replayed the same way, per binding and change
+//! (`opentide_workspace::state::replay`); `written` and `removed` list the
+//! shards and records alike.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -281,7 +286,7 @@ pub fn replay(root: &Path, env: &Env, state_commit: &str) -> Result<Replayed, Re
     }
     replay_falco(root, &lookup, state_commit, &mut result)?;
     replay_splunk_macros(root, &lookup, state_commit, &mut result)?;
-    replay_records(root, &lookup, state_commit, &scratch, &mut result)?;
+    replay_records(root, &lookup, state_commit, &mut result)?;
     Ok(result)
 }
 
@@ -295,7 +300,6 @@ fn replay_records(
     root: &Path,
     lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
     state_commit: &str,
-    scratch: &Scratch,
     result: &mut Replayed,
 ) -> Result<(), ReplayError> {
     use opentide_workspace::MemoryFs;
@@ -320,19 +324,19 @@ fn replay_records(
     for change in changed(RECORDS)? {
         let path = change.path.as_str();
         let uuid = stem(path);
-        let side = |bytes: Option<&[u8]>, name: &str| -> Result<DeploymentRecord, ReplayError> {
+        // Each side is read at its repository path, so a side that does not
+        // read is reported there.
+        let side = |bytes: Option<&[u8]>| -> Result<DeploymentRecord, ReplayError> {
+            let fs = MemoryFs::new();
             let Some(bytes) = bytes else {
-                return DeploymentRecord::load(&MemoryFs::new(), root, &uuid)
-                    .map_err(ReplayError::State);
+                return DeploymentRecord::load(&fs, root, &uuid).map_err(ReplayError::State);
             };
-            let dir = scratch.path().join(name).join(RECORDS);
-            std::fs::create_dir_all(&dir).map_err(ReplayError::Io)?;
-            let target = dir.join(format!("{uuid}.json"));
-            std::fs::write(&target, bytes).map_err(ReplayError::Io)?;
-            DeploymentRecord::from_file(&OsFs, &target, None).map_err(ReplayError::State)
+            let target = root.join(path);
+            fs.write(&target, text(bytes, path)?);
+            DeploymentRecord::from_file(&fs, &target, None).map_err(ReplayError::State)
         };
-        let base = side(change.before.as_deref(), "record-base")?;
-        let ours = side(change.after.as_deref(), "record-ours")?;
+        let base = side(change.before.as_deref())?;
+        let ours = side(change.after.as_deref())?;
         let mut tip = DeploymentRecord::load(&OsFs, root, &uuid).map_err(ReplayError::State)?;
         conflicts.extend(
             replay::replay_deployment(&base, &ours, &mut tip, path).map_err(ReplayError::State)?,
@@ -380,7 +384,9 @@ fn replay_records(
             side(change.after.as_deref())?,
         );
         let mut tip = MacrosRecord::load(&OsFs, root, &tenant).map_err(ReplayError::State)?;
-        replay::replay_macros(&base, &ours, &mut tip).map_err(ReplayError::State)?;
+        conflicts.extend(
+            replay::replay_macros(&base, &ours, &mut tip, path).map_err(ReplayError::State)?,
+        );
         save(&tip.path.clone(), || tip.save(&OsFs))?;
         result.note(path, tip.is_empty());
     }
@@ -1073,6 +1079,17 @@ mod tests {
         put(&record_path, Some("{}".to_owned()));
         let error = replay(root, &no_env(), "HEAD").unwrap_err();
         assert!(error.to_string().contains("deployment_state"), "{error}");
+        // The commit's own side that does not read is named by its path in
+        // the repository, not a scratch copy's.
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "bad"]);
+        put(
+            &record_path,
+            Some(record(&[("200", &[2])]).render().unwrap()),
+        );
+        let error = replay(root, &no_env(), "HEAD").unwrap_err().to_string();
+        let named = record_path.display().to_string();
+        assert!(error.contains(&named), "{error}");
     }
 
     /// The same binding changed both ways: this run's id is kept, and the

@@ -387,18 +387,16 @@ fn gitlab_writes_a_merge_request_job_that_posts_a_note() {
         Some("$CI_PIPELINE_SOURCE == \"merge_request_event\"")
     );
     assert!(last.get("when").is_none());
-    // A schedule (the staging cleanup's) starts it never; the three
-    // `[skip deploy]` rules come next, each `never`.
+    // The staging cleanup's pipeline starts it never (another schedule of
+    // the user's still runs it without --drift); the three `[skip deploy]`
+    // rules come next, each `never`.
     let skips: Vec<&str> = rules
         .iter()
         .filter(|rule| rule.get("when").and_then(Json::as_str) == Some("never"))
         .filter_map(|rule| rule.get("if").and_then(Json::as_str))
         .collect();
     assert_eq!(skips.len(), 4, "{skips:?}");
-    assert_eq!(
-        skips[0],
-        "$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_STAGING_CLEANUP == \"true\""
-    );
+    assert_eq!(skips[0], "$OPENTIDE_STAGING_CLEANUP == \"true\"");
     assert!(skips[1..].iter().all(|rule| rule.contains("skip")));
     let script = job.get("script").unwrap().as_array().unwrap();
     assert_eq!(script.len(), 5, "{text}");

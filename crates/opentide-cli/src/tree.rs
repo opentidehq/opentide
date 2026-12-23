@@ -1518,7 +1518,7 @@ pub struct DeployArgs {
     pub skip_unconfigured: bool,
     #[arg(
         long = "persist-state-externally",
-        help = "Allow creates on the platforms that keep vendor ids in a CI run other than a RELEASE run on a push; this pipeline must commit .opentide/states/deployment/ itself"
+        help = "In a CI run other than a RELEASE run on a push, write .opentide/states/deployment/ rather than the inflight id record, and allow the creates refused as deployment_state_unpersisted (a platform plugin's rules); this pipeline must commit .opentide/states/ itself"
     )]
     pub persist_state_externally: bool,
     #[arg(

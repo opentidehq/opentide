@@ -276,6 +276,17 @@ mod tests {
         assert_eq!(resolve("1:5:3"), K::INT);
         assert_eq!(resolve("12:5:3"), K::INT);
         assert_eq!(resolve("1:5x"), K::PLAIN);
+        // A group starts with a digit.
+        assert_eq!(resolve("1:x"), K::PLAIN);
+        assert_eq!(resolve("1:x5"), K::PLAIN);
+    }
+
+    #[test]
+    fn a_binary_integer_takes_zeros_ones_and_underscores_only() {
+        assert_eq!(resolve("0b101"), K::INT);
+        assert_eq!(resolve("-0b1_0"), K::INT);
+        assert_eq!(resolve("0b12"), K::PLAIN);
+        assert_eq!(resolve("0b"), K::PLAIN);
     }
 
     #[test]

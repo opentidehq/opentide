@@ -35,7 +35,8 @@ use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, CodedError, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn,
-    QueryOutcome, QueryRequest, QueryRunner, Row, TenantContext, TenantState,
+    QueryOutcome, QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext,
+    TenantState,
 };
 use crate::deploy::adopt::{Listing, Sent, Target};
 use crate::error::ConnectorError;
@@ -96,6 +97,17 @@ fn definition_id_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     #[expect(clippy::expect_used, reason = "a literal pattern, tested below")]
     PATTERN.get_or_init(|| Regex::new(r"^[0-9a-fA-F]{24}$").expect("a valid pattern"))
+}
+
+/// Whether *id* is a definition id in the one form Graylog writes: exactly 24
+/// lower-case hex digits. A staging delete acts on no other
+/// ([`Deployer::retire_staged`]): its caller compares ids as exact strings,
+/// so a padded or upper-case variant of another rule's id must not reach it.
+fn is_canonical_definition_id(id: &str) -> bool {
+    id.len() == 24
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A request that failed for this rule only: its method,
@@ -802,6 +814,11 @@ impl<'a> Client<'a> {
 /// The path of the definitions listing.
 const DEFINITIONS_PATH: &str = "/api/events/definitions/paginated";
 
+/// The member of the listing's answer that holds the page's definitions
+/// (recorded from Graylog 6.3.5 and 7.2.2). `event_definitions` is the member
+/// of another call, `GET /api/events/definitions` without `/paginated`.
+const LISTING_MEMBER: &str = "elements";
+
 /// Definitions asked for in one page of the listing (`per_page`).
 pub const LISTING_PAGE_SIZE: usize = 100;
 
@@ -1023,19 +1040,22 @@ impl Listings {
     }
 }
 
-/// The paging of a page of the listing: the total the answer counts, at the
-/// top of the answer or under `pagination`.
+/// The definitions the tenant holds, as a page of the listing counts them:
+/// `pagination.total`. The `total` at the top of the answer is not read:
+/// Graylog 6.3.5 answers `0` there whatever it holds (7.2.2 repeats
+/// `pagination.total`), and a listing ended on it would miss every marker
+/// past the first page.
 fn total_of(body: &Json) -> Option<u64> {
-    body.get("total")
-        .or_else(|| body.get("pagination").and_then(|p| p.get("total")))
-        .and_then(Json::as_u64)
+    body.get("pagination")?.get("total")?.as_u64()
 }
 
 /// Every definition of the tenant, page by page (`page` from 1,
-/// `per_page=100`, no filter), until the definitions read reach the
-/// answer's `total`. A page that leaves the count below the total while
-/// short of [`LISTING_PAGE_SIZE`] (or empty) is a shortfall, not an end; an
-/// answer that is not a page of definitions, or has no `total`, fails; and
+/// `per_page=100`, no filter), until the distinct definitions read reach the
+/// largest `pagination.total` a page gave: one deleted or created while the
+/// listing pages moves the others across pages, and a definition read twice,
+/// or a total that fell, does not stand in for one never read. A page that
+/// leaves the count below the total while short of [`LISTING_PAGE_SIZE`] (or empty) is a shortfall, not an end; an
+/// answer that is not a page of definitions, or has no such total, fails; and
 /// the [`LISTING_MAX_PAGES`]th page read short of the total is the cap.
 async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> {
     let method = crate::transport::Method::GET;
@@ -1047,16 +1067,19 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
         errors: Vec::new(),
     };
     let mut found: Vec<Listed> = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    let mut without_id = 0_usize;
     let mut read = 0_usize;
+    let mut largest = 0_usize;
     for page in 1..=LISTING_MAX_PAGES {
         let path = format!("{DEFINITIONS_PATH}?page={page}&per_page={LISTING_PAGE_SIZE}");
         let answer = client.send(method.clone(), &path, None, None).await??;
         let body = Client::json(&answer, &method, &path)?;
-        let Some(Json::Array(items)) = body.get("event_definitions") else {
+        let Some(Json::Array(items)) = body.get(LISTING_MEMBER) else {
             return Err(failed(
                 &path,
                 answer.status,
-                "not a page of event definitions (no `event_definitions` list)",
+                "not a page of event definitions (no `elements` list)",
             )
             .into());
         };
@@ -1064,18 +1087,27 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
             return Err(failed(
                 &path,
                 answer.status,
-                "the answer has no `total` to end the listing on",
+                "the answer has no `pagination.total` to end the listing on",
             )
             .into());
         };
-        read += items.len();
-        found.extend(items.iter().filter_map(Listed::of));
-        let total = usize::try_from(total).unwrap_or(usize::MAX);
-        if read >= total {
+        for item in items {
+            match Listed::of(item) {
+                Some(listed) if ids.insert(listed.id.clone()) => found.push(listed),
+                Some(_) => {}
+                None => without_id += 1,
+            }
+        }
+        read = ids.len() + without_id;
+        largest = largest.max(usize::try_from(total).unwrap_or(usize::MAX));
+        if read >= largest {
             return Ok(found);
         }
         if items.len() < LISTING_PAGE_SIZE {
-            return Err(Unlisted::Short { read, total });
+            return Err(Unlisted::Short {
+                read,
+                total: largest,
+            });
         }
     }
     Err(Unlisted::Capped { read })
@@ -2234,6 +2266,130 @@ impl Deployer for Graylog {
             crate::deploy::adopt::deploy(&ADOPTION, request, find, apply).await
         })
     }
+
+    /// A pull request's staging copy, deleted once its ownership is checked
+    /// (deployment-state "The ownership check", graylog-1.0 "Pull-request
+    /// staging").
+    ///
+    /// The id is used exactly as given: one that is not 24 lower-case hex
+    /// digits, untrimmed, is [`Retired::Left`], with nothing sent. The
+    /// definition is read by its id
+    /// (`GET /api/events/definitions/{id}`), since Graylog answers the
+    /// `DELETE` of an id it does not have with `204`: Graylog's own `404`
+    /// ([`ApiError::definition_missing`]) is [`Retired::Gone`], with no
+    /// `DELETE`. One of another scope than `DEFAULT` (Graylog's own, which an
+    /// update of an adopted definition refuses too) is [`Retired::Left`]. So
+    /// is one that does not carry the marker of the rule, as adoption
+    /// reads it on the tenant's version (`GET /api/`: the tag
+    /// `opentide.<uuid>` from 7.2, or the description's last line
+    /// `opentide: <uuid>`). Then the `DELETE`, whose own
+    /// "doesn't exist" is [`Retired::Gone`] too. A `displaced` copy
+    /// ([`StagedDelete::displaced`]) is read the same, its scope checked and
+    /// its marker not.
+    /// A copy deleted or gone leaves the run's listing, so a later adoption in
+    /// the run never finds it.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or is not the definition, or a `DELETE` Graylog
+    /// refuses, is the rule's failure, with the code of its answer
+    /// ([`ApiError::code`]): nothing is deleted on a failed read. A refused
+    /// token, no answer, or a version read that fails stops the tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+}
+
+impl Graylog {
+    /// [`Deployer::retire_staged`].
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let tenant = cx.tenant.label.tenant.as_str();
+        let id = request.id();
+        if !is_canonical_definition_id(id) {
+            return Ok(Retired::Left(format!(
+                "{id:?} is not a Graylog definition id (24 lower-case hex digits)"
+            )));
+        }
+        let failed = |error: &ApiError| {
+            DeployError::rule(
+                DeployFailure::new(
+                    error.code(),
+                    format!(
+                        "{}; definition {id} of tenant {tenant:?} is left for the next run",
+                        error.reason()
+                    ),
+                )
+                .with_status(error.status)
+                .with_field("platform", PLATFORM)
+                .with_field("tenant", tenant),
+            )
+        };
+        let client = Client::new(cx);
+        let held = match client.get(id).await.map_err(tenant_failure)? {
+            Ok(held) => held,
+            Err(error) if error.definition_missing(id) => {
+                self.forget_definition(cx, id);
+                return Ok(Retired::Gone);
+            }
+            Err(error) => return Err(failed(&error)),
+        };
+        // A `2xx` that is not this definition (a proxy's `{}`) proves
+        // nothing: nothing is deleted on it.
+        let Some(listed) = Listed::of(&held).filter(|listed| listed.id == id) else {
+            return Err(failed(&ApiError {
+                method: crate::transport::Method::GET.as_str().to_owned(),
+                path: delete_path(id),
+                status: 200,
+                message: "not the event definition asked for".to_owned(),
+                errors: Vec::new(),
+            }));
+        };
+        if let Some(scope) = foreign_scope(&held) {
+            return Ok(Retired::Left(format!(
+                "Graylog definition {id} is of scope {scope}, not the DEFAULT scope opentide writes"
+            )));
+        }
+        if request.marker_required() {
+            let version = Self::read_version(cx).await?;
+            if !listed.marked(request.uuid(), version) {
+                return Ok(Retired::Left(format!(
+                    "Graylog definition {id} does not carry the marker of its rule, {}",
+                    marker_text(request.uuid(), version)
+                )));
+            }
+        }
+        let retired = match client.delete(id).await.map_err(tenant_failure)? {
+            Ok(()) => Retired::Deleted,
+            Err(error) if error.definition_missing(id) => Retired::Gone,
+            Err(error) => return Err(failed(&error)),
+        };
+        self.forget_definition(cx, id);
+        Ok(retired)
+    }
+
+    /// Takes the definition *id*, deleted or found gone, out of the run's
+    /// listing of the tenant.
+    fn forget_definition(&self, cx: TenantContext<'_>, id: &str) {
+        self.listings.replace(cx, |rules| {
+            rules
+                .iter()
+                .filter(|listed| listed.id != id)
+                .cloned()
+                .collect()
+        });
+    }
 }
 
 /// The definition the request carries, as the deploy of one rule reads it:
@@ -3272,18 +3428,20 @@ mod tests {
         assert!(!listed(&["opentide."], "").marked("", Version(7, 2, 0)));
     }
 
-    /// The page's total, at the top of the answer or under `pagination`.
+    /// The page's total is `pagination.total`: 6.3.5's `0` at the top is not
+    /// the total, and an answer with only that one has none.
     #[test]
-    fn the_total_is_read_at_the_top_or_under_pagination() {
+    fn the_total_is_the_paginations() {
         let body = |text: &str| serde_json::from_str::<Json>(text).unwrap();
-        assert_eq!(total_of(&body(r#"{"total": 7}"#)), Some(7));
         assert_eq!(total_of(&body(r#"{"pagination": {"total": 9}}"#)), Some(9));
         assert_eq!(
-            total_of(&body(r#"{"total": 7, "pagination": {"total": 9}}"#)),
-            Some(7)
+            total_of(&body(r#"{"total": 0, "pagination": {"total": 106}}"#)),
+            Some(106)
         );
-        assert_eq!(total_of(&body(r#"{"total": "7"}"#)), None);
-        assert_eq!(total_of(&body(r#"{"count": 7}"#)), None);
+        assert_eq!(total_of(&body(r#"{"total": 7}"#)), None);
+        assert_eq!(total_of(&body(r#"{"total": 7, "pagination": {}}"#)), None);
+        assert_eq!(total_of(&body(r#"{"pagination": {"total": "7"}}"#)), None);
+        assert_eq!(total_of(&body(r#"{"pagination": {"count": 7}}"#)), None);
     }
 
     fn json_of(text: &str) -> Json {
@@ -4125,5 +4283,61 @@ mod tests {
                 audit.differences
             );
         }
+    }
+
+    /// A definition recorded under another id than the one sent to is added
+    /// to the kept listing; one recorded under the id sent to is there
+    /// already, and is not listed twice.
+    #[test]
+    fn the_kept_listing_takes_a_definition_recorded_under_a_new_id_once() {
+        let env = crate::Environment::from_pairs(Vec::<(String, String)>::new());
+        let tenant = crate::Tenant::from_setup(
+            PLATFORM,
+            "lab",
+            &Object::new(),
+            &env,
+            crate::credentials::Mode::Counting,
+            &HttpSettings::default(),
+        )
+        .unwrap();
+        let http = crate::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let compiled = CompiledDefinition {
+            uuid: "u1".into(),
+            title: "t".into(),
+            version: Version(7, 2, 0),
+            definition: Object::from_iter([("description".into(), "new".into())]),
+            warnings: Vec::new(),
+            unresolved: Vec::new(),
+        };
+        let listed = |id: &str, description: &str| Listed {
+            id: id.into(),
+            tags: Vec::new(),
+            description: description.into(),
+        };
+        let kept_after = |target: &str, state: &IdChange| {
+            let listings = Listings::default();
+            let kept = std::sync::Arc::new(vec![listed("d1", "held")]);
+            listings.taken.lock().unwrap().insert(
+                "lab".into(),
+                std::sync::Arc::new(tokio::sync::OnceCell::new_with(Some(kept))),
+            );
+            listings.created(cx, target, (state, false), &compiled);
+            let taken = listings.taken.lock().unwrap();
+            Vec::clone(taken["lab"].get().unwrap())
+        };
+        assert_eq!(
+            kept_after("d1", &IdChange::Record("d1".into())),
+            [listed("d1", "held")]
+        );
+        assert_eq!(
+            kept_after("d1", &IdChange::Record("d2".into())),
+            [listed("d1", "held"), listed("d2", "new")]
+        );
     }
 }

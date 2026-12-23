@@ -138,9 +138,10 @@ const STAGING_DEPLOY: &str = "opentide deploy --strategy PREVIEW --skip-unconfig
 pub const STAGING_CLEANUP_CRON: &str = "37 4 * * *";
 
 /// The staging cleanup's retire (deployment-state CI requirement 10): on a
-/// schedule it takes no change, and deletes what no open or merged change
-/// holds and every `displaced` and `duplicates` id. It reads the forge's
-/// answers (`ask_forge` in `scripts.sh.j2`) when they were written.
+/// schedule it takes no change, and deletes every `displaced` and
+/// `duplicates` id and the copies of a change gone stale
+/// (`inflight_max_age`). It reads the forge's answers (`ask_forge` in
+/// `scripts.sh.j2`) when they were written: an open change is never retired.
 const STAGING_RETIRE: &str =
     "opentide deploy retire-staging${change_states:+ --change-states \"$change_states\"}";
 
@@ -1927,7 +1928,7 @@ fn cleanup_header(options: &Options, names: &[String]) -> String {
     };
     let mut header = header(&without_sharing, names);
     header.push_str(
-        "# The staging cleanup: opentide deploy retire-staging deletes the staging copies of pull requests that closed without merging, then publishes the inflight records it changed to the default branch. Regenerated with the pipeline; --no-staging removes it.\n",
+        "# The staging cleanup: opentide deploy retire-staging deletes the staging copies of a pull request that closed without merging (on a schedule, once the change is stale: inflight_max_age, 14 days by default), then publishes the inflight records it changed to the default branch. Regenerated with the pipeline; --no-staging removes it.\n",
     );
     if options.provider == Provider::Azure {
         header.push_str(&format!(
@@ -2033,7 +2034,7 @@ fn header(options: &Options, names: &[String]) -> String {
     }
     if options.staging && options.provider == Provider::GitLab {
         header.push_str(&format!(
-            "# Staging cleanup: create a pipeline schedule on the default branch (CI/CD > Schedules), for example with the cron '{STAGING_CLEANUP_CRON}' (UTC), and the variable OPENTIDE_STAGING_CLEANUP=true; it deletes the staging copies of merge requests that closed without merging.\n"
+            "# Staging cleanup: create a pipeline schedule on the default branch (CI/CD > Schedules), for example with the cron '{STAGING_CLEANUP_CRON}' (UTC), and the variable OPENTIDE_STAGING_CLEANUP=true; it deletes the staging copies of merge requests that closed without merging once they are stale (inflight_max_age, 14 days by default).\n"
         ));
     }
     if backtests && options.provider == Provider::GitLab {
@@ -2691,10 +2692,11 @@ mod tests {
             3
         );
         // A variable the pipeline does not define is left unset, not `$(NAME)`:
-        // the query check, the two deploys, and the three steps that push
-        // (`OPENTIDE_PUSH_URL`, #2300).
+        // the query check, the two deploys, and the four steps that push
+        // (`OPENTIDE_PUSH_URL`, #2300; the staging job publishes its records
+        // in a step of its own).
         let unset = "for name; do if [ \"$(printenv \"$name\")\" = \"\\$($name)\" ]; then unset \"$name\"; fi; done";
-        assert_eq!(written.matches(unset).count(), 7, "{written}");
+        assert_eq!(written.matches(unset).count(), 8, "{written}");
         assert!(written.contains("set -- AZURE_CLIENT_ID "), "{written}");
     }
 

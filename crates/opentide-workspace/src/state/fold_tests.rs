@@ -714,6 +714,7 @@ fn the_change_states_file_refuses_every_other_shape() {
             "`github.7` is \"completed\"",
         ),
         (r#"{"github": {"7": true}}"#, "`github.7` is true"),
+        (r#"{"github": {"7": null}}"#, "`github.7` is null"),
         // A key written twice is refused, not read as its last value.
         (
             r#"{"github": {"7": "open", "7": "merged"}}"#,

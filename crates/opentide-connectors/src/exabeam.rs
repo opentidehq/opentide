@@ -28,6 +28,10 @@
 //! `PUT` would write; the deploy does not call it (it sends no read). Drift's
 //! read-back ([`audit_held`]) does: its verdict is [`unchanged`].
 //!
+//! A closed pull request's staging copy is deleted ([`Deployer::retire_staged`])
+//! only once its own read shows the rule's marker, by the predicate adoption
+//! uses.
+//!
 //! The bodies are `opentide-compile`'s (`exabeam::compile_rule`).
 
 use crate::segment::seg;
@@ -46,7 +50,7 @@ use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
-    QueryRequest, QueryRunner, Row, TenantContext, columns_of, flatten,
+    QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
 use crate::deploy::adopt::{Listing, Sent, Target};
 use crate::error::ConnectorError;
@@ -1111,6 +1115,27 @@ pub const ADOPTION: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
     lookup_failed: RULE_LOOKUP_FAILED,
 };
 
+/// Whether *rule*'s `description` holds the marker of rule *uuid* (RFC 0041,
+/// exabeam-1.0 1.3: the description's last non-empty line, trimmed, is exactly
+/// `opentide: <uuid>`, compared in exact case:
+/// [`opentide_compile::marker::description_marks`]); a description that is
+/// absent, null or not text holds none. The one marker match of adoption
+/// ([`marked_ids`]) and of a staging delete ([`Deployer::retire_staged`]).
+fn holds_marker(rule: &Object, uuid: &str) -> bool {
+    rule.get("description")
+        .and_then(Json::as_str)
+        .is_some_and(|description| opentide_compile::marker::description_marks(description, uuid))
+}
+
+/// Whether *id* may be retired: a UUID in its canonical form (lower-case
+/// `8-4-4-4-12`), the shape deployment state keeps an Exabeam rule id in
+/// (exabeam-1.0, Deploy). The planner compares ids as exact strings, so a
+/// variant of another rule's id (padded, upper case, a list, a path) must
+/// never reach a `DELETE`; a refused id only leaves a copy behind.
+fn is_retirable_rule_id(id: &str) -> bool {
+    opentide_core::ids::is_canonical(id)
+}
+
 /// The ids of the listed `rules` whose `description` holds the marker of
 /// `uuid` (RFC 0041, exabeam-1.0 1.3: the description's last non-empty line,
 /// trimmed, is exactly `opentide: <uuid>`, compared in exact case:
@@ -1120,13 +1145,7 @@ pub const ADOPTION: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
 pub fn marked_ids(rules: &[Object], uuid: &str) -> Vec<String> {
     rules
         .iter()
-        .filter(|rule| {
-            rule.get("description")
-                .and_then(Json::as_str)
-                .is_some_and(|description| {
-                    opentide_compile::marker::description_marks(description, uuid)
-                })
-        })
+        .filter(|rule| holds_marker(rule, uuid))
         .filter_map(|rule| {
             let id = rule.get("id")?.to_text();
             let id = id.trim();
@@ -2396,12 +2415,7 @@ impl Deployer for Exabeam {
             let token = self.tokens.lock().await.get(&cx.tenant.label).cloned();
             let session = Session::with_token(cx, Arc::clone(&self.pacer), token)
                 .map_err(DeployError::from)?;
-            let tenant_failed = |failure: TenantFailure| {
-                let mut failed =
-                    DeployError::tenant(located(DeployFailure::new(failure.code, failure.message)));
-                failed.connector = failure.error;
-                failed
-            };
+            let tenant_failed = |failure: TenantFailure| tenant_error(tenant, failure);
             let uuid = marker_uuid(request);
             let find = || async {
                 match rules_marked(&session, &self.listings, uuid).await {
@@ -2475,6 +2489,178 @@ impl Deployer for Exabeam {
             }
             result
         })
+    }
+
+    /// A pull request's staging copy, deleted once its ownership is checked
+    /// (deployment-state "The ownership check", exabeam-1.0 "Retiring a closed
+    /// pull request").
+    ///
+    /// The id is used exactly as given: one that is not a canonical lower-case
+    /// UUID is [`Retired::Left`], with nothing sent. The rule is read by its
+    /// id (`GET /correlation-rules/v2/rules/{id}`). One whose `description`
+    /// does not end with the rule's `opentide: <uuid>` line, as adoption
+    /// reads it, is [`Retired::Left`], except for a `displaced` copy
+    /// ([`StagedDelete::displaced`]). Then the `DELETE`
+    /// ([`Retired::Deleted`]). A `404` to the read or the `DELETE`, which a
+    /// route answers too, is [`Retired::Gone`] only once the tenant's
+    /// unfiltered rule list lacks the id, as a deploy confirms one (#3849). A
+    /// copy deleted or gone leaves the run's listing, so a later adoption in
+    /// the run never finds it.
+    ///
+    /// # Errors
+    ///
+    /// A read that fails or answers another rule, a `404` the list does not
+    /// confirm, or a `DELETE` Exabeam refuses, is the rule's failure, with a
+    /// deploy's codes (`exabeam_request_rejected` for a `400`, else
+    /// `exabeam_request_failed`): nothing is deleted on a failed read. A
+    /// refused key, no licence, no token or no answer stops the tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(self.retire(cx, request))
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+}
+
+/// A tenant's failure, as a deploy's and a staging delete's error.
+fn tenant_error(tenant: &str, failure: TenantFailure) -> DeployError {
+    let mut failed = DeployError::tenant(
+        DeployFailure::new(failure.code, failure.message)
+            .with_field("platform", PLATFORM)
+            .with_field("tenant", tenant),
+    );
+    failed.connector = failure.error;
+    failed
+}
+
+/// A staging delete's failure *event* on rule *id*, the rule's.
+fn retire_refused(tenant: &str, id: &str, event: Event) -> DeployError {
+    let mut failure = DeployFailure::new(
+        event.code,
+        format!(
+            "{}; rule {id} of tenant {tenant:?} is left for the next run",
+            event.message
+        ),
+    )
+    .with_field("platform", PLATFORM)
+    .with_field("tenant", tenant);
+    for (key, value) in event.fields {
+        failure = failure.with_field(key, value);
+    }
+    DeployError::rule(failure)
+}
+
+/// A staging delete's failed call on rule *id*: the rule's, or, for a refused
+/// key, no licence, no token or no answer, the tenant's.
+fn retire_failed(tenant: &str, id: &str, failure: Failure) -> DeployError {
+    match failure {
+        Failure::Api(error) => retire_refused(tenant, id, failed(&error)),
+        other => tenant_error(tenant, TenantFailure::of(other)),
+    }
+}
+
+impl Exabeam {
+    /// [`Deployer::retire_staged`], with the run's token of the tenant.
+    async fn retire(
+        &self,
+        cx: TenantContext<'_>,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let id = request.id();
+        if !is_retirable_rule_id(id) {
+            return Ok(Retired::Left(format!(
+                "{id:?} is not an Exabeam rule id opentide retires (a lower-case UUID, \
+                 8-4-4-4-12)"
+            )));
+        }
+        let token = self.tokens.lock().await.get(&cx.tenant.label).cloned();
+        let session =
+            Session::with_token(cx, Arc::clone(&self.pacer), token).map_err(DeployError::from)?;
+        let result = self.retire_on(&session, request).await;
+        if let Some(token) = session.current_token().await {
+            self.tokens
+                .lock()
+                .await
+                .insert(cx.tenant.label.clone(), token);
+        }
+        result
+    }
+
+    /// The read, the marker check and the `DELETE` of *request*'s copy, whose
+    /// id [`is_retirable_rule_id`] holds.
+    async fn retire_on(
+        &self,
+        session: &Session<'_>,
+        request: &StagedDelete,
+    ) -> Result<Retired, DeployError> {
+        let tenant = session.tenant();
+        let id = request.id();
+        let failed_call = |failure: Failure| retire_failed(tenant, id, failure);
+        let action = format!("GET {RULES_PATH}/{id}");
+        let reply = session.get_rule(id).await.map_err(failed_call)?;
+        let status = reply.answer.status;
+        let retired = if status == 404 {
+            let error = api_error(&action, &reply);
+            confirm_gone(session, id, &error).await?
+        } else {
+            if status >= 300 {
+                return Err(failed_call(api_error(&action, &reply).into()));
+            }
+            // A `2xx` that is not this rule (a proxy's `{}`) proves nothing:
+            // nothing is deleted on it.
+            let rule = match reply.answer.json() {
+                Some(Json::Object(rule)) if matches!(rule.get("id"), Some(Json::Str(held)) if held == id) => {
+                    rule
+                }
+                _ => {
+                    return Err(failed_call(
+                        ApiError::new(action, status, "the answer is not the rule asked for")
+                            .into(),
+                    ));
+                }
+            };
+            if request.marker_required() && !holds_marker(&rule, request.uuid()) {
+                return Ok(Retired::Left(format!(
+                    "Exabeam rule {id} does not carry the marker of its rule, the last line of \
+                     its description: opentide: {}",
+                    request.uuid()
+                )));
+            }
+            match session.delete_rule(id).await {
+                Ok(()) => Retired::Deleted,
+                Err(Failure::Api(error)) if error.not_found() => {
+                    confirm_gone(session, id, &error).await?
+                }
+                Err(failure) => return Err(failed_call(failure)),
+            }
+        };
+        self.listings.remove(session, id);
+        Ok(retired)
+    }
+}
+
+/// A staging delete's `404` (*error*) on rule *id*: [`Retired::Gone`] once the
+/// tenant's rule list confirms it ([`unconfirmed_gone`]).
+///
+/// # Errors
+///
+/// The rule's failure when the list holds the id or fails; the tenant's when
+/// it is refused or gets no answer.
+async fn confirm_gone(
+    session: &Session<'_>,
+    id: &str,
+    error: &ApiError,
+) -> Result<Retired, DeployError> {
+    let tenant = session.tenant();
+    match unconfirmed_gone(session, id, error).await {
+        Ok(None) => Ok(Retired::Gone),
+        Ok(Some(event)) => Err(retire_refused(tenant, id, event)),
+        Err(failure) => Err(retire_failed(tenant, id, failure)),
     }
 }
 

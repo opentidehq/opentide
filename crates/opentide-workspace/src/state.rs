@@ -21,6 +21,7 @@ pub mod lock;
 pub mod migrate;
 pub mod replay;
 pub mod retire;
+pub mod retire_named;
 pub mod shard;
 pub mod sysdig;
 mod write;
@@ -65,6 +66,19 @@ pub struct Binding {
     pub rule_id: String,
 }
 
+/// A shard's [`Binding`], and whether it names a Sysdig tuning (its
+/// object's `tuning`): a binding names its tuning, so no other tuning of
+/// that name is created (sysdig-1.1, line 591). `false` on any other
+/// platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ShardBinding {
+    /// The binding.
+    pub binding: Binding,
+    /// Whether it names a Sysdig tuning.
+    pub tuning: bool,
+}
+
 /// Whether `text` is a UUID in lowercase canonical form
 /// (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, [`opentide_core::ids::is_canonical`]).
 pub fn is_canonical_uuid(text: &str) -> bool {
@@ -76,7 +90,7 @@ pub fn is_canonical_uuid(text: &str) -> bool {
 /// `object_uuid` other than the file's stem, a platform that keeps no ids,
 /// a tenant that is blank or padded, or an id that is not a string, is blank
 /// or is not in its platform's shape.
-fn parse(stem: &str, text: &str) -> Option<Vec<Binding>> {
+fn parse(stem: &str, text: &str) -> Option<Vec<ShardBinding>> {
     #[derive(serde::Deserialize)]
     struct Shard {
         schema: Option<serde_json::Value>,
@@ -101,14 +115,15 @@ fn parse(stem: &str, text: &str) -> Option<Vec<Binding>> {
             return None;
         }
         for (tenant, id) in tenants {
-            let id = if platform == sysdig::PLATFORM {
+            let (id, tuning) = if platform == sysdig::PLATFORM {
                 // A Sysdig binding is an object; a bare id is out of shape.
-                sysdig::read(&id).ok()?.0
+                let (id, recorded) = sysdig::read(&id).ok()?;
+                (id, recorded.tuning)
             } else {
                 let serde_json::Value::String(id) = id else {
                     return None;
                 };
-                id
+                (id, false)
             };
             if tenant.trim().is_empty()
                 || tenant != tenant.trim()
@@ -117,11 +132,14 @@ fn parse(stem: &str, text: &str) -> Option<Vec<Binding>> {
             {
                 return None;
             }
-            bindings.push(Binding {
-                platform: platform.clone(),
-                tenant,
-                deployed: true,
-                rule_id: id,
+            bindings.push(ShardBinding {
+                binding: Binding {
+                    platform: platform.clone(),
+                    tenant,
+                    deployed: true,
+                    rule_id: id,
+                },
+                tuning,
             });
         }
     }
@@ -170,6 +188,20 @@ pub fn bindings_whole(
     fs: &dyn FileSystem,
     workspace: &Path,
 ) -> (HashMap<String, Vec<Binding>>, Vec<String>) {
+    let (found, unusable) = shard_bindings_whole(fs, workspace);
+    let found = found
+        .into_iter()
+        .map(|(uuid, found)| (uuid, found.into_iter().map(|found| found.binding).collect()))
+        .collect();
+    (found, unusable)
+}
+
+/// [`bindings_whole`], each binding with whether it names a Sysdig tuning
+/// ([`ShardBinding`]).
+pub fn shard_bindings_whole(
+    fs: &dyn FileSystem,
+    workspace: &Path,
+) -> (HashMap<String, Vec<ShardBinding>>, Vec<String>) {
     let folder = workspace
         .join(".opentide")
         .join("states")
@@ -219,7 +251,7 @@ mod tests {
         fs.write(
             dir.join(format!("{UUID}.json")),
             format!(
-                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{UUID}", "platforms": {{"sysdig": {{"eu": {{"id": "20482", "name": "Shell", "policies": [7]}}, "us": {{"id": "5", "name": "Other", "policies": []}}}}}}}}"#
+                r#"{{"schema": "deployment.state::1.0", "object_uuid": "{UUID}", "platforms": {{"sysdig": {{"eu": {{"id": "20482", "name": "Shell", "policies": [7]}}, "us": {{"id": "5", "name": "Other", "policies": [], "tuning": true}}}}}}}}"#
             ),
         );
         fs.write(
@@ -234,6 +266,15 @@ mod tests {
             .map(|binding| (binding.tenant.as_str(), binding.rule_id.as_str()))
             .collect();
         assert_eq!(ids, [("eu", "20482"), ("us", "5")]);
+        // A binding names its tuning (sysdig-1.1, line 591), beside the
+        // catalogue's bindings, in their order.
+        let (shards, unusable) = shard_bindings_whole(&fs, Path::new("/ws"));
+        let tunings: Vec<(&str, bool)> = shards[UUID]
+            .iter()
+            .map(|found| (found.binding.rule_id.as_str(), found.tuning))
+            .collect();
+        assert_eq!(tunings, [("20482", false), ("5", true)]);
+        assert_eq!(unusable, [format!("{other}.json")]);
         assert!(!found.contains_key(other));
         fs.write(
             dir.join(format!("{other}.json")),

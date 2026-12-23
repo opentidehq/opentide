@@ -332,6 +332,45 @@ fn written_tenants(owned: &Owned) -> Vec<Tenant> {
         .collect()
 }
 
+/// The identities the workspace's macros file defines on each Splunk tenant
+/// (enabled entries, each tenant's app resolved): what `retire-staging`'s
+/// `RELEASE`-tenant guard and `PREVIEW`-only prune read at the tip.
+///
+/// # Errors
+///
+/// The file has an issue: what it defines cannot be told.
+pub(crate) fn tip_identities(
+    workspace: &Workspace,
+    owned: &Owned,
+    env: &Env,
+) -> Result<BTreeMap<String, BTreeSet<Identity>>, String> {
+    let read = file::read(
+        workspace.fs().as_ref(),
+        workspace.root(),
+        &written_tenants(owned),
+    );
+    let issues = file_issues(&read);
+    if !issues.is_empty() {
+        return Err(issues
+            .iter()
+            .map(|issue| format!("{}: {}", issue.code, issue.message))
+            .collect::<Vec<_>>()
+            .join("; "));
+    }
+    Ok(tenants_of(owned, env)
+        .into_iter()
+        .map(|(_, tenant)| {
+            let identities = read
+                .entries
+                .iter()
+                .filter(|entry| entry.enabled && entry.tenants.contains(&tenant.name))
+                .map(|entry| wanted(entry, &tenant.app).identity())
+                .collect();
+            (tenant.name, identities)
+        })
+        .collect())
+}
+
 /// Whether the run opens *tenant*: a full run, when it carries one of the
 /// tenant's strategies; a narrowed one, when a selected rule goes there or a
 /// key names it.

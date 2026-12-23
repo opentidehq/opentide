@@ -968,6 +968,26 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_written_as_a_flow_mapping_has_its_search_identifiers() {
+        // The identifiers come from the document's top-level entries, block or flow: the one in
+        // the condition is described as in the block form.
+        let block = "title: t\ndetection:\n  sel: {a: 1}\n  condition: sel\n";
+        let flow = "{title: t, detection: {sel: {a: 1}, condition: sel}}\n";
+        let on = |source: &str| {
+            let at = source.rfind("sel")?;
+            hover(source, at + 1, Dialect::Standard)
+        };
+        let described = on(block);
+        assert!(
+            described
+                .as_deref()
+                .is_some_and(|text| text.contains("`a`")),
+            "{described:?}"
+        );
+        assert_eq!(on(flow), described);
+    }
+
+    #[test]
     fn an_attribute_lists_its_values_only_when_it_has_some() {
         assert_eq!(
             hovered("title").as_deref(),

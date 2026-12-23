@@ -516,7 +516,8 @@ fn extract(root: &Path, target: &Path, rev: &str) -> Result<(PathBuf, String)> {
     std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
     let mut archive = Command::new("git")
         .current_dir(root)
-        .args(["archive", "--format=tar", &sha])
+        // The commit's bytes: git archive converts line ends as a checkout does.
+        .args(["-c", "core.autocrlf=false", "archive", "--format=tar", &sha])
         .stdout(Stdio::piped())
         .spawn()
         .context("run git archive")?;
@@ -740,6 +741,8 @@ mod tests {
         std::fs::write(root.join("a.txt"), "one\n").unwrap();
         git(root, &["add", "a.txt"]);
         git(root, &["commit", "-q", "-m", "one"]);
+        // As Git for Windows is installed: it writes CRLF into the working tree.
+        git(root, &["config", "core.autocrlf", "true"]);
         // The working tree moves on; the commit's text is what is extracted.
         std::fs::write(root.join("a.txt"), "two\n").unwrap();
         let (dir, sha) = extract(root, target, "HEAD").unwrap();

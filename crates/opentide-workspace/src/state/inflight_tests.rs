@@ -1167,6 +1167,27 @@ fn put_displaced(record: &mut DeploymentRecord, platform: &str, list: Vec<serde_
         .insert("t".into(), list);
 }
 
+/// A list out of order and one that repeats a change are told apart, at the change after the
+/// one it is compared with.
+#[test]
+fn a_change_list_says_whether_it_repeats_or_is_out_of_order() {
+    let problem = |list: &[Change]| {
+        check_change_list(Path::new("/ws/r.json"), "changes.p.t", list, true)
+            .map_err(|error| error.message)
+    };
+    assert_eq!(problem(&[pr(1), pr(3), pr(4)]), Ok(()));
+    let unsorted = problem(&[pr(1), pr(3), pr(2)]).expect_err("out of order");
+    assert!(
+        unsorted.contains("changes.p.t[2] is out of order (sorted by platform, then number)"),
+        "{unsorted}"
+    );
+    let repeated = problem(&[pr(1), pr(3), pr(3)]).expect_err("repeated");
+    assert!(
+        repeated.contains("changes.p.t[2] repeats a change"),
+        "{repeated}"
+    );
+}
+
 #[test]
 #[expect(clippy::too_many_lines, reason = "a table of cases")]
 fn save_writes_what_load_reads_back_and_refuses_the_rest_before_writing() {
@@ -1507,6 +1528,49 @@ fn an_unreadable_record_is_an_error_only_for_a_run_that_records() {
         Some("7")
     );
     assert!(seen_sysdig(&fs, ws, UUID, "lab", false).unwrap().is_none());
+}
+
+/// A record's Sysdig binding says whether it names a tuning (sysdig-1.1,
+/// line 591); a `duplicates` entry is no binding, whatever it says, and no
+/// other platform's binding is one.
+#[test]
+fn record_bindings_flag_a_sysdig_tuning_binding_only() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+    record
+        .bind("sentinel_one", "lab", &ExternalId::Int(41), pr(9))
+        .unwrap();
+    let mut tuning = sysdig_bound("10", vec![]);
+    tuning.recorded.tuning = true;
+    record.bind_sysdig("lab", &tuning, pr(9)).unwrap();
+    record
+        .bind_sysdig("dev", &sysdig_bound("11", vec![]), pr(9))
+        .unwrap();
+    record
+        .duplicates
+        .entry("sysdig".to_owned())
+        .or_default()
+        .insert(
+            "lab".to_owned(),
+            vec![json!({"id": "12", "name": "Old", "policies": [], "tuning": true})],
+        );
+    record.save(&fs).unwrap();
+    let (ids, unusable) = record_bindings(&fs, ws);
+    let found: Vec<(&str, &str, bool)> = ids
+        .iter()
+        .map(|bound| (bound.platform.as_str(), bound.id.as_str(), bound.tuning))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("sentinel_one", "41", false),
+            ("sysdig", "11", false),
+            ("sysdig", "10", true),
+            ("sysdig", "12", false),
+        ]
+    );
+    assert!(unusable.is_empty());
 }
 
 /// Every id a record binds, with who binds it: a rule's bindings, Sysdig's

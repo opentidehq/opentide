@@ -26,6 +26,7 @@ use std::path::Path;
 
 use opentide_compile::Rule;
 use opentide_compile::config::Tenant as TenantTable;
+use opentide_compile::generate::inflight::object_version;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{Deployer, Retired, StagedDelete, TenantContext};
 use opentide_connectors::credentials::Mode as Resolve;
@@ -42,6 +43,8 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::result::{ExitCode, Status};
+mod named;
+
 use super::{Report, counted};
 use crate::env::Env;
 use crate::envelope::Failure;
@@ -105,15 +108,24 @@ pub struct Context<'a> {
     pub interrupted: &'a (dyn Fn() -> bool + Sync),
     /// The platforms' connectors.
     pub registry: &'a Registry,
+    /// Now: a change the forge did not answer, whose newest run is older
+    /// than `inflight_max_age`, counts as closed.
+    pub now: jiff::Timestamp,
 }
 
 /// One retirement's result, as the document and the log name it.
 struct Entry {
     platform: String,
     tenant: String,
+    /// The vendor id (a derived platform's address); a Splunk macro's
+    /// identity, which is its only id.
     id: String,
-    object_uuid: String,
-    held: Held,
+    /// The rule's uuid; `None` for a name-keyed entry, which has none.
+    object_uuid: Option<String>,
+    /// A name-keyed entry's key: `{kind, name, append}` or
+    /// `{app, name, arity}`.
+    key: Option<Json>,
+    held: &'static str,
     changes: Vec<u64>,
     /// `deleted`, `left` or `failed`.
     outcome: &'static str,
@@ -133,18 +145,15 @@ impl Entry {
             platform: retirement.platform.clone(),
             tenant: retirement.tenant.clone(),
             id: retirement.id.clone(),
-            object_uuid: uuid.to_owned(),
-            held: retirement.held,
+            object_uuid: Some(uuid.to_owned()),
+            key: None,
+            held: held_name(retirement.held),
             changes: retirement
                 .closed
                 .iter()
                 .map(|change| change.number)
                 .collect(),
-            outcome: match outcome {
-                Outcome::Deleted => "deleted",
-                Outcome::Left | Outcome::Unavailable => "left",
-                Outcome::Failed => "failed",
-            },
+            outcome: outcome_name(outcome),
             reason,
         }
     }
@@ -154,8 +163,7 @@ impl Entry {
             ("platform".to_owned(), Json::str(&self.platform)),
             ("tenant".to_owned(), Json::str(&self.tenant)),
             ("id".to_owned(), Json::str(&self.id)),
-            ("object_uuid".to_owned(), Json::str(&self.object_uuid)),
-            ("held".to_owned(), Json::str(held_name(self.held))),
+            ("held".to_owned(), Json::str(self.held)),
             (
                 "changes".to_owned(),
                 Json::Array(
@@ -167,6 +175,12 @@ impl Entry {
             ),
             ("outcome".to_owned(), Json::str(self.outcome)),
         ]);
+        if let Some(uuid) = &self.object_uuid {
+            members.insert("object_uuid".to_owned(), Json::str(uuid));
+        }
+        if let Some(key) = &self.key {
+            members.insert("key".to_owned(), key.clone());
+        }
         if let Some(reason) = &self.reason {
             let key = if self.outcome == "failed" {
                 "message"
@@ -187,14 +201,15 @@ impl Entry {
             .collect::<Vec<_>>()
             .join(",");
         let changes = changes.as_str();
+        let object_uuid = self.object_uuid.as_deref().unwrap_or_default();
         if self.outcome == "failed" {
             tracing::error!(
                 code = RETIRE_FAILED,
                 platform = self.platform,
                 tenant = self.tenant,
                 id = self.id,
-                object_uuid = self.object_uuid,
-                held = held_name(self.held),
+                object_uuid,
+                held = self.held,
                 change = changes,
                 cause = reason,
                 "{RETIRE_FAILED}"
@@ -204,8 +219,8 @@ impl Entry {
                 platform = self.platform,
                 tenant = self.tenant,
                 id = self.id,
-                object_uuid = self.object_uuid,
-                held = held_name(self.held),
+                object_uuid,
+                held = self.held,
                 change = changes,
                 outcome = self.outcome,
                 reason,
@@ -236,6 +251,14 @@ fn held_name(held: Held) -> &'static str {
         Held::Displaced => "displaced",
         Held::Duplicate => "duplicates",
         Held::Replaced => "replaced",
+    }
+}
+
+fn outcome_name(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Deleted => "deleted",
+        Outcome::Left | Outcome::Unavailable => "left",
+        Outcome::Failed => "failed",
     }
 }
 
@@ -416,11 +439,59 @@ fn forge_agrees(
     Ok(())
 }
 
-/// Whether *change* closed without merging: named with `--closed-unmerged`, or so
-/// reported by the forge (`--change-states`).
-fn closed(change: &Change, forge: Option<Forge>, numbers: &[u64], states: &ChangeStates) -> bool {
-    (forge == Some(change.forge) && numbers.contains(&change.number))
-        || states.ask(change) == Merged::Closed
+/// Whether *change* closed without merging: named with `--closed-unmerged`,
+/// reported so by the forge (`--change-states`), or, when the forge did not
+/// answer for it, gone stale: its newest run (*newest*) is older than
+/// *stale_before*, and the tip does not hold its rule at its version
+/// (*tip_version*), which would make it merged.
+fn closed(
+    change: &Change,
+    flagged: (Option<Forge>, &[u64]),
+    states: &ChangeStates,
+    stale: (&HashMap<(Forge, u64), jiff::Timestamp>, jiff::Timestamp),
+    tip_version: Option<u64>,
+) -> bool {
+    let (forge, numbers) = flagged;
+    let (newest, stale_before) = stale;
+    match states.ask(change) {
+        Merged::Closed => true,
+        Merged::MergedIntoDefault | Merged::Open => false,
+        Merged::Unknown => {
+            (forge == Some(change.forge) && numbers.contains(&change.number))
+                || (newest
+                    .get(&(change.forge, change.number))
+                    .is_some_and(|newest| *newest < stale_before)
+                    && tip_version
+                        .zip(change.version)
+                        .is_none_or(|(tip, version)| tip < version))
+        }
+    }
+}
+
+/// The instant before which a change's newest run is stale: *days*
+/// (`inflight_max_age`) before *now*. An age too large to subtract, as
+/// "never stale" is written, is the earliest instant: nothing is older.
+fn stale_before(now: jiff::Timestamp, days: u64) -> jiff::Timestamp {
+    let seconds = i64::try_from(days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+    now.checked_sub(jiff::SignedDuration::from_secs(seconds))
+        .unwrap_or(jiff::Timestamp::MIN)
+}
+
+/// The newest `recorded_at` of every change any of *records* lists; a time
+/// that does not read counts as now, so it never goes stale.
+fn newest_runs<'c>(
+    changes: impl IntoIterator<Item = &'c Change>,
+    now: jiff::Timestamp,
+) -> HashMap<(Forge, u64), jiff::Timestamp> {
+    let mut newest: HashMap<(Forge, u64), jiff::Timestamp> = HashMap::new();
+    for change in changes {
+        let at = change.recorded_at.parse().unwrap_or(now);
+        newest
+            .entry((change.forge, change.number))
+            .and_modify(|seen| *seen = (*seen).max(at))
+            .or_insert(at);
+    }
+    newest
 }
 
 /// Who binds an id: a shard, or a record, by its rule's UUID.
@@ -602,7 +673,20 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         )
     })?;
     let paths = record_paths(&root).map_err(|message| (super::COMMAND_FAILED, message))?;
-    let (mut owners, records, unread) = read_all(&root, &paths);
+    let (mut owners, records, mut unread) = read_all(&root, &paths);
+    let named = named::read(&root, &mut unread);
+    let tips = named::tips(&workspace, &owned, cx.env, &named);
+    let policy = opentide_connectors::drift::policy::Policy::load(
+        workspace.fs().as_ref(),
+        &workspace.configuration().folders,
+        &crate::plugins::plugin_ids(),
+    )
+    .map_err(|invalid| {
+        (
+            opentide_connectors::drift::policy::CODE,
+            format!("The drift policy is invalid: {invalid}"),
+        )
+    })?;
     let retiring = Retiring {
         compile: owned.context(workspace.index()),
         rules: rules_of(&workspace),
@@ -610,6 +694,24 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         forge,
         numbers: &args.closed_unmerged,
         states: &states,
+        newest: newest_runs(
+            records
+                .iter()
+                .flat_map(|record| record.changes.values())
+                .flat_map(|tenants| tenants.values().flatten())
+                .chain(named.changes()),
+            cx.now,
+        ),
+        // A change named on the command line is the event run's: no other
+        // change goes stale in it (staleness stands in for the forge on the
+        // schedule). An unread record already stops every delete, and may
+        // hold a newer run of a change: while one is, nothing is stale, so
+        // no change list is edited on staleness's strength either.
+        stale_before: if args.closed_unmerged.is_empty() && unread.is_empty() {
+            stale_before(cx.now, policy.inflight_max_age())
+        } else {
+            jiff::Timestamp::MIN
+        },
         derived: OnceCell::new(),
     };
     let mut tenants = Tenants {
@@ -625,6 +727,8 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
     for record in records {
         retiring.record(&record, &mut owners, &mut tenants, &mut ran);
     }
+    // After the rules: a macro their staging copies called is free then.
+    retiring.named(named, &tips, &mut tenants, &mut ran);
     Ok(ran)
 }
 
@@ -715,11 +819,53 @@ struct Retiring<'r> {
     forge: Option<Forge>,
     numbers: &'r [u64],
     states: &'r ChangeStates,
+    /// The newest run of every change the records list.
+    newest: HashMap<(Forge, u64), jiff::Timestamp>,
+    /// A change the forge did not answer whose newest run is before this is
+    /// stale: closed (`inflight_max_age`).
+    stale_before: jiff::Timestamp,
     /// What the tip derives on each tenant, read once, when first asked.
     derived: OnceCell<Result<super::deploy_send::Deployed, String>>,
 }
 
 impl Retiring<'_> {
+    /// The tip's version of the rule *uuid*: a stale change it holds is
+    /// merged, not closed.
+    fn tip_version(&self, uuid: &str) -> Option<u64> {
+        self.compile
+            .index
+            .get("rule", uuid)
+            .and_then(|object| object.root())
+            .map(object_version)
+            .and_then(|version| u64::try_from(version).ok())
+            .filter(|version| *version >= 1)
+    }
+
+    /// Whether the tip routes the rule *uuid* to *(platform, tenant)* in a
+    /// run of *strategy* ([`tip_routes`]); a tip whose rules do not all read
+    /// cannot tell.
+    fn routes(&self, uuid: &str, at: (&str, &str), strategy: StatusStrategy) -> Answer {
+        let rules = self.rules.as_ref().map_err(Clone::clone)?;
+        tip_routes(&self.compile, rules, uuid, at, &[strategy])
+    }
+
+    /// Whether *change* closed without merging ([`closed`]); a tip whose
+    /// rules do not all read decides no change stale.
+    fn closed(&self, change: &Change, tip_version: Option<u64>) -> bool {
+        let stale_before = if self.rules.is_ok() {
+            self.stale_before
+        } else {
+            jiff::Timestamp::MIN
+        };
+        closed(
+            change,
+            (self.forge, self.numbers),
+            self.states,
+            (&self.newest, stale_before),
+            tip_version,
+        )
+    }
+
     /// Plans *record*, sends its deletes, and writes what they leave; an
     /// error keeps the record as it is (`records_unread`).
     fn record(
@@ -732,7 +878,11 @@ impl Retiring<'_> {
         let uuid = record.object_uuid.as_str();
         let path = relative(self.root, &record.path);
         let planned = {
-            let is_closed = |change: &Change| closed(change, self.forge, self.numbers, self.states);
+            let tip_version = self.tip_version(uuid);
+            let is_closed = |change: &Change| self.closed(change, tip_version);
+            let targets = |platform: &str, tenant: &str| {
+                self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
+            };
             let release_tenant = |platform: &str, tenant: &str| -> Answer {
                 Ok(super::deploy_send::accepts_release(
                     opentide_compile::plan::tenants(
@@ -743,8 +893,7 @@ impl Retiring<'_> {
                 ))
             };
             let deploys = |platform: &str, tenant: &str| {
-                let rules = self.rules.as_ref().map_err(Clone::clone)?;
-                tip_deploys(&self.compile, rules, uuid, platform, tenant)
+                self.routes(uuid, (platform, tenant), StatusStrategy::Release)
             };
             let derives = |platform: &str, tenant: &str, address: &str| {
                 self.derives(platform, tenant, address)
@@ -754,6 +903,7 @@ impl Retiring<'_> {
             };
             let facts = Facts {
                 closed: &is_closed,
+                tip_targets: &targets,
                 release_tenant: &release_tenant,
                 tip_deploys: &deploys,
                 tip_derives: &derives,
@@ -877,20 +1027,22 @@ fn rules_of(workspace: &Workspace) -> Result<Vec<Rule>, String> {
         .collect()
 }
 
-/// Whether the tip deploys the rule *uuid* on *tenant* of *platform*: it
-/// holds the rule with a block for the platform whose status maps to a
-/// strategy a `RELEASE` run routes to that tenant.
+/// Whether the tip routes the rule *uuid* to *tenant* of *platform* in a run
+/// of the strategies *run*: it holds the rule with a block for the platform
+/// whose status maps to a strategy such a run routes to that tenant
+/// (`[RELEASE]`: the tip deploys it there; `[PREVIEW]`: it still targets a
+/// `PREVIEW`-only tenant).
 ///
 /// # Errors
 ///
 /// The rule's status maps to no strategy: the caller cannot tell, and fails
 /// closed.
-fn tip_deploys(
+fn tip_routes(
     compile: &opentide_compile::Context<'_>,
     rules: &[Rule],
     uuid: &str,
-    platform: &str,
-    tenant: &str,
+    (platform, tenant): (&str, &str),
+    run: &[StatusStrategy],
 ) -> Answer {
     for rule in rules.iter().filter(|rule| rule.uuid == uuid) {
         let Some(block) = rule.block(platform) else {
@@ -906,18 +1058,36 @@ fn tip_deploys(
             .iter()
             .map(opentide_compile::plan::Tenant::from_config)
             .collect();
-        let reached = opentide_compile::plan::rule_tenants(
-            &routed,
-            block,
-            strategy,
-            &[StatusStrategy::Release],
-            false,
-        );
+        // As the generated pipelines' runs route it: they never pass
+        // `--wide`, which would take a rule of any status.
+        let reached = opentide_compile::plan::rule_tenants(&routed, block, strategy, run, false);
         if reached.iter().any(|reached| reached.name == tenant) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// What the platform is asked to delete for *retirement*, a copy of the rule
+/// *uuid*: the marker requirement, and the `name` and `tuning` its binding
+/// records (Sysdig's; a bare id records neither).
+fn staged_delete(retirement: &retire::Retirement, uuid: &str) -> StagedDelete {
+    let request = if retirement.marker_required {
+        StagedDelete::new(&retirement.id, uuid)
+    } else {
+        StagedDelete::displaced(&retirement.id, uuid)
+    };
+    let binding = &retirement.binding;
+    let request = request.tuning(
+        binding
+            .get("tuning")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or_default(),
+    );
+    match binding.get("name").and_then(serde_json::Value::as_str) {
+        Some(name) => request.named(name),
+        None => request,
+    }
 }
 
 /// The tenants the run opened, each begun once, or why it could not be.
@@ -950,26 +1120,11 @@ impl Tenants<'_> {
         if (self.cx.interrupted)() {
             return (Outcome::Failed, Some("interrupted".to_owned()));
         }
-        let key = (platform.to_owned(), retirement.tenant.clone());
-        if !self.opened.contains_key(&key) {
-            let opened = self.open(compile, deployer, platform, &retirement.tenant);
-            self.opened.insert(key.clone(), opened);
-        }
-        let (tenant, http) = match self.opened.get(&key) {
-            Some(Ok(opened)) => opened,
-            Some(Err(why)) => return (Outcome::Failed, Some(why.clone())),
-            None => return (Outcome::Failed, Some("not opened".to_owned())),
+        let cx = match self.connect(compile, deployer, platform, &retirement.tenant) {
+            Ok(cx) => cx,
+            Err(why) => return (Outcome::Failed, Some(why)),
         };
-        let request = if retirement.marker_required {
-            StagedDelete::new(&retirement.id, uuid)
-        } else {
-            StagedDelete::displaced(&retirement.id, uuid)
-        };
-        let cx = TenantContext {
-            tenant,
-            http,
-            cancel: &self.cancel,
-        };
+        let request = staged_delete(retirement, uuid);
         match opentide_connectors::runtime::block_on(deployer.retire_staged(cx, &request)) {
             Ok(Ok(Retired::Deleted | Retired::Gone)) => (Outcome::Deleted, None),
             Ok(Ok(Retired::Left(reason))) => (Outcome::Left, Some(reason)),
@@ -981,17 +1136,46 @@ impl Tenants<'_> {
             Ok(Err(error)) => {
                 let message = error.to_string();
                 if error.scope == opentide_connectors::connector::DeployScope::Tenant {
-                    // The tenant's failure: its other copies fail the same way.
-                    if let Some(opened) = self
-                        .opened
-                        .get_mut(&(platform.to_owned(), retirement.tenant.clone()))
-                    {
-                        *opened = Err(message.clone());
-                    }
+                    self.fail(platform, &retirement.tenant, &message);
                 }
                 (Outcome::Failed, Some(message))
             }
             Err(error) => (Outcome::Failed, Some(error.to_string())),
+        }
+    }
+
+    /// The connection to *tenant* of *platform*, opened and begun the first
+    /// time it is asked for; why it cannot be.
+    fn connect(
+        &mut self,
+        compile: &opentide_compile::Context<'_>,
+        deployer: &dyn Deployer,
+        platform: &str,
+        tenant: &str,
+    ) -> Result<TenantContext<'_>, String> {
+        let key = (platform.to_owned(), tenant.to_owned());
+        if !self.opened.contains_key(&key) {
+            let opened = self.open(compile, deployer, platform, tenant);
+            self.opened.insert(key.clone(), opened);
+        }
+        match self.opened.get(&key) {
+            Some(Ok((tenant, http))) => Ok(TenantContext {
+                tenant,
+                http,
+                cancel: &self.cancel,
+            }),
+            Some(Err(why)) => Err(why.clone()),
+            None => Err("not opened".to_owned()),
+        }
+    }
+
+    /// Records the tenant's failure: its other copies fail the same way.
+    fn fail(&mut self, platform: &str, tenant: &str, message: &str) {
+        if let Some(opened) = self
+            .opened
+            .get_mut(&(platform.to_owned(), tenant.to_owned()))
+        {
+            *opened = Err(message.to_owned());
         }
     }
 
@@ -1033,5 +1217,71 @@ impl Tenants<'_> {
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())?;
         Ok((opened, http))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_max_age_too_large_to_subtract_is_never_stale() {
+        let now: jiff::Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
+        assert_eq!(stale_before(now, u64::MAX), jiff::Timestamp::MIN);
+        assert_eq!(
+            stale_before(now, 9_223_372_036_854_775_807),
+            jiff::Timestamp::MIN
+        );
+        assert_eq!(
+            stale_before(now, 14),
+            "2026-12-08T12:00:00Z".parse().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_recorded_at_that_does_not_read_counts_as_now() {
+        use opentide_workspace::MemoryFs;
+        use opentide_workspace::state::shard::ExternalId;
+        let now: jiff::Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
+        let mut record = DeploymentRecord::load(
+            &MemoryFs::new(),
+            Path::new("/ws"),
+            "00000000-0000-4000-8003-000000000041",
+        )
+        .unwrap();
+        let change = |number: u64, recorded_at: &str| Change {
+            forge: Forge::GitHub,
+            number,
+            url: format!("https://example.test/{number}"),
+            version: Some(1),
+            recorded_at: recorded_at.to_owned(),
+            merged: false,
+        };
+        for (tenant, held) in [
+            ("a", change(41, "not a time")),
+            ("b", change(42, "2026-11-01T10:15:00Z")),
+            ("c", change(42, "2026-11-02T10:15:00+00:00")),
+        ] {
+            record
+                .bind(
+                    "graylog",
+                    tenant,
+                    &ExternalId::Text("0123456789abcdef01234567".into()),
+                    held,
+                )
+                .unwrap();
+        }
+        let newest = newest_runs(
+            record
+                .changes
+                .values()
+                .flat_map(|tenants| tenants.values().flatten()),
+            now,
+        );
+        assert_eq!(newest[&(Forge::GitHub, 41)], now);
+        assert_eq!(
+            newest[&(Forge::GitHub, 42)],
+            "2026-11-02T10:15:00Z".parse().unwrap()
+        );
     }
 }

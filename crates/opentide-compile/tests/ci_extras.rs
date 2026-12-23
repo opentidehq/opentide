@@ -817,6 +817,18 @@ fn the_github_staging_cleanup_runs_for_closed_unmerged_pull_requests() {
             .collect::<Vec<_>>(),
         ["closed"]
     );
+    // Only a pull request into the default branch: one closed into another
+    // branch (a stacked pull request) is left to the schedule's answers.
+    assert_eq!(
+        on.get("pull_request")
+            .and_then(|event| event.get("branches"))
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(Json::as_str)
+            .collect::<Vec<_>>(),
+        ["main"]
+    );
     assert!(on.get("schedule").is_some() && on.get("push").is_none());
     let permissions = root.get("permissions").unwrap();
     assert_eq!(
@@ -908,12 +920,25 @@ fn the_gitlab_and_azure_staging_cleanups_run_on_a_schedule() {
         job.get("environment").and_then(Json::as_str),
         Some("staging")
     );
-    let script = steps(job)
+    // The retire's step, then the publish's, which pushes.
+    let scripts: Vec<&str> = steps(job)
         .iter()
         .filter_map(|step| step.get("script").and_then(Json::as_str))
-        .find(|script| script.contains("retire-staging"))
+        .collect();
+    let retire = scripts
+        .iter()
+        .position(|script| script.contains("opentide deploy retire-staging"))
         .unwrap();
-    assert!(script.contains("opentide_push HEAD:main"), "{script}");
+    assert!(
+        !scripts[retire].contains("opentide_push"),
+        "{}",
+        scripts[retire]
+    );
+    assert!(
+        scripts[retire + 1].contains("opentide_push HEAD:main"),
+        "{}",
+        scripts[retire + 1]
+    );
 
     for provider in [Provider::GitHub, Provider::Azure, Provider::GitLab] {
         let mut options = self::options(provider);
@@ -921,4 +946,417 @@ fn the_gitlab_and_azure_staging_cleanups_run_on_a_schedule() {
         assert!(render_cleanup(&options).unwrap().is_none());
         assert!(!render(&options).unwrap().contains("staging_cleanup"));
     }
+}
+
+/// The cleanup deletes what the default branch's tip no longer defines, so it
+/// runs on that tip, with its history, on every provider: never on a pull
+/// request's merge ref, and on GitLab never in a merge-request or push
+/// pipeline.
+#[test]
+fn every_staging_cleanup_runs_on_the_default_branch_tip() {
+    let tip = "git checkout -q --detach \"refs/remotes/origin/main\"";
+    let script = |job: &Json| {
+        steps(job)
+            .iter()
+            .filter_map(|step| step.get("run").or_else(|| step.get("script")))
+            .filter_map(Json::as_str)
+            .collect::<String>()
+    };
+
+    let (_, text) = render_cleanup(&self::options(Provider::GitHub))
+        .unwrap()
+        .unwrap();
+    let github = data(&text);
+    let job = github
+        .get("jobs")
+        .and_then(|jobs| jobs.get("staging_cleanup"))
+        .unwrap();
+    let checkout = steps(job)
+        .iter()
+        .find(|step| {
+            step.get("uses")
+                .and_then(Json::as_str)
+                .is_some_and(|uses| uses.starts_with("actions/checkout@"))
+        })
+        .and_then(|step| step.get("with"))
+        .unwrap();
+    assert_eq!(checkout.get("ref").and_then(Json::as_str), Some("main"));
+    assert_eq!(checkout.get("fetch-depth").and_then(Json::as_i64), Some(0));
+    assert!(!text.contains("refs/pull/"), "{text}");
+    assert!(script(job).contains(tip), "{text}");
+
+    let (_, text) = render_cleanup(&self::options(Provider::Azure))
+        .unwrap()
+        .unwrap();
+    let azure = data(&text);
+    let job = &azure.get("jobs").and_then(Json::as_array).unwrap()[0];
+    let checkout = steps(job)
+        .iter()
+        .find(|step| step.get("checkout").is_some())
+        .unwrap();
+    assert_eq!(checkout.get("fetchDepth").and_then(Json::as_i64), Some(0));
+    assert!(script(job).contains(tip), "{text}");
+
+    let gitlab = data(&render(&self::options(Provider::GitLab)).unwrap());
+    let cleanup = gitlab.get("staging_cleanup").unwrap();
+    assert_eq!(
+        cleanup
+            .get("variables")
+            .and_then(|variables| variables.get("GIT_DEPTH"))
+            .and_then(Json::as_str),
+        Some("0")
+    );
+    let script = cleanup
+        .get("script")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect::<String>();
+    assert!(
+        script.contains("git checkout -q --detach \"refs/remotes/origin/$CI_DEFAULT_BRANCH\""),
+        "{script}"
+    );
+    // Its one rule admits a schedule or a run from the UI alone: a
+    // merge-request or push pipeline matches no rule, so the job is not in it.
+    let rules = cleanup.get("rules").and_then(Json::as_array).unwrap();
+    assert_eq!(rules.len(), 1);
+    let rule = rules[0].get("if").and_then(Json::as_str).unwrap();
+    assert!(
+        rule.starts_with(
+            "($CI_PIPELINE_SOURCE == \"schedule\" || $CI_PIPELINE_SOURCE == \"web\") && "
+        ),
+        "{rule}"
+    );
+    assert!(
+        !rule.contains("merge_request") && !rule.contains("push"),
+        "{rule}"
+    );
+    assert_eq!(rules[0].get("when"), None);
+}
+/// The markers' reset, first in a staging or production job.
+const RESET: &str = "rm -f \"$(git rev-parse --git-path opentide-record-base)\" \"$(git rev-parse --git-path opentide-deploy-started)\" \"$(git rev-parse --git-path opentide-publish-done)\" \"$(git rev-parse --git-path opentide-writeback-done)\"";
+
+/// The deploy's marker, immediately before it.
+const STARTED: &str = "touch \"$(git rev-parse --git-path opentide-deploy-started)\"";
+
+/// The staging job publishes its inflight records whenever its deploy
+/// started, a failed, cancelled or timed-out deploy included (CI
+/// requirement 9): GitHub's publish step runs `always()` once the deploy
+/// step ran, Azure's once the deploy set `OPENTIDE_DEPLOY_STARTED`, GitLab's
+/// `after_script` once the deploy started and its publish never finished.
+/// A fork's pull request does not deploy at all.
+#[test]
+fn the_staging_job_publishes_whenever_its_deploy_started() {
+    let github = data(&render(&self::options(Provider::GitHub)).unwrap());
+    let job = github
+        .get("jobs")
+        .and_then(|jobs| jobs.get("deploy_staging"))
+        .unwrap();
+    let guard = job.get("if").and_then(Json::as_str).unwrap();
+    assert!(
+        guard.contains("github.event.pull_request.head.repo.full_name == github.repository"),
+        "{guard}"
+    );
+    let named = |name: &str| {
+        steps(job)
+            .iter()
+            .find(|step| step.get("name").and_then(Json::as_str) == Some(name))
+            .unwrap()
+    };
+    let deploy = named("Deploy staging to reviewed tenants");
+    assert_eq!(deploy.get("id").and_then(Json::as_str), Some("deploy"));
+    // The markers an earlier job left go first; the overlay's commit is kept
+    // once the overlay completed; the deploy's marker goes immediately before
+    // it.
+    let lines: Vec<&str> = deploy
+        .get("run")
+        .and_then(Json::as_str)
+        .unwrap()
+        .lines()
+        .collect();
+    assert_eq!(lines[0], RESET, "{lines:?}");
+    let base = lines
+        .iter()
+        .position(|line| line.contains("> \"$(git rev-parse --git-path opentide-record-base)\""))
+        .unwrap();
+    assert_eq!(lines[base - 1], "done", "{lines:?}");
+    let deployed = lines
+        .iter()
+        .position(|line| line.starts_with("opentide deploy --strategy PREVIEW"))
+        .unwrap();
+    assert_eq!(lines[deployed - 1], STARTED, "{lines:?}");
+    let publish = named("Publish the inflight records");
+    assert_eq!(
+        publish.get("if").and_then(Json::as_str),
+        Some("${{ always() && steps.deploy.outcome != 'skipped' }}")
+    );
+    let run = publish.get("run").and_then(Json::as_str).unwrap();
+    assert!(run.contains("trap opentide_records_exit EXIT"), "{run}");
+    assert!(
+        run.contains("if [ ! -f \"$(git rev-parse --git-path opentide-deploy-started)\" ]; then"),
+        "{run}"
+    );
+    assert!(
+        run.contains(
+            "git push origin \"$record_commit:refs/opentide/deployment-state/$record_commit\""
+        ),
+        "{run}"
+    );
+
+    let azure = render(&self::options(Provider::Azure)).unwrap();
+    let at = azure
+        .find("displayName: Publish the inflight records\n                  condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))")
+        .unwrap();
+    let started = azure
+        .find(&format!("##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true\"\n                    {STARTED}\n                    opentide deploy --strategy PREVIEW"))
+        .unwrap();
+    // Before the `[skip deploy]` guard, which can end the step.
+    assert!(azure.contains(&format!(
+        "{RESET}\n                    commit=\"${{SYSTEM_PULLREQUEST_SOURCECOMMITID"
+    )));
+    assert!(started < at);
+
+    let gitlab = data(&render(&self::options(Provider::GitLab)).unwrap());
+    let staging = gitlab.get("deploy_staging").unwrap();
+    for job in [staging, gitlab.get("deploy_production").unwrap()] {
+        let first = job
+            .get("before_script")
+            .and_then(Json::as_array)
+            .and_then(|lines| lines.first())
+            .and_then(Json::as_str);
+        assert_eq!(
+            first,
+            Some(
+                "rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done"
+            )
+        );
+    }
+    let after = staging
+        .get("after_script")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect::<String>();
+    assert!(
+        after.starts_with(
+            "if [ -f \"$(git rev-parse --git-path opentide-deploy-started)\" ] && [ ! -f \"$(git rev-parse --git-path opentide-publish-done)\" ]; then"
+        ),
+        "{after}"
+    );
+    assert!(after.contains("trap opentide_records_exit EXIT"), "{after}");
+}
+
+/// GitLab's schedules: without `--drift`, only the staging cleanup's
+/// pipeline (`OPENTIDE_STAGING_CLEANUP`) is kept from the deploy jobs, so
+/// another schedule of the user's still runs the pipeline; with `--drift`
+/// every schedule is. Each variable a rule reads is declared, `"false"`
+/// (glint GL032), and the cleanup runs in a `staging/*` environment that
+/// records no deployment, and publishes after a cancel.
+#[test]
+fn gitlab_schedules_start_only_their_own_jobs() {
+    let never = |document: &Json, job: &str| -> Vec<String> {
+        document
+            .get(job)
+            .and_then(|job| job.get("rules"))
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter(|rule| rule.get("when").and_then(Json::as_str) == Some("never"))
+            .filter_map(|rule| rule.get("if").and_then(Json::as_str))
+            .map(str::to_owned)
+            .collect()
+    };
+    let workflow_never = |document: &Json| -> usize {
+        document
+            .get("workflow")
+            .and_then(|workflow| workflow.get("rules"))
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter(|rule| {
+                rule.get("if").and_then(Json::as_str) == Some("$CI_PIPELINE_SOURCE == \"schedule\"")
+                    && rule.get("when").and_then(Json::as_str) == Some("never")
+            })
+            .count()
+    };
+    let variable = |document: &Json, name: &str| {
+        document
+            .get("variables")
+            .and_then(|variables| variables.get(name))
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+    };
+
+    let staging = data(&render(&self::options(Provider::GitLab)).unwrap());
+    assert_eq!(workflow_never(&staging), 0);
+    assert_eq!(
+        never(&staging, "deploy_production")[0],
+        "$OPENTIDE_STAGING_CLEANUP == \"true\""
+    );
+    assert_eq!(
+        variable(&staging, "OPENTIDE_STAGING_CLEANUP").as_deref(),
+        Some("false")
+    );
+    assert_eq!(variable(&staging, "OPENTIDE_DRIFT"), None);
+    let cleanup = staging.get("staging_cleanup").unwrap();
+    let environment = cleanup.get("environment").unwrap();
+    assert_eq!(
+        environment.get("name").and_then(Json::as_str),
+        Some("staging/cleanup")
+    );
+    assert_eq!(
+        environment.get("action").and_then(Json::as_str),
+        Some("prepare")
+    );
+    let after = cleanup
+        .get("after_script")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect::<String>();
+    assert!(
+        after.contains("The job stopped after the staging cleanup started"),
+        "{after}"
+    );
+    assert!(
+        after.contains("git commit -q -m \"ci: staging cleanup [skip ci]\""),
+        "{after}"
+    );
+
+    let mut options = self::options(Provider::GitLab);
+    options.drift = true;
+    let drift = data(&render(&options).unwrap());
+    assert_eq!(workflow_never(&drift), 1);
+    assert_eq!(
+        never(&drift, "deploy_production")[0],
+        "$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\" || $OPENTIDE_STAGING_CLEANUP == \"true\""
+    );
+    assert_eq!(variable(&drift, "OPENTIDE_DRIFT").as_deref(), Some("false"));
+
+    options.staging = false;
+    let alone = data(&render(&options).unwrap());
+    assert_eq!(
+        never(&alone, "deploy_production")[0],
+        "$CI_PIPELINE_SOURCE == \"schedule\" || $OPENTIDE_DRIFT == \"true\""
+    );
+    assert_eq!(variable(&alone, "OPENTIDE_STAGING_CLEANUP"), None);
+}
+
+/// The staging cleanup publishes the records it changed whenever its
+/// retire started (CI requirement 9), as the staging job does: GitHub's and
+/// Azure's publish is a step of its own after the retire's.
+#[test]
+fn the_staging_cleanup_publishes_whenever_its_retire_started() {
+    let (_, github) = render_cleanup(&self::options(Provider::GitHub))
+        .unwrap()
+        .unwrap();
+    let github = data(&github);
+    let job = github
+        .get("jobs")
+        .and_then(|jobs| jobs.get("staging_cleanup"))
+        .unwrap();
+    let named = |name: &str| {
+        steps(job)
+            .iter()
+            .find(|step| step.get("name").and_then(Json::as_str) == Some(name))
+            .unwrap()
+    };
+    let retire = named("Delete closed pull requests' staging copies");
+    assert_eq!(retire.get("id").and_then(Json::as_str), Some("retire"));
+    // The markers an earlier job left go first; the retire's marker goes
+    // immediately before it, after the checkout of the tip.
+    let lines: Vec<&str> = retire
+        .get("run")
+        .and_then(Json::as_str)
+        .unwrap()
+        .lines()
+        .collect();
+    assert_eq!(lines[0], RESET, "{lines:?}");
+    let retired = lines
+        .iter()
+        .position(|line| line.starts_with("opentide deploy retire-staging"))
+        .unwrap();
+    assert_eq!(lines[retired - 1], STARTED, "{lines:?}");
+    let publish = named("Publish the inflight records");
+    assert_eq!(
+        publish.get("if").and_then(Json::as_str),
+        Some("${{ always() && steps.retire.outcome != 'skipped' }}")
+    );
+    let run = publish.get("run").and_then(Json::as_str).unwrap();
+    assert!(run.contains("trap opentide_records_exit EXIT"), "{run}");
+    assert!(
+        run.contains("git commit -q -m \"ci: staging cleanup [skip ci]\""),
+        "{run}"
+    );
+
+    let (_, azure) = render_cleanup(&self::options(Provider::Azure))
+        .unwrap()
+        .unwrap();
+    let started = azure
+        .find(&format!("echo \"##vso[task.setvariable variable=OPENTIDE_RETIRE_STARTED]true\"\n                {STARTED}\n                opentide deploy retire-staging"))
+        .unwrap();
+    assert!(azure.contains(&format!("set -e\n                {RESET}\n")));
+    let publish = azure
+        .find("displayName: Publish the inflight records\n              condition: and(always(), eq(variables['OPENTIDE_RETIRE_STARTED'], 'true'))")
+        .unwrap();
+    assert!(started < publish);
+
+    let gitlab = data(&render(&self::options(Provider::GitLab)).unwrap());
+    let first = gitlab
+        .get("staging_cleanup")
+        .and_then(|job| job.get("before_script"))
+        .and_then(Json::as_array)
+        .and_then(|lines| lines.first())
+        .and_then(Json::as_str);
+    assert_eq!(
+        first,
+        Some(
+            "rm -f .git/opentide-record-base .git/opentide-deploy-started .git/opentide-publish-done .git/opentide-writeback-done"
+        )
+    );
+}
+
+/// The GitHub staging cleanup maps the tenants' secrets into its retire step
+/// alone: the checkout, the install and the publish never see them, nor
+/// does the job's environment.
+#[test]
+fn the_github_staging_cleanup_gives_the_secrets_to_its_retire_alone() {
+    let mut options = options(Provider::GitHub);
+    options.credentials = IndexMap::from([(
+        "sentinel".to_owned(),
+        vec!["AZURE_CLIENT_SECRET".to_owned()],
+    )]);
+    let (_, text) = render_cleanup(&options).unwrap().unwrap();
+    assert!(text.contains("secrets.AZURE_CLIENT_SECRET"), "{text}");
+    let root = data(&text);
+    let job = root
+        .get("jobs")
+        .and_then(|jobs| jobs.get("staging_cleanup"))
+        .unwrap();
+    assert!(job.get("env").is_none(), "{text}");
+    let holds = |step: &Json| {
+        step.get("env")
+            .and_then(|env| env.get("AZURE_CLIENT_SECRET"))
+            .is_some()
+    };
+    let holding: Vec<_> = steps(job)
+        .iter()
+        .filter(|step| holds(step))
+        .map(|step| step.get("id").and_then(Json::as_str).unwrap_or_default())
+        .collect();
+    assert_eq!(holding, ["retire"], "{text}");
+    let retire = steps(job)
+        .iter()
+        .find(|step| step.get("id").and_then(Json::as_str) == Some("retire"))
+        .unwrap();
+    assert_eq!(
+        retire
+            .get("env")
+            .and_then(|env| env.get("GITHUB_TOKEN"))
+            .and_then(Json::as_str),
+        Some("${{ github.token }}")
+    );
 }

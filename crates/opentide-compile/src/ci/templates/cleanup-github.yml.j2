@@ -7,8 +7,17 @@
 [[ cleanup_header ]]name: opentide staging cleanup
 
 # A pull request closed without merging: its staging copies are deleted.
-# Every day, and by hand: every copy no open or merged pull request holds,
-# and every id a record lists under displaced or duplicates, is deleted.
+# Every day, and by hand: GitHub is asked which recorded pull requests
+# merged, are open or closed (opentide deploy change-states), and the copies
+# of those closed without merging are deleted, with every id a record lists
+# under displaced or duplicates. An open pull request with no run for
+# inflight_max_age (14 days by default), whose versions are not on the
+# default branch, counts as closed: its copies are deleted and its next run
+# deploys them again (raise inflight_max_age to wait longer). GitHub's answer
+# comes first: a pull request it answers open is never retired. A
+# PREVIEW-only tenant's copies the default branch no longer holds are pruned
+# too. Records keyed by name (Falco definitions, Splunk macros) are not read
+# yet (#4383).
 on:
   pull_request:
     types:
@@ -45,12 +54,6 @@ jobs:
       group: opentide-deploy-staging
       cancel-in-progress: false
       queue: max
-{% if credentials %}
-    env:
-{% for name in credentials %}
-      [[ name | scalar(6) ]]: ${{ secrets.[[ name ]] }}
-{% endfor %}
-{% endif %}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -60,12 +63,26 @@ jobs:
         with:
           python-version: "[[ python ]]"
       - run: [[ pip ]]
-      - name: Delete closed pull requests' staging copies and publish the records
+      - name: Delete closed pull requests' staging copies
+        id: retire
+        # The tenants' secrets reach this step alone: the checkout, the
+        # install and the publish never see them.
         env:
           CLOSED_UNMERGED: ${{ github.event.pull_request.number }}
           GITHUB_TOKEN: ${{ github.token }}
+{% for name in credentials %}
+          [[ name | scalar(10) ]]: ${{ secrets.[[ name ]] }}
+{% endfor %}
         run: |
-          [[ identity | indent(10) ]]
+          [[ sh.reset_markers() ]]
           [[ sh.cleanup_tip(branch) | indent(10) ]]
           [[ sh.ask_forge('[ -z "$CLOSED_UNMERGED" ]') | indent(10) ]]
-          [[ sh.deploy_then_publish(staging_retire ~ '${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"}', 'git push origin "HEAD:' ~ branch ~ '"', "git fetch origin " ~ branch, "The staging cleanup", "ci: staging cleanup [skip ci]") | indent(10) ]]
+          [[ sh.deploy_started() ]]
+          [[ staging_retire ]]${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"}
+      # A retire that failed, was cancelled or timed out still publishes the
+      # records it changed (CI requirement 9).
+      - name: Publish the inflight records
+        if: ${{ always() && steps.retire.outcome != 'skipped' }}
+        run: |
+          [[ identity | indent(10) ]]
+          [[ sh.publish_records('git push origin "HEAD:' ~ branch ~ '"', "git fetch origin " ~ branch, 'git push origin "$record_commit:refs/opentide/deployment-state/$record_commit"', "ci: staging cleanup [skip ci]") | indent(10) ]]

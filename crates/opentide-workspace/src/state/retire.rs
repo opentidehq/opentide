@@ -181,6 +181,11 @@ pub struct Facts<'f> {
     /// holds the rule with a block whose status a `RELEASE` run deploys
     /// there.
     pub tip_deploys: &'f dyn Fn(&str, &str) -> Answer,
+    /// Whether the tip holds this record's rule with a block whose status a
+    /// `PREVIEW` run routes to `(platform, tenant)`: asked only of a
+    /// `PREVIEW`-only tenant, whose binding no open change lists (its own
+    /// prune).
+    pub tip_targets: &'f dyn Fn(&str, &str) -> Answer,
     /// Whether the tip deploys the address `(platform, tenant, address)` on a
     /// platform that keeps no id, whichever rule derives it.
     pub tip_derives: &'f dyn Fn(&str, &str, &str) -> Answer,
@@ -217,7 +222,7 @@ fn without_replaces(mut binding: Value) -> Value {
 /// The rule a Sysdig binding *binding* replaces, as a binding of its own
 /// (its `id`, no policies, since the record never knew them, and its `name`
 /// and `tuning` when the binding gives them).
-fn replaced(binding: &Value) -> Option<(String, Value)> {
+pub(super) fn replaced(binding: &Value) -> Option<(String, Value)> {
     let id = binding.get("replaces").and_then(Value::as_str)?.to_owned();
     let mut object = serde_json::Map::new();
     object.insert("id".to_owned(), Value::String(id.clone()));
@@ -296,6 +301,17 @@ fn guarded(
     (facts.tip_deploys)(platform, tenant)
 }
 
+/// Whether a binding of *platform*'s *tenant* that only merged changes hold
+/// is pruned: the tenant accepts only `PREVIEW`, and the tip holds the rule
+/// without a block a `PREVIEW` run routes there. A tenant that accepts
+/// `RELEASE` keeps it: the fold takes it.
+fn pruned(facts: &Facts<'_>, platform: &str, tenant: &str) -> Answer {
+    if (facts.release_tenant)(platform, tenant)? {
+        return Ok(false);
+    }
+    Ok(!(facts.tip_targets)(platform, tenant)?)
+}
+
 /// Plans the retire of *record*, the inflight id record of the rule whose
 /// shard is *shard*, as *facts* say. *shard* is the rule's shard at the
 /// fetched default-branch tip, as every fact is.
@@ -348,10 +364,19 @@ pub fn plan(
                     .filter(|change| change.merged && (facts.closed)(change))
                     .map(|change| (platform.clone(), tenant.clone(), change.clone())),
             );
-            if closed.is_empty() {
+            // A `PREVIEW`-only tenant's own prune (deployment-state, "Closed
+            // without merging", step 5): a binding only merged changes hold,
+            // whose rule the tip no longer routes there.
+            let id = record.get(platform, tenant).unwrap_or_default();
+            let pruned = !kept.is_empty()
+                && kept.iter().all(|change| change.merged)
+                && pruned(facts, platform, tenant)
+                    .map_err(|why| unread(record, (platform, tenant, id), why))?;
+            if closed.is_empty() && !pruned {
                 continue;
             }
-            if !kept.is_empty() {
+            let closed = if pruned { list.clone() } else { closed };
+            if !kept.is_empty() && !pruned {
                 if let Some(held) = next
                     .changes
                     .get_mut(platform)

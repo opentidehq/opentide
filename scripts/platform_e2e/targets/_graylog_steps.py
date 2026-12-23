@@ -335,8 +335,13 @@ def filter_fields(run: Any) -> None:
         run.expect(
             raw.get("description")
             == "Line one of the description, and a third."
-            + ("" if lib.takes_tags(version) else "\n\nATT&CK: T1218.005, TA0005"),
-            "the description's white space is collapsed (ATT&CK ids follow below 7.2)",
+            + (
+                ""
+                if lib.takes_tags(version)
+                else f"\n\nATT&CK: T1218.005, TA0005{lib.marker_line(rule.uuid)}"
+            ),
+            "the description's white space is collapsed (ATT&CK ids, then the marker, follow below"
+            " 7.2)",
             description=raw.get("description"),
         )
         run.expect(raw.get("priority") == 4, "the block's priority (Critical) beats the severity")
@@ -953,8 +958,9 @@ def tags_and_attack(run: Any) -> None:
                 run.expect(
                     raw.get("description", "").endswith(
                         "ATT&CK: T1059.001, T1566.001, TA0001, TA0002"
+                        + lib.marker_line(tagged.uuid)
                     ),
-                    "the ATT&CK ids close the description below 7.2",
+                    "the ATT&CK ids, then the marker, close the description below 7.2",
                     description=raw.get("description"),
                 )
                 template = (
