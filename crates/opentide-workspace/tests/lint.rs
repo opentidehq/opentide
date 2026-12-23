@@ -1783,8 +1783,8 @@ mod lint {
 
     /// #1233: lint parses each object file once. The queries check gets the
     /// tree lint read the file into, through [`lint`] and through
-    /// [`Workspace::lint`] (which reads the files as `lint` does); a file
-    /// that does not parse is not checked.
+    /// [`Workspace::lint`] (which reads the workspace's own parse, not the
+    /// disk again); a file that does not parse is not checked.
     #[test]
     fn the_queries_check_reads_the_parse_lint_made() {
         let fs = Arc::new(workspace());
@@ -1819,6 +1819,11 @@ mod lint {
             },
         )
         .unwrap();
+        workspace.lint(None, &options);
+        assert_eq!(sorted(&check), expected);
+        // A second read of the disk would find this file broken, and not
+        // hand it to the check.
+        fs.write("/ws/objects/rules/a.yaml", "name: [unclosed\n");
         workspace.lint(None, &options);
         assert_eq!(sorted(&check), expected);
     }
