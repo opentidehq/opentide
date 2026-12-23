@@ -976,3 +976,97 @@ fn a_name_keyed_state_refuses_pull_request_creates_only_when_it_does_not_adopt()
     );
     assert!(name_keyed_refusals(&[]).is_empty());
 }
+
+/// The built-in platforms that adopt by marker but whose connector cannot yet
+/// retire a closed pull request's staging copy ([`retires_staged`]), each with
+/// the change that adds it. Delete an entry when that change merges, and this
+/// constant once it is empty: [`every_adopting_platform_retires_its_staging_copies`]
+/// fails on an entry whose platform already retires, or that adopts no longer.
+///
+/// [`retires_staged`]: opentide_connectors::connector::Deployer::retires_staged
+const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[
+    ("sysdig", "#4419"),
+    (
+        "harfanglab",
+        "no issue yet: its YARA files adopt by marker (#4387), and its connector has no retire_staged",
+    ),
+];
+
+/// What is wrong with `adopting` (each built-in platform that adopts by
+/// marker, and whether its connector retires staging copies) against
+/// `pending`, the exceptions: a platform that does not retire and is not an
+/// exception, and an exception that retires already or does not adopt.
+fn staging_retire_gaps(adopting: &[(&str, bool)], pending: &[(&str, &str)]) -> Vec<String> {
+    let excepted = |id: &str| pending.iter().any(|(pending, _)| *pending == id);
+    let missing = adopting
+        .iter()
+        .filter(|(id, retires)| !retires && !excepted(id))
+        .map(|(id, _)| {
+            format!(
+                "`{id}` adopts by marker, but its connector does not retire a closed pull request's staging copy (`Deployer::retires_staged` is false): `opentide deploy retire-staging` keeps its copies (AGENTS.md, Definition of done; #4229)"
+            )
+        });
+    let stale = pending.iter().filter_map(|(id, why)| {
+        match adopting.iter().find(|(adopting, _)| adopting == id) {
+            Some((_, true)) => Some(format!(
+                "`{id}` retires its staging copies now: delete its entry ({why}) from RETIRES_STAGED_PENDING"
+            )),
+            Some((_, false)) => None,
+            None => Some(format!(
+                "`{id}` is in RETIRES_STAGED_PENDING ({why}) but is not a built-in platform that adopts by marker: delete its entry"
+            )),
+        }
+    });
+    missing.chain(stale).collect()
+}
+
+#[test]
+fn every_adopting_platform_retires_its_staging_copies() {
+    // #4229: a platform that stages from a pull request by adopting by marker
+    // also deletes the copy when the change closes without merging. The
+    // connectors are read with an empty environment, as no tenant is opened.
+    let registry = opentide_connectors::builtin_with(
+        &opentide_connectors::Environment::from_pairs(Vec::<(String, String)>::new()),
+    );
+    let adopting: Vec<(&str, bool)> = PLATFORMS
+        .iter()
+        .filter(|p| p.adopts_by_marker)
+        .map(|p| {
+            let retires = registry
+                .get(p.id)
+                .and_then(|platform| platform.deployer())
+                .is_some_and(|deployer| deployer.retires_staged());
+            (p.id, retires)
+        })
+        .collect();
+    let wrong = staging_retire_gaps(&adopting, RETIRES_STAGED_PENDING);
+    assert!(
+        wrong.is_empty(),
+        "a platform of the registry (crates/opentide-schema/src/platforms.rs) cannot retire its pull-request staging copies:\n  {}",
+        wrong.join("\n  ")
+    );
+}
+
+#[test]
+fn a_staging_retire_gap_is_an_adopting_platform_that_does_not_retire_and_is_not_excepted() {
+    assert!(staging_retire_gaps(&[("a", true), ("b", false)], &[("b", "#1")]).is_empty());
+    assert!(staging_retire_gaps(&[], &[]).is_empty());
+    let missing = staging_retire_gaps(&[("a", true), ("b", false)], &[]);
+    assert_eq!(missing.len(), 1);
+    assert!(
+        missing[0].starts_with("`b` adopts by marker"),
+        "{missing:?}"
+    );
+    let stale = staging_retire_gaps(&[("a", true)], &[("a", "#1")]);
+    assert_eq!(stale.len(), 1);
+    assert!(
+        stale[0].starts_with("`a` retires its staging copies now"),
+        "{stale:?}"
+    );
+    let unknown = staging_retire_gaps(&[("a", true)], &[("z", "#2")]);
+    assert_eq!(unknown.len(), 1);
+    assert!(
+        unknown[0].starts_with("`z` is in RETIRES_STAGED_PENDING"),
+        "{unknown:?}"
+    );
+}
