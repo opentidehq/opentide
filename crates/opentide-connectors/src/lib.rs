@@ -358,7 +358,12 @@ mod tests {
         for platform in opentide_schema::platforms::PLATFORMS.iter().map(|p| p.id) {
             let want = matches!(
                 platform,
-                "bitdefender" | "sentinel_one" | "crowdstrike" | "google_secops" | "exabeam"
+                "bitdefender"
+                    | "sentinel_one"
+                    | "crowdstrike"
+                    | "google_secops"
+                    | "graylog"
+                    | "exabeam"
             );
             let deployer = registry
                 .get(platform)

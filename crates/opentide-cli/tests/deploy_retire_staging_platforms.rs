@@ -1,8 +1,8 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps and Exabeam (#4228, #4232, #4233): a git workspace at its
-//! default-branch tip, an inflight id record, and a stand-in tenant of the
-//! platform that makes the ownership check. SentinelOne, Google SecOps and
-//! Exabeam are wiremock servers;
+//! Google SecOps, Graylog and Exabeam (#4228, #4232, #4233): a git workspace
+//! at its default-branch tip, an inflight id record, and a stand-in tenant of
+//! the platform that makes the ownership check. SentinelOne, Google SecOps,
+//! Graylog and Exabeam are wiremock servers;
 //! CrowdStrike talks only to its region's URL, so it is replayed through the
 //! cassette proxy. Every answer is synthetic.
 
@@ -458,6 +458,82 @@ fn crowdstrike_leaves_a_copy_with_another_rules_marker() {
         ]
     );
     assert_eq!(run.mismatches, 0);
+}
+
+/// The Graylog staging copy.
+const GRAYLOG_COPY: &str = "65f1c0de2a3b4c5d6e7f8091";
+const GRAYLOG_DEFINITION: &str = "/api/events/definitions/65f1c0de2a3b4c5d6e7f8091";
+
+/// A Graylog 7.2 server holding [`GRAYLOG_COPY`] in the `DEFAULT` scope, its
+/// marker the tag `opentide.<marker>`.
+fn graylog(marker: &str) -> Tenant {
+    let definition = json!({"id": GRAYLOG_COPY, "title": "Staged rule",
+        "description": "Finds X.", "tags": [format!("opentide.{marker}")], "_scope": "DEFAULT"});
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("GET", "/api/") => ok(&json!({"version": "7.2.0"})),
+            ("GET", GRAYLOG_DEFINITION) => ok(&definition),
+            ("DELETE", GRAYLOG_DEFINITION) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// Runs the command on a Graylog record against *server*.
+fn retire_graylog(server: &Tenant) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "graylog",
+        &format!(
+            "url = \"{}\"\ntoken = \"$GRAYLOG_TOKEN\"\n",
+            server.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "graylog", GRAYLOG_COPY);
+    let report = retire(
+        ws.path(),
+        &[("GRAYLOG_TOKEN".to_owned(), "token".to_owned())],
+    );
+    (report, record, ws)
+}
+
+/// A Graylog copy that carries the rule's marker is read by its id, with the
+/// version that says where the marker is, then deleted, and its record
+/// removed.
+#[test]
+fn graylog_deletes_a_closed_changes_marked_copy() {
+    let server = graylog(UUID);
+    let (report, record, _ws) = retire_graylog(&server);
+    assert_deleted(&report, GRAYLOG_COPY, &record);
+    let calls = server.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| *call != "GET /api/")
+            .collect::<Vec<_>>(),
+        [
+            &format!("GET {GRAYLOG_DEFINITION}"),
+            &format!("DELETE {GRAYLOG_DEFINITION}"),
+        ]
+    );
+    assert!(calls.contains(&"GET /api/".to_owned()), "{calls:?}");
+}
+
+/// A Graylog copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn graylog_leaves_a_copy_with_another_rules_marker() {
+    let server = graylog(OTHER);
+    let (report, record, _ws) = retire_graylog(&server);
+    assert_left(&report, GRAYLOG_COPY, &record);
+    let calls = server.calls();
+    assert!(
+        !calls.iter().any(|call| call.starts_with("DELETE")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&format!("GET {GRAYLOG_DEFINITION}")),
+        "{calls:?}"
+    );
 }
 
 /// The Exabeam staging copy.
