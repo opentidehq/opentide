@@ -388,10 +388,10 @@ jobs:
       actions: read
     uses: ./.github/workflows/bench.yml
 
-  # A count that stayed more than 1% off its budget in each of the last three
+  # A count that stayed more than 1% over its budget in each of the last three
   # counted pushes to development (ci.yml's `throughput` job leaves each push's
-  # counts as an artifact): the creep the gate's 3% lets through, which the
-  # next record would absorb (#2507). Failing, so the nightly report files it.
+  # counts as an artifact): what the gate cannot see (#2507). A rise fails, so
+  # the nightly report files it; a fall alone warns.
   throughput-drift:
     name: Throughput drift
     runs-on: ubuntu-latest

@@ -23,8 +23,9 @@ Usage (nightly.yml sets the environment)::
 
 Downloads the artifacts into DIR (default ``throughput-history``), prints a
 Markdown report (also appended to ``GITHUB_STEP_SUMMARY``), and exits 1 when a
-count drifts, so the nightly's report files the issue. Fewer than RUNS counted
-pushes is no verdict: exit 0.
+count rises, so the nightly's report files the issue. When every count that
+drifted fell, it warns: a gain nobody recorded is a budget to update, not a
+failure. Fewer than RUNS counted pushes is no verdict: exit 0.
 
 Environment: ``GITHUB_REPOSITORY``, ``BASE_BRANCH`` (default ``development``)
 and ``GH_TOKEN`` for the gh command line.
@@ -217,9 +218,15 @@ def main(argv: Sequence[str] | None = None, run_gh: Gh = gh) -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(text)
-    if drifted:
-        print(f"::error::throughput: {len(drifted)} count(s) drifted past {args.threshold:g}%")
-    return 1 if drifted else 0
+    rising = sum(drift.rising for drift in drifted)
+    if rising:
+        print(f"::error::throughput: {rising} count(s) rose past {args.threshold:g}%")
+    elif drifted:
+        print(
+            f"::warning::throughput: {len(drifted)} count(s) fell past {args.threshold:g}%: "
+            "record the gain (cargo xtask throughput --record)"
+        )
+    return 1 if rising else 0
 
 
 if __name__ == "__main__":
