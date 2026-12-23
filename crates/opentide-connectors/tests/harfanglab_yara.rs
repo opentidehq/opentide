@@ -262,6 +262,40 @@ fn a_file_the_run_wrote_is_found_by_its_marker_until_the_run_deletes_it() {
     );
 }
 
+/// The answer a HarfangLab 6.3.25 tenant gives a create (#4595): the id is in the `status` entry,
+/// and there is none at the top level, which is read only when the entry has none.
+#[test]
+fn a_create_records_the_id_of_the_status_entry() {
+    for (answer, id) in [
+        (
+            json!({"status": [{
+                "status": true, "id": "yara-src-rule", "content": "rule r {}", "code": null,
+                "filename": "rule", "is_overwritten": false,
+            }]}),
+            Some("yara-src-rule"),
+        ),
+        (json!({"status": [{"status": true, "id": 17}]}), Some("17")),
+        (json!({"status": [{"status": true, "id": " "}]}), None),
+        (
+            json!({"status": [{"status": true}], "id": "top"}),
+            Some("top"),
+        ),
+        (
+            json!({"status": [{"status": true, "id": "entry"}], "id": "top"}),
+            Some("entry"),
+        ),
+        (json!({"id": "echoed"}), Some("echoed")),
+    ] {
+        let text = answer.to_string();
+        let stand = Stand::new(SOURCE, move |method, _, _| match method {
+            "GET" => page(&[]),
+            _ => (200, text.clone()),
+        });
+        let done = stand.deploy(unrecorded(Operation::Create)).unwrap();
+        assert_eq!(done.remote_id.as_deref(), id, "{answer}");
+    }
+}
+
 /// A blank record is what the sender fails as a create that gave no id.
 #[test]
 fn a_create_answered_without_an_id_records_no_id() {

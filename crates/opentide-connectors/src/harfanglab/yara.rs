@@ -506,13 +506,7 @@ impl Client<'_> {
             "the YARA file",
             settle(answer.status, status_entry(&answer)),
         )?;
-        Ok(
-            match answer.json().as_ref().and_then(|body| body.get("id")) {
-                Some(Json::Str(id)) if !id.trim().is_empty() => Some(id.clone()),
-                Some(number @ (Json::Int(_) | Json::UInt(_))) => Some(number.to_text()),
-                _ => None,
-            },
-        )
+        Ok(answer.json().as_ref().and_then(created_id))
     }
 
     /// Puts the YARA file of *id* from its compiled *body*: `false` for the vendor's own `404`.
@@ -534,6 +528,23 @@ impl Client<'_> {
         )?;
         Ok(true)
     }
+}
+
+/// The id a create's answer gives the file, as text: that of its first `status` entry, where a
+/// HarfangLab 6.3.25 tenant writes it (`{"status": [{"status": true, "id": "..."}]}`), else the
+/// top-level one. A blank id is none.
+fn created_id(answer: &Json) -> Option<String> {
+    let id = |holder: &Json| match holder.get("id")? {
+        Json::Str(id) if !id.trim().is_empty() => Some(id.clone()),
+        number @ (Json::Int(_) | Json::UInt(_)) => Some(number.to_text()),
+        _ => None,
+    };
+    answer
+        .get("status")
+        .and_then(Json::as_array)
+        .and_then(|entries| entries.first())
+        .and_then(id)
+        .or_else(|| id(answer))
 }
 
 /// The `content` of a compiled body.
