@@ -2247,26 +2247,56 @@ fn sysdig_a_rename_leaves_the_record_to_the_change_that_holds_it() {
 }
 
 /// sysdig-1.1 1.29: a kept rename taken back whose rule 42 is gone from the
-/// tenant would make another in its place and list 43, which another open
-/// change uses: nothing is written, and the run says so.
+/// tenant makes another in its place and lists 43. When another open change
+/// uses 43, nothing is written, and the run says so. A tuning does as a rule
+/// does; a disabled one makes no rule: 43 leaves its policy.
 #[test]
 fn sysdig_a_kept_rename_taken_back_after_its_rule_is_gone_leaves_a_shared_rule() {
     let platform = sysdig::Sysdig::default();
     let deployer = platform.deployer().unwrap();
-    let stand = Stand::new(&[NEW], &[]);
-    stand.hold(43, NEW, false);
-    let request = taken_back(Some("42")).with_shared_with(vec!["#52".to_owned()]);
-    let (done, sent) = deploy_with(&stand, |cx| {
-        block_on(deployer.deploy(cx, &request)).unwrap()
-    });
-    let done = done.unwrap();
-    assert!(sent.iter().all(|line| line.starts_with("GET")), "{sent:?}");
-    assert_eq!(stand.rules(), [43]);
-    assert!(done.sysdig().is_none());
-    let shared = |warning: &opentide_connectors::connector::DeployWarning| {
-        warning.code == sysdig::RULE_SHARED
-    };
-    assert_eq!(done.warnings.iter().filter(|w| shared(w)).count(), 1);
+    for (operation, tuning, shared, bound) in [
+        (Operation::Update, false, true, None),
+        (Operation::Update, true, true, None),
+        (Operation::Disable, false, true, None),
+        (Operation::Update, false, false, Some("44")),
+        (Operation::Update, true, false, Some("44")),
+        (Operation::Disable, false, false, Some("43")),
+    ] {
+        let stand = Stand::new(&[NEW], &[]);
+        stand.hold(43, NEW, tuning);
+        stand.0.lock().unwrap().next_id = 44;
+        let mut request = taken_back(Some("42")).with_recorded(Some(
+            Recorded::new(NEW, [7])
+                .with_tuning(tuning)
+                .replacing(Some(old().with_tuning(tuning))),
+        ));
+        request.operation = operation;
+        request.body = serde_json::to_vec(&body(OLD, tuning)).unwrap();
+        if tuning {
+            request = request.with_policies(None);
+        }
+        if shared {
+            request = request.with_shared_with(vec!["#52".to_owned()]);
+        }
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let case = format!("{operation:?} {tuning} {shared}: {sent:?}");
+        let done = done.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        let wrote = sent.iter().any(|line| !line.starts_with("GET"));
+        assert_eq!(wrote, !shared, "{case}");
+        let made = bound == Some("44");
+        let rules: &[i64] = if made { &[43, 44] } else { &[43] };
+        assert_eq!(stand.rules(), rules, "{case}");
+        let recorded = done.sysdig().map(|binding| binding.id.as_str());
+        assert_eq!(recorded, bound, "{case}");
+        let warned = done
+            .warnings
+            .iter()
+            .filter(|warning| warning.code == sysdig::RULE_SHARED)
+            .count();
+        assert_eq!(warned, usize::from(shared), "{case}");
+    }
 }
 
 /// sysdig-1.1 1.29: a kept rename renamed again, whose rule 43 another open
