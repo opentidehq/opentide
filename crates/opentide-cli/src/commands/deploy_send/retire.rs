@@ -326,6 +326,8 @@ impl Sender<'_, '_> {
             .map_err(|error| raised(&error))?;
         match answer {
             Ok(done) => {
+                // Not the retired rule: its read-back leaves them (#4594).
+                result.kept_copies = kept_copies(&done);
                 for warning in &done.warnings {
                     let code = warning.code.as_str();
                     if code == opentide_connectors::splunk::RENAMED_DELETED {
@@ -451,4 +453,18 @@ pub(crate) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenan
                 .strategies
                 .contains(&StatusStrategy::Release)
         })
+}
+
+/// The saved searches a Splunk deploy kept on purpose, as its events name
+/// them ([`SAVED_SEARCH_KEPT`]).
+///
+/// [`SAVED_SEARCH_KEPT`]: opentide_connectors::splunk::SAVED_SEARCH_KEPT
+fn kept_copies(done: &opentide_connectors::connector::DeployOutcome) -> Vec<String> {
+    done.events
+        .iter()
+        .filter(|event| event.name == opentide_connectors::splunk::SAVED_SEARCH_KEPT)
+        .flat_map(|event| event.fields.iter())
+        .filter(|(key, _)| key == "name")
+        .map(|(_, name)| name.clone())
+        .collect()
 }

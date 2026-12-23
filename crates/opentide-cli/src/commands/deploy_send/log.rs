@@ -49,6 +49,10 @@ pub(super) struct RuleResult {
     /// The id a HarfangLab request addressed the rule's YARA file by, where
     /// the tenant took it: verification reads it there, state or not.
     pub(super) addressed: Option<String>,
+    /// The earlier names of a Splunk rule the run kept on purpose
+    /// ([`SAVED_SEARCH_KEPT`](opentide_connectors::splunk::SAVED_SEARCH_KEPT)):
+    /// a delete's read-back does not hold the rule to their absence (#4594).
+    pub(super) kept_copies: Vec<String>,
     /// Whether row 3c kept the rule, so that nothing was written for a
     /// disable: the row is `skipped`, and `changes` names no replacement.
     pub(super) kept: bool,
@@ -101,6 +105,7 @@ impl RuleResult {
             external_id: None,
             adopted: false,
             addressed: None,
+            kept_copies: Vec::new(),
             kept: false,
             definition: None,
             splunk_macro: None,

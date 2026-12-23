@@ -1454,6 +1454,8 @@ impl Splunk {
             .map(str::to_owned);
         let name = &request.rule_id;
         let mut warnings = Vec::new();
+        // The earlier names the cleanup left on purpose ([`SAVED_SEARCH_KEPT`]).
+        let mut kept = Vec::new();
         let mut unchanged = false;
         // A delete of a saved search the tenant does not hold deleted
         // nothing ([`RULE_GONE`]); any other failure (a refused credential,
@@ -1506,6 +1508,7 @@ impl Splunk {
             for old in others {
                 if let Some(left) = left_by_cleanup(cx, &request.rename_cleanup, &uuid, &old) {
                     warnings.push(left);
+                    kept.push(DeployEvent::new(SAVED_SEARCH_KEPT).with_field("name", old));
                     continue;
                 }
                 if let Err(error) = self.delete_saved_search(cx, &old).await {
@@ -1537,6 +1540,7 @@ impl Splunk {
                 DeployEvent::new(crate::connector::RULE_GONE).with_field("name", name.as_str()),
             ]);
         }
+        done.events.extend(kept);
         Ok(done)
     }
 
@@ -1879,6 +1883,13 @@ pub const RENAMED_DELETED: &str = "splunk_renamed_search_deleted";
 /// another open change's copy, or one no record holds (splunk-1.0 1.10,
 /// "Pull-request staging", #4587).
 pub const RENAMED_KEPT: &str = "splunk_renamed_search_kept";
+
+/// The event of a saved search an earlier name of its rule left that the
+/// run kept on purpose ([`RENAMED_KEPT`], or `deployment_state_shard_kept`):
+/// its field `name` is the saved search. The read-back of a delete holds the
+/// rule to the absence of every other marked copy (#4594; deployment 1.22,
+/// splunk-1.0 1.11, splunk-2.0 2.3).
+pub const SAVED_SEARCH_KEPT: &str = "splunk_saved_search_kept";
 
 /// The code of a rule written under its name whose old saved search could
 /// not be looked up or deleted.
@@ -2334,6 +2345,15 @@ pub fn audit_held_with(
     )
 }
 
+/// The saved searches the body of a delete's read-back names under `kept`:
+/// the earlier names the run left on purpose ([`SAVED_SEARCH_KEPT`]).
+fn kept_copies(body: &Json) -> Vec<&str> {
+    match body.get("kept") {
+        Some(Json::Array(names)) => names.iter().filter_map(Json::as_str).collect(),
+        _ => Vec::new(),
+    }
+}
+
 impl crate::connector::Auditor for Splunk {
     /// `GET saved/searches/<name>`, the read a deploy makes before it
     /// writes, and the verdict of the deploy's own check
@@ -2349,7 +2369,12 @@ impl crate::connector::Auditor for Splunk {
             // A rule that should be there is read with the parameters its
             // enabled actions inherit; one that should be gone needs none.
             let (held, inherited) = if request.expect == crate::connector::Expect::Absent {
-                let left = self.other_saved_searches(cx, &request.rule_id, "").await?;
+                // A copy the run kept on purpose and reported is not the
+                // deleted rule's (#4594; deployment 1.22, splunk-1.0 1.11):
+                // the body names them (`kept`).
+                let kept = kept_copies(&request.body);
+                let mut left = self.other_saved_searches(cx, &request.rule_id, "").await?;
+                left.retain(|name| !kept.contains(&name.as_str()));
                 (
                     (!left.is_empty()).then(|| Json::Object(Object::new())),
                     Inherited::new(),
