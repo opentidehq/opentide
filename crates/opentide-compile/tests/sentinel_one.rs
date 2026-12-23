@@ -189,6 +189,10 @@ fn a_crlf_description_is_marked_once() {
         format!("{SINGLE}    details:\n      description: \"Own text\\r\\n{MARKER}\\r\\n\"\n");
     let body = compiled(&rule("", &block), SITE).unwrap();
     assert_eq!(description(&body), format!("Own text\r\n{MARKER}"));
+    // #4262: a lone `\r` ends a line too.
+    let block = format!("{SINGLE}    details:\n      description: \"Own text\\r{MARKER}\"\n");
+    let body = compiled(&rule("", &block), SITE).unwrap();
+    assert_eq!(description(&body), format!("Own text\r{MARKER}"));
 }
 
 /// opentide#3599: SentinelOne's `PostRuleSchema` (Management Console API

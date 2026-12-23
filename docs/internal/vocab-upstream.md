@@ -20,7 +20,8 @@ on Mondays and on `workflow_dispatch`.
 2. Fetch MISP `threat-actor.json` from the galaxy URL in
    [`src/opentide/data/configurations/resources.toml`](../../src/opentide/data/configurations/resources.toml).
 3. Merge into canonical TOML under [opentidehq/specifications](https://github.com/opentidehq/specifications)
-   `vocabularies/`.
+   `vocabularies/`, then regenerate its `vocabularies/index.json`
+   (`scripts/vocabulary_index.py` there): specifications' CI fails on a stale index.
 4. Report the contracts new keys opened (`actors::1.2`) as unpinned, in both PR bodies.
 5. Open a specifications PR, then an opentide PR (bundle + lockfile).
 
@@ -29,7 +30,23 @@ on Mondays and on `workflow_dispatch`.
 1. **specifications** (`chore/vocab-upstream` → `main`) — canonical `vocabularies/`.
 2. **opentide** (`chore/vocab-upstream` → `development`) — bundled `src/opentide/data/vocabulary/` and `data/specifications.lock.json` (and `src/opentide/data/pins/` when specifications `main` changed a pin table since the last sync).
 
-Merge specifications first: opentide CI checks the bundle against specifications `main`, so the opentide PR fails until the specifications PR is in. Re-run its CI after that merge. Nothing auto-merges. `workflow_dispatch` can re-run while a PR is open (`ignore-open-pr`, default true); scheduled runs skip when an ingest PR is already open. After those PRs merge, the next run force-pushes the same `chore/vocab-upstream` heads and opens **new** PRs. Create uses `gh pr list --state open` so a merged cycle is not treated as an existing PR.
+Merge specifications first: opentide CI checks the bundle against specifications `main`, so the opentide PR fails until the specifications PR is in. After that merge, run this workflow again: it refreshes the opentide PR, and its lockfile then names the [specifications tag](#the-specifications-tag-in-the-lockfile). Nothing auto-merges. `workflow_dispatch` can re-run while a PR is open (`ignore-open-pr`, default true); scheduled runs skip when an ingest PR is already open. After those PRs merge, the next run force-pushes the same `chore/vocab-upstream` heads and opens **new** PRs. Create uses `gh pr list --state open` so a merged cycle is not treated as an existing PR.
+
+### The specifications tag in the lockfile
+
+`data/specifications.lock.json` records the specifications commit
+(`specifications_git_sha`) and the `spec-YYYY.MM.DD.N` tag on it
+(`specifications_tag`), or `null` when no tag names what was synced
+([rules](../../scripts/build/README.md#the-specifications-tag)). It says which
+specifications state the bundled vocabularies and pins came from, so two opentide
+releases can be compared (`git diff <tag> <tag>` in specifications). It does not
+claim that opentide implements every spec of that state.
+
+A run that ingests something new syncs from its own unmerged specifications
+commit, so its opentide PR records `null`. specifications tags the merge. After it,
+run the workflow again with `workflow_dispatch`: the ingest finds nothing new, the sync
+reads the tagged `main`, and the opentide PR's lockfile gets the tag. When the tip of
+`main` has no tag (its last change was a proposal, for example), sync locally from a checkout of the tag.
 
 Local equivalent:
 
@@ -37,6 +54,7 @@ Local equivalent:
 export OPENTIDE_SPECIFICATIONS_ROOT=/path/to/specifications
 cargo xtask vocab ingest --check
 cargo xtask vocab ingest --apply
+python3 "$OPENTIDE_SPECIFICATIONS_ROOT/scripts/vocabulary_index.py"
 ```
 
 Details and bump rules: [`scripts/vocabulary/README.md`](../../scripts/vocabulary/README.md).
