@@ -183,7 +183,7 @@ pub(crate) fn timestamp(b: &[u8]) -> Option<Timestamp> {
     }
     (at == b.len()).then_some(Timestamp {
         date_only: false,
-        // Python's offset is under a day.
+        // PyYAML refuses an offset of a day or more.
         exists: date && hour < 24 && minute < 60 && second < 60 && zone < 24 * 60,
     })
 }
@@ -300,7 +300,7 @@ pub(crate) fn float(text: &str) -> Number {
     let mut unit = 1.0;
     let mut value = 0.0;
     for group in body.rsplit(':') {
-        // Python's grammar is Rust's, with the blanks around it dropped.
+        // PyYAML reads the texts Rust does, and drops the blanks around them.
         let Ok(digits) = group.trim().parse::<f64>() else {
             return Number::Unreadable;
         };
@@ -339,7 +339,7 @@ impl Size {
         self.over = carry > 0;
     }
 
-    /// The number Python's `int(text, radix)` reads: blanks around it, a sign, the radix's prefix,
+    /// The number PyYAML reads in `text`: blanks around it, a sign, the radix's prefix,
     /// digits. `None` when it is no such number.
     fn of(text: &str, radix: u32) -> Option<Size> {
         let text = text.trim();
@@ -546,7 +546,7 @@ mod tests {
         ] {
             assert_eq!(int(text), Number::Unreadable, "{text}");
         }
-        // `!!int` takes what Python's `int` does: blanks, a second sign, the radix's own prefix.
+        // `!!int` also takes blanks, a second sign and the radix's own prefix.
         for text in [
             "+-5", "--5", " 5", "5 ", "0o17", "0O17", "0b0B1", "0x0X1f", "0x0xF", "0b0b1", "1: 5",
             "\u{0665}",
