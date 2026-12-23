@@ -1193,19 +1193,23 @@ pub struct QueryAnalysis {
 /// sections are one rule, and a stand-in in it does not parse.
 pub fn analyze_queries(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
     let source = opentide_core::strip_bom(source);
-    opentide_core::with_line_index(source, || analyze_queries_lines(source, elastic_tenants))
-}
-
-fn analyze_queries_lines(source: &str, elastic_tenants: &[ElasticTenant]) -> Vec<QueryAnalysis> {
-    let configurations = TideObject::parse(source).and_then(|object| object.configurations);
-    let mut out = analyze_injections(
-        source,
-        configurations.as_ref().map(NodeRef::node),
-        elastic_tenants,
-        extract_injections(source),
-    );
-    attach_to_queries(source, configurations.as_ref().map(NodeRef::node), &mut out);
-    out
+    // The object is parsed for its queries' blocks: most objects of a
+    // workspace (its threats, its objectives) carry no query.
+    let injections = extract_injections(source);
+    if injections.is_empty() {
+        return Vec::new();
+    }
+    opentide_core::with_line_index(source, || {
+        let configurations = TideObject::parse(source).and_then(|object| object.configurations);
+        let mut out = analyze_injections(
+            source,
+            configurations.as_ref().map(NodeRef::node),
+            elastic_tenants,
+            injections,
+        );
+        attach_to_queries(source, configurations.as_ref().map(NodeRef::node), &mut out);
+        out
+    })
 }
 
 /// The block findings a query carries: the datasets the Elastic block

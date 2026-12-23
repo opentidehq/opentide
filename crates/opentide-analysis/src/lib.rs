@@ -352,20 +352,24 @@ pub struct QueryReport {
 pub fn analyze_queries(host: &dyn WorkspaceHost, text: &str) -> Vec<QueryReport> {
     // Ranges are those of the text after a byte-order mark, as an editor shows them.
     let text = opentide_core::strip_bom(text);
-    let lines = opentide_core::LineIndex::new(text);
-    with_sysdig(host, || {
+    let queries = with_sysdig(host, || {
         crate::tide::analyze_queries(text, &elastic_tenants(host))
-    })
-    .into_iter()
-    .map(|query| QueryReport {
-        placeholder: crate::tide::is_placeholder_query(text, &query.query),
-        language: query.query.language,
-        platform: query.query.platform,
-        field_path: query.query.field_path,
-        range: lines.range(query.query.host_span),
-        diagnostics: query.diagnostics,
-    })
-    .collect()
+    });
+    if queries.is_empty() {
+        return Vec::new();
+    }
+    let lines = opentide_core::LineIndex::new(text);
+    queries
+        .into_iter()
+        .map(|query| QueryReport {
+            placeholder: crate::tide::is_placeholder_query(text, &query.query),
+            language: query.query.language,
+            platform: query.query.platform,
+            field_path: query.query.field_path,
+            range: lines.range(query.query.host_span),
+            diagnostics: query.diagnostics,
+        })
+        .collect()
 }
 
 /// What the Tide object `text`'s platform blocks say, apart from the queries
