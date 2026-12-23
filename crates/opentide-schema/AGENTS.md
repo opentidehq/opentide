@@ -78,9 +78,9 @@ depends on opentide-core (`codes`, `suggest`). Not published yet (`publish = fal
 - **No Python or Pydantic shape in the engine** (#2486). An error is named by `ErrorKind::name()`
   (`ExpectedType` and `ValueRule` codes, opentide's own), never by a pydantic-core `type`. What the
   Python SDK needs spelled otherwise, `ValidationError.errors()`'s `type`, is mapped in
-  `src/python.rs` (`sdk_error_type`), the one table, and nowhere else; a new code is a new arm there
-  (the match is exhaustive). `xtask/tests/engine_vocabulary.rs` fails on the word "pydantic" in
-  `crates/*/src` outside `python.rs` and `python/`. The recorded comparison tables (`tests/oracle/`) are read
+  `bindings/python/src/models/error_types.rs` (`sdk_error_type`), the one table, and nowhere else; a
+  new code is a new arm there (the match is exhaustive). `xtask/tests/engine_vocabulary.rs` fails on
+  the word "pydantic" in `crates/*/src`. The recorded comparison tables (`tests/oracle/`) are read
   through that table. The messages are still the retired Python models' wording
   (`from_node::messages`, `configuration::types`, `objects::checks`): moving them to opentide's own
   is the open part of #2486, and a new message is written in opentide's words.

@@ -27,7 +27,6 @@ source (`release-pipeline.yml` `sources`, `scripts/ci-local.sh`).
 | `src/load.rs` | One file: bytes to a YAML 1.2 `Document`, or its `Failure` (`not_utf8_problem` and `root_mapping_problem` word for word as opentide 0.23.0's) |
 | `src/index.rs` | `assemble`: the index from the scans and parses, in discovery order: objects, `file_paths`, duplicates, load errors (`yaml_parse`, `missing_uuid`), nested files, signals, references, chaining |
 | `src/workspace.rs` | `Workspace::open` (parallel read and parse with rayon), `Stats`, `invalidate` |
-| `src/registry.rs` | `Registry`: the SDK lifecycle (`initialise` once, `reload`, accessors, `lookup`) |
 | `src/session.rs` | `Session`: workspaces kept warm between runs by their `Options` (UC-2.7, `serve`); each open lists the folders again, compares stamps taken before the last read and invalidates only what changed, plus the paths `invalidate` named; a moved root opens afresh; each open hands out a clone. The process-wide session `activate` turns on makes `Workspace::open` on a `FileSystem::shared` one (the disk) go through it |
 | `src/fields.rs` | Reading fields by their model role: role paths from `opentide_schema::objects::fields`; a scalar's text as YAML 1.2 writes it (`true`, `null`) |
 | `src/coverage.rs` | Own and inherited techniques of each rule, `info coverage`'s match |
@@ -50,10 +49,9 @@ source (`release-pipeline.yml` `sources`, `scripts/ci-local.sh`).
 | `src/lint/` | `lint` / `Workspace::lint`: every `LINT_CODES` rule, `lint.toml`, `--check`, `--file`, `--changed` (the host's diff), `--strict`, `--fix` renames; `LintFinding` (the JSON entry, keys in opentide 0.23.0's order, and its `Diagnostic`; `info` is `Severity::Info`, framed `note`); `lint_file` (the editor's file name and metadata findings, KG-03/KG-05); `stems.rs` (`slugify`, `expected_stem`, `.debug` suffixes) |
 | `src/watch/` | `--watch`: `Watcher` (snapshot, references, findings by file), `select_pass` and `scoped_pass_holds` (the full-versus-scoped rules of `docs/internal/cli-experience.md`), `WorkspaceValidate`; `events.rs`, `notify`'s events that wake the loop (not on WebAssembly). Drawing a pass is UC-3.5's |
 | `src/views/` | What `opentide tui` shows beside the catalogue (UC-3.6d, #951): `chains.rs` threat chaining read once whichever end wrote it, the flow layers and the neighbourhood of a threat; `object.rs` an object as a page under its revision's fields from the field catalog, the fields it could add, what each UUID names |
-| `src/export.rs` | `Index::to_json`: the index as one JSON document |
 | `examples/load.rs` | `cargo xtask bench`'s `load` command for the Rust engine |
 | `examples/validate.rs` | `cargo xtask bench`'s `validate_*` commands for the Rust engine |
-| `tests/loading.rs` | Discovery, counts (one read and one parse per file, one resolution), load errors, duplicates, signals, references, the registry lifecycle, invalidation, the disk |
+| `tests/loading.rs` | Discovery, counts (one read and one parse per file, one resolution), load errors, duplicates, signals, references, invalidation, the disk |
 | `tests/validate.rs` | Each check's findings, places and steps, the scope, the verdict and counts; every recorded `validate --json` finding round-trips through `Diagnostic` byte for byte |
 | `tests/session.rs` | The warm session: a repeat open reads nothing, an edit re-reads one file, creations, deletions, configuration changes, announced paths, a moved root, keys, the process session only while active and only on the disk |
 | `tests/index.rs` | Property test: after any edits, creations, deletions, renames and `paths.toml` changes, the incremental index equals a full rebuild |
