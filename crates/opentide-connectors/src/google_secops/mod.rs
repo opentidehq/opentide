@@ -903,7 +903,18 @@ async fn noted(
                 }
                 again.is_some() || request.operation == Operation::Delete
             }
-            Err(_) => false,
+            // The same, when the rule created again then failed (its run
+            // state could not be set).
+            Err(error) => {
+                let partial = error.partial.as_deref();
+                let again = partial
+                    .and_then(|partial| partial.remote_id.as_deref())
+                    .filter(|new| new != id);
+                if let (Some(new), Some(lookup)) = (again, lookup) {
+                    lookup.created(new);
+                }
+                again.is_some()
+            }
         };
         if removed {
             marked.forget(tenant, id);

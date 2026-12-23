@@ -15,7 +15,7 @@ An adoption whose rule id is not a UUID fails the same way: no marker can name i
 
 Deploy never creates a rule it could not look up, so a copy is never doubled. Credentials the instance refuses, or an instance that cannot be reached, stop the tenant instead (`google_secops_tenant_unauthorized`, `google_secops_tenant_unreachable`). A listing that failed is not kept: the tenant's next rule lists again.
 
-The same code is reported when Google answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept.
+The same code is reported when Google answers that the recorded rule does not exist, yet still lists it. A not-found answer can also mean that the credentials may not change the rule, so it is not known to be gone: nothing is created beside it, and its recorded id is kept. On a delete, the same answer is `google_secops_request_failed`, and the id is kept too.
 
 ## Example
 

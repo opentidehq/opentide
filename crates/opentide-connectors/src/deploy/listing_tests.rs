@@ -455,9 +455,25 @@ async fn a_rule_answered_not_found_is_judged_by_a_listing_begun_after() {
         (None, 1)
     );
     assert_eq!(kept(&listings, "t").await, ["c", "d"]);
+    // That listing contradicted an answer: it serves the run's others, for a
+    // rule it holds and one it lacks.
+    assert_eq!(proving(&listings, Some("d"), &[]).await, (None, 0));
+    assert_eq!(
+        proving(&listings, Some("e"), &[]).await,
+        (Some(vec!["c", "d"]), 0)
+    );
     // No rule to judge: as `get`.
     assert_eq!(
         proving(&listings, None, &[]).await,
         (Some(vec!["c", "d"]), 0)
+    );
+    // One that replaces it has contradicted nothing yet.
+    let now = listings.now();
+    let _: Result<_, String> = listings
+        .after("t", now, || async { Ok(listed(&["d"])) })
+        .await;
+    assert_eq!(
+        proving(&listings, Some("d"), &[&["f"]]).await,
+        (Some(vec!["f"]), 1)
     );
 }

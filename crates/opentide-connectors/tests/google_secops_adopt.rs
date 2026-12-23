@@ -584,6 +584,52 @@ fn a_create_that_failed_after_making_the_rule_is_adopted_by_a_retry() {
     });
 }
 
+/// The same for a recorded rule the instance lost, created again by a request
+/// that names no UUID: the new rule takes the lost one's place in the listing.
+#[test]
+fn a_rule_created_again_that_failed_after_is_the_one_a_retry_adopts() {
+    runtime().block_on(async {
+        let api = server().await;
+        serve(&api, listing(), page(&[(ID, text(UUID))]), 1).await;
+        serve(&api, on("GET", &format!("/rules/{ID}")), not_found(), ..).await;
+        let verified = answer(200, json!({"success": true}));
+        serve(&api, on("POST", ":verifyRuleText"), verified, ..).await;
+        let created = answer(200, json!({"name": format!("{RESOURCE}/rules/{NEW}")}));
+        serve(&api, on("POST", "/rules"), created, 1).await;
+        let deployment = format!("/rules/{NEW}/deployment");
+        on("PATCH", &deployment)
+            .respond_with(answer(
+                500,
+                json!({"error": {"status": "INTERNAL", "message": "backend error"}}),
+            ))
+            .up_to_n_times(1)
+            .mount(&api)
+            .await;
+        serve(&api, on("PATCH", &deployment), ok(), ..).await;
+        let held = answer(200, json!({"text": "rule old {}", "etag": "e1"}));
+        serve(&api, on("GET", &format!("/rules/{NEW}")), held, ..).await;
+        let state = answer(200, json!({"enabled": false, "alerting": false}));
+        serve(&api, on("GET", &deployment), state, ..).await;
+        serve(&api, on("PATCH", &format!("/rules/{NEW}")), ok(), ..).await;
+        with_tenant(&api, "", async |cx, connector| {
+            // Another rule's lookup keeps the run's listing, which holds ID.
+            let other = DeployRequest::new(OTHER_UUID, Operation::Delete, body(OTHER_UUID));
+            connector.deploy(cx, &other.adopting()).await.unwrap_err();
+            let update = DeployRequest::new(ID, Operation::Update, body(UUID));
+            let failed = connector.deploy(cx, &update).await.unwrap_err();
+            let partial = failed.partial.as_deref().unwrap();
+            assert_eq!(partial.remote_id.as_deref(), Some(NEW));
+            let retried = connector
+                .deploy(cx, &adoption(Operation::Create))
+                .await
+                .unwrap();
+            assert_eq!(events(&retried), [named("google_secops_rule_adopted", NEW)]);
+        })
+        .await;
+        api.verify().await;
+    });
+}
+
 /// A rule the run deleted leaves the run's listing: create X, delete it by
 /// its id (as the SDK does, no UUID named), then adopt X again on the same
 /// connector. The adoption creates it again; it never addresses the deleted

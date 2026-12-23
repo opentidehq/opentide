@@ -410,7 +410,7 @@ fn an_update_whose_recorded_rule_is_gone_creates_it_when_no_other_carries_the_ma
             .with_events(vec![DeployEvent::new("acme_rule_created")]);
     let (result, targets, looked) = run_all(
         &recorded(Operation::Update),
-        // The stale id itself, still listed, and one bound to another rule.
+        // One bound to another rule.
         ids(&["b-1"]),
         vec![
             Ok(Sent::Gone(gone(Operation::Update))),

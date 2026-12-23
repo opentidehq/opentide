@@ -64,7 +64,7 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
-use crate::deploy::adopt::{Listing, Sent, Target};
+use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
 use crate::deploy::listing::Moment;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
@@ -1953,8 +1953,8 @@ fn listing_key(session: &Session<'_>) -> String {
 /// ([`proving`](crate::deploy::listing::Listings::proving)).
 ///
 /// A listing that failed for this rule's reason (a refusal, a rate limit)
-/// is `Ok(Err(why))`, kept for the run: the next rule looked up fails at
-/// once.
+/// is `Ok(Err(why))`, kept for the run when it has no listing: the next rule
+/// looked up fails at once.
 ///
 /// # Errors
 ///
@@ -1979,7 +1979,10 @@ pub async fn rules_marked(
         Err(Failure::RateLimited(message)) => message,
         Err(other) => return Err(other),
     };
-    listings.keep_failure(&key, why.clone());
+    // A listing kept from before still serves the rules it can.
+    if listings.kept(&key).is_none() {
+        listings.keep_failure(&key, why.clone());
+    }
     Ok(Err(why))
 }
 
@@ -2658,6 +2661,11 @@ impl Deployer for Datadog {
                     let gone = std::mem::take(&mut outcome.gone);
                     if gone {
                         was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
+                        // One the seam is about to look up is left for that
+                        // lookup to judge (#4507).
+                        if !looks_up_gone(request, &rule_id) {
+                            self.listings.forget(&listing_key(session), &rule_id);
+                        }
                     }
                     let done = reported(outcome, &rule_id, request.operation, refusal, tenant)?;
                     Ok(if gone {

@@ -82,6 +82,9 @@ struct State<T> {
     /// What was noted since the load now running began.
     notes: Vec<Note<T>>,
     failure: Option<String>,
+    /// The load whose listing held a rule the tenant had answered not found
+    /// ([`Listings::proving`]).
+    contradicted: Option<u64>,
 }
 
 /// The listings of one run, by tenant key. Held by a connector and shared by
@@ -129,6 +132,7 @@ impl<T: Clone> Listings<T> {
                     loading: false,
                     notes: Vec::new(),
                     failure: None,
+                    contradicted: None,
                 }),
             })
         };
@@ -250,8 +254,13 @@ impl<T: Clone> Listings<T> {
 impl<R: ListedRule> Listings<Vec<R>> {
     /// *tenant*'s listing of the run, for the lookup of a rule whose recorded
     /// id *gone* the tenant answered not found: `None` when a listing begun
-    /// after this call holds that id, so the rule is not known to be gone.
-    /// Without *gone*, [`Listings::get`]'s.
+    /// after such an answer holds that id, so the rule is not known to be
+    /// gone. Without *gone*, [`Listings::get`]'s.
+    ///
+    /// A listing that contradicted one answer this way serves the others of
+    /// the run: credentials that reach none of a tenant's rules must not list
+    /// it again for each. A rule another process deletes after it fails this
+    /// run and is found gone by the next.
     ///
     /// # Errors
     ///
@@ -271,8 +280,32 @@ impl<R: ListedRule> Listings<Vec<R>> {
         if !holds(&listing) {
             return Ok(Some(listing));
         }
+        if self.contradicts(tenant) {
+            return Ok(None);
+        }
         let listing = self.after(tenant, answered, &load).await?;
-        Ok((!holds(&listing)).then_some(listing))
+        if !holds(&listing) {
+            return Ok(Some(listing));
+        }
+        self.contradicted(tenant);
+        Ok(None)
+    }
+
+    /// Whether *tenant*'s kept listing contradicted a not-found answer.
+    fn contradicts(&self, tenant: &str) -> bool {
+        self.known(tenant).is_some_and(|slot| {
+            let state = locked(&slot.state);
+            state.contradicted.is_some()
+                && state.contradicted == state.kept.as_ref().map(|(begun, _)| *begun)
+        })
+    }
+
+    /// *tenant*'s kept listing contradicted a not-found answer.
+    fn contradicted(&self, tenant: &str) {
+        if let Some(slot) = self.known(tenant) {
+            let mut state = locked(&slot.state);
+            state.contradicted = state.kept.as_ref().map(|(begun, _)| *begun);
+        }
     }
 
     /// *rule*, created on *tenant* by this run under *id*: a later lookup of

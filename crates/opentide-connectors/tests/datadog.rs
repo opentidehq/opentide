@@ -3259,6 +3259,54 @@ async fn a_rule_answered_404_that_is_still_listed_fails_the_lookup() {
     }
 }
 
+/// A listing refused while a 404 is judged is that rule's failure alone: the
+/// one the run has serves the rules after it.
+#[tokio::test]
+async fn a_refused_second_listing_does_not_fail_the_lookups_after_it() {
+    let stand = Stand::start().await;
+    stand.page_once(vec![listed(ID, &[UUID_TAG])]).await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(400).set_body_string(r#"{"errors":["bad page"]}"#))
+        .with_priority(9)
+        .expect(1)
+        .mount(&stand.server)
+        .await;
+    read_404(&stand).await;
+    stand.no_writes().await;
+    let platform = Datadog::new();
+    let deployer = platform.deployer().unwrap();
+    let other = "00000000-0000-4000-8003-0000000000fe";
+    let absent = DeployRequest::new(other, Operation::Delete, golden_bytes()).adopting();
+    let missing = |error: DeployError| assert_eq!(error.failure.code, "external_id_missing");
+    missing(deployer.deploy(stand.cx(), &absent).await.unwrap_err());
+    let error = deployer
+        .deploy(stand.cx(), &gone_update(&[]))
+        .await
+        .unwrap_err();
+    assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
+    assert!(error.failure.message.contains("bad page"), "{error:?}");
+    missing(deployer.deploy(stand.cx(), &absent).await.unwrap_err());
+}
+
+/// An adopting request whose rule another process deleted since the run listed
+/// the org fails, and drops it: the next one finds no rule and creates it.
+#[tokio::test]
+async fn an_adopted_rule_found_gone_is_not_found_again() {
+    let stand = Stand::start().await;
+    read_404(&stand).await;
+    stand.page(0, vec![listed(ID, &[UUID_TAG])]).await;
+    stand.validation(204, 1).await;
+    stand.creates(&[200], "new-id").await;
+    let platform = Datadog::new();
+    let deployer = platform.deployer().unwrap();
+    let request = adopting(Operation::Create);
+    let error = deployer.deploy(stand.cx(), &request).await.unwrap_err();
+    assert_eq!(error.failure.code, "datadog_rule_lookup_failed");
+    let done = deployer.deploy(stand.cx(), &request).await.unwrap();
+    assert_eq!(done.remote_id.as_deref(), Some("new-id"));
+}
+
 /// A recorded rule gone, and no other rule holding its tag: created again,
 /// with `datadog_rule_recreated`, and the new id recorded.
 #[tokio::test]

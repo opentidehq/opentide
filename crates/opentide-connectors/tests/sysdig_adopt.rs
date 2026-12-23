@@ -33,6 +33,8 @@ struct Held {
     lookup: Option<(u16, String)>,
     /// The status a create is answered with, instead of `201`.
     create: Option<u16>,
+    /// A rule held whose read answers `404` all the same.
+    unread: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -144,10 +146,14 @@ impl wiremock::Respond for Stand {
                 held.rules.insert(id, rule);
                 ResponseTemplate::new(201).set_body_json(json!({"id": id, "version": 1}))
             }
-            ("GET", _, Some(id)) => held.rules.get(&id).map_or_else(
-                || ResponseTemplate::new(404).set_body_string(r#"{"message":"not found"}"#),
-                |rule| ResponseTemplate::new(200).set_body_json(rule),
-            ),
+            ("GET", _, Some(id)) => held
+                .rules
+                .get(&id)
+                .filter(|_| held.unread != Some(id))
+                .map_or_else(
+                    || ResponseTemplate::new(404).set_body_string(r#"{"message":"not found"}"#),
+                    |rule| ResponseTemplate::new(200).set_body_json(rule),
+                ),
             ("PUT", _, Some(id)) => {
                 let mut rule = body();
                 let version = held.rules[&id]["version"].as_i64().unwrap() + 1;
@@ -710,6 +716,34 @@ fn a_recorded_rule_answered_404_that_is_still_listed_fails_and_keeps_its_id() {
     }
 }
 
+/// The same for a tuning, which carries no marker, and for a rule the tenant
+/// lists only under the name it was deployed under.
+#[test]
+fn a_tuning_or_a_renamed_rule_answered_404_that_is_still_listed_fails() {
+    for operation in [Operation::Update, Operation::Disable] {
+        let stand = Stand::new();
+        stand.arm(|held| {
+            let listed = json!([{"id": 42, "name": NAME, "details": {"append": true}}]);
+            held.lookup = Some((200, listed.to_string()));
+        });
+        let tuning = request(operation, "42", NAME, true)
+            .marked(UUID, Vec::new())
+            .with_tunings_bound(vec!["42".into()]);
+        let ran = run(&stand, tuning);
+        assert_eq!(ran.failure().code, "sysdig_rule_lookup_failed");
+        assert_eq!(ran.failure().field("rule_id"), Some("42"));
+        assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+
+        let stand = Stand::new();
+        old_rule(&stand);
+        stand.arm(|held| held.unread = Some(42));
+        let ran = run(&stand, renaming(operation));
+        assert_eq!(ran.failure().code, "sysdig_rule_lookup_failed");
+        assert_eq!(ran.failure().field("rule_id"), Some("42"));
+        assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+    }
+}
+
 #[test]
 fn a_recorded_rule_to_disable_the_tenant_lost_is_missing_and_forgotten() {
     let stand = Stand::new();
@@ -1219,6 +1253,28 @@ fn a_kept_disable_with_a_replacement_pending_keeps_the_old_rule_beside_the_copy(
     assert_eq!(ran.count("DELETE"), 0, "{:?}", ran.calls);
     assert_eq!(stand.policy_names(), [OLD]);
     assert!(stand.rule(42).is_some());
+}
+
+/// #4507: with a replacement pending too, a new rule the tenant still lists is
+/// not gone: neither it nor the old rule is touched, and no copy is taken.
+#[test]
+fn a_rule_to_disable_still_listed_with_a_replacement_pending_writes_nothing() {
+    let stand = Stand::new();
+    old_rule_and_copy(&stand);
+    stand.arm(|held| {
+        held.lookup = Some((
+            200,
+            json!([
+                {"id": 43, "name": NAME, "origin": "Secure UI", "tags": [MARK]},
+                {"id": 9, "name": NAME, "origin": "Secure UI", "tags": [MARK]},
+            ])
+            .to_string(),
+        ));
+    });
+    let ran = run(&stand, disabling_pending());
+    assert_eq!(ran.failure().code, sysdig::RULE_LOOKUP_FAILED);
+    assert!(ran.failure().message.contains("Sysdig rule 43"));
+    assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
 }
 
 #[test]
