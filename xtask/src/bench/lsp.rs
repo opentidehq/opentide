@@ -175,7 +175,7 @@ fn run_server<T>(
     let root_uri = file_uri(&root);
     let uri = file_uri(&path);
 
-    // The floor is read as soon as the spawn returns, not after the reap:
+    // The floor is read as soon as the exec is done, not after the reap:
     // the reader thread and the messages below are xtask's, never the
     // server's (`measure::spawn`).
     let measure::Spawned {

@@ -393,32 +393,67 @@ pub struct Spawned {
 /// Spawns `command` for measuring, the one way both the commands and the
 /// language server are started: resets xtask's high-water mark
 /// ([`reset_own_peak_rss`]), calls `before_spawn` (the tests fault memory
-/// there; nothing otherwise), starts the clock, spawns, and reads xtask's
-/// own peak RSS as soon as the spawn returns.
+/// there; nothing otherwise), starts the clock, spawns, waits for the child's
+/// exec to have recorded the floor ([`ExecBarrier`]), and reads xtask's own
+/// peak RSS.
 ///
-/// That read bounds the floor the child inherited, and nothing more: on
-/// Linux std's `Command::spawn` returns only once the child has exec'd
-/// (`posix_spawn` suspends the parent until then; the fork path waits for
-/// the close-on-exec error pipe). It counts every page xtask touched between
-/// the reset and the exec, the spawn's own allocations (the environment it
-/// builds, the `posix_spawn` stack) included, and nothing xtask touches
-/// after the exec, which the child never shared (the language server's
-/// reader thread, the JSON-RPC messages). On the fork path (a program looked
-/// up in a `PATH` the command sets) the child inherits only part of it, and
-/// the floor is conservative.
+/// That read bounds the floor the child inherited, and nothing more. It
+/// counts every page xtask touched between the reset and the exec, the
+/// spawn's own allocations (the environment it builds, the `posix_spawn`
+/// stack) included, and nothing xtask touches after the exec, which the child
+/// never shared (the language server's reader thread, the JSON-RPC messages).
+/// On the fork path (a program looked up in a `PATH` the command sets) the
+/// child inherits only part of it, and the floor is conservative.
 pub fn spawn(command: &mut Command, before_spawn: impl FnOnce()) -> Result<Spawned> {
     reset_own_peak_rss();
+    // Linux alone has a floor to settle ([`own_peak_rss`]).
+    #[cfg(target_os = "linux")]
+    let barrier = ExecBarrier::new()?;
     before_spawn();
     let start = Instant::now();
     let child = command
         .spawn()
         .with_context(|| format!("spawn {}", Path::new(command.get_program()).display()))?;
+    #[cfg(target_os = "linux")]
+    barrier.wait()?;
     let own_peak_rss = own_peak_rss();
     Ok(Spawned {
         child,
         start,
         own_peak_rss,
     })
+}
+
+/// Tells when a child's exec has recorded the floor under its peak RSS.
+///
+/// `Command::spawn`'s return does not: `posix_spawn` suspends the parent only
+/// until the kernel's `exec_mmap` lets go of the shared memory, and the child
+/// reads that memory's high-water mark a few steps later. A child preempted
+/// between the two inherits what xtask touches meanwhile, and a floor read
+/// before it is too low. The exec closes the close-on-exec descriptors after
+/// both, so the end of a pipe whose other end only the child still holds is
+/// the first moment at which its floor is settled.
+#[cfg(target_os = "linux")]
+struct ExecBarrier {
+    reader: std::io::PipeReader,
+    writer: std::io::PipeWriter,
+}
+
+#[cfg(target_os = "linux")]
+impl ExecBarrier {
+    /// Before the spawn: the child inherits both ends, close-on-exec.
+    fn new() -> Result<Self> {
+        let (reader, writer) = std::io::pipe().context("a pipe to follow the exec")?;
+        Ok(Self { reader, writer })
+    }
+
+    /// After the spawn: returns once the child's exec has closed its end.
+    fn wait(self) -> Result<()> {
+        let Self { mut reader, writer } = self;
+        drop(writer);
+        std::io::copy(&mut reader, &mut std::io::sink()).context("wait for the exec")?;
+        Ok(())
+    }
 }
 
 /// Resets this process's high-water mark to its current RSS (`clear_refs`
@@ -436,7 +471,7 @@ pub fn reset_own_peak_rss() {
 /// spawning process's peak at the spawn: `exec` records the high-water mark
 /// of the memory the child shared with its parent until then. A measured
 /// peak at or under xtask's own is that floor, not the command's. [`spawn`]
-/// resets it before the spawn and reads it once the spawn returns: a page
+/// resets it before the spawn and reads it once the exec is done: a page
 /// xtask touches between the two (the spawn's own allocations) raises the
 /// floor the child inherits, and a floor read before the spawn would miss
 /// it and let xtask's peak pass for the command's.
@@ -754,6 +789,25 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("does not exceed xtask's own"), "{error}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_exec_barrier_waits_for_every_other_holder_of_its_pipe() {
+        // The child of a spawn holds the other end until its exec; here a
+        // thread does, and says when it lets go.
+        let barrier = ExecBarrier::new().unwrap();
+        let held = barrier.writer.try_clone().unwrap();
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&released);
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            drop(held);
+        });
+        barrier.wait().unwrap();
+        assert!(released.load(std::sync::atomic::Ordering::SeqCst));
+        holder.join().unwrap();
     }
 
     // Reads /proc (VmHWM, clear_refs) and Linux's ru_maxrss semantics.
