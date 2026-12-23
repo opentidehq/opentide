@@ -93,7 +93,7 @@ use raised::{
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
-pub(crate) use retire::{accepts_release, replaced_kept};
+pub(crate) use retire::{accepts_release, replaced_kept, unfinished_kept};
 pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
@@ -518,24 +518,28 @@ pub(crate) fn fold_before_planning(
     };
     // A Sysdig rename makes another rule, so a merged copy is production's
     // only under the name and kind the pushed workspace gives it
-    // (deployment-state 1.42). A rule that cannot be read is not: the shard
-    // keeps its rule, and a later push takes the copy back if it deploys it.
+    // (deployment-state 1.42). When the rule cannot be read, the fold leaves
+    // the binding as it is, for a later push to decide (1.44).
     let rules = std::cell::OnceCell::new();
     let names = |uuid: &str, tenant: &str, copy: (&str, bool)| {
         let rules = rules.get_or_init(|| derived::workspace_rules(workspace));
-        routes::sysdig_named(&compile_cx, rules, uuid, tenant, copy, runs).unwrap_or_else(|why| {
+        let read = match derived::unread_rule(workspace, rules, uuid) {
+            Some(why) => Err(why),
+            None => routes::sysdig_named(&compile_cx, rules, uuid, tenant, copy, runs),
+        };
+        if let Err(why) = &read {
             tracing::warn!(
                 detail = why.as_str(),
                 object_uuid = uuid,
                 tenant,
                 "sysdig_production_name_unread"
             );
-            false
-        })
+        }
+        read.ok()
     };
     let production_deploys =
         |uuid: &str, platform: &str, tenant: &str, copy: ProductionCopy<'_>| match copy {
-            ProductionCopy::Address(address) => derives(platform, tenant, address),
+            ProductionCopy::Address(address) => Some(derives(platform, tenant, address)),
             ProductionCopy::SysdigRule { name, tuning } => names(uuid, tenant, (name, tuning)),
         };
     fold::fold_records(

@@ -67,7 +67,7 @@ pub enum Outcome {
     Dropped,
     /// Stays in the record: no merged change holds it, its tenant is
     /// `PREVIEW`-only, or it is a Sysdig rule production does not deploy that
-    /// other changes still hold.
+    /// other changes still hold, or one whose rule cannot be read.
     Kept,
     /// Every change that held it is closed: it stays, its changes unmerged,
     /// for `retire-staging` to delete.
@@ -83,6 +83,9 @@ pub struct FoldedBinding {
     pub tenant: String,
     /// What became of the binding.
     pub outcome: Outcome,
+    /// The rule the shard's former Sysdig binding was replacing, listed under
+    /// `duplicates` because the binding moved there no longer names it.
+    pub unfinished: Option<Value>,
     /// The closed changes taken out of its list.
     pub closed: Vec<(Forge, u64)>,
 }
@@ -197,7 +200,9 @@ fn with_binding(
 /// id it replaced listed nowhere when the record's final save then fails.
 /// The staging cleanup leaves an id the shard binds alone (`release_bound`
 /// takes it out again at the next fold), so the intermediate state is safe
-/// whichever later write fails. `None` when nothing was displaced.
+/// whichever later write fails. The rule a former binding was replacing
+/// ([`FoldedBinding::unfinished`]) is added to its `duplicates` the same way.
+/// `None` when neither happened.
 ///
 /// # Errors
 ///
@@ -208,6 +213,12 @@ pub fn with_displaced(
 ) -> Result<Option<DeploymentRecord>, StateError> {
     let mut staged = None;
     for binding in &folded.bindings {
+        if let Some(old) = &binding.unfinished {
+            let next = staged.get_or_insert_with(|| record.clone());
+            let (platform, tenant) = (&binding.platform, &binding.tenant);
+            let list = with_binding(&next.duplicates, platform, tenant, old.clone());
+            next.set_duplicates(platform, tenant, list)?;
+        }
         let Outcome::Displaced(former) = &binding.outcome else {
             continue;
         };
@@ -303,21 +314,24 @@ fn taken_back(record: &DeploymentRecord, platform: &str, tenant: &str, former: &
 /// rule under its name and kind: a change that took its rename back and
 /// merged for its other changes left its copy in the record, and production
 /// still runs the rule the shard binds. An id of another platform is the
-/// rule's under any name.
+/// rule's under any name. `None` when production's rule cannot be read.
 fn is_productions(
     record: &DeploymentRecord,
     platform: &str,
     tenant: &str,
-    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> bool,
-) -> bool {
-    platform != sysdig::PLATFORM
-        || record.sysdig_binding(tenant).is_some_and(|binding| {
-            let copy = ProductionCopy::SysdigRule {
-                name: &binding.recorded.name,
-                tuning: binding.recorded.tuning,
-            };
-            production_deploys(platform, tenant, copy)
-        })
+    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> Option<bool>,
+) -> Option<bool> {
+    if platform != sysdig::PLATFORM {
+        return Some(true);
+    }
+    let Some(binding) = record.sysdig_binding(tenant) else {
+        return Some(false);
+    };
+    let copy = ProductionCopy::SysdigRule {
+        name: &binding.recorded.name,
+        tuning: binding.recorded.tuning,
+    };
+    production_deploys(platform, tenant, copy)
 }
 
 /// Lists under the record's `duplicates` the rule its Sysdig binding on
@@ -405,17 +419,60 @@ fn set_aside(
     Ok(Outcome::Duplicate(own))
 }
 
+/// Takes back the merged mark this fold gave a change of the binding on
+/// *tenant*, *before* being its list as recorded: a change marked merged is
+/// not asked of the forge again, and the push that decides must have the
+/// forge's word to move the shard (deployment-state 1.44).
+fn undecided(record: &mut DeploymentRecord, platform: &str, tenant: &str, before: &[Change]) {
+    let list = record.changes.get_mut(platform);
+    for change in list
+        .and_then(|tenants| tenants.get_mut(tenant))
+        .into_iter()
+        .flatten()
+    {
+        change.merged &= before
+            .iter()
+            .any(|old| old.merged && (old.forge, old.number) == (change.forge, change.number));
+    }
+}
+
+/// Lists under the record's `duplicates` *pending*, the rule the shard's
+/// former Sysdig binding was replacing, once the record's took its place with
+/// a `replaces` of its own: production had not retired it, and nothing else
+/// names it now (deployment-state 1.43). The entry, `None` when the shard
+/// still names the rule or `displaced` lists it.
+fn list_unfinished(
+    record: &mut DeploymentRecord,
+    shard: &Shard,
+    platform: &str,
+    tenant: &str,
+    pending: Option<(String, Value)>,
+) -> Result<Option<Value>, StateError> {
+    let Some((old, entry)) = pending else {
+        return Ok(None);
+    };
+    if shard_holds(shard, (platform, tenant, &old))
+        || without_id(&record.displaced, platform, tenant, &old).is_some()
+    {
+        return Ok(None);
+    }
+    let list = with_binding(&record.duplicates, platform, tenant, entry.clone());
+    record.set_duplicates(platform, tenant, list)?;
+    Ok(Some(entry))
+}
+
 /// Step 2 for one binding a merged change holds, on a `RELEASE` tenant.
+/// `None`, with nothing changed, when production's rule cannot be read.
 fn into_shard(
     record: &mut DeploymentRecord,
     shard: &mut Shard,
     platform: &str,
     tenant: &str,
     confirmed: bool,
-    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> bool,
-) -> Result<Outcome, StateError> {
+    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> Option<bool>,
+) -> Result<Option<Outcome>, StateError> {
     let Some(id) = record.get(platform, tenant).map(str::to_owned) else {
-        return Ok(Outcome::Kept);
+        return Ok(Some(Outcome::Kept));
     };
     // A HarfangLab binding that is the rule's own uuid is a Sigma rule's derived address, never
     // an id the tenant gave a YARA file (deployment-state 1.24).
@@ -431,11 +488,15 @@ fn into_shard(
                 Outcome::Confirmed
             }
             Some(former) => {
-                let productions = is_productions(record, platform, tenant, production_deploys);
+                let Some(productions) =
+                    is_productions(record, platform, tenant, production_deploys)
+                else {
+                    return Ok(None);
+                };
                 // Production dropped the rename, and another change still
                 // has the copy: it stays that change's.
                 if !productions && left_to_the_open(record, platform, tenant) {
-                    return Ok(Outcome::Kept);
+                    return Ok(Some(Outcome::Kept));
                 }
                 let takes_over = confirmed && productions;
                 // A Sysdig replacement of the very rule the shard binds is
@@ -452,7 +513,7 @@ fn into_shard(
                 }
             }
         }
-    } else if production_deploys(platform, tenant, ProductionCopy::Address(&id)) {
+    } else if production_deploys(platform, tenant, ProductionCopy::Address(&id)) != Some(false) {
         // Production deploys the same address there: the copy is its own now.
         Outcome::Dropped
     } else {
@@ -470,7 +531,7 @@ fn into_shard(
         release_bound(record, platform, tenant, &id)?;
     }
     record.unbind(platform, tenant);
-    Ok(outcome)
+    Ok(Some(outcome))
 }
 
 /// Folds one rule's inflight id *record* into its *shard*.
@@ -487,9 +548,10 @@ fn into_shard(
 /// takes the place of the shard's only when production deploys the rule under
 /// its name and kind; otherwise the shard keeps its own, and the record's
 /// stays with the changes that did not merge, or moves to `duplicates` when
-/// there is none. An answer that cannot be read is the caller's to
-/// give: `true` for an address, `false` for a Sysdig rule, so that
-/// production's copy is never handed to the cleanup.
+/// there is none. `None` is an answer that cannot be read: an address then
+/// counts as production's, and a Sysdig binding stays with all its changes for
+/// a later push to decide (deployment-state 1.44), so that production's copy
+/// is never handed to the cleanup.
 ///
 /// A change counts as confirmed by the forge only when *ask* answers
 /// [`Merged::MergedIntoDefault`] now: the record keeps no provenance for
@@ -523,7 +585,7 @@ pub fn fold(
     ask: &dyn Fn(&Change) -> Merged,
     release_tenant: &dyn Fn(&str, &str) -> bool,
     tip_version: Option<u64>,
-    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> bool,
+    production_deploys: &dyn Fn(&str, &str, ProductionCopy<'_>) -> Option<bool>,
 ) -> Result<Folded, StateError> {
     record.validate()?;
     if record.object_uuid != shard.object_uuid {
@@ -556,6 +618,9 @@ pub fn fold(
             {
                 *held = marked.list;
             }
+            let pending = (platform == sysdig::PLATFORM)
+                .then(|| next_shard.sysdig.get(tenant).and_then(replaced))
+                .flatten();
             let outcome = if marked.abandoned {
                 Outcome::Abandoned
             } else if release && merged {
@@ -567,13 +632,25 @@ pub fn fold(
                     marked.confirmed,
                     production_deploys,
                 )?
+                .unwrap_or_else(|| {
+                    undecided(&mut next, platform, tenant, list);
+                    Outcome::Kept
+                })
             } else {
                 Outcome::Kept
+            };
+            // A displaced binding goes to `displaced` with its `replaces`,
+            // which the cleanup retires first.
+            let unfinished = if outcome == Outcome::Moved {
+                list_unfinished(&mut next, &next_shard, platform, tenant, pending)?
+            } else {
+                None
             };
             folded.bindings.push(FoldedBinding {
                 platform: platform.clone(),
                 tenant: tenant.clone(),
                 outcome,
+                unfinished,
                 closed: marked.closed,
             });
         }

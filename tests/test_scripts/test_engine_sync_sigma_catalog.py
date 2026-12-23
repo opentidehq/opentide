@@ -53,6 +53,7 @@ def overlay(**tables: list[dict]) -> dict[str, list[dict]]:
         "set_fields": [],
         "summaries": [],
         "modifiers": [],
+        "refused_modifiers": [],
     }
     base.update(tables)
     return base
@@ -119,6 +120,20 @@ def test_a_star_attaches_a_family_to_every_category_with_a_field_list(sync: Modu
         ("linux", "process_creation"): ["agent"],
     }
     assert ("windows", "dns_query") not in merged["attached"]
+
+
+def test_a_refused_modifier_leaves_the_list(sync: ModuleType) -> None:
+    """A modifier coretide lists that the tenant refuses (#4196) is dropped, in place."""
+    listed = coretide()
+    listed["modifiers"] = [("contains", "c"), ("windash", "w"), ("re", "r")]
+    merged = sync.merge_harfanglab(
+        listed, overlay(refused_modifiers=[{"name": "windash", "issue": 4196}])
+    )
+    assert merged["modifiers"] == [("contains", "c"), ("re", "r")]
+    with pytest.raises(sync.SourceChanged, match="refused modifier nosuch is not listed"):
+        sync.merge_harfanglab(
+            coretide(), overlay(refused_modifiers=[{"name": "nosuch", "issue": 4196}])
+        )
 
 
 def test_removed_listed_and_family_fields_take_their_summaries(sync: ModuleType) -> None:
@@ -325,6 +340,9 @@ def test_the_committed_catalogue_carries_the_committed_overlay(sync: ModuleType)
     assert written[-len(extra["modifiers"]) :] == [
         (m["name"], m["summary"]) for m in extra["modifiers"]
     ]
+    refused = {m["name"] for m in extra["refused_modifiers"]}
+    assert refused, "the overlay refuses the modifiers of #4196"
+    assert refused.isdisjoint(m["name"] for m in catalog["modifiers"])
     # Each category names exactly the families whose `categories` name it, in overlay order.
     for key, category in categories.items():
         pair = "/".join(key)

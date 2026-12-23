@@ -53,6 +53,11 @@ pub const PLATFORM: &str = "harfanglab";
 const SIGMA: &str = "/api/data/threat_intelligence/SigmaRule/";
 /// The YARA files endpoint.
 const YARA: &str = "/api/data/threat_intelligence/YaraFile/";
+/// The endpoint of the Sigma rule sources: one is read at `<endpoint><id>/` (platform-harfanglab
+/// 1.36, Doctor; #4217).
+const SIGMA_SOURCE: &str = "/api/data/threat_intelligence/SigmaSource/";
+/// The endpoint of the YARA file sources, read as [`SIGMA_SOURCE`] is.
+const YARA_SOURCE: &str = "/api/data/threat_intelligence/YaraSource/";
 
 /// Telemetry sources a query may name, and the API path that serves each
 /// (`TELEMETRY_SOURCES`).
@@ -88,6 +93,17 @@ pub fn window_field(source: &str) -> &'static str {
     }
 }
 
+/// The lookups a HarfangLab 6.3 tenant ignores: a filter with one of these answers rows the
+/// lookup does not select, unfiltered (#4216, recorded on a 6.3.25 tenant).
+const IGNORED_LOOKUPS: [&str; 5] = ["icontains", "contains", "startswith", "in", "regex"];
+
+/// Whether the filter *field* ends with a lookup HarfangLab ignores ([`IGNORED_LOOKUPS`]).
+fn is_ignored_lookup(field: &str) -> bool {
+    field
+        .rsplit_once("__")
+        .is_some_and(|(base, lookup)| !base.is_empty() && IGNORED_LOOKUPS.contains(&lookup))
+}
+
 /// Whether *field* is a filter the runner sets itself on a search of *source*, from the window
 /// and the limit: `limit`, `offset`, `ordering` and the window's two bounds.
 fn is_reserved(source: &str, field: &str) -> bool {
@@ -121,36 +137,35 @@ pub fn search_params(
 }
 
 /// What becomes of the filters a query gives, by the names the tenant's answer lists in its
-/// `filters` (#4216): HarfangLab ignores a filter it does not know and answers unfiltered rows,
-/// so every filter is either confirmed by name or reported, never dropped.
+/// `filters.wildcard` (#4216): HarfangLab ignores a filter it does not know and answers
+/// unfiltered rows, so every filter is either confirmed by name or reported in a warning, never
+/// dropped. A text lookup the tenant ignores is refused before the search
+/// ([`parse_telemetry_query`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilterCheck {
     /// Every filter given is one the answer lists, or none was given.
     Listed,
-    /// The filters given that the answer's list lacks, in the query's order: the search is
-    /// refused.
+    /// The filters given that the answer's wildcard list lacks, in the query's order: the rows
+    /// are kept, with a warning, since the list is not every filter the tenant takes (`pid`).
     NotListed(Vec<String>),
-    /// The answer lists no filters (no `filters`, or not an array of strings): the filters given,
+    /// The answer lists no filters (no `filters.wildcard` array of strings): the filters given,
     /// none of which could be confirmed. The rows are kept, with a warning.
     Unlisted(Vec<String>),
 }
 
+/// The lookups a field listed by its base name takes: `exact`, `gte` and `lte` were recorded
+/// working on a 6.3.25 tenant (#4216); `gt` and `lt` are Django's other range lookups, not yet
+/// recorded. Any other suffix is confirmed only by its own name in the list.
+const BASE_LOOKUPS: [&str; 5] = ["exact", "gte", "lte", "gt", "lt"];
+
 /// Whether the filter *field* is one the answer *listed*: by its own name, or by its base name,
-/// the part before its last `__` (`commandline` of `commandline__icontains`), since a list may
-/// name a field once for every lookup it takes. A list that names one of the field's lookups
-/// (`commandline__icontains`) names them all: the base name then takes no other lookup, so a
-/// misspelt one (`commandline__icontain`) is refused, not sent to be ignored. That a list
-/// names base names alone is the largest assumption here: no tenant has confirmed the list's
-/// shape (#4216).
+/// the part before its last `__`, when its lookup is one of [`BASE_LOOKUPS`]
+/// (`commandline__exact` when the list names `commandline`). Any other suffix, a misspelt one
+/// (`commandline__icontain`) or one no tenant has confirmed (`__endswith`), is not listed, so it
+/// carries a warning rather than passing unconfirmed (#4216).
 fn is_listed(field: &str, listed: &[String]) -> bool {
-    let base = field
-        .rsplit_once("__")
-        .map(|(base, _)| base)
-        .filter(|base| !base.is_empty());
-    let by_base = base.is_some_and(|base| {
-        let lookup = format!("{base}__");
-        listed.iter().any(|name| name == base)
-            && !listed.iter().any(|name| name.starts_with(&lookup))
+    let by_base = field.rsplit_once("__").is_some_and(|(base, lookup)| {
+        !base.is_empty() && BASE_LOOKUPS.contains(&lookup) && listed.iter().any(|name| name == base)
     });
     by_base || listed.iter().any(|name| name == field)
 }
@@ -226,8 +241,14 @@ pub fn leftover(status: u16, body: &[u8], sigma_source: Option<&str>) -> Option<
 /// for both kinds (harfanglab-1.0, Tenant setup), a blank value unset; `None` when it sets
 /// neither.
 fn sigma_source(cx: TenantContext<'_>) -> Option<String> {
-    // A blank key is unset (#4258): `source_id` then stands for the Sigma source.
-    ["sigma_source_id", "source_id"]
+    source_key(cx, Kind::Sigma).map(|(_, id)| id)
+}
+
+/// The setup key that names the tenant's source of *kind* and its value: the kind's own key
+/// (`sigma_source_id`, `yara_source_id`), else the deprecated `source_id` that stands for both
+/// (harfanglab-1.0, Tenant setup); a blank value is unset (#4258). `None` when neither is set.
+fn source_key(cx: TenantContext<'_>, kind: Kind) -> Option<(&'static str, String)> {
+    [own_source_key(kind), "source_id"]
         .into_iter()
         .find_map(|key| {
             cx.tenant
@@ -235,7 +256,38 @@ fn sigma_source(cx: TenantContext<'_>) -> Option<String> {
                 .into_iter()
                 .next()
                 .filter(|value| !value.trim().is_empty())
+                .map(|value| (key, value))
         })
+}
+
+/// The setup key of the source of *kind* alone.
+const fn own_source_key(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Sigma => "sigma_source_id",
+        Kind::Yara => "yara_source_id",
+    }
+}
+
+/// What a tenant's answer to a read of a source shows (platform-harfanglab 1.37, Doctor; #4217).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceRead {
+    /// A `2xx` whose body is a JSON object: the source is there, of the kind read.
+    Found,
+    /// A `404` whose body is a JSON object with a string `detail`: no source of the kind read
+    /// has the id. The tenant answers so for a source of the other kind too.
+    Missing,
+    /// Any other answer (a refusal, a `404` that is not JSON, a server error): the source is
+    /// neither shown nor said to be missing, so it is not checked. Never a pass.
+    Unchecked,
+}
+
+/// What *answer*, to a read of a source, shows ([`SourceRead`]).
+pub fn source_read(answer: &Answer) -> SourceRead {
+    match answer.status {
+        200..=299 if matches!(answer.json(), Some(Json::Object(_))) => SourceRead::Found,
+        404 if is_rule_not_found(answer) => SourceRead::Missing,
+        _ => SourceRead::Unchecked,
+    }
 }
 
 /// The path, after the tenant's URL, of the rule *rule_id* (its UUID) of *kind*: the one address a
@@ -262,8 +314,10 @@ const fn exact(key: &'static str) -> Compared {
     }
 }
 
-/// An override a body sends only when the rule sets it: left out, the tenant
-/// keeps whatever it holds (#4208).
+/// A member the tenant keeps when the body leaves it out or sends it `null`. No HarfangLab member
+/// is one since the overrides are sent `null` to clear them (#4297); the comparison still knows
+/// the case, which its tests hold.
+#[cfg(test)]
 const fn kept(key: &'static str) -> Compared {
     Compared {
         key,
@@ -289,8 +343,8 @@ pub const SIGMA_PROFILE: [Compared; 10] = [
     exact("hl_status"),
     exact("block_on_agent"),
     exact("quarantine_on_agent"),
-    kept("rule_confidence_override"),
-    kept("rule_level_override"),
+    exact("rule_confidence_override"),
+    exact("rule_level_override"),
 ];
 
 /// What a YARA file's body writes and the tenant keeps on the file: a Sigma rule's members but
@@ -309,8 +363,8 @@ pub const YARA_PROFILE: [Compared; 9] = [
     exact("hl_status"),
     exact("block_on_agent"),
     exact("quarantine_on_agent"),
-    kept("rule_confidence_override"),
-    kept("rule_level_override"),
+    exact("rule_confidence_override"),
+    exact("rule_level_override"),
 ];
 
 /// The members [`unchanged`] compares for a rule of *kind*.
@@ -398,8 +452,9 @@ pub const SIGMA_DRIFT: crate::drift::Profile = drift_profile(&SIGMA_KEYS, &SIGMA
 pub const YARA_DRIFT: crate::drift::Profile = drift_profile(&YARA_KEYS, &YARA_REQUIRED);
 
 /// A sent member the tenant does not answer is a difference even when its value is empty
-/// (`false`), as [`unchanged`] has it; `source_id` alone may be sent `null`.
-const SIGMA_REQUIRED: [&str; 9] = [
+/// (`false`), as [`unchanged`] has it; `source_id` and the two overrides may be sent `null`, which
+/// a missing member matches (#4297).
+const SIGMA_REQUIRED: [&str; 7] = [
     "name",
     "content",
     "enabled",
@@ -407,20 +462,16 @@ const SIGMA_REQUIRED: [&str; 9] = [
     "hl_status",
     "block_on_agent",
     "quarantine_on_agent",
-    "rule_confidence_override",
-    "rule_level_override",
 ];
 
 /// [`SIGMA_REQUIRED`] for a YARA file.
-const YARA_REQUIRED: [&str; 8] = [
+const YARA_REQUIRED: [&str; 6] = [
     "name",
     "content",
     "global_state",
     "hl_status",
     "block_on_agent",
     "quarantine_on_agent",
-    "rule_confidence_override",
-    "rule_level_override",
 ];
 
 /// The drift profile of a kind that compares *owned* and requires *required*.
@@ -445,7 +496,7 @@ const fn drift_profile(
         sets: &[],
         trim_end: false,
         final_newlines: &["content"],
-        kept: &["rule_confidence_override", "rule_level_override"],
+        kept: &[],
         secrets: &[],
     }
 }
@@ -888,6 +939,56 @@ impl<'a> Client<'a> {
         Ok((!write_confirmed(&answer)).then(|| write_unconfirmed(kind, &answer)))
     }
 
+    /// A read of the source *id* of *kind*, at `SigmaSource/{id}/` or `YaraSource/{id}/`. Nothing
+    /// is written.
+    async fn read_source(&self, kind: Kind, id: &str) -> Result<Answer, ConnectorError> {
+        let segment = opentide_compile::path::seg(id).map_err(|error| ConnectorError::Refused {
+            platform: self.cx.tenant.label.platform.clone(),
+            tenant: self.cx.tenant.label.tenant.clone(),
+            message: error.to_string(),
+            detail: None,
+            // Never sent: the tenant answered nothing.
+            status: None,
+        })?;
+        let endpoint = match kind {
+            Kind::Sigma => SIGMA_SOURCE,
+            Kind::Yara => YARA_SOURCE,
+        };
+        let url = format!("{}{endpoint}{segment}/", self.base()?);
+        self.send(self.request(crate::transport::Method::GET, &url)?)
+            .await
+    }
+
+    /// Whether the source of *kind* the tenant setup names is a source of that kind on the
+    /// tenant (platform-harfanglab 1.37, Doctor; #4217). A kind with no source is not checked:
+    /// validation reports it. A missing source is the error `harfanglab_source_missing`, and the
+    /// same id is then read at the other kind's endpoint to name a source of the other kind;
+    /// any answer that neither shows the source nor says it is missing is the warning
+    /// `harfanglab_source_unchecked`.
+    async fn source_access(&self, kind: Kind) -> Result<Option<SetupFinding>, ConnectorError> {
+        let Some((key, id)) = source_key(self.cx, kind) else {
+            return Ok(None);
+        };
+        let answer = self.read_source(kind, &id).await?;
+        Ok(match source_read(&answer) {
+            SourceRead::Found => None,
+            SourceRead::Unchecked => Some(source_unchecked(kind, key, &id, answer.status)),
+            SourceRead::Missing => {
+                let other = match kind {
+                    Kind::Sigma => Kind::Yara,
+                    Kind::Yara => Kind::Sigma,
+                };
+                // Only a source found there names the mistake: no answer of this read fails
+                // the check, which has its finding already.
+                let of_other = self
+                    .read_source(other, &id)
+                    .await
+                    .is_ok_and(|answer| source_read(&answer) == SourceRead::Found);
+                Some(source_missing(kind, key, &id, of_other))
+            }
+        })
+    }
+
     /// The `OPTIONS` answer of the endpoint of *kind*: a read, which lists the methods the
     /// token may use there (#4217). Nothing is written.
     pub async fn options(&self, kind: Kind) -> Result<Answer, ConnectorError> {
@@ -915,6 +1016,14 @@ impl<'a> Client<'a> {
                 self.cx,
                 None,
                 TelemetryQueryError::Reserved(field.clone()).to_string(),
+                None,
+            ));
+        }
+        if let Some((field, _)) = filters.iter().find(|(field, _)| is_ignored_lookup(field)) {
+            return Err(refused(
+                self.cx,
+                None,
+                TelemetryQueryError::IgnoredLookup(field.clone()).to_string(),
                 None,
             ));
         }
@@ -968,7 +1077,7 @@ impl<'a> Client<'a> {
                 answer.not_json_detail(),
             ));
         };
-        let warnings = self.confirm_filters(source, filters, listed)?;
+        let warnings = self.confirm_filters(source, filters, listed);
         let truncated =
             rows.len() > request.limit || count.is_some_and(|count| count > request.limit);
         let kept: Vec<Row> = rows.into_iter().take(request.limit).collect();
@@ -983,45 +1092,34 @@ impl<'a> Client<'a> {
     }
 
     /// The warnings a search of *source* answered with the *listed* filters carries for the
-    /// *filters* given ([`check_filters`]): none when each is listed, one naming them all when
-    /// the answer lists none.
-    ///
-    /// # Errors
-    ///
-    /// [`ConnectorError::Refused`] naming each filter the answer's list lacks.
+    /// *filters* given ([`check_filters`]): none when each is listed, one naming those the
+    /// tenant's wildcard list lacks, one naming them all when the answer lists none. Never a
+    /// refusal: the list is not every filter the tenant takes (#4216).
     fn confirm_filters(
         &self,
         source: &str,
         filters: &[(String, String)],
         listed: Option<Vec<String>>,
-    ) -> Result<Vec<String>, ConnectorError> {
+    ) -> Vec<String> {
         let tenant = &self.cx.tenant.label.tenant;
-        Ok(match check_filters(filters, listed.as_deref()) {
+        match check_filters(filters, listed.as_deref()) {
             FilterCheck::Listed => Vec::new(),
-            FilterCheck::NotListed(missing) => {
-                return Err(refused(
-                    self.cx,
-                    // The answer was a `200`: the refusal is the client's, by the answer's list.
-                    None,
-                    format!(
-                        "HarfangLab's {source} telemetry on {tenant} does not take the filter{} \
-                         {}: it would answer rows the filter does not select",
-                        if missing.len() == 1 { "" } else { "s" },
-                        missing.join(", ")
-                    ),
-                    Some(format!(
-                        "the filters it takes: {}",
-                        listed.unwrap_or_default().join(", ")
-                    )),
-                ));
-            }
+            // The list is not every filter the tenant takes (`pid` works unlisted, #4216): a
+            // filter it lacks is a warning, never a refusal.
+            FilterCheck::NotListed(missing) => vec![format!(
+                "HarfangLab's {source} telemetry on {tenant} does not list the filter{} {} among \
+                 its wildcard filters: HarfangLab answers rows unfiltered by a filter it does not \
+                 know, so check that the rows match",
+                if missing.len() == 1 { "" } else { "s" },
+                missing.join(", ")
+            )],
             FilterCheck::Unlisted(names) => vec![format!(
                 "HarfangLab did not list the {source} telemetry's filters on {tenant}: {} could \
                  not be confirmed, and HarfangLab answers rows unfiltered by a filter it does not \
                  know",
                 names.join(", ")
             )],
-        })
+        }
     }
 }
 
@@ -1061,6 +1159,63 @@ fn write_unconfirmed(kind: Kind, answer: &Answer) -> SetupFinding {
         code: opentide_core::codes::HARFANGLAB_WRITE_UNCONFIRMED,
         error: false,
         message: format!("the API token's permission to write {rules} is not confirmed: {why}"),
+    }
+}
+
+/// The source kind as a sentence names it.
+const fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Sigma => "Sigma",
+        Kind::Yara => "YARA",
+    }
+}
+
+/// The finding of a source key *key* = *id* that names no source of *kind* on the tenant: an
+/// error, since a deploy of that kind to it is refused. *of_other* when the id is a source of
+/// the other kind, which the finding names with the key to set it as. The deprecated
+/// `source_id`, a source of the other kind, is a warning naming the kind's own key instead: a
+/// workspace of the other kind alone deploys with it.
+fn source_missing(kind: Kind, key: &str, id: &str, of_other: bool) -> SetupFinding {
+    let (name, rules) = (kind_name(kind), kind_rules(kind));
+    let mut message = format!(
+        "{key} = \"{id}\" names no {name} source on the tenant: a deploy of {rules} to it would \
+         be refused"
+    );
+    if of_other {
+        let other = match kind {
+            Kind::Sigma => Kind::Yara,
+            Kind::Yara => Kind::Sigma,
+        };
+        message.push_str(&format!(
+            "; it is a {} source, which {} names",
+            kind_name(other),
+            own_source_key(other)
+        ));
+    }
+    // The deprecated `source_id` stands for both kinds, so a tenant with one kind's source in it
+    // always misses at the other kind's endpoint: a workspace of that one kind deploys fine, so
+    // it is a warning naming the kind's own key (#4217 review).
+    let shared = key == "source_id" && of_other;
+    if shared {
+        message.push_str(&format!("; set {} for {rules}", own_source_key(kind)));
+    }
+    SetupFinding {
+        code: opentide_core::codes::HARFANGLAB_SOURCE_MISSING,
+        error: !shared,
+        message,
+    }
+}
+
+/// The finding of a source of *kind*, *key* = *id*, whose read answered *status*, which neither
+/// shows it nor says it is missing: a warning, never a pass.
+fn source_unchecked(kind: Kind, key: &str, id: &str, status: u16) -> SetupFinding {
+    SetupFinding {
+        code: opentide_core::codes::HARFANGLAB_SOURCE_UNCHECKED,
+        error: false,
+        message: format!(
+            "the {} source {key} = \"{id}\" could not be checked: reading it answered HTTP {status}",
+            kind_name(kind)
+        ),
     }
 }
 
@@ -1115,14 +1270,19 @@ fn search_of(answer: &Answer) -> Option<Found> {
         Some(Json::Int(count)) => usize::try_from(*count).ok(),
         _ => None,
     };
+    // `filters` is an object whose `wildcard` lists filter names (#4216, recorded on a 6.3.25
+    // tenant); it is not every filter the tenant takes (`pid` works and is not listed).
     let filters = match search.filters.get() {
-        Some(Json::Array(names)) => names
-            .iter()
-            .map(|name| match name {
-                Json::Str(name) => Some(name.clone()),
-                _ => None,
-            })
-            .collect(),
+        Some(Json::Object(filters)) => match filters.get("wildcard") {
+            Some(Json::Array(names)) => names
+                .iter()
+                .map(|name| match name {
+                    Json::Str(name) => Some(name.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => None,
+        },
         _ => None,
     };
     Some(Found {
@@ -1155,6 +1315,12 @@ pub enum TelemetryQueryError {
     /// A field given twice: one of its values would be dropped (#4216).
     #[error("{0} is given twice: give each field once")]
     Repeated(String),
+    /// A text lookup HarfangLab ignores, answering rows it does not select (#4216).
+    #[error(
+        "{0} uses a lookup HarfangLab ignores (__icontains, __contains, __startswith, __in, \
+         __regex): it would answer rows the lookup does not select; give the exact value"
+    )]
+    IgnoredLookup(String),
 }
 
 /// `(source, filters)` of `SOURCE field=value ...` (`parse_telemetry_query`).
@@ -1195,6 +1361,9 @@ pub fn parse_telemetry_query(
         };
         if is_reserved(&source, field) {
             return Err(TelemetryQueryError::Reserved(field.to_owned()));
+        }
+        if is_ignored_lookup(field) {
+            return Err(TelemetryQueryError::IgnoredLookup(field.to_owned()));
         }
         // A field named twice is refused: keeping one value would drop the other.
         if filters.iter().any(|(known, _)| known == field) {
@@ -1253,9 +1422,16 @@ impl Prober for HarfangLab {
                 .map_err(fail)?
                 .into_iter()
                 .collect();
+            let yara_readable = unreadable.is_none();
             match unreadable {
                 Some(finding) => found.push(finding),
                 None => found.extend(client.write_access(Kind::Yara).await.map_err(fail)?),
+            }
+            // Then each source the tenant setup names (#4217); not the YARA source when the
+            // token may not read YARA files.
+            found.extend(client.source_access(Kind::Sigma).await.map_err(fail)?);
+            if yara_readable {
+                found.extend(client.source_access(Kind::Yara).await.map_err(fail)?);
             }
             Ok(Some(found))
         })
@@ -1836,26 +2012,59 @@ mod tests {
         assert_eq!(search("<html>"), None);
     }
 
-    /// #4216: a search answer's `filters`, read only as an array of strings: anything else lists
-    /// no filters.
+    /// #4216: a text lookup a 6.3.25 tenant ignores is refused by name before any search;
+    /// `__exact`, a range and a lookup-like name with no base are kept.
     #[test]
-    fn a_search_answer_lists_its_filters_as_strings_only() {
+    fn a_text_lookup_the_tenant_ignores_is_refused() {
+        for lookup in IGNORED_LOOKUPS {
+            let field = format!("commandline__{lookup}");
+            assert_eq!(
+                parse_telemetry_query(&format!("processes {field}=x")),
+                Err(TelemetryQueryError::IgnoredLookup(field.clone())),
+                "{field}"
+            );
+        }
+        for kept in [
+            "commandline__exact",
+            "pid__gte",
+            "__in",
+            "commandline__icontain",
+        ] {
+            assert!(
+                parse_telemetry_query(&format!("processes {kept}=x")).is_ok(),
+                "{kept}"
+            );
+        }
+        assert_eq!(
+            TelemetryQueryError::IgnoredLookup("a__in".to_owned()).to_string(),
+            "a__in uses a lookup HarfangLab ignores (__icontains, __contains, __startswith, __in, \
+             __regex): it would answer rows the lookup does not select; give the exact value"
+        );
+    }
+
+    /// #4216: a search answer's `filters` is an object whose `wildcard` lists names, as a 6.3.25
+    /// tenant answers; anything else lists no filters.
+    #[test]
+    fn a_search_answer_lists_its_wildcard_filters_as_strings_only() {
         let listed = |body: &str| {
             let mut answer = crate::answer::answer_to_bearer(body);
             answer.status = 200;
             search_of(&answer).and_then(|found| found.filters)
         };
         assert_eq!(
-            listed(r#"{"results":[],"filters":["process_name","@event_create_date__gte"]}"#),
-            Some(names(&["process_name", "@event_create_date__gte"]))
+            listed(r#"{"results":[],"filters":{"wildcard":["process_name","commandline"]}}"#),
+            Some(names(&["process_name", "commandline"]))
         );
-        assert_eq!(listed(r#"{"results":[],"filters":[]}"#), Some(Vec::new()));
+        assert_eq!(
+            listed(r#"{"results":[],"filters":{"wildcard":[]}}"#),
+            Some(Vec::new())
+        );
         for filters in [
-            r#"["a",1]"#,
-            r#"["a",null]"#,
-            r#"[["a"]]"#,
-            r#"[{"name":"a"}]"#,
-            r#"{"a":"b"}"#,
+            r#"{"wildcard":["a",1]}"#,
+            r#"{"wildcard":["a",null]}"#,
+            r#"{"wildcard":"a"}"#,
+            r#"{"exact":["a"]}"#,
+            r#"["a","b"]"#,
             r#""a""#,
             "null",
             "true",
@@ -2020,25 +2229,30 @@ mod tests {
         assert!(!crate::drift::diff(&sent, &json(HELD), drift(Kind::Sigma)).is_empty());
     }
 
-    /// An override the body leaves out or sends `null` (one the author did not set) is not the
-    /// deploy's to set, so whatever the tenant holds there (a stale override) is never a
-    /// difference (#4208); sent, it is compared.
+    /// #4297: an override the rule does not set is sent `null`, and a deploy clears it, so an
+    /// override set on the tenant is a difference, for each kind, and is explained. A cleared
+    /// override reads back as the recording shows it, `null`, or left out of the read: neither is
+    /// a difference. Sent with a value, it is compared too.
     #[test]
-    fn an_override_the_body_leaves_out_is_never_a_difference() {
+    fn an_override_set_on_the_tenant_and_absent_from_the_rule_is_a_difference() {
         for key in ["rule_confidence_override", "rule_level_override"] {
             let stale = held_with(key, Some(Json::Str("stale".into())));
-            for sent in [sent_with(key, None), sent_with(key, Some(Json::Null))] {
-                for kind in [Kind::Sigma, Kind::Yara] {
-                    assert!(unchanged(kind, &json(HELD), &sent), "{key}");
-                    assert!(unchanged(kind, &held_with(key, None), &sent), "{key}");
-                    assert!(unchanged(kind, &stale, &sent), "{key}");
+            let sent = sent_with(key, Some(Json::Null));
+            for kind in [Kind::Sigma, Kind::Yara] {
+                assert!(!unchanged(kind, &stale, &sent), "{key} {kind:?}");
+                let found = crate::drift::diff(&sent, &stale, drift(kind));
+                let paths: Vec<&str> = found.iter().map(|found| found.path.as_str()).collect();
+                assert_eq!(paths, [key], "{kind:?}");
+                // Cleared: held `null`, or not answered at all.
+                for cleared in [held_with(key, Some(Json::Null)), held_with(key, None)] {
+                    assert!(unchanged(kind, &cleared, &sent), "{key} {kind:?}");
                     assert!(
-                        crate::drift::diff(&sent, &stale, drift(kind)).is_empty(),
-                        "{key}"
+                        crate::drift::diff(&sent, &cleared, drift(kind)).is_empty(),
+                        "{key} {kind:?}"
                     );
                 }
             }
-            // Sent, it is compared.
+            // Sent with a value, it is compared.
             assert!(!sigma(&stale, &json(SENT)), "{key}");
         }
     }
@@ -2219,11 +2433,17 @@ mod tests {
                 .map(|member| member.key)
                 .collect();
             assert_eq!(newline, drift(kind).final_newlines, "{kind:?}");
-            // Every member owned but `source_id` is required.
+            // Every member owned is required but those a body may send `null`: `source_id` and,
+            // since #4297, the two overrides.
+            let nullable = [
+                "source_id",
+                "rule_confidence_override",
+                "rule_level_override",
+            ];
             let required: Vec<&str> = keys
                 .iter()
                 .copied()
-                .filter(|key| *key != "source_id")
+                .filter(|key| !nullable.contains(key))
                 .collect();
             assert_eq!(drift(kind).required, required.as_slice(), "{kind:?}");
         }
@@ -2373,10 +2593,10 @@ mod tests {
             "a is given twice: give each field once"
         );
         assert_eq!(
-            parse_telemetry_query("processes a=1 a__icontains=1 A=1")
+            parse_telemetry_query("processes a=1 a__exact=1 A=1")
                 .unwrap()
                 .1,
-            pairs(&[("a", "1"), ("a__icontains", "1"), ("A", "1")])
+            pairs(&[("a", "1"), ("a__exact", "1"), ("A", "1")])
         );
         assert_eq!(
             parse_telemetry_query(r"dns name=a\b").unwrap().1,
@@ -2561,74 +2781,61 @@ mod tests {
             check_filters(&pairs(&[("process_name ", "a")]), Some(&listed)),
             FilterCheck::NotListed(names(&["process_name "]))
         );
-        // A lookup's base name, before its last `__`, may be what the list names.
-        let bases = names(&["commandline", "agent.hostname", "a__b"]);
+        // A range or exact lookup on a listed base name is listed: the part before the last
+        // `__`, for `exact`, `gte`, `lte`, `gt` and `lt` only.
+        let bases = names(&["commandline", "agent.hostname", "a__b", "pid"]);
         assert_eq!(
             check_filters(
                 &pairs(&[
-                    ("commandline__icontains", "x"),
-                    ("agent.hostname__in", "y"),
-                    ("a__b__c", "z"),
+                    ("commandline__exact", "x"),
+                    ("agent.hostname__exact", "y"),
+                    ("a__b__gte", "z"),
                     ("a__b", "w"),
+                    ("pid__gte", "1"),
+                    ("pid__lte", "2"),
+                    ("pid__gt", "3"),
+                    ("pid__lt", "4"),
                 ]),
                 Some(&bases)
             ),
             FilterCheck::Listed
         );
+        // Any other suffix on a listed base name is not listed: a misspelt lookup, or one no
+        // tenant has confirmed, carries a warning rather than passing (#4216 review).
         assert_eq!(
             check_filters(
                 &pairs(&[
-                    ("commandlin__icontains", "x"),
+                    ("commandline__icontain", "x"),
+                    ("commandline__endswith", "y"),
+                    ("commandline__iexact", "y"),
+                    ("commandlin__exact", "x"),
                     ("a__c", "y"),
                     ("__commandline", "z"),
-                    ("commandline_icontains", "w"),
+                    ("commandline_exact", "w"),
+                    ("pid__exacts", "v"),
                 ]),
                 Some(&bases)
             ),
             FilterCheck::NotListed(names(&[
-                "commandlin__icontains",
+                "commandline__icontain",
+                "commandline__endswith",
+                "commandline__iexact",
+                "commandlin__exact",
                 "a__c",
                 "__commandline",
-                "commandline_icontains"
+                "commandline_exact",
+                "pid__exacts",
             ]))
         );
-        // A list that names a field's lookups names them all: the base name takes no other.
-        let lookups = names(&["commandline", "commandline__icontains", "hostname"]);
+        // The full name listed takes it whatever its suffix.
         assert_eq!(
             check_filters(
-                &pairs(&[
-                    ("commandline__icontains", "x"),
-                    ("commandline", "y"),
-                    ("hostname__in", "z"),
-                ]),
-                Some(&lookups)
+                &pairs(&[("x__endswith", "a")]),
+                Some(&names(&["x__endswith"]))
             ),
             FilterCheck::Listed
         );
-        assert_eq!(
-            check_filters(
-                &pairs(&[("commandline__icontain", "x"), ("commandline__in", "y")]),
-                Some(&lookups)
-            ),
-            FilterCheck::NotListed(names(&["commandline__icontain", "commandline__in"]))
-        );
-        // Another field's lookups do not make a list authoritative for this one.
-        assert_eq!(
-            check_filters(
-                &pairs(&[("hostname__in", "z")]),
-                Some(&names(&["hostname", "hostnames__in"]))
-            ),
-            FilterCheck::Listed
-        );
-        // The full name listed takes it whatever its base.
-        assert_eq!(
-            check_filters(
-                &pairs(&[("x__icontains", "a")]),
-                Some(&names(&["x__icontains"]))
-            ),
-            FilterCheck::Listed
-        );
-        assert!(!is_listed("__x", &names(&[""])));
+        assert!(!is_listed("__exact", &names(&[""])));
     }
 
     proptest::proptest! {
@@ -2666,6 +2873,7 @@ mod tests {
                         .collect();
                     proptest::prop_assert_eq!(&filters, &given);
                     proptest::prop_assert!(filters.iter().all(|(f, _)| !is_reserved(source, f)));
+                    proptest::prop_assert!(filters.iter().all(|(f, _)| !is_ignored_lookup(f)));
                     let params = search_params(source, &filters, "G", "L", 9);
                     // The filters lead the parameters, as given, and none is named again.
                     proptest::prop_assert_eq!(&params[..filters.len()], &filters[..]);
@@ -2693,6 +2901,10 @@ mod tests {
                 }
                 Err(TelemetryQueryError::Repeated(field)) => {
                     proptest::prop_assert!(words.iter().filter(|(f, _)| *f == field).count() > 1);
+                }
+                Err(TelemetryQueryError::IgnoredLookup(field)) => {
+                    proptest::prop_assert!(is_ignored_lookup(&field));
+                    proptest::prop_assert!(words.iter().any(|(f, _)| *f == field));
                 }
                 Err(other) => proptest::prop_assert!(false, "{text:?}: {other}"),
             }

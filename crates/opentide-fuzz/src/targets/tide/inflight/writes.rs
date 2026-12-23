@@ -277,6 +277,21 @@ impl<'o> Call<'o> {
                 .any(|held| id_of(held) == self.id)
     }
 
+    /// Whether it writes a tuning under an id the record lists as a rule with
+    /// policies. An id is of one kind on a tenant, so no run meets it; the
+    /// binding would be a tuning with those policies, which no file may hold.
+    fn of_two_kinds(&self, was: &State) -> bool {
+        let merges = matches!(self.act, Act::Create | Act::Keep) || self.takes_back(was);
+        self.sysdig().is_some_and(|given| {
+            merges
+                && given.recorded.tuning
+                && duplicates(&was.record, self.platform, self.tenant)
+                    .iter()
+                    .filter_map(|entry| sysdig::read(entry).ok())
+                    .any(|(id, listed)| id == given.id && !listed.policies.is_empty())
+        })
+    }
+
     /// Whether it writes the shard: a production run's.
     fn production(&self) -> bool {
         matches!(self.act, Act::Release | Act::Retract)
@@ -334,11 +349,12 @@ fn written(
             ensure(before == after, || {
                 format!("a failed write wrote: {}", show())
             })?;
-            // It fails for a reason: the disk, a file that does not read, or
-            // an address, which no shard holds.
+            // It fails for a reason: the disk, a file that does not read, an
+            // address, which no shard holds, or an id of two kinds.
             let address = call.production() && call.op.platform == DERIVED;
+            let kinds = before.state().is_some_and(|was| call.of_two_kinds(&was));
             return ensure(
-                call.op.refused || address || !before.reads(call.production()),
+                call.op.refused || address || kinds || !before.reads(call.production()),
                 || format!("fails for no reason ({error}): {}", show()),
             );
         }
@@ -992,6 +1008,30 @@ mod tests {
         let path = Path::new("/w/x");
         assert!(disk.write_durable(path, b"x").is_err() && disk.remove_durable(path).is_err());
         assert!(disk.replace(path, b"", b"x").is_err() && disk.rename_file(path, path).is_err());
+    }
+
+    /// #4620: a tuning under an id listed as a rule with policies is refused,
+    /// and nothing else is refused for it.
+    #[test]
+    fn a_tuning_listed_as_a_rule_with_policies_may_be_refused() {
+        let rule = op(Act::Create, 5, 1);
+        let (disk, before) = after(&[rule.clone(), op(Act::Create, 5, 2)]);
+        let mut tuning = rule.clone();
+        tuning.held.tuning = true;
+        let call = Call::new(&tuning).expect("a call");
+        let error = call.run(&disk).expect_err("refused");
+        let judged = |op: &Op, before: &Files| {
+            written(&Call::new(op).expect("a call"), before, before, Err(&error))
+        };
+        assert_eq!(judged(&tuning, &before), Ok(()));
+        assert!(judged(&rule, &before).is_err());
+        assert!(judged(&tuning, &after(&[]).1).is_err());
+        let mut deleted = tuning.clone();
+        deleted.act = Act::Delete;
+        assert!(judged(&deleted, &before).is_err());
+        let mut other = tuning.clone();
+        other.held.id = 3;
+        assert!(judged(&other, &before).is_err());
     }
 
     #[test]

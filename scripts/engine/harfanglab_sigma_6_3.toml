@@ -24,6 +24,8 @@
 # - `[[summaries]]`: what a field name means, in this repository's words, once per name.
 # - `[[modifiers]]`: a modifier HarfangLab's engine accepts that coretide does not list, with what
 #   it does; one the Sigma specification lacks is HarfangLab's own (#4201).
+# - `[[refused_modifiers]]`: a modifier coretide lists that a HarfangLab 6.3.25 tenant refuses as
+#   unknown (HTTP 400), with the issue that recorded it; it leaves the accepted list.
 #
 # A category that lists fields, its own or a family's, is closed: a field outside them is unknown.
 # The service log sources (`service: ...`) are #4205's, not this file's.
@@ -473,6 +475,34 @@ fields = ["Consumer", "Destination", "EventNamespace", "EventType", "Filter", "N
 [[modifiers]]
 name = "version"
 summary = "Compare the values as version numbers (with lt, lte, gt or gte)"
+
+# --- #4196: modifiers the tenant refuses -------------------------------------------------------
+# Recorded on a HarfangLab 6.3.25 tenant (#4196, 2026-12-23): refused as unknown, although the
+# documentation lists them.
+
+[[refused_modifiers]]
+name = "cased"
+issue = 4196
+
+[[refused_modifiers]]
+name = "exists"
+issue = 4196
+
+[[refused_modifiers]]
+name = "expand"
+issue = 4196
+
+[[refused_modifiers]]
+name = "utf16"
+issue = 4196
+
+[[refused_modifiers]]
+name = "wide"
+issue = 4196
+
+[[refused_modifiers]]
+name = "windash"
+issue = 4196
 
 # --- #4198: the families of every event, per operating system -------------------------------
 # Eight windows categories take no process family: `driver_load`, `group`, `ldap_request`,

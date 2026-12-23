@@ -282,7 +282,8 @@ type Deciders<'d> = (
 
 /// Whether production deploys a copy of the rule *uuid*, `(uuid, platform,
 /// tenant, copy)`.
-pub(crate) type ProductionDeploys<'d> = &'d dyn Fn(&str, &str, &str, ProductionCopy<'_>) -> bool;
+pub(crate) type ProductionDeploys<'d> =
+    &'d dyn Fn(&str, &str, &str, ProductionCopy<'_>) -> Option<bool>;
 
 /// Folds the record of *uuid* and writes back what changed: on a
 /// displacement the record with the displaced id listed first
@@ -337,6 +338,16 @@ fn fold_one(
 fn log(uuid: &str, folded: &Folded, events: Events) {
     for binding in &folded.bindings {
         let (platform, tenant) = (binding.platform.as_str(), binding.tenant.as_str());
+        if let Some(old) = &binding.unfinished {
+            tracing::warn!(
+                object_uuid = uuid,
+                platform,
+                tenant,
+                duplicate = %old,
+                "{}",
+                events.duplicate
+            );
+        }
         let outcome = match &binding.outcome {
             Outcome::Kept => continue,
             Outcome::Moved => "moved",
@@ -507,7 +518,7 @@ mod tests {
             &fs,
             dir.path(),
             UUID,
-            (&merged, &release, &|_, _, _, _| true),
+            (&merged, &release, &|_, _, _, _| Some(true)),
             Some(1),
         )
         .unwrap_err();
@@ -526,7 +537,7 @@ mod tests {
             &fs,
             dir.path(),
             UUID,
-            (&merged, &release, &|_, _, _, _| true),
+            (&merged, &release, &|_, _, _, _| Some(true)),
             Some(1),
         )
         .unwrap_err();
@@ -539,7 +550,7 @@ mod tests {
             &OsFs,
             dir.path(),
             UUID,
-            (&merged, &release, &|_, _, _, _| true),
+            (&merged, &release, &|_, _, _, _| Some(true)),
             Some(1),
         )
         .unwrap();
