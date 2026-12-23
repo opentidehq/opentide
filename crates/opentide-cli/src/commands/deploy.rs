@@ -642,6 +642,8 @@ fn with_kept(
     ) else {
         return;
     };
+    // The registry row the plan's `adopt` reads (`dry_run::plan_changes`).
+    let adopts = opentide_schema::platforms::adopts_by_marker;
     let mut touched = false;
     let rows: Vec<Json> = rows
         .iter()
@@ -653,10 +655,10 @@ fn with_kept(
                         workspace.fs().as_ref(),
                         &change,
                         workspace.root(),
-                        &runs,
-                        false,
+                        (&runs, false),
                         cx.env,
                         &owned.config,
+                        &adopts,
                     )
                 });
             match (kept, row) {
@@ -869,14 +871,30 @@ fn retirement_row(
                 workspace.fs().as_ref(),
                 &change,
                 workspace.root(),
-                runs,
-                false,
+                (runs, false),
                 cx.env,
                 &owned.config,
+                &|_| false,
             ) {
                 members.insert("kept".to_owned(), Json::Bool(true));
                 members.insert("reason".to_owned(), Json::str(&kept.message));
             }
+        }
+        // An address the default branch may deploy (deployment 1.20).
+        Request::Delete { .. }
+            if let Some(kept) = retirement.production_address().and_then(|address| {
+                super::deploy_send::kept_address(
+                    &change,
+                    &address,
+                    workspace.root(),
+                    (runs, false),
+                    cx.env,
+                    &owned.config,
+                )
+            }) =>
+        {
+            members.insert("kept".to_owned(), Json::Bool(true));
+            members.insert("reason".to_owned(), Json::str(&kept.message));
         }
         Request::Delete {
             rule_id,

@@ -743,29 +743,82 @@ fn splunk_macros_pending(
 /// shard through *fs*: the disk for the deploy, the folded scratch for its
 /// dry run.
 ///
+/// A status-driven delete no shard binds is kept too in such a run on such a
+/// tenant (deployment 1.20, "In a run that cannot persist state"), unless an
+/// id the tenant gave this change's copy, which the inflight id record
+/// binds, addresses it: the address derived from the rule, which the default
+/// branch may deploy there, or the rule's marker on a platform that adopts
+/// by it (*adopts*). The plan knows no address, so its reason names the
+/// kind. A retirement's address is its own ([`kept_address`]).
+///
 /// [`DeployRequest::keep_bound`]: opentide_connectors::connector::DeployRequest::keep_bound
 pub(crate) fn kept_delete(
     fs: &dyn opentide_workspace::FileSystem,
     change: &plan::Change,
     root: &Path,
-    runs: &[StatusStrategy],
-    persist: bool,
+    (runs, persist): (&[StatusStrategy], bool),
     env: &Env,
     config: &opentide_compile::config::Config,
+    adopts: &dyn Fn(&str) -> bool,
 ) -> Option<StateError> {
     let tenant = change
         .tenant
         .as_deref()
         .filter(|_| change.action == "delete")?;
-    let release_tenant = retire::accepts_release(
-        plan::tenants(config, &PlatformKey::new(&change.platform)),
-        tenant,
-    );
+    let platform = change.platform.as_str();
+    let release_tenant =
+        retire::accepts_release(plan::tenants(config, &PlatformKey::new(platform)), tenant);
     if !release_tenant {
         return None;
     }
     with_settings(root, runs, persist, env, |settings| {
-        settings.bound_kept(fs, &change.uuid, &change.platform, tenant, release_tenant)
+        let uuid = change.uuid.as_str();
+        if let Some(kept) = settings.bound_kept(fs, uuid, platform, tenant, release_tenant) {
+            return Some(kept);
+        }
+        if change.retired || settings.shard_bound(fs, uuid, platform, tenant).is_some() {
+            return None;
+        }
+        let harfanglab = platform == opentide_compile::harfanglab::PLATFORM;
+        let recorded = settings
+            .records_inflight()
+            .then(|| opentide_workspace::state::inflight::DeploymentRecord::load(fs, root, uuid))
+            .and_then(Result::ok)
+            .and_then(|record| record.get(platform, tenant).map(str::to_owned));
+        let stores_ids = opentide_workspace::state::stores_ids(platform);
+        let address = match recorded {
+            // A HarfangLab record binding that is the rule's UUID is a Sigma
+            // rule's derived address; any other is the id of this change's copy.
+            Some(id) if stores_ids && !(harfanglab && id == uuid) => return None,
+            _ if !stores_ids => "its derived address",
+            _ if harfanglab => "its UUID or marker",
+            _ if adopts(platform) => "its marker",
+            _ => return None,
+        };
+        settings.address_kept(uuid, platform, tenant, address, release_tenant)
+    })
+}
+
+/// deployment 1.20, "In a run that cannot persist state", for a `--prune`
+/// retirement's *change* that deletes *address*, one the default branch may
+/// deploy on its tenant
+/// ([`Retirement::production_address`](deploy_retire::Retirement::production_address)):
+/// the `deployment_state_shard_kept` warning when the tenant accepts
+/// `RELEASE` and the run (as [`kept_delete`] reads it) cannot persist state.
+pub(crate) fn kept_address(
+    change: &plan::Change,
+    address: &str,
+    root: &Path,
+    (runs, persist): (&[StatusStrategy], bool),
+    env: &Env,
+    config: &opentide_compile::config::Config,
+) -> Option<StateError> {
+    let tenant = change.tenant.as_deref()?;
+    let platform = change.platform.as_str();
+    let release_tenant =
+        retire::accepts_release(plan::tenants(config, &PlatformKey::new(platform)), tenant);
+    with_settings(root, runs, persist, env, |settings| {
+        settings.address_kept(&change.uuid, platform, tenant, address, release_tenant)
     })
 }
 
@@ -1018,17 +1071,32 @@ fn deploy(
                 &OsFs,
                 change,
                 workspace.root(),
-                &runs,
-                args.persist_state_externally,
+                (&runs, args.persist_state_externally),
                 cx.env,
                 &owned.config,
+                &adopts,
             )
             .is_some()
         };
         let retired = found.retirements.iter().filter_map(|retirement| {
             let change = retirement.change();
+            let address = retirement.production_address();
             match retirement.binding()? {
                 super::deploy_retire::Binding::Shard if kept(&change) => None,
+                _ if address.is_some_and(|address| {
+                    kept_address(
+                        &change,
+                        &address,
+                        workspace.root(),
+                        (&runs, args.persist_state_externally),
+                        cx.env,
+                        &owned.config,
+                    )
+                    .is_some()
+                }) =>
+                {
+                    None
+                }
                 _ => Some(change),
             }
         });

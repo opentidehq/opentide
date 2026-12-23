@@ -165,6 +165,38 @@ impl Retirement {
             Request::Unsupported(_) | Request::Refused(_) => None,
         }
     }
+
+    /// The address this retirement deletes that the default branch may
+    /// deploy on its tenant, for deployment 1.20's "In a run that cannot
+    /// persist state": the address derived from the rule, its HarfangLab
+    /// Sigma rule's UUID (whether or not the record binds it), or `its
+    /// marker` for a HarfangLab YARA file found by it. `None` for a shard
+    /// binding, which row 3c guards; for a record binding of an id the tenant
+    /// gave this change's own copy; and for a retirement that sends nothing.
+    pub fn production_address(&self) -> Option<String> {
+        let Request::Delete {
+            rule_id,
+            body,
+            binding,
+        } = &self.request
+        else {
+            return None;
+        };
+        match binding {
+            Binding::Shard => None,
+            Binding::None if *body == yara_delete_body() => Some("its marker".to_owned()),
+            Binding::None => Some(rule_id.clone()),
+            // A HarfangLab record binding that is the rule's UUID is a Sigma
+            // rule's derived address ([`state_retirements`]).
+            Binding::Record { .. }
+                if self.platform == opentide_compile::harfanglab::PLATFORM
+                    && *rule_id == self.uuid =>
+            {
+                Some(rule_id.clone())
+            }
+            Binding::Record { .. } => None,
+        }
+    }
 }
 
 /// What the search found.

@@ -671,3 +671,216 @@ fn a_pull_request_deletion_status_sends_no_harfanglab_delete() {
         }
     }
 }
+
+/// `deploy --json` and *args* in *ws* through the command line, at
+/// *place*: the exit code and the document.
+fn dry_run(ws: &Path, args: &[&str], place: Place) -> (i32, Json, String) {
+    let mut words: Vec<String> = vec!["--json".to_owned(), "deploy".to_owned()];
+    words.extend(args.iter().map(|arg| (*arg).to_owned()));
+    let events = tempfile::tempdir().unwrap();
+    let place = env(place, events.path());
+    let env = Env::from_pairs(
+        isolate::env().into_iter().chain(
+            [
+                "GITHUB_ACTIONS",
+                "GITHUB_EVENT_NAME",
+                "GITHUB_EVENT_PATH",
+                "GITHUB_HEAD_REF",
+                "GITHUB_BASE_REF",
+                "AZURE_CLIENT_SECRET",
+                "SPLUNK_TOKEN",
+                "HARFANGLAB_API_TOKEN",
+            ]
+            .iter()
+            .filter_map(|name| {
+                place
+                    .get(name)
+                    .map(|value| ((*name).to_owned(), value.to_owned()))
+            }),
+        ),
+    );
+    let stderr = Buffer::default();
+    let host = opentide_cli::Host {
+        version: "0.28.1".into(),
+        stdout_tty: false,
+        stderr_tty: false,
+        log_sink: Arc::new(Mutex::new(stderr.clone())),
+        cwd: Some(ws.to_path_buf()),
+        width: None,
+        interrupt: opentide_cli::app::Interrupt::default(),
+    };
+    let mut out = Vec::new();
+    let mut err = stderr.clone();
+    let exit = opentide_cli::run(&words, &env, &host, &mut out, &mut err);
+    let stdout = String::from_utf8(out).unwrap();
+    let document = Json::parse(&stdout).unwrap_or_else(|error| panic!("{error:?}: {stdout}"));
+    (exit, document, stdout)
+}
+
+/// The dry run's plan row of the rule `GONE`.
+fn planned(document: &Json) -> Json {
+    let Some(Json::Array(rows)) = document.get("changes") else {
+        panic!("no changes: {document:?}")
+    };
+    rows.iter()
+        .find(|row| row.get("uuid").and_then(Json::as_str) == Some(GONE))
+        .unwrap_or_else(|| panic!("no row of {GONE}: {rows:?}"))
+        .clone()
+}
+
+/// What makes a case's workspace.
+type Workspaced<'a> = dyn Fn() -> tempfile::TempDir + 'a;
+
+/// The dry run plans what the run sends: a pull request's `--prune` of a
+/// derived address or a YARA file found by marker, and its `DELETION` of a
+/// derived address, are `delete` rows marked `kept`, whose `reason` names
+/// what addresses them. A local dry run marks none.
+#[test]
+fn a_dry_run_plans_each_delete_a_pull_request_leaves_to_production_kept() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = harfanglab_tenant(&rt, &[]);
+    let sentinel = || {
+        workspace(
+            "sentinel",
+            SENTINEL_SETUP,
+            &[(
+                "gone.yaml",
+                rule("Gone rule", GONE, &sentinel_block("PRODUCTION")),
+            )],
+        )
+    };
+    let cases: Vec<(&str, Box<Workspaced<'_>>, bool, &str)> = vec![
+        (
+            "sentinel",
+            Box::new(|| {
+                let ws = sentinel();
+                deleted_by_the_change(ws.path(), "gone.yaml");
+                ws
+            }),
+            true,
+            GONE,
+        ),
+        (
+            "harfanglab",
+            Box::new(|| harfanglab(&server, YARA_BLOCK)),
+            true,
+            "its marker",
+        ),
+        (
+            "sentinel",
+            Box::new(|| {
+                let ws = sentinel();
+                changed_by_the_change(
+                    ws.path(),
+                    "gone.yaml",
+                    Some(&rule("Gone rule", GONE, &sentinel_block("REMOVED"))),
+                );
+                ws
+            }),
+            false,
+            "its derived address",
+        ),
+    ];
+    for (platform, ws, prune, address) in &cases {
+        for place in [Place::PullRequest, Place::Local] {
+            let ws = ws();
+            let mut args = vec!["--strategy", "RELEASE", "--platform", platform, "--dry-run"];
+            if *prune {
+                args.push("--prune");
+            }
+            let (exit, document, stdout) = dry_run(ws.path(), &args, place);
+            let case = format!("{platform} prune={prune} {place:?}");
+            assert_eq!(exit, 0, "{case}: {stdout}");
+            let row = planned(&document);
+            assert_eq!(
+                row.get("action").and_then(Json::as_str),
+                Some("delete"),
+                "{case}"
+            );
+            if place == Place::PullRequest {
+                assert_eq!(row.get("kept"), Some(&Json::Bool(true)), "{case}: {row:?}");
+                let reason = row.get("reason").and_then(Json::as_str).unwrap_or_default();
+                assert!(reason.contains(address), "{case}: {reason}");
+            } else {
+                assert_eq!(row.get("kept"), None, "{case}: {row:?}");
+            }
+        }
+    }
+    assert_eq!(received(&rt, &server), Vec::<String>::new());
+}
+
+/// Records *binding* (JSON) as pull request 41's inflight id record binding
+/// of `GONE` on HarfangLab's tenant `lab`.
+fn record_for_41(ws: &Path, binding: &str) {
+    let records = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(
+        records.join(format!("{GONE}.json")),
+        format!(
+            "{{\"changes\": {{\"harfanglab\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{GONE}\", \"platforms\": {{\"harfanglab\": {{\"lab\": {binding}}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn record_of(ws: &Path) -> String {
+    std::fs::read_to_string(ws.join(format!(".opentide/inflight/deployment/{GONE}.json")))
+        .unwrap_or_default()
+}
+
+/// The exception (#4528's own-change retirement): a YARA file only this pull
+/// request's record binds, by the id the tenant gave its copy, is no address
+/// the default branch deploys, so its `--prune` deletes it on a tenant that
+/// accepts `RELEASE`, and the record forgets it. A Sigma rule the record
+/// binds at the rule's UUID is a derived address, the default branch's too:
+/// nothing is sent, and the record keeps it for the staging cleanup.
+#[test]
+fn a_pull_request_prune_deletes_its_own_yara_copy_but_keeps_a_sigma_uuid() {
+    for (block, binding, sent, kept) in [
+        (
+            YARA_BLOCK,
+            "\"41\"".to_owned(),
+            vec![format!("DELETE {YARA_FILES}41/")],
+            false,
+        ),
+        (SIGMA_BLOCK, format!("\"{GONE}\""), Vec::new(), true),
+    ] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = harfanglab_tenant(&rt, &[]);
+        let ws = harfanglab(&server, block);
+        record_for_41(ws.path(), &binding);
+
+        let (sent_result, log) = deploy(
+            ws.path(),
+            &pruning("harfanglab"),
+            Place::PullRequest,
+            &opentide_connectors::builtin(),
+        );
+
+        let got: Vec<String> = received(&rt, &server)
+            .into_iter()
+            .filter(|line| line.starts_with("DELETE"))
+            .collect();
+        assert_eq!(got, sent, "{binding}: {log}");
+        if kept {
+            assert_kept(&sent_result, &log, GONE);
+        } else {
+            assert_eq!(
+                text(&row(&sent_result), "status"),
+                Some("deployed"),
+                "{log}"
+            );
+            assert!(!log.contains(KEPT_CODE), "{log}");
+        }
+        assert_eq!(
+            record_of(ws.path()).contains(binding.trim_matches('"')),
+            kept,
+            "{binding}: {}",
+            record_of(ws.path())
+        );
+    }
+}
