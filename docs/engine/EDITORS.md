@@ -81,7 +81,7 @@ wasmtime compile opentide-lsp-wasm32-wasip1.wasm -o opentide-lsp.cwasm
 wasmtime run --allow-precompiled --dir / -S inherit-env opentide-lsp.cwasm --stdio
 ```
 
-A start from the compiled file maps it into memory. `wasmtime run` on the `.wasm` finds the compiled module in wasmtime's own cache, but hashes the module and decompresses the cached copy on every start: first diagnostics took 192 ms that way and 59 ms from the compiled file ([the measurements](../internal/perf-wasi-cold-start-2026-11-22.md#the-models-schemas-are-data-not-code-4263)).
+A start from the compiled file maps it into memory. `wasmtime run` on the `.wasm` finds the compiled module in wasmtime's own cache, but hashes the module and decompresses the cached copy on every start: first diagnostics took 191 ms that way and 55 ms from the compiled file ([the measurements](../internal/perf-wasi-cold-start-2026-11-22.md#the-models-schemas-are-data-not-code-4263)).
 
 - Compile again after you update the module or wasmtime: wasmtime refuses a file that another version compiled.
 - `--allow-precompiled` runs the file as native code without checking it, so use it only on a file you compiled yourself.

@@ -354,9 +354,13 @@ Python extension still derives them, for `model_json_schema`
 |---|---:|---:|
 | Module | 14.80 MB | 13.77 MB |
 | Its code / its data | 10.70 / 4.08 MB | 9.58 / 4.18 MB |
-| wasmtime, small workspace, 15 runs | 226 ms | 202 ms (-11%) |
-| Node 22 WASI, small workspace, 12 runs | 255 ms | 252 ms (within noise) |
-| wasmtime, precompiled, small workspace, 15 runs | not measured | 59 ms (192 ms through the cache, same session) |
+| wasmtime, small workspace, 27 runs | 246 ms | 222 ms (-10%) |
+| wasmtime, large workspace, 18 runs | 409 ms | 414 ms (within noise) |
+| Node 22 WASI, small workspace, 18 runs | 281 ms | 255 ms (-9%) |
+| wasmtime, precompiled, small workspace, 15 runs | not measured | 55 ms (191 ms through the cache, same session) |
+
+The first semantic tokens pay a little for it: building the field catalog parses the schemas instead of deriving
+them, 0.8% more instructions (253.2 to 255.1 M) with 6% fewer allocations.
 
 ### What is left
 
