@@ -230,7 +230,7 @@ fn attribute(ctx: &Ctx, kind: Document, top: &Top, sink: &mut Sink) {
                 sink.error(
                     codes::SIGMA_ATTRIBUTE_TYPE,
                     s.span,
-                    format!("`id` must be a UUID, not `{}`", s.text),
+                    format!("`id` must be a UUID, not `{}`", s.shown()),
                 );
             }
         }
@@ -266,8 +266,10 @@ fn attribute(ctx: &Ctx, kind: Document, top: &Top, sink: &mut Sink) {
         "tags" => {
             for tag in strings(top, &shape, false, sink) {
                 if !has_namespace(&tag.text) {
-                    let message =
-                        format!("the tag `{}` has no namespace (`namespace.name`)", tag.text);
+                    let message = format!(
+                        "the tag `{}` has no namespace (`namespace.name`)",
+                        tag.shown()
+                    );
                     // pySigma refuses such a tag; HarfangLab's model takes free-form
                     // tags (`ransomware`) and its own loader is not public, so under
                     // its dialect the departure is a warning (sigma-1.0, diagnostics).
@@ -304,7 +306,7 @@ fn enumerated(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Si
             format!(
                 "`{}` is `{}`, which is not one of {}",
                 top.name,
-                s.text,
+                s.shown(),
                 allowed.join(", ")
             ),
         );
@@ -340,7 +342,8 @@ fn date(top: &Top, shape: &Shape, sink: &mut Sink) {
                     s.span,
                     format!(
                         "`{}` is `{}`: the specification's form is YYYY-MM-DD",
-                        top.name, s.text
+                        top.name,
+                        s.shown()
                     ),
                 );
             } else {
@@ -349,7 +352,8 @@ fn date(top: &Top, shape: &Shape, sink: &mut Sink) {
                     s.span,
                     format!(
                         "`{}` must be a date, YYYY-MM-DD, not `{}`",
-                        top.name, s.text
+                        top.name,
+                        s.shown()
                     ),
                 );
             }
@@ -468,7 +472,7 @@ fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink)
                         sink.error(
                             codes::SIGMA_ATTRIBUTE_TYPE,
                             s.span,
-                            format!("a related `id` must be a UUID, not `{}`", s.text),
+                            format!("a related `id` must be a UUID, not `{}`", s.shown()),
                         );
                     }
                 }
@@ -484,7 +488,7 @@ fn related(ctx: &Ctx, kind: Document, top: &Top, shape: &Shape, sink: &mut Sink)
                             s.span,
                             format!(
                                 "a related `type` is derived, obsolete, merged, renamed or similar, not `{}`",
-                                s.text
+                                s.shown()
                             ),
                         );
                     }
@@ -605,7 +609,7 @@ fn correlation(ctx: &Ctx, top: &Top, sink: &mut Sink) {
                     s.span,
                     format!(
                         "the correlation `type` `{}` is not one of {}",
-                        s.text,
+                        s.shown(),
                         allowed.join(", ")
                     ),
                 );
@@ -692,7 +696,7 @@ fn timespan(top: &Top, sink: &mut Sink) {
             sink.error(
                 codes::SIGMA_ATTRIBUTE_TYPE,
                 s.span,
-                format!("the correlation `timespan` is above zero: `{}`", s.text),
+                format!("the correlation `timespan` is above zero: `{}`", s.shown()),
             );
         }
         Shape::Alias(_) => {}
@@ -770,7 +774,7 @@ fn condition(top: &Top, needs_field: bool, sink: &mut Sink) {
                     Shape::Scalar(s) if s.ty == Type::Float && s.is_not_finite() => sink.error(
                         codes::SIGMA_ATTRIBUTE_TYPE,
                         s.span,
-                        format!("`{n}` compares with a finite number, not `{}`", s.text),
+                        format!("`{n}` compares with a finite number, not `{}`", s.shown()),
                     ),
                     Shape::Scalar(s) if s.ty.is_number() => {}
                     Shape::Alias(_) => {}
