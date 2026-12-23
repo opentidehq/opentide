@@ -820,6 +820,14 @@ fn a_pull_request_prune_leaves_another_changes_copy_on_a_preview_tenant() {
         stand.seen(),
         document.to_compact()
     );
+    // The read-back holds the delete to the saved search it deleted, not to
+    // the copy the run kept on purpose: no `deploy_unverified`, and no wait
+    // out of its window (#4594).
+    let json = document.to_compact();
+    assert!(
+        !err.contains("deploy_unverified") && !json.contains("deploy_unverified"),
+        "{json}\n{err}"
+    );
 }
 
 /// S1 of #4589's review: `--persist-state-externally` makes a pull request
