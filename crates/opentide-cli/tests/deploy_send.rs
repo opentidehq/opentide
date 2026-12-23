@@ -19,6 +19,8 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+#[path = "common/output_schema.rs"]
+mod output_schema;
 
 use std::io::Write as _;
 use std::path::Path;
@@ -5917,7 +5919,11 @@ fn cli_into(
             .chain(env.iter().map(|(k, v)| ((*k).to_owned(), v.clone()))),
     );
     let code = run_cli(&argv, &env, &host, &mut out, &mut err);
-    (code, String::from_utf8(out).unwrap(), stderr.text())
+    (
+        code,
+        output_schema::checked_stdout(String::from_utf8(out).unwrap()),
+        stderr.text(),
+    )
 }
 
 /// In a GitHub Actions job, a deploy that failed writes each failure to the

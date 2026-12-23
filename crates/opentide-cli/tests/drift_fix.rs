@@ -8,6 +8,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+#[path = "common/output_schema.rs"]
+mod output_schema;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -268,7 +271,7 @@ fn fix_with(
         terminal: false,
         live: None,
     };
-    run_with(
+    output_schema::checked(run_with(
         args,
         &Context {
             repo: Some(&repo),
@@ -283,7 +286,7 @@ fn fix_with(
         },
         registry,
         policy,
-    )
+    ))
 }
 
 /// [`fix`] with Ctrl-C pressed once the scripted tenant has answered its reads.
@@ -309,7 +312,7 @@ fn fix_interrupted(
         terminal: false,
         live: None,
     };
-    run_with(
+    output_schema::checked(run_with(
         args,
         &Context {
             repo: Some(&repo),
@@ -324,7 +327,7 @@ fn fix_interrupted(
         },
         &registry(platform),
         Some(&NoPolicy),
-    )
+    ))
 }
 
 fn args(to: Option<To>) -> Args {

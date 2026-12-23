@@ -16,6 +16,8 @@
 
 #[path = "common/isolate.rs"]
 mod isolate;
+#[path = "common/output_schema.rs"]
+mod output_schema;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -315,7 +317,11 @@ fn cli(stand: &Stand, ws: &Path, argv: &[&str]) -> (i32, String, String) {
     );
     let code = run_cli(&argv, &env, &host, &mut out, &mut err);
     let text = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
-    (code, String::from_utf8(out).unwrap(), text)
+    (
+        code,
+        output_schema::checked_stdout(String::from_utf8(out).unwrap()),
+        text,
+    )
 }
 
 const MACROS: &str = "# macros\n";
