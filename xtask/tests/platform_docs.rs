@@ -1028,7 +1028,6 @@ const RETIRES_STAGED_PENDING: &[(&str, &str)] = &[
     ("sentinel", "#4434"),
     ("microsoft_defender", "#4434"),
     ("splunk", "#4434"),
-    ("harfanglab", "#4423"),
     ("carbon_black_cloud", "#4434"),
     ("elastic", "#4434"),
 ];

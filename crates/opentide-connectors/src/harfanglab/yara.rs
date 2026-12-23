@@ -249,7 +249,16 @@ fn file_of(item: &Json) -> Result<YaraFile, Stopped> {
 /// The source the tenant's YARA files go to, as compile picks it: `yara_source_id`, else the
 /// deprecated `source_id`; a blank one is not set.
 pub(crate) fn yara_source(cx: TenantContext<'_>) -> Result<Option<String>, ConnectorError> {
-    for key in ["yara_source_id", "source_id"] {
+    kind_source(cx, "yara_source_id")
+}
+
+/// The source a kind's rules go to: the tenant's *key*, else the deprecated `source_id`; a
+/// blank one is not set.
+pub(super) fn kind_source(
+    cx: TenantContext<'_>,
+    key: &str,
+) -> Result<Option<String>, ConnectorError> {
+    for key in [key, "source_id"] {
         if let Some(value) = cx.tenant.optional_secret(key)?
             && !value.expose().trim().is_empty()
         {
@@ -303,33 +312,51 @@ async fn proven_gone(
     source: Option<&str>,
     id: &str,
 ) -> Result<(), DeployError> {
-    let kept = "Nothing was written and the recorded id is kept.";
-    let why = if source.is_none() {
-        format!(
-            "YARA file {id} answered 404, and with no `yara_source_id` or `source_id` set \
-             nothing proves it gone. {kept}"
-        )
-    } else {
-        match cache.listing(client).await? {
-            Ok(files) => match files.iter().find(|file| file.id.as_deref() == Some(id)) {
-                None => return Ok(()),
-                Some(file) => format!(
-                    "YARA file {id} answered 404, but the tenant lists it in {}: check \
-                     `yara_source_id`. {kept}",
-                    file.source_id
-                        .as_deref()
-                        .map_or_else(|| "no source".to_owned(), |held| format!("source {held}"))
-                ),
-            },
-            Err(_) => format!(
-                "YARA file {id} answered 404, and the list of YARA files could not be read \
-                 completely, so it is not known to be gone. {kept}"
-            ),
-        }
+    let Some(why) = not_proven_gone(client, cache, source, id).await? else {
+        return Ok(());
     };
+    let why = format!("{why}. Nothing was written and the recorded id is kept.");
     Err(DeployError::rule(
         DeployFailure::new(RULE_LOOKUP_FAILED, why).with_field("rule_id", id),
     ))
+}
+
+/// Why the recorded *id*, which answered `404`, is not proven gone: `None` when the complete
+/// listing holds it in no source.
+///
+/// # Errors
+///
+/// The tenant's failure while listing, or an interrupt.
+pub(super) async fn not_proven_gone(
+    client: Client<'_>,
+    cache: &Cache,
+    source: Option<&str>,
+    id: &str,
+) -> Result<Option<String>, DeployError> {
+    if source.is_none() {
+        return Ok(Some(format!(
+            "YARA file {id} answered 404, and with no `yara_source_id` or `source_id` set \
+             nothing proves it gone"
+        )));
+    }
+    Ok(match cache.listing(client).await? {
+        Ok(files) => files
+            .iter()
+            .find(|file| file.id.as_deref() == Some(id))
+            .map(|file| {
+                format!(
+                    "YARA file {id} answered 404, but the tenant lists it in {}: check \
+                     `yara_source_id`",
+                    file.source_id
+                        .as_deref()
+                        .map_or_else(|| "no source".to_owned(), |held| format!("source {held}"))
+                )
+            }),
+        Err(_) => Some(format!(
+            "YARA file {id} answered 404, and the list of YARA files could not be read \
+             completely, so it is not known to be gone"
+        )),
+    })
 }
 
 /// The listings one drift run reads, one per tenant (by name), each read on the first rule of its

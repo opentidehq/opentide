@@ -730,6 +730,74 @@ fn a_harfanglab_yara_binding_takes_the_state_backed_guard() {
     }
 }
 
+/// A HarfangLab YARA `duplicates` entry is left while the tip deploys the
+/// rule on a `RELEASE` tenant and no shard binds it there (harfanglab-1.0
+/// 1.24); a Sigma (derived) one is guarded by its address alone.
+#[test]
+fn a_harfanglab_yara_duplicate_is_guarded_while_no_shard_binds_the_rule() {
+    let production = Action::Leave(Left::Production);
+    let duplicate = |id: &str| {
+        let mut record = record();
+        record
+            .set_duplicates("harfanglab", T, vec![json!(id)])
+            .expect("duplicates");
+        record
+    };
+    let mut bound_shard = shard();
+    bound_shard
+        .set("harfanglab", T, &ExternalId::Text("yara-1".to_owned()))
+        .expect("sets");
+    let mut elsewhere = shard();
+    elsewhere
+        .set(
+            "harfanglab",
+            "other",
+            &ExternalId::Text("yara-1".to_owned()),
+        )
+        .expect("sets");
+    let given = |release, tip_deploys, tip_derives| Given {
+        release,
+        tip_deploys,
+        tip_derives,
+        ..Given::default()
+    };
+    for (id, shard, given, expected) in [
+        ("yara-2", &shard(), given(true, true, false), production),
+        ("yara-2", &elsewhere, given(true, true, false), production),
+        (
+            "yara-2",
+            &bound_shard,
+            given(true, true, false),
+            Action::Delete,
+        ),
+        ("yara-2", &shard(), given(true, false, true), Action::Delete),
+        (
+            "yara-2",
+            &shard(),
+            given(false, true, false),
+            Action::Delete,
+        ),
+        (UUID, &shard(), given(true, true, false), Action::Delete),
+        (UUID, &shard(), given(true, false, true), production),
+        (UUID, &bound_shard, given(true, false, true), production),
+    ] {
+        assert_eq!(
+            actions(&planned(&duplicate(id), shard, &given)),
+            [(Held::Duplicate, id, expected)],
+            "{id}"
+        );
+    }
+    // Another platform's duplicate stays unguarded.
+    let mut record = record();
+    record
+        .set_duplicates(S1, T, vec![json!("30")])
+        .expect("duplicates");
+    assert_eq!(
+        actions(&planned(&record, &shard(), &given(true, true, false))),
+        [(Held::Duplicate, "30", Action::Delete)]
+    );
+}
+
 #[test]
 fn another_rules_shard_is_refused() {
     let record = bound(S1, "41", &[change(7)]);
@@ -1270,6 +1338,12 @@ mod properties {
                 if answers.release[tenant_at(tenant)] == Some(true) {
                     if derived(&record, platform, id) {
                         prop_assert_eq!(answers.tip_derives[at(id)], Some(false));
+                    } else if retirement.held == Held::Duplicate
+                        && platform == "harfanglab"
+                        && shard.get(platform, tenant).is_none()
+                    {
+                        // A YARA duplicate production may yet adopt.
+                        prop_assert_eq!(deploys(platform, tenant), Some(false), "{:?}", retirement);
                     } else if retirement.held == Held::Binding
                         || (retirement.held == Held::Replaced
                             && planned.retirements.iter().any(|other| {

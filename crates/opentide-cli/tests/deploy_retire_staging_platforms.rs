@@ -1,9 +1,10 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog, Datadog, Exabeam and Sysdig (#4228, #4232, #4233):
-//! a git workspace at its default-branch tip, an inflight id record, and a
-//! stand-in tenant of the platform that makes the ownership check.
-//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam and Sysdig are
-//! wiremock servers;
+//! Google SecOps, Graylog, Datadog, Exabeam, Sysdig and HarfangLab (#4228,
+//! #4232, #4233, #4423): a git workspace at its default-branch tip, an
+//! inflight id record, and a stand-in tenant of the platform that makes the
+//! ownership check.
+//! SentinelOne, Google SecOps, Graylog, Datadog, Exabeam, Sysdig and
+//! HarfangLab are wiremock servers;
 //! CrowdStrike talks only to its region's URL, so it is replayed through the
 //! cassette proxy. Every answer is synthetic.
 
@@ -899,4 +900,88 @@ fn sysdig_retires_the_rule_a_binding_replaces_under_its_own_name_and_kind() {
         ]);
         assert_eq!(tenant.calls(), [old, new].concat(), "{old_tuning}");
     }
+}
+
+/// The HarfangLab YARA copy: the id the tenant gave it.
+const HARFANGLAB_COPY: &str = "17";
+const HARFANGLAB_FILE: &str = "/api/data/threat_intelligence/YaraFile/17/";
+
+/// A HarfangLab tenant holding, at `path`, `rule` of its own source of that
+/// kind, until it is deleted.
+fn harfanglab(path: String, rule: Value) -> Tenant {
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path() == path) {
+            ("GET", true) => ok(&rule),
+            ("DELETE", true) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// [`HARFANGLAB_COPY`] as the tenant answers it, its marker meta
+/// `id = <marker>`.
+fn harfanglab_file(marker: &str) -> Value {
+    json!({"id": HARFANGLAB_COPY, "source_id": "yara-src",
+        "content": format!("rule r {{ meta: id = \"{marker}\" condition: true }}")})
+}
+
+/// Runs the command on a HarfangLab record binding *id* against *server*.
+fn retire_harfanglab(server: &Tenant, id: &str) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsigma_source_id = \
+             \"sigma-src\"\nyara_source_id = \"yara-src\"\n",
+            server.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "harfanglab", id);
+    let report = retire(
+        ws.path(),
+        &[
+            ("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned()),
+            ("NO_PROXY".to_owned(), "*".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// A HarfangLab YARA file that carries the rule's marker is read by its id
+/// and deleted, and its record removed.
+#[test]
+fn harfanglab_deletes_a_closed_changes_marked_yara_file() {
+    let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(UUID));
+    let (report, record, _ws) = retire_harfanglab(&server, HARFANGLAB_COPY);
+    assert_deleted(&report, HARFANGLAB_COPY, &record);
+    assert_eq!(
+        server.calls(),
+        [
+            format!("GET {HARFANGLAB_FILE}"),
+            format!("DELETE {HARFANGLAB_FILE}"),
+        ]
+    );
+}
+
+/// A HarfangLab YARA file with another rule's marker is only read: left, and
+/// the record forgets it.
+#[test]
+fn harfanglab_leaves_a_yara_file_with_another_rules_marker() {
+    let server = harfanglab(HARFANGLAB_FILE.to_owned(), harfanglab_file(OTHER));
+    let (report, record, _ws) = retire_harfanglab(&server, HARFANGLAB_COPY);
+    assert_left(&report, HARFANGLAB_COPY, &record);
+    assert_eq!(server.calls(), [format!("GET {HARFANGLAB_FILE}")]);
+}
+
+/// A HarfangLab Sigma rule, recorded at its rule's UUID, is read there and
+/// deleted, and its record removed.
+#[test]
+fn harfanglab_deletes_a_closed_changes_sigma_rule() {
+    let path = format!("/api/data/threat_intelligence/SigmaRule/{UUID}/");
+    let server = harfanglab(path.clone(), json!({"id": UUID, "source_id": "sigma-src"}));
+    let (report, record, _ws) = retire_harfanglab(&server, UUID);
+    assert_deleted(&report, UUID, &record);
+    assert_eq!(
+        server.calls(),
+        [format!("GET {path}"), format!("DELETE {path}")]
+    );
 }

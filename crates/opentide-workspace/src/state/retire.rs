@@ -39,6 +39,9 @@
 //!   a duplicate alike, is checked against the fetched tip at cleanup time
 //!   (deployment-state 1.26): an address production took since the record
 //!   was written is left.
+//! - There, a HarfangLab YARA file listed under `duplicates` is left too
+//!   while the tip deploys the rule and no shard binds it on that tenant
+//!   (harfanglab-1.0 1.24): production adopts it by its marker.
 //! - A tip, ownership index or record that cannot be read is an error for
 //!   the record (`staging_retire_failed`): nothing is planned, and the record
 //!   stays as it was for the next run. It is never read as "nobody owns it".
@@ -271,6 +274,11 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
 /// shard's id. A `displaced` or `duplicates` entry, and the rule it
 /// replaces, is not guarded: the entry is the ownership proof, and
 /// production deploys the shard's id, not this one (deployment-state 1.28).
+///
+/// One exception (harfanglab-1.0 1.24): a HarfangLab `duplicates` entry that
+/// is a YARA file's id is guarded as a binding is while no shard binds the
+/// rule on that tenant. Production adopts a YARA file by its marker, so with
+/// no shard binding the duplicate can be the file it binds.
 fn guarded(
     facts: &Facts<'_>,
     shard: &Shard,
@@ -284,6 +292,11 @@ fn guarded(
     if derived(record, platform, id) {
         // A binding or a duplicate: these hold no `displaced`.
         return (facts.tip_derives)(platform, tenant, id);
+    }
+    // A HarfangLab id that is not derived is a YARA file's.
+    if held == Held::Duplicate && platform == "harfanglab" && shard.get(platform, tenant).is_none()
+    {
+        return (facts.tip_deploys)(platform, tenant);
     }
     if held != Held::Binding && held != Held::Replaced {
         return Ok(false);
