@@ -27,6 +27,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 CI = WORKFLOWS / "ci.yml"
 PUBLISH = WORKFLOWS / "publish.yml"
 ALL = sorted(WORKFLOWS.glob("*.yml"))
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 COMPOSITES = sorted((ROOT / ".github" / "actions").glob("*/action.yml"))
 
 #: The jobs that may hold each write permission (workflow, job). Every other
@@ -68,7 +69,8 @@ ORACLE = re.compile(
 
 
 def load(path: Path) -> dict[Any, Any]:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    """The workflow, by libyaml where PyYAML has it: the tests read each file many times."""
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=LOADER)
 
 
 def triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
