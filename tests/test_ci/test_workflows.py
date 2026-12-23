@@ -606,6 +606,10 @@ def test_the_weekly_fuzz_checks_run_on_a_schedule_only_and_write_issues_from_one
     assert "--shuffle" in script
     canary = next(s for s in shards["steps"] if str(s.get("name", "")).startswith("Canary"))
     assert "canary-check" in canary["run"] and "canary-args" in canary["run"]
+    # Built as the shard's mutants are: on 2026-12-23 a wrapper broke every build of the shards
+    # and the canary, built without it, passed.
+    wrapper = '"RUSTC_WRAPPER=${PWD}/scripts/ci/mutants-rustc-wrapper.sh"'
+    assert wrapper in canary["run"] and wrapper in script
     assert order_of(shards, canary["name"]) < order_of(shards, "The shard's mutants, time-boxed")
     # A hung canary fails on its own limit, and the worst case of the shard fits its job.
     assert canary["timeout-minutes"] <= 20

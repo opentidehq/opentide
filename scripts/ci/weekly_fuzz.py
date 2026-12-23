@@ -653,6 +653,11 @@ def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run)
         lines.append("\n</details>")
         lines += [f"- left out by a `cfg`: `{m.name}`" for m in gated]
     summarise("\n".join(lines) + "\n")
+    if listed and not tested:
+        sys.stdout.write(
+            "::error::No mutant was tested: every one failed to build or was not reached\n"
+        )
+        return 1
     return 0
 
 

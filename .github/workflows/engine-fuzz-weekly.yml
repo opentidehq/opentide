@@ -189,7 +189,9 @@ jobs:
           python3 scripts/ci/weekly_fuzz.py canary-args > "${RUNNER_TEMP}/canary.txt"
           mapfile -t canary < "${RUNNER_TEMP}/canary.txt"
           status=0
-          cargo mutants --in-place "${canary[@]}" --baseline skip --timeout 900 \
+          # Built as the shard's mutants are, or a wrapper that breaks their builds passes here.
+          env "RUSTC_WRAPPER=${PWD}/scripts/ci/mutants-rustc-wrapper.sh" \
+            cargo mutants --in-place "${canary[@]}" --baseline skip --timeout 900 \
             --caught --unviable --cargo-test-arg=--profile=mutants \
             --output replay-canary -- --test replay -E "${REPLAY_FILTER}" || status=$?
           case "${status}" in 0 | 2 | 3) ;; *) echo "::error::the canary: cargo mutants exited ${status}"; exit 1 ;; esac
