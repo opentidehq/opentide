@@ -23,7 +23,9 @@ use opentide_connectors::splunk::macros::state::{
 };
 use opentide_workspace::fs::WriteFs;
 use opentide_workspace::state::fold::Merged;
-use opentide_workspace::state::fold_named::{FoldedEntry, NamedOutcome, fold_falco, fold_macros};
+use opentide_workspace::state::fold_named::{
+    FoldedEntry, NamedOutcome, fold_falco, fold_macros, with_displaced,
+};
 use opentide_workspace::state::inflight::{
     Change, FalcoRecord, MacroKey, MacrosRecord, falco_record_dir, macros_record_dir,
 };
@@ -135,12 +137,7 @@ pub(super) fn fold_falco_one(
     let state_before = state.clone();
     let record_before = record.render().ok();
     let folded = fold_falco(&mut record, &mut state, ask, release)?;
-    if folded
-        .iter()
-        .any(|entry| matches!(entry.outcome, NamedOutcome::Displaced(_)))
-    {
-        let mut staged = original;
-        staged.set_displaced(record.displaced.clone())?;
+    if let Some(mut staged) = with_displaced(&original, &folded)? {
         let path = staged.path.clone();
         staged
             .save(fs)
@@ -179,7 +176,7 @@ pub(super) fn fold_macros_one(
     let mut record = MacrosRecord::load(fs, root, tenant)?;
     let mut state = load_macros_state(fs, root, tenant)?;
     let record_before = record.render().ok();
-    let held = |key: &MacroKey| state.get(&identity(key)).map(|entry| entry.updated.clone());
+    let held = |key: &MacroKey| state.get(&identity(key)).is_some();
     let folded = fold_macros(&mut record, &held, ask, release)?;
     if !folded.write.is_empty() {
         for entry in &folded.write {
