@@ -2686,17 +2686,18 @@ fn shared_replacement<'r>(
 }
 
 /// Whether a new rule for *old*, the one the shard binds (renamed, or gone
-/// from the tenant), would take the place
-/// of another open change's staging copy in the inflight id record: the
-/// record binds a rule that change made before production moved on to *old*,
+/// from the tenant), would take the place of another open change's staging
+/// copy in the inflight id record: the record binds a rule that change made before production moved on to *old*,
 /// so this run went by the shard (sysdig-1.1 1.29). The record holds one
 /// binding a tenant: the other's would go to `duplicates`, for the cleanup.
-/// *new*, the rule found under the block's name, may be that copy, which the
-/// two then share.
+/// Not so when the record binds *old* too, which the shard keeps; and *new*,
+/// the rule found under the block's name, may be that copy, which the two then
+/// share.
 fn displaces_shared(client: &Client<'_>, old: &str, new: Option<&str>) -> bool {
     client.kept.is_some()
         && !client.shared_with.is_empty()
         && client.shard_bound.as_deref() == Some(old)
+        && client.record_bound.as_deref() != Some(old)
         && (new.is_none() || new != client.record_bound.as_deref())
 }
 

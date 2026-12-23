@@ -487,6 +487,9 @@ pub(super) fn bound_on(
     // whichever file binds it): another rule's, and those `staging_cleanup`
     // deletes, which no rule adopts.
     let (records, unreadable) = opentide_workspace::state::inflight::record_bindings(&OsFs, root);
+    // A listed id a shard binds since is that rule's, not one to delete: it
+    // stays listed beside an older binding for the fold (deployment-state 1.39).
+    let shards: std::collections::BTreeSet<String> = ids.iter().map(|(_, id)| id.clone()).collect();
     let mut retiring = Vec::new();
     let mut listed_tunings = Vec::new();
     for bound in records {
@@ -498,6 +501,7 @@ pub(super) fn bound_on(
         }
         match bound.owner {
             RecordOwner::Rule(uuid) => ids.push((uuid, bound.id)),
+            RecordOwner::Retiring if shards.contains(&bound.id) => {}
             RecordOwner::Retiring => {
                 if let (Some(uuid), Some(name)) = (&bound.duplicate_of, bound.listed_tuning) {
                     listed_tunings.push((uuid.clone(), bound.id.clone(), name));
@@ -683,6 +687,25 @@ mod tests {
         let own = vec![("44".to_owned(), "N44".to_owned())];
         assert_eq!(bound.own_tunings(ONE), own);
         assert_eq!(bound.own_tunings(TWO), []);
+        // Once a shard binds 44, which stays listed for the fold, it is that
+        // rule's: named for every rule's tuning of its name, taken by none.
+        assert_eq!(bound.tunings, Vec::<String>::new());
+        let shards = ws.path().join(".opentide/states/deployment");
+        std::fs::create_dir_all(&shards).unwrap();
+        std::fs::write(
+            shards.join(format!("{ONE}.json")),
+            format!(
+                r#"{{"object_uuid": "{ONE}", "platforms": {{"sysdig": {{"lab": {{"id": "44", "name": "N44", "policies": [], "tuning": true}}}}}}, "schema": "deployment.state::1.0"}}"#
+            ),
+        )
+        .unwrap();
+        for staging in [true, false] {
+            let bound = bound_on(ws.path(), "sysdig", "lab", staging);
+            assert_eq!(bound.unknown, None);
+            assert_eq!(bound.retiring_ids(), ["43", "45", "46", "47"]);
+            assert_eq!(bound.tunings, ["44"]);
+            assert_eq!(bound.own_tunings(ONE), []);
+        }
     }
 
     fn asked(operation: Operation) -> DeployRequest {

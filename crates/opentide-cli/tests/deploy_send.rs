@@ -15074,6 +15074,12 @@ fn git(dir: &Path, args: &[&str]) {
 /// `opentide deploy retire-staging --closed-unmerged` *closed* over *ws*,
 /// whose objects and shards are the default branch's tip.
 fn retire_staging(ws: &Path, closed: Vec<u64>) {
+    let (exit, report) = retired_staging(ws, closed);
+    assert_eq!(exit, ExitCode::Success, "{report}");
+}
+
+/// The same, whatever came of it: its exit code and its report.
+fn retired_staging(ws: &Path, closed: Vec<u64>) -> (ExitCode, String) {
     use opentide_cli::commands::deploy_retire_staging as retire;
     git(ws, &["init", "-q", "-b", "main"]);
     git(ws, &["add", "-A"]);
@@ -15102,7 +15108,7 @@ fn retire_staging(ws: &Path, closed: Vec<u64>) {
             now: jiff::Timestamp::now(),
         },
     );
-    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    (report.outcome.exit_code, format!("{report:?}"))
 }
 
 /// A rule or a tuning on a Sysdig tenant that accepts both strategies, bound
@@ -15447,6 +15453,37 @@ fn sysdig_an_older_record_binding_never_displaces_productions_rule() {
                 assert_eq!(record_of(run.ws.path(), run.uuid), "", "{case}");
             }
         }
+    }
+}
+
+/// Pull request 41 made 43, production moved on to a rule of its own, and 41
+/// closed. A cleanup whose tip does not say what it deploys deletes nothing
+/// and keeps the record; the next one, which reads it, deletes 43 alone.
+#[test]
+fn sysdig_a_cleanup_that_cannot_read_the_tip_deletes_no_rule() {
+    for tuning in [false, true] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000331", tuning);
+        run.pull_request(41, "New name");
+        run.production("Fourth name", Some(r#"{"github": {"41": "open"}}"#));
+        let (record, rules) = (record_of(run.ws.path(), run.uuid), run.stand.rules());
+        let path = run.ws.path().join("objects/rules/a.yaml");
+        let tip = std::fs::read_to_string(&path).unwrap();
+        for unread in [
+            tip.replace("PRODUCTION", "NO_SUCH_STATUS"),
+            "a: [".to_owned(),
+        ] {
+            assert_ne!(unread, tip);
+            std::fs::write(&path, unread).unwrap();
+            let (exit, report) = retired_staging(run.ws.path(), vec![41]);
+            assert_eq!(exit, ExitCode::Failure, "{tuning}: {report}");
+            assert_eq!(run.stand.rules(), rules, "{tuning}: {report}");
+            assert_eq!(record_of(run.ws.path(), run.uuid), record, "{tuning}");
+        }
+        std::fs::write(&path, tip).unwrap();
+        retire_staging(run.ws.path(), vec![41]);
+        let bound = run.left().0;
+        assert_eq!(run.stand.rules(), [bound], "{tuning}");
+        assert_eq!(record_of(run.ws.path(), run.uuid), "", "{tuning}");
     }
 }
 

@@ -719,6 +719,80 @@ fn a_sysdig_binding_beside_another_shard_rule_is_guarded_by_its_name() {
     }
 }
 
+/// The path that deletes a closed change's Sysdig rule 43 on a tenant that
+/// accepts `RELEASE`, once production has moved on to 50 (deployment-state
+/// 1.39). It is deleted only when the tip is known not to deploy its name and
+/// kind: left when the tip does, or 50 still replaces it; and a tip or a
+/// tenant that cannot be read plans nothing at all.
+#[test]
+fn a_closed_sysdig_binding_beside_production_is_deleted_only_on_a_tip_that_was_read() {
+    for tuning in [false, true] {
+        let mut record = record();
+        let own = SysdigBinding::new("43", Recorded::new("New", [7]).with_tuning(tuning));
+        record.bind_sysdig(T, &own, change(7)).expect("binds");
+        let same_kind = |_: &str, _: &str, copy: TipCopy<'_>| {
+            Ok(copy
+                == TipCopy::SysdigRule {
+                    name: "New",
+                    tuning,
+                })
+        };
+        let other_kind = |_: &str, _: &str, copy: TipCopy<'_>| {
+            Ok(copy
+                == TipCopy::SysdigRule {
+                    name: "New",
+                    tuning: !tuning,
+                })
+        };
+        let unread_copy =
+            |_: &str, _: &str, _: TipCopy<'_>| Err("origin/main not fetched".to_owned());
+        let accepts = |_: &str, _: &str| Ok(true);
+        let unread_tenant = |_: &str, _: &str| Err("unreadable".to_owned());
+        type Deploys<'f> = &'f dyn Fn(&str, &str, TipCopy<'_>) -> Answer;
+        type Accepts<'f> = &'f dyn Fn(&str, &str) -> Answer;
+        let deleted = Some(vec![(Held::Binding, "43", Action::Delete)]);
+        let elsewhere = Action::Leave(Left::OwnedElsewhere);
+        for (what, pending, tip_deploys, release_tenant, expected) in [
+            // Listed for production, so not a retirement.
+            (
+                "same kind",
+                false,
+                &same_kind as Deploys<'_>,
+                &accepts as Accepts<'_>,
+                Some(vec![]),
+            ),
+            ("other kind", false, &other_kind, &accepts, deleted),
+            ("tip unread", false, &unread_copy, &accepts, None),
+            ("tenant unread", false, &other_kind, &unread_tenant, None),
+            (
+                "50 replaces 43",
+                true,
+                &other_kind,
+                &accepts,
+                Some(vec![(Held::Binding, "43", elsewhere)]),
+            ),
+        ] {
+            let case = format!("{what} {tuning}");
+            let mut shard = shard();
+            let shards = sysdig_binding("50", pending.then_some("43"));
+            shard.set_sysdig(T, &shards).expect("sets");
+            let facts = Facts {
+                closed: &|_| true,
+                release_tenant,
+                tip_deploys,
+                tip_targets: &|_, _| Ok(true),
+                tip_derives: &|_, _, _| Ok(false),
+                owned_elsewhere: &|_, _, _| Ok(false),
+            };
+            match (plan(&record, &shard, &facts), expected) {
+                (Ok(plan), Some(expected)) => assert_eq!(actions(&plan), expected, "{case}"),
+                (Err(error), None) => assert_eq!(error.code, "staging_retire_failed", "{case}"),
+                (planned, expected) => panic!("{case}: {planned:?}, not {expected:?}"),
+            }
+        }
+    }
+}
+
 /// The rule a retired Sysdig binding replaces never reaches the delete
 /// through the binding: its `replaces` keys are taken out. It is retired as
 /// its own entry, first and with the marker check, only when no shard (its

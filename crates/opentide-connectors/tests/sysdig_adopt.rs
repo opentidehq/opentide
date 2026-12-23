@@ -1018,12 +1018,14 @@ fn a_kept_rename_takes_the_marked_rule_and_keeps_the_old_one() {
 
 /// sysdig-1.1 1.29: the record binds another open change's copy, 43 or 44,
 /// made before production moved on to 42. A rename to the marked rule 43 is
-/// made when 43 is that copy, which the changes then share, and waits when it
-/// would take the place of 44; so does one whose rule 42 the tenant lost.
+/// made when 43 is that copy, which the changes then share, or when the record
+/// binds 42 as the shard does, which stays the shard's. It waits when it would
+/// take the place of 44; so does one whose rule 42 the tenant lost.
 #[test]
 fn a_kept_rename_takes_a_marked_rule_only_in_the_records_own_place() {
     for (record, held, made) in [
         ("43", true, true),
+        ("42", true, true),
         ("44", true, false),
         ("44", false, false),
     ] {
