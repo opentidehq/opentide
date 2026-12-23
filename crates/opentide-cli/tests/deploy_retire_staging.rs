@@ -923,6 +923,42 @@ fn a_change_the_forge_did_not_answer_closes_once_stale() {
     assert_eq!(gz.calls().len(), 2, "{:?}", gz.calls());
 }
 
+/// An unread record may hold a newer run of a change: while one is unread,
+/// no change goes stale, so no record's change list is edited on the
+/// strength of staleness either (a stale #41 beside a recent #43 stays, or
+/// #43 closing later would delete a copy #41 still holds).
+#[test]
+fn an_unread_record_makes_no_change_stale() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    recorded(&record, "2026-11-01T10:15:00+00:00");
+    let text = std::fs::read_to_string(&record).unwrap().replace(
+        "\"version\": 1}]",
+        "\"version\": 1}, {\"number\": 43, \"platform\": \"github\", \"recorded_at\": \
+         \"2026-12-21T10:15:00+00:00\", \"url\": \"https://github.com/o/r/pull/43\", \
+         \"version\": 1}]",
+    );
+    std::fs::write(&record, &text).unwrap();
+    let broken = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{OTHER}.json"));
+    std::fs::write(&broken, "{not json").unwrap();
+    let report = retire(ws.path(), &Args::default(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(gz.calls().is_empty(), "{:?}", gz.calls());
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), text);
+    // Readable again, the same run retires #41 from the binding #43 holds.
+    std::fs::remove_file(&broken).unwrap();
+    let report = retire(ws.path(), &Args::default(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let after = std::fs::read_to_string(&record).unwrap();
+    assert!(
+        !after.contains("pull/41") && after.contains("pull/43"),
+        "{after}"
+    );
+}
+
 /// A `PREVIEW`-only tenant's own prune: a binding only merged changes hold,
 /// whose rule the tip no longer routes to that tenant, is deleted; one the
 /// tip still routes there is that tenant's state, and kept.
