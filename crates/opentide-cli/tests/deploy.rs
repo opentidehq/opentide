@@ -860,3 +860,247 @@ fn a_dry_run_refuses_a_change_states_file_the_run_would_refuse() {
     assert_eq!(with.exit_code, without.exit_code);
     assert_eq!(with.stdout, without.stdout);
 }
+
+/// Writes [`GOOD`]'s inflight id record on Sysdig's tenant `one`: rule
+/// *id*, as pull request 41 recorded it.
+fn record_good(ws: &Path, id: &str) -> PathBuf {
+    let path = ws.join(format!(".opentide/inflight/deployment/{GOOD}.json"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            "{{\"changes\": {{\"sysdig\": {{\"one\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{GOOD}\", \"platforms\": {{\"sysdig\": {{\"one\": {{\"id\": \"{id}\", \"name\": \
+             \"Rule b2\", \"policies\": []}}}}}}, \"schema\": \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    path
+}
+
+/// The `RELEASE` push that merged pull request 41: `--change-states` says
+/// so (a file under *forge*), in GitHub Actions on a push.
+fn merged_push_dry_run(ws: &Path, forge: &Path, extra: &[&str]) -> Ran {
+    let states = forge.join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+    let mut args = vec![
+        "--json",
+        "deploy",
+        "--strategy",
+        "PREVIEW",
+        "--strategy",
+        "RELEASE",
+        "--uuid",
+        GOOD,
+        "--dry-run",
+        "--change-states",
+        states.to_str().unwrap(),
+    ];
+    args.extend_from_slice(extra);
+    deploy(
+        ws,
+        &args,
+        &[
+            ("SYSDIG_TOKEN", "set".to_owned()),
+            ("GITHUB_ACTIONS", "true".to_owned()),
+            ("GITHUB_EVENT_NAME", "push".to_owned()),
+        ],
+    )
+}
+
+/// Every file under *ws*, with its bytes.
+fn files_of(ws: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut folders = vec![ws.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// The action the dry run's `--json` plans for [`GOOD`].
+fn good_action(ran: &Ran) -> String {
+    let document = Json::parse(&ran.stdout).unwrap();
+    let changes = document.get("changes").and_then(Json::as_array).unwrap();
+    let good: Vec<&Json> = changes
+        .iter()
+        .filter(|change| change.get("uuid").and_then(Json::as_str) == Some(GOOD))
+        .collect();
+    assert_eq!(good.len(), 1, "{}", ran.stdout);
+    good[0]
+        .get("action")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_owned()
+}
+
+/// #4359: a `RELEASE` push's dry run folds the inflight records as the
+/// push's deploy will, in memory: the rule a merged pull request created is
+/// planned as the `update` the deploy makes, not an `adopt`, and nothing
+/// under the workspace is written.
+#[test]
+fn a_release_push_dry_run_plans_from_the_folded_records_and_writes_nothing() {
+    let ws = workspace();
+    record_good(&ws, "52");
+    let before = files_of(&ws);
+    let forge = tempfile::tempdir().unwrap();
+    let ran = merged_push_dry_run(&ws, forge.path(), &[]);
+    assert_eq!(ran.exit_code, 0, "{}{}", ran.stdout, ran.stderr);
+    assert_eq!(good_action(&ran), "update", "{}", ran.stdout);
+    assert!(
+        !ran.stdout.contains("inflight_fold_failed"),
+        "{}",
+        ran.stdout
+    );
+    assert_eq!(files_of(&ws), before);
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// The fold moves only what a merged change recorded: a change still open
+/// leaves the record to its pull request, and the dry run plans the
+/// `adopt` production makes.
+#[test]
+fn a_release_push_dry_run_leaves_an_open_change_record_unfolded() {
+    let ws = workspace();
+    record_good(&ws, "52");
+    let forge = tempfile::tempdir().unwrap();
+    let states = forge.path().join("open.json");
+    std::fs::write(&states, r#"{"github": {"41": "open"}}"#).unwrap();
+    let ran = deploy(
+        &ws,
+        &[
+            "--json",
+            "deploy",
+            "--strategy",
+            "PREVIEW",
+            "--strategy",
+            "RELEASE",
+            "--uuid",
+            GOOD,
+            "--dry-run",
+            "--change-states",
+            states.to_str().unwrap(),
+        ],
+        &[
+            ("SYSDIG_TOKEN", "set".to_owned()),
+            ("GITHUB_ACTIONS", "true".to_owned()),
+            ("GITHUB_EVENT_NAME", "push".to_owned()),
+        ],
+    );
+    assert_eq!(ran.exit_code, 0, "{}{}", ran.stdout, ran.stderr);
+    assert_eq!(good_action(&ran), "adopt", "{}", ran.stdout);
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// Only a `RELEASE` run on a push folds, as only it does in the deploy: the
+/// same dry run outside a push plans the `adopt`.
+#[test]
+fn a_dry_run_that_is_no_release_push_folds_nothing() {
+    let ws = workspace();
+    record_good(&ws, "52");
+    let forge = tempfile::tempdir().unwrap();
+    let states = forge.path().join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+    let ran = deploy(
+        &ws,
+        &[
+            "--json",
+            "deploy",
+            "--strategy",
+            "PREVIEW",
+            "--strategy",
+            "RELEASE",
+            "--uuid",
+            GOOD,
+            "--dry-run",
+            "--change-states",
+            states.to_str().unwrap(),
+        ],
+        &[("SYSDIG_TOKEN", "set".to_owned())],
+    );
+    assert_eq!(ran.exit_code, 0, "{}{}", ran.stdout, ran.stderr);
+    assert_eq!(good_action(&ran), "adopt", "{}", ran.stdout);
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// A record the fold cannot fold fails the dry run as it fails the push's
+/// deploy: a rule's own record fails that rule's preview with
+/// `inflight_fold_failed`; a name-keyed record, which no rule plans from,
+/// fails a plan that otherwise passes. Both are listed under
+/// `inflight_fold_failed`, and nothing is written.
+#[test]
+fn a_record_the_dry_run_cannot_fold_fails_it_as_it_fails_the_deploy() {
+    let forge = tempfile::tempdir().unwrap();
+    // A name-keyed record alone: the plan passes, the run fails.
+    let ws = workspace();
+    let named = ws.join(".opentide/inflight/sysdig-falco/one.json");
+    std::fs::create_dir_all(named.parent().unwrap()).unwrap();
+    std::fs::write(&named, "{}").unwrap();
+    let before = files_of(&ws);
+    let ran = merged_push_dry_run(&ws, forge.path(), &[]);
+    assert_eq!(ran.exit_code, 1, "{}{}", ran.stdout, ran.stderr);
+    let document = Json::parse(&ran.stdout).unwrap();
+    assert_eq!(good_action(&ran), "adopt", "{}", ran.stdout);
+    let failure = document.get("failure").unwrap();
+    assert_eq!(
+        failure.get("code").and_then(Json::as_str),
+        Some("inflight_fold_failed"),
+        "{}",
+        ran.stdout
+    );
+    let error = document.get("error").and_then(Json::as_str).unwrap();
+    assert!(
+        error.contains("fix or remove .opentide/inflight/sysdig-falco/one.json"),
+        "{error}"
+    );
+    let failed = document
+        .get("inflight_fold_failed")
+        .and_then(Json::as_array)
+        .unwrap();
+    assert_eq!(failed.len(), 1, "{}", ran.stdout);
+    assert_eq!(
+        failed[0].get("record").and_then(Json::as_str),
+        Some(".opentide/inflight/sysdig-falco/one.json")
+    );
+    assert_eq!(files_of(&ws), before);
+    let _ = std::fs::remove_dir_all(&ws);
+    // The rule's own record: its preview fails, with the code.
+    let ws = workspace();
+    let record = ws.join(format!(".opentide/inflight/deployment/{GOOD}.json"));
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, "{}").unwrap();
+    let before = files_of(&ws);
+    let ran = merged_push_dry_run(&ws, forge.path(), &[]);
+    assert_eq!(ran.exit_code, 1, "{}{}", ran.stdout, ran.stderr);
+    let document = Json::parse(&ran.stdout).unwrap();
+    let payloads = document
+        .get("payloads")
+        .and_then(|payloads| payloads.get("sysdig"))
+        .and_then(Json::as_array)
+        .unwrap();
+    assert_eq!(
+        payloads[0].get("code").and_then(Json::as_str),
+        Some("inflight_fold_failed"),
+        "{}",
+        ran.stdout
+    );
+    let failed = document
+        .get("inflight_fold_failed")
+        .and_then(Json::as_array)
+        .unwrap();
+    assert_eq!(
+        failed[0].get("object_uuid").and_then(Json::as_str),
+        Some(GOOD)
+    );
+    assert_eq!(files_of(&ws), before);
+    let _ = std::fs::remove_dir_all(&ws);
+}

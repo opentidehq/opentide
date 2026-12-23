@@ -2243,14 +2243,16 @@ fn a_record_owned_name_under_another_id_is_refused_as_name_taken() {
     assert!(state(ws.path()).is_none());
 }
 
-/// A pull request's run cannot persist state, so it does not read the record:
-/// the entry is not bound, and its create is refused as unpersisted.
+/// A pull request's run binds the entry its record names (sysdig-falco 1.3,
+/// "Pull-request staging"), whatever the change: one whose CI metadata names
+/// no change updates it by the record's id, and writes neither the state
+/// file nor the record, which it could not list itself in.
 #[test]
-fn a_run_that_cannot_persist_state_does_not_own_an_entry_by_the_record() {
+fn a_pull_request_run_that_names_no_change_updates_the_recorded_entry_and_writes_nothing() {
     let tenant = holding(7, "proc.name = sh");
     let (rt, server) = serve(&tenant);
     let ws = workspace(&server.uri(), OWNED, &[]);
-    inflight(ws.path());
+    let record = inflight(ws.path());
     let mut argv = vec!["--json"];
     argv.extend(RUN);
     let (code, out, err) = cli_in(
@@ -2261,18 +2263,13 @@ fn a_run_that_cannot_persist_state_does_not_own_an_entry_by_the_record() {
             ("GITHUB_EVENT_NAME", "pull_request"),
         ],
     );
-    assert_eq!(code, 1, "{out}\n{err}");
-    let error = owned_error(&Json::parse(&out).unwrap());
-    assert!(
-        error.starts_with("deployment_state_unpersisted:"),
-        "{error}"
-    );
-    assert!(
-        writes(&rt, &server).is_empty(),
-        "{:?}",
-        writes(&rt, &server)
-    );
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
     assert!(state(ws.path()).is_none());
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
 }
 
 /// A tenant that accepts no `RELEASE` run has no production: its record
@@ -2354,18 +2351,19 @@ fn a_dry_run_plans_a_record_owned_entry_as_an_update() {
     );
 }
 
-/// A dry run that does not read the record (a pull request's) plans the
-/// entry as the create that run would send.
+/// A pull request's dry run reads the record as its run does: the entry it
+/// names is an update, not a create. A run that records nowhere (a push
+/// without `RELEASE`) does not read it, and plans the create.
 #[test]
-fn a_dry_run_that_cannot_persist_state_plans_the_entry_as_a_create() {
+fn a_pull_request_dry_run_plans_a_recorded_entry_as_an_update() {
     let tenant = holding(7, "proc.name = sh");
-    let (_rt, server) = serve(&tenant);
+    let (rt, server) = serve(&tenant);
     let ws = workspace(&server.uri(), OWNED, &[]);
     inflight(ws.path());
     let mut argv = vec!["--json"];
     argv.extend(RUN);
     argv.push("--dry-run");
-    let (code, out, err) = cli_in(
+    let (_, out, err) = cli_in(
         ws.path(),
         &argv,
         &[
@@ -2375,12 +2373,8 @@ fn a_dry_run_that_cannot_persist_state_plans_the_entry_as_a_create() {
     );
     let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
     let row = planned(&document);
-    assert_eq!(
-        text(row, "action"),
-        "create",
-        "{} ({code})",
-        row.to_compact()
-    );
+    assert_eq!(text(row, "action"), "update", "{}", row.to_compact());
+    assert!(sent(&rt, &server).is_empty(), "a dry run sends nothing");
 }
 
 /// A record that does not read refuses the dry run as it refuses the run.
@@ -2447,4 +2441,604 @@ fn a_record_owned_entry_is_checked_against_the_records_version() {
         "{code}\n{out}\n{err}"
     );
     assert!(sent(&rt, &server).contains(&"GET /api/secure/falco/macros/7".to_owned()));
+}
+
+/// The `(id, action)` of each row of a document's `changes`.
+fn planned_rows(document: &Json) -> Vec<(String, String)> {
+    rows(document, "changes")
+        .into_iter()
+        .map(|row| (text(row, "id").to_owned(), text(row, "action").to_owned()))
+        .collect()
+}
+
+/// #4359: a `RELEASE` push's dry run folds the name-keyed records before it
+/// plans, so a macro a merged pull request created and `sysdig.toml` no
+/// longer defines is in the state file the plan reads: `retirable`, or with
+/// `--retire-definitions` a `retire`, as the push's deploy plans it. With
+/// the change still open, the record keeps it and nothing is planned for
+/// it. The dry run writes nothing and sends nothing.
+#[test]
+fn a_release_push_dry_run_retires_a_merged_entry_the_file_dropped_as_the_deploy_plans() {
+    let push = [("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")];
+    for (answer, retire, expected) in [
+        ("merged", false, "retirable"),
+        ("merged", true, "retire"),
+        ("open", false, ""),
+        ("open", true, ""),
+    ] {
+        let run = |dry: bool| {
+            let tenant = holding(7, OWNED_CONDITION);
+            let (rt, server) = serve(&tenant);
+            let ws = workspace(&server.uri(), CI_RUNNERS, &[]);
+            let record = inflight(ws.path());
+            let states = ws.path().join("states.json");
+            std::fs::write(&states, format!(r#"{{"github": {{"41": "{answer}"}}}}"#)).unwrap();
+            let mut argv = vec!["--json"];
+            argv.extend(RUN);
+            argv.extend(["--change-states", states.to_str().unwrap()]);
+            if dry {
+                argv.push("--dry-run");
+            }
+            if retire {
+                argv.push("--retire-definitions");
+            }
+            let (_, out, err) = cli_in(ws.path(), &argv, &push);
+            let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+            if dry {
+                // Nothing written or sent: the record as it was, no state file.
+                assert_eq!(
+                    std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+                    record
+                );
+                assert!(state(ws.path()).is_none(), "{:?}", state(ws.path()));
+                assert!(
+                    writes(&rt, &server).is_empty(),
+                    "{:?}",
+                    writes(&rt, &server)
+                );
+            }
+            let noisy: Vec<String> = planned_rows(&document)
+                .into_iter()
+                .filter(|(id, _)| id.contains("noisy_shell"))
+                .map(|(_, action)| action)
+                .collect();
+            (noisy, document, err)
+        };
+        let expected: Vec<String> = [expected]
+            .into_iter()
+            .filter(|action| !action.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let (dry, document, err) = run(true);
+        assert_eq!(
+            dry,
+            expected,
+            "{answer} {retire}: {}\n{err}",
+            document.to_compact()
+        );
+        let (deployed, document, err) = run(false);
+        assert_eq!(
+            deployed,
+            dry,
+            "{answer} {retire}: {}\n{err}",
+            document.to_compact()
+        );
+    }
+}
+
+/// The environment of a GitHub pull request run whose event file, written in
+/// *dir*, names pull request *number*: it records in the inflight records.
+fn pull_request(dir: &Path, number: u64) -> Vec<(String, String)> {
+    let event = dir.join(format!("event-{number}.json"));
+    std::fs::write(
+        &event,
+        format!(
+            "{{\"pull_request\": {{\"number\": {number}, \"html_url\": \
+             \"https://github.com/o/r/pull/{number}\"}}}}"
+        ),
+    )
+    .unwrap();
+    vec![
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+        (
+            "GITHUB_EVENT_PATH".to_owned(),
+            event.to_str().unwrap().to_owned(),
+        ),
+    ]
+}
+
+/// [`RUN`] as pull request *number*'s run, with *extra* arguments: its exit
+/// code, its `--json` document and its standard error.
+fn pull_request_run(ws: &Path, number: u64, extra: &[&str]) -> (i32, Json, String) {
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request(events.path(), number);
+    let pairs: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let mut argv = vec!["--json"];
+    argv.extend(RUN);
+    argv.extend(extra);
+    let (code, out, err) = cli_in(ws, &argv, &pairs);
+    (
+        code,
+        Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}")),
+        err,
+    )
+}
+
+/// The tenant's Falco inflight record, parsed, if there is one.
+fn falco_record(ws: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(ws.join(INFLIGHT)).ok()?;
+    Some(serde_json::from_str(&text).unwrap())
+}
+
+/// The numbers of the changes that hold the record's entry `noisy_shell`.
+fn holders(record: &Value) -> Vec<u64> {
+    record["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "noisy_shell")
+        .unwrap()["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change["number"].as_u64().unwrap())
+        .collect()
+}
+
+/// sysdig-falco 1.3, "Pull-request staging": a pull request's create is
+/// recorded in the tenant's inflight record with the change, never in the
+/// state file.
+#[test]
+fn a_pull_request_run_creates_an_entry_and_records_it_with_its_change() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["POST /api/secure/falco/macros"]);
+    assert!(state(ws.path()).is_none(), "a pull request writes no state");
+    let record = falco_record(ws.path()).unwrap();
+    let entry = &record["entries"][0];
+    assert_eq!(entry["id"], "7000", "{record}");
+    assert_eq!(entry["kind"], "macro", "{record}");
+    assert_eq!(entry["append"], false, "{record}");
+    assert_eq!(entry["version"], 1, "{record}");
+    assert_eq!(holders(&record), [42]);
+    let change = &entry["changes"][0];
+    assert_eq!(change["url"], "https://github.com/o/r/pull/42");
+    assert!(change.get("version").is_none(), "{record}");
+    let row = rows(&document, "results")
+        .into_iter()
+        .find(|row| text(row, "name") == "noisy_shell")
+        .unwrap();
+    assert_eq!(text(row, "external_id"), "7000", "{}", row.to_compact());
+}
+
+/// A rerun, or another change, finds the entry by the record's id, logs
+/// `sysdig_falco_entry_adopted` without raising the warning exit, updates
+/// it, and lists itself as a holder; the state file is never written.
+#[test]
+fn a_pull_request_run_binds_the_entry_its_record_names_and_lists_its_change() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    inflight(ws.path());
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
+    assert!(
+        !sent(&rt, &server)
+            .iter()
+            .any(|line| line.contains("groups?name=")),
+        "a bound entry is read by its id, not looked up"
+    );
+    assert!(err.contains("sysdig_falco_entry_adopted"), "{err}");
+    assert!(state(ws.path()).is_none());
+    let record = falco_record(ws.path()).unwrap();
+    assert_eq!(holders(&record), [41, 42]);
+    assert_eq!(record["entries"][0]["id"], "7");
+    assert_eq!(record["entries"][0]["version"], 2, "{record}");
+    // Unchanged on the next run: still bound, still listed once.
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
+    assert_eq!(holders(&falco_record(ws.path()).unwrap()), [41, 42]);
+}
+
+/// The record binds a tenant that only pull requests reach, too: there it is
+/// the tenant's state.
+#[test]
+fn a_pull_request_run_binds_the_record_of_a_preview_only_tenant() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&config).unwrap().replace(
+        "name = \"eu3\"\n[tenants.setup]",
+        "name = \"eu3\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]",
+    );
+    std::fs::write(&config, text).unwrap();
+    inflight(ws.path());
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
+    assert_eq!(holders(&falco_record(ws.path()).unwrap()), [41, 42]);
+}
+
+/// The state file wins over the record for the same key: the pull request
+/// updates the state file's id, and the record is left as it was.
+#[test]
+fn in_a_pull_request_the_state_file_wins_over_the_record() {
+    let tenant = holding(7, "proc.name = sh");
+    tenant.hold(
+        "macro",
+        8,
+        "other",
+        false,
+        json!({"condition": "proc.name = sh"}),
+    );
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": "7", "kind": "macro", "name": "noisy_shell", "version": 1}),
+        ],
+    );
+    let text = inflight(ws.path()).replace("\"7\"", "\"8\"");
+    std::fs::write(ws.path().join(INFLIGHT), &text).unwrap();
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
+    assert!(!err.contains("sysdig_falco_entry_adopted"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        text
+    );
+}
+
+/// An entry of the key that neither file names is never taken over: it stays
+/// `sysdig_falco_name_taken`, and the message says what to do
+/// (sysdig-falco 1.3, "A fork, or a run that cannot publish the record").
+#[test]
+fn a_pull_request_never_adopts_an_unrecorded_entry_and_says_what_to_do() {
+    let tenant = holding(9, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let error = owned_error(&document);
+    assert!(error.starts_with("sysdig_falco_name_taken:"), "{error}");
+    assert!(error.contains("tenant 'eu3'"), "{error}");
+    assert!(error.contains("Rerun from a branch"), "{error}");
+    assert!(
+        writes(&rt, &server).is_empty(),
+        "{:?}",
+        writes(&rt, &server)
+    );
+    assert!(falco_record(ws.path()).is_none());
+    assert!(state(ws.path()).is_none());
+}
+
+/// A pull request's lookup has the staging outcomes: two bases of the name
+/// are `sysdig_falco_entry_duplicated`, and nothing is written.
+#[test]
+fn a_pull_request_over_two_bases_of_the_name_is_duplicated() {
+    let tenant = holding(9, "proc.name = sh");
+    tenant.hold(
+        "macro",
+        10,
+        "noisy_shell",
+        false,
+        json!({"condition": "proc.name = sh"}),
+    );
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let error = owned_error(&document);
+    assert!(
+        error.starts_with("sysdig_falco_entry_duplicated:"),
+        "{error}"
+    );
+    assert!(error.contains("ids 9, 10"), "{error}");
+    assert!(writes(&rt, &server).is_empty());
+    assert!(falco_record(ws.path()).is_none());
+}
+
+/// A create the record cannot take after Sysdig made the entry is reported
+/// with the id, as `deployment_state_write_failed`: here the id Sysdig
+/// answers is one the record holds under `duplicates`.
+#[test]
+fn a_record_that_cannot_take_a_created_entry_reports_its_id() {
+    let tenant = Tenant::new();
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let held = serde_json::to_string_pretty(&json!({
+        "duplicates": [{"append": false, "id": "7000", "kind": "list", "name": "elsewhere"}],
+        "entries": [],
+        "schema": "sysdig.falco.inflight::1.0",
+        "tenant": "eu3",
+    }))
+    .unwrap();
+    std::fs::create_dir_all(ws.path().join(INFLIGHT).parent().unwrap()).unwrap();
+    std::fs::write(ws.path().join(INFLIGHT), &held).unwrap();
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["POST /api/secure/falco/macros"]);
+    let error = owned_error(&document);
+    assert!(
+        error.starts_with("deployment_state_write_failed:"),
+        "{error}"
+    );
+    assert!(error.contains("(id 7000)"), "{error}");
+    assert!(error.contains("tenant eu3"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        held
+    );
+    assert!(state(ws.path()).is_none());
+}
+
+/// deployment-state "Drift": on a tenant that only pull requests reach, the
+/// Falco inflight record is the tenant's state, read as a pull-request run
+/// reads it: the entry it records is compared by its id, not
+/// `not_deployed`. A tenant that accepts `RELEASE` keeps its state in the
+/// state file alone.
+#[test]
+fn on_a_preview_only_tenant_drift_reads_the_entry_the_inflight_record_holds() {
+    for (preview_only, read) in [(true, true), (false, false)] {
+        let tenant = holding(7, OWNED_CONDITION);
+        let (rt, server) = serve(&tenant);
+        let ws = workspace(&server.uri(), OWNED, &[]);
+        if preview_only {
+            let config = ws
+                .path()
+                .join(".opentide/configurations/platforms/sysdig.toml");
+            let text = std::fs::read_to_string(&config).unwrap().replace(
+                "name = \"eu3\"\n[tenants.setup]",
+                "name = \"eu3\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]",
+            );
+            std::fs::write(&config, text).unwrap();
+        }
+        let record = inflight(ws.path());
+        let (code, out, err) = cli(
+            ws.path(),
+            &[
+                "--json",
+                "drift",
+                "--platform",
+                "sysdig",
+                "--kind",
+                "sysdig_falco_definition",
+            ],
+        );
+        let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+        let states: Vec<&str> = rows(&document, "findings")
+            .into_iter()
+            .map(|row| text(row, "state"))
+            .collect();
+        let reads = sent(&rt, &server);
+        if read {
+            assert_eq!(code, 0, "{out}\n{err}");
+            assert!(states.is_empty(), "{out}");
+            assert!(
+                reads
+                    .iter()
+                    .any(|line| line == "GET /api/secure/falco/macros/7"),
+                "{reads:?}"
+            );
+        } else {
+            assert_eq!(states, ["not_deployed"], "{out}");
+            assert!(
+                !reads.iter().any(|line| line.contains("/macros/7")),
+                "{reads:?}"
+            );
+        }
+        assert!(state(ws.path()).is_none());
+        assert_eq!(
+            std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+            record
+        );
+    }
+}
+
+/// A run that neither persists state nor records in the inflight record (a
+/// push run without `RELEASE`) creates a base, which its next run finds by
+/// name, but never an append: nothing would find that copy again, and each
+/// run would add another (#4571's review, S2).
+#[test]
+fn a_push_run_that_records_nowhere_refuses_an_append_create_but_not_a_base() {
+    let tenant = Tenant::new();
+    tenant.hold("macro", 5, "hook", false, json!({"condition": "a"}));
+    let (rt, server) = serve(&tenant);
+    let file = format!(
+        "{CI_RUNNERS}\n[[macros]]\nname = \"hook\"\ntenants = [\"eu3\"]\nappend = true\ncondition = \"or b\"\n"
+    );
+    // A rule the PREVIEW run deploys, so that it opens the tenant at all.
+    let staged = tuning_rule("STAGING").replace("(ci_runners)", "(ci_runners) and not hook");
+    let ws = workspace(&server.uri(), &file, &[("staged.yaml", staged)]);
+    let (code, out, err) = cli_in(
+        ws.path(),
+        &[
+            "--json",
+            "deploy",
+            "--platform",
+            "sysdig",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ],
+        &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")],
+    );
+    assert_eq!(code, 1, "{out}\n{err}");
+    let document = Json::parse(&out).unwrap();
+    let results = rows(&document, "results");
+    let hook = results
+        .iter()
+        .find(|row| text(row, "name") == "hook")
+        .unwrap();
+    let error = text(hook, "error");
+    assert!(
+        error.starts_with("deployment_state_unpersisted:"),
+        "{error}"
+    );
+    assert!(
+        error.contains("Sysdig Falco append on tenant \"eu3\" in this CI run cannot be kept"),
+        "{error}"
+    );
+    assert_eq!(
+        writes(&rt, &server),
+        ["POST /api/secure/falco/lists"],
+        "the base is created, the append is not"
+    );
+    assert!(state(ws.path()).is_none());
+    assert!(!ws.path().join(INFLIGHT).exists());
+}
+
+/// #4571's review, S1: on a `PREVIEW`-only tenant, an entry only the
+/// inflight record binds is a pull request's staging copy. `drift` compares
+/// it and marks it `inflight_record_staged`; `drift fix --to tenant` only
+/// reports it, since a deploy that reads the state file alone would create a
+/// second copy.
+#[test]
+fn drift_fix_only_reports_an_entry_the_inflight_record_alone_binds() {
+    let tenant = holding(7, "proc.name = sh");
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let toml = std::fs::read_to_string(&config).unwrap().replace(
+        "name = \"eu3\"\n[tenants.setup]",
+        "name = \"eu3\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]",
+    );
+    std::fs::write(&config, toml).unwrap();
+    let record = inflight(ws.path());
+    let kind = ["--kind", "sysdig_falco_definition"];
+    let (code, out, err) = cli(
+        ws.path(),
+        &[&["--json", "drift", "--platform", "sysdig"][..], &kind].concat(),
+    );
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    assert_eq!(code, 1, "{out}\n{err}");
+    let findings = rows(&document, "findings");
+    assert_eq!(findings.len(), 1, "{out}");
+    assert_eq!(text(findings[0], "state"), "drifted", "{out}");
+    assert!(out.contains("inflight_record_staged"), "{out}");
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            &[
+                "--json",
+                "drift",
+                "fix",
+                "--to",
+                "tenant",
+                "--yes",
+                "--platform",
+                "sysdig",
+            ][..],
+            &kind,
+        ]
+        .concat(),
+    );
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    assert_ne!(code, 0, "{out}\n{err}");
+    let fixes = rows(&document, "fixes");
+    assert_eq!(fixes.len(), 1, "{out}");
+    assert_eq!(text(fixes[0], "result"), "reported", "{out}");
+    assert_eq!(
+        text(fixes[0], "reason_code"),
+        "held_by_inflight_record",
+        "{out}"
+    );
+    assert!(
+        writes(&rt, &server).is_empty(),
+        "{:?}",
+        writes(&rt, &server)
+    );
+    assert!(state(ws.path()).is_none());
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+}
+
+/// An update of the entry the record binds that Sysdig refuses lists no
+/// change: the run holds nothing it did not write (#4571's review).
+#[test]
+fn a_pull_request_run_whose_update_fails_does_not_list_its_change() {
+    let tenant = holding(7, "proc.name = sh");
+    tenant.fail("PUT", "/api/secure/falco/macros/7", 400);
+    let (rt, server) = serve(&tenant);
+    let ws = workspace(&server.uri(), OWNED, &[]);
+    let record = inflight(ws.path());
+    let (code, document, err) = pull_request_run(ws.path(), 42, &[]);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert_eq!(writes(&rt, &server), ["PUT /api/secure/falco/macros/7"]);
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+    assert!(state(ws.path()).is_none());
+}
+
+/// An inflight record that does not read on one `PREVIEW`-only tenant makes
+/// that tenant's definitions `unreadable`, not every tenant's (#4571's
+/// review): `lab` is compared as usual.
+#[test]
+fn an_unreadable_inflight_record_is_its_own_tenants_alone_in_drift() {
+    let tenant = holding(7, OWNED_CONDITION);
+    let (_rt, server) = serve(&tenant);
+    let both = OWNED.replace("tenants = [\"eu3\"]", "tenants = [\"eu3\", \"lab\"]");
+    let ws = workspace(&server.uri(), &both, &[]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let url = server.uri();
+    let toml = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace(
+            "name = \"eu3\"\n[tenants.setup]",
+            "name = \"eu3\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]",
+        )
+        .replace(
+            ENTRIES,
+            &format!(
+                "\n[[tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\n\
+                 url = \"{url}\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n{ENTRIES}"
+            ),
+        );
+    std::fs::write(&config, toml).unwrap();
+    std::fs::create_dir_all(ws.path().join(INFLIGHT).parent().unwrap()).unwrap();
+    std::fs::write(ws.path().join(INFLIGHT), "{").unwrap();
+    let (code, out, err) = cli(
+        ws.path(),
+        &[
+            "--json",
+            "drift",
+            "--platform",
+            "sysdig",
+            "--kind",
+            "sysdig_falco_definition",
+        ],
+    );
+    assert_eq!(code, 1, "{out}\n{err}");
+    let document = Json::parse(&out).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    let findings: Vec<(&str, &str)> = rows(&document, "findings")
+        .into_iter()
+        .map(|row| (text(row, "tenant"), text(row, "state")))
+        .collect();
+    assert_eq!(
+        findings,
+        [("eu3", "unreadable"), ("lab", "not_deployed")],
+        "{out}"
+    );
 }

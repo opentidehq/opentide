@@ -449,6 +449,8 @@ fn plan_of(
     }
     let cx = v.cx;
     let request = Request {
+        // The sender refuses a rule whose record did not fold.
+        refused: std::collections::BTreeMap::new(),
         // The ids the deploy went by: a pull or merge request run's record.
         records_inflight: super::records_inflight(
             v.workspace.root(),

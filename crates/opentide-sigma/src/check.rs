@@ -143,7 +143,7 @@ pub(crate) fn walk(
 /// What the walk carries from one element to the next.
 #[derive(Default)]
 struct Walker<'b> {
-    /// Findings of the walk itself (a repeated key).
+    /// Findings of the walk itself (a repeated key, a value YAML cannot load).
     findings: Vec<Finding>,
     /// For each document, whether it has a syntax error (its checks do not run).
     broken: &'b [bool],
@@ -159,17 +159,27 @@ struct Walker<'b> {
     doc_findings: usize,
     /// Whether the document being walked is one whose checks run.
     checked: bool,
+    /// The document (of those entered) with a `%TAG` directive, which gives its tags other names:
+    /// they are not judged.
+    renamed_tags: Option<usize>,
     /// The depth of the field entry whose modifiers include `re`, while the walk is inside it:
     /// its values are regular expressions, so a `*` or a `?` in them is no wildcard.
     regex_entry: Option<usize>,
     /// The depth of the Sigma 1 aggregation, while the walk is inside it.
     aggregation: Option<usize>,
+    /// The depth of a condition YAML cannot load, while the walk is inside it: its names are not
+    /// checked.
+    unloadable: Option<usize>,
 }
 
 impl Walker<'_> {
     /// The walk is at `depth`: what was open at that depth or below is closed.
     fn leave(&mut self, depth: usize) {
-        for open in [&mut self.regex_entry, &mut self.aggregation] {
+        for open in [
+            &mut self.regex_entry,
+            &mut self.aggregation,
+            &mut self.unloadable,
+        ] {
             if open.is_some_and(|d| depth <= d) {
                 *open = None;
             }
@@ -197,10 +207,14 @@ impl Walker<'_> {
         if !self.checked {
             return;
         }
+        if self.unloadable.is_some() {
+            return;
+        }
         let Some(doc) = self.docs.last_mut() else {
             return;
         };
         match kind {
+            K::CONDITION if model::is_unloadable(node) => self.unloadable = Some(depth),
             K::BLOCK_MAPPING | K::FLOW_MAPPING => {
                 if let Some(found) = duplicate_keys(node) {
                     self.findings.extend(found);
@@ -254,6 +268,9 @@ impl Walker<'_> {
         if self.standard && self.checked && matches!(token.kind(), K::AND_KW | K::OR_KW) {
             self.upper_keyword(token);
         }
+        if self.checked {
+            self.loads(token);
+        }
         let Some(capture) = capture(token, above) else {
             return;
         };
@@ -275,6 +292,29 @@ impl Walker<'_> {
             split_wildcards(token, capture, highlight);
         } else {
             highlight(model::span(range), capture);
+        }
+    }
+
+    /// Reports a value or a key YAML cannot load, wherever it is in the document: PyYAML stops
+    /// there, so pySigma refuses the rule. The other checks read it as they do an alias.
+    fn loads(&mut self, token: &SyntaxToken) {
+        match token.kind() {
+            K::DIRECTIVE if token.text().split([' ', '\t']).next() == Some("%TAG") => {
+                self.renamed_tags = Some(self.entered);
+            }
+            K::TAG if self.renamed_tags == Some(self.entered) => {}
+            K::TAG | K::INT | K::TIMESTAMP => {
+                if let Some(message) = model::load_fault(token) {
+                    self.findings.push(Finding {
+                        code: codes::SIGMA_ATTRIBUTE_TYPE,
+                        severity: Severity::Error,
+                        message,
+                        span: model::span(token.text_range()),
+                        suggestion: None,
+                    });
+                }
+            }
+            _ => {}
         }
     }
 
@@ -389,7 +429,7 @@ fn document(ctx: &Ctx, doc: &Doc, sink: &mut Sink) {
             .and_then(|d| d.value())
         {
             let shape = Shape::of(Some(value));
-            if let Some(span) = shape.span() {
+            if let (Some(span), false) = (shape.span(), matches!(shape, Shape::Alias(_))) {
                 sink.error(
                     codes::SIGMA_ATTRIBUTE_TYPE,
                     span,

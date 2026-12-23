@@ -847,15 +847,10 @@ fn a_403_at_a_yara_file_is_the_rules_failure() {
 #[test]
 fn a_tenant_that_does_not_answer_stops_the_tenant() {
     let stand = Stand::of(SOURCES, |_| (200, String::new()));
-    // A port nothing listens on.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // Port 1: nothing listens on it, and no other test's server is ever given it.
     let env = Environment::from_pairs([("NO_PROXY", "*"), ("HARFANGLAB_API_TOKEN", "test-only")]);
     let setup: opentide_core::json::Object = toml::from_str(&format!(
-        "url = \"http://127.0.0.1:{port}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n{SOURCES}"
+        "url = \"http://127.0.0.1:1\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n{SOURCES}"
     ))
     .unwrap();
     let tenant = Tenant::from_setup(

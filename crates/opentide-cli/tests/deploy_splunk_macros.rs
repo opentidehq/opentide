@@ -58,6 +58,8 @@ struct Held {
     stanzas: BTreeMap<(String, String), Value>,
     seen: Vec<String>,
     refuse_create: Vec<String>,
+    /// Stanzas whose update Splunk answers `400`.
+    refuse_update: Vec<String>,
     clock: u32,
 }
 
@@ -172,6 +174,12 @@ impl Stand {
                     stanza,
                 ],
             ) => {
+                if held.refuse_update.iter().any(|refused| refused == stanza) {
+                    return (
+                        400,
+                        json!({"messages": [{"type": "ERROR", "text": "Bad definition"}]}),
+                    );
+                }
                 match held
                     .stanzas
                     .get_mut(&((*app).to_owned(), (*stanza).to_owned()))
@@ -537,7 +545,7 @@ fn a_create_whose_macros_state_is_hidden_by_gitignore_is_refused_as_ignored() {
 /// A create in a pull request's CI run, which commits no state, is refused
 /// before any request, in the macro's own words (deployment-state 1.16).
 #[test]
-fn a_create_in_a_pull_request_run_is_refused_as_unpersisted_in_the_macros_words() {
+fn a_pull_request_create_whose_change_is_unnamed_is_refused_in_the_macros_words() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let stand = Stand::default();
     let ws = workspace(CHAIN);
@@ -562,11 +570,15 @@ fn a_create_in_a_pull_request_run_is_refused_as_unpersisted_in_the_macros_words(
     assert!(error.contains("deployment_state_unpersisted"), "{error}");
     assert!(
         error.contains(
-            "a create of a Splunk search macro on tenant \"prod\" in this CI run cannot be recorded"
+            "a create of a Splunk search macro on tenant \"prod\" in this pull or merge \
+             request run cannot be recorded: the run's CI metadata names no change"
         ),
         "{error}"
     );
-    assert!(error.contains("--persist-state-externally"), "{error}");
+    assert!(
+        error.contains(".opentide/inflight/splunk-macros/prod.json"),
+        "{error}"
+    );
     assert!(
         stand.lines().iter().all(|line| !line.starts_with("POST")),
         "{:?}",
@@ -993,6 +1005,73 @@ fn a_sync_writes_the_snapshot_a_second_writes_nothing_and_check_finds_drift() {
     );
 }
 
+/// #4359: a `RELEASE` push's dry run folds the name-keyed records too, in
+/// memory: the macro a merged pull request created is planned as the deploy
+/// plans it after its fold (an `update`, from the state file the fold
+/// writes), and nothing under the workspace is written or sent. With the
+/// change still open the record stays, and the run reads it for ownership
+/// (deployment-state 1.33), so it plans the same `update`.
+#[test]
+fn a_release_push_dry_run_plans_a_merged_macro_from_the_folded_state() {
+    use opentide_workspace::OsFs;
+    use opentide_workspace::state::inflight::{Change, Forge, MacroKey, MacrosRecord};
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(
+        "[[macros]]\nname = \"inner\"\ndefinition = 'index=main'\nsharing = \"global\"\n\
+         tenants = [\"prod\"]\n",
+    );
+    let mut record = MacrosRecord::load(&OsFs, ws.path(), "prod").unwrap();
+    record
+        .bind(
+            &MacroKey {
+                app: "search".to_owned(),
+                name: "inner".to_owned(),
+                arity: 0,
+            },
+            opentide_core::splunk_macros::Sharing::Global,
+            None,
+            Change {
+                forge: Forge::GitHub,
+                number: 41,
+                url: "https://github.com/o/r/pull/41".to_owned(),
+                version: None,
+                recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+                merged: false,
+            },
+        )
+        .unwrap();
+    std::fs::create_dir_all(record.path.parent().unwrap()).unwrap();
+    record.save(&OsFs).unwrap();
+    let record_bytes = std::fs::read(&record.path).unwrap();
+    let forge = tempfile::tempdir().unwrap();
+    let action = |answer: &str| {
+        let states = forge.path().join(format!("{answer}.json"));
+        std::fs::write(&states, format!(r#"{{"github": {{"41": "{answer}"}}}}"#)).unwrap();
+        let (code, document, err) = json_run_with_env(
+            &stand,
+            ws.path(),
+            &["--dry-run", "--change-states", states.to_str().unwrap()],
+            &[("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")],
+        );
+        assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+        let Some(Json::Array(changes)) = document.get("changes") else {
+            panic!("{}", document.to_compact())
+        };
+        let row = changes
+            .iter()
+            .find(|row| row.get("name").and_then(Json::as_str) == Some("inner"))
+            .unwrap_or_else(|| panic!("{}", document.to_compact()));
+        row.get("action").and_then(Json::as_str).unwrap().to_owned()
+    };
+    assert_eq!(action("merged"), "update");
+    assert_eq!(action("open"), "update");
+    // Nothing written: the record is as it was, and no state file exists.
+    assert_eq!(std::fs::read(&record.path).unwrap(), record_bytes);
+    assert!(state(ws.path()).is_none());
+    assert!(stand.lines().is_empty(), "{:?}", stand.lines());
+}
+
 /// The `[[macros]]` entry of the ownership tests.
 const OWNED: &str =
     "[[macros]]\nname = \"noisy\"\ndefinition = 'index=main'\ntenants = [\"prod\"]\n";
@@ -1121,6 +1200,32 @@ fn a_record_macro_whose_changes_are_all_closed_is_refused_as_name_taken() {
         r#"{"github": {"41": "closed"}}"#,
     )
     .unwrap();
+    // The dry run reads the record for ownership with the same answers: no
+    // change of the macro is open or merged, so it is taken, as the run
+    // refuses it (#4359: `--change-states` reaches the ownership read). It
+    // reads the tenant's snapshot, synced into a workspace of its own.
+    let dry = workspace(OWNED);
+    inflight(dry.path());
+    std::fs::copy(
+        ws.path().join("states.json"),
+        dry.path().join("states.json"),
+    )
+    .unwrap();
+    let synced = holding("index=old");
+    let (code, out, err) = cli(&synced, dry.path(), &["--json", "sync", "splunk"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, document, err) = json_run(
+        &synced,
+        dry.path(),
+        &["--change-states", "states.json", "--dry-run"],
+    );
+    assert_ne!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(
+        document.to_compact().contains("splunk_macro_name_taken"),
+        "{}",
+        document.to_compact()
+    );
+    assert!(writes(&synced).is_empty(), "{:?}", writes(&synced));
     let (code, document, err) = json_run(&stand, ws.path(), &["--change-states", "states.json"]);
     assert_eq!(code, 1, "{}\n{err}", document.to_compact());
     let error = first_error(&document);
@@ -1260,4 +1365,247 @@ fn a_record_owned_macro_whose_re_create_is_refused_records_nothing() {
         std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
         record
     );
+}
+
+/// The `(id, action)` of each row of a document's `changes`.
+fn planned(document: &Json) -> Vec<(String, String)> {
+    let Some(Json::Array(rows)) = document.get("changes") else {
+        return Vec::new();
+    };
+    let text = |row: &Json, key: &str| row.get(key).and_then(Json::as_str).unwrap().to_owned();
+    rows.iter()
+        .map(|row| (text(row, "id"), text(row, "action")))
+        .collect()
+}
+
+/// #4359: a `RELEASE` push's dry run folds the name-keyed records before it
+/// plans, so a macro a merged pull request created and `splunk.toml` no
+/// longer defines is in the state file the plan reads: `retirable`, or with
+/// `--retire-definitions` a `retire`, as the push's deploy plans it. With
+/// the change still open, the record keeps it and nothing is planned for
+/// it. The dry run writes nothing and sends nothing.
+#[test]
+fn a_release_push_dry_run_retires_a_merged_macro_the_file_dropped_as_the_deploy_plans() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let push = [("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_NAME", "push")];
+    let noisy = "splunk_macro/search/noisy".to_owned();
+    for (answer, retire, expected) in [
+        (
+            "merged",
+            false,
+            vec![(noisy.clone(), "retirable".to_owned())],
+        ),
+        ("merged", true, vec![(noisy.clone(), "retire".to_owned())]),
+        ("open", false, Vec::new()),
+        ("open", true, Vec::new()),
+    ] {
+        let run = |dry: bool| {
+            let stand = holding("index=old");
+            let ws = workspace("");
+            let record = inflight(ws.path());
+            let states = ws.path().join("states.json");
+            std::fs::write(&states, format!(r#"{{"github": {{"41": "{answer}"}}}}"#)).unwrap();
+            let mut args = vec!["--change-states", states.to_str().unwrap()];
+            if dry {
+                args.push("--dry-run");
+            }
+            if retire {
+                args.push("--retire-definitions");
+            }
+            let (_, document, err) = json_run_with_env(&stand, ws.path(), &args, &push);
+            if dry {
+                // Nothing written or sent: the record as it was, no state file.
+                assert_eq!(
+                    std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+                    record
+                );
+                assert!(state(ws.path()).is_none(), "{:?}", state(ws.path()));
+                assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
+            }
+            (planned(&document), document, err)
+        };
+        let (dry, document, err) = run(true);
+        assert_eq!(
+            dry,
+            expected,
+            "{answer} {retire}: {}\n{err}",
+            document.to_compact()
+        );
+        let (deployed, document, err) = run(false);
+        assert_eq!(
+            deployed,
+            dry,
+            "{answer} {retire}: {}\n{err}",
+            document.to_compact()
+        );
+    }
+}
+
+/// The environment of a GitHub pull request run whose event file, written in
+/// *dir*, names pull request *number*.
+fn pull_request(dir: &Path, number: u64) -> Vec<(String, String)> {
+    let event = dir.join(format!("event-{number}.json"));
+    std::fs::write(
+        &event,
+        format!(
+            "{{\"pull_request\": {{\"number\": {number}, \"html_url\": \
+             \"https://github.com/o/r/pull/{number}\"}}}}"
+        ),
+    )
+    .unwrap();
+    vec![
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+        (
+            "GITHUB_EVENT_PATH".to_owned(),
+            event.to_str().unwrap().to_owned(),
+        ),
+    ]
+}
+
+/// [`RUN`] as pull request *number*'s run.
+fn pull_request_run(stand: &Stand, ws: &Path, number: u64) -> (i32, Json, String) {
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request(events.path(), number);
+    let pairs: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    json_run_with_env(stand, ws, &[], &pairs)
+}
+
+/// The tenant's macros inflight record, parsed, if there is one.
+fn macros_record(ws: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(ws.join(INFLIGHT)).ok()?;
+    Some(serde_json::from_str(&text).unwrap())
+}
+
+/// The numbers of the changes that hold the record's macro `noisy`.
+fn holders(record: &Value) -> Vec<u64> {
+    record["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "noisy")
+        .unwrap()["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change["number"].as_u64().unwrap())
+        .collect()
+}
+
+/// splunk-macros 1.2, "Pull-request staging": a pull request's create is
+/// recorded in the tenant's inflight record with its change, never in the
+/// state file.
+#[test]
+fn a_pull_request_run_creates_a_macro_and_records_it_with_its_change() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let ws = workspace(OWNED);
+    let (code, document, err) = pull_request_run(&stand, ws.path(), 42);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(
+        writes(&stand)
+            .iter()
+            .any(|line| line == "POST /servicesNS/nobody/search/configs/conf-macros"),
+        "{:?}",
+        writes(&stand)
+    );
+    assert!(state(ws.path()).is_none(), "a pull request writes no state");
+    let record = macros_record(ws.path()).unwrap();
+    let entry = &record["entries"][0];
+    assert_eq!(entry["app"], "search", "{record}");
+    assert_eq!(entry["arity"], 0, "{record}");
+    assert_eq!(entry["sharing"], "app", "{record}");
+    assert!(entry["updated"].is_string(), "{record}");
+    assert_eq!(holders(&record), [42]);
+    assert!(entry["changes"][0].get("version").is_none(), "{record}");
+}
+
+/// A rerun, or another change, binds the macro its record names, logs
+/// `splunk_macro_adopted` without raising the warning exit, updates it, and
+/// lists itself as a holder; the state file is never written.
+#[test]
+fn a_pull_request_run_binds_the_macro_its_record_names_and_lists_its_change() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=old");
+    let ws = workspace(OWNED);
+    inflight(ws.path());
+    let (code, document, err) = pull_request_run(&stand, ws.path(), 42);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        writes(&stand),
+        ["POST /servicesNS/nobody/search/configs/conf-macros/noisy"]
+    );
+    assert!(err.contains("splunk_macro_adopted"), "{err}");
+    assert!(state(ws.path()).is_none());
+    let record = macros_record(ws.path()).unwrap();
+    assert_eq!(holders(&record), [41, 42]);
+    assert_ne!(record["entries"][0]["updated"], HELD_UPDATED, "{record}");
+}
+
+/// A macro of the identity that neither file names is never taken over: it
+/// stays `splunk_macro_name_taken`, and the message says what to do
+/// (splunk-macros 1.2, "A fork, or a run that cannot publish the record").
+#[test]
+fn a_pull_request_never_adopts_an_unrecorded_macro_and_says_what_to_do() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=old");
+    let ws = workspace(OWNED);
+    let (code, document, err) = pull_request_run(&stand, ws.path(), 42);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let error = first_error(&document);
+    assert!(error.starts_with("splunk_macro_name_taken:"), "{error}");
+    assert!(error.contains("tenant 'prod'"), "{error}");
+    assert!(error.contains("Rerun from a branch"), "{error}");
+    assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
+    assert!(macros_record(ws.path()).is_none());
+    assert!(state(ws.path()).is_none());
+}
+
+/// #4571's review, S3: a run that finds the recorded macro already as the
+/// file has it sends nothing, and still lists its change on the record's
+/// entry: else closing change 41 would let `retire-staging` delete a macro
+/// change 42 still deploys.
+#[test]
+fn a_pull_request_run_that_leaves_the_recorded_macro_unchanged_still_lists_its_change() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=main");
+    let ws = workspace(OWNED);
+    inflight(ws.path());
+    let (code, document, err) = pull_request_run(&stand, ws.path(), 42);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
+    assert!(state(ws.path()).is_none());
+    let record = macros_record(ws.path()).unwrap();
+    assert_eq!(holders(&record), [41, 42]);
+    assert_eq!(record["entries"][0]["updated"], HELD_UPDATED, "{record}");
+}
+
+/// An update of the macro the record binds that Splunk refuses lists no
+/// change: the run holds nothing it did not write (#4571's review).
+#[test]
+fn a_pull_request_run_whose_update_fails_does_not_list_its_change() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = holding("index=old");
+    stand
+        .0
+        .lock()
+        .unwrap()
+        .refuse_update
+        .push("noisy".to_owned());
+    let ws = workspace(OWNED);
+    let record = inflight(ws.path());
+    let (code, document, err) = pull_request_run(&stand, ws.path(), 42);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        writes(&stand),
+        ["POST /servicesNS/nobody/search/configs/conf-macros/noisy"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(INFLIGHT)).unwrap(),
+        record
+    );
+    assert!(state(ws.path()).is_none());
 }

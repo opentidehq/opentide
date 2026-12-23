@@ -11,7 +11,7 @@ log sources and fields). Sigma is a language with dialects (`Standard`, `Harfang
 |------|------|
 | `src/lexer.rs` | The hand-written, context-aware YAML lexer (no logos: indentation and flow depth are state), the second lexing (`splice`) that cuts a field key and a condition into pieces, and `input`, the verified gate that builds the parser's `Input` from their lexemes |
 | `src/wildcard.rs` | A value's wildcards (`has_wildcard`, `wildcards`): proved |
-| `src/resolve.rs` | What a plain scalar is in a value position: `NULL`, `BOOL`, `INT`, `FLOAT`, `TIMESTAMP`, `DURATION` (PyYAML's YAML 1.1 resolvers, the loader pySigma uses) |
+| `src/resolve.rs` | What a plain scalar is in a value position: `NULL`, `BOOL`, `INT`, `FLOAT`, `TIMESTAMP`, `DURATION` (PyYAML's YAML 1.1 resolvers, the loader pySigma uses); and what PyYAML's constructors make of it: whether a date exists, whether a number is one a float holds, the tag a text names |
 | `src/parser.rs` | The grammar on `opentide-parse`: YAML's block and flow collections by column, Sigma's structure by key path (`Ctx`), the condition grammar |
 | `src/sigma.ungram`, `src/generated/ast.rs` | The tree's shape, and the typed AST `cargo xtask codegen` writes from it |
 | `src/syntax.rs` | `SyntaxKind` (`kinds!`), `Lang`, the rowan aliases |
@@ -85,6 +85,18 @@ is typed (`resolve.rs`), a key never is. Flat runs of `or` and of `and` are one 
   with no value is: pySigma refuses it.
 - Typing follows PyYAML (YAML 1.1: `yes`, `on`, `0o17` is a string, `1e5` is a string, `1_000` is
   an int), not YAML 1.2: rules are loaded by pySigma with PyYAML.
+- A tag types its scalar, quoted or not (`model::typed`). What stops PyYAML's load is one
+  `sigma_attribute_type` at the date, the number or the tag, wherever it is in the document
+  (`model::load_fault`, asked by the walk for each such token); the other checks read that value
+  as they do an alias (`Shape::Alias`; a condition's names are not checked), so nothing is reported
+  twice. `!` and the tags type the text YAML loads, line breaks and all (`model::loaded`). The tags
+  of a document with a `%TAG` directive are not judged. pySigma also refuses, and the engine does
+  not report: the base64 of a `!!binary` outside a search, a plain key PyYAML cannot load or a field
+  key that is no string (`2024-01-31:`), a plain `=` or `<<` as a value, a decimal of over 4,300
+  digits or a base 60 float of over 170 groups outside a search, and `!!set` where Sigma has a
+  mapping.
+- Properties at the start of a key's line are the key's, not those of the mapping it starts
+  (`parser::P::properties`): in `s: &a` and then `!!str b: c`, the anchor is the mapping's.
 - Errors are recorded once per piece of broken input, and recovery never nests: a line the
   grammar cannot place is an `ERROR` node holding the rest of the line, never a deeper level (a
   `a: b: c: …` line is one error). The file's diagnostic is the first error only.

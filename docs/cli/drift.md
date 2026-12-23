@@ -111,6 +111,7 @@ The staging job deploys each pull request with `--strategy PREVIEW`, and [`gener
 - A shard whose `written_at` is more than `inflight_max_age` days old (14 unless set) is stale: it is not applied, the rule is compared with the committed object alone, and the finding carries the note `stale_inflight`, as a rule that is in sync does. A pull request that closed without merging leaves such a shard until `opentide generate inflight prune` removes it. A `written_at` that does not read counts as stale.
 - On a tenant that accepts only `PREVIEW`, the [inflight id record](./deploy.md#pull-request-runs-the-inflight-id-record) is that tenant's state too: a rule is read under the record's id where the shard binds none there (or where the record replaces the shard's binding), and its finding's `remote_id` is that id. A record that does not read leaves the rule `unreadable` on those tenants, its `reason` the state's message and code; nothing is read for it there. A tenant that accepts `RELEASE` reads the shard alone.
 - Drift only reads shards: it never writes or removes one.
+- On such a tenant, drift also reads the name-keyed inflight records (`.opentide/inflight/sysdig-falco/<tenant>.json`, `.opentide/inflight/splunk-macros/<tenant>.json`) after the state file, as a pull-request run does: an entry only the record binds is compared by the record's id or identity, not `not_deployed`; a finding of such an entry that is not in sync carries `inflight_record_staged`. A tenant that accepts `RELEASE` reads its state file alone.
 - The platform's read-back runs again for the shard's expectation, only for a rule the committed expectation rejects.
 
 ## Exit codes
@@ -203,6 +204,8 @@ A fix toward the tenant is [`opentide deploy`](./deploy.md), narrowed to exactly
 | `lingering` | A rule: the deploy deletes it as its status asks, with no flag (`action: delete`). A Falco definition: reported, because a narrowed deploy never deletes a definition. Only a full run does, which `drift fix` names (`opentide deploy --strategy RELEASE`) and does not start |
 | `not_deployed` | Reported: the cause may be lost deployment state, and a create would leave a second copy on the tenant |
 
+A Falco definition or Splunk search macro on a `PREVIEW`-only tenant that only the tenant's inflight record binds (a pull request staged it; the finding carries the info code `inflight_record_staged`) is reported toward the tenant, whatever its state (`reason_code` `held_by_inflight_record`): the narrowed deploy reads the state file alone and would create a second copy. The pull request's staging run fixes it.
+
 A state that is only reported has `result: reported` and makes the run `drift_unresolved`. An object that was not compared (`unreadable`, `not_reached`, `unsupported`) is neither compared nor fixed and has no entry in `fixes`.
 
 ### Exit codes
@@ -246,6 +249,7 @@ When more than one applies, the first of `drift_fix_failed`, `drift_fix_invalid`
 | `follows_enabled` | a Splunk search macro disabled on the tenant: the entry's `enabled` says whether opentide deploys it, which is a person's decision |
 | `forward_normalises` | the forward mapping would not send the text as held, so it would not compile back to it |
 | `full_run_needed` | a lingering Falco definition is deleted only by a full run, which `drift fix` does not start |
+| `held_by_inflight_record` | a Falco definition or Splunk search macro only the tenant's inflight record binds: the pull request's staging run fixes it |
 | `label_unset` | the policy's table has no `name` label, and an unset key is not added |
 | `layered_entry` | a configuration layer replaces the file's entries, so editing the file would not change what applies |
 | `lingering` | the object lingers: keeping it means choosing a status, a person's decision |

@@ -56,7 +56,16 @@ pub struct Item {
     /// file or a state file the deploy's plan refuses): the item is not
     /// read, and is `unreadable` with this reason, so the run cannot pass.
     pub unread: Option<String>,
+    /// Bound by the tenant's inflight record alone, not its state file: a
+    /// `PREVIEW`-only tenant's entry a pull request staged (deployment-state
+    /// "Drift"). Its finding, when not in sync, carries [`STAGED`], and
+    /// `drift fix` only reports it: the pull request's staging run owns it.
+    pub staged: bool,
 }
+
+/// The info code of a finding whose object only the tenant's inflight record
+/// binds ([`Item::staged`]).
+pub const STAGED: &str = "inflight_record_staged";
 
 /// An [`Expected`] of *kind*, named by *key*, on *tenant* of Sysdig.
 fn expected(tenant: &str, kind: &'static str, name: &str, key: Json) -> Expected {
@@ -222,8 +231,9 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
         selecting: false,
         keys: &[],
         rules: &none,
-        // Drift compares; it never reads the records for ownership.
-        owning: None,
+        // A `PREVIEW`-only tenant's record is its state, read as a
+        // pull-request run reads it (deployment-state "Drift").
+        ownership: crate::commands::deploy_send::Ownership::PreviewOnly,
     });
     let issues: Vec<(&str, String)> = run
         .issues
@@ -271,6 +281,7 @@ fn falco(workspace: &Workspace, owned: &Owned, in_scope: &[&str]) -> Vec<Item> {
                     request: deployed.then_some(request),
                     note: None,
                     unread: None,
+                    staged: item.from_record,
                 })
             }),
     );
@@ -332,6 +343,7 @@ fn memberships(
                 request: Some(request),
                 note: None,
                 unread: None,
+                staged: false,
             })
         })
         .collect()
@@ -360,6 +372,7 @@ fn policy_names(in_scope: &[&opentide_compile::config::Tenant]) -> Vec<Item> {
                 request: Some(request),
                 note: None,
                 unread: None,
+                staged: false,
             });
         }
     }
@@ -387,7 +400,7 @@ fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&s
         keys: &[],
         rules: &none,
         env,
-        owning: None,
+        ownership: crate::commands::deploy_send::Ownership::PreviewOnly,
     });
     let issues: Vec<(&str, String)> = run
         .issues
@@ -431,12 +444,14 @@ fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&s
                             .then(|| splunk_kinds::macro_request(want)),
                         note: None,
                         unread: None,
+                        staged: item.from_record,
                     },
                     None => Item {
                         expected,
                         request: None,
                         note: Some(splunk_kinds::RETIRABLE),
                         unread: None,
+                        staged: false,
                     },
                 }
             }),
@@ -445,8 +460,8 @@ fn splunk_macros(workspace: &Workspace, owned: &Owned, env: &Env, in_scope: &[&s
 }
 
 /// The plan's *issues* as `unreadable` items of *kind* on *platform*: one
-/// whose state file *state_error* refuses on a tenant in scope is that
-/// tenant's alone; any other (the file breaks a constraint, and nothing is
+/// whose state file *state_error* refuses on a tenant in scope, or whose
+/// inflight record does not read, is that tenant's alone; any other (the file breaks a constraint, and nothing is
 /// planned) is every tenant's in scope.
 fn unplanned(
     platform: &str,
@@ -467,6 +482,7 @@ fn unplanned(
         request: None,
         note: None,
         unread: Some(format!("{code}: {message}")),
+        staged: false,
     };
     let mut found: Vec<Item> = states
         .iter()
@@ -477,6 +493,17 @@ fn unplanned(
         // tenant's.
         let of_a_state = states.iter().any(|(_, (_, held))| held == message) || in_scope.is_empty();
         if of_a_state || message.contains(".opentide/states/") {
+            continue;
+        }
+        // An inflight record's issue (read on a `PREVIEW`-only tenant) is the
+        // issue of the tenant whose record it names.
+        if message.contains(".opentide/inflight/") {
+            found.extend(
+                in_scope
+                    .iter()
+                    .filter(|tenant| message.contains(&format!("/{tenant}.json")))
+                    .map(|tenant| item(tenant, code, message)),
+            );
             continue;
         }
         found.extend(in_scope.iter().map(|tenant| item(tenant, code, message)));
@@ -626,10 +653,11 @@ fn audit_tenant(
 fn finding_of(item: &Item, found: KindFinding, identifiers: &[&str]) -> Finding {
     let mut expected = item.expected.clone();
     expected.key = Some(found.key);
+    let state = found.audit.state.name();
     Finding {
         expected,
         remote_id: found.remote_id,
-        state: found.audit.state.name(),
+        state,
         differences: found
             .audit
             .differences
@@ -637,7 +665,12 @@ fn finding_of(item: &Item, found: KindFinding, identifiers: &[&str]) -> Finding 
             .map(|difference| difference.masked(identifiers))
             .collect(),
         reason: None,
-        info: found.notes,
+        // In sync, a staged object is no finding to list.
+        info: if item.staged && state != "in_sync" {
+            found.notes.into_iter().chain([STAGED]).collect()
+        } else {
+            found.notes
+        },
         inflight: None,
         held: found.audit.held,
     }

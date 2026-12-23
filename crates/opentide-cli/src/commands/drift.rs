@@ -47,6 +47,7 @@ use crate::render::text::Text;
 
 pub mod inflight;
 mod kinds;
+pub(crate) use kinds::STAGED;
 pub mod markdown;
 pub mod split;
 

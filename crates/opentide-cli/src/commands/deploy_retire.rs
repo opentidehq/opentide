@@ -490,7 +490,8 @@ fn deleted_orphans(
 /// The deployment state shards whose rule no file holds. Their inflight id
 /// records are read too, in a run that records (*records*), for the
 /// bindings this change holds there; a record is never by itself evidence
-/// of a deleted rule ([`recorded_orphans`] says when it is).
+/// of a deleted rule ([`recorded_orphans`] says when it is). Read through
+/// *fs*: a dry run's reads the records its fold moved into them.
 fn state_orphans(
     fs: &dyn FileSystem,
     root: &Path,
@@ -996,6 +997,51 @@ fn stateless_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rule's inflight id record binding SentinelOne tenant `lab` to `52`
+    /// for GitHub pull request 41.
+    const RECORD: &str = "{\"changes\": {\"sentinel_one\": {\"lab\": [{\"number\": 41, \
+        \"platform\": \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+        \"https://github.com/o/r/pull/41\", \"version\": 1}]}}, \"object_uuid\": \
+        \"00000000-0000-4000-8003-000000000001\", \"platforms\": {\"sentinel_one\": {\"lab\": \
+        \"52\"}}, \"schema\": \"inflight.deployment::1.0\"}\n";
+
+    /// The records are read through the run's file system, never the disk: a
+    /// record only a dry run's in-memory scratch holds (#4513's fold writes
+    /// there) is found, and its binding read, while the disk holds none.
+    #[test]
+    fn a_record_only_the_runs_file_system_holds_is_read() {
+        use opentide_workspace::WriteFs;
+        let dir = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let root = dir.path();
+        let uuid = "00000000-0000-4000-8003-000000000001";
+        let scratch =
+            opentide_workspace::Scratch::new(std::sync::Arc::new(opentide_workspace::OsFs));
+        scratch
+            .write_durable(
+                &record_dir(root).join(format!("{uuid}.json")),
+                RECORD.as_bytes(),
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
+        let change = Some((Forge::GitHub, 41));
+        let found = recorded_orphans(&scratch, root, &HashSet::new(), change);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].uuid, uuid);
+        let Some(Ok(record)) = &found[0].record else {
+            panic!("the record did not read: {:?}", found[0].record)
+        };
+        assert_eq!(record.get("sentinel_one", "lab"), Some("52"));
+        assert!(matches!(
+            record_of(&scratch, root, uuid, true),
+            Some(Ok(record)) if record.get("sentinel_one", "lab") == Some("52")
+        ));
+        assert!(
+            recorded_orphans(&opentide_workspace::OsFs, root, &HashSet::new(), change).is_empty()
+        );
+        assert!(
+            matches!(record_of(&opentide_workspace::OsFs, root, uuid, true), Some(Ok(record)) if record.platforms.is_empty())
+        );
+    }
 
     fn orphan(name: &str, description: &str) -> Orphan {
         Orphan {
