@@ -294,6 +294,84 @@ impl Settings<'_> {
         })
     }
 
+    /// deployment 1.20 for a delete of the rule *uuid* through *id*, the
+    /// binding *record* holds on *tenant* of *platform*: the
+    /// [`SHARD_KEPT`] warning when it must not be sent. A HarfangLab binding
+    /// that is the rule's UUID is a Sigma rule's derived address, the default
+    /// branch's too, whatever the block now holds; any other binding is this
+    /// change's own copy to delete only when the record lists this change
+    /// alone ([`held_by_this_change`](Self::held_by_this_change)). `None` on a
+    /// tenant that does not accept `RELEASE` (*release_tenant*), or in a run
+    /// that persists state.
+    fn record_delete_kept(
+        &self,
+        record: &DeploymentRecord,
+        uuid: &str,
+        (platform, tenant): (&str, &str),
+        id: &str,
+        release_tenant: bool,
+    ) -> Option<StateError> {
+        if platform == crate::harfanglab::PLATFORM && id == uuid {
+            return self.address_kept(uuid, platform, tenant, id, release_tenant);
+        }
+        if self.held_by_this_change(record, platform, tenant) {
+            return None;
+        }
+        self.record_kept(uuid, platform, tenant, id, release_tenant)
+    }
+
+    /// Whether *record*'s binding of *platform* and *tenant* is held by the
+    /// pull or merge request this run's CI names, and by no other
+    /// ([`held_alone`](crate::generate::inflight::held_alone)): the copy only
+    /// this change made, which deployment 1.20 lets its run delete.
+    #[must_use]
+    pub fn held_by_this_change(
+        &self,
+        record: &DeploymentRecord,
+        platform: &str,
+        tenant: &str,
+    ) -> bool {
+        crate::generate::inflight::held_alone(
+            record,
+            platform,
+            tenant,
+            crate::generate::inflight::this_change(self.env),
+        )
+    }
+
+    /// The [`SHARD_KEPT`] warning for a delete of the rule *uuid* by *id*,
+    /// which the inflight id record binds on *tenant* of *platform* for
+    /// another pull or merge request, with this one or without it
+    /// (deployment 1.20): on a tenant that
+    /// accepts `RELEASE` (*release_tenant*), a run that cannot persist state
+    /// deletes only a copy its change alone holds. `None` when the delete may
+    /// go.
+    #[must_use]
+    pub fn record_kept(
+        &self,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+        id: &str,
+        release_tenant: bool,
+    ) -> Option<StateError> {
+        if !release_tenant {
+            return None;
+        }
+        let place = self.cannot_persist()?;
+        Some(StateError {
+            code: SHARD_KEPT,
+            message: format!(
+                "rule {uuid} is bound to {platform} id {id} on tenant {:?} by the inflight id \
+                 record, which lists another pull or merge request for it, and this {place} run \
+                 cannot persist state, so it does not delete it: nothing was sent. The production run \
+                 (--strategy RELEASE on the default branch) deletes it after merge, or opentide \
+                 deploy retire-staging once no open change lists it.",
+                tenant.trim(),
+            ),
+        })
+    }
+
     /// [`shard_kept`](Self::shard_kept) for the binding of *uuid* on
     /// *tenant*, read from the shard through *fs*: a `--prune` retirement,
     /// or any request whose deployer could delete or replace the bound rule
@@ -388,10 +466,16 @@ impl Settings<'_> {
         // shard: the binding an earlier run of a change made (this one's or
         // another's) is updated, or deleted, through it. Deleting it is not
         // row 3c: the shard keeps no binding there.
-        if let Some(id) = record
+        if let Some((record, id)) = record
             .as_ref()
-            .and_then(|record| record.get(platform, tenant))
+            .and_then(|record| record.get(platform, tenant).map(|id| (record, id)))
         {
+            if strategy == StatusStrategy::Deletion
+                && let Some(error) =
+                    self.record_delete_kept(record, uuid, (platform, tenant), id, release_tenant)
+            {
+                return Err(error);
+            }
             return Ok(Planning {
                 action: if strategy == StatusStrategy::Deletion {
                     Planned::Delete(id.to_owned())
@@ -967,6 +1051,90 @@ mod tests {
         dir
     }
 
+    /// deployment 1.20, on a tenant that accepts RELEASE: a pull request's
+    /// `DELETION` deletes the copy the inflight id record binds for it alone;
+    /// one the record binds for another change is kept, and so is a
+    /// HarfangLab binding that is the rule's UUID (a Sigma rule's address),
+    /// even for this change alone. A PREVIEW-only tenant deletes through
+    /// either.
+    #[test]
+    fn a_pull_request_deletes_only_the_record_binding_it_holds_alone() {
+        fn pr_9(name: &str) -> Option<String> {
+            match name {
+                "GITHUB_ACTIONS" => Some("true".to_owned()),
+                "GITHUB_EVENT_NAME" => Some("pull_request".to_owned()),
+                "INFLIGHT_CHANGE_JSON" => Some(
+                    r#"{"platform": "github", "number": 9, "url": "https://github.com/o/r/pull/9"}"#
+                        .to_owned(),
+                ),
+                _ => None,
+            }
+        }
+        fn pr_10(name: &str) -> Option<String> {
+            match name {
+                "INFLIGHT_CHANGE_JSON" => Some(
+                    r#"{"platform": "github", "number": 10, "url": "https://github.com/o/r/pull/10"}"#
+                        .to_owned(),
+                ),
+                other => pr_9(other),
+            }
+        }
+        use opentide_workspace::state::inflight::{Change, DeploymentRecord, Forge};
+        let dir = with_record();
+        let mut record = DeploymentRecord::load(&OsFs, dir.path(), UUID).unwrap();
+        let change = Change {
+            forge: Forge::GitHub,
+            number: 9,
+            url: "https://github.com/o/r/pull/9".to_owned(),
+            version: Some(1),
+            recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+            merged: false,
+        };
+        record
+            .bind(
+                "harfanglab",
+                "lab",
+                &ExternalId::Text(UUID.to_owned()),
+                change,
+            )
+            .unwrap();
+        record.save(&OsFs).unwrap();
+        let env_9: Env<'static> = &pr_9;
+        let env_10: Env<'static> = &pr_10;
+        for (env, platform, deleted) in [
+            (env_9, "sentinel_one", true),
+            (env_10, "sentinel_one", false),
+            (env_9, "harfanglab", false),
+        ] {
+            let planning = settings(dir.path(), &ALL, env);
+            for release_tenant in [false, true] {
+                let planned = planning.plan(
+                    &OsFs,
+                    UUID,
+                    platform,
+                    "lab",
+                    release_tenant,
+                    StatusStrategy::Deletion,
+                );
+                let case = format!("{platform} release={release_tenant} deleted={deleted}");
+                if deleted || !release_tenant {
+                    assert!(
+                        matches!(
+                            planned,
+                            Ok(Planning {
+                                action: Planned::Delete(_),
+                                ..
+                            })
+                        ),
+                        "{case}: {planned:?}"
+                    );
+                } else {
+                    assert_eq!(planned.unwrap_err().code, SHARD_KEPT, "{case}");
+                }
+            }
+        }
+    }
+
     /// Only a pull or merge request run that does not persist state records
     /// in the inflight id record; `--persist-state-externally` and a push or
     /// local run, whatever their strategies, do not.
@@ -1022,8 +1190,10 @@ mod tests {
     }
 
     /// A pull request run plans through the record's binding when the shard
-    /// has none: an update, or a delete (row 3c does not keep it, on a tenant
-    /// that accepts RELEASE too). A push or local run does not read it.
+    /// has none: an update, or a delete (row 3c does not keep it). On a
+    /// tenant that accepts RELEASE, a run that names no change holds no
+    /// binding alone, so its delete is kept (deployment 1.20). A push or local
+    /// run does not read the record.
     #[test]
     fn a_pull_request_run_plans_through_the_records_binding() {
         let dir = with_record();
@@ -1052,7 +1222,12 @@ mod tests {
                     (Planned::Adopt, Planned::Adopt)
                 };
                 assert_eq!(plan(StatusStrategy::Preview).unwrap(), update, "{place}");
-                assert_eq!(plan(StatusStrategy::Deletion).unwrap(), delete, "{place}");
+                if place == "pull request" && release_tenant {
+                    let kept = plan(StatusStrategy::Deletion).unwrap_err();
+                    assert_eq!(kept.code, SHARD_KEPT, "{place}");
+                } else {
+                    assert_eq!(plan(StatusStrategy::Deletion).unwrap(), delete, "{place}");
+                }
             }
             // Another tenant's or platform's binding is not this one's.
             assert_eq!(

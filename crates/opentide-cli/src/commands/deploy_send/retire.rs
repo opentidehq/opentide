@@ -219,6 +219,15 @@ impl Sender<'_, '_> {
         if let Some(why) = bound.unknown {
             request = request.bound_unknown(why);
         }
+        // deployment 1.20: a gone binding is no binding, and an unbound rule
+        // is not looked up, on a tenant that accepts RELEASE in a run that
+        // cannot persist state (an unbound file is kept before it is sent).
+        let tables = plan::tenants(self.compile.config, &PlatformKey::new(platform));
+        if accepts_release(tables, &retirement.tenant)
+            && !self.with_planning(|planning| planning.persists())
+        {
+            request = request.without_gone_lookup();
+        }
         if state { request } else { request.adopting() }
     }
 

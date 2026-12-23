@@ -648,8 +648,9 @@ fn with_kept(
     let rows: Vec<Json> = rows
         .iter()
         .map(|row| {
+            // A row that fails is never kept: the run fails the rule.
             let kept = change_of(row)
-                .filter(|change| !change.retired)
+                .filter(|change| !change.retired && !change.fails)
                 .and_then(|change| {
                     super::deploy_send::kept_delete(
                         workspace.fs().as_ref(),
@@ -659,6 +660,7 @@ fn with_kept(
                         cx.env,
                         &owned.config,
                         &adopts,
+                        workspace.index(),
                     )
                 });
             match (kept, row) {
@@ -875,6 +877,7 @@ fn retirement_row(
                 cx.env,
                 &owned.config,
                 &|_| false,
+                workspace.index(),
             ) {
                 members.insert("kept".to_owned(), Json::Bool(true));
                 members.insert("reason".to_owned(), Json::str(&kept.message));

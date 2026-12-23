@@ -744,14 +744,23 @@ fn splunk_macros_pending(
 /// dry run.
 ///
 /// A status-driven delete no shard binds is kept too in such a run on such a
-/// tenant (deployment 1.20, "In a run that cannot persist state"), unless an
-/// id the tenant gave this change's copy, which the inflight id record
-/// binds, addresses it: the address derived from the rule, which the default
-/// branch may deploy there, or the rule's marker on a platform that adopts
-/// by it (*adopts*). The plan knows no address, so its reason names the
-/// kind. A retirement's address is its own ([`kept_address`]).
+/// tenant (deployment 1.20, "In a run that cannot persist state"), as the
+/// run's own planning decides, from the rule's block in *index*: a HarfangLab
+/// Sigma rule, deleted by its UUID whatever the record binds; an address
+/// derived from the rule, which the default branch may deploy there; a
+/// HarfangLab record binding that is the rule's UUID (a Sigma rule's
+/// address); a binding the inflight id record holds for another change too;
+/// and the rule's marker, on a platform that adopts by it (*adopts*), when
+/// nothing binds the rule. Only a copy the record binds for this change
+/// alone is deleted. A record that cannot be read marks nothing: the run
+/// fails the rule on it. A retirement's address is its own
+/// ([`kept_address`]).
 ///
 /// [`DeployRequest::keep_bound`]: opentide_connectors::connector::DeployRequest::keep_bound
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the run's settings, as the plan and the send read them"
+)]
 pub(crate) fn kept_delete(
     fs: &dyn opentide_workspace::FileSystem,
     change: &plan::Change,
@@ -760,6 +769,7 @@ pub(crate) fn kept_delete(
     env: &Env,
     config: &opentide_compile::config::Config,
     adopts: &dyn Fn(&str) -> bool,
+    index: &opentide_workspace::Index,
 ) -> Option<StateError> {
     let tenant = change
         .tenant
@@ -768,9 +778,6 @@ pub(crate) fn kept_delete(
     let platform = change.platform.as_str();
     let release_tenant =
         retire::accepts_release(plan::tenants(config, &PlatformKey::new(platform)), tenant);
-    if !release_tenant {
-        return None;
-    }
     with_settings(root, runs, persist, env, |settings| {
         let uuid = change.uuid.as_str();
         if let Some(kept) = settings.bound_kept(fs, uuid, platform, tenant, release_tenant) {
@@ -779,23 +786,41 @@ pub(crate) fn kept_delete(
         if change.retired || settings.shard_bound(fs, uuid, platform, tenant).is_some() {
             return None;
         }
-        let harfanglab = platform == opentide_compile::harfanglab::PLATFORM;
-        let recorded = settings
-            .records_inflight()
-            .then(|| opentide_workspace::state::inflight::DeploymentRecord::load(fs, root, uuid))
-            .and_then(Result::ok)
-            .and_then(|record| record.get(platform, tenant).map(str::to_owned));
-        let stores_ids = opentide_workspace::state::stores_ids(platform);
-        let address = match recorded {
-            // A HarfangLab record binding that is the rule's UUID is a Sigma
-            // rule's derived address; any other is the id of this change's copy.
-            Some(id) if stores_ids && !(harfanglab && id == uuid) => return None,
-            _ if !stores_ids => "its derived address",
-            _ if harfanglab => "its UUID or marker",
-            _ if adopts(platform) => "its marker",
-            _ => return None,
+        let data = index
+            .get("rule", uuid)
+            .and_then(opentide_workspace::index::Object::root)
+            .map(opentide_compile::Json::from_node);
+        let block = data
+            .as_ref()
+            .and_then(|data| data.get("configurations"))
+            .and_then(|configurations| configurations.get(platform));
+        let kept =
+            |address: &str| settings.address_kept(uuid, platform, tenant, address, release_tenant);
+        if plan::keeps_no_id(platform, block) {
+            return kept(uuid);
+        }
+        if !opentide_workspace::state::stores_ids(platform) {
+            return kept("its derived address");
+        }
+        let record = if settings.records_inflight() {
+            match opentide_workspace::state::inflight::DeploymentRecord::load(fs, root, uuid) {
+                Ok(record) => Some(record),
+                Err(_) => return None,
+            }
+        } else {
+            None
         };
-        settings.address_kept(uuid, platform, tenant, address, release_tenant)
+        let harfanglab = platform == opentide_compile::harfanglab::PLATFORM;
+        match record
+            .as_ref()
+            .and_then(|record| record.get(platform, tenant).map(|id| (record, id)))
+        {
+            Some((_, id)) if harfanglab && id == uuid => kept(id),
+            Some((record, _)) if settings.held_by_this_change(record, platform, tenant) => None,
+            Some((_, id)) => settings.record_kept(uuid, platform, tenant, id, release_tenant),
+            None if harfanglab || adopts(platform) => kept("its marker"),
+            None => None,
+        }
     })
 }
 
@@ -1075,6 +1100,7 @@ fn deploy(
                 cx.env,
                 &owned.config,
                 &adopts,
+                workspace.index(),
             )
             .is_some()
         };

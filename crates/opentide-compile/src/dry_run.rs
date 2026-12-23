@@ -840,7 +840,12 @@ fn preview_deployment(
             let known = |tenant: &str| {
                 plan::bound_id(fs, &workspace_root, &canonical, platform, tenant, records)
             };
-            let refusal = unreadable_record(fs, &workspace_root, &canonical, platform, records)
+            // A rule addressed by its uuid (a HarfangLab Sigma rule) reads no
+            // state: its deploy never reads the record either.
+            let reads_state = !plan::keeps_no_id(platform, rule.block(platform));
+            let refusal = reads_state
+                .then(|| unreadable_record(fs, &workspace_root, &canonical, platform, records))
+                .flatten()
                 .or_else(|| {
                     opentide_workspace::state::stores_ids(platform)
                         .then(|| refused.get(&canonical).cloned())

@@ -593,29 +593,19 @@ fn recorded_orphans(
 
 /// Whether *record*'s binding of *platform* and *tenant* is held by
 /// *change* alone: the only binding a pull or merge request run's
-/// `--prune` retires. One that another change lists too, open or merged,
-/// stays for that change, and `opentide deploy retire-staging` removes it
-/// once no open change lists it.
+/// `--prune` retires ([`inflight::held_alone`]).
+///
+/// [`inflight::held_alone`]: opentide_compile::generate::inflight::held_alone
 fn held_by(record: &DeploymentRecord, platform: &str, tenant: &str, change: ChangeId) -> bool {
-    matches!(
-        record.changes_of(platform, tenant),
-        [only] if (only.forge, only.number) == change
-    )
+    opentide_compile::generate::inflight::held_alone(record, platform, tenant, Some(change))
 }
 
 /// The pull or merge request the run's CI metadata names, as the inflight
 /// id record lists it; `None` when it names none (such a run records
 /// nothing either).
 fn this_change(env: &Env) -> Option<ChangeId> {
-    use opentide_compile::generate::inflight;
     let text = |name: &str| env.get(name).map(str::to_owned);
-    let ci = opentide_compile::git::ci(&text);
-    let event = env
-        .get("GITHUB_EVENT_PATH")
-        .filter(|path| !path.is_empty())
-        .and_then(|path| std::fs::read_to_string(path).ok());
-    let meta = inflight::change(&text, ci, "", event.as_deref(), "");
-    inflight::pull_request(&meta).map(|pull| (pull.forge, pull.number))
+    opentide_compile::generate::inflight::this_change(&text)
 }
 
 /// The inflight id record of *uuid*, in a run that records (*records*).

@@ -117,7 +117,7 @@ For each rule and tenant, before any HTTP call:
 | no | absent | Create, then write the returned id into the shard. On a platform that adopts by marker, the rule is first looked up on the tenant by its marker: one rule found is adopted and its id written, as a create's would be ([Rules found by their marker](../../cli/deploy.md#rules-found-by-their-marker)) |
 | no | absent, but git ignores the shard directory | `deployment_state_ignored`. Nothing is called |
 | no | absent, the run cannot keep the new id, and the platform is a platform plugin's, which does not adopt by marker (see below) | `deployment_state_unpersisted`. Nothing is called |
-| no | absent, status is a deletion or disablement | `external_id_missing` warning. Nothing is called (on a platform that adopts by marker, the rule is looked up first, and one rule found is disabled or deleted) |
+| no | absent, status is a deletion or disablement | `external_id_missing` warning. Nothing is called (on a platform that adopts by marker, the rule is looked up first, and one rule found is disabled or deleted; a deletion in a run that cannot persist state, on a tenant that accepts `RELEASE`, is not looked up and is skipped with `deployment_state_shard_kept`, since the lookup could find the rule the default branch deploys) |
 
 A delete removes the tenant entry, then the platform when it has no tenants
 left, then the file when it is empty.

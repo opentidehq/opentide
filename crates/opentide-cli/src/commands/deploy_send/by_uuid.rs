@@ -257,6 +257,15 @@ impl Sender<'_, '_> {
         if action == Planned::Adopt {
             request = request.adopting();
         }
+        // deployment 1.20: a gone binding is no binding, and an unbound rule
+        // is not looked up to be deleted, in a run that cannot persist state
+        // on a tenant that accepts RELEASE.
+        if request.operation == opentide_connectors::connector::Operation::Delete
+            && release_tenant
+            && !self.with_planning(|planning| planning.persists())
+        {
+            request = request.without_gone_lookup();
+        }
         let refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
         if let Some(refusal) = &refusal {
             request = request

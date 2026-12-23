@@ -884,3 +884,338 @@ fn a_pull_request_prune_deletes_its_own_yara_copy_but_keeps_a_sigma_uuid() {
         );
     }
 }
+
+/// B1 of #4586's review: the YARA file pull request 41's record binds is gone
+/// (the tenant answers its delete 404), and file 42 carries the rule's
+/// marker. In the pull request's run, on a tenant that accepts `RELEASE`, a
+/// gone binding is no binding and an unbound rule is not looked up to be
+/// deleted, whether `--prune` or a `DELETION` status deletes it: only the
+/// recorded file is sent a delete (the files are listed only to prove it
+/// gone), file 42 stays, and the
+/// record forgets the dead id. A local run looks the rule up and deletes 42.
+#[test]
+fn a_pull_request_delete_of_a_gone_yara_copy_does_not_look_it_up_by_marker() {
+    use wiremock::matchers::{method, path};
+    let removed = YARA_BLOCK.replacen("STAGING", "REMOVED", 1);
+    for (prune, args) in [
+        (true, pruning("harfanglab")),
+        (false, release("harfanglab")),
+    ] {
+        for place in [Place::PullRequest, Place::Local] {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let server = harfanglab_tenant(&rt, &[marked_file()]);
+            rt.block_on(
+                wiremock::Mock::given(method("DELETE"))
+                    .and(path(format!("{YARA_FILES}41/")))
+                    .respond_with(
+                        wiremock::ResponseTemplate::new(404)
+                            .set_body_json(serde_json::json!({"detail": "No YaraFile matches."})),
+                    )
+                    .with_priority(1)
+                    .mount(&server),
+            );
+            let ws = if prune {
+                harfanglab(&server, YARA_BLOCK)
+            } else {
+                harfanglab_changed(&server, YARA_BLOCK, Some(&removed))
+            };
+            record_for_41(ws.path(), "\"41\"");
+
+            let (sent, log) = deploy(ws.path(), &args, place, &opentide_connectors::builtin());
+
+            let case = format!("prune={prune} {place:?}");
+            let got = received(&rt, &server);
+            let deletes: Vec<&String> = got
+                .iter()
+                .filter(|line| line.starts_with("DELETE"))
+                .collect();
+            match place {
+                Place::PullRequest => {
+                    // The listing that proves file 41 gone is no lookup by marker.
+                    assert_eq!(
+                        deletes,
+                        [&format!("DELETE {YARA_FILES}41/")],
+                        "{case}: {log}"
+                    );
+                    assert_eq!(sent.result.exit, ExitCode::Success, "{case}: {log}");
+                    assert!(!log.contains("harfanglab_rule_adopted"), "{case}: {log}");
+                    assert!(!record_of(ws.path()).contains("\"41\""), "{case}");
+                }
+                Place::Local => assert!(
+                    got.contains(&format!("DELETE {YARA_FILES}42/")),
+                    "{case}: {got:?} {log}"
+                ),
+            }
+        }
+    }
+}
+
+/// Writes *binding* (JSON) as the inflight id record binding of `GONE` on
+/// HarfangLab's tenant `lab`, for the pull requests *numbers*; with no
+/// numbers, a record that cannot be read.
+fn record_for(ws: &Path, binding: &str, numbers: &[u64]) {
+    record_for_41(ws, binding);
+    let path = ws.join(format!(".opentide/inflight/deployment/{GONE}.json"));
+    if numbers.is_empty() {
+        std::fs::write(&path, "{\"schema\": 7}\n").unwrap();
+        return;
+    }
+    let changes: Vec<String> = numbers
+        .iter()
+        .map(|number| {
+            format!(
+                "{{\"number\": {number}, \"platform\": \"github\", \"recorded_at\": \
+                 \"2026-12-21T10:15:00+00:00\", \"url\": \"https://github.com/o/r/pull/{number}\", \
+                 \"version\": 1}}"
+            )
+        })
+        .collect();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (head, tail) = text.split_once("\"lab\": [").unwrap();
+    let (_, tail) = tail.split_once(']').unwrap();
+    std::fs::write(
+        &path,
+        format!("{head}\"lab\": [{}]{tail}", changes.join(", ")),
+    )
+    .unwrap();
+}
+
+/// The dry run plans a pull request's HarfangLab `DELETION` as its run sends
+/// it (S2 and S3 of #4586's review), on a tenant that accepts `RELEASE`,
+/// from the rule's block, whatever the record binds: a Sigma rule is kept
+/// (its UUID is its address); a YARA file the record binds at the rule's UUID
+/// is kept (a Sigma rule's address); one another pull request lists too is
+/// kept; only a copy the record binds for this pull request alone is
+/// deleted. A record that cannot be read marks no row kept, and the dry run
+/// and the run end alike.
+#[test]
+fn a_harfanglab_dry_run_plans_each_pull_request_deletion_as_the_run_sends_it() {
+    let gone = format!("\"{GONE}\"");
+    let cases: [(&str, &str, &[u64], Option<&str>); 7] = [
+        (YARA_BLOCK, &gone, &[41], Some(GONE)),
+        (SIGMA_BLOCK, "\"41\"", &[41], Some(GONE)),
+        (SIGMA_BLOCK, &gone, &[41], Some(GONE)),
+        (YARA_BLOCK, "\"41\"", &[40, 41], Some("41")),
+        (YARA_BLOCK, "\"41\"", &[41], None),
+        (YARA_BLOCK, "\"41\"", &[], None),
+        (SIGMA_BLOCK, "\"41\"", &[], Some(GONE)),
+    ];
+    for (block, binding, numbers, kept) in cases {
+        let removed = block.replacen("STAGING", "REMOVED", 1);
+        let kind = if block == YARA_BLOCK { "yara" } else { "sigma" };
+        let case = format!("{kind} {binding} {numbers:?}");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = harfanglab_tenant(&rt, &[]);
+        let ws = harfanglab_changed(&server, block, Some(&removed));
+        record_for(ws.path(), binding, numbers);
+
+        let (exit, document, stdout) = dry_run(
+            ws.path(),
+            &[
+                "--strategy",
+                "RELEASE",
+                "--platform",
+                "harfanglab",
+                "--dry-run",
+            ],
+            Place::PullRequest,
+        );
+        let planned_row = planned(&document);
+        assert_eq!(
+            planned_row.get("kept") == Some(&Json::Bool(true)),
+            kept.is_some(),
+            "{case}: {planned_row:?}"
+        );
+        if planned_row.get("fails") == Some(&Json::Bool(true)) {
+            assert_eq!(planned_row.get("kept"), None, "{case}");
+        }
+
+        let (sent, log) = deploy(
+            ws.path(),
+            &release("harfanglab"),
+            Place::PullRequest,
+            &opentide_connectors::builtin(),
+        );
+        let deletes: Vec<String> = received(&rt, &server)
+            .into_iter()
+            .filter(|line| line.starts_with("DELETE"))
+            .collect();
+        match kept {
+            Some(address) => {
+                assert_eq!(deletes, Vec::<String>::new(), "{case}: {log}");
+                assert_kept(&sent, &log, address);
+                let reason = planned_row
+                    .get("reason")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default();
+                assert!(reason.contains(address), "{case}: {reason}");
+            }
+            None if numbers.is_empty() => {
+                assert_eq!(deletes, Vec::<String>::new(), "{case}: {log}");
+            }
+            None => {
+                assert_eq!(
+                    deletes,
+                    [format!("DELETE {YARA_FILES}41/")],
+                    "{case}: {log}"
+                );
+            }
+        }
+        let real_exit = match sent.result.exit {
+            ExitCode::Success => 0,
+            _ => 1,
+        };
+        assert_eq!(exit, real_exit, "{case}: dry {stdout}\nreal {log}");
+    }
+}
+
+/// S4 of #4586's review: the bulk guard does not count a retirement a pull
+/// request leaves to the production run. Two rules the change deleted, on a
+/// tenant whose `max_changed_rules` is 1: the pull request's `--prune` keeps
+/// both and is not refused; a local run deletes both and is
+/// (`deploy_bulk_refused`).
+#[test]
+fn the_bulk_guard_does_not_count_a_retirement_left_to_production() {
+    const OTHER: &str = "00000000-0000-4000-8113-000000000102";
+    for place in [Place::PullRequest, Place::Local] {
+        let ws = workspace(
+            "sentinel",
+            SENTINEL_SETUP,
+            &[
+                (
+                    "gone.yaml",
+                    rule("Gone rule", GONE, &sentinel_block("PRODUCTION")),
+                ),
+                (
+                    "other.yaml",
+                    rule("Other rule", OTHER, &sentinel_block("PRODUCTION")),
+                ),
+            ],
+        );
+        std::fs::write(
+            ws.path().join(".opentide/configurations/deployment.toml"),
+            "[deployment]\nmax_changed_rules = 1\n",
+        )
+        .unwrap();
+        std::fs::remove_file(ws.path().join("objects/rules/other.yaml")).unwrap();
+        // The base holds both; the change deletes both.
+        git(ws.path(), &["init", "-q"]);
+        std::fs::write(
+            ws.path().join("objects/rules/other.yaml"),
+            rule("Other rule", OTHER, &sentinel_block("PRODUCTION")),
+        )
+        .unwrap();
+        deleted_by_the_change(ws.path(), "gone.yaml");
+        git(ws.path(), &["checkout", "-q", "delete"]);
+        git(ws.path(), &["rm", "-q", "objects/rules/other.yaml"]);
+        git(ws.path(), &["commit", "-q", "-m", "other"]);
+        git(
+            ws.path(),
+            &["update-ref", "refs/remotes/origin/delete", "HEAD"],
+        );
+        git(ws.path(), &["checkout", "-q", "main"]);
+        git(ws.path(), &["reset", "-q", "--hard", "origin/main"]);
+        git(
+            ws.path(),
+            &["merge", "-q", "--no-ff", "-m", "merge", "delete"],
+        );
+        let (registry, recorder) = recorder("sentinel");
+
+        let (sent, log) = deploy(ws.path(), &pruning("sentinel"), place, &registry);
+
+        let seen = recorder.seen.lock().unwrap().clone();
+        match place {
+            Place::PullRequest => {
+                assert_eq!(seen, [], "{log}");
+                assert_eq!(sent.result.failure.code, None, "{log}");
+                assert_eq!(sent.result.exit, ExitCode::Success, "{log}");
+                assert_kept(&sent, &log, GONE);
+            }
+            Place::Local => {
+                assert_eq!(seen, [], "{log}");
+                assert_eq!(
+                    sent.result.failure.code.as_deref(),
+                    Some("deploy_bulk_refused"),
+                    "{log}"
+                );
+                assert_ne!(sent.result.exit, ExitCode::Success, "{log}");
+            }
+        }
+    }
+}
+
+/// S4 of #4586's review: the dry run of a pull request's `DELETION` on a
+/// `PREVIEW`-only tenant, which production never deploys, marks nothing kept
+/// (its run deletes there); on a tenant that accepts `RELEASE` it is kept.
+/// A rule the change only updates is never kept.
+#[test]
+fn a_dry_run_keeps_a_pull_request_deletion_only_on_a_release_tenant() {
+    for (strategies, args, status, kept) in [
+        (
+            "\"PREVIEW\"",
+            &[
+                "--strategy",
+                "PREVIEW",
+                "--wide",
+                "--platform",
+                "sentinel",
+                "--dry-run",
+            ][..],
+            "REMOVED",
+            false,
+        ),
+        (
+            BOTH,
+            &[
+                "--strategy",
+                "RELEASE",
+                "--platform",
+                "sentinel",
+                "--dry-run",
+            ][..],
+            "REMOVED",
+            true,
+        ),
+        (
+            BOTH,
+            &[
+                "--strategy",
+                "PREVIEW",
+                "--platform",
+                "sentinel",
+                "--dry-run",
+            ][..],
+            "STAGING",
+            false,
+        ),
+    ] {
+        let case = format!("{strategies} {status}");
+        let ws = workspace_taking(
+            strategies,
+            "sentinel",
+            SENTINEL_SETUP,
+            &[(
+                "gone.yaml",
+                rule("Gone rule", GONE, &sentinel_block("PRODUCTION")),
+            )],
+        );
+        changed_by_the_change(
+            ws.path(),
+            "gone.yaml",
+            Some(&rule("Gone rule", GONE, &sentinel_block(status))),
+        );
+        let (exit, document, stdout) = dry_run(ws.path(), args, Place::PullRequest);
+        assert_eq!(exit, 0, "{case}: {stdout}");
+        let row = planned(&document);
+        assert_eq!(
+            text(&row, "action") == Some("delete"),
+            status == "REMOVED",
+            "{case}: {row:?}"
+        );
+        assert_eq!(
+            row.get("kept") == Some(&Json::Bool(true)),
+            kept,
+            "{case}: {row:?}"
+        );
+    }
+}
