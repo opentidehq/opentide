@@ -1,0 +1,25 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/let_stage__invalid.powerquery
+---
+QUERY@0..40
+  COMPARISON@0..27
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..27
+      STRING@13..27 "'DNS Resolved'"
+  WHITESPACE@27..28 "\n"
+  LET_STAGE@28..40
+    PIPE@28..29 "|"
+    WHITESPACE@29..30 " "
+    COMMAND@30..33 "let"
+    WHITESPACE@33..34 " "
+    ASSIGNMENT@34..40
+      IDENT@34..38 "name"
+      WHITESPACE@38..39 " "
+      EQ@39..40 "="
+40..40: expected a value or `name = value`

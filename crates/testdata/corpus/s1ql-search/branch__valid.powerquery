@@ -1,0 +1,2 @@
+// prod:branch valid
+| union (event.type = 'Logon'), (| group n = count())

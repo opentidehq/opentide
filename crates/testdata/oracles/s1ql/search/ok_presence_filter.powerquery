@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | filter dst.port.number = * | group n = count()

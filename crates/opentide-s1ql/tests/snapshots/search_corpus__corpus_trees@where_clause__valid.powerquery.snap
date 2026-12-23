@@ -1,0 +1,61 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/where_clause__valid.powerquery
+---
+QUERY@0..98
+  GROUP_STAGE@0..98
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "group"
+    WHITESPACE@7..8 " "
+    ASSIGNMENT@8..57
+      IDENT@8..11 "big"
+      WHITESPACE@11..12 " "
+      EQ@12..13 "="
+      WHITESPACE@13..14 " "
+      CALL@14..57
+        IDENT@14..17 "sum"
+        ARG_LIST@17..57
+          L_PAREN@17..18 "("
+          FIELD@18..31
+            IDENT@18..31 "tgt.file.size"
+          WHITESPACE@31..32 " "
+          WHERE_CLAUSE@32..56
+            WHERE_KW@32..37 "where"
+            WHITESPACE@37..38 " "
+            COMPARISON@38..56
+              FIELD@38..51
+                IDENT@38..51 "tgt.file.size"
+              WHITESPACE@51..52 " "
+              GT@52..53 ">"
+              WHITESPACE@53..54 " "
+              LITERAL@54..56
+                NUMBER@54..56 "10"
+          R_PAREN@56..57 ")"
+    COMMA@57..58 ","
+    WHITESPACE@58..59 " "
+    ASSIGNMENT@59..98
+      IDENT@59..60 "n"
+      WHITESPACE@60..61 " "
+      EQ@61..62 "="
+      WHITESPACE@62..63 " "
+      CALL@63..98
+        IDENT@63..68 "count"
+        ARG_LIST@68..98
+          L_PAREN@68..69 "("
+          LITERAL@69..70
+            NUMBER@69..70 "1"
+          WHITESPACE@70..71 " "
+          WHERE_CLAUSE@71..97
+            WHERE_KW@71..76 "where"
+            WHITESPACE@76..77 " "
+            COMPARISON@77..97
+              FIELD@77..87
+                IDENT@77..87 "event.type"
+              WHITESPACE@87..88 " "
+              EQ@88..89 "="
+              WHITESPACE@89..90 " "
+              LITERAL@90..97
+                STRING@90..97 "'Logon'"
+          R_PAREN@97..98 ")"

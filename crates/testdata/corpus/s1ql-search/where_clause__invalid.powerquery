@@ -1,0 +1,2 @@
+// prod:where_clause invalid
+| group big = sum(tgt.file.size where)

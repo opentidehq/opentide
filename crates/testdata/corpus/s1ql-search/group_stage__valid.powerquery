@@ -1,0 +1,4 @@
+// prod:group_stage valid
+event.type = 'IP Connect'
+| group hits = count(), peers = estimate_distinct(dst.ip.address) by endpoint.name, day = timebucket('1d')
+| group 1

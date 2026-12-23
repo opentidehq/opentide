@@ -508,8 +508,9 @@ pub exec const PLATFORMS: &[Platform]
             query_runner: true,
             runner_languages: &["powerquery"],
             // A rule's bodies are S1QL 2.0 (`condition.single_event.query`, the
-            // correlation sub-queries), and a `.s1ql` file. A hunt, and the
-            // `--live` run, are PowerQuery, which the engine does not parse.
+            // correlation sub-queries), and a `.s1ql` file. A hunt is a
+            // PowerQuery pipeline, the same engine's `search` profile, and
+            // so is what `--live` runs.
             offline_languages: &["s1ql"],
             query_file_suffixes: &["s1ql"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),

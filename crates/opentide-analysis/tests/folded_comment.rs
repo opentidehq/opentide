@@ -78,6 +78,12 @@ fn a_comment_folding_carries_over_is_an_error_in_every_language() {
             8,
         ),
         (
+            "s1ql",
+            "  sentinel_one:\n    condition:\n      type: Single Event\n      single_event:\n        query: >-\n          event.type = 'Login'\n          // note\n          and a = 'b'\n",
+            "configurations.sentinel_one.condition.single_event.query",
+            11,
+        ),
+        (
             "yara-l section",
             "  google_secops:\n    enabled: true\n    status: STAGING\n    events: >-\n      $e.metadata.event_type = \"PROCESS_LAUNCH\"\n      // note\n      $e.principal.hostname = \"h\"\n    condition: |\n      $e\n",
             "configurations.google_secops.events",

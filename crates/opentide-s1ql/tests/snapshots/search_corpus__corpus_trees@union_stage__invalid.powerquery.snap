@@ -1,0 +1,20 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/union_stage__invalid.powerquery
+---
+QUERY@0..28
+  UNION_STAGE@0..28
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "union"
+    WHITESPACE@7..8 " "
+    BRANCH@8..20
+      IDENT@8..18 "event.type"
+      WHITESPACE@18..19 " "
+      EQ@19..20 "="
+    WHITESPACE@20..21 " "
+    ERROR@21..28
+      STRING@21..28 "'Logon'"
+20..21: expected a query in parentheses
+20..21: unexpected (expected COMMA)

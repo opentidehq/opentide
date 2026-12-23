@@ -1,0 +1,1 @@
+event.type = 'DNS Resolved' | let r = coalesce(user.name, endpoint.name)

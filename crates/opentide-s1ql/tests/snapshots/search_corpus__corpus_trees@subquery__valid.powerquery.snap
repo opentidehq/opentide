@@ -1,0 +1,74 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/subquery__valid.powerquery
+---
+QUERY@0..142
+  AND_EXPR@0..142
+    COMPARISON@0..66
+      FIELD@0..13
+        IDENT@0..13 "endpoint.name"
+      WHITESPACE@13..14 " "
+      IN_KW@14..16 "in"
+      WHITESPACE@16..17 " "
+      SUBQUERY@17..66
+        L_PAREN@17..18 "("
+        COMPARISON@18..38
+          FIELD@18..28
+            IDENT@18..28 "event.type"
+          WHITESPACE@28..29 " "
+          EQ@29..30 "="
+          WHITESPACE@30..31 " "
+          LITERAL@31..38
+            STRING@31..38 "'Logon'"
+        WHITESPACE@38..39 " "
+        GROUP_STAGE@39..65
+          PIPE@39..40 "|"
+          WHITESPACE@40..41 " "
+          COMMAND@41..46 "group"
+          WHITESPACE@46..47 " "
+          ASSIGNMENT@47..48
+            LITERAL@47..48
+              NUMBER@47..48 "1"
+          WHITESPACE@48..49 " "
+          BY_CLAUSE@49..65
+            BY_KW@49..51 "by"
+            WHITESPACE@51..52 " "
+            ASSIGNMENT@52..65
+              FIELD@52..65
+                IDENT@52..65 "endpoint.name"
+        R_PAREN@65..66 ")"
+    WHITESPACE@66..67 "\n"
+    AND_KW@67..70 "and"
+    WHITESPACE@70..71 " "
+    COMPARISON@71..142
+      FIELD@71..87
+        IDENT@71..87 "src.process.user"
+      WHITESPACE@87..88 " "
+      IN_KW@88..98 "in:anycase"
+      WHITESPACE@98..99 " "
+      SUBQUERY@99..142
+        L_PAREN@99..100 "("
+        FILTER_STAGE@100..114
+          PIPE@100..101 "|"
+          WHITESPACE@101..102 " "
+          COMMAND@102..108 "filter"
+          WHITESPACE@108..109 " "
+          COMPARISON@109..114
+            FIELD@109..110
+              IDENT@109..110 "a"
+            WHITESPACE@110..111 " "
+            EQ@111..112 "="
+            WHITESPACE@112..113 " "
+            LITERAL@113..114
+              NUMBER@113..114 "1"
+        WHITESPACE@114..115 " "
+        COLUMNS_STAGE@115..141
+          PIPE@115..116 "|"
+          WHITESPACE@116..117 " "
+          COMMAND@117..124 "columns"
+          WHITESPACE@124..125 " "
+          ASSIGNMENT@125..141
+            FIELD@125..141
+              IDENT@125..141 "src.process.user"
+        R_PAREN@141..142 ")"

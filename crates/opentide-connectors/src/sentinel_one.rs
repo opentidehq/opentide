@@ -852,9 +852,9 @@ fn http_error(answer: &Answer) -> SentinelOneError {
 /// `powerquery_with_limit`: `| limit limit+1` on a line of its own, unless
 /// the query has a `limit` stage of its own: outside its strings and comments
 /// and outside any parentheses, so a `limit` in a `join` or `union` subquery
-/// is not it (#2813). The engine has no PowerQuery parser to ask (the
-/// platform's offline engine is none: `--live` is required), so the text,
-/// with strings and comments blanked, is read with its nesting counted.
+/// is not it (#2813). The connectors do not ask the engine, whose S1QL crate
+/// parses PowerQuery, so that a query it refuses still runs as written: the
+/// text, with strings and comments blanked, is read with its nesting counted.
 pub fn powerquery_with_limit(query: &str, limit: usize) -> String {
     static STAGE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let text = query.trim();

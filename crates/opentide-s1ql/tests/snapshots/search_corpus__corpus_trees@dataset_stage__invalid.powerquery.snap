@@ -1,0 +1,15 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/dataset_stage__invalid.powerquery
+---
+QUERY@0..15
+  DATASET_STAGE@0..15
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..9 "dataset"
+    WHITESPACE@9..10 " "
+    ERROR@10..15
+      IDENT@10..15 "hosts"
+9..10: expected a quoted name
+9..10: unexpected

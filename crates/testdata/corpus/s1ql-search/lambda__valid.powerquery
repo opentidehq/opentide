@@ -1,0 +1,2 @@
+// prod:lambda valid
+| let up = array_map(func(x) -> x + 1, tags), none = array_map(func() -> 0, tags), both = tags.reduce(func(a, b) -> a + b, 0)

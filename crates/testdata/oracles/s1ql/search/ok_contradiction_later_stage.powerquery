@@ -1,0 +1,1 @@
+endpoint.name = 'lab-1' | group n = count() by tag = 'x' | filter tag = 'y'

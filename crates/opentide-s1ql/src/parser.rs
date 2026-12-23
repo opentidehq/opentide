@@ -12,7 +12,14 @@
 //! them, and reads the layout the kinds do not carry: a call's `(` touches its name, an accessor
 //! continues a field.
 //!
+//! The profile is an input ([`Ctx::search`]): a rule body is one expression, and a `|` in it is an
+//! error that takes the rest of the text; a hunt (profile `search`) is a pipeline, whose stages are
+//! `parser/pipeline.rs`'s. In a hunt a stage's words (`by`, `from`, `where`, …) end an expression
+//! only where the stage reads them ([`Ctx::stops`]), and are names everywhere else.
+//!
 //! Verus: out of scope (rule 5): grammar productions of the vendor's language
+
+mod pipeline;
 
 use std::ops::ControlFlow;
 
@@ -48,6 +55,11 @@ pub(crate) const EXPECTED_FIELD: &str = "expected a field name";
 pub(crate) const EXPECTED_ARGUMENT: &str = "expected an argument";
 pub(crate) const EXPECTED_ACCESSOR: &str = "expected `*`, a number or a string between `[` and `]`";
 pub(crate) const EXPECTED_COLON: &str = "expected ` : ` (with spaces around it) in the ternary";
+
+pub(crate) const PIPE_IN_GROUP: &str =
+    "a pipeline in parentheses stands only after `in` and in a branch of `join` or `union`";
+pub(crate) const NO_PIPE: &str = "a subquery is a query with a pipe that ends in the column to match: `field in (filter | group 1 by field)`";
+pub(crate) const STRAY_ARROW: &str = "a lambda is written `func(x) -> expression`";
 
 /// The toolkit's kinds for S1QL.
 pub(crate) const GRAMMAR: Grammar = Grammar {
@@ -103,27 +115,64 @@ const LITERALS: TokenSet = K::set(&[
     K::FALSE_KW,
 ]);
 
-/// Parses `source`.
+/// Where an expression stands: the profile, and the words of the stage around it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Ctx {
+    /// The profile is `search`: a hunt. Every other field is only ever set in one.
+    search: bool,
+    /// The stage words that end the expression ([`pipeline::Words`]).
+    stops: pipeline::Words,
+    /// The stage computes values (it is not a filter): `any(…)` is the aggregate, a call, and a
+    /// name before a parenthesis is a call whatever stands between them.
+    computes: bool,
+    /// The stage names values (`let`, `columns`): a pipeline in parentheses is read there, for the
+    /// check that refuses it to say why.
+    names: bool,
+}
+
+impl Ctx {
+    /// The initial expression of a pipeline, or of a rule body.
+    const fn initial(search: bool) -> Self {
+        Self {
+            search,
+            stops: pipeline::Words::NONE,
+            computes: false,
+            names: false,
+        }
+    }
+}
+
+/// Parses `source` as a rule body.
 pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
+    parse_as(source, false)
+}
+
+/// Parses `source`: as a hunt when `search` is set, else as a rule body.
+pub(crate) fn parse_as(source: &str, search: bool) -> (SyntaxNode, Parse) {
     let input = lexer::input(source, GRAMMAR);
     let mut p = Parser::new(&input);
     let root = p.start();
-    // The calls of one binary level hold six at most: room for them, in one allocation.
-    let mut stack = Stack::with_capacity(8);
-    if starts_operand(&p) {
-        expr(&mut p, &mut stack);
-    }
-    // What no term takes (`)`, `,`, a stray operator, `|`): an error, and the terms after it
-    // parse again for the highlight. Only the first error is reported.
+    let mut stack = Stack::new(search);
+    let ctx = stack.ctx;
+    query(&mut p, &mut stack);
+    // What no term takes (`)`, `,`, a stray operator, a rule body's `|`): an error, and the terms
+    // after it parse again for the highlight. Only the first error is reported.
     while !p.at_eof() {
-        unexpected(&mut p);
-        if starts_operand(&p) {
-            expr(&mut p, &mut stack);
-        }
+        unexpected(&mut p, ctx);
+        query(&mut p, &mut stack);
     }
     root.complete(&mut p, K::QUERY.raw());
     let parse = build(&input, p.finish());
     (SyntaxNode::new_root(parse.green.clone()), parse)
+}
+
+/// `[ expr ] { stage }`; a rule body has no stage. The caller opens the node, and closes it.
+/// Whether there was a stage.
+fn query(p: &mut Parser<'_>, stack: &mut Stack) -> bool {
+    if starts_operand(p, stack.ctx) {
+        expr(p, stack);
+    }
+    stack.ctx.search && pipeline::stages(p, stack)
 }
 
 // ---- Helpers -------------------------------------------------------------------------------
@@ -156,9 +205,18 @@ fn touches_previous(p: &Parser<'_>) -> bool {
         )
 }
 
-/// Whether an operand can start at the current token: a term, `-` or `*`.
-fn starts_operand(p: &Parser<'_>) -> bool {
-    OPERAND_START.contains(p.nth(0))
+/// Whether an operand can start at the current token: a term, `-` or `*`; in a hunt, a `+` and an
+/// operator word that is a name ([`word_name`]) too.
+fn starts_operand(p: &Parser<'_>, ctx: Ctx) -> bool {
+    OPERAND_START.contains(p.nth(0)) || (ctx.search && (kind(p, 0) == K::PLUS || word_name(p)))
+}
+
+/// Whether the operator word an operand would start at (`contains`, `matches`, …) is a name: a
+/// column of a hunt can be called so (`let matches = …`), and what follows it is no value.
+fn word_name(p: &Parser<'_>) -> bool {
+    kind(p, 0).is_word_operator()
+        && !p.current_text().contains(':')
+        && !pipeline::starts_value(p, 1)
 }
 
 /// Whether a new term can start at the current token, after an operand has ended.
@@ -170,10 +228,10 @@ fn at_and(p: &Parser<'_>) -> bool {
     matches!(kind(p, 0), K::AND_KW | K::AMP_AMP)
 }
 
-/// Records `message` without consuming; at a pipe the error is the pipe's, and the rest of the
-/// text goes into one error node.
-fn fail(p: &mut Parser<'_>, message: &'static str) {
-    if kind(p, 0) == K::PIPE {
+/// Records `message` without consuming; at a pipe of a rule body the error is the pipe's, and the
+/// rest of the text goes into one error node.
+fn fail(p: &mut Parser<'_>, ctx: Ctx, message: &'static str) {
+    if kind(p, 0) == K::PIPE && !ctx.search {
         p.err_until(PIPE, TokenSet::EMPTY);
     } else {
         p.error(message);
@@ -181,9 +239,11 @@ fn fail(p: &mut Parser<'_>, message: &'static str) {
 }
 
 /// The message of an error the lexer or a stray token stands for.
-fn describe(p: &Parser<'_>) -> &'static str {
+fn describe(p: &Parser<'_>, ctx: Ctx) -> &'static str {
     match kind(p, 0) {
+        K::PIPE if ctx.search => PIPE_IN_GROUP,
         K::PIPE => PIPE,
+        K::ARROW if ctx.search => STRAY_ARROW,
         K::ARROW => LAMBDA,
         K::BAD_NUMBER => BAD_NUMBER,
         K::BAD_MODIFIER => BAD_MODIFIER,
@@ -207,20 +267,20 @@ fn opens_triple(p: &Parser<'_>) -> bool {
     }) && p.current_text() == "\""
 }
 
-/// A token no term, operator or closer takes: one error, the token in an error node (a pipe takes
-/// the rest of the text with it).
-fn unexpected(p: &mut Parser<'_>) {
-    if kind(p, 0) == K::PIPE {
+/// A token no term, operator or closer takes: one error, the token in an error node (a rule body's
+/// pipe takes the rest of the text with it).
+fn unexpected(p: &mut Parser<'_>, ctx: Ctx) {
+    if kind(p, 0) == K::PIPE && !ctx.search {
         p.err_until(PIPE, TokenSet::EMPTY);
     } else {
-        let message = describe(p);
+        let message = describe(p, ctx);
         p.err_and_bump(message);
     }
 }
 
 /// A token that starts an operand and is none: an error node of that one token.
-fn bad_token(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    let message = describe(p);
+fn bad_token(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    let message = describe(p, ctx);
     let m = p.start();
     p.error(message);
     p.bump();
@@ -256,20 +316,20 @@ fn ternary(p: &mut Parser<'_>, stack: &mut Stack, cond: CompletedMarker) -> Comp
     }
     let m = cond.precede(p);
     p.bump();
-    if starts_operand(p) {
+    if starts_operand(p, stack.ctx) {
         expr(p, stack);
     } else {
-        fail(p, EXPECTED_EXPRESSION);
+        fail(p, stack.ctx, EXPECTED_EXPRESSION);
     }
     if kind(p, 0) == K::COLON {
         p.bump();
-        if starts_operand(p) {
+        if starts_operand(p, stack.ctx) {
             expr(p, stack);
         } else {
-            fail(p, EXPECTED_EXPRESSION);
+            fail(p, stack.ctx, EXPECTED_EXPRESSION);
         }
     } else {
-        fail(p, EXPECTED_COLON);
+        fail(p, stack.ctx, EXPECTED_COLON);
     }
     p.exit();
     m.complete(p, K::TERNARY_EXPR.raw())
@@ -277,7 +337,7 @@ fn ternary(p: &mut Parser<'_>, stack: &mut Stack, cond: CompletedMarker) -> Comp
 
 /// The level of the operator the parser is at, or of the term that follows an operand (the
 /// juxtaposition that is AND); `0` where neither stands.
-fn level(p: &Parser<'_>) -> u8 {
+fn level(p: &Parser<'_>, ctx: Ctx) -> u8 {
     match kind(p, 0) {
         K::OR_KW | K::PIPE_PIPE => OR,
         K::AND_KW | K::AMP_AMP => AND,
@@ -285,7 +345,7 @@ fn level(p: &Parser<'_>) -> u8 {
         K::STAR if starts_search(p) => AND,
         K::STAR | K::SLASH | K::PERCENT => MUL,
         _ if comparison_operator(p) => CMP,
-        _ if starts_term(p) => AND,
+        _ if starts_term(p) && !ctx.stops.holds(p) => AND,
         _ => 0,
     }
 }
@@ -311,6 +371,8 @@ enum Pending {
 enum Next {
     /// Call `binary` at this level.
     Call(u8),
+    /// Parse the subquery the parser is at, a comparison's right side.
+    Subquery,
     /// A call returned this.
     Return(Option<CompletedMarker>),
     /// The top level looks at the operator after its left side.
@@ -323,7 +385,21 @@ enum Next {
 /// down the rules that recurse instead of living in a frame of `binary`, so a group costs the
 /// machine's stack the same few small frames wherever it stands (`a or b c = d + e * (` is no
 /// deeper than `(`).
-type Stack = Vec<Level>;
+struct Stack {
+    levels: Vec<Level>,
+    /// Where the expression being parsed stands: a rule that changes it puts it back.
+    ctx: Ctx,
+}
+
+impl Stack {
+    fn new(search: bool) -> Self {
+        Self {
+            // The calls of one binary level hold six at most: room for them, in one allocation.
+            levels: Vec::with_capacity(8),
+            ctx: Ctx::initial(search),
+        }
+    }
+}
 
 /// Whether the `*` the parser is at starts an all-fields search (`* contains 'x'`, `* matches 'x'`,
 /// with or without a modifier): after an operand it is a term of its own, never a multiplication
@@ -345,16 +421,18 @@ fn starts_search(p: &Parser<'_>) -> bool {
 /// This is one loop with its calls on `stack` (above where it found it): the recursion the
 /// grammar of the binary levels would be does not touch the machine's stack.
 fn binary(p: &mut Parser<'_>, stack: &mut Stack, min: u8) -> Option<CompletedMarker> {
-    let base = stack.len();
+    let base = stack.levels.len();
     let mut next = Next::Call(min);
     // Only the call of an operand recurses, and this frame is the one that waits: everything else
     // is `advance`, which has returned before the operand is parsed (a frame of a group is a few
     // hundred bytes, on a debug build's 1 MB).
     loop {
-        next = if let Next::Call(min) = next {
+        next = if let Next::Subquery = next {
+            Next::Return(pipeline::subquery(p, stack))
+        } else if let Next::Call(min) = next {
             match prefix(p, stack) {
                 Some(lhs) => {
-                    stack.push(Level {
+                    stack.levels.push(Level {
                         min,
                         compared: false,
                         lhs,
@@ -381,10 +459,11 @@ fn advance(
     base: usize,
     next: Next,
 ) -> ControlFlow<Option<CompletedMarker>, Next> {
-    let live = stack.len() > base;
-    let top = stack.last_mut().filter(|_| live);
+    let live = stack.levels.len() > base;
+    let ctx = stack.ctx;
+    let top = stack.levels.last_mut().filter(|_| live);
     match next {
-        Next::Call(_) => ControlFlow::Continue(next),
+        Next::Call(_) | Next::Subquery => ControlFlow::Continue(next),
         Next::Return(value) => {
             let Some(top) = top else {
                 return ControlFlow::Break(value);
@@ -394,7 +473,7 @@ fn advance(
                     top.lhs = m.complete(p, K::COMPARISON.raw());
                 }
                 Some(Pending::Chain(at, m)) => {
-                    if level(p) == at && chain_head(p, at) {
+                    if level(p, ctx) == at && chain_head(p, ctx, at) {
                         top.pending = Some(Pending::Chain(at, m));
                         return ControlFlow::Continue(Next::Call(at + 1));
                     }
@@ -408,23 +487,33 @@ fn advance(
             let Some(top) = top else {
                 return ControlFlow::Break(None);
             };
-            let at = level(p);
+            let at = level(p, ctx);
             if at == 0 || at < top.min || (at == CMP && top.compared) {
-                let done = stack.pop().map(|level| level.lhs);
+                let done = stack.levels.pop().map(|level| level.lhs);
                 ControlFlow::Continue(Next::Return(done))
             } else if at == CMP {
                 top.compared = true;
                 let m = top.lhs.precede(p);
-                if comparison_head(p) {
-                    top.pending = Some(Pending::Comparison(m));
-                    ControlFlow::Continue(Next::Call(ADD))
-                } else {
-                    top.lhs = m.complete(p, K::COMPARISON.raw());
-                    ControlFlow::Continue(Next::Operators)
+                match comparison_head(p, ctx) {
+                    Rhs::Operand => {
+                        top.pending = Some(Pending::Comparison(m));
+                        ControlFlow::Continue(Next::Call(ADD))
+                    }
+                    Rhs::Subquery => {
+                        if top.lhs.kind() != K::FIELD.raw() {
+                            p.error(pipeline::SUBQUERY_FIELD);
+                        }
+                        top.pending = Some(Pending::Comparison(m));
+                        ControlFlow::Continue(Next::Subquery)
+                    }
+                    Rhs::Done => {
+                        top.lhs = m.complete(p, K::COMPARISON.raw());
+                        ControlFlow::Continue(Next::Operators)
+                    }
                 }
             } else {
                 let m = top.lhs.precede(p);
-                if chain_head(p, at) {
+                if chain_head(p, ctx, at) {
                     top.pending = Some(Pending::Chain(at, m));
                     ControlFlow::Continue(Next::Call(at + 1))
                 } else {
@@ -448,12 +537,13 @@ fn chain_node(at: u8) -> K {
 
 /// The start of one step of a chain of level `at`: its operator, at the operator (or, for AND, at
 /// the juxtaposed term, which has none to take). Whether an operand follows, to parse.
-fn chain_head(p: &mut Parser<'_>, at: u8) -> bool {
+fn chain_head(p: &mut Parser<'_>, ctx: Ctx, at: u8) -> bool {
     if at != AND || at_and(p) {
         p.bump();
-        if !starts_operand(p) {
+        if !starts_operand(p, ctx) {
             fail(
                 p,
+                ctx,
                 if at <= AND {
                     EXPECTED_TERM
                 } else {
@@ -476,9 +566,19 @@ fn comparison_operator(p: &Parser<'_>) -> bool {
         || (k == K::NOT_KW && kind(p, 1).is_word_operator())
 }
 
-/// The operator of a comparison, and its right side when that is a list. Whether an operand is
-/// still to be parsed (a value, by `binary` at ADD); where none is, the error is recorded.
-fn comparison_head(p: &mut Parser<'_>) -> bool {
+/// What [`comparison_head`] leaves to parse of a comparison's right side.
+enum Rhs {
+    /// A value, by `binary` at ADD.
+    Operand,
+    /// The subquery the parser is at (a hunt).
+    Subquery,
+    /// Nothing: a list, which is parsed, or an error, which is recorded.
+    Done,
+}
+
+/// The operator of a comparison, and its right side when that is a list: what is still to be
+/// parsed.
+fn comparison_head(p: &mut Parser<'_>, ctx: Ctx) -> Rhs {
     if kind(p, 0) == K::NOT_KW {
         p.bump();
     }
@@ -489,17 +589,20 @@ fn comparison_head(p: &mut Parser<'_>) -> bool {
     p.bump();
     let list = operator.is_word_operator() || operator == K::LEGACY_OPERATOR;
     if list && kind(p, 0) == K::L_PAREN {
-        list_operand(p);
-    } else if starts_operand(p) {
-        return true;
+        if ctx.search && operator == K::IN_KW && pipeline::opens_subquery(p) {
+            return Rhs::Subquery;
+        }
+        list_operand(p, ctx);
+    } else if starts_operand(p, ctx) {
+        return Rhs::Operand;
     } else {
-        fail(p, EXPECTED_OPERAND);
+        fail(p, ctx, EXPECTED_OPERAND);
     }
-    false
+    Rhs::Done
 }
 
 /// `( literal { , literal } )`, the operand of a word operator.
-fn list_operand(p: &mut Parser<'_>) {
+fn list_operand(p: &mut Parser<'_>, ctx: Ctx) {
     let m = p.start();
     p.bump();
     if kind(p, 0) == K::R_PAREN {
@@ -510,7 +613,7 @@ fn list_operand(p: &mut Parser<'_>) {
                 signed_literal(p);
             } else {
                 p.err_until(
-                    if kind(p, 0) == K::PIPE {
+                    if kind(p, 0) == K::PIPE && !ctx.search {
                         PIPE
                     } else {
                         EXPECTED_LITERAL
@@ -525,7 +628,7 @@ fn list_operand(p: &mut Parser<'_>) {
             }
         }
     }
-    close_paren(p);
+    close_paren(p, ctx);
     m.complete(p, K::LIST.raw());
 }
 
@@ -541,18 +644,24 @@ fn signed_literal(p: &mut Parser<'_>) {
 
 /// `("!" | "not" | "-") prefix | primary`. Called only where an operand starts.
 fn prefix(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
-    if !matches!(kind(p, 0), K::BANG | K::NOT_KW | K::MINUS) {
-        return primary(p, stack);
+    if !(matches!(kind(p, 0), K::BANG | K::NOT_KW | K::MINUS)
+        || (kind(p, 0) == K::PLUS && stack.ctx.search))
+    {
+        return if stack.ctx.search {
+            pipeline::primary(p, stack)
+        } else {
+            primary(p, stack)
+        };
     }
     if !p.enter() {
         return None;
     }
     let m = p.start();
     p.bump();
-    if starts_operand(p) {
+    if starts_operand(p, stack.ctx) {
         prefix(p, stack);
     } else {
-        fail(p, EXPECTED_OPERAND);
+        fail(p, stack.ctx, EXPECTED_OPERAND);
     }
     p.exit();
     Some(m.complete(p, K::PREFIX_EXPR.raw()))
@@ -564,12 +673,19 @@ fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
         K::L_PAREN => paren_expr(p, stack),
         K::IDENT if touches(p, 0) && kind(p, 1) == K::L_PAREN => {
             if is_field_set_name(p.current_text()) {
-                field_set(p)
+                field_set(p, stack.ctx)
             } else {
                 call(p, stack)
             }
         }
-        K::IDENT | K::BACKTICK_NAME => Some(field(p)),
+        _ => simple(p, stack.ctx),
+    }
+}
+
+/// An operand of [`primary`] that holds no expression.
+fn simple(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    match kind(p, 0) {
+        K::IDENT | K::BACKTICK_NAME => Some(field(p, ctx)),
         K::SHORTCUT => Some(single(p, K::SHORTCUT_FIELD)),
         K::REGEX_STRING => Some(single(p, K::REGEX_SHORTHAND)),
         K::STAR => Some(single(p, K::ALL_FIELDS)),
@@ -580,9 +696,9 @@ fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
         | K::TRUE_KW
         | K::FALSE_KW
         | K::NULL_KW => Some(single(p, K::LITERAL)),
-        K::BAD_NUMBER | K::ERROR_TOKEN => bad_token(p),
+        K::BAD_NUMBER | K::ERROR_TOKEN => bad_token(p, ctx),
         _ => {
-            fail(p, EXPECTED_OPERAND);
+            fail(p, ctx, EXPECTED_OPERAND);
             None
         }
     }
@@ -609,37 +725,60 @@ fn paren_expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> 
     p.bump();
     if kind(p, 0) == K::R_PAREN {
         p.error(EMPTY_GROUP);
-    } else if starts_operand(p) {
+    } else if starts_operand(p, stack.ctx) {
         expr(p, stack);
     } else {
-        fail(p, EXPECTED_EXPRESSION);
+        fail(p, stack.ctx, EXPECTED_EXPRESSION);
     }
-    close_paren(p);
+    let node = if stack.ctx.search {
+        pipeline::group_tail(p, stack)
+    } else {
+        K::PAREN_EXPR
+    };
+    close_paren(p, stack.ctx);
     p.exit();
-    Some(m.complete(p, K::PAREN_EXPR.raw()))
+    Some(m.complete(p, node.raw()))
 }
 
 /// The `)` of a group, a list or a call. Where it is not, the token there says which fault it is:
 /// the end of the text is a missing `)`; anything else is a token that does not fit.
-fn close_paren(p: &mut Parser<'_>) {
+fn close_paren(p: &mut Parser<'_>, ctx: Ctx) {
     if p.eat(K::R_PAREN.raw()) {
         return;
     }
     if p.at_eof() {
         p.error(MISSING_PAREN);
     } else {
-        fail(p, UNEXPECTED);
+        fail(p, ctx, UNEXPECTED);
     }
 }
 
-/// `name accessors`: a field path, with its `[*]` accessors and the segments after them.
-fn field(p: &mut Parser<'_>) -> CompletedMarker {
+/// `name accessors`: a field path, with its `[*]` accessors and the segments after them. In a hunt
+/// a key can be quoted (`field."key"`), a `$` can stand before the name, and a segment before a
+/// `(` is a method ([`pipeline::primary`] reads it).
+fn field(p: &mut Parser<'_>, ctx: Ctx) -> CompletedMarker {
     let m = p.start();
+    if kind(p, 0) == K::ERROR_TOKEN {
+        p.bump_as(K::DOLLAR.raw());
+    }
+    let mut dotted = ctx.search && p.current_text().ends_with('.');
     p.bump();
-    while kind(p, 0) == K::L_BRACK {
-        accessor(p);
+    loop {
+        if kind(p, 0) == K::L_BRACK {
+            accessor(p, ctx);
+        } else if pipeline::at_quoted_key(p, dotted) {
+            single(p, K::QUOTED_KEY);
+        } else {
+            break;
+        }
+        dotted = false;
         // `resources[*].name`: the next segment touches the bracket.
-        if kind(p, 0) == K::IDENT && p.current_text().starts_with('.') && touches_previous(p) {
+        if kind(p, 0) == K::IDENT
+            && p.current_text().starts_with('.')
+            && touches_previous(p)
+            && !(ctx.search && kind(p, 1) == K::L_PAREN && touches(p, 0))
+        {
+            dotted = ctx.search && p.current_text().ends_with('.');
             p.bump();
         }
     }
@@ -647,7 +786,7 @@ fn field(p: &mut Parser<'_>) -> CompletedMarker {
 }
 
 /// `[ * ]`, `[ digits ]`, `[ string ]`.
-fn accessor(p: &mut Parser<'_>) {
+fn accessor(p: &mut Parser<'_>, ctx: Ctx) {
     let m = p.start();
     p.bump();
     if matches!(
@@ -657,7 +796,7 @@ fn accessor(p: &mut Parser<'_>) {
         p.bump();
     } else {
         p.err_until(
-            if kind(p, 0) == K::PIPE {
+            if kind(p, 0) == K::PIPE && !ctx.search {
                 PIPE
             } else {
                 EXPECTED_ACCESSOR
@@ -669,7 +808,7 @@ fn accessor(p: &mut Parser<'_>) {
         if p.at_eof() {
             p.error(MISSING_BRACKET);
         } else {
-            fail(p, UNEXPECTED);
+            fail(p, ctx, UNEXPECTED);
         }
     }
     m.complete(p, K::ACCESSOR.raw());
@@ -677,7 +816,7 @@ fn accessor(p: &mut Parser<'_>) {
 
 /// `any(f, …)` and `all(f, …)`: bare field names; a string is the parser's to read and the
 /// checks' to refuse.
-fn field_set(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+fn field_set(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
     let m = p.start();
     let name = if p.current_text().eq_ignore_ascii_case("any") {
         K::ANY_KW
@@ -689,13 +828,13 @@ fn field_set(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     loop {
         match kind(p, 0) {
             K::IDENT | K::BACKTICK_NAME => {
-                field(p);
+                field(p, ctx);
             }
             K::STRING | K::RAW_STRING | K::TRIPLE_STRING => {
                 single(p, K::LITERAL);
             }
             _ => {
-                fail(p, EXPECTED_FIELD);
+                fail(p, ctx, EXPECTED_FIELD);
                 break;
             }
         }
@@ -705,7 +844,7 @@ fn field_set(p: &mut Parser<'_>) -> Option<CompletedMarker> {
             break;
         }
     }
-    close_paren(p);
+    close_paren(p, ctx);
     Some(m.complete(p, K::FIELD_SET.raw()))
 }
 
@@ -753,25 +892,53 @@ fn method_chain(
     done
 }
 
-/// `( [ expr { , expr } ] )`, at the `(`.
+/// `( [ expr { , expr } ] )`, at the `(`. In a hunt the words that end an argument are not those of
+/// the stage, which `pipeline::primary` puts back. What stands between two expressions is
+/// [`next_argument`]'s, out of line: this frame waits at every level of a nested call.
 fn arguments(p: &mut Parser<'_>, stack: &mut Stack) {
     let m = p.start();
     p.bump();
-    if kind(p, 0) != K::R_PAREN {
-        loop {
-            if starts_operand(p) {
-                expr(p, stack);
-            } else {
-                fail(p, EXPECTED_ARGUMENT);
-                break;
-            }
-            if kind(p, 0) == K::COMMA {
-                p.bump();
-            } else {
-                break;
+    stack.ctx.stops = pipeline::argument_stops(stack.ctx);
+    let mut first = true;
+    let mut clause = None;
+    while next_argument(p, stack, &mut first, &mut clause) {
+        expr(p, stack);
+    }
+    close_paren(p, stack.ctx);
+    m.complete(p, K::ARG_LIST.raw());
+}
+
+/// Whether an expression stands next in a call's arguments: the `first`, after a `,`, or, in a
+/// hunt, after the `where` that ends an aggregate's argument, whose clause is open in `clause`.
+#[inline(never)]
+fn next_argument(
+    p: &mut Parser<'_>,
+    stack: &mut Stack,
+    first: &mut bool,
+    clause: &mut Option<Marker>,
+) -> bool {
+    if std::mem::take(first) {
+        if kind(p, 0) == K::R_PAREN {
+            return false;
+        }
+    } else {
+        if let Some(open) = clause.take() {
+            open.complete(p, K::WHERE_CLAUSE.raw());
+        } else {
+            *clause = pipeline::where_clause(p, stack.ctx);
+            if clause.is_some() {
+                return true;
             }
         }
+        // Asked by kind, not `eat`: what a missing `)` says it expected is the `)`.
+        if kind(p, 0) != K::COMMA {
+            return false;
+        }
+        p.bump();
     }
-    close_paren(p);
-    m.complete(p, K::ARG_LIST.raw());
+    let found = starts_operand(p, stack.ctx);
+    if !found {
+        fail(p, stack.ctx, EXPECTED_ARGUMENT);
+    }
+    found
 }

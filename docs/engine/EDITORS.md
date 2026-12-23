@@ -66,7 +66,7 @@ const clientOptions: LanguageClientOptions = {
 
 `datadog` is the Datadog log search syntax (Datadog Cloud SIEM detection-rule queries; [DATADOG.md](DATADOG.md)). A `.datadog` file is a search. The language has no comment syntax.
 
-`s1ql` is SentinelOne's S1QL 2.0, the language of a STAR rule body ([S1QL.md](S1QL.md)). A `.s1ql` file is a rule body. Comments are `//`. A hunt's PowerQuery is not `s1ql`.
+`s1ql` is SentinelOne's S1QL 2.0, the language of a STAR rule body ([S1QL.md](S1QL.md)). A `.s1ql` file is a rule body. A hunt's PowerQuery, in a Tide object, is `s1ql` under its `search` profile: the server highlights, checks and completes it, and the TextMate grammar leaves it YAML, as it does every hunt. Comments are `//`.
 
 `sigma` is Sigma, the detection rule format ([SIGMA.md](SIGMA.md)). A `.sigma` file is Sigma under the standard dialect. `.yml` and `.yaml` are Tide's, so no file pattern claims them; the server reads a YAML document as Sigma when it is no Tide object (no `metadata.schema`, not under `objects/`, not sent as `opentide-yaml`) and has a top-level `detection` and `logsource`, or `correlation`, or `filter`. An editor that sends such a document as `yaml` is served; one that sends `sigma` is served for any file. Helix, Neovim and Zed map `*.sigma` to `sigma`.
 

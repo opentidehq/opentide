@@ -45,6 +45,14 @@ fn boundaries(source: &str) -> impl Iterator<Item = usize> + use<'_> {
     (0..=source.len()).filter(move |&i| source.is_char_boundary(i))
 }
 
+/// What a query file, or a block of a platform whose name picks a dialect, is read under.
+fn on(platform: &str) -> Setting<'_> {
+    Setting {
+        platform,
+        ..Setting::default()
+    }
+}
+
 fn old_query_hover(
     language: LanguageId,
     text: &str,
@@ -204,17 +212,17 @@ fn each_platform_answers_as_before() {
                 for offset in boundaries(source) {
                     let at = format!("{language:?} on {platform:?}: {source:?} at {offset}");
                     assert_eq!(
-                        query_hover(language, source, offset, platform),
+                        query_hover(language, source, offset, &on(platform)),
                         old_query_hover(language, source, offset, platform),
                         "hover {at}"
                     );
                     assert_eq!(
-                        query_completions(language, source, offset, platform),
+                        query_completions(language, source, offset, &on(platform)),
                         old_query_completions(language, source, offset, platform),
                         "completions {at}"
                     );
                     assert_eq!(
-                        query_signature_help(language, source, offset, platform),
+                        query_signature_help(language, source, offset, &on(platform)),
                         old_query_signature_help(language, source, offset, platform),
                         "signature help {at}"
                     );
@@ -348,13 +356,13 @@ fn ecs_fields_reach_elastic_lucene_only() {
         ("carbon_black_cloud", false),
         ("graylog", false),
     ] {
-        let hovered = query_hover(LanguageId::Lucene, source, field, platform);
+        let hovered = query_hover(LanguageId::Lucene, source, field, &on(platform));
         assert_eq!(
             hovered.as_deref() == Some(ecs_docs.as_str()),
             ecs,
             "hover on {platform:?}: {hovered:?}"
         );
-        let items = query_completions(LanguageId::Lucene, source, end, platform);
+        let items = query_completions(LanguageId::Lucene, source, end, &on(platform));
         assert_eq!(user_name(&items), ecs, "completions on {platform:?}");
     }
     let host = MemoryWorkspace::default();

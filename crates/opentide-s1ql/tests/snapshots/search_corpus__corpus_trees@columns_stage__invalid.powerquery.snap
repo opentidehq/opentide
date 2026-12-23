@@ -1,0 +1,26 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/columns_stage__invalid.powerquery
+---
+QUERY@0..50
+  COMPARISON@0..25
+    FIELD@0..10
+      IDENT@0..10 "event.type"
+    WHITESPACE@10..11 " "
+    EQ@11..12 "="
+    WHITESPACE@12..13 " "
+    LITERAL@13..25
+      STRING@13..25 "'IP Connect'"
+  WHITESPACE@25..26 "\n"
+  COLUMNS_STAGE@26..50
+    PIPE@26..27 "|"
+    WHITESPACE@27..28 " "
+    COMMAND@28..35 "columns"
+    WHITESPACE@35..36 " "
+    ASSIGNMENT@36..49
+      FIELD@36..49
+        IDENT@36..49 "endpoint.name"
+    COMMA@49..50 ","
+    ASSIGNMENT@50..50
+50..50: expected a value or `name = value`

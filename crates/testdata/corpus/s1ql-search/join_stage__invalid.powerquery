@@ -1,0 +1,2 @@
+// prod:join_stage invalid
+| inner join on k

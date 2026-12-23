@@ -48,8 +48,8 @@ export interface OpentideLanguage {
  * queries). A `.datadog` file is a search.
  *
  * `s1ql` is SentinelOne's S1QL 2.0 (the bodies of STAR custom rules). A `.s1ql`
- * file is checked as a rule body. SentinelOne hunts are PowerQuery, which the
- * server does not check.
+ * file is checked as a rule body. A SentinelOne hunt in a Tide object is a
+ * PowerQuery pipeline, checked under S1QL's `search` profile.
  *
  * `sigma` is Sigma, the detection rule format (specification 2.1.0). A
  * `.sigma` file is Sigma under the standard dialect. A `.yml` or `.yaml` rule

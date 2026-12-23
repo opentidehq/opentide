@@ -1,0 +1,1 @@
+event.type = 'IP Connect' | group all_ports = count(), low = count(dst.port.number < 1024) | let high = all_ports - low

@@ -1,0 +1,4 @@
+// prod:let_stage valid
+event.type = 'DNS Resolved'
+| let name = lower(event.dns.request), labels = len(name)
+| let deep = labels > 4 ? 'yes' : 'no'
