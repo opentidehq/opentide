@@ -1,0 +1,350 @@
+//! The nightly exclusions job `setup ci --exclusions` writes (exclusions 1.0,
+//! "The hygiene job"; workspace 1.0, "Exclusions hygiene job"): its options,
+//! how the generated header records them, and the shell its steps run.
+//!
+//! The job runs `opentide exclusions hygiene`; the issue and the pull request
+//! are the pipeline's, with the forge's own token, as the drift job's are.
+//!
+//! Verus: out of scope (rule 3): writes shell text from a handful of switches
+
+use minijinja::{Value, context};
+
+use super::{Options, Provider, header_words, indent_lines, records, shell_word, validate_cron};
+
+/// When the job starts, unless `--exclusions-schedule` says (UTC).
+pub const EXCLUSIONS_CRON: &str = "30 0 * * *";
+/// The label of the job's issue and pull request.
+pub const EXCLUSIONS_LABEL: &str = "opentide-exclusions";
+/// The issue's title.
+pub const EXCLUSIONS_TITLE: &str = "opentide exclusions: expiring, too long-lived or not re-armed";
+/// The branch of the clean-up pull request.
+pub const EXCLUSIONS_BRANCH: &str = "opentide/exclusions-expired";
+/// The pull request's title and commit message.
+pub const EXCLUSIONS_PR_TITLE: &str = "chore(exclusions): remove expired exclusions";
+/// Where the job writes its Markdown report.
+pub const EXCLUSIONS_MARKDOWN: &str = "opentide-reports/exclusions.md";
+
+const PR_BODY: &str = "opentide exclusions hygiene removed the expired entries from the rules and exclusions.toml. Merge it, or renew an entry on the default branch instead: the next run rewrites this branch.";
+
+/// What `--exclusions-schedule`, `--exclusions-rearm`, `--exclusions-pr` and
+/// `--exclusions-issue` set. [`Default`] is the job `--exclusions` alone
+/// writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExclusionsOptions {
+    /// The five-field cron, in UTC.
+    pub schedule: String,
+    /// Deploy the stale targets (`--rearm`).
+    pub rearm: bool,
+    /// Open the clean-up pull request.
+    pub pr: bool,
+    /// Keep the issue open while something needs a person.
+    pub issue: bool,
+}
+
+impl Default for ExclusionsOptions {
+    fn default() -> Self {
+        Self {
+            schedule: EXCLUSIONS_CRON.to_owned(),
+            rearm: true,
+            pr: true,
+            issue: true,
+        }
+    }
+}
+
+impl Provider {
+    /// The file of the exclusions pipeline, when it is a file of its own:
+    /// GitLab's job is in `.gitlab-ci.yml`.
+    pub fn exclusions_path(self) -> Option<&'static str> {
+        match self {
+            Self::GitHub => Some(".github/workflows/opentide-exclusions.yml"),
+            Self::GitLab => None,
+            Self::Azure => Some("opentide-exclusions.yml"),
+        }
+    }
+
+    pub(super) fn exclusions_template(self) -> Option<&'static str> {
+        match self {
+            Self::GitHub => Some("exclusions-github.yml.j2"),
+            Self::GitLab => None,
+            Self::Azure => Some("exclusions-azure.yml.j2"),
+        }
+    }
+}
+
+/// Whether the pipeline `text` was written with `--exclusions`.
+pub fn exclusions(text: &str) -> bool {
+    records(text, "--exclusions")
+}
+
+/// The flags the header records: each one that is not the default.
+pub fn exclusions_flags(options: &ExclusionsOptions) -> String {
+    let mut flags = String::new();
+    if options.schedule != EXCLUSIONS_CRON {
+        flags.push_str(&format!(
+            " --exclusions-schedule {}",
+            shell_word(&options.schedule)
+        ));
+    }
+    for (kept, flag) in [
+        (options.rearm, " --no-exclusions-rearm"),
+        (options.pr, " --no-exclusions-pr"),
+        (options.issue, " --no-exclusions-issue"),
+    ] {
+        if !kept {
+            flags.push_str(flag);
+        }
+    }
+    flags
+}
+
+/// The options the pipeline `text` was written with, from its header.
+pub fn exclusions_options(text: &str) -> ExclusionsOptions {
+    let words = header_words(text);
+    let mut options = ExclusionsOptions::default();
+    let mut words = words.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        match word {
+            "--exclusions-schedule" => {
+                if let Some(cron) = words.next().and_then(|cron| validate_cron(cron).ok()) {
+                    options.schedule = cron;
+                }
+            }
+            "--no-exclusions-rearm" => options.rearm = false,
+            "--no-exclusions-pr" => options.pr = false,
+            "--no-exclusions-issue" => options.issue = false,
+            _ => {}
+        }
+    }
+    options
+}
+
+/// The lines the header of the job's file, or of `.gitlab-ci.yml`, adds.
+pub(super) fn header_notes(options: &Options) -> String {
+    let job = &options.exclusions_options;
+    let mut notes = String::new();
+    if options.provider == Provider::GitLab {
+        notes.push_str(&format!(
+            "# --exclusions: create a pipeline schedule on the default branch (CI/CD > Schedules) with the cron {} (UTC) and the variable OPENTIDE_EXCLUSIONS=true.\n",
+            shell_word(&job.schedule)
+        ));
+        if job.issue || job.pr {
+            notes.push_str(&format!(
+                "#   OPENTIDE_EXCLUSIONS_TOKEN (masked variable: a project access token with the {}; it keeps the exclusions issue and merge request)\n",
+                if job.pr {
+                    "api and write_repository scopes"
+                } else {
+                    "api scope"
+                }
+            ));
+        }
+    } else {
+        notes.push_str(
+            "# The nightly exclusions job: opentide exclusions hygiene, on the default branch. Regenerated with the pipeline; --no-exclusions removes it.\n",
+        );
+        if options.provider == Provider::Azure {
+            notes.push_str("# Create a pipeline from this file in Azure DevOps.\n");
+        }
+    }
+    if job.rearm {
+        notes.push_str(
+            "# It deploys with the production credentials: a required reviewer on the production environment makes a person approve each run, and an expired exclusion keeps applying until they do.\n",
+        );
+    }
+    notes
+}
+
+/// The run: the report's Markdown and `--json` documents, its exit code in
+/// `$code`.
+fn run(job: &ExclusionsOptions) -> String {
+    let rearm = if job.rearm { " --rearm" } else { "" };
+    format!(
+        "mkdir -p opentide-reports
+code=0
+opentide --json exclusions hygiene{rearm} --format markdown --output {EXCLUSIONS_MARKDOWN} > opentide-reports/exclusions.json || code=$?"
+    )
+}
+
+/// `--remove-expired` in a clean checkout of the default branch's tip
+/// (`FETCH_HEAD`), committed and pushed with `push` to the clean-up branch.
+/// Sets `$removed` and `$expired`.
+fn clean_up(push: &str) -> String {
+    format!(
+        r#"tree="$(mktemp -d)/tree"
+git worktree add -q --detach "$tree" FETCH_HEAD
+cleanup=0
+OPENTIDE_REPO_ROOT="$tree" opentide --repo "$tree" --json exclusions hygiene --remove-expired > opentide-reports/exclusions-cleanup.json || cleanup=$?
+if [ "$cleanup" -ge 2 ]; then echo "opentide exclusions hygiene --remove-expired failed (exit $cleanup)" >&2; exit "$cleanup"; fi
+expired="$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["expired"]))' opentide-reports/exclusions-cleanup.json)"
+removed=false
+if git -C "$tree" diff --quiet; then
+  echo "No expired exclusion was removed"
+else
+  git -C "$tree" -c user.name="opentide exclusions" -c user.email="opentide-exclusions@users.noreply.invalid" commit -q -a -m "{EXCLUSIONS_PR_TITLE}"
+  git -C "$tree" {push} "HEAD:refs/heads/{EXCLUSIONS_BRANCH}"
+  removed=true
+fi"#
+    )
+}
+
+/// GitHub: the clean-up, then the one pull request of its branch, opened,
+/// updated or, once nothing is expired, closed. `$RUN_URL` names the run.
+fn github_pr(options: &Options) -> String {
+    let branch = shell_word(&options.default_branch);
+    format!(
+        r#"git fetch origin {branch}
+{clean_up}
+pr="$(gh pr list --head {EXCLUSIONS_BRANCH} --state open --json number --jq '.[0].number // empty')"
+if [ "$removed" = true ]; then
+  gh label create {EXCLUSIONS_LABEL} --color 5319E7 --description "Exclusions to renew or remove (opentide)" 2>/dev/null || true
+  if [ -n "$pr" ]; then
+    gh pr comment "$pr" --body "Updated by $RUN_URL"
+  else
+    gh pr create --base {branch} --head {EXCLUSIONS_BRANCH} --title "{EXCLUSIONS_PR_TITLE}" --label {EXCLUSIONS_LABEL} --body "{PR_BODY} Run: $RUN_URL"
+  fi
+elif [ "$expired" = 0 ] && [ -n "$pr" ]; then
+  gh pr close "$pr" --comment "No exclusion is expired on the default branch: $RUN_URL"
+fi"#,
+        clean_up = clean_up("push -q --force origin"),
+    )
+}
+
+/// The Python GitLab and Azure ask their API with: `issue` keeps the issue
+/// from the report, `open` and `close` the clean-up request. Standard library
+/// only.
+fn gitlab_helper() -> String {
+    format!(
+        r#"helper="$(cat <<'PY'
+import json, os, sys, urllib.parse, urllib.request
+api = f"{{os.environ['CI_API_V4_URL']}}/projects/{{os.environ['CI_PROJECT_ID']}}"
+label, run = "{EXCLUSIONS_LABEL}", os.environ.get("CI_PIPELINE_URL", "")
+def call(method, path, data=None):
+    body = urllib.parse.urlencode(data).encode() if data else None
+    request = urllib.request.Request(api + path, data=body, method=method, headers={{"PRIVATE-TOKEN": os.environ["OPENTIDE_EXCLUSIONS_TOKEN"]}})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+def first(path, **query):
+    found = call("GET", path + "?" + urllib.parse.urlencode({{"state": "opened", "per_page": 1, **query}}))
+    return found[0]["iid"] if found else None
+if sys.argv[1] == "issue":
+    with open("opentide-reports/exclusions.json", encoding="utf-8") as document:
+        wanted = json.load(document)["open_issue"]
+    issue = first("/issues", labels=label)
+    if wanted:
+        with open("{EXCLUSIONS_MARKDOWN}", encoding="utf-8") as report:
+            text = report.read()
+        if issue:
+            call("PUT", f"/issues/{{issue}}", {{"description": text}})
+        else:
+            call("POST", "/issues", {{"title": "{EXCLUSIONS_TITLE}", "labels": label, "description": text}})
+    elif issue:
+        call("POST", f"/issues/{{issue}}/notes", {{"body": f"Nothing is left: {{run}}"}})
+        call("PUT", f"/issues/{{issue}}", {{"state_event": "close"}})
+else:
+    request = first("/merge_requests", source_branch="{EXCLUSIONS_BRANCH}")
+    if sys.argv[1] == "close" and request:
+        call("PUT", f"/merge_requests/{{request}}", {{"state_event": "close"}})
+    elif sys.argv[1] == "open" and request:
+        call("POST", f"/merge_requests/{{request}}/notes", {{"body": f"Updated by {{run}}"}})
+    elif sys.argv[1] == "open":
+        call("POST", "/merge_requests", {{"source_branch": "{EXCLUSIONS_BRANCH}", "target_branch": os.environ["CI_DEFAULT_BRANCH"], "title": "{EXCLUSIONS_PR_TITLE}", "labels": label, "remove_source_branch": "true", "description": "{PR_BODY} Run: " + run}})
+PY
+)""#
+    )
+}
+
+/// GitLab: the issue (`--exclusions-issue`) and the merge request
+/// (`--exclusions-pr`).
+fn gitlab_after(options: &Options) -> String {
+    let job = &options.exclusions_options;
+    let mut script = String::new();
+    if job.issue || job.pr {
+        script.push_str(&gitlab_helper());
+        script.push('\n');
+        script.push_str("if [ -z \"${OPENTIDE_EXCLUSIONS_TOKEN:-}\" ]; then\n  echo \"OPENTIDE_EXCLUSIONS_TOKEN is not set: no issue or merge request is kept\" >&2\nelse\n");
+        if job.issue {
+            script.push_str("  python3 -c \"$helper\" issue\n");
+        }
+        if job.pr {
+            let push = "-c \"http.extraHeader=Authorization: Basic $(printf 'oauth2:%s' \"$OPENTIDE_EXCLUSIONS_TOKEN\" | base64 | tr -d '\\n')\" push -q --force \"${CI_SERVER_PROTOCOL:-https}://${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git\"";
+            script.push_str("  git fetch origin \"$CI_DEFAULT_BRANCH\"\n");
+            script.push_str(&indent_lines(&clean_up(push), 2));
+            script.push_str("\n  if [ \"$removed\" = true ]; then\n    python3 -c \"$helper\" open\n  elif [ \"$expired\" = 0 ]; then\n    python3 -c \"$helper\" close\n  fi\n");
+        }
+        script.push_str("fi\n");
+    }
+    script
+}
+
+/// GitLab: the run, after the overlay. A run that could not judge ends the job.
+fn gitlab_run(job: &ExclusionsOptions) -> String {
+    format!(
+        "{}\nif [ \"$code\" -ge 2 ]; then exit \"$code\"; fi",
+        run(job)
+    )
+}
+
+/// GitLab: what follows the write-back: the issue, the merge request, then
+/// the run's exit code, or the write-back's.
+fn gitlab_end(options: &Options) -> String {
+    let mut script = gitlab_after(options);
+    if options.exclusions_options.rearm {
+        script.push_str("if [ \"$writeback_exit\" -ne 0 ]; then exit \"$writeback_exit\"; fi\n");
+    }
+    script.push_str("exit \"$code\"\n");
+    script
+}
+
+/// Azure Pipelines: the clean-up and its pull request, through the Azure
+/// DevOps API with the build's `$SYSTEM_ACCESSTOKEN`.
+fn azure_pr(options: &Options) -> String {
+    let branch = shell_word(&options.default_branch);
+    let target = &options.default_branch;
+    format!(
+        r#"helper="$(cat <<'PY'
+import json, os, sys, urllib.parse, urllib.request
+api = f"{{os.environ['SYSTEM_COLLECTIONURI']}}{{urllib.parse.quote(os.environ['SYSTEM_TEAMPROJECT'])}}/_apis/git/repositories/{{os.environ['BUILD_REPOSITORY_ID']}}/pullrequests"
+def call(method, path, data=None):
+    body = json.dumps(data).encode() if data else None
+    request = urllib.request.Request(api + path, data=body, method=method, headers={{"Authorization": "Bearer " + os.environ["SYSTEM_ACCESSTOKEN"], "Content-Type": "application/json"}})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.load(answer)
+query = urllib.parse.urlencode({{"api-version": "7.1", "searchCriteria.status": "active", "searchCriteria.sourceRefName": "refs/heads/{EXCLUSIONS_BRANCH}"}})
+active = call("GET", "?" + query)["value"]
+if sys.argv[1] == "close" and active:
+    call("PATCH", f"/{{active[0]['pullRequestId']}}?api-version=7.1", {{"status": "abandoned"}})
+elif sys.argv[1] == "open" and not active:
+    call("POST", "?api-version=7.1", {{"sourceRefName": "refs/heads/{EXCLUSIONS_BRANCH}", "targetRefName": "refs/heads/" + sys.argv[2], "title": "{EXCLUSIONS_PR_TITLE}", "labels": [{{"name": "{EXCLUSIONS_LABEL}"}}], "description": "{PR_BODY}"}})
+PY
+)"
+git fetch origin {branch}
+{clean_up}
+if [ "$removed" = true ]; then
+  python3 -c "$helper" open {target}
+elif [ "$expired" = 0 ]; then
+  python3 -c "$helper" close
+fi"#,
+        clean_up = clean_up("push -q --force origin"),
+        target = shell_word(target),
+    )
+}
+
+/// The templates' `ex`.
+pub(super) fn values(options: &Options) -> Value {
+    let job = &options.exclusions_options;
+    context! {
+        on => options.exclusions,
+        cron => job.schedule,
+        rearm => job.rearm,
+        pr => job.pr,
+        issue => job.issue,
+        label => EXCLUSIONS_LABEL,
+        title => EXCLUSIONS_TITLE,
+        markdown => EXCLUSIONS_MARKDOWN,
+        run => run(job),
+        github_pr => github_pr(options),
+        azure_pr => azure_pr(options),
+        gitlab_run => gitlab_run(job),
+        gitlab_end => gitlab_end(options),
+    }
+}

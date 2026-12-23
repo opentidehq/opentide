@@ -367,6 +367,18 @@ source = "tests/golden/fixtures/deploy-tenants"
 about = "`deploy-tenants` whose Defender rule to create holds three exclusions: one that applies (scoped to tenant `lab` until 2999-01-01), one expired and one disabled (exclusions 1.0)"
 edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        tenants: [lab]\n        expires: 2999-01-01\n        match: [{field: DeviceName, is: scanner.lab}]\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }]
 
+[fixtures.deploy-exclusions-released]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-exclusions` with the rule in PRODUCTION, which the `RELEASE` deploy of hygiene reaches (exclusions 1.0)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "    status: STAGING\n", replace = "    status: PRODUCTION\n" }, { path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        tenants: [lab]\n        expires: 2999-01-01\n        match: [{field: DeviceName, is: scanner.lab}]\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }]
+
+[fixtures.deploy-exclusions-bad-record]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-exclusions-released` whose applied record of the rule is not JSON: hygiene cannot judge it (exclusions 1.0)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "    status: STAGING\n", replace = "    status: PRODUCTION\n" }, { path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        tenants: [lab]\n        expires: 2999-01-01\n        match: [{field: DeviceName, is: scanner.lab}]\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }, { path = ".opentide/states/exclusions/00000000-0000-4000-8047-0000000000d1.json", find = "", replace = "not a record\n" }]
+
 [fixtures.deploy-exclusions-file]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -4970,3 +4982,90 @@ command = "deploy"
 variant = "orphan-prune"
 args = ["deploy", "--platform", "sentinel_one", "--strategy", "RELEASE", "--all", "--dry-run", "--prune"]
 fixtures = ["deploy-orphan"]
+
+# ---- exclusions hygiene ----
+
+# #4457: the nightly exclusions job (exclusions 1.0). No network: without
+# `--rearm` no tenant is asked. Nothing is recorded, so the exclusion that
+# applies today is not yet on any tenant: exit 1 `stale`, and the expired entry
+# is listed under its owner.
+[[case]]
+command = "exclusions hygiene"
+variant = "stale"
+args = ["exclusions", "hygiene"]
+fixtures = ["deploy-exclusions-released"]
+
+# A workspace with no exclusion passes: exit 0, no issue to open.
+[[case]]
+command = "exclusions hygiene"
+variant = "passed"
+args = ["exclusions", "hygiene"]
+fixtures = ["deploy-tenants"]
+
+# The report the pipeline posts, as `--output` writes it.
+[[case]]
+command = "exclusions hygiene"
+variant = "markdown"
+args = ["exclusions", "hygiene", "--format", "markdown", "--output", "exclusions.md"]
+fixtures = ["deploy-exclusions-released"]
+
+# `--remove-expired` takes the expired entry out of its rule file and leaves
+# the rest of the file as written.
+[[case]]
+command = "exclusions hygiene"
+variant = "remove-expired"
+args = ["exclusions", "hygiene", "--remove-expired"]
+fixtures = ["deploy-exclusions-released"]
+
+# A record that does not read: exit 2 `error`.
+[[case]]
+command = "exclusions hygiene"
+variant = "record-unreadable"
+args = ["exclusions", "hygiene"]
+fixtures = ["deploy-exclusions-bad-record"]
+
+# `--allow-bulk` bounds the re-arm: without `--rearm` it is a usage error.
+[[case]]
+command = "exclusions hygiene"
+variant = "allow-bulk-without-rearm"
+args = ["exclusions", "hygiene", "--allow-bulk"]
+fixtures = ["deploy-tenants"]
+
+# The nightly exclusions job `setup ci` writes, and its options in the header.
+[[case]]
+command = "setup ci"
+variant = "exclusions-github"
+args = ["setup", "ci", "github", "--default-branch", "main", "--exclusions", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "exclusions-gitlab"
+args = ["setup", "ci", "gitlab", "--exclusions", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "exclusions-azure"
+args = ["setup", "ci", "azure", "--default-branch", "main", "--exclusions", "--no-backtest", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "exclusions-options-github"
+args = ["setup", "ci", "github", "--default-branch", "main", "--exclusions", "--exclusions-schedule", "0 2 * * 1", "--no-exclusions-rearm", "--no-exclusions-pr", "--no-exclusions-issue", "--yes"]
+fixtures = ["tenants"]
+
+# An --exclusions-* option without --exclusions, and a schedule that is no
+# cron, are usage errors (exit 2) and write nothing.
+[[case]]
+command = "setup ci"
+variant = "exclusions-option-without-job"
+args = ["setup", "ci", "github", "--exclusions-schedule", "0 2 * * 1", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "exclusions-schedule-refused"
+args = ["setup", "ci", "github", "--exclusions", "--exclusions-schedule", "0 25 * * *", "--yes"]
+fixtures = ["tenants"]

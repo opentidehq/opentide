@@ -696,6 +696,7 @@ fn schema_entry(builder: &mut Builder, schema_id: &str) {
 }
 
 pub mod exclusions;
+pub mod expired;
 pub mod vocab_scope;
 
 #[cfg(test)]

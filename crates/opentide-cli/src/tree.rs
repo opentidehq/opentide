@@ -110,6 +110,38 @@ toggle::pair! {
 }
 
 toggle::pair! {
+    /// `--exclusions` / `--no-exclusions`.
+    Exclusions {
+        on: ("exclusions", "exclusions", "Add the nightly exclusions job: opentide exclusions hygiene on a schedule, which re-arms what expired, keeps an issue and opens the clean-up pull request (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has"),
+        off: ("no_exclusions", "no-exclusions", "Turn --exclusions off, including one the existing pipeline records"),
+    }
+}
+
+toggle::pair! {
+    /// `--exclusions-rearm` / `--no-exclusions-rearm`.
+    ExclusionsRearm {
+        on: ("exclusions_rearm", "exclusions-rearm", "The exclusions job deploys what is stale with the production credentials (the default, unless the existing pipeline records --no-exclusions-rearm); with --exclusions only"),
+        off: ("no_exclusions_rearm", "no-exclusions-rearm", "The exclusions job only reports what is stale and holds no tenant credential"),
+    }
+}
+
+toggle::pair! {
+    /// `--exclusions-pr` / `--no-exclusions-pr`.
+    ExclusionsPr {
+        on: ("exclusions_pr", "exclusions-pr", "The exclusions job opens a pull request that removes the expired entries (the default, unless the existing pipeline records --no-exclusions-pr); with --exclusions only"),
+        off: ("no_exclusions_pr", "no-exclusions-pr", "The exclusions job opens no clean-up pull request"),
+    }
+}
+
+toggle::pair! {
+    /// `--exclusions-issue` / `--no-exclusions-issue`.
+    ExclusionsIssue {
+        on: ("exclusions_issue", "exclusions-issue", "The exclusions job keeps one issue while an entry or a target needs a person (the default, unless the existing pipeline records --no-exclusions-issue; Azure Pipelines has no issue); with --exclusions only"),
+        off: ("no_exclusions_issue", "no-exclusions-issue", "The exclusions job opens no issue"),
+    }
+}
+
+toggle::pair! {
     /// `--backtest` / `--no-backtest`.
     Backtest {
         on: ("backtest", "backtest", "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has"),
@@ -872,6 +904,57 @@ pub struct BacktestArgs {
     pub output: Option<String>,
 }
 
+/// `opentide exclusions`.
+#[derive(Debug, Args)]
+pub struct ExclusionsArgs {
+    #[command(subcommand)]
+    pub command: Option<ExclusionsCommand>,
+}
+
+/// The subcommands of `opentide exclusions`.
+#[derive(Debug, Subcommand)]
+pub enum ExclusionsCommand {
+    #[command(
+        name = "hygiene",
+        about = "Find expired exclusions, re-arm the tenants and clean up the files",
+        long_about = "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. Without both it\nwrites nothing. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
+        after_help = "Examples:\n  $ opentide exclusions hygiene\n  $ opentide --json exclusions hygiene --rearm --format markdown --output exclusions.md\n  $ opentide exclusions hygiene --remove-expired"
+    )]
+    Hygiene(ExclusionsHygieneArgs),
+}
+
+/// `opentide exclusions hygiene`.
+#[derive(Debug, Args)]
+pub struct ExclusionsHygieneArgs {
+    #[arg(
+        long = "rearm",
+        help = "Deploy every rule whose applied exclusions are stale (RELEASE; no create, delete or promotion)"
+    )]
+    pub rearm: bool,
+    #[arg(
+        long = "allow-bulk",
+        help = "Let --rearm change more than max_changed_rules rules on a tenant"
+    )]
+    pub allow_bulk: bool,
+    #[arg(
+        long = "remove-expired",
+        help = "Delete the expired entries from the rule files and exclusions.toml"
+    )]
+    pub remove_expired: bool,
+    #[arg(
+        long = "format",
+        help = "Report format: text, markdown (an issue's body) or json (the report alone)",
+        value_name = "FORMAT"
+    )]
+    pub format: Option<String>,
+    #[arg(
+        long = "output",
+        help = "Write the --format report to this file instead of stdout",
+        value_name = "FILE"
+    )]
+    pub output: Option<String>,
+}
+
 /// `opentide drift`.
 #[derive(Debug, Args)]
 pub struct DriftArgs {
@@ -1076,6 +1159,20 @@ pub struct SetupPipelineFields {
     pub drift_issue: Toggle<DriftIssue>,
     #[command(flatten)]
     pub drift_fix_pr: Toggle<DriftFixPr>,
+    #[command(flatten)]
+    pub exclusions: Toggle<Exclusions>,
+    #[arg(
+        long = "exclusions-schedule",
+        help = "With --exclusions, the cron (five fields, UTC) the nightly job starts on (default: 30 0 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+        value_name = "CRON"
+    )]
+    pub exclusions_schedule: Option<String>,
+    #[command(flatten)]
+    pub exclusions_rearm: Toggle<ExclusionsRearm>,
+    #[command(flatten)]
+    pub exclusions_pr: Toggle<ExclusionsPr>,
+    #[command(flatten)]
+    pub exclusions_issue: Toggle<ExclusionsIssue>,
     #[arg(
         long = "default-branch",
         help = "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)"
@@ -2285,6 +2382,14 @@ pub enum RootCommand {
         after_help = "Examples:\n  $ opentide drift\n  $ opentide drift --platform sentinel --tenant prod\n  $ opentide --json drift --format markdown --output drift.md"
     )]
     Drift(DriftArgs),
+    #[command(
+        name = "exclusions",
+        about = "Keep the rules' exclusions current on the tenants",
+        subcommand_required = true,
+        arg_required_else_help = true,
+        subcommand_value_name = "COMMAND"
+    )]
+    Exclusions(ExclusionsArgs),
     #[command(
         name = "backtest",
         about = "Count the alerts a rule would raise over a past window and hold it to its budget",

@@ -4,8 +4,9 @@ use super::Run;
 use super::dispatch::Line;
 use crate::mode::Mode;
 use crate::tree::{
-    BacktestArgs, DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, DriftScope, MigrateArgs,
-    MigrateCommand, RootCommand, SyncArgs, SyncCommand,
+    BacktestArgs, DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, DriftScope, ExclusionsArgs,
+    ExclusionsCommand, ExclusionsHygieneArgs, MigrateArgs, MigrateCommand, RootCommand, SyncArgs,
+    SyncCommand,
 };
 use std::io::Write;
 
@@ -25,6 +26,7 @@ fn compare_args(scope: &DriftScope, allow_drift: bool) -> crate::commands::drift
         output: scope.output.clone(),
         allow_drift,
         inflight_max_age: None,
+        only: Vec::new(),
     }
 }
 
@@ -85,6 +87,9 @@ impl Run<'_> {
             RootCommand::Setup(args) => self.setup(args, &line.matches),
             RootCommand::Doctor(args) => self.doctor(args),
             RootCommand::Drift(args) => self.drift(args),
+            RootCommand::Exclusions(ExclusionsArgs {
+                command: Some(ExclusionsCommand::Hygiene(args)),
+            }) => self.exclusions_hygiene(args),
             RootCommand::Backtest(args) => self.backtest(args),
             RootCommand::Migrate(MigrateArgs {
                 command: Some(MigrateCommand::VocabScope(args)),
@@ -129,6 +134,33 @@ impl Run<'_> {
             _ => return Ok(None),
         };
         self.emit_report(&report, out, err).map(Some)
+    }
+
+    /// `opentide exclusions hygiene`, from its parsed arguments.
+    fn exclusions_hygiene(&self, args: &ExclusionsHygieneArgs) -> crate::commands::Report {
+        use crate::commands::exclusions_hygiene::{Args, Context, run};
+        let interrupt = self.host.interrupt.clone();
+        let interrupted = || interrupt.requested();
+        run(
+            &Args {
+                rearm: args.rearm,
+                allow_bulk: args.allow_bulk,
+                remove_expired: args.remove_expired,
+                format: args.format.clone(),
+                output: args.output.clone(),
+            },
+            &Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                version: &self.host.version,
+                interrupted: &interrupted,
+                now: jiff::Timestamp::now(),
+                lines: self.send_lines(),
+                debug: self.globals.debug,
+            },
+        )
     }
 
     /// `opentide sync sysdig`, from its parsed arguments (#3452).

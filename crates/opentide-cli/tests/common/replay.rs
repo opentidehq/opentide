@@ -117,6 +117,8 @@ pub const FIXTURES: &[&str] = &[
     "tide-corpus-exclusions-file",
     "tide-corpus-exclusions-file-invalid",
     "deploy-exclusions",
+    "deploy-exclusions-released",
+    "deploy-exclusions-bad-record",
     "deploy-exclusions-file",
     "deploy-exclusions-push",
     "deploy-exclusions-unsupported",
@@ -361,6 +363,8 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "deploy-orphan"
         | "deploy-defender-read-refused"
         | "deploy-exclusions"
+        | "deploy-exclusions-released"
+        | "deploy-exclusions-bad-record"
         | "deploy-exclusions-file"
         | "deploy-exclusions-unsupported"
         | "deploy-sysdig-renamed"

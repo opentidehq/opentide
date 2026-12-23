@@ -39,6 +39,7 @@ Hand-written examples below pin `pip install 'opentide==1.4.1'` so a pipeline ca
 | `--staging` / `--no-staging` | staging on | Include the staging deploy stage |
 | `--backtest` / `--no-backtest` | backtest on | One backtest step per enabled platform that can backtest, on pull requests ([Backtest on pull requests](#backtest-on-pull-requests)) |
 | `--drift` / `--no-drift` | drift off | A nightly `opentide drift` run that opens one issue while a tenant is out of step and closes it when it is back in sync ([Nightly drift](#nightly-drift)); `--drift-strategy`, `--drift-platform`, `--drift-schedule`, `--drift-issue` and `--drift-fix-pr` shape it ([Drift options](#drift-options)) |
+| `--exclusions` / `--no-exclusions` | exclusions off | A nightly `opentide exclusions hygiene` run ([Nightly exclusions](#nightly-exclusions)); `--exclusions-schedule`, `--exclusions-rearm`, `--exclusions-pr` and `--exclusions-issue` shape it |
 | `--sharing` / `--no-sharing` | sharing off | On the default branch, after the production deploy, run `opentide share push --changed` on the branch tip |
 | `--promotion` / `--no-promotion` | omit (keep the repository's setting) | Whether `opentide deploy` promotes rules; `--no-promotion` writes `[promotion] enabled = false` to `.opentide/configurations/deployment.toml` |
 | `--promotion-target` | omit (keep the repository's setting) | Status `deploy` promotes rules to; another status is written to the same `[promotion]` table |
@@ -282,6 +283,25 @@ A tenant that accepts both strategies is written by both deploy jobs ([Tenants t
 </Callout>
 
 Each option is recorded in the `regenerate with` line of the generated header, and a regenerate keeps it, as `--prune` is kept (`keeping --drift-strategy PREVIEW … from .github/workflows/opentide.yml`): a flag given again replaces its value, `--no-drift-fix-pr` and `--drift-issue` turn those two back, and `--no-drift` followed by `--drift` starts over with the defaults. A default value is not recorded.
+
+### Nightly exclusions
+
+An [exclusion](../concepts/platforms.md#exclusions) that expired keeps applying on a tenant until the rule is deployed again, and no push happens on the day it ends. `setup ci --exclusions` adds the nightly job `opentide-exclusions`, which runs [`opentide exclusions hygiene`](../../cli/exclusions.md) on the default branch:
+
+1. **Re-arm**: the stale targets are deployed from the branch's tip (`--rearm`), and the deployment state is committed back as the production job does.
+2. **Warn**: one issue labelled `opentide-exclusions` lists, by owner, the entries about to expire, those further away than `max_lifetime`, and the targets that were not deployed. It is updated by each run and closed when nothing is left.
+3. **Clean up**: one pull request on `opentide/exclusions-expired` removes the expired entries. A person merges it, or renews an entry instead.
+4. **Report**: the Markdown report is the job summary, kept with the `--json` document as an artifact. The job fails when a target could not be deployed.
+
+| Provider | Where | Schedule | Issue and pull request |
+|----------|-------|----------|------------------------|
+| GitHub | `.github/workflows/opentide-exclusions.yml`, `schedule` and `workflow_dispatch`, `environment: production`, in the production job's concurrency group | `30 0 * * *` (UTC) | `gh`, with the workflow's token |
+| Azure | `opentide-exclusions.yml`, a `schedules` entry; a deployment job on the `production` environment | `30 0 * * *` (UTC) | no issue (the run fails while something needs a person); the pull request through the Azure DevOps API with `System.AccessToken` |
+| GitLab | an `opentide-exclusions` job in `.gitlab-ci.yml`, in the production deploy's `resource_group` | a pipeline schedule you create with the variable `OPENTIDE_EXCLUSIONS=true` | the GitLab API with the CI/CD variable `OPENTIDE_EXCLUSIONS_TOKEN` (`api`, and `write_repository` for the merge request) |
+
+The job deploys with the production credentials. A required reviewer on the `production` environment makes a person approve each run, and an expired exclusion keeps applying until they do. With `--no-exclusions-rearm` the job holds no credential, environment or lock and only reports. On GitHub, the clean-up pull request needs the repository setting *Allow GitHub Actions to create and approve pull requests*, and one opened with `GITHUB_TOKEN` starts no workflow.
+
+Each option is recorded in the `regenerate with` line of the generated header, and a regenerate keeps it.
 
 ### Your own jobs: the user-owned region
 

@@ -32,7 +32,10 @@ pub const ROOT_HEADINGS: &[(&str, &[&str])] = &[
             "validate", "query", "lint", "info", "new", "generate", "rules",
         ],
     ),
-    ("Ship", &["deploy", "drift", "backtest", "share"]),
+    (
+        "Ship",
+        &["deploy", "drift", "exclusions", "backtest", "share"],
+    ),
     ("Workspace", &["setup", "doctor", "migrate", "sync", "tui"]),
     (
         "Agents and integrations",
@@ -198,9 +201,9 @@ mod tests {
         };
         assert!(at("Usage: opentide [OPTIONS] <COMMAND>") < at("\nOptions:\n"));
         assert!(at("\nOptions:\n") < at("\nAuthor:\n"));
-        assert!(at("\nAuthor:\n  validate  Validate objects and queries\n") < at("\nShip:\n"));
+        assert!(at("\nAuthor:\n  validate    Validate objects and queries\n") < at("\nShip:\n"));
         assert!(
-            at("\nShip:\n  deploy    Deploy rules to platform tenants\n") < at("\nWorkspace:\n")
+            at("\nShip:\n  deploy      Deploy rules to platform tenants\n") < at("\nWorkspace:\n")
         );
         assert!(at("\nWorkspace:\n") < at("\nAgents and integrations:\n"));
         assert!(at("\nAgents and integrations:\n") < at("\nExamples:\n"));

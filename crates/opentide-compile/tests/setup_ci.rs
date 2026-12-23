@@ -78,6 +78,8 @@ fn options(inputs: &toml::Table) -> Options {
             .get("drift")
             .is_some_and(|value| value.as_bool().unwrap()),
         drift_options: opentide_compile::ci::DriftOptions::default(),
+        exclusions: false,
+        exclusions_options: opentide_compile::ci::ExclusionsOptions::default(),
         // On, as for a new pipeline, with no platform that can backtest: the
         // recorded pipelines are today's, byte for byte (#3662).
         backtest: true,

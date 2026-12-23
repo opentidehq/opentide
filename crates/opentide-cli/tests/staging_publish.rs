@@ -47,6 +47,8 @@ fn options() -> Options {
         prune: true,
         drift: false,
         drift_options: DriftOptions::default(),
+        exclusions: false,
+        exclusions_options: opentide_compile::ci::ExclusionsOptions::default(),
         backtest: false,
         backtest_platforms: Vec::new(),
         backtest_credentials: IndexMap::new(),

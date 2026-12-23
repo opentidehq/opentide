@@ -104,6 +104,10 @@ pub struct Args {
     /// (`drift.toml`'s `inflight_max_age`, [`inflight::DEFAULT_MAX_AGE`] unless
     /// it sets one).
     pub inflight_max_age: Option<u32>,
+    /// Only these (platform, tenant, rule uuid) rules; every rule when
+    /// empty. No option spells it: `opentide exclusions hygiene` narrows the
+    /// read before a re-arm with it.
+    pub only: Vec<(String, String, String)>,
 }
 
 /// What the command reads besides its arguments.
@@ -919,6 +923,10 @@ fn on_platforms(platforms: &[String], rule: &Expected) -> bool {
 fn in_scope(args: &Args, platforms: &[String], rule: &Expected) -> bool {
     (args.tenants.is_empty() || args.tenants.contains(&rule.tenant))
         && on_platforms(platforms, rule)
+        && (args.only.is_empty()
+            || args.only.iter().any(|(platform, tenant, uuid)| {
+                *platform == rule.platform && *tenant == rule.tenant && *uuid == rule.uuid
+            }))
 }
 
 /// `platforms` without a repeat, in the order first given.
@@ -2173,6 +2181,7 @@ mod policy_tests {
         assert_eq!(max_age(&args, &policy("inflight_max_age = 1")), 1);
         let own = Args {
             inflight_max_age: Some(3),
+            only: Vec::new(),
             ..Args::default()
         };
         assert_eq!(max_age(&own, &policy("inflight_max_age = 7")), 3);

@@ -23,7 +23,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | Key | Type | Meaning |
 |-----|------|---------|
 | `ok` | bool | `false` when the command failed |
-| `status` | str | `completed`, `passed`, `issues`, `skipped` or `failed`; `drift fix` also reports `planned` for a dry run |
+| `status` | str | `completed`, `passed`, `issues`, `skipped` or `failed`; `drift fix` also reports `planned` for a dry run; `exclusions hygiene` reports `passed`, `stale`, `rearm_failed` or `error` |
 | `message` | str | The outcome in one sentence |
 | `error` | str | On every non-zero exit: the error message, as a string (the `message` unless the command names a more specific error) |
 | `warnings` | list[str] | Present when the command has warnings |
@@ -63,6 +63,9 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `deploy_bulk_refused` | 2 | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to ([Bulk changes](./deploy.md#bulk-changes)); `bulk` names each tenant, its count and the limit |
 | `deploy_unverified` | 1 | `deploy --strict`: a rule the run wrote is not held by its tenant as sent after the verification window; `differences` on its row names the fields ([Verification](./deploy.md#verification)). Without `--strict` it is a warning |
 | `verify_unreadable` | 1 | `deploy --strict`: a rule the run wrote could not be read back, and none was found different |
+| `exclusions_stale` | 1 | `exclusions hygiene` without `--rearm`: a tenant holds other exclusions than apply today ([exclusions](./exclusions.md#exit-codes)) |
+| `exclusions_rearm_failed` | 1 | `exclusions hygiene --rearm`: at least one target was not deployed again |
+| `exclusions_record_unreadable` | 2 | `exclusions hygiene`: a file of `.opentide/states/exclusions/` does not read, so nothing is judged |
 | `drift_found` | 1 | `drift`: at least one object on a tenant differs from what the next deploy would send ([drift](./drift.md#exit-codes)); `--allow-drift` exits `0` |
 | `drift_incomplete` | 1 | `drift`: no drift was found, but some objects could not be read back; `drift fix`: some objects could not be read, so they were neither compared nor fixed |
 | `drift_unresolved` | 1 | `drift fix`: some findings had no direction, conflicted, held a value the repository cannot express, or are in a state 1.0 only reports ([drift fix](./drift.md#exit-codes)) |

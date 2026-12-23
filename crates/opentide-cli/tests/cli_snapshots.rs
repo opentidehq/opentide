@@ -110,7 +110,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "setup.skills.show",
             "setup.vscode",
         ],
-        97,
+        103,
     ),
     // Dry runs, and sends to tenants served from cassettes; `drift` and
     // `backtest`, whose cases all stop before a tenant answers (#3477, #3647).
@@ -124,8 +124,9 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "drift",
             "drift.fix",
             "backtest",
+            "exclusions.hygiene",
         ],
-        142,
+        148,
     ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and

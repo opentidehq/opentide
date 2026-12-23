@@ -15299,6 +15299,112 @@ exit: 0
     {
       "arguments": [],
       "deprecated": false,
+      "example": null,
+      "group": true,
+      "help": "Keep the rules' exclusions current on the tenants",
+      "name": "exclusions",
+      "options": [],
+      "output_schema": null,
+      "path": "exclusions",
+      "runs_alone": false,
+      "subcommands": [
+        "hygiene"
+      ],
+      "summary": "Keep the rules' exclusions current on the tenants"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide exclusions hygiene",
+      "group": false,
+      "help": "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. Without both it\nwrites nothing. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
+      "name": "hygiene",
+      "options": [
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--rearm"
+          ],
+          "help": "Deploy every rule whose applied exclusions are stale (RELEASE; no create, delete or promotion)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "rearm",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--allow-bulk"
+          ],
+          "help": "Let --rearm change more than max_changed_rules rules on a tenant",
+          "is_flag": true,
+          "multiple": false,
+          "name": "allow_bulk",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--remove-expired"
+          ],
+          "help": "Delete the expired entries from the rule files and exclusions.toml",
+          "is_flag": true,
+          "multiple": false,
+          "name": "remove_expired",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--format"
+          ],
+          "help": "Report format: text, markdown (an issue's body) or json (the report alone)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "format",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--output"
+          ],
+          "help": "Write the --format report to this file instead of stdout",
+          "is_flag": false,
+          "multiple": false,
+          "name": "output",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": null,
+      "path": "exclusions hygiene",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Find expired exclusions, re-arm the tenants and clean up the files"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
       "example": "opentide backtest --changed --plan",
       "group": false,
       "help": "Count the alerts a rule would raise over a past window and hold it to its budget\n\nReplays each rule on the tenants its release would deploy it to, over whole UTC days, and counts the alerts it would have raised, not the rows its query returns. Nothing is written to a tenant. --plan prints what would be measured with no tenant. Exits 1 when a result is at error level, and 2 on a usage error or a backtest.toml that fails validation.",
@@ -16817,6 +16923,89 @@ exit: 0
           "default": null,
           "envvars": [],
           "flags": [
+            "--exclusions"
+          ],
+          "help": "Add the nightly exclusions job: opentide exclusions hygiene on a schedule, which re-arms what expired, keeps an issue and opens the clean-up pull request (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-schedule"
+          ],
+          "help": "With --exclusions, the cron (five fields, UTC) the nightly job starts on (default: 30 0 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_schedule",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-rearm"
+          ],
+          "help": "The exclusions job deploys what is stale with the production credentials (the default, unless the existing pipeline records --no-exclusions-rearm); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_rearm",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-rearm"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-pr"
+          ],
+          "help": "The exclusions job opens a pull request that removes the expired entries (the default, unless the existing pipeline records --no-exclusions-pr); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_pr",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-pr"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-issue"
+          ],
+          "help": "The exclusions job keeps one issue while an entry or a target needs a person (the default, unless the existing pipeline records --no-exclusions-issue; Azure Pipelines has no issue); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_issue",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-issue"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
             "--default-branch"
           ],
           "help": "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)",
@@ -17760,6 +17949,89 @@ exit: 0
           "required": false,
           "secondary_flags": [
             "--no-drift-fix-pr"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions"
+          ],
+          "help": "Add the nightly exclusions job: opentide exclusions hygiene on a schedule, which re-arms what expired, keeps an issue and opens the clean-up pull request (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-schedule"
+          ],
+          "help": "With --exclusions, the cron (five fields, UTC) the nightly job starts on (default: 30 0 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_schedule",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-rearm"
+          ],
+          "help": "The exclusions job deploys what is stale with the production credentials (the default, unless the existing pipeline records --no-exclusions-rearm); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_rearm",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-rearm"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-pr"
+          ],
+          "help": "The exclusions job opens a pull request that removes the expired entries (the default, unless the existing pipeline records --no-exclusions-pr); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_pr",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-pr"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-issue"
+          ],
+          "help": "The exclusions job keeps one issue while an entry or a target needs a person (the default, unless the existing pipeline records --no-exclusions-issue; Azure Pipelines has no issue); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_issue",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-issue"
           ],
           "type": "boolean"
         },
@@ -19328,15 +19600,15 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "68 commands",
+  "message": "70 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 68,
-    "groups": 17
+    "commands": 70,
+    "groups": 18
   },
   "version": "0.28.1"
 }

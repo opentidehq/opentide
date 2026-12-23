@@ -15,7 +15,7 @@ readme = "../COMPONENT.md"
 workspace = true
 
 [dependencies]
-opentide-core = { workspace = true, features = ["shell"] }
+opentide-core = { workspace = true, features = ["digest", "shell"] }
 # `kql_string`, the one KQL string literal writer (#2920).
 opentide-kql.workspace = true
 # `syntax_tree`: the Splunk risk-index read of the backtest's unsupported kinds (#3716).

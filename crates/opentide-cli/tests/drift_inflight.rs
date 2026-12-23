@@ -521,6 +521,7 @@ fn inflight_max_age_decides_which_shard_is_stale_by_whole_days() {
         rewrite(ws.path(), &written(days, hours));
         let args = Args {
             inflight_max_age: max_age,
+            only: Vec::new(),
             ..Args::default()
         };
         let found = run(ws.path(), &held, &args);
@@ -816,6 +817,7 @@ fn the_policys_inflight_max_age_decides_which_shard_is_stale() {
         }
         let args = Args {
             inflight_max_age: args_max,
+            only: Vec::new(),
             ..Args::default()
         };
         let found = run(ws.path(), &held, &args);

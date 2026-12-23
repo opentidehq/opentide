@@ -12,6 +12,12 @@
 //! expressions `${{ }}`. The commands and conditions the jobs share are
 //! built here once, so every provider runs the same ones.
 
+mod exclusions;
+pub use exclusions::{
+    EXCLUSIONS_BRANCH, EXCLUSIONS_CRON, EXCLUSIONS_LABEL, EXCLUSIONS_MARKDOWN, EXCLUSIONS_PR_TITLE,
+    EXCLUSIONS_TITLE, ExclusionsOptions, exclusions, exclusions_flags, exclusions_options,
+};
+
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
@@ -233,6 +239,13 @@ pub struct Options {
     /// `--drift-issue`, `--drift-fix-pr`); read only with [`Self::drift`].
     /// Each non-default value is recorded in the header.
     pub drift_options: DriftOptions,
+    /// The nightly exclusions job (`--exclusions`, [`render_exclusions`]; on
+    /// GitLab, a job of the pipeline that only a schedule setting
+    /// `OPENTIDE_EXCLUSIONS` starts).
+    pub exclusions: bool,
+    /// What the exclusions job does and when (`--exclusions-*`); read only
+    /// with [`Self::exclusions`].
+    pub exclusions_options: ExclusionsOptions,
     /// The backtest step (`--backtest`): one step per platform of
     /// [`Options::backtest_platforms`] that the repository enables, which
     /// runs `opentide backtest --changed` on pull requests ([`backtest_command`]).
@@ -783,6 +796,37 @@ fn indent_lines(text: &str, by: usize) -> String {
         .join("\n")
 }
 
+/// The exclusions pipeline's file, when `options` ask for it
+/// (`--exclusions`) and the provider keeps it in a file of its own: its path
+/// and its text. `None` without `--exclusions`, and on GitLab, whose job is
+/// in the pipeline [`render`] writes.
+///
+/// # Errors
+///
+/// A template that does not render.
+pub fn render_exclusions(options: &Options) -> Result<Option<(&'static str, String)>, RenderError> {
+    let (Some(path), Some(template)) = (
+        options.provider.exclusions_path(),
+        options.provider.exclusions_template(),
+    ) else {
+        return Ok(None);
+    };
+    if !options.exclusions {
+        return Ok(None);
+    }
+    let env = environment_from(&SOURCES);
+    let fail = |source| RenderError {
+        provider: options.provider.name(),
+        source,
+    };
+    let text = env
+        .get_template(template)
+        .map_err(fail)?
+        .render(values(options))
+        .map_err(fail)?;
+    Ok(Some((path, format!("{}\n", text.trim_end_matches('\n')))))
+}
+
 /// The nightly drift pipeline's file, when `options` ask for it
 /// (`--drift`) and the provider keeps it in a file of its own: its path and
 /// its text. `None` without `--drift`, and on GitLab, whose drift job is
@@ -912,7 +956,15 @@ fn environment_from(sources: &'static [(&'static str, String)]) -> Environment<'
     env
 }
 
-const TEMPLATES: [(&str, &str); 8] = [
+const TEMPLATES: [(&str, &str); 10] = [
+    (
+        "exclusions-github.yml.j2",
+        include_str!("templates/exclusions-github.yml.j2"),
+    ),
+    (
+        "exclusions-azure.yml.j2",
+        include_str!("templates/exclusions-azure.yml.j2"),
+    ),
     (
         "cleanup-github.yml.j2",
         include_str!("templates/cleanup-github.yml.j2"),
@@ -1946,6 +1998,17 @@ fn cleanup_header(options: &Options, names: &[String]) -> String {
     header
 }
 
+/// The first lines of the exclusions pipeline's own file.
+fn exclusions_header(options: &Options, names: &[String]) -> String {
+    let without_sharing = Options {
+        sharing_credentials: Vec::new(),
+        ..options.clone()
+    };
+    let mut header = header(&without_sharing, names);
+    header.push_str(&exclusions::header_notes(options));
+    header
+}
+
 /// Whether the header's `regenerate with` line of `text` holds `flag`.
 fn records(text: &str, flag: &str) -> bool {
     text.trim_start_matches('\u{feff}')
@@ -1993,6 +2056,7 @@ fn header(options: &Options, names: &[String]) -> String {
         || options.app_token
         || !options.prune
         || options.drift
+        || options.exclusions
         || backtests
     {
         // Keep the flags through a regenerate: the line is what people run.
@@ -2010,6 +2074,10 @@ fn header(options: &Options, names: &[String]) -> String {
             header.push_str(" --drift");
             header.push_str(&drift_flags(&options.drift_options));
         }
+        if options.exclusions {
+            header.push_str(" --exclusions");
+            header.push_str(&exclusions::exclusions_flags(&options.exclusions_options));
+        }
         if backtests {
             header.push_str(" --backtest");
         }
@@ -2020,7 +2088,12 @@ fn header(options: &Options, names: &[String]) -> String {
         header.push_str(&format!(
             "# --drift: create a pipeline schedule on the default branch (CI/CD > Schedules) with the cron {} (UTC) and the variable OPENTIDE_DRIFT=true; any other schedule{} starts nothing.\n",
             shell_word(&drift.schedule),
-            if options.staging { " but the staging cleanup's" } else { "" }
+            match (options.staging, options.exclusions) {
+                (true, true) => " but the staging cleanup's and the exclusions job's",
+                (true, false) => " but the staging cleanup's",
+                (false, true) => " but the exclusions job's",
+                (false, false) => "",
+            }
         ));
         if drift.issue || drift.fix_pr {
             header.push_str(&format!(
@@ -2039,6 +2112,9 @@ fn header(options: &Options, names: &[String]) -> String {
                 }
             ));
         }
+    }
+    if options.exclusions && options.provider == Provider::GitLab {
+        header.push_str(&exclusions::header_notes(options));
     }
     if options.staging && options.provider == Provider::GitLab {
         header.push_str(&format!(
@@ -2122,7 +2198,11 @@ fn values(options: &Options) -> Value {
         "opentide generate docs --output {}",
         shell_word(&options.docs_output)
     )];
+    let exclusions_header = exclusions_header(options, &deploy_names);
     context! {
+        exclusions_header => exclusions_header,
+        ex => exclusions::values(options),
+        identity => "git config user.name \"github-actions[bot]\"\ngit config user.email \"github-actions[bot]@users.noreply.github.com\"",
         header => header,
         credentials => deploy_names,
         sharing_credentials => sharing_names(options),
@@ -2376,6 +2456,8 @@ mod tests {
             prune: true,
             drift: false,
             drift_options: DriftOptions::default(),
+            exclusions: false,
+            exclusions_options: ExclusionsOptions::default(),
             backtest: false,
             backtest_platforms: Vec::new(),
             backtest_credentials: IndexMap::new(),

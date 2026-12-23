@@ -8,7 +8,7 @@
 use opentide_compile::strategy::StatusStrategy;
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::OsFs;
-use opentide_workspace::state::exclusions::{self, Applied, Source};
+use opentide_workspace::state::exclusions::{self, Applied};
 
 use super::{RuleResult, Sender};
 use crate::commands::deploy_state::StateError;
@@ -43,22 +43,7 @@ impl Sender<'_, '_> {
             else {
                 return;
             };
-            compiled
-                .into_iter()
-                .map(|entry| Applied {
-                    digest: format!(
-                        "sha256:{}",
-                        opentide_core::text::sha256_hex(entry.content.as_bytes())
-                    ),
-                    expires: entry.expires,
-                    name: entry.name,
-                    source: if entry.workspace {
-                        Source::Workspace
-                    } else {
-                        Source::Rule
-                    },
-                })
-                .collect()
+            opentide_compile::exclusions::hygiene::applied(compiled)
         };
         self.write_record(result, (platform, tenant), applied);
     }
