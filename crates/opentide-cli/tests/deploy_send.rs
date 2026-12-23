@@ -6330,6 +6330,7 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
             .await;
         // The tenant holds no definition a marker could find (a rule with no
         // recorded id, or whose definition is lost, is looked up here).
+        graylog_reads_all(&server).await;
         wiremock::Mock::given(method("GET"))
             .and(path("/api/events/definitions/paginated"))
             .respond_with(
@@ -6403,6 +6404,23 @@ fn graylog_stand(rt: &tokio::runtime::Runtime, version: &str) -> wiremock::MockS
     server
 }
 
+/// The token may read every event definition: Graylog's own `404` for an id
+/// no definition has, which deploy reads before it lists the definitions.
+async fn graylog_reads_all(server: &wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    const UNKNOWN: &str = "000000000000000000000000";
+    wiremock::Mock::given(method("GET"))
+        .and(path(format!("/api/events/definitions/{UNKNOWN}")))
+        .respond_with(
+            wiremock::ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "type": "ApiError",
+                "message": format!("Event definition <{UNKNOWN}> doesn't exist"),
+            })),
+        )
+        .mount(server)
+        .await;
+}
+
 /// A whole listing of `definitions` in one page, as Graylog answers
 /// `GET /api/events/definitions/paginated` (recorded from 6.3.5 and 7.2.2:
 /// `crates/opentide-connectors/tests/fixtures/graylog/`).
@@ -6424,6 +6442,7 @@ fn graylog_page(definitions: &serde_json::Value) -> serde_json::Value {
 /// with no recorded id is looked up by its marker.
 async fn graylog_empty_listing(server: &wiremock::MockServer) {
     use wiremock::matchers::{method, path};
+    graylog_reads_all(server).await;
     wiremock::Mock::given(method("GET"))
         .and(path("/api/events/definitions/paginated"))
         .respond_with(
@@ -14725,6 +14744,7 @@ fn a_pull_requests_dry_run_plans_a_record_bound_rule_as_an_update() {
 /// listing holding `listed` (one page), and the query check.
 async fn graylog_adopt_mounts(server: &wiremock::MockServer, listed: serde_json::Value) {
     use wiremock::matchers::{method, path, query_param};
+    graylog_reads_all(server).await;
     wiremock::Mock::given(method("GET"))
         .and(path("/api/"))
         .respond_with(
@@ -14881,6 +14901,79 @@ fn graylog_a_pull_request_run_creates_a_new_rule_and_a_rerun_adopts_it() {
         "{results:?}"
     );
     assert_eq!(sent.result.exit, ExitCode::Success, "{stderr}");
+}
+
+/// Graylog lists only the definitions a token may read, 200 and an empty page
+/// to one that may read none (#4472). A rule with no recorded id then fails
+/// (`graylog_rule_lookup_failed`), naming the permission, and nothing is
+/// created: the tenant may hold a copy the token does not see.
+#[test]
+fn a_graylog_token_that_may_not_read_definitions_creates_no_rule() {
+    use wiremock::matchers::{method, path};
+    const UNKNOWN: &str = "000000000000000000000000";
+    let uuid = "00000000-0000-4000-8099-000000000472";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path(format!("/api/events/definitions/{UNKNOWN}")))
+            .respond_with(
+                wiremock::ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                    "type": "ApiError",
+                    "message": format!("Not authorized to access resource id <{UNKNOWN}>"),
+                })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"version": "7.2.2"})),
+            )
+            .mount(&server)
+            .await;
+        graylog_empty_listing(&server).await;
+        wiremock::Mock::given(method("POST"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(201)
+                    .set_body_json(serde_json::json!({"id": GRAYLOG_CREATED})),
+            )
+            .expect(0)
+            .mount(&server)
+            .await;
+    });
+    let ws = workspace(
+        "graylog",
+        "lab",
+        &format!("url = \"{}\"\ntoken = \"token\"\n", server.uri()),
+        &[(
+            "a.yaml",
+            rule(
+                "Failed logins",
+                uuid,
+                "Failed logins.",
+                &graylog_block("STAGING", "EventID:1"),
+            ),
+        )],
+    );
+    let args = Args {
+        strategies: vec!["PREVIEW".into()],
+        all: true,
+        platform: Some("graylog".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let env = Env::from_pairs(std::iter::empty::<(String, String)>());
+    let (sent, stderr) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    assert_eq!(sent.result.exit, ExitCode::Failure, "{stderr}");
+    let failed = rows(&sent);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].0, "failed", "{failed:?}");
+    assert!(stderr.contains("graylog_rule_lookup_failed"), "{stderr}");
+    assert!(stderr.contains("eventdefinitions:read"), "{stderr}");
 }
 
 /// A pull request run's GitHub Actions metadata (pull request 41), its event

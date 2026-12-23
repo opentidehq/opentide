@@ -1,0 +1,3 @@
+- **`doctor --live` fails a Graylog token that cannot read event definitions** ([#4472](https://github.com/opentidehq/opentide/issues/4472)). Graylog hides the definitions a token may not read instead of refusing, so such a token passed, and a deploy with it could create a rule twice.
+  - `opentide doctor --live` now passes only a token whose user holds `eventdefinitions:read` on every definition.
+  - `opentide deploy` checks the same before it creates a rule, and fails with `graylog_rule_lookup_failed` when it cannot. Graylog's `Event Definition Creator` role alone is not enough: add a role with `eventdefinitions:read`.
