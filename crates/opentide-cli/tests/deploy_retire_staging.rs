@@ -890,6 +890,23 @@ fn a_change_the_forge_did_not_answer_closes_once_stale() {
     .unwrap();
     commit_tip(ws.path());
     kept(ws.path(), &Args::default(), "inflight_max_age 90");
+    // So does one too large to subtract ("never stale").
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    std::fs::write(
+        ws.path().join(".opentide/configurations/drift.toml"),
+        "inflight_max_age = 9223372036854775807\n",
+    )
+    .unwrap();
+    commit_tip(ws.path());
+    kept(ws.path(), &Args::default(), "inflight_max_age i64::MAX");
+    // The event run names another change: no other change goes stale in it.
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let other = Args {
+        closed_unmerged: vec![99],
+        forge: Some("github".to_owned()),
+        ..Args::default()
+    };
+    kept(ws.path(), &other, "the event run names #99");
     // A recent run of the same change, on another rule, keeps it open.
     let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
     write_record(ws.path(), OTHER, "bbbbbbbbbbbbbbbbbbbbbbbb", false, "");

@@ -120,6 +120,7 @@ fn retire(ws: &Path, env: &[(String, String)]) -> Report {
             proxy: None,
             interrupted: &|| false,
             registry: &registry,
+            now: "2026-12-22T12:00:00Z".parse().unwrap(),
         },
     )
 }

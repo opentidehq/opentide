@@ -449,6 +449,15 @@ fn closed(
     }
 }
 
+/// The instant before which a change's newest run is stale: *days*
+/// (`inflight_max_age`) before *now*. An age too large to subtract, as
+/// "never stale" is written, is the earliest instant: nothing is older.
+fn stale_before(now: jiff::Timestamp, days: u64) -> jiff::Timestamp {
+    let seconds = i64::try_from(days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+    now.checked_sub(jiff::SignedDuration::from_secs(seconds))
+        .unwrap_or(jiff::Timestamp::MIN)
+}
+
 /// The newest `recorded_at` of every change any of *records* lists; a time
 /// that does not read counts as now, so it never goes stale.
 fn newest_runs(
@@ -663,9 +672,6 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
             format!("The drift policy is invalid: {invalid}"),
         )
     })?;
-    let max_age = jiff::SignedDuration::from_hours(
-        i64::try_from(policy.inflight_max_age().saturating_mul(24)).unwrap_or(i64::MAX),
-    );
     let retiring = Retiring {
         compile: owned.context(workspace.index()),
         rules: rules_of(&workspace),
@@ -674,7 +680,14 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
         numbers: &args.closed_unmerged,
         states: &states,
         newest: newest_runs(&records, cx.now),
-        stale_before: cx.now.checked_sub(max_age).unwrap_or(jiff::Timestamp::MIN),
+        // A change named on the command line is the event run's: no other
+        // change goes stale in it (staleness stands in for the forge on the
+        // schedule). An unread record already stops every delete.
+        stale_before: if args.closed_unmerged.is_empty() {
+            stale_before(cx.now, policy.inflight_max_age())
+        } else {
+            jiff::Timestamp::MIN
+        },
         derived: OnceCell::new(),
     };
     let mut tenants = Tenants {
@@ -1019,6 +1032,8 @@ fn tip_routes(
             .iter()
             .map(opentide_compile::plan::Tenant::from_config)
             .collect();
+        // As the generated pipelines' runs route it: they never pass
+        // `--wide`, which would take a rule of any status.
         let reached = opentide_compile::plan::rule_tenants(&routed, block, strategy, run, false);
         if reached.iter().any(|reached| reached.name == tenant) {
             return Ok(true);
@@ -1140,5 +1155,65 @@ impl Tenants<'_> {
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())?;
         Ok((opened, http))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_max_age_too_large_to_subtract_is_never_stale() {
+        let now: jiff::Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
+        assert_eq!(stale_before(now, u64::MAX), jiff::Timestamp::MIN);
+        assert_eq!(
+            stale_before(now, 9_223_372_036_854_775_807),
+            jiff::Timestamp::MIN
+        );
+        assert_eq!(
+            stale_before(now, 14),
+            "2026-12-08T12:00:00Z".parse().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_recorded_at_that_does_not_read_counts_as_now() {
+        use opentide_workspace::MemoryFs;
+        use opentide_workspace::state::shard::ExternalId;
+        let now: jiff::Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
+        let mut record = DeploymentRecord::load(
+            &MemoryFs::new(),
+            Path::new("/ws"),
+            "00000000-0000-4000-8003-000000000041",
+        )
+        .unwrap();
+        let change = |number: u64, recorded_at: &str| Change {
+            forge: Forge::GitHub,
+            number,
+            url: format!("https://example.test/{number}"),
+            version: Some(1),
+            recorded_at: recorded_at.to_owned(),
+            merged: false,
+        };
+        for (tenant, held) in [
+            ("a", change(41, "not a time")),
+            ("b", change(42, "2026-11-01T10:15:00Z")),
+            ("c", change(42, "2026-11-02T10:15:00+00:00")),
+        ] {
+            record
+                .bind(
+                    "graylog",
+                    tenant,
+                    &ExternalId::Text("0123456789abcdef01234567".into()),
+                    held,
+                )
+                .unwrap();
+        }
+        let newest = newest_runs(&[record], now);
+        assert_eq!(newest[&(Forge::GitHub, 41)], now);
+        assert_eq!(
+            newest[&(Forge::GitHub, 42)],
+            "2026-11-02T10:15:00Z".parse().unwrap()
+        );
     }
 }
