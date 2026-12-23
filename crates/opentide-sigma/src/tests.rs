@@ -3222,3 +3222,240 @@ fn a_message_says_to_remove_the_tag_that_types_a_quoted_value() {
         "`2024-01-31 10:00:00` is a date to YAML, and Sigma compares no date: quote it to match the text"
     );
 }
+
+/// Every check reads the text YAML loads: a block scalar without its indentation, folded where it
+/// folds, with the last line breaks its header keeps, and a quoted or a plain scalar's lines
+/// folded. What PyYAML loads is on the right, a line break as the message writes it.
+#[test]
+fn a_value_s_text_is_the_one_yaml_loads() {
+    for (value, loaded) in [
+        ("|-\n  a", "a"),
+        ("|\n  a\n", "a\\n"),
+        ("|\n  a", "a"),
+        (">\n  a\n  b\n", "a b\\n"),
+        (">-\n  a\n\n\n  b\n", "a\\n\\nb"),
+        (">-\n  a\n    b\n  c\n", "a\\n  b\\nc"),
+        (">-\n  a\n\n    b\n", "a\\n\\n  b"),
+        (">-\n  a\n  \tb\n", "a\\n\tb"),
+        ("|-\n  a\n  b\n", "a\\nb"),
+        ("|-\n  a\n\n    b\n", "a\\n\\n  b"),
+        ("|+\n  a\n\n\n", "a\\n\\n\\n"),
+        ("|+\n  a", "a"),
+        ("|\n  a\n\n\n", "a\\n"),
+        ("|-\n  a\n\n", "a"),
+        ("|2-\n    a\n", "  a"),
+        ("|1\n  a\n", " a\\n"),
+        ("|-2\n   a\n", " a"),
+        ("|-\n\n  a\n", "\\na"),
+        ("|-\r\n  a\r\n  b\r\n", "a\\nb"),
+        ("|\r  a\r", "a\\n"),
+        ("|-\n  a\n     \n", "a\\n   "),
+        ("|-\n  a\n     ", "a\\n   "),
+        ("|\n  a\n     ", "a\\n   "),
+        ("|\n  a\n ", "a\\n"),
+        ("|- # c\n  a  \n", "a  "),
+        // Blank lines alone: `+` keeps their breaks, and blanks past the indentation are text.
+        ("|+\n\n\n", "\\n\\n"),
+        (">+ # c\n  \n", "\\n"),
+        ("|2\n     \n", "   \\n"),
+        ("|\n\n\n", ""),
+        // What follows it is no part of it.
+        ("|+\n\nauthor: x\n", "\\n"),
+        ("|+\n\n# c\nauthor: x\n", "\\n"),
+        ("|-", ""),
+        ("'a\n  b'", "a b"),
+        ("'a  \n\n \n  b  c'", "a\\n\\nb  c"),
+        ("'a\n  '", "a "),
+        ("' a\n  \\\n  ''b'", " a \\ 'b"),
+        ("\"a\n  b\"", "a b"),
+        ("\"a \\\n  b\"", "a b"),
+        ("\"a\\\n\n  b\"", "a\\nb"),
+        ("\"a\\ \n  b\\\\\n  c\"", "a  b\\ c"),
+        ("\"a\\n\n  b\\t\"", "a\\n b\t"),
+        ("a\n  b", "a b"),
+        ("a\n\n  b\\\n  c", "a\\nb\\ c"),
+        ("'a\r\n  b\r  c'", "a b c"),
+        ("'a \t b\n  c'", "a \t b c"),
+        ("\"é\n  b\"", "é b"),
+    ] {
+        let source = format!("{}level: {value}", search_rule("\n    a: b"));
+        let message = one_type_error_at(&source);
+        let shown = message
+            .strip_prefix("`level` is `")
+            .and_then(|rest| rest.split_once("`, which is not one of"))
+            .map(|(text, _)| text);
+        assert_eq!(shown, Some(loaded), "{value:?}");
+    }
+    // The digit of a header counts from the mapping or the sequence the scalar is in.
+    for (tags, loaded) in [
+        ("\n  - |1-\n    x", " x"),
+        ("\n  - |2-\n    x", "x"),
+        ("\n- |1-\n  x", " x"),
+        (" &a\n  - &b |1-\n    x", " x"),
+        ("\n  - y.z\n  - |1-\n    x", " x"),
+    ] {
+        let source = format!("{}tags:{tags}\n", search_rule("\n    a: b"));
+        let message = one_type_error_at(&source);
+        assert_eq!(
+            message,
+            format!("the tag `{loaded}` has no namespace (`namespace.name`)"),
+            "{tags:?}"
+        );
+    }
+}
+
+/// A byte-order mark takes no column of the line a header's digit counts from.
+#[test]
+fn a_byte_order_mark_is_no_indentation() {
+    let source = format!("\u{FEFF}level: |1-\n   high\n{}", search_rule("\n    a: b"));
+    assert!(one_type_error_at(&source).starts_with("`level` is `  high`, "));
+}
+
+/// A block scalar with a wrong value is reported, from its header to its last line of text, and
+/// the message is on one line.
+#[test]
+fn a_wrong_block_scalar_is_reported_whole() {
+    let rule = search_rule("\n    a: b");
+    for (source, block) in [
+        (
+            format!("{rule}related:\n  - id: |-\n      1234\n    type: derived\n"),
+            "|-\n      1234",
+        ),
+        (
+            format!("{rule}level: |-\n  severe\nauthor: x\n"),
+            "|-\n  severe",
+        ),
+        (format!("{rule}id: |-\n  1234\nauthor: x\n"), "|-\n  1234"),
+        (format!("{rule}date: |-\n  soon\nauthor: x\n"), "|-\n  soon"),
+        (
+            search_rule("\n    a|cidr: |-\n      10.0.0.300/8"),
+            "|-\n      10.0.0.300/8",
+        ),
+    ] {
+        let found = crate::findings(&source, Dialect::Standard);
+        assert_eq!(found.len(), 1, "{source:?}: {found:?}");
+        let span = found[0].span;
+        assert_eq!(source.get(span.start..span.end), Some(block));
+    }
+    let product = rule.replace("product: windows", "product: |\n    windows");
+    let decimal = search_rule("\n    a|gte: !!float |\n      1.5");
+    for (source, message) in [
+        (product, "`windows\\n` is not a HarfangLab product"),
+        (
+            decimal,
+            "HarfangLab's tenant refuses a decimal with `gte`: `1.5\\n`",
+        ),
+    ] {
+        let found = crate::findings(&source, Dialect::HarfangLab);
+        assert!(
+            found.iter().any(|f| f.message.starts_with(message)),
+            "{found:?}"
+        );
+        assert!(found.iter().all(|f| !f.message.contains('\n')), "{found:?}");
+    }
+}
+
+/// `!` on a block scalar of blank lines alone: a line break is text, and nothing is null.
+#[test]
+fn a_block_scalar_of_line_breaks_is_text() {
+    for (value, text) in [
+        ("! |+\n", true),
+        ("! |+\n\n", true),
+        ("! |3\n         ", true),
+        ("! |\n\n", false),
+        ("! |-", false),
+    ] {
+        let source = format!("{}custom: 1\n", search_rule("\n    a: b"))
+            .replace("a: b\n", &format!("a|contains: {value}\n"));
+        let codes = refused(&source, Dialect::Standard);
+        assert_eq!(codes.is_empty(), text, "{source:?}: {codes:?}");
+    }
+}
+
+/// A date and a time with one line break between them is a time; with an empty line between them
+/// the text has a line break, which makes it a string, `!` or not.
+#[test]
+fn a_time_over_two_lines_is_one_and_over_three_is_text() {
+    for tag in ["", "! ", "!<!> ", "! &z "] {
+        for (br, text) in [
+            ("\n      ", false),
+            ("\r\n      ", false),
+            ("\r      ", false),
+            ("\n\n      ", true),
+            ("\r\n\r\n      ", true),
+            ("\r\r      ", true),
+        ] {
+            // No calendar has the first: a time YAML cannot load, and a string like any other.
+            for date in ["2000-12-32", "2000-12-31"] {
+                let source = search_rule(&format!("\n    a: {tag}{date}{br}10:00:00"));
+                let codes: Vec<_> = refused(&source, Dialect::Standard);
+                assert_eq!(codes.is_empty(), text, "{source:?}: {codes:?}");
+            }
+        }
+    }
+}
+
+/// The message of the one error of `source`, a `sigma_attribute_type`.
+#[track_caller]
+fn one_type_error_at(source: &str) -> String {
+    let errors: Vec<_> = crate::findings(source, Dialect::Standard)
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{source:?}: {errors:?}");
+    assert_eq!(errors[0].code, codes::SIGMA_ATTRIBUTE_TYPE);
+    errors[0].message.clone()
+}
+
+/// A value written as a block scalar is the value, whatever the check: its indentation is no part
+/// of it, and the line break `|` keeps is.
+#[test]
+fn a_block_scalar_is_checked_as_the_quoted_value_it_loads_as() {
+    const ID: &str = "929a690e-bef0-4204-a928-ef5e620d6fcc";
+    let rule = search_rule("\n    a: b");
+    let top = |line: &str, value: &str| format!("{rule}{line}: |-\n      {value}\n");
+    let titled = |chars: usize| {
+        rule.replace(
+            "title: t",
+            &format!("title: |-\n      {}", "é".repeat(chars)),
+        )
+    };
+    for source in [
+        top("id", ID),
+        top("level", "high"),
+        top("status", "test"),
+        top("date", "2024-01-31"),
+        format!("{rule}tags:\n  - |-\n    attack.t1059\n"),
+        format!("{rule}related:\n  - id: |-\n      {ID}\n    type: |-\n      derived\n"),
+        titled(256),
+        rule.replace("product: windows", "product: |-\n    windows"),
+        search_rule("\n    a|cidr: |-\n      10.0.0.0/8"),
+        search_rule("\n    a|cidr: >-\n      10.0.0.0/8"),
+        search_rule("\n    a|cidr: |2-\n      10.0.0.0/8"),
+        search_rule("\n    - a|cidr: |2-\n        10.0.0.0/8"),
+        search_rule("\n    a|cidr:\n      - |-\n        10.0.0.0/8\n      - fe80::/10"),
+        search_rule("\n    a|re: |-\n      ^a$"),
+    ] {
+        assert_eq!(found_at(&source, Dialect::Standard), [], "{source}");
+    }
+    assert_eq!(
+        one_type_error_at(&titled(257)),
+        "`title` is longer than 256 characters"
+    );
+    // The line break is in the value.
+    let source = search_rule("\n    a|cidr: |\n      10.0.0.0/8");
+    let messages: Vec<String> = crate::findings(&source, Dialect::Standard)
+        .into_iter()
+        .map(|f| f.message)
+        .collect();
+    assert_eq!(messages, [r"`10.0.0.0/8\n` is not an IPv4 or IPv6 network"]);
+    // A correlation's.
+    let correlation = |kind: &str, span: &str| {
+        format!(
+            "title: r\nname: r\n{}---\ntitle: c\ncorrelation:\n  type: {kind}\n  rules: [r]\n  group-by: [u]\n  timespan: {span}\n  condition:\n    gte: 5\n",
+            rule.replace("title: t\n", "")
+        )
+    };
+    let source = correlation("|-\n    event_count", ">-\n    5m");
+    assert_eq!(refused(&source, Dialect::Standard), [], "{source}");
+}
