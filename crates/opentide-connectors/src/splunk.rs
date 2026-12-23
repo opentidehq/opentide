@@ -1910,29 +1910,36 @@ fn left_by_cleanup(
     old: &str,
 ) -> Option<DeployWarning> {
     let tenant = cx.tenant.label.tenant.trim();
-    match cleanup {
-        RenameCleanup::All => None,
-        RenameCleanup::Nothing { own } if own.as_deref() == Some(old) => Some(
-            // Said, not raised: the staging cleanup deletes it.
-            DeployWarning::new(
-                RENAMED_KEPT,
-                format!(
-                    "saved search {old:?}, an earlier name of rule {uuid} that this change \
-                     recorded on tenant {tenant:?}, was not deleted: it moves to the inflight \
-                     id record's duplicates, which the staging cleanup deletes"
-                ),
-            )
-            .unraised(),
-        ),
-        RenameCleanup::Nothing { .. } => Some(DeployWarning::new(
+    let kept = |why: &str| {
+        DeployWarning::new(
             opentide_compile::state_plan::SHARD_KEPT,
             format!(
                 "saved search {old:?} holds rule {uuid} under an earlier name on tenant \
-                 {tenant:?}, which accepts RELEASE, and this run cannot persist state, so it \
-                 was not deleted. The production run (--strategy RELEASE on the default branch) \
-                 deletes it after merge."
+                 {tenant:?}{why}, and this run cannot persist state, so it was not deleted. The \
+                 production run (--strategy RELEASE on the default branch) deletes it after merge."
             ),
-        )),
+        )
+    };
+    match cleanup {
+        RenameCleanup::All => None,
+        RenameCleanup::Nothing { own } | RenameCleanup::NothingShared { own, .. }
+            if own.as_deref() == Some(old) =>
+        {
+            Some(
+                // Said, not raised: the staging cleanup deletes it.
+                DeployWarning::new(
+                    RENAMED_KEPT,
+                    format!(
+                        "saved search {old:?}, an earlier name of rule {uuid} that this change \
+                     recorded on tenant {tenant:?}, was not deleted: it moves to the inflight \
+                     id record's duplicates, which the staging cleanup deletes"
+                    ),
+                )
+                .unraised(),
+            )
+        }
+        RenameCleanup::Nothing { .. } => Some(kept(", which accepts RELEASE")),
+        RenameCleanup::NothingShared { shared, .. } => Some(kept(&format!(" ({shared})"))),
         RenameCleanup::Only { name } if name.as_deref() == Some(old) => None,
         RenameCleanup::Only { .. } => Some(DeployWarning::new(
             RENAMED_KEPT,

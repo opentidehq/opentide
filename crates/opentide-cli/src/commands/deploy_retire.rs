@@ -921,7 +921,7 @@ fn state_bindings(
                 search.records,
             ) {
                 Ok(Some(id)) => seen_binding(
-                    (search.workspace, orphan, record, change),
+                    (search, orphan, record, change),
                     (platform, &tenant, tables),
                     id,
                 )?,
@@ -934,14 +934,16 @@ fn state_bindings(
 }
 
 /// Which binding *id*, the one the run sees for *orphan* (of the workspace
-/// at *root*) on *tenant* of *platform*, is: the shard's, when the shard is evidence of the orphan and
+/// of *search*) on *tenant* of *platform*, is: the shard's, when the shard is evidence of the orphan and
 /// binds it; else the record's (the shard's when the shard binds the same
 /// id, since row 3c keeps that one), with no binding when a change other
-/// than *change* holds it too. `None` when neither is the run's to retire: a
+/// than *change* holds it too. A binding the shard holds for another tenant of
+/// the same backend, which production deploys to, is read as *tenant*'s when it
+/// is the one *id* reaches ([`super::deploy_send::reached_shard`]). `None` when neither is the run's to retire: a
 /// shard binding of a rule found by its record alone.
 fn seen_binding(
-    (workspace, orphan, record, change): (
-        &Workspace,
+    (search, orphan, record, change): (
+        &Search<'_>,
         &Orphan,
         Option<&DeploymentRecord>,
         Option<ChangeId>,
@@ -962,26 +964,51 @@ fn seen_binding(
         return Some(Ok((id, None)));
     }
     // A rule found by its record alone may still be in the shard.
+    let (workspace, config) = (search.workspace, &search.owned.config);
     let shard = deploy_state::Shard::load(workspace.fs().as_ref(), workspace.root(), &orphan.uuid)
         .ok()
-        .filter(|shard| shard.exists);
+        .filter(|shard| shard.exists)
+        .map(|shard| {
+            super::deploy_send::reached_shard(
+                shard,
+                workspace,
+                (config, search.env),
+                (platform, tenant),
+                search.records,
+            )
+        });
     // The shard binds the same id: the binding production deploys, which
-    // row 3c keeps on a tenant that accepts RELEASE. On a PREVIEW-only tenant
-    // row 3c does not apply: the run deletes through the shard's binding and,
-    // unable to persist state, leaves it bound (the legacy rule), as for a
-    // shard orphan its diff shows.
+    // row 3c keeps on a tenant that accepts RELEASE, or whose backend another
+    // that does shares. On any other PREVIEW-only tenant row 3c does not
+    // apply: the run deletes through the shard's binding and, unable to
+    // persist state, leaves it bound (the legacy rule), as for a shard orphan
+    // its diff shows.
     if shard.as_ref().and_then(|shard| shard.get(platform, tenant)) == Some(id.as_str()) {
         return Some(Ok((id, Some(Binding::Shard))));
     }
     // Row 3c: a rename's record binding replaces the shard's rule, which
-    // production deploys on a tenant that accepts RELEASE; that rule stays.
+    // production deploys on a tenant that accepts RELEASE, or on its
+    // backend; that rule stays.
+    let peers = || super::deploy_send::release_peers(config, platform, tenant, search.env);
     let productions = platform == opentide_workspace::state::sysdig::PLATFORM
-        && super::deploy_send::accepts_release(tables, tenant);
+        && (super::deploy_send::accepts_release(tables, tenant)
+            || shard.as_ref().is_some_and(|shard| {
+                let bound = shard.get(platform, tenant).unwrap_or_default();
+                peers()
+                    .iter()
+                    .any(|peer| opentide_compile::backend::may_own(shard, platform, peer, bound))
+            }));
     let unfinished = shard
         .as_ref()
         .filter(|_| productions)
         .and_then(|shard| shard.sysdig_binding(tenant)?.recorded.replaces)
-        .map(|old| old.id);
+        .map(|old| old.id)
+        .or_else(|| {
+            let shard = shard
+                .as_ref()
+                .filter(|_| platform == opentide_workspace::state::sysdig::PLATFORM)?;
+            opentide_compile::backend::unfinished(shard, tenant, peers()).map(|(_, old)| old)
+        });
     let keeps_replaced = productions
         .then(|| {
             let shard = shard.as_ref()?;

@@ -25,6 +25,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use opentide_compile::Rule;
+use opentide_compile::backend::Peer;
 use opentide_compile::config::Tenant as TenantTable;
 use opentide_compile::generate::inflight::object_version;
 use opentide_compile::strategy::StatusStrategy;
@@ -714,7 +715,7 @@ fn run(args: &Args, cx: &Context<'_>) -> Result<Ran, (&'static str, String)> {
             jiff::Timestamp::MIN
         },
         derived: OnceCell::new(),
-        environment: Environment::from_pairs(cx.env.iter()),
+        env: cx.env,
     };
     let mut tenants = Tenants {
         cx,
@@ -829,7 +830,7 @@ struct Retiring<'r> {
     /// What the tip derives on each tenant, read once, when first asked.
     derived: OnceCell<Result<super::deploy_send::Deployed, String>>,
     /// The run's variables, which resolve a tenant's setup.
-    environment: Environment,
+    env: &'r Env,
 }
 
 impl Retiring<'_> {
@@ -859,12 +860,17 @@ impl Retiring<'_> {
     /// listing finds with the rule's marker is then production's. A tip that
     /// cannot be read counts as not deploying it, so such a file keeps the
     /// entry rather than be forgotten.
-    fn production_yara(&self, retirement: &retire::Retirement, uuid: &str) -> bool {
+    fn production_yara(&self, shard: &Shard, retirement: &retire::Retirement, uuid: &str) -> bool {
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
+        let deploys = |name: &str| self.routes_yara(uuid, (platform, name)).unwrap_or(false);
         // A `RELEASE` run reaches only a tenant that accepts `RELEASE`.
         platform == "harfanglab"
             && retirement.id == uuid
-            && self.routes_yara(uuid, (platform, tenant)).unwrap_or(false)
+            && (deploys(tenant)
+                || self
+                    .guarding(shard, platform, tenant)
+                    .iter()
+                    .any(|peer| deploys(&peer.tenant)))
     }
 
     /// Whether the tip deploys *copy* of the rule *uuid* to the tenant.
@@ -950,6 +956,89 @@ impl Retiring<'_> {
         )
     }
 
+    /// What to do with each id of *record* no change holds, and the shard it
+    /// was read against ([`Self::reached`]).
+    ///
+    /// # Errors
+    ///
+    /// The shard or the tip does not read.
+    fn plan(
+        &self,
+        record: &DeploymentRecord,
+        owners: &Owners,
+    ) -> Result<(retire::Plan, Shard), opentide_workspace::state::shard::StateError> {
+        let uuid = record.object_uuid.as_str();
+        let own = Shard::load(&OsFs, self.root, uuid)?;
+        let shard = &self.reached(&own, record);
+        let tip_version = self.tip_version(uuid);
+        let is_closed = |change: &Change| self.closed(change, tip_version);
+        let targets = |platform: &str, tenant: &str| {
+            self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
+        };
+        // A tenant's own prune asks about that tenant; the guard asks
+        // about every tenant of its backend.
+        let release_tenant =
+            |platform: &str, tenant: &str| -> Answer { Ok(self.accepts_release(platform, tenant)) };
+        let release_in_org = |platform: &str, tenant: &str| -> Answer {
+            Ok(self.accepts_release(platform, tenant)
+                || !self.guarding(shard, platform, tenant).is_empty())
+        };
+        let deploys = |platform: &str, tenant: &str, copy: TipCopy<'_>| -> Answer {
+            if self.deploys(uuid, (platform, tenant), copy)? {
+                return Ok(true);
+            }
+            for peer in self.guarding(shard, platform, tenant) {
+                if self.deploys(uuid, (platform, &peer.tenant), copy)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        let derives = |platform: &str, tenant: &str, address: &str| -> Answer {
+            for name in self.on_backend(platform, tenant) {
+                if self.derives(platform, &name, address)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        let elsewhere = |platform: &str, tenant: &str, id: &str| -> Answer {
+            for name in self.on_backend(platform, tenant) {
+                if owners.elsewhere(uuid, platform, &name, id)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        let facts = Facts {
+            closed: &is_closed,
+            tip_targets: &targets,
+            release_tenant: &release_tenant,
+            release_in_org: &release_in_org,
+            tip_deploys: &deploys,
+            tip_derives: &derives,
+            owned_elsewhere: &elsewhere,
+        };
+        let mut plan = retire::plan(record, shard, &facts)?;
+        // While production has not finished a rename on the backend, no
+        // Sysdig rule the record holds is deleted (row 3c).
+        for retirement in &mut plan.retirements {
+            let tenant = retirement.tenant.as_str();
+            if retirement.action == Action::Delete
+                && retirement.platform == opentide_workspace::state::sysdig::PLATFORM
+                && opentide_compile::backend::unfinished(
+                    &own,
+                    tenant,
+                    self.peers(&retirement.platform, tenant),
+                )
+                .is_some()
+            {
+                retirement.action = Action::Leave(Left::Unfinished);
+            }
+        }
+        Ok((plan, shard.clone()))
+    }
+
     /// Plans *record*, sends its deletes, and writes what they leave; an
     /// error keeps the record as it is (`records_unread`).
     fn record(
@@ -961,48 +1050,9 @@ impl Retiring<'_> {
     ) {
         let uuid = record.object_uuid.as_str();
         let path = relative(self.root, &record.path);
-        let planned = {
-            let tip_version = self.tip_version(uuid);
-            let is_closed = |change: &Change| self.closed(change, tip_version);
-            let targets = |platform: &str, tenant: &str| {
-                self.routes(uuid, (platform, tenant), StatusStrategy::Preview)
-            };
-            // A tenant's own prune asks about that tenant; the guard asks
-            // about every tenant of its organization (Carbon Black Cloud).
-            let release_tenant = |platform: &str, tenant: &str| -> Answer {
-                Ok(self.accepts_release(platform, tenant))
-            };
-            let release_in_org = |platform: &str, tenant: &str| -> Answer {
-                Ok(self.release_in_org(platform, tenant))
-            };
-            let deploys = |platform: &str, tenant: &str, copy: TipCopy<'_>| {
-                self.deploys(uuid, (platform, tenant), copy)
-            };
-            let derives = |platform: &str, tenant: &str, address: &str| -> Answer {
-                for name in self.same_org(platform, tenant) {
-                    if self.derives(platform, &name, address)? {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
-            };
-            let elsewhere = |platform: &str, tenant: &str, id: &str| {
-                owners.elsewhere(uuid, platform, tenant, id)
-            };
-            let facts = Facts {
-                closed: &is_closed,
-                tip_targets: &targets,
-                release_tenant: &release_tenant,
-                release_in_org: &release_in_org,
-                tip_deploys: &deploys,
-                tip_derives: &derives,
-                owned_elsewhere: &elsewhere,
-            };
-            Shard::load(&OsFs, self.root, uuid)
-                .and_then(|shard| retire::plan(record, &shard, &facts))
-        };
-        let plan = match planned {
-            Ok(plan) => plan,
+        let planned = self.plan(record, owners);
+        let (plan, shard) = match planned {
+            Ok(planned) => planned,
             Err(error) => {
                 ran.unread.push(Unread {
                     path,
@@ -1025,11 +1075,12 @@ impl Retiring<'_> {
             .iter()
             .map(|retirement| {
                 let (outcome, reason) = match retirement.action {
-                    Action::Leave(left) => {
-                        (Outcome::Left, Some(self.left_reason(retirement, left)))
-                    }
+                    Action::Leave(left) => (
+                        Outcome::Left,
+                        Some(self.left_reason((uuid, &shard), retirement, left)),
+                    ),
                     Action::Delete => {
-                        let production_yara = self.production_yara(retirement, uuid);
+                        let production_yara = self.production_yara(&shard, retirement, uuid);
                         tenants.delete(&self.compile, retirement, uuid, production_yara)
                     }
                 };
@@ -1069,97 +1120,102 @@ impl Retiring<'_> {
         )
     }
 
-    /// Whether *tenant* of *platform*, or, on a platform whose retire
-    /// searches the whole org (Carbon Black Cloud), a tenant of one
-    /// organization with it ([`Self::same_org`]), accepts `RELEASE`.
-    fn release_in_org(&self, platform: &str, tenant: &str) -> bool {
-        let tables =
-            opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
-        self.same_org(platform, tenant)
-            .iter()
-            .any(|name| super::deploy_send::accepts_release(tables, name))
+    /// *tenant* and every tenant of *platform* that accepts `RELEASE` and is,
+    /// or may be, of one backend with it: what binds an id, or derives an
+    /// address, on one of them does on *tenant* (deployment-state 1.45).
+    fn on_backend(&self, platform: &str, tenant: &str) -> Vec<String> {
+        let peers = self.peers(platform, tenant);
+        std::iter::once(tenant.to_owned())
+            .chain(peers.into_iter().map(|peer| peer.tenant))
+            .collect()
     }
 
-    /// The configured tenants of *platform* that the retire of a copy on
-    /// *tenant* reaches: *tenant* alone, but on Carbon Black Cloud, whose
-    /// retire searches every watchlist of the org, every tenant of one
-    /// organization with it (an equal console `url` and `org_key`, as
-    /// `carbon_black::Organization::same` compares them),
-    /// *tenant* first (platform-carbon-black-cloud 1.10, "Tenants of one
-    /// organization"). A tenant whose `url` or `org_key` this run cannot
-    /// resolve (a variable only the production job sets) may be one
-    /// organization with it, and counts as one (1.12): the `RELEASE` guard then
-    /// leaves the copy, which can be removed by hand, rather than delete
-    /// production's report.
-    fn same_org(&self, platform: &str, tenant: &str) -> Vec<String> {
-        let mut names = vec![tenant.to_owned()];
-        if platform != opentide_connectors::carbon_black::PLATFORM {
-            return names;
-        }
-        let tables =
-            opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
-        let org = |name: &str| {
-            let table = tables.iter().find(|table| table.name == name)?;
-            super::deploy_send::carbon_black::resolved(table, &self.environment)
-        };
-        let own = org(tenant);
-        for table in tables {
-            if table.name == tenant {
-                continue;
-            }
-            let same = match (&own, org(&table.name)) {
-                (Some(own), Some(other)) => own.same(&other),
-                _ => true,
-            };
-            if same {
-                names.push(table.name.clone());
-            }
-        }
-        names
+    fn peers(&self, platform: &str, tenant: &str) -> Vec<Peer> {
+        super::deploy_send::release_peers(self.compile.config, platform, tenant, self.env)
     }
 
-    /// Why *retirement* is left: [`left_reason`], and for a copy production
-    /// deploys on another tenant of one organization with it (Carbon Black
-    /// Cloud), that tenant, by name (platform-carbon-black-cloud 1.10).
-    fn left_reason(&self, retirement: &retire::Retirement, left: Left) -> String {
+    /// The tenants of [`Self::peers`] whose production the `RELEASE` guard
+    /// protects a copy of the rule of *shard* ([`Self::reached`]) for. One
+    /// that only may be of the same backend is left out when *shard* binds
+    /// the rule there to an id *tenant* does not reach: the copy production
+    /// deploys is that id, which the ownership check protects. Not on
+    /// HarfangLab, which also deploys by the rule's UUID.
+    fn guarding(&self, shard: &Shard, platform: &str, tenant: &str) -> Vec<Peer> {
+        let mut peers = self.peers(platform, tenant);
+        peers.retain(|peer| {
+            peer.certain
+                || platform == opentide_compile::harfanglab::PLATFORM
+                || shard
+                    .get(platform, &peer.tenant)
+                    .is_none_or(|id| shard.get(platform, tenant) == Some(id))
+        });
+        peers
+    }
+
+    /// The rule's *shard* as the retire of *record* meets it: production's
+    /// binding on a tenant of the same backend read as the record's tenant's
+    /// own ([`opentide_compile::backend::as_reached`]).
+    fn reached(&self, shard: &Shard, record: &DeploymentRecord) -> Shard {
+        let mut at: Vec<(&str, &str)> = Vec::new();
+        for (platform, tenants) in &record.changes {
+            at.extend(
+                tenants
+                    .keys()
+                    .map(|tenant| (platform.as_str(), tenant.as_str())),
+            );
+        }
+        for section in [&record.displaced, &record.duplicates] {
+            for (platform, tenants) in section {
+                at.extend(
+                    tenants
+                        .keys()
+                        .map(|tenant| (platform.as_str(), tenant.as_str())),
+                );
+            }
+        }
+        at.into_iter()
+            .fold(shard.clone(), |shard, (platform, tenant)| {
+                let peers = self.peers(platform, tenant);
+                opentide_compile::backend::as_reached(shard, Some(record), platform, tenant, peers)
+            })
+    }
+
+    /// Why *retirement*, a copy of the rule *uuid* of *shard*, is left:
+    /// [`left_reason`], and for a copy production deploys through another
+    /// tenant of the backend, that tenant, by name.
+    fn left_reason(
+        &self,
+        (uuid, shard): (&str, &Shard),
+        retirement: &retire::Retirement,
+        left: Left,
+    ) -> String {
         let reason = left_reason(left);
-        if !matches!(left, Left::Production) {
+        let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
+        let deploys = |name: &str| {
+            self.routes(uuid, (platform, name), StatusStrategy::Release)
+                .unwrap_or(false)
+                || self
+                    .derives(platform, name, &retirement.id)
+                    .unwrap_or(false)
+        };
+        if !matches!(left, Left::Production)
+            || (self.accepts_release(platform, tenant) && deploys(tenant))
+        {
             return reason.to_owned();
         }
-        let platform = retirement.platform.as_str();
-        let tables =
-            opentide_compile::plan::tenants(self.compile.config, &PlatformKey::new(platform));
         let production = self
-            .same_org(platform, &retirement.tenant)
+            .guarding(shard, platform, tenant)
             .into_iter()
-            .skip(1)
-            .find(|name| {
-                super::deploy_send::accepts_release(tables, name)
-                    && self
-                        .derives(platform, name, &retirement.id)
-                        .unwrap_or(false)
-            });
-        let Some(name) = production else {
-            return reason.to_owned();
-        };
-        // A tenant whose `url` or `org_key` does not resolve is only taken
-        // for one organization with it (platform-carbon-black-cloud 1.12).
-        let resolves = |tenant: &str| {
-            tables
-                .iter()
-                .find(|table| table.name == tenant)
-                .is_some_and(|table| {
-                    super::deploy_send::carbon_black::resolved(table, &self.environment).is_some()
-                })
-        };
-        let of = if resolves(&name) && resolves(&retirement.tenant) {
-            "of"
-        } else {
-            "which may be of"
-        };
-        format!(
-            "{reason} on the tenant {name:?}, {of} one organization with {:?}",
-            retirement.tenant
+            .find(|peer| deploys(&peer.tenant));
+        production.map_or_else(
+            || reason.to_owned(),
+            |peer| {
+                format!(
+                    "{reason} on the tenant {:?}, which {} the same backend as {tenant:?}",
+                    peer.tenant,
+                    if peer.certain { "reaches" } else { "may reach" }
+                )
+            },
         )
     }
 

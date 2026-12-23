@@ -951,3 +951,58 @@ fn a_dry_run_reads_persist_state_externally_for_a_kept_delete() {
     assert_eq!(dry(&["--persist-state-externally"]), None);
     assert_eq!(stand.seen(), Vec::<String>::new());
 }
+
+/// #4606: `lab` takes `PREVIEW` alone, and `production`, of the same instance
+/// and app, `RELEASE`. Pull request 41 staged the rule as `OLD` on `lab`,
+/// which is the saved search production deploys, then renamed it: the run
+/// writes `NEW` and leaves `OLD`. On another app the copy is its own, and
+/// goes.
+#[test]
+fn a_pull_request_rename_leaves_productions_saved_search_on_a_shared_app() {
+    for (app, deleted) in [("search", false), ("other", true)] {
+        let ws = workspace_as("[\"PREVIEW\"]", OLD, "PRODUCTION");
+        let config = ws
+            .path()
+            .join(".opentide/configurations/platforms/splunk.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(
+            &config,
+            format!(
+                "{text}\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n\
+                 [tenants.setup]\nurl = \"splunk.invalid\"\napp = \"{app}\"\n\
+                 token = \"$SPLUNK_TOKEN\"\n"
+            ),
+        )
+        .unwrap();
+        tip(ws.path());
+        rule_file(ws.path(), "renamed.yaml", UUID, NEW, "STAGING");
+        bound_in_record(ws.path(), &[41]);
+        let stand = Stand::holding(&[(OLD, marked())]);
+        let (code, document, err) = deploy(&stand, ws.path(), &["PREVIEW"], &pr_41_on_main());
+        assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+        assert_eq!(row(&document), "deployed", "{}", document.to_compact());
+        let expected: &[&str] = if deleted { &[OLD] } else { &[] };
+        assert_eq!(
+            stand.deletes(),
+            expected,
+            "{app}: {:?}\n{err}",
+            stand.seen()
+        );
+        assert_eq!(
+            err.contains("deployment_state_shard_kept"),
+            !deleted,
+            "{app}: {err}"
+        );
+        assert_eq!(
+            err.contains(
+                "(tenant \\\"lab\\\" reaches the same backend as tenant \\\"production\\\", which \
+                 accepts RELEASE)"
+            ) || err.contains(
+                "(tenant \"lab\" reaches the same backend as tenant \"production\", which accepts \
+                 RELEASE)"
+            ),
+            !deleted,
+            "{app}: {err}"
+        );
+    }
+}

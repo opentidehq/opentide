@@ -1027,3 +1027,80 @@ fn a_preview_only_binding_the_tip_no_longer_routes_there_is_pruned() {
         2
     );
 }
+
+/// #4606: the staging copy of `lab`, which takes `PREVIEW` alone, is left
+/// when `production`, a `RELEASE` tenant of the same backend, may deploy it:
+/// the tip deploys the rule there, or the shard binds the id there. It is
+/// deleted when `production` is another backend, or, where the setup does not
+/// tell, once the shard binds production's rule to another id.
+#[test]
+fn a_copy_on_a_backend_production_shares_is_left() {
+    const SAME: &str = "$GRAVITYZONE_API_KEY";
+    const UNSET: &str = "$PRODUCTION_KEY";
+    let named = |reaches: &str| {
+        format!(
+            "deployed by the default branch on the tenant \"production\", which {reaches} the same \
+             backend as \"lab\""
+        )
+    };
+    let elsewhere = || Some("bound elsewhere".to_owned());
+    let cases = [
+        (SAME, true, "", "PRODUCTION", Some(named("reaches"))),
+        (UNSET, true, "", "PRODUCTION", Some(named("may reach"))),
+        (SAME, true, COPY, "PRODUCTION", elsewhere()),
+        (UNSET, true, COPY, "STAGING", elsewhere()),
+        (UNSET, true, "cccccccccccccccccccccccc", "PRODUCTION", None),
+        (SAME, true, "", "STAGING", None),
+        (SAME, false, "", "PRODUCTION", None),
+    ];
+    for (key, shares, bound, status, left) in cases {
+        let case = format!("{key} {shares} {bound:?} {status}");
+        let gz = tenant(&[(COPY, UUID)], None);
+        let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[(UUID, status)]);
+        let config = ws
+            .path()
+            .join(".opentide/configurations/platforms/bitdefender.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        let url = if shares {
+            format!("{}/api", gz.server.uri())
+        } else {
+            "https://elsewhere.invalid/api".to_owned()
+        };
+        std::fs::write(
+            &config,
+            format!(
+                "{text}\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n\
+                 [tenants.setup]\nssl = false\nurl = \"{url}\"\napi_key = \"{key}\"\n"
+            ),
+        )
+        .unwrap();
+        if !bound.is_empty() {
+            write_shard(ws.path(), UUID, bound);
+            let shard = ws
+                .path()
+                .join(format!(".opentide/states/deployment/{UUID}.json"));
+            let text = std::fs::read_to_string(&shard).unwrap();
+            std::fs::write(&shard, text.replace("\"lab\"", "\"production\"")).unwrap();
+        }
+        let record = write_record(ws.path(), UUID, COPY, false, "");
+        commit_tip(ws.path());
+        let report = retire(ws.path(), &closed_41(), &[]);
+        assert_eq!(
+            report.outcome.exit_code,
+            ExitCode::Success,
+            "{case}: {report:?}"
+        );
+        let retired = &entries(&report, "staging_retired")[0];
+        if let Some(reason) = left {
+            assert_eq!(field(retired, "reason"), reason, "{case}");
+            assert!(gz.calls().is_empty(), "{case}: {:?}", gz.calls());
+        } else {
+            assert_eq!(field(retired, "outcome"), "deleted", "{case}");
+            assert!(
+                gz.calls().contains(&"deleteCustomRule".to_owned()),
+                "{case}"
+            );
+        }
+        assert!(!record.exists(), "{case}");
+    }
+}

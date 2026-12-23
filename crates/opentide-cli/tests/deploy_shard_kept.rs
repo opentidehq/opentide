@@ -1582,3 +1582,371 @@ fn a_dry_run_keeps_a_retirement_only_where_the_run_keeps_it() {
         assert_eq!(row.get("kept").is_some(), !persists, "{stdout}");
     }
 }
+
+/// Adds the `RELEASE` tenant `production` to *platform*'s, with *setup*.
+fn beside(ws: &Path, platform: &str, setup: &str) {
+    let config = ws.join(format!(
+        ".opentide/configurations/platforms/{platform}.toml"
+    ));
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{text}\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n\
+             [tenants.setup]\n{setup}"
+        ),
+    )
+    .unwrap();
+}
+
+/// The shard of `UUID`: SentinelOne's *tenant* bound to *id*, none when the
+/// tenant is empty.
+fn bind_on(ws: &Path, tenant: &str, id: &str) {
+    bind(ws, UUID);
+    let shard = ws.join(format!(".opentide/states/deployment/{UUID}.json"));
+    if tenant.is_empty() {
+        std::fs::remove_file(shard).unwrap();
+        return;
+    }
+    let text = std::fs::read_to_string(&shard).unwrap();
+    std::fs::write(&shard, text.replace("lab", tenant).replace(BOUND, id)).unwrap();
+}
+
+/// A deletion on `lab`, which takes `PREVIEW` alone, beside `production`,
+/// which takes `RELEASE`: the case, production's setup, the shard's tenant and
+/// id, the pull requests whose record binds `lab` to `BOUND`, and what the
+/// warning says when the rule stays (`None`: it is deleted).
+type Shared = (
+    &'static str,
+    String,
+    (&'static str, &'static str),
+    &'static [u64],
+    Option<&'static str>,
+);
+
+fn shared_backends() -> Vec<Shared> {
+    const REACHES: &str = "tenant \"lab\" reaches the same backend as tenant \"production\"";
+    const MAY: &str = "tenant \"lab\" may reach the same backend as tenant \"production\"";
+    let same = S1_SETUP.to_owned();
+    let apart = S1_SETUP.replace("1001", "2002");
+    let unread = S1_SETUP.replace("1001", "\"$PROD_ACCOUNT\"");
+    let on_production = ("production", BOUND);
+    let another = ("production", "77");
+    vec![
+        (
+            "its own shard binding",
+            same.clone(),
+            ("lab", BOUND),
+            &[],
+            Some(REACHES),
+        ),
+        (
+            "an unresolved account",
+            unread.clone(),
+            ("lab", BOUND),
+            &[],
+            Some(MAY),
+        ),
+        ("another account", apart.clone(), ("lab", BOUND), &[], None),
+        (
+            "production's rule adopted",
+            same.clone(),
+            on_production,
+            &[41],
+            Some(REACHES),
+        ),
+        (
+            "adopted, unresolved",
+            unread.clone(),
+            on_production,
+            &[41],
+            Some(MAY),
+        ),
+        (
+            "nothing recorded",
+            same.clone(),
+            on_production,
+            &[],
+            Some(REACHES),
+        ),
+        ("a copy of its own", same.clone(), another, &[41], None),
+        (
+            "a copy of its own, unresolved",
+            unread,
+            another,
+            &[41],
+            None,
+        ),
+        (
+            "a copy two changes hold",
+            same,
+            ("", ""),
+            &[41, 42],
+            Some(REACHES),
+        ),
+        ("another account's copy", apart, ("", ""), &[41], None),
+    ]
+}
+
+/// The workspace of a [`shared_backends`] case, holding *rules*.
+fn shared(case: &Shared, rules: &[(&str, String)]) -> tempfile::TempDir {
+    let (_, setup, (tenant, id), changes, _) = case;
+    let ws = workspace("strategies = [\"PREVIEW\"]", rules);
+    beside(ws.path(), "sentinel_one", setup);
+    bind_on(ws.path(), tenant, id);
+    if !changes.is_empty() {
+        write_record(
+            ws.path(),
+            UUID,
+            "sentinel_one",
+            &format!("\"{BOUND}\""),
+            changes,
+        );
+    }
+    ws
+}
+
+/// #4606: a `PREVIEW`-only tenant of the backend that another tenant takes
+/// `RELEASE` on is production's too. A pull request's deletion there leaves
+/// the rule whenever it may be production's, and the dry run says so; it
+/// deletes on a backend of its own, and a copy the shard shows is not the
+/// one production deploys.
+#[test]
+fn a_pull_request_keeps_productions_rule_on_a_backend_two_tenants_share() {
+    for case in shared_backends() {
+        let (name, .., kept) = &case;
+        let mut args = all("PREVIEW");
+        args.wide = true;
+        let run = deploy(shared(&case, &removed()), PR_41, &args);
+        match kept {
+            Some(why) => {
+                assert_eq!(run.calls, 0, "{name}: {:?}", run.seen);
+                assert_eq!(run.text("status"), Some("skipped"), "{name}");
+                let reason = run.text("reason").unwrap_or_default();
+                assert!(reason.contains(why), "{name}: {reason}");
+                assert!(!reason.contains("s1.invalid"), "{name}: {reason}");
+                assert!(run.log.contains(KEPT_CODE), "{name}: {}", run.log);
+                assert_eq!(run.sent.result.exit, ExitCode::Success, "{name}");
+                assert_eq!(run.shard(), run.shard_before, "{name}");
+            }
+            None => {
+                assert_eq!(run.seen, [(BOUND.to_owned(), Operation::Delete)], "{name}");
+                assert!(!run.log.contains(KEPT_CODE), "{name}: {}", run.log);
+            }
+        }
+
+        let ws = shared(&case, &removed());
+        let words = ["--strategy", "PREVIEW", "--wide", "--all", "--dry-run"];
+        let words = [
+            &words[..],
+            &["--platform", "sentinel_one", "--keep-deprecated"],
+        ]
+        .concat();
+        let (exit, document, stdout) = dry_run(ws.path(), &words, PR_41);
+        assert_eq!(exit, 0, "{name}: {stdout}");
+        let row = planned(&document);
+        assert_eq!(
+            row.get("action").and_then(Json::as_str),
+            Some("delete"),
+            "{name}"
+        );
+        assert_eq!(
+            row.get("kept").is_some(),
+            kept.is_some(),
+            "{name}: {stdout}"
+        );
+    }
+}
+
+/// #4606 for `--prune`: the retirement of a rule whose file is gone, by the
+/// binding the shard or the record holds, is left on the same terms.
+#[test]
+fn a_pull_request_prune_keeps_productions_rule_on_a_backend_two_tenants_share() {
+    let rules = [("b.yaml", bystander(OTHER))];
+    for case in shared_backends() {
+        let (name, _, (tenant, _), changes, kept) = &case;
+        // Nothing binds the rule on `lab`, or another change holds it too:
+        // not this run's to retire on any backend.
+        if (*tenant != "lab" && changes.is_empty()) || changes.len() > 1 {
+            continue;
+        }
+        let run = deploy(shared(&case, &rules), PR_41, &pruning("RELEASE"));
+        let on_lab: Vec<_> = run.seen.iter().filter(|(id, _)| id == BOUND).collect();
+        assert_eq!(on_lab.is_empty(), kept.is_some(), "{name}: {:?}", run.seen);
+        assert_eq!(
+            run.shard().contains(BOUND),
+            run.shard_before.contains(BOUND) && kept.is_some(),
+            "{name}"
+        );
+
+        let ws = shared(&case, &rules);
+        let words = [DRY_PRUNE, &["--platform", "sentinel_one"]].concat();
+        let (exit, document, stdout) = dry_run(ws.path(), &words, PR_41);
+        assert_eq!(exit, 0, "{name}: {stdout}");
+        let Some(Json::Array(rows)) = document.get("changes") else {
+            panic!("{name}: {stdout}")
+        };
+        let row = rows
+            .iter()
+            .find(|row| row.get("tenant").and_then(Json::as_str) == Some("lab"))
+            .unwrap_or_else(|| panic!("{name}: {stdout}"));
+        assert_eq!(
+            row.get("kept").is_some(),
+            kept.is_some(),
+            "{name}: {stdout}"
+        );
+    }
+}
+
+/// #4606: a pull request still updates production's rule through a tenant of
+/// the same backend (single-tenant SIEMs are tuned so), and its deployer is
+/// told to keep the rule: a rename makes another rule beside it.
+#[test]
+fn an_update_through_a_shared_backend_keeps_productions_rule_bound() {
+    let rules = [("a.yaml", rule(UUID, "STAGING"))];
+    for (setup, changes, kept) in [
+        (S1_SETUP.to_owned(), &[41][..], true),
+        (S1_SETUP.replace("1001", "2002"), &[41][..], false),
+    ] {
+        let case = ("", setup, ("production", BOUND), changes, None);
+        let run = deploy(shared(&case, &rules), PR_41, &all("PREVIEW"));
+        assert_eq!(run.seen.len(), 1, "{:?}\n{}", run.seen, run.log);
+        assert_eq!(run.seen[0].0, BOUND);
+        assert_ne!(run.seen[0].1, Operation::Delete);
+        assert_eq!(
+            run.kept,
+            [kept.then(|| KEPT_CODE.to_owned())],
+            "{changes:?}"
+        );
+        assert_eq!(run.shard(), run.shard_before);
+    }
+}
+
+/// #4606 on Sysdig: a pull request's `--prune` of a rename it staged on a
+/// `PREVIEW`-only tenant deletes its own rule and leaves the one it
+/// replaces, which the shard binds for the tenant production deploys to.
+#[test]
+fn a_prune_of_a_sysdig_rename_keeps_productions_rule_on_a_shared_backend() {
+    for (token, keeps) in [("$SYSDIG_TOKEN", true), ("$OTHER_TOKEN", true), ("", false)] {
+        let (ws, record) = sysdig_rename();
+        let config = ws
+            .path()
+            .join(".opentide/configurations/platforms/sysdig.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, text.replace(BOTH, "strategies = [\"PREVIEW\"]")).unwrap();
+        let url = if keeps {
+            "https://s.invalid"
+        } else {
+            "https://elsewhere.invalid"
+        };
+        beside(
+            ws.path(),
+            "sysdig",
+            &format!("url = \"{url}\"\napi_token = \"{token}\"\npolicies = [{{ id = 7 }}]\n"),
+        );
+        let shard = ws
+            .path()
+            .join(format!(".opentide/states/deployment/{UUID}.json"));
+        let text = std::fs::read_to_string(&shard).unwrap();
+        std::fs::write(&shard, text.replace("\"lab\"", "\"production\"")).unwrap();
+        let mut args = pruning("RELEASE");
+        args.platform = Some("sysdig".to_owned());
+        let run = deploy(ws, PR_41, &args);
+        assert_eq!(
+            run.seen,
+            [("9".to_owned(), Operation::Delete)],
+            "{token}: {}",
+            run.log
+        );
+        assert_eq!(run.replaces, [(!keeps).then(|| "7".to_owned())], "{token}");
+        // Production's own retirement, on its tenant, is kept in any case.
+        assert_eq!(
+            run.log.contains("leaves rule 7 and its binding"),
+            keeps,
+            "{token}: {}",
+            run.log
+        );
+        assert_eq!(run.shard(), run.shard_before);
+        assert!(!record.exists());
+    }
+}
+
+/// #4606 on Sysdig: while production has not finished a rename (the shard's
+/// binding on `production` still replaces a rule), a pull request deletes no
+/// rule its record holds on another tenant of that backend, whatever its id,
+/// by a `--prune` or a `DELETION`; it does once production has finished, and
+/// on another backend.
+#[test]
+fn a_pull_request_waits_for_productions_unfinished_sysdig_rename() {
+    for (url, replaces, waits) in [
+        ("https://s.invalid", true, true),
+        ("https://s.invalid", false, false),
+        ("https://elsewhere.invalid", true, false),
+    ] {
+        for deletion in [false, true] {
+            let case = format!("{url} {replaces} {deletion}");
+            let (mut ws, _) = sysdig_rename();
+            if deletion {
+                ws = sysdig_disabled_rename(None);
+                let path = ws.path().join("objects/rules/a.yaml");
+                let text = std::fs::read_to_string(&path).unwrap();
+                std::fs::write(&path, text.replace("DISABLED", "REMOVED")).unwrap();
+            }
+            let config = ws
+                .path()
+                .join(".opentide/configurations/platforms/sysdig.toml");
+            let text = std::fs::read_to_string(&config).unwrap();
+            std::fs::write(&config, text.replace(BOTH, "strategies = [\"PREVIEW\"]")).unwrap();
+            beside(
+                ws.path(),
+                "sysdig",
+                &format!(
+                    "url = \"{url}\"\napi_token = \"$SYSDIG_TOKEN\"\npolicies = [{{ id = 7 }}]\n"
+                ),
+            );
+            let old = if replaces {
+                ", \"replaces\": \"41\", \"replaces_name\": \"Older\""
+            } else {
+                ""
+            };
+            std::fs::write(
+                ws.path()
+                    .join(format!(".opentide/states/deployment/{UUID}.json")),
+                format!(
+                    "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"sysdig\": {{\"production\": \
+                     {{\"id\": \"42\", \"name\": \"Renamed\", \"policies\": [7]{old}}}}}}}, \
+                     \"schema\": \"deployment.state::1.0\"}}\n"
+                ),
+            )
+            .unwrap();
+            let record = write_record(
+                ws.path(),
+                UUID,
+                "sysdig",
+                "{\"id\": \"9\", \"name\": \"New\", \"policies\": [7]}",
+                &[41],
+            );
+            let mut args = if deletion {
+                all("PREVIEW")
+            } else {
+                pruning("RELEASE")
+            };
+            args.platform = Some("sysdig".to_owned());
+            args.wide = true;
+            let run = deploy(ws, PR_41, &args);
+            let on_lab = run.seen.iter().any(|(id, _)| id == "9");
+            assert_eq!(
+                on_lab, !waits,
+                "{case}: {:?}\n{:?}\n{}",
+                run.seen, run.sent.result, run.log
+            );
+            assert_eq!(record.exists(), waits, "{case}");
+            assert_eq!(
+                run.log.contains("production has not finished"),
+                waits,
+                "{case}: {}",
+                run.log
+            );
+        }
+    }
+}

@@ -765,6 +765,14 @@ fn kept_disable(
         &change.uuid,
     )
     .ok()?;
+    let records = records_inflight(workspace, cx, args);
+    let shard = super::deploy_send::reached_shard(
+        shard,
+        workspace,
+        (&owned.config, cx.env),
+        (&change.platform, tenant),
+        records,
+    );
     let bound = shard.get(&change.platform, tenant)?;
     let (name, tuning) = super::deploy_replace::compiled(payloads, &change.uuid, tenant)?;
     let seen = opentide_workspace::state::inflight::seen_sysdig(
@@ -772,7 +780,7 @@ fn kept_disable(
         workspace.root(),
         &change.uuid,
         tenant,
-        records_inflight(workspace, cx, args),
+        records,
     )
     .ok()
     .flatten();

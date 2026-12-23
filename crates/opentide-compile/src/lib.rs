@@ -34,6 +34,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod attack;
+pub mod backend;
 #[doc(hidden)]
 pub mod backtest;
 pub mod bitdefender;
