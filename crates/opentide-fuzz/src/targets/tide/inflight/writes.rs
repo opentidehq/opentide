@@ -281,8 +281,10 @@ impl<'o> Call<'o> {
     /// policies. An id is of one kind on a tenant, so no run meets it; the
     /// binding would be a tuning with those policies, which no file may hold.
     fn of_two_kinds(&self, was: &State) -> bool {
+        let merges = matches!(self.act, Act::Create | Act::Keep) || self.takes_back(was);
         self.sysdig().is_some_and(|given| {
-            given.recorded.tuning
+            merges
+                && given.recorded.tuning
                 && duplicates(&was.record, self.platform, self.tenant)
                     .iter()
                     .filter_map(|entry| sysdig::read(entry).ok())
@@ -1024,6 +1026,9 @@ mod tests {
         assert_eq!(judged(&tuning, &before), Ok(()));
         assert!(judged(&rule, &before).is_err());
         assert!(judged(&tuning, &after(&[]).1).is_err());
+        let mut deleted = tuning.clone();
+        deleted.act = Act::Delete;
+        assert!(judged(&deleted, &before).is_err());
         let mut other = tuning.clone();
         other.held.id = 3;
         assert!(judged(&other, &before).is_err());

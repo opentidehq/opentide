@@ -840,24 +840,27 @@ pub(super) fn retire(draw: &mut Draw<'_, '_>) {
     let Some((drawn, shard, answers)) = scene(draw) else {
         return;
     };
-    // A list that names the id its place binds, or an id in both lists, which
-    // the reader takes and opentide does not mean to write: the plan deletes
-    // nothing that somebody holds. What becomes of each entry is asked of the
-    // record without them, since there is no telling which one counts.
-    if let (Ok(plan), _) = answers.plan(&drawn, &shard) {
+    // A list that names the id its place binds, which the reader takes and no
+    // run writes: the plan is made, deletes nothing that somebody holds, and
+    // settles. What becomes of each entry is asked of the record without it,
+    // since there is no telling which one counts.
+    let (plan, unread) = answers.plan(&drawn, &shard);
+    hold("inflight_retire_unread", fails_unread(&plan, unread));
+    if let Ok(plan) = plan {
         hold(
             "inflight_retire_held",
             deletes_nothing_held(&drawn, &shard, &answers, &plan),
         );
+        let all = vec![Outcome::Deleted; plan.retirements.len()];
+        let settled = retire::settle(&plan, &all).map_err(|error| error.to_string());
+        hold(
+            "inflight_retire_form",
+            settled.and_then(|settled| leaves(read_deployment, &settled)),
+        );
     }
-    let record = listed_once(unlisted(drawn));
+    let record = unlisted(drawn);
     let (plan, unread) = answers.plan(&record, &shard);
-    hold(
-        "inflight_retire_unread",
-        ensure(plan.is_err() == unread, || {
-            format!("a plan fails when, and only when, a fact cannot be read: {plan:?}")
-        }),
-    );
+    hold("inflight_retire_unread", fails_unread(&plan, unread));
     let Ok(plan) = plan else {
         return;
     };
@@ -888,7 +891,7 @@ pub(super) fn retire(draw: &mut Draw<'_, '_>) {
     let all = vec![Outcome::Deleted; plan.retirements.len()];
     let done = match retire::settle(&plan, &all).map(|settled| answers.plan(&settled, &shard)) {
         // It asks about an id the first run listed, which cannot be read.
-        Ok((Err(_), true)) => return,
+        Ok((Err(_), true)) if plan.record.duplicates != record.duplicates => return,
         Ok((again, _)) => Ok(again),
         Err(error) => Err(error),
     };
@@ -896,6 +899,13 @@ pub(super) fn retire(draw: &mut Draw<'_, '_>) {
         "inflight_retire_twice",
         nothing_left(&record, &plan, &answers, done),
     );
+}
+
+/// A plan fails when, and only when, a fact cannot be read.
+fn fails_unread(plan: &Result<Plan, StateError>, unread: bool) -> Verdict {
+    ensure(plan.is_err() == unread, || {
+        format!("a plan fails when, and only when, a fact cannot be read: {plan:?}")
+    })
 }
 
 /// Whatever the record lists, a plan deletes no id that the shard, another
@@ -2124,6 +2134,9 @@ mod tests {
     #[test]
     fn a_plan_that_deletes_a_held_id_is_seen() {
         let (empty, no) = (shard(&json!({})), answers(false));
+        let refused = || Err(StateError::new("x", "y"));
+        assert_eq!(fails_unread(&refused(), true), Ok(()));
+        assert!(fails_unread(&refused(), false).is_err());
         let lists = json!({"duplicates": {S1: {"lab": ["41", "9"]}}});
         let open = record(&json!({S1: {"lab": "41"}}), 2, &lists);
         let plan = no.plan(&open, &empty).0.expect("plans");
