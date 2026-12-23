@@ -6,6 +6,7 @@
 pub(crate) mod gates;
 
 use crate::catalog::{Catalog, Lifecycle, StackVersion, TypeRow};
+use crate::embedded::{self, InnerTokens};
 use crate::highlight::highlight_leaves;
 use crate::syntax::SyntaxKind as K;
 use crate::version::{Availability, StackTarget};
@@ -50,6 +51,8 @@ pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> A
     }
     // One walk for the checks and the highlight (ADR 0014 §5a).
     let walked = walk(&tree.syntax);
+    // The tokens of the queries inside `KQL("…")` and `QSTR("…")`.
+    let mut inner = InnerTokens::new();
     for node in walked.named {
         node_diagnostics(
             &node,
@@ -59,6 +62,9 @@ pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> A
             &mut suggestions,
             &mut diagnostics,
         );
+        if let Some(query) = embedded::query(&node, source) {
+            query.check(source, target, &mut diagnostics, &mut inner);
+        }
     }
     diagnostics.extend(depth_diagnostic(&tree.syntax, source));
     // Kibana 9.4 and later add `METADATA _id` themselves (elastic-1.0
@@ -72,7 +78,7 @@ pub(crate) fn analyze_with_lines(source: &str, target: Option<StackTarget>) -> A
     // every one holds ECS documents.
     opentide_ecs::merge(&mut diagnostics, ecs::dataset_diagnostics(&tree, source));
     // The tree the checks read: a second parse doubled the cost of a long query.
-    let tokens = highlight_leaves(spec, walked.leaves, source, catalog);
+    let tokens = highlight_leaves(spec, walked.leaves, source, catalog, &inner);
     AnalyzeResult {
         diagnostics,
         tokens,
@@ -516,6 +522,85 @@ pub(crate) fn body_value(body: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// Where each byte of a `"…"` string's value stands in the string's body, then the body's end:
+/// what a place in the query inside `KQL("…")` maps by. `None` where [`body_value`] is.
+///
+/// Proved (#4475): [`placed`].
+#[verus_spec(r =>
+    ensures
+        r is None <==> strict(body.spec_bytes()) is None,
+        r matches Some(at) ==> placed(at@, body.spec_bytes(), strict(body.spec_bytes())->0),
+)]
+pub(crate) fn body_places(body: &str) -> Option<Vec<usize>> {
+    let bytes = body.as_bytes();
+    let len = bytes.len();
+    let mut at: Vec<usize> = Vec::with_capacity(len);
+    let mut i = 0;
+    proof_decl! { let ghost all = strict(bytes@); }
+    proof! {
+        assert(bytes@.skip(0) =~= bytes@);
+        if let Some(v) = all {
+            assert(v.skip(0) =~= v);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            len == bytes@.len(),
+            bytes@ == body.spec_bytes(),
+            all == strict(bytes@),
+            0 <= i <= len,
+            all is None <==> strict(bytes@.skip(i as int)) is None,
+            all matches Some(v) ==> {
+                &&& at@.len() <= v.len()
+                &&& strict(bytes@.skip(i as int)) == Some(v.skip(at@.len() as int))
+                &&& forall|j: int| 0 <= j < at@.len() ==> #[trigger] at@[j] <= len && strict(
+                    bytes@.skip(at@[j] as int),
+                ) == Some(v.skip(j))
+            },
+        decreases len - i,
+    ))]
+    while i < len {
+        proof_decl! { let ghost s = bytes@.skip(i as int); }
+        proof_decl! { let ghost n = at@.len() as int; }
+        proof! {
+            assert(s[0] == bytes@[i as int]);
+        }
+        let step = if bytes[i] == b'\\' {
+            if i + 1 < len && is_escapable(bytes[i + 1]) {
+                proof! {
+                    assert(s[1] == bytes@[i + 1]);
+                }
+                2
+            } else {
+                proof! {
+                    if i + 1 < len {
+                        assert(s[1] == bytes@[i + 1]);
+                    }
+                }
+                return None;
+            }
+        } else {
+            1
+        };
+        at.push(i);
+        i += step;
+        proof! {
+            assert(s.skip(step as int) =~= bytes@.skip(i as int));
+            if let Some(v) = all {
+                let rest = strict(bytes@.skip(i as int))->0;
+                assert(v.skip(n).len() == 1 + rest.len());
+                assert(v.skip(n + 1) =~= v.skip(n).skip(1));
+                assert(v.skip(n).skip(1) =~= rest);
+            }
+        }
+    }
+    at.push(len);
+    proof! {
+        assert(bytes@.skip(len as int) =~= Seq::<u8>::empty());
+    }
+    Some(at)
+}
+
 /// The quick fix of a `"…"` token: each `\` that starts no valid escape
 /// doubled.
 ///
@@ -665,6 +750,15 @@ pub(crate) open spec fn strict(s: Seq<u8>) -> Option<Seq<u8>>
     } else {
         after(seq![s[0]], strict(s.skip(1)))
     }
+}
+
+/// `at` places the value `v` of the string body `s`: one place per byte and one for the end, and
+/// what follows byte `j` of the value is the value of what follows its place in the body.
+pub(crate) open spec fn placed(at: Seq<usize>, s: Seq<u8>, v: Seq<u8>) -> bool {
+    &&& at.len() == v.len() + 1
+    &&& forall|j: int| 0 <= j < at.len() ==> #[trigger] at[j] <= s.len() && strict(
+        s.skip(at[j] as int),
+    ) == Some(v.skip(j))
 }
 
 /// The lenient reading of a string body: a `\` that starts no valid escape

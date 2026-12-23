@@ -4,6 +4,7 @@
 //!
 //! A deploy that sends (no `--dry-run`) is `deploy_send`'s (UC-4.6).
 
+use opentide_workspace::state::fold::{ChangeStates, Merged};
 use std::path::Path;
 
 use opentide_compile::Owned;
@@ -570,7 +571,7 @@ fn finish(
     owned: &Owned,
 ) {
     with_retirements(dry, args, cx, workspace, owned);
-    with_definitions(dry, args, workspace, owned);
+    with_definitions(dry, args, cx, workspace, owned);
     with_macros(dry, args, cx, workspace, owned);
     let records = records_inflight(workspace, cx, args);
     super::deploy_replace::with_replacements(dry, workspace, records);
@@ -773,12 +774,35 @@ fn with_retirements(
     append_changes(dry, rows, counted);
 }
 
+/// The forge's answers the run would read the name-keyed records for
+/// ownership with, when it can persist state (deployment-state 1.33):
+/// `--change-states`, which [`change_states_refused`] has read already, or
+/// none. `None` when the run cannot persist state, as the run would not read
+/// the records.
+fn owning_states(
+    args: &Args,
+    cx: &Context<'_>,
+    workspace: &opentide_workspace::Workspace,
+    runs: &[opentide_compile::strategy::StatusStrategy],
+) -> Option<ChangeStates> {
+    super::deploy_send::persists(
+        workspace.root(),
+        runs,
+        args.persist_state_externally,
+        cx.env,
+    )
+    .then(|| {
+        super::deploy_send::change_states(args.change_states.as_deref(), cx.cwd).unwrap_or_default()
+    })
+}
+
 /// The `[[macros]]` and `[[lists]]` of `sysdig.toml` in the plan (#3457): one row per entry
 /// and tenant in `changes`, the ones a run writes or deletes counted in the
 /// tally. A file that breaks a constraint fails the plan, as a run would stop.
 fn with_definitions(
     dry: &mut DryRun,
     args: &Args,
+    cx: &Context<'_>,
     workspace: &opentide_workspace::Workspace,
     owned: &Owned,
 ) {
@@ -813,6 +837,12 @@ fn with_definitions(
             }
         }
     }
+    let states = owning_states(args, cx, workspace, &runs);
+    let ask = |change: &opentide_workspace::state::inflight::Change| {
+        states
+            .as_ref()
+            .map_or(Merged::Unknown, |states| states.ask(change))
+    };
     let run = super::deploy_definitions::plan(&super::deploy_definitions::Search {
         workspace,
         owned,
@@ -822,6 +852,9 @@ fn with_definitions(
         selecting: args.selecting(),
         keys: &[],
         rules: &rules,
+        owning: states
+            .is_some()
+            .then_some(&ask as &super::deploy_send::Owning<'_>),
     });
     if let Some(issue) = run.issues.first() {
         let message = run
@@ -865,6 +898,12 @@ fn with_macros(
         return;
     };
     let rules = planned_rules(dry, super::deploy_macros::PLATFORM);
+    let states = owning_states(args, cx, workspace, &runs);
+    let ask = |change: &opentide_workspace::state::inflight::Change| {
+        states
+            .as_ref()
+            .map_or(Merged::Unknown, |states| states.ask(change))
+    };
     let run = super::deploy_macros::plan(&super::deploy_macros::Search {
         workspace,
         owned,
@@ -875,6 +914,9 @@ fn with_macros(
         keys: &[],
         rules: &rules,
         env: cx.env,
+        owning: states
+            .is_some()
+            .then_some(&ask as &super::deploy_send::Owning<'_>),
     });
     let mut issues = run.issues.clone();
     if issues.is_empty() {

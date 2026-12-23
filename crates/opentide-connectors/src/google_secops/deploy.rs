@@ -19,11 +19,11 @@ use opentide_compile::google_secops::{RunState, protobuf_seconds, scope_id};
 use opentide_core::json::Object;
 use opentide_schema::objects::platform::google_secops::assemble::AssembledRule;
 
-use std::sync::Arc;
-
 use opentide_compile::marker::{self, Marked};
 
 use crate::connector::{CodedError, TenantContext};
+use crate::deploy::adopt::Listing;
+use crate::deploy::listing::Listings;
 use crate::error::ConnectorError;
 
 use super::auth::Authorizer;
@@ -784,33 +784,14 @@ pub const RULE_DUPLICATED: &str = "google_secops_rule_duplicated";
 /// it up by its marker: nothing is written, never a create.
 pub const RULE_LOOKUP_FAILED: &str = "google_secops_rule_lookup_failed";
 
-/// An instance's rules as [`Marked`], listed once per run
-/// ([`Client::list_marked`]), or why they could not be.
-pub type MarkedListing = Result<Arc<Vec<Marked>>, String>;
-
-/// Where a tenant's [`MarkedListing`] is kept for the run.
-pub type MarkedSlot = Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
-
-/// Drops the rule *id* from the tenant's kept listing in *slot*: the run
-/// deleted it, or found it gone, so a later lookup in the run must not find
-/// it there (a delete then a create of the same rule on one SDK connection
-/// would otherwise address the deleted id). Nothing happens when the tenant
-/// has not been listed.
-pub async fn forget(slot: &MarkedSlot, id: &str) {
-    let mut held = slot.lock().await;
-    if let Some(Ok(listing)) = held.as_mut()
-        && listing.iter().any(|marked| marked.id == id)
-    {
-        Arc::make_mut(listing).retain(|marked| marked.id != id);
-    }
-}
-
 /// Looks a rule up by its opentide marker (`opentide_uuid` in its
 /// `meta:`) among the instance's rules, listed once per run.
 #[derive(Debug)]
 pub struct Lookup<'s> {
-    /// The tenant's listing for the run.
-    pub slot: MarkedSlot,
+    /// The run's listings ([`Client::list_marked`]).
+    pub marked: &'s Listings<Vec<Marked>>,
+    /// The tenant's name, its listing's key.
+    pub tenant: &'s str,
     /// The rule's UUID.
     pub uuid: &'s str,
     /// The ids bound to other rules
@@ -820,13 +801,19 @@ pub struct Lookup<'s> {
 }
 
 impl<'s> Lookup<'s> {
-    /// The lookup of the rule *uuid* over the tenant's listing in *slot*,
+    /// The lookup of the rule *uuid* over *tenant*'s listing in *marked*,
     /// never adopting the ids in *bound*; `None` when *uuid* is not a UUID,
     /// so no marker can name the rule.
     #[must_use]
-    pub fn of(slot: &MarkedSlot, uuid: &'s str, bound: &'s [String]) -> Option<Self> {
-        marker::is_uuid(uuid).then(|| Self {
-            slot: Arc::clone(slot),
+    pub fn of(
+        marked: &'s Listings<Vec<Marked>>,
+        tenant: &'s str,
+        uuid: &'s str,
+        bound: &'s [String],
+    ) -> Option<Self> {
+        marker::is_uuid(uuid).then_some(Self {
+            marked,
+            tenant,
             uuid,
             bound,
         })
@@ -837,53 +824,45 @@ impl<'s> Lookup<'s> {
     /// listing failed. A failed listing is never kept: the next lookup lists
     /// again. A tenant's failure (refused credentials, an instance that
     /// cannot be reached) is the `Err`, and is not kept either.
+    /// [`Listing::StillListed`] when the instance still lists *gone*, the
+    /// recorded id it answered not found ([`Listings::proving`]).
     ///
     /// # Errors
     ///
     /// The tenant's [`CodedError`].
-    pub async fn ids(
+    pub async fn listing(
         &self,
         client: &Client<'_>,
-    ) -> Result<Result<Vec<String>, String>, CodedError> {
-        let mut held = self.slot.lock().await;
-        let listing = match held.as_ref() {
-            Some(listing) => listing.clone(),
-            None => {
-                let listing = match client.list_marked().await {
-                    Ok(listing) => Ok(Arc::new(listing)),
-                    Err(Failure::Tenant(error)) => return Err(error),
-                    Err(Failure::Api(error)) => Err(error.to_string()),
-                };
-                if listing.is_ok() {
-                    *held = Some(listing.clone());
-                }
-                listing
-            }
-        };
-        Ok(match listing {
-            Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
-                .into_iter()
-                .filter(|id| !self.bound.iter().any(|bound| bound == id))
-                .map(str::to_owned)
-                .collect()),
-            Err(reason) => Err(format!(
-                "the rules of the instance could not be listed ({reason})"
+        gone: Option<&str>,
+    ) -> Result<Result<Listing, String>, CodedError> {
+        let listing = self
+            .marked
+            .proving(self.tenant, gone, || client.list_marked());
+        Ok(match listing.await {
+            Ok(None) => Ok(Listing::StillListed),
+            Ok(Some(listing)) => Ok(Listing::Complete(
+                marker::ids_marked(&listing, self.uuid)
+                    .into_iter()
+                    .filter(|id| !self.bound.iter().any(|bound| bound == id))
+                    .map(str::to_owned)
+                    .collect(),
+            )),
+            Err(Failure::Tenant(error)) => return Err(error),
+            Err(Failure::Api(error)) => Err(format!(
+                "the rules of the instance could not be listed ({error})"
             )),
         })
     }
 
-    /// Adds the rule this run just created, *id*, to the kept listing under
+    /// Adds the rule this run just created, *id*, to the run's listing under
     /// the lookup's marker, so a later lookup of the same rule in the run
-    /// finds it rather than creating it again. Nothing is kept when the
-    /// tenant has not been listed yet: its listing will hold the rule.
-    pub async fn created(&self, id: &str) {
-        let mut held = self.slot.lock().await;
-        if let Some(Ok(listing)) = held.as_mut() {
-            Arc::make_mut(listing).push(Marked {
-                id: id.to_owned(),
-                uuids: vec![self.uuid.to_owned()],
-            });
-        }
+    /// finds it rather than creating it again.
+    pub fn created(&self, id: &str) {
+        let marked = Marked {
+            id: id.to_owned(),
+            uuids: vec![self.uuid.to_owned()],
+        };
+        self.marked.record(self.tenant, id, marked);
     }
 }
 

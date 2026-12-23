@@ -1,0 +1,1 @@
+- **A Sigma file with thousands of broken documents no longer stalls `opentide validate` or the editor** ([#4491](https://github.com/opentidehq/opentide/issues/4491)). The time to report the errors grew with the square of the number of broken documents. The errors are the same.

@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeploymentConfiguration",
+  "description": "Merged `deployment.toml`.",
+  "type": "object",
+  "properties": {
+    "debug": {
+      "description": "Settings read in debug mode.",
+      "$ref": "#/$defs/DebugSettings",
+      "default": {}
+    },
+    "default_responders": {
+      "description": "Team applied when a rule sets no `response.responders`.",
+      "type": "string",
+      "default": ""
+    },
+    "deployment": {
+      "description": "What a deploy does on its own.",
+      "$ref": "#/$defs/DeploymentSettings",
+      "default": {
+        "max_changed_rules": 50
+      }
+    },
+    "promotion": {
+      "description": "Status promotion on deploy.",
+      "$ref": "#/$defs/PromotionSettings",
+      "default": {
+        "enabled": true,
+        "promotion_target": "PRODUCTION"
+      }
+    },
+    "responders": {
+      "description": "Alert-handling teams.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DeploymentResponder"
+      }
+    },
+    "statuses": {
+      "description": "The statuses a rule may carry.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DeploymentStatusEntry"
+      },
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "statuses"
+  ],
+  "$defs": {
+    "DebugSettings": {
+      "description": "`[debug]`: no key. `mdr_test_uuids` and `ssl_enabled` were retired, as\n`proxy_enabled` was before them: nothing read them, so each is an unknown\nkey.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "DeploymentResponder": {
+      "description": "One `[[responders]]` entry.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What the team does.",
+          "type": "string",
+          "default": ""
+        },
+        "name": {
+          "description": "Team name a rule's `response.responders` takes.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "DeploymentSettings": {
+      "description": "`[deployment]`.",
+      "type": "object",
+      "properties": {
+        "max_changed_rules": {
+          "description": "The most rules a deploy may create, update, disable or delete on one\ntenant unless `--allow-bulk` (or `OPENTIDE_ALLOW_BULK=1`) is given: a\nmigration or reformat that touches every rule file stops before it\nreaches a tenant. `0` turns the guard off. A run with `--all` is\nexempt.",
+          "type": "integer",
+          "default": 50,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "DeploymentStatusEntry": {
+      "description": "One `[[statuses]]` entry.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What a rule in this status is.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Status name a rule's status field takes.",
+          "type": "string",
+          "minLength": 1
+        },
+        "strategy": {
+          "description": "What `opentide deploy` does with a rule in this status.",
+          "$ref": "#/$defs/StatusStrategy"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "strategy"
+      ]
+    },
+    "PromotionSettings": {
+      "description": "`[promotion]`: on a release deploy from the default branch, changed rules\nwhose status maps to `INERT`, `PREVIEW` or `UNIVERSAL` are rewritten to\n`promotion_target`.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Whether status promotion is allowed.",
+          "type": "boolean",
+          "default": true
+        },
+        "promotion_target": {
+          "description": "Status a promotable rule is rewritten to.",
+          "type": "string",
+          "default": "PRODUCTION",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "StatusStrategy": {
+      "type": "string",
+      "enum": [
+        "INERT",
+        "RELEASE",
+        "PREVIEW",
+        "DISABLEMENT",
+        "DELETION",
+        "UNIVERSAL"
+      ]
+    }
+  }
+}

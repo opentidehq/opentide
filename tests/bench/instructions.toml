@@ -59,8 +59,8 @@ lucene-carbon-black = 1859794
 lucene-carbon-black_allocations = 711
 spl = 6178921
 spl_allocations = 8063
-tide-field-catalog = 253323696
-tide-field-catalog_allocations = 625152
+tide-field-catalog = 255106162
+tide-field-catalog_allocations = 584585
 tide-vocab-attack = 83555056
 tide-vocab-attack_allocations = 11621
 tide-yaml = 10603333
@@ -87,13 +87,13 @@ parse_external = 659813
 parse_external_allocations = 966
 
 [esql]
-analyze_corpus = 7620105
+analyze_corpus = 7656460
 analyze_corpus_allocations = 26623
-analyze_external = 1853260
+analyze_external = 1858081
 analyze_external_allocations = 5073
-parse_corpus = 3000271
+parse_corpus = 3007044
 parse_corpus_allocations = 6239
-parse_external = 834684
+parse_external = 836604
 parse_external_allocations = 1064
 
 [exabeam]
@@ -127,13 +127,13 @@ parse_external = 9595260
 parse_external_allocations = 4778
 
 [kuery]
-analyze_corpus = 775217
+analyze_corpus = 778975
 analyze_corpus_allocations = 2375
-analyze_external = 853968
+analyze_external = 866885
 analyze_external_allocations = 2846
-parse_corpus = 383458
+parse_corpus = 384544
 parse_corpus_allocations = 1058
-parse_external = 465907
+parse_external = 467227
 parse_external_allocations = 1367
 
 [lucene]
@@ -151,23 +151,23 @@ deploy-plan = 293932786
 deploy-plan_allocations = 1667239
 
 [s1ql]
-analyze_corpus = 1367931
-analyze_corpus_allocations = 4956
-analyze_external = 661513
+analyze_corpus = 1384245
+analyze_corpus_allocations = 4951
+analyze_external = 666314
 analyze_external_allocations = 2229
-parse_corpus = 613717
+parse_corpus = 614764
 parse_corpus_allocations = 1511
-parse_external = 280331
+parse_external = 280973
 parse_external_allocations = 601
 
 [sigma]
-analyze_corpus = 3117510
-analyze_corpus_allocations = 10613
-analyze_external = 39440473
-analyze_external_allocations = 79881
-parse_corpus = 1693605
+analyze_corpus = 3048615
+analyze_corpus_allocations = 10022
+analyze_external = 39471830
+analyze_external_allocations = 79743
+parse_corpus = 1693617
 parse_corpus_allocations = 3858
-parse_external = 17230084
+parse_external = 17230273
 parse_external_allocations = 12675
 
 [spl]

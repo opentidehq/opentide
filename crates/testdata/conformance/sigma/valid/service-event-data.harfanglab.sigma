@@ -1,0 +1,11 @@
+title: Anonymous Network Logon
+id: 6f1d2c84-93a7-4e5b-8c0d-1a2b3c4d5e6f
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+        event_data.TargetUserName: ANONYMOUS LOGON
+    condition: selection
+level: low

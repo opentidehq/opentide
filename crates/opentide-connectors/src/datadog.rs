@@ -64,7 +64,8 @@ use crate::connector::{
     DeployWarning, Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryOutcome,
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
-use crate::deploy::adopt::{Listing, Sent, Target};
+use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
+use crate::deploy::listing::Moment;
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::{Clock, SystemClock};
@@ -1118,125 +1119,16 @@ fn is_retirable_rule_id(id: &str) -> bool {
         && !id.ends_with('-')
 }
 
-/// The org's listings a run took, one a tenant, and the order of the
-/// creates and listings (#3433). A listing settles a create only when it
-/// was begun after the create was sent: one begun earlier may miss the rule
-/// the create made, and sending it once more would make two.
-#[derive(Debug, Default)]
-pub struct Listings {
-    ticks: std::sync::atomic::AtomicU64,
-    taken: std::sync::Mutex<Taken>,
-    /// One listing of a tenant at a time: rules sent together that each need
-    /// one wait for the first and read it, so a run lists a tenant once.
-    listing: std::sync::Mutex<std::collections::BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// The tenants whose listing failed a lookup by tag this run, with why:
-    /// the rules looked up after it fail at once rather than list again
-    /// behind the same refusal or rate limit.
-    unlisted: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
-}
+/// The org's listings a run took, one a tenant, by name and base URL (#3433).
+/// A listing settles a create, or a `404`, only when it was begun after it
+/// ([`Listings::after`]): one begun earlier may miss the rule the create
+/// made, and sending it once more would make two. A listing that failed a
+/// lookup by tag is kept as the tenant's failure ([`rules_marked`]).
+pub type Listings = crate::deploy::listing::Listings<Vec<Listed>>;
 
-/// The listings kept, by tenant: the tick each began at, and its rules.
-type Taken = std::collections::BTreeMap<String, (u64, Arc<Vec<Listed>>)>;
-
-impl Listings {
-    /// The next tick: a create sent, or a listing begun.
-    fn tick(&self) -> u64 {
-        self.ticks
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            .saturating_add(1)
-    }
-
-    fn taken(&self) -> std::sync::MutexGuard<'_, Taken> {
-        self.taken
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Keeps *why* the tenant *key*'s listing failed a lookup, and returns it.
-    fn unlisted_by(&self, key: &str, why: String) -> String {
-        self.unlisted().insert(key.to_owned(), why.clone());
-        why
-    }
-
-    fn unlisted(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, String>> {
-        self.unlisted
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Forgets what the tenant *key*'s earlier runs listed, and their failed
-    /// lookups: a run's lookup by tag reads the tenant as this run finds it
-    /// ([`Deployer::begin`]).
-    fn forget(&self, key: &str) {
-        self.taken().remove(key);
-        self.unlisted().remove(key);
-    }
-
-    /// The rule *created* this run, added to the tenant *key*'s kept
-    /// listing, so a later lookup of its tag finds it rather than create a
-    /// second. The listing's tick is kept: it still settles only the creates
-    /// sent before it began.
-    fn add(&self, key: &str, created: Listed) {
-        if let Some((_, rules)) = self.taken().get_mut(key) {
-            let mut grown = Vec::clone(rules);
-            grown.push(created);
-            *rules = Arc::new(grown);
-        }
-    }
-
-    /// The rule *id*, deleted or found gone this run, taken out of the
-    /// tenant *key*'s kept listing, so a later lookup of its tag does not
-    /// adopt a rule that is no longer there.
-    fn remove(&self, key: &str, id: &str) {
-        if let Some((_, rules)) = self.taken().get_mut(key)
-            && rules.iter().any(|listed| listed.id == id)
-        {
-            let kept = rules
-                .iter()
-                .filter(|listed| listed.id != id)
-                .cloned()
-                .collect();
-            *rules = Arc::new(kept);
-        }
-    }
-
-    /// The custom rules of the tenant *key*, listed after the tick `sent`:
-    /// the run's listing when it was begun after it, else *list*'s (kept,
-    /// unless a later one was).
-    async fn after<F>(
-        &self,
-        key: &str,
-        sent: u64,
-        list: impl FnOnce() -> F,
-    ) -> Result<Arc<Vec<Listed>>, Failure>
-    where
-        F: std::future::Future<Output = Result<Vec<Listed>, Failure>>,
-    {
-        let turn = Arc::clone(
-            self.listing
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(key.to_owned())
-                .or_default(),
-        );
-        let _turn = turn.lock().await;
-        if let Some((begun, rules)) = self.taken().get(key)
-            && *begun > sent
-        {
-            return Ok(Arc::clone(rules));
-        }
-        let begun = self.tick();
-        let rules = Arc::new(list().await?);
-        // The listing begun last is kept: one begun earlier that ends later
-        // serves fewer creates.
-        let mut taken = self.taken();
-        let read = (begun, Arc::clone(&rules));
-        let newest = match taken.remove(key) {
-            Some(kept) => std::cmp::max_by_key(kept, read, |(tick, _)| *tick),
-            None => read,
-        };
-        taken.insert(key.to_owned(), newest);
-        Ok(rules)
+impl crate::deploy::listing::ListedRule for Listed {
+    fn is(&self, id: &str) -> bool {
+        self.id == id
     }
 }
 
@@ -1750,7 +1642,7 @@ async fn run(
                 return Ok(());
             }
         }
-        listings.remove(&listing_key(session), rule_id);
+        listings.forget(&listing_key(session), rule_id);
         outcome.state = IdChange::Forget;
         return Ok(());
     }
@@ -1869,7 +1761,7 @@ async fn gone(
         {
             return Ok(());
         }
-        listings.remove(&listing_key(session), rule_id);
+        listings.forget(&listing_key(session), rule_id);
         outcome.state = IdChange::Forget;
         if matches!(rule.action, Action::Delete(_)) {
             outcome.done = Some((crate::connector::RULE_GONE, rule_id.to_owned()));
@@ -1881,14 +1773,14 @@ async fn gone(
         }
         return Ok(());
     }
-    listings.remove(&listing_key(session), rule_id);
     if rule.marked {
-        // Row 3b (RFC 0041): the rule has no binding any more. The deployer
-        // looks it up by its tag, then adopts a copy an earlier run made, or
-        // creates it again ([`crate::deploy::adopt::deploy`]).
+        // Row 3b (RFC 0041): the deployer looks it up by its tag, then fails
+        // the rule when the org still lists it, adopts a copy an earlier run
+        // made, or creates it again ([`crate::deploy::adopt::deploy`]).
         outcome.gone = true;
         return Ok(());
     }
+    listings.forget(&listing_key(session), rule_id);
     outcome.warnings.push(recreated(rule_id));
     if let Some((code, message)) = &rule.recreate_refusal {
         outcome.failure = Some(Event::new(code, message.clone()));
@@ -1927,7 +1819,7 @@ async fn listed_without(
     outcome: &mut RuleOutcome,
     listings: &Listings,
 ) -> Result<bool, Failure> {
-    let answered = listings.tick();
+    let answered = listings.now();
     outcome.calls.push("GET rules");
     let key = listing_key(session);
     let shown = match listings
@@ -2056,11 +1948,13 @@ fn listing_key(session: &Session<'_>) -> String {
 /// ([`Listings`]), with the rules the run created since added to it: any
 /// listing of the run serves, since a rule is looked up before it is
 /// created. A listing begun this way never settles an unconfirmed create,
-/// which needs one begun after it.
+/// which needs one begun after it. [`Listing::StillListed`] when the org
+/// still lists *gone*, the recorded id it answered not found
+/// ([`proving`](crate::deploy::listing::Listings::proving)).
 ///
 /// A listing that failed for this rule's reason (a refusal, a rate limit)
-/// is `Ok(Err(why))`, kept for the run: the next rule looked up fails at
-/// once.
+/// is `Ok(Err(why))`, kept for the run when it has no listing: the next rule
+/// looked up fails at once.
 ///
 /// # Errors
 ///
@@ -2069,17 +1963,27 @@ pub async fn rules_marked(
     session: &Session<'_>,
     listings: &Listings,
     uuid: &str,
-) -> Result<Result<Vec<String>, String>, Failure> {
+    gone: Option<&str>,
+) -> Result<Result<Listing, String>, Failure> {
     let key = listing_key(session);
-    if let Some(why) = listings.unlisted().get(&key) {
-        return Ok(Err(why.clone()));
+    if let Some(why) = listings.failure(&key) {
+        return Ok(Err(why));
     }
-    match listings.after(&key, 0, || session.list_rules()).await {
-        Ok(listed) => Ok(Ok(marked_ids(&listed, &marker(uuid)))),
-        Err(Failure::Api(error)) => Ok(Err(listings.unlisted_by(&key, error.to_string()))),
-        Err(Failure::RateLimited(message)) => Ok(Err(listings.unlisted_by(&key, message))),
-        Err(other) => Err(other),
+    let load = || session.list_rules();
+    let why = match listings.proving(&key, gone, load).await {
+        Ok(Some(listed)) => {
+            return Ok(Ok(Listing::Complete(marked_ids(&listed, &marker(uuid)))));
+        }
+        Ok(None) => return Ok(Ok(Listing::StillListed)),
+        Err(Failure::Api(error)) => error.to_string(),
+        Err(Failure::RateLimited(message)) => message,
+        Err(other) => return Err(other),
+    };
+    // A listing kept from before still serves the rules it can.
+    if listings.kept(&key).is_none() {
+        listings.keep_failure(&key, why.clone());
     }
+    Ok(Err(why))
 }
 
 /// [`RULE_LOOKUP_FAILED`] for the rule *uuid*, whose lookup by tag failed:
@@ -2112,7 +2016,7 @@ async fn create(
     let name = rule.body.get("name").map(Json::to_text).unwrap_or_default();
     let quoted = opentide_schema::configuration::repr::quote(&name);
     outcome.calls.push("POST");
-    let sent = listings.tick();
+    let sent = listings.now();
     match post(session, rule, &quoted).await? {
         Posted::Created(rule_id) => posted(session, rule, outcome, listings, rule_id),
         Posted::Failed(failure) => outcome.failure = Some(failure),
@@ -2132,7 +2036,7 @@ async fn create(
 
 /// A rule a create made, answered with this id: added to the run's listing
 /// with the tags it was sent with, so a later lookup of its tag finds it
-/// rather than create a second ([`Listings::add`]), and recorded.
+/// rather than create a second ([`Listings::record`]), and recorded.
 fn posted(
     session: &Session<'_>,
     rule: &RuleDeploy,
@@ -2147,8 +2051,9 @@ fn posted(
             .collect(),
         _ => Vec::new(),
     };
-    listings.add(
+    listings.record(
         &listing_key(session),
+        &rule_id,
         Listed {
             id: rule_id.clone(),
             tags,
@@ -2172,7 +2077,7 @@ async fn recover(
     session: &Session<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
-    (listings, sent): (&Listings, u64),
+    (listings, sent): (&Listings, Moment),
     (quoted, unconfirmed): (&str, Event),
 ) -> Result<(), Failure> {
     let Some(tag) = uuid_tag(&rule.body) else {
@@ -2653,7 +2558,7 @@ impl Deployer for Datadog {
                 Ok(())
             })
             .await?;
-            self.listings.forget(&key);
+            self.listings.invalidate(&key);
             Ok(crate::connector::TenantState::none())
         })
     }
@@ -2707,17 +2612,20 @@ impl Deployer for Datadog {
             } else {
                 request.uuid.as_deref().unwrap_or(&request.rule_id)
             };
-            let find = || async {
-                match rules_marked(&session, &self.listings, uuid).await {
-                    Ok(Ok(ids)) => Ok(Listing::Complete(ids)),
-                    Ok(Err(why)) => {
-                        let event = lookup_failed(&why, uuid);
-                        Err(DeployError::rule(located(DeployFailure::new(
-                            event.code,
-                            event.message,
-                        ))))
+            let find = |gone: Option<String>| {
+                let (session, tenant_failed) = (&session, &tenant_failed);
+                async move {
+                    match rules_marked(session, &self.listings, uuid, gone.as_deref()).await {
+                        Ok(Ok(listing)) => Ok(listing),
+                        Ok(Err(why)) => {
+                            let event = lookup_failed(&why, uuid);
+                            Err(DeployError::rule(located(DeployFailure::new(
+                                event.code,
+                                event.message,
+                            ))))
+                        }
+                        Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
                     }
-                    Err(failure) => Err(tenant_failed(TenantFailure::of(failure))),
                 }
             };
             // A create after the recorded rule was found gone creates it again.
@@ -2753,6 +2661,11 @@ impl Deployer for Datadog {
                     let gone = std::mem::take(&mut outcome.gone);
                     if gone {
                         was_gone.store(true, std::sync::atomic::Ordering::Relaxed);
+                        // One the seam is about to look up is left for that
+                        // lookup to judge (#4507).
+                        if !looks_up_gone(request, &rule_id) {
+                            self.listings.forget(&listing_key(session), &rule_id);
+                        }
                     }
                     let done = reported(outcome, &rule_id, request.operation, refusal, tenant)?;
                     Ok(if gone {
@@ -2867,7 +2780,7 @@ impl Datadog {
             Err(Failure::NoAnswer(error)) => return Err(DeployError::from(error)),
             Err(failure) => return Err(tenant_error(tenant, TenantFailure::of(failure))),
         };
-        let forget = || self.listings.remove(&listing_key(&session), id);
+        let forget = || self.listings.forget(&listing_key(&session), id);
         // A `404`, which a route answers too, is gone only once the org's
         // listing lacks the id, as a deploy confirms one (#3849).
         let unconfirmed = |action: &str, shown: String| {
@@ -2960,7 +2873,7 @@ impl Datadog {
     ///
     /// A listing the tenant refused or that got no answer.
     async fn unlisted(&self, session: &Session<'_>, id: &str) -> Result<Option<String>, Failure> {
-        let answered = self.listings.tick();
+        let answered = self.listings.now();
         let key = listing_key(session);
         match self
             .listings
@@ -3280,106 +3193,6 @@ pub fn audit_held(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn rules(ids: &[&str]) -> Vec<Listed> {
-        ids.iter()
-            .map(|id| Listed {
-                id: (*id).to_owned(),
-                tags: Vec::new(),
-            })
-            .collect()
-    }
-
-    fn ids(listed: &[Listed]) -> Vec<&str> {
-        listed.iter().map(|listed| listed.id.as_str()).collect()
-    }
-
-    /// A listing serves a create only when it was begun after the create
-    /// was sent, and each tenant keeps its own (#3433).
-    #[tokio::test]
-    async fn a_listing_serves_only_the_creates_sent_before_it_began() {
-        let listings = Listings::default();
-        let first = listings.tick();
-        let second = listings.tick();
-        let listed = listings
-            .after("lab", first, || async { Ok(rules(&["a"])) })
-            .await
-            .unwrap();
-        assert_eq!(ids(&listed), ["a"]);
-        // Sent before that listing began: it is the run's.
-        let listed = listings
-            .after("lab", second, || async { Ok(rules(&["unused"])) })
-            .await
-            .unwrap();
-        assert_eq!(ids(&listed), ["a"]);
-        // Sent after it began: listed again, and that one is kept.
-        let third = listings.tick();
-        let listed = listings
-            .after("lab", third, || async { Ok(rules(&["a", "b"])) })
-            .await
-            .unwrap();
-        assert_eq!(ids(&listed), ["a", "b"]);
-        let listed = listings
-            .after("lab", third, || async { Ok(rules(&["unused"])) })
-            .await
-            .unwrap();
-        assert_eq!(ids(&listed), ["a", "b"]);
-        // Another tenant lists its own.
-        let listed = listings
-            .after("prod", first, || async { Ok(rules(&["p"])) })
-            .await
-            .unwrap();
-        assert_eq!(ids(&listed), ["p"]);
-        // A listing that fails keeps nothing.
-        let fourth = listings.tick();
-        let failed = listings
-            .after("lab", fourth, || async {
-                Err(Failure::RateLimited("held".to_owned()))
-            })
-            .await;
-        assert!(matches!(failed, Err(Failure::RateLimited(_))));
-        let listed = listings
-            .after("lab", fourth, || async { Ok(rules(&["c"])) })
-            .await
-            .unwrap();
-        assert_eq!(ids(&listed), ["c"]);
-    }
-
-    /// A listing begun earlier that ends later does not replace a later
-    /// one's.
-    #[tokio::test]
-    async fn a_listing_begun_earlier_never_replaces_a_later_one() {
-        let listings = Listings::default();
-        let sent = listings.tick();
-        let later = listings.tick();
-        listings
-            .taken()
-            .insert("lab".to_owned(), (later, Arc::new(rules(&["later"]))));
-        // `sent` is before `later`, so the kept listing serves it.
-        let listed = listings
-            .after("lab", sent, || async { Ok(rules(&["unused"])) })
-            .await
-            .unwrap();
-        assert_eq!(ids(&listed), ["later"]);
-        // One begun now, for a create sent after `later`, replaces it.
-        let listed = listings
-            .after("lab", later, || async { Ok(rules(&["now"])) })
-            .await
-            .unwrap();
-        assert_eq!(ids(&listed), ["now"]);
-        assert_eq!(ids(&listings.taken()["lab"].1), ["now"]);
-        // A listing that began before the kept one does not replace it.
-        let kept = listings.taken()["lab"].0;
-        listings
-            .taken()
-            .insert("lab".to_owned(), (kept + 10, Arc::new(rules(&["newer"]))));
-        let listed = listings
-            .after("lab", kept + 10, || async { Ok(rules(&["older"])) })
-            .await
-            .unwrap();
-        assert_eq!(ids(&listed), ["older"]);
-        assert_eq!(ids(&listings.taken()["lab"].1), ["newer"]);
-    }
 
     #[test]
     fn a_listing_keeps_the_custom_rules_with_an_id() {

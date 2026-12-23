@@ -464,3 +464,21 @@ fn a_macro_whose_changes_all_closed_is_abandoned() {
     assert_eq!(record.entries[0].changes, [change(CLOSED, false)]);
     assert!(folded.write.is_empty());
 }
+
+#[test]
+fn production_owns_an_entry_unless_the_forge_reports_every_change_closed() {
+    let owns = |numbers: &[u64]| {
+        let list: Vec<Change> = numbers
+            .iter()
+            .map(|number| change(*number, false))
+            .collect();
+        production_owns(&list, &forge)
+    };
+    assert!(owns(&[OPEN]));
+    assert!(owns(&[MERGED]));
+    assert!(owns(&[UNASKED]));
+    assert!(owns(&[CLOSED, OPEN]));
+    assert!(owns(&[CLOSED, UNASKED]));
+    assert!(!owns(&[CLOSED]));
+    assert!(!owns(&[]));
+}

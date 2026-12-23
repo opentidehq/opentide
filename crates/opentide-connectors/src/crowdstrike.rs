@@ -44,6 +44,7 @@ use crate::connector::{
     Row, StagedDelete, TenantContext, columns_of, flatten, probe_verdict,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
+use crate::deploy::listing::Listings;
 use crate::deploy::outcome::IdChange;
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, Profile, shown};
@@ -1578,7 +1579,7 @@ pub struct Crowdstrike {
     tokens: Arc<TokenCache>,
     /// Each tenant's marked rules, listed once a run for adoption by marker
     /// (#4228). A registry, so a run, has its own platform.
-    marked: std::sync::Mutex<std::collections::BTreeMap<String, MarkedSlot>>,
+    marked: Listings<Vec<Marked>>,
     /// The API's address when it is not the tenant's cloud: a stand-in's, in
     /// tests ([`Crowdstrike::at`]).
     base: Option<&'static str>,
@@ -1603,7 +1604,7 @@ impl Crowdstrike {
         Self {
             backtest: crate::backtest::crowdstrike::CrowdstrikeBacktest::new(Arc::clone(&tokens)),
             tokens,
-            marked: std::sync::Mutex::default(),
+            marked: Listings::default(),
             base: None,
         }
     }
@@ -1616,15 +1617,6 @@ impl Crowdstrike {
             base: Some(base),
             ..Self::default()
         }
-    }
-
-    /// The slot of *tenant*'s marked rules for this run.
-    fn marked_slot(&self, tenant: &str) -> MarkedSlot {
-        let mut kept = self
-            .marked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(kept.entry(tenant.to_owned()).or_default())
     }
 
     /// Signs in to the tenant now, unless a token is kept, so a tenant that
@@ -1730,10 +1722,7 @@ impl Deployer for Crowdstrike {
         &'a self,
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<crate::connector::TenantState, crate::connector::DeployError>> {
-        self.marked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&cx.tenant.label.tenant);
+        self.marked.invalidate(&cx.tenant.label.tenant);
         Box::pin(async move {
             self.open(cx)
                 .await
@@ -1779,16 +1768,21 @@ impl Deployer for Crowdstrike {
             } else {
                 request.uuid.clone().unwrap_or_default()
             };
-            let slot = self.marked_slot(&cx.tenant.label.tenant);
+            let tenant = cx.tenant.label.tenant.as_str();
+            let forget = |id: &str| self.marked.forget(tenant, id);
             let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                slot: Arc::clone(&slot),
+                marked: &self.marked,
+                tenant,
                 uuid: &uuid,
                 bound: &request.bound_elsewhere,
             });
-            let find = || async {
-                match &lookup {
-                    Some(lookup) => lookup.ids(&session).await.map(Listing::Complete),
-                    None => unmarked(request, &cx.tenant.label.tenant),
+            let find = |gone: Option<String>| {
+                let (lookup, session) = (&lookup, &session);
+                async move {
+                    match lookup {
+                        Some(lookup) => lookup.listing(session, gone.as_deref()).await,
+                        None => unmarked(request, tenant),
+                    }
                 }
             };
             let apply = |target: Target| async {
@@ -1802,27 +1796,31 @@ impl Deployer for Crowdstrike {
                     // the rest of the run.
                     (None, Ok(Sent::Done(done))) => {
                         if let (Some(id), Some(lookup)) = (&done.remote_id, &lookup) {
-                            lookup.created(id).await;
+                            lookup.created(id);
                         }
                     }
                     // A rule the run deleted, or found gone, is never found
                     // again in the run (a delete then a create of the same
                     // rule on one SDK connection).
-                    (Some(id), Ok(Sent::Gone(_))) => forget(&slot, id).await,
+                    (Some(id), Ok(Sent::Gone(_))) => {
+                        if lookup.is_none() || !adopt::looks_up_gone(request, id) {
+                            forget(id);
+                        }
+                    }
                     // A rule recreated (a stop bound the block no longer sets,
                     // [`recreation`]) is deleted and made again under a new
                     // id: the run finds the new one, never the deleted.
                     (Some(id), Ok(Sent::Done(done))) if matches!(&done.id_change, Some(IdChange::Record(new)) if new != id) =>
                     {
-                        forget(&slot, id).await;
+                        forget(id);
                         if let (Some(IdChange::Record(new)), Some(lookup)) =
                             (&done.id_change, &lookup)
                         {
-                            lookup.created(new).await;
+                            lookup.created(new);
                         }
                     }
                     (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
-                        forget(&slot, id).await;
+                        forget(id);
                     }
                     _ => {}
                 }
@@ -1891,10 +1889,9 @@ impl Crowdstrike {
             failed
         })?;
         let session = self.session(cx)?;
-        let slot = self.marked_slot(tenant);
         if request.marker_required() {
             let Some(rule) = read_staged(&session, id).await? else {
-                forget(&slot, id).await;
+                self.marked.forget(tenant, id);
                 return Ok(Retired::Gone);
             };
             let description = rule.get("description").and_then(Json::as_str);
@@ -1923,7 +1920,7 @@ impl Crowdstrike {
             }
             failed
         })?;
-        forget(&slot, id).await;
+        self.marked.forget(tenant, id);
         Ok(if gone {
             Retired::Gone
         } else {
@@ -1963,20 +1960,12 @@ async fn read_staged(session: &Session<'_>, id: &str) -> Result<Option<Json>, De
     })
 }
 
-/// A tenant's [`MarkedListing`] for the run, behind a lock a lookup holds
-/// while it lists the tenant: `None` until listed.
-type MarkedSlot = Arc<tokio::sync::Mutex<Option<MarkedListing>>>;
-
-/// What a listing of the tenant's marked rules came to: the rules, or why
-/// they could not be listed (the [`RULE_LOOKUP_FAILED`] message). Only the
-/// rules are kept for the run.
-type MarkedListing = Result<Arc<Vec<Marked>>, String>;
-
 /// The lookup by opentide marker (a description's last line
 /// `opentide: <uuid>`) of one rule on one tenant, over the run's listing of
 /// that tenant.
 struct Lookup<'s> {
-    slot: MarkedSlot,
+    marked: &'s Listings<Vec<Marked>>,
+    tenant: &'s str,
     uuid: &'s str,
     /// The ids bound to other rules ([`DeployRequest::bound_elsewhere`]):
     /// never this rule's, whatever marker they carry.
@@ -1987,81 +1976,63 @@ impl Lookup<'_> {
     /// The ids of the rules that carry the marker, in listing order, but the
     /// ids bound to other rules. The run's listing is read once and kept; a
     /// listing that failed is not, so the next lookup lists again.
+    /// [`Listing::StillListed`] when the tenant still lists *gone*, the
+    /// recorded id it answered not found ([`Listings::proving`]).
     ///
     /// # Errors
     ///
     /// [`RULE_LOOKUP_FAILED`] as the rule's failure when the listing failed;
     /// the tenant's failure when the listing failed as a deploy's own calls
     /// fail the tenant (the credentials refused, the tenant unreachable).
-    async fn ids(&self, session: &Session<'_>) -> Result<Vec<String>, DeployError> {
-        let tenant = &session.cx.tenant.label.tenant;
-        let mut held = self.slot.lock().await;
-        let listing = match held.as_ref() {
-            Some(listing) => listing.clone(),
-            None => {
-                let listing = match session.list_marked().await {
-                    Ok(listing) => Ok(Arc::new(listing)),
-                    Err(error) => {
-                        let reason = error.to_string();
-                        let failed = DeployError::from(error);
-                        if failed.scope == DeployScope::Tenant {
-                            return Err(failed);
-                        }
-                        Err(reason)
-                    }
-                };
-                // A listing that failed is never kept: the next rule lists
-                // again.
-                if listing.is_ok() {
-                    *held = Some(listing.clone());
+    async fn listing(
+        &self,
+        session: &Session<'_>,
+        gone: Option<&str>,
+    ) -> Result<Listing, DeployError> {
+        let tenant = self.tenant;
+        let listing = self
+            .marked
+            .proving(tenant, gone, || session.list_marked())
+            .await
+            .map_err(|error| {
+                let reason = error.to_string();
+                let failed = DeployError::from(error);
+                if failed.scope == DeployScope::Tenant {
+                    return failed;
                 }
-                listing
-            }
+                DeployError::rule(
+                    DeployFailure::new(
+                        RULE_LOOKUP_FAILED,
+                        format!(
+                            "the CrowdStrike correlation rules of tenant {tenant:?} could not be \
+                             listed ({reason})"
+                        ),
+                    )
+                    .with_field("platform", PLATFORM)
+                    .with_field("tenant", tenant),
+                )
+            })?;
+        let Some(listing) = listing else {
+            return Ok(Listing::StillListed);
         };
-        match listing {
-            Ok(listing) => Ok(marker::ids_marked(&listing, self.uuid)
+        Ok(Listing::Complete(
+            marker::ids_marked(&listing, self.uuid)
                 .into_iter()
                 .filter(|id| !self.bound.iter().any(|bound| bound == id))
                 .map(str::to_owned)
-                .collect()),
-            Err(reason) => Err(DeployError::rule(
-                DeployFailure::new(
-                    RULE_LOOKUP_FAILED,
-                    format!(
-                        "the CrowdStrike correlation rules of tenant {tenant:?} could not be \
-                         listed ({reason})"
-                    ),
-                )
-                .with_field("platform", PLATFORM)
-                .with_field("tenant", tenant.as_str()),
-            )),
-        }
+                .collect(),
+        ))
     }
 
-    /// Adds the rule this run just created, *id*, to the kept listing under
+    /// Adds the rule this run just created, *id*, to the run's listing under
     /// the lookup's marker, so a later lookup of the rule in the run finds it
-    /// rather than creating it again. Nothing is kept when the tenant has not
-    /// been listed yet: its listing will hold the rule.
-    async fn created(&self, id: &str) {
-        let mut held = self.slot.lock().await;
-        if let Some(Ok(listing)) = held.as_mut() {
-            Arc::make_mut(listing).push(Marked {
-                id: id.to_owned(),
-                uuids: vec![self.uuid.to_owned()],
-            });
-        }
-    }
-}
-
-/// Drops the rule *id* from the tenant's kept listing in *slot*: the run
-/// deleted it, or found it gone, so a later lookup in the run must not find
-/// it there. Nothing happens when the tenant has not been listed.
-async fn forget(slot: &MarkedSlot, id: &str) {
-    let mut held = slot.lock().await;
-    if let Some(Ok(listing)) = held.as_mut()
-        && listing.iter().any(|marked| marked.id == id)
-    {
-        Arc::make_mut(listing).retain(|marked| marked.id != id);
+    /// rather than creating it again.
+    fn created(&self, id: &str) {
+        let marked = Marked {
+            id: id.to_owned(),
+            uuids: vec![self.uuid.to_owned()],
+        };
+        self.marked.record(self.tenant, id, marked);
     }
 }
 

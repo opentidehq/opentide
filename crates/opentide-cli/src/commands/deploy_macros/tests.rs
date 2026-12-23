@@ -78,6 +78,7 @@ fn plan_of(
         keys,
         rules: &rules,
         env: &env,
+        owning: None,
     })
 }
 
@@ -414,6 +415,7 @@ fn removals_go_before_the_removed_macros_they_call() {
             wire::Sharing::App,
             None,
         )),
+        from_record: false,
     };
     let mut snapshots = BTreeMap::new();
     snapshots.insert(
@@ -681,6 +683,7 @@ fn a_run_for_another_platform_writes_no_macro() {
             keys: &[],
             rules: &rules,
             env: &env,
+            owning: None,
         })
     };
     assert!(search(Some("sentinel")).is_empty());

@@ -518,6 +518,29 @@ pub(crate) fn fold_before_planning(
     )
 }
 
+/// *error* of the record of *tenant* in *dir*, naming the record by its path
+/// under *root* with `/` separators on every OS, not as the OS writes it.
+pub(crate) fn slashed_record(
+    mut error: opentide_workspace::state::shard::StateError,
+    root: &Path,
+    dir: &Path,
+    tenant: &str,
+) -> opentide_workspace::state::shard::StateError {
+    let path = dir.join(format!("{tenant}.json"));
+    let shown = path
+        .strip_prefix(root)
+        .unwrap_or(&path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    error.message = error.message.replace(&path.display().to_string(), &shown);
+    error
+}
+
+/// What the forge says of a change: the answer a run that can persist state
+/// reads the name-keyed records for ownership with (deployment-state 1.33).
+pub(crate) type Owning<'a> = dyn Fn(&opentide_workspace::state::inflight::Change) -> opentide_workspace::state::fold::Merged
+    + 'a;
+
 /// The `[[macros]]` and `[[lists]]` of `sysdig.toml` this run deploys to Sysdig
 /// ([`deploy_definitions::plan`]), with the plan's warnings added to
 /// *plan_warnings*. A run narrowed by `--uuid` or `--file` writes only the
@@ -530,6 +553,7 @@ fn falco_definitions(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
     rules: &IndexMap<String, Vec<String>>,
+    owning: Option<&Owning<'_>>,
 ) -> Result<deploy_definitions::Run, Box<CommandResult>> {
     let run = deploy_definitions::plan(&deploy_definitions::Search {
         workspace,
@@ -540,6 +564,7 @@ fn falco_definitions(
         selecting: args.narrowed(),
         keys: &args.definitions,
         rules,
+        owning,
     });
     if let Some(issue) = run.issues.first() {
         let message = run
@@ -568,7 +593,7 @@ fn falco_pending(
         || (runs.contains(&StatusStrategy::Release)
             && args.uuids.is_empty()
             && args.files.is_empty()))
-        && falco_definitions(args, workspace, owned, runs, &IndexMap::new())
+        && falco_definitions(args, workspace, owned, runs, &IndexMap::new(), None)
             .map_or(true, |run| !run.is_empty())
 }
 
@@ -585,6 +610,7 @@ fn splunk_macros(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
     rules: &IndexMap<String, Vec<String>>,
+    owning: Option<&Owning<'_>>,
 ) -> Result<deploy_macros::Run, Box<CommandResult>> {
     let run = deploy_macros::plan(&deploy_macros::Search {
         workspace,
@@ -596,6 +622,7 @@ fn splunk_macros(
         keys: &args.splunk_macros,
         rules,
         env: cx.env,
+        owning,
     });
     let mut issues = run.issues.clone();
     if issues.is_empty() {
@@ -626,7 +653,7 @@ fn splunk_macros_pending(
         || (runs.contains(&StatusStrategy::Release)
             && args.uuids.is_empty()
             && args.files.is_empty()))
-        && splunk_macros(args, cx, workspace, owned, runs, &IndexMap::new())
+        && splunk_macros(args, cx, workspace, owned, runs, &IndexMap::new(), None)
             .map_or(true, |run| !run.is_empty())
 }
 
@@ -705,6 +732,13 @@ pub(crate) fn records_inflight(
     })
 }
 
+/// Whether the run (*runs*, *persist*, *env* as [`kept_delete`] reads them)
+/// can persist state, and so reads the name-keyed inflight records for
+/// ownership ([`opentide_compile::state_plan::Settings::persists`]).
+pub(crate) fn persists(root: &Path, runs: &[StatusStrategy], persist: bool, env: &Env) -> bool {
+    with_settings(root, runs, persist, env, |settings| settings.persists())
+}
+
 /// *then* on the planning settings of a run outside a [`Sender`].
 fn with_settings<R>(
     root: &Path,
@@ -766,14 +800,24 @@ fn definitions_and_macros(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
     targets: &routing::Targets,
+    states: &opentide_workspace::state::fold::ChangeStates,
 ) -> Result<(deploy_definitions::Run, deploy_macros::Run), Box<CommandResult>> {
     let rules_of = |platform: &str| targets.get(platform).cloned().unwrap_or_default();
+    let ask = |change: &opentide_workspace::state::inflight::Change| states.ask(change);
+    let owning: Option<&Owning<'_>> = persists(
+        workspace.root(),
+        runs,
+        args.persist_state_externally,
+        cx.env,
+    )
+    .then_some(&ask as &Owning<'_>);
     let definitions = falco_definitions(
         args,
         workspace,
         owned,
         runs,
         &rules_of(deploy_definitions::PLATFORM),
+        owning,
     )?;
     let macros = splunk_macros(
         args,
@@ -782,6 +826,7 @@ fn definitions_and_macros(
         owned,
         runs,
         &rules_of(deploy_macros::PLATFORM),
+        owning,
     )?;
     Ok((definitions, macros))
 }
@@ -869,7 +914,7 @@ fn deploy(
         let (mut targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
         routing::only_tenants(&mut targets, &args.tenants);
         let (definitions, macros) =
-            definitions_and_macros(args, cx, workspace, &owned, &runs, &targets)?;
+            definitions_and_macros(args, cx, workspace, &owned, &runs, &targets, &states)?;
         let adopts = |platform: &str| {
             cx.registry
                 .get(platform)

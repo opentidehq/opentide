@@ -187,6 +187,16 @@ impl Settings<'_> {
         })
     }
 
+    /// Whether this run can persist state (deployment-state, "The run cannot
+    /// persist state"): a production run, a local one, or one passed
+    /// `--persist-state-externally`. Such a run reads the name-keyed inflight
+    /// records for ownership on a tenant that accepts `RELEASE`
+    /// (deployment-state 1.33).
+    #[must_use]
+    pub fn persists(&self) -> bool {
+        self.cannot_persist().is_none()
+    }
+
     /// Where this run is, when it cannot persist state (deployment-state, "The
     /// run cannot persist state"): in CI, and not a `RELEASE` run on a push,
     /// without `--persist-state-externally`. `None` when it can.
