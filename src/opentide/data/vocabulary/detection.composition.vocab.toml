@@ -16,7 +16,7 @@ description = "All signals triggered for any entity can be grouped in a single s
 
 [[keys]]
 version = "1.0"
-id = "9fd1e42c-ff0d-468c-988c-8f0571d8f0f9"
+id = "3cdf50af-f970-4f03-829c-6d6f6c4aa9f1"
 name = "Threshold"
 description = "Each signal must be considered separately - but only when a certain amount \nof repeated alerts triggers within a span on time.\n"
 
