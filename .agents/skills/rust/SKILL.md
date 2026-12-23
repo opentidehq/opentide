@@ -45,7 +45,7 @@ cargo install cargo-insta --locked
 |------|---------|
 | While editing | `cargo check -p <crate>` |
 | Tests, while editing | `cargo nextest run --profile fast` (whole workspace, about 15 s warm), or `-p <crate>` |
-| Before a commit | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask check-layers` |
+| Before a commit | `cargo fmt --all --check`, `cargo xtask verusfmt --check` (what is in `verus!`, which rustfmt skips), `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask check-layers` |
 | Everything | `cargo nextest run --workspace --profile ci`, then `cargo test --workspace --doc` |
 | The engine's invariant scripts | `bash scripts/engine/check-io-free.sh`, `bash scripts/engine/check-names.sh`, `bash scripts/engine/validate-skills.sh` |
 | Lint and types, Python and Rust | `scripts/ci-local.sh --quick` |

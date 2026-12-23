@@ -248,8 +248,9 @@ fn a_dialect_sets_the_severity_of_an_unknown_field() {
     );
 }
 
-/// HarfangLab's field families are fields of a category that lists its own, a field 6.3 added
-/// is known, and a category 6.3 added judges no field (#4197, #4198, #4199).
+/// HarfangLab's field families are fields of the categories they are attached to, a field the
+/// 6.3.25 tenant accepts is known, and a name outside them is reported, a made-up one with a
+/// family's prefix included (#4197, #4198, #4199).
 #[test]
 fn harfanglab_judges_fields_by_its_6_3_catalogue() {
     let code = codes::SIGMA_UNKNOWN_FIELD;
@@ -262,7 +263,7 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
         "ProcessParentImage",
         "ProcessGrandparentCommandLine",
         "ProcessImage",
-        "SessionId",
+        "SessionLogonType",
         "AgentVersion",
         "SignatureDetails",
     ] {
@@ -280,15 +281,15 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
         ),
         None
     );
-    // Outside a family and the category's list, a field is still reported.
-    assert_eq!(
-        severity_of(
-            &rule("process_creation", "ParentAgent"),
-            Dialect::HarfangLab,
-            code
-        ),
-        Some(Severity::Warning)
-    );
+    // Outside a family and the category's list, a field is still reported, and a family has
+    // no prefix: the tenant refuses `SessionId` and `ProcessMadeUp`.
+    for field in ["ParentAgent", "SessionId", "ProcessMadeUp"] {
+        assert_eq!(
+            severity_of(&rule("process_creation", field), Dialect::HarfangLab, code),
+            Some(Severity::Warning),
+            "{field}"
+        );
+    }
     // The standard taxonomy knows no families.
     assert_eq!(
         severity_of(
@@ -298,12 +299,25 @@ fn harfanglab_judges_fields_by_its_6_3_catalogue() {
         ),
         Some(Severity::Hint)
     );
-    // A category added from 6.3's documentation lists no field yet: none is judged, and the
-    // log source is known.
-    let added = rule("wmi_event", "Anything");
+    // A category added from 6.3's documentation lists the tenant's fields: the log source is
+    // known, its field is, and another name is reported.
+    let added = rule("wmi_event", "Query");
     assert_eq!(severity_of(&added, Dialect::HarfangLab, code), None);
     assert_eq!(
         severity_of(&added, Dialect::HarfangLab, codes::SIGMA_UNKNOWN_LOGSOURCE),
+        None
+    );
+    assert_eq!(
+        severity_of(&rule("wmi_event", "Anything"), Dialect::HarfangLab, code),
+        Some(Severity::Warning)
+    );
+    // The event log fields the tenant refuses are reported (#4199).
+    assert_eq!(
+        severity_of(&rule("eventlog", "Provider"), Dialect::HarfangLab, code),
+        Some(Severity::Warning)
+    );
+    assert_eq!(
+        severity_of(&rule("eventlog", "EventID"), Dialect::HarfangLab, code),
         None
     );
 }
@@ -385,6 +399,14 @@ fn harfanglab_refuses_a_modifier_outside_its_list() {
         ("week", "5"),
         ("month", "5"),
         ("year", "5"),
+        // Listed by HarfangLab's documentation, refused by a 6.3.25 tenant as unknown (#4196).
+        ("exists", "true"),
+        ("cased", "x"),
+        ("windash|contains", "' -e'"),
+        ("contains|windash", "' -e'"),
+        ("wide|base64", "x"),
+        ("utf16|base64", "x"),
+        ("expand", "'%x%'"),
     ];
     for (chain, value) in refused {
         let source = rule(chain, value);
@@ -392,7 +414,10 @@ fn harfanglab_refuses_a_modifier_outside_its_list() {
         let unsupported: Vec<_> = found.iter().filter(|f| f.code == code).collect();
         assert_eq!(unsupported.len(), 1, "{chain}: {found:?}");
         assert_eq!(unsupported[0].severity, Severity::Error, "{chain}");
-        let last = chain.rsplit('|').next().unwrap_or(chain);
+        let last = chain
+            .split('|')
+            .find(|m| !matches!(*m, "re" | "contains" | "base64"))
+            .unwrap_or(chain);
         assert!(
             unsupported[0].message.contains(&format!("`{last}`")),
             "{chain}: {}",
@@ -419,9 +444,12 @@ fn harfanglab_refuses_a_modifier_outside_its_list() {
         ("re", "x"),
         ("cidr", "'10.0.0.0/8'"),
         ("gte", "5"),
-        ("windash|contains", "' -e'"),
         ("base64offset|contains", "x"),
-        ("exists", "true"),
+        ("utf16le|base64", "x"),
+        ("utf16be|base64offset|contains", "x"),
+        ("all|endswith", "['a', 'b']"),
+        ("fieldref", "Image"),
+        ("gte|version", "'3.2'"),
     ] {
         assert_eq!(
             severity_of(&rule(chain, value), Dialect::HarfangLab, code),
@@ -2340,7 +2368,7 @@ fn an_infinite_or_not_a_number_value_is_one_error() {
 fn harfanglab_reports_an_infinite_comparison_as_a_decimal() {
     let rule = |key: &str| {
         format!(
-            "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:\n    {key}: .inf\n  condition: s\n"
+            "title: t\nlogsource:\n  product: windows\n  category: file_written_executable\n  service: security\ndetection:\n  s:\n    {key}: .inf\n  condition: s\n"
         )
     };
     for (key, code) in [
@@ -2351,7 +2379,7 @@ fn harfanglab_reports_an_infinite_comparison_as_a_decimal() {
         ("a", codes::SIGMA_ATTRIBUTE_TYPE),
     ] {
         assert_eq!(
-            found_at(&rule(key), Dialect::HarfangLab),
+            refused(&rule(key), Dialect::HarfangLab),
             [(code, ".inf")],
             "{key}"
         );
@@ -2687,18 +2715,23 @@ fn a_correlation_reads_its_timespan_as_text_and_compares_finite_numbers() {
     assert_eq!(found_at(&source, Dialect::Standard), [(code, "!foo")]);
 }
 
-/// What `found_at` finds, but for the advice on an attribute Sigma does not name: these tests put
-/// values in one.
+/// What `found_at` finds, but for the advice on an attribute Sigma does not name (these tests put
+/// values in one) and on a placeholder field.
 fn refused(source: &str, dialect: Dialect) -> Vec<(&'static str, &str)> {
     let mut found = found_at(source, dialect);
-    found.retain(|(code, _)| *code != codes::SIGMA_UNKNOWN_ATTRIBUTE);
+    found.retain(|(code, _)| {
+        *code != codes::SIGMA_UNKNOWN_ATTRIBUTE && *code != codes::SIGMA_UNKNOWN_FIELD
+    });
     found
 }
 
-/// A rule with the search identifier `s` written as `search`.
+/// A rule with the search identifier `s` written as `search`. Its fields are placeholders (`a`):
+/// the standard dialect checks none (the taxonomy's `security` service lists none), and
+/// HarfangLab's `file_written_executable` lists its fields (#4197), so [`refused`] sets
+/// `sigma_unknown_field` aside.
 fn search_rule(search: &str) -> String {
     format!(
-        "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:{search}\n  condition: s\n"
+        "title: t\nlogsource:\n  product: windows\n  category: file_written_executable\n  service: security\ndetection:\n  s:{search}\n  condition: s\n"
     )
 }
 

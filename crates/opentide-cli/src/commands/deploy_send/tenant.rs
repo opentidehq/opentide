@@ -137,6 +137,16 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
             .with_planning(|planning| planning.shard_bound(&OsFs, uuid, self.platform, self.tenant))
     }
 
+    /// The Sysdig rule that the binding of the shard of *uuid* on this tenant
+    /// still `replaces`, which row 3c keeps too.
+    fn shard_replaces(&self, uuid: &str) -> Option<String> {
+        if self.platform != opentide_workspace::state::sysdig::PLATFORM {
+            return None;
+        }
+        self.sender
+            .with_planning(|planning| planning.shard_replaces(&OsFs, uuid, self.tenant))
+    }
+
     /// The id the inflight id record of the rule *uuid* binds on this tenant,
     /// whatever the shard binds.
     fn record_bound(&self, uuid: &str) -> Option<String> {
@@ -216,7 +226,8 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                     .request
                     .keeping_bound(warning)
                     .with_shared_with(self.shared_with(uuid, change.as_ref()))
-                    .with_record_bound(self.record_bound(uuid));
+                    .with_record_bound(self.record_bound(uuid))
+                    .with_shard_replaces(self.shard_replaces(uuid));
                 match self.shard_bound(uuid) {
                     Some(id) => request.with_shard_bound(id),
                     None => request,

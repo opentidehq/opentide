@@ -4444,6 +4444,8 @@ mod tests {
         // check reads a tenant.
         ("harfanglab_write_unconfirmed", "doctor"),
         ("harfanglab_yara_unreadable", "doctor"),
+        ("harfanglab_source_missing", "doctor"),
+        ("harfanglab_source_unchecked", "doctor"),
         ("harfanglab_rule_kind", "schema_validation"),
         ("harfanglab_yara_form", "schema_validation"),
         ("harfanglab_yara_section_header", "schema_validation"),

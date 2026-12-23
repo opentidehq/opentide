@@ -161,6 +161,9 @@ impl Sender<'_, '_> {
                         release_tenant,
                     );
                 }
+                if release_tenant && !planning.persists() && retirement.unfinished().is_some() {
+                    return unfinished_kept(retirement);
+                }
                 let address = retirement.production_address()?;
                 planning.address_kept(
                     &retirement.uuid,
@@ -253,6 +256,7 @@ impl Sender<'_, '_> {
             .flatten();
         if let Binding::Record {
             keeps_replaced: Some(kept),
+            ..
         } = binding
             && let Some(recorded) = &mut recorded
         {
@@ -326,6 +330,8 @@ impl Sender<'_, '_> {
             .map_err(|error| raised(&error))?;
         match answer {
             Ok(done) => {
+                // Not the retired rule: its read-back leaves them (#4594).
+                result.kept_copies = kept_copies(&done);
                 for warning in &done.warnings {
                     let code = warning.code.as_str();
                     if code == opentide_connectors::splunk::RENAMED_DELETED {
@@ -385,6 +391,27 @@ impl Sender<'_, '_> {
         self.write_record(result, (platform, tenant), Vec::new());
         Ok(())
     }
+}
+
+/// Row 3c's warning for *retirement*'s Sysdig record binding while the
+/// shard's own still replaces a rule on a tenant that accepts `RELEASE`
+/// (deployment-state 1.43): nothing is deleted. `None` for any other.
+pub(crate) fn unfinished_kept(
+    retirement: &super::deploy_retire::Retirement,
+) -> Option<opentide_workspace::state::shard::StateError> {
+    let (id, old) = retirement.unfinished()?;
+    Some(opentide_workspace::state::shard::StateError {
+        code: opentide_compile::state_plan::SHARD_KEPT,
+        message: format!(
+            "rule {} has no file; its inflight id record binds sysdig id {id} on tenant {:?}, \
+             where the deployment shard's binding still replaces id {old}: production has not \
+             finished, and this pull or merge request run cannot persist state, so nothing was \
+             sent. The production run (--strategy RELEASE on the default branch) finishes after \
+             merge, and opentide deploy retire-staging deletes the copies left.",
+            retirement.uuid,
+            retirement.tenant.trim(),
+        ),
+    })
 }
 
 /// Row 3c's warning for *retirement*'s Sysdig record binding *id* whose
@@ -453,4 +480,18 @@ pub(crate) fn accepts_release(tables: &[opentide_compile::config::Tenant], tenan
                 .strategies
                 .contains(&StatusStrategy::Release)
         })
+}
+
+/// The saved searches a Splunk deploy kept on purpose, as its events name
+/// them ([`SAVED_SEARCH_KEPT`]).
+///
+/// [`SAVED_SEARCH_KEPT`]: opentide_connectors::splunk::SAVED_SEARCH_KEPT
+pub(super) fn kept_copies(done: &opentide_connectors::connector::DeployOutcome) -> Vec<String> {
+    done.events
+        .iter()
+        .filter(|event| event.name == opentide_connectors::splunk::SAVED_SEARCH_KEPT)
+        .flat_map(|event| event.fields.iter())
+        .filter(|(key, _)| key == "name")
+        .map(|(_, name)| name.clone())
+        .collect()
 }

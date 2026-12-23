@@ -53,7 +53,11 @@ fn the_legacy_form_is_refused_with_the_rewrite() {
         assert_eq!(found.entries, [], "{yaml}");
         assert_eq!(found.faults.len(), 1, "{yaml}: {:?}", found.faults);
         assert_eq!(found.faults[0].code, INVALID);
-        for part in ["`raw`", "`tenants: [a]`", "opentide migrate --exclusions-owner"] {
+        for part in [
+            "`raw`",
+            "`tenants: [a]`",
+            "opentide migrate --exclusions-owner",
+        ] {
             assert!(found.faults[0].message.contains(part), "{yaml}: {found:?}");
         }
     }

@@ -630,6 +630,107 @@ fn harfanglab_id(ws: &Path, uuid: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A deploy of one new HarfangLab YARA rule on a tenant listing no file, whose create is
+/// answered `status` with `body`: the result and the id the shard records.
+fn harfanglab_creates_a_yara_file(status: u16, body: &serde_json::Value) -> (Sent, Option<String>) {
+    use wiremock::matchers::{method, path};
+    const YARA: &str = "00000000-0000-4000-8003-0000000000d0";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path(YARA_FILES))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"count": 0, "next": null, "results": []})),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path(YARA_FILES))
+            .respond_with(wiremock::ResponseTemplate::new(status).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // The read of a Sigma rule of the uuid, after the write: none.
+        wiremock::Mock::given(method("GET"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"detail": "Not found."})),
+            )
+            .with_priority(5)
+            .mount(&server)
+            .await;
+    });
+    let yara = "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: [file]\n        \
+                os: Windows\n      strings: '$a = \"loader\"'\n      condition: $a\n";
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nyara_source_id = \"src-y\"\n",
+            server.uri()
+        ),
+        &[("a.yaml", rule("Loader", YARA, "A.", yara))],
+    );
+    let env = Env::from_pairs([("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, _) = deploy(
+        ws.path(),
+        "harfanglab",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    rt.block_on(server.verify());
+    let id = harfanglab_id(ws.path(), YARA);
+    (sent, id)
+}
+
+/// #4595: a YARA create's answer gives its id at `status[0].id`, with no top-level `id`, as a
+/// HarfangLab 6.3.25 tenant answered (#4227, row 1). The rule is deployed and that id recorded.
+#[test]
+fn harfanglab_records_the_id_a_yara_create_answers_in_its_status_entry() {
+    let (sent, id) = harfanglab_creates_a_yara_file(
+        200,
+        &serde_json::json!({"status": [{
+            "status": true,
+            "id": "src-y-loader.yar",
+            "content": "rule loader { condition: true }",
+            "code": null,
+            "filename": "loader.yar",
+            "is_overwritten": false,
+        }]}),
+    );
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)]);
+    assert_eq!(id.as_deref(), Some("src-y-loader.yar"));
+    assert_eq!(sent.result.exit, ExitCode::Success);
+}
+
+/// #4227, row 1: HarfangLab refuses a rule with HTTP 400, its compiler's message in `content`
+/// or a member's messages under the member. The rule fails, the message in its error, and no id
+/// is recorded.
+#[test]
+fn harfanglab_shows_the_tenant_s_message_of_a_refused_yara_file() {
+    for (body, message) in [
+        (
+            serde_json::json!({"content": "line 3: syntax error, unexpected identifier"}),
+            "line 3: syntax error, unexpected identifier",
+        ),
+        (
+            serde_json::json!({"source_id": ["Invalid pk - object does not exist."]}),
+            "Invalid pk - object does not exist.",
+        ),
+    ] {
+        let (sent, id) = harfanglab_creates_a_yara_file(400, &body);
+        let [(status, error)] = rows(&sent).try_into().unwrap();
+        assert_eq!(status, "failed", "{body}");
+        let error = error.unwrap();
+        assert!(error.contains(message), "{error}");
+        assert_eq!(id, None, "{body}");
+        assert_ne!(sent.result.exit, ExitCode::Success, "{body}");
+    }
+}
+
 #[test]
 fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     use wiremock::matchers::{method, path};
@@ -13191,6 +13292,23 @@ impl SysdigPolicies {
         }
     }
 
+    /// Takes the rule *name* off the tenant and out of its policies.
+    fn forget(&self, name: &str) {
+        let mut held = self.0.lock().unwrap();
+        let mut rules: serde_json::Value = serde_json::from_str(&held.0.to_compact()).unwrap();
+        rules
+            .as_object_mut()
+            .unwrap()
+            .retain(|_, rule| rule["name"] != name);
+        let mut policies: serde_json::Value = serde_json::from_str(&held.1.to_compact()).unwrap();
+        for policy in policies.as_object_mut().unwrap().values_mut() {
+            let members = policy["ruleNames"].as_array_mut().unwrap();
+            members.retain(|member| member != name);
+        }
+        held.0 = Json::parse(&rules.to_string()).unwrap();
+        held.1 = Json::parse(&policies.to_string()).unwrap();
+    }
+
     /// Answers the next *times* rule deletes `500`.
     fn fail_deletes(&self, times: u32) {
         *self.1.lock().unwrap() = times;
@@ -15444,6 +15562,320 @@ impl SysdigRename {
             serde_json::from_str(&shard_of(self.ws.path(), self.uuid)).unwrap();
         let bound = shard["platforms"]["sysdig"]["lab"]["id"].as_str().unwrap();
         (bound.to_owned(), self.stand.names())
+    }
+}
+
+/// The arguments of a run of every rule on Sysdig.
+fn sysdig_all() -> Args {
+    Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    }
+}
+
+impl SysdigRename {
+    /// Production renamed the rule and could not finish: its `DELETE` of 42
+    /// failed, so the shard binds 43, "New name", with `replaces` 42, both on
+    /// the tenant. *in_policy*: 42 is in its policy still, and 43 in none, as
+    /// when a join failed.
+    fn half_finished(uuid: &'static str, tuning: bool, in_policy: bool) -> Self {
+        let run = Self::new(uuid, tuning);
+        if !tuning {
+            // 42 as a deploy leaves it: with the rule's marker.
+            let rule = format!(
+                r#"{{"id": 42, "version": 1, "name": "Old name", "tags": ["opentide_uuid:{uuid}"], "details": {{"append": false}}}}"#
+            );
+            let mut held = run.stand.0.lock().unwrap();
+            if let Json::Object(rules) = &mut held.0 {
+                rules.insert("42".to_owned(), Json::parse(&rule).unwrap());
+            }
+        }
+        let err = run.production_failing("New name", None);
+        let shard: serde_json::Value =
+            serde_json::from_str(&shard_of(run.ws.path(), run.uuid)).unwrap();
+        let bound = &shard["platforms"]["sysdig"]["lab"];
+        assert_eq!(bound["id"], "43", "{shard} {err}");
+        assert_eq!(bound["replaces"], "42", "{shard} {err}");
+        assert_eq!(run.stand.rules(), ["42", "43"], "{err}");
+        if in_policy {
+            let mut held = run.stand.0.lock().unwrap();
+            let old = held.1.to_compact().replace("New name", "Old name");
+            held.1 = Json::parse(&old).unwrap();
+        }
+        run
+    }
+
+    /// A production run whose every `DELETE` fails, with the forge's answer
+    /// *states*: what it logged.
+    fn production_failing(&self, name: &str, states: Option<&str>) -> String {
+        self.named(name, "PRODUCTION");
+        let file = self.events.path().join("states.json");
+        if let Some(states) = states {
+            std::fs::write(&file, states).unwrap();
+        }
+        let args = Args {
+            change_states: states.map(|_| file.to_str().unwrap().to_owned()),
+            ..sysdig_all()
+        };
+        let env = Env::from_pairs([
+            ("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned()),
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ]);
+        self.stand.fail_deletes(100);
+        let registry = opentide_connectors::builtin();
+        let (_, err) = deploy_with(self.ws.path(), &args, &env, &registry, 1);
+        self.stand.fail_deletes(0);
+        err
+    }
+
+    /// Pull request *number* deploys the rule under *name* with *status*:
+    /// the codes of what failed.
+    fn staged(&self, number: u64, name: &str, status: &str) -> Vec<String> {
+        self.named(name, status);
+        let env = pull_request_env(self.events.path(), SYSDIG_TOKEN);
+        let event = self.events.path().join("event.json");
+        let text = std::fs::read_to_string(&event).unwrap();
+        std::fs::write(&event, text.replace("41", &number.to_string())).unwrap();
+        let registry = opentide_connectors::builtin();
+        let (sent, _) = deploy_logged(self.ws.path(), &sysdig_all(), &env, &registry);
+        self.nothing_is_forgotten();
+        rows(&sent)
+            .into_iter()
+            .filter_map(|(_, code)| code)
+            .collect()
+    }
+}
+
+/// One step of a history: a pull request, the rule's name and its status.
+type Step = (u64, &'static str, &'static str);
+
+/// Every history of *steps* steps by *numbers*, under each name and status.
+fn histories(numbers: &[u64], statuses: &[&'static str], steps: usize) -> Vec<Vec<Step>> {
+    let mut all = vec![Vec::new()];
+    for _ in 0..steps {
+        let mut longer = Vec::new();
+        for history in all {
+            for &number in numbers {
+                for name in ["Old name", "New name", "Third name"] {
+                    for &status in statuses {
+                        let mut next: Vec<Step> = history.clone();
+                        next.push((number, name, status));
+                        longer.push(next);
+                    }
+                }
+            }
+        }
+        all = longer;
+    }
+    all
+}
+
+/// Runs *history* from a production rename not finished; what it broke. No
+/// step may fail, delete 42 or 43, which the shard names, or take 42 out of its
+/// policy but by disabling it under its own name. The cleanup, once the pull
+/// requests closed, deletes neither, and production's next run retires 42.
+fn unfinished_rename_broken_by(tuning: bool, in_policy: bool, history: &[Step]) -> Vec<String> {
+    let run =
+        SysdigRename::half_finished("00000000-0000-4000-8099-000000000337", tuning, in_policy);
+    let mut broken = Vec::new();
+    let mut refused = Vec::new();
+    let mut disabled = false;
+    let mut check = |at: String, disabled: bool| {
+        let rules = run.stand.rules();
+        for id in ["42", "43"] {
+            if !rules.iter().any(|held| held == id) {
+                broken.push(format!("{at}: {id} is gone"));
+            }
+        }
+        if in_policy && !disabled && run.stand.holding("Old name").is_empty() {
+            broken.push(format!("{at}: 42 left its policy"));
+        }
+    };
+    for step @ (number, name, status) in history {
+        disabled |= *name == "Old name" && *status == "DISABLED";
+        let failed = run.staged(*number, name, status);
+        check(format!("{step:?} {failed:?}"), disabled);
+        // A tuning carries no marker: after a third name, the block cannot be
+        // told to be the one the shard still replaces, and nothing is written.
+        refused.extend(
+            failed
+                .iter()
+                .filter(|why| !(tuning && *name == "Old name" && why.contains("cannot be told")))
+                .map(|why| format!("{step:?}: {why}")),
+        );
+    }
+    run.named("New name", "PRODUCTION");
+    retire_staging(run.ws.path(), vec![41, 52]);
+    check("cleanup".to_owned(), disabled);
+    run.production("New name", None);
+    let (bound, left) = run.left();
+    if bound != "43" || left.iter().any(|(id, _)| id == "42") {
+        broken.push(format!("production: {bound} {left:?}"));
+    }
+    broken.extend(refused);
+    broken
+}
+
+/// #4603: production's rename is not finished, and one pull request, or two,
+/// deploy the rule under each name, enabled or disabled, in every order: the
+/// rules the shard names are production's to retire.
+fn no_history_breaks_an_unfinished_rename(tuning: bool, in_policy: bool) {
+    let steps = std::env::var("SYSDIG_HISTORY_STEPS").map_or(2, |steps| steps.parse().unwrap());
+    let mut all = histories(&[41, 52], &["STAGING", "DISABLED"], steps);
+    // Which of the two pull requests runs first makes no difference.
+    all.retain(|history| history[0].0 == 41);
+    // The third name's rule, made and listed, is taken back disabled.
+    all.push(vec![
+        (41, "Third name", "STAGING"),
+        (41, "Old name", "STAGING"),
+        (41, "Third name", "DISABLED"),
+    ]);
+    let mut broken = Vec::new();
+    for history in all {
+        for problem in unfinished_rename_broken_by(tuning, in_policy, &history) {
+            broken.push(format!("{history:?}: {problem}"));
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "{}:\n{}",
+        broken.len(),
+        broken.join("\n")
+    );
+}
+
+#[test]
+fn sysdig_no_pull_request_retires_the_rule_production_is_still_replacing() {
+    no_history_breaks_an_unfinished_rename(false, false);
+}
+
+#[test]
+fn sysdig_no_pull_request_takes_the_rule_production_is_still_replacing_out_of_its_policy() {
+    no_history_breaks_an_unfinished_rename(false, true);
+}
+
+#[test]
+fn sysdig_no_pull_request_retires_the_tuning_production_is_still_replacing() {
+    no_history_breaks_an_unfinished_rename(true, false);
+}
+
+/// #4603: production's rename is not finished, and a pull request that names
+/// the rule again merges. Production ends with the merged rule alone, and none
+/// is forgotten. When it cannot finish that one either, the cleanup deletes
+/// no rule: 42 may be the one that runs.
+#[test]
+fn sysdig_a_merge_over_an_unfinished_rename_forgets_no_rule() {
+    let merged = Some(r#"{"github": {"41": "merged"}}"#);
+    for (tuning, in_policy) in [(false, false), (false, true), (true, false)] {
+        for (names, last) in [
+            (&["Third name"][..], "Third name"),
+            (&["Old name", "Third name"], "Third name"),
+            (&["Old name"], "Old name"),
+            // Merged for its other changes: the rename back was dropped.
+            (&["Old name"], "New name"),
+        ] {
+            for stuck in [false, true] {
+                let case = format!("{tuning} {in_policy} {names:?} {last} {stuck}");
+                let run = SysdigRename::half_finished(
+                    "00000000-0000-4000-8099-000000000338",
+                    tuning,
+                    in_policy,
+                );
+                for name in names {
+                    assert!(run.staged(41, name, "STAGING").is_empty(), "{case}");
+                }
+                if stuck {
+                    let held = run.stand.rules();
+                    run.production_failing(last, merged);
+                    let (exit, report) = retired_staging(run.ws.path(), Vec::new());
+                    assert_eq!(exit, ExitCode::Success, "{case}: {report}");
+                    let kept = report.contains("production has not finished");
+                    assert_eq!(kept, last == "Third name", "{case}: {report}");
+                    assert_eq!(run.stand.rules(), held, "{case}");
+                    run.nothing_is_forgotten();
+                }
+                run.production(last, merged);
+                retire_staging(run.ws.path(), Vec::new());
+                run.nothing_is_forgotten();
+                let record = format!(".opentide/inflight/deployment/{}.json", run.uuid);
+                assert!(!run.ws.path().join(record).exists(), "{case}");
+                let (bound, left) = run.left();
+                assert_eq!(left, [(bound, last.to_owned())], "{case}");
+            }
+        }
+    }
+}
+
+/// #4603: a pull request that deletes the rule's file, with `--prune`, while
+/// production's rename is not finished and the record binds the rule it still
+/// replaces: nothing is deleted. The dry run says so too.
+#[test]
+fn sysdig_a_pull_requests_prune_leaves_the_rule_production_is_still_replacing() {
+    for tuning in [false, true] {
+        let run =
+            SysdigRename::half_finished("00000000-0000-4000-8099-000000000339", tuning, !tuning);
+        assert!(run.staged(41, "Old name", "STAGING").is_empty(), "{tuning}");
+        // Another rule keeps the workspace whole.
+        let rules = run.ws.path().join("objects/rules");
+        std::fs::remove_file(rules.join("a.yaml")).unwrap();
+        let draft = rule(
+            "Draft rule",
+            "00000000-0000-4000-8099-000000000399",
+            "Draft.",
+            "  sysdig:\n    schema: platform::sysdig::1.0\n    status: DESIGN\n    condition: spawned_process\n    policies: [102]\n",
+        );
+        std::fs::write(rules.join("b.yaml"), draft).unwrap();
+        let env = pull_request_env(run.events.path(), SYSDIG_TOKEN);
+        let args = Args {
+            strategies: vec!["RELEASE".into()],
+            prune: true,
+            ..sysdig_all()
+        };
+        let registry = opentide_connectors::builtin();
+        let (sent, err) = deploy_logged(run.ws.path(), &args, &env, &registry);
+        assert_eq!(run.stand.rules(), ["42", "43"], "{tuning}: {err}");
+        assert!(
+            err.contains("still replaces id 42") && err.contains("deployment_state_shard_kept"),
+            "{err} {:?}",
+            rows(&sent)
+        );
+        if !tuning {
+            assert!(!run.stand.holding("Old name").is_empty(), "{err}");
+        }
+        run.nothing_is_forgotten();
+    }
+}
+
+/// #4603: the rule a merge listed (42) is taken by another pull request while
+/// production still cannot finish. Closing that one, or renaming on, leaves
+/// 42 on the tenant and in state: it may be the rule that runs.
+#[test]
+fn sysdig_a_listed_rule_a_pull_request_takes_outlives_an_unfinished_merge() {
+    let merged = Some(r#"{"github": {"41": "merged"}}"#);
+    for next in [None, Some("STAGING"), Some("DISABLED")] {
+        let run = SysdigRename::half_finished("00000000-0000-4000-8099-000000000340", false, true);
+        assert!(run.staged(41, "Third name", "STAGING").is_empty());
+        run.production_failing("Third name", merged);
+        assert!(run.staged(52, "Old name", "STAGING").is_empty());
+        let held = run.stand.holding("Old name");
+        assert!(!held.is_empty(), "{next:?}");
+        if let Some(status) = next {
+            assert!(run.staged(52, "Third name", status).is_empty(), "{next:?}");
+        }
+        run.named("Third name", "PRODUCTION");
+        retire_staging(run.ws.path(), vec![52]);
+        assert!(run.stand.rules().contains(&"42".to_owned()), "{next:?}");
+        assert_eq!(run.stand.holding("Old name"), held, "{next:?}");
+        run.nothing_is_forgotten();
+        // Production finishes, and nothing keeps the older rules any more.
+        run.production("Third name", merged);
+        retire_staging(run.ws.path(), vec![52]);
+        let (bound, left) = run.left();
+        assert_eq!(left, [(bound, "Third name".to_owned())], "{next:?}");
     }
 }
 
@@ -17935,4 +18367,193 @@ mod applied_exclusions {
         send(ws.path(), &[], Ok(()), LAST_DAY);
         assert!(!path(ws.path()).exists());
     }
+}
+
+impl SysdigRename {
+    /// Pull request 41 merged: a push whose workspace has the rule with
+    /// *block* deploys another rule alone, so that only the fold acts on this
+    /// one. It deploys `RELEASE` alone, as a generated production job does.
+    /// What it logged.
+    fn merged_41_beside(&self, block: &str) -> String {
+        let other = "00000000-0000-4000-8099-000000000336";
+        let sysdig = |block: &str| format!("  sysdig:\n    schema: platform::sysdig::1.0\n{block}");
+        let rules = self.ws.path().join("objects/rules");
+        let ours = rule("Recorded rule", self.uuid, "Recorded.", &sysdig(block));
+        std::fs::write(rules.join("a.yaml"), ours).unwrap();
+        let theirs = "    status: PRODUCTION\n    name: Other name\n    condition: \
+                      spawned_process\n    policies: [102]\n";
+        let theirs = rule("Other rule", other, "Other.", &sysdig(theirs));
+        std::fs::write(rules.join("b.yaml"), theirs).unwrap();
+        let states = self.events.path().join("states.json");
+        std::fs::write(&states, r#"{"github": {"41": "merged", "52": "open"}}"#).unwrap();
+        let env = Env::from_pairs([
+            ("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned()),
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+        ]);
+        let args = Args {
+            strategies: vec!["RELEASE".into()],
+            uuids: vec![other.to_owned()],
+            platform: Some("sysdig".to_owned()),
+            keep_deprecated: Some(true),
+            change_states: Some(states.to_str().unwrap().to_owned()),
+            ..Args::default()
+        };
+        let (sent, err) =
+            deploy_logged(self.ws.path(), &args, &env, &opentide_connectors::builtin());
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        // The other rule is not this harness's to count.
+        std::fs::remove_file(rules.join("b.yaml")).unwrap();
+        self.stand.forget("Other name");
+        self.nothing_is_forgotten();
+        err
+    }
+}
+
+/// #4590 (deployment-state 1.42): pull request 41 renames the rule (43 beside
+/// production's 42), takes the file back and merges for its other changes.
+/// Production keeps 42: pull request 52, which deploys the rule under the
+/// default branch's name and then under a new one, deletes nothing of
+/// production's, and once it closes the cleanup leaves 42 alone.
+#[test]
+fn sysdig_a_merged_change_that_took_its_rename_back_leaves_productions_rule() {
+    let run = SysdigRename::new("00000000-0000-4000-8099-000000000335", false);
+    run.pull_request(41, "New name");
+    let committed = shard_of(run.ws.path(), run.uuid);
+    run.merged_41_beside(
+        "    status: PRODUCTION\n    name: Old name\n    condition: spawned_process\n    \
+         policies: [102]\n",
+    );
+    assert_eq!(shard_of(run.ws.path(), run.uuid), committed);
+    let (bound, _, listed) = recorded_ids(run.ws.path(), run.uuid);
+    assert_eq!((bound.as_str(), listed), ("", vec!["43".to_owned()]));
+
+    for name in ["Old name", "New name"] {
+        run.pull_request(52, name);
+        assert!(run.stand.rules().contains(&"42".to_owned()), "{name}");
+        assert_eq!(run.stand.holding("Old name"), ["102"], "{name}");
+    }
+    run.named("Old name", "PRODUCTION");
+    retire_staging(run.ws.path(), vec![52]);
+    let only = vec![("42".to_owned(), "Old name".to_owned())];
+    assert_eq!(run.left(), ("42".to_owned(), only));
+    assert_eq!(record_of(run.ws.path(), run.uuid), "");
+}
+
+/// What the default branch says of the rule once 41, which renamed it, has
+/// merged, and whether 41's rule is production's then (deployment-state
+/// 1.42): under its name, disabled too, and merged at the staging status,
+/// which the push promotes only after the fold; not as a tuning of that name,
+/// not to delete, not with the tenant left out, and not when the block cannot
+/// be read, which is said.
+#[test]
+fn sysdig_a_merged_rename_is_productions_only_as_the_default_branch_deploys_it() {
+    let block = |status: &str, name: &str| {
+        format!(
+            "    status: {status}\n    {name}: New name\n    condition: spawned_process\n{}",
+            if name == "name" {
+                "    policies: [102]\n"
+            } else {
+                ""
+            }
+        )
+    };
+    for (block, moves, unread) in [
+        (block("PRODUCTION", "name"), true, false),
+        (block("DISABLED", "name"), true, false),
+        (block("STAGING", "name"), true, false),
+        (
+            block("STAGING", "name") + "    tenants: [other]\n",
+            false,
+            false,
+        ),
+        (block("PRODUCTION", "append_to_rule"), false, false),
+        (block("REMOVED", "name"), false, false),
+        (block("NO_SUCH_STATUS", "name"), false, true),
+    ] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000337", false);
+        run.pull_request(41, "New name");
+        let log = run.merged_41_beside(&block);
+        let bound = run.left().0;
+        assert_eq!(bound, if moves { "43" } else { "42" }, "{block}: {log}");
+        let said = log.contains("sysdig_production_name_unread");
+        assert_eq!(said, unread, "{block}: {log}");
+        assert_eq!(run.stand.names().len(), 2, "{block}");
+    }
+}
+
+/// #4590: a name only the staging status gives the rule, by a modifier, is
+/// not the one production deploys once the push promoted it, and the name the
+/// promoted status gives it is.
+#[test]
+fn sysdig_a_merged_rename_is_judged_under_the_status_the_push_promotes_to() {
+    let block = "    status: STAGING\n    flags: [named]\n    name: Plain name\n    condition: spawned_process\n    \
+                 policies: [102]\n";
+    for (status, moves) in [("STAGING", false), ("PRODUCTION", true)] {
+        let run = SysdigRename::new("00000000-0000-4000-8099-000000000338", false);
+        run.pull_request(41, "New name");
+        let config = run
+            .ws
+            .path()
+            .join(".opentide/configurations/platforms/sysdig.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        let modifier = format!(
+            "{text}\n[[modifiers]]\nname = \"named\"\n[modifiers.conditions]\nflags = \
+             [\"named\"]\nstatus = [\"{status}\"]\n[modifiers.set]\nname = \"New name\"\n"
+        );
+        std::fs::write(&config, modifier).unwrap();
+        let log = run.merged_41_beside(block);
+        let bound = run.left().0;
+        assert_eq!(bound, if moves { "43" } else { "42" }, "{status}: {log}");
+    }
+}
+
+/// #4590: pull requests 41 and 52 both deployed the rename, 43. 41 took its
+/// file back and merged while 52 is open: production keeps 42, and 43 stays
+/// 52's, which no cleanup deletes until 52 closes.
+#[test]
+fn sysdig_a_dropped_rename_another_open_change_holds_stays_that_changes() {
+    let run = SysdigRename::new("00000000-0000-4000-8099-000000000339", false);
+    run.pull_request(41, "New name");
+    run.pull_request(52, "New name");
+    let log = run.merged_41_beside(
+        "    status: PRODUCTION\n    name: Old name\n    condition: spawned_process\n    \
+         policies: [102]\n",
+    );
+    assert!(!log.contains("inflight_duplicate"), "{log}");
+    let kept = ("43".to_owned(), Some("42".to_owned()), Vec::new());
+    assert_eq!(recorded_ids(run.ws.path(), run.uuid), kept);
+    let record = record_of(run.ws.path(), run.uuid);
+    let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+    let holds = record["changes"]["sysdig"]["lab"].as_array().unwrap();
+    assert_eq!(holds.len(), 1, "{record}");
+    assert_eq!(holds[0]["number"], 52, "{record}");
+
+    // The cleanup of another change leaves 43 to 52.
+    retire_staging(run.ws.path(), vec![60]);
+    assert_eq!(run.stand.rules(), ["42", "43"]);
+    retire_staging(run.ws.path(), vec![52]);
+    let only = vec![("42".to_owned(), "Old name".to_owned())];
+    assert_eq!(run.left(), ("42".to_owned(), only));
+    assert_eq!(record_of(run.ws.path(), run.uuid), "");
+}
+
+/// #4590: with `[promotion]` off, a rename merged at the staging status is
+/// not one a `RELEASE` push deploys: production keeps its rule.
+#[test]
+fn sysdig_a_merged_staging_rename_is_not_productions_without_the_promotion() {
+    let run = SysdigRename::new("00000000-0000-4000-8099-000000000340", false);
+    run.pull_request(41, "New name");
+    let config = run
+        .ws
+        .path()
+        .join(".opentide/configurations/deployment.toml");
+    let text = std::fs::read_to_string(&config).unwrap_or_default();
+    assert!(!text.contains("[promotion]"), "{text}");
+    std::fs::write(&config, text + "\n[promotion]\nenabled = false\n").unwrap();
+    let log = run.merged_41_beside(
+        "    status: STAGING\n    name: New name\n    condition: spawned_process\n    \
+         policies: [102]\n",
+    );
+    assert_eq!(run.left().0, "42", "{log}");
 }

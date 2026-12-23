@@ -1052,6 +1052,12 @@ fn retirement_row(
                 members.insert("reason".to_owned(), Json::str(&kept.message));
             }
         }
+        Request::Delete { .. }
+            if !persist && let Some(kept) = super::deploy_send::unfinished_kept(retirement) =>
+        {
+            members.insert("kept".to_owned(), Json::Bool(true));
+            members.insert("reason".to_owned(), Json::str(&kept.message));
+        }
         // An address the default branch may deploy (deployment 1.20).
         Request::Delete { .. }
             if let Some(kept) = retirement.production_address().and_then(|address| {
@@ -1070,9 +1076,11 @@ fn retirement_row(
         }
         Request::Delete {
             rule_id,
-            binding: Binding::Record {
-                keeps_replaced: Some(kept),
-            },
+            binding:
+                Binding::Record {
+                    keeps_replaced: Some(kept),
+                    ..
+                },
             ..
         } => {
             warnings.push(super::deploy_send::replaced_kept(retirement, rule_id, kept).message);

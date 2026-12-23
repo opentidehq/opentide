@@ -410,11 +410,13 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_sigma_group_mixed`](#harfanglab_sigma_group_mixed) | A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does. |
 | [`harfanglab_sigma_name`](#harfanglab_sigma_name) | A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule. |
 | [`harfanglab_source_id_deprecated`](#harfanglab_source_id_deprecated) | A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace. |
+| [`harfanglab_source_missing`](#harfanglab_source_missing) | `opentide doctor --live` found that a HarfangLab tenant setup names a source that is not on the tenant, or is a source of the other kind. |
+| [`harfanglab_source_unchecked`](#harfanglab_source_unchecked) | `opentide doctor --live` could not check a source a HarfangLab tenant setup names. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
 | [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
-| [`harfanglab_yara_os`](#harfanglab_yara_os) | A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice. |
+| [`harfanglab_yara_os`](#harfanglab_yara_os) | A decomposed HarfangLab YARA meta.os system is not Windows, MacOS or Linux (spelled so; a value may join several with commas and no blanks), or the list is empty or names a system twice. |
 | [`harfanglab_yara_rule_name`](#harfanglab_yara_rule_name) | The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore. |
 | [`harfanglab_yara_score`](#harfanglab_yara_score) | A decomposed HarfangLab YARA meta.score number is outside 0 to 100. |
 | [`harfanglab_yara_section_header`](#harfanglab_yara_section_header) | A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself. |
@@ -608,14 +610,14 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block, or is one with host bits set (`10.0.0.1/8` for `10.0.0.0/8`). |
 | [`sigma_invalid_regex`](#sigma_invalid_regex) | A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning). |
 | [`sigma_missing_attribute`](#sigma_missing_attribute) | A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource` (with a `category`, a `product` or a `service`), `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory. |
-| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`). |
-| [`sigma_modifier_unsupported`](#sigma_modifier_unsupported) | A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule. |
+| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` alone (an error the tenant refuses), beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`). |
+| [`sigma_modifier_unsupported`](#sigma_modifier_unsupported) | A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers, less those a 6.3.25 tenant refuses although its documentation lists them): an error, since the tenant refuses the rule. |
 | [`sigma_parse_error`](#sigma_parse_error) | The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line, an escape YAML does not have in a double-quoted string) or a condition with a syntax error; only the first is reported. |
 | [`sigma_pattern_matches_none`](#sigma_pattern_matches_none) | A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection. |
 | [`sigma_unknown_attribute`](#sigma_unknown_attribute) | A Sigma rule has a top-level key the specification does not define (custom attributes are allowed). |
-| [`sigma_unknown_field`](#sigma_unknown_field) | A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields). |
+| [`sigma_unknown_field`](#sigma_unknown_field) | A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue, and an error for one its tenant refuses: under a service alone, or an `event_data.` or `user_data.` field outside a service and `eventlog`; a hint under the standard taxonomy, only where it lists that log source's fields). |
 | [`sigma_unknown_identifier`](#sigma_unknown_identifier) | A Sigma condition names a search identifier the detection does not define. |
-| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy). |
+| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy). |
 | [`sigma_unknown_modifier`](#sigma_unknown_modifier) | A Sigma field uses a value modifier the specification does not define. |
 | [`sigma_unused_identifier`](#sigma_unused_identifier) | A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
@@ -8063,6 +8065,38 @@ sigma_source_id = "3f1c2a54"
 yara_source_id = "9b07d6e1"
 ```
 
+## harfanglab_source_missing
+
+`opentide doctor --live` found that a HarfangLab tenant setup names a source that is not on the tenant, or is a source of the other kind.
+
+Severity: error, which fails `tenant_setup`, except for the deprecated `source_id`: it stands for both kinds, so a `source_id` that is a source of the other kind is a warning naming the kind's own key, since a workspace of the other kind alone deploys with it. Reported by `opentide doctor --live` (its `tenant_setup` check) after the tenant's `connectivity` passed. The check reads the Sigma source (`sigma_source_id`, else `source_id`) at `GET /api/data/threat_intelligence/SigmaSource/{id}/` and the YARA source (`yara_source_id`, else `source_id`) at `GET /api/data/threat_intelligence/YaraSource/{id}/`, and never writes. A JSON `404` with a `detail` is this error, reported at the key that named the source. HarfangLab answers the same way for a source of the other kind, so the check then reads the id at the other kind's endpoint. When a source is found there, the message names it with the key that takes it. `opentide deploy` of that kind to the tenant is refused (a YARA file whose source is a Sigma source is answered with an HTTP `500`).
+
+### Example
+
+```text illustrative
+harfanglab_source_missing: yara_source_id = "1d0c…" names no YARA source on the tenant: a deploy of YARA files to it would be refused; it is a Sigma source, which sigma_source_id names
+```
+
+### How to fix
+
+Set the key to the id of a source of its kind, as the HarfangLab console lists it. For a source of the other kind, move the id to the key the message names and set the key it was in to the right source. Then run `opentide doctor --live` again.
+
+## harfanglab_source_unchecked
+
+`opentide doctor --live` could not check a source a HarfangLab tenant setup names.
+
+Severity: warning. Reported by `opentide doctor --live` (its `tenant_setup` check) when the read of a source (`GET /api/data/threat_intelligence/SigmaSource/{id}/` or `.../YaraSource/{id}/`) answers anything other than the source (a `2xx` JSON object) or a JSON `404` that says it is missing (`harfanglab_source_missing`). That includes a refusal (`401`, `403`), a `404` that is not JSON (a route the tenant does not serve), `429` once the retries are spent, and a server error. It is never a pass: the source may or may not be there. What HarfangLab answers a token without permission to read a source is not yet recorded.
+
+### Example
+
+```text illustrative
+harfanglab_source_unchecked: the YARA source yara_source_id = "1d0c…" could not be checked: reading it answered HTTP 403
+```
+
+### How to fix
+
+Check that the source is listed in the HarfangLab console under the id the tenant setup names. If the answer was a refusal, give the API token's user a role that may read the sources ("YARA, Sigma EDR, IOC & driver block list engines", under "Threat intelligence"). Then run `opentide doctor --live` again.
+
 ## harfanglab_write_unconfirmed
 
 `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files.
@@ -8145,7 +8179,7 @@ Change the file where the frame points, then run `opentide validate` again.
 
 ## harfanglab_yara_os
 
-A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice.
+A decomposed HarfangLab YARA meta.os system is not Windows, MacOS or Linux (spelled so; a value may join several with commas and no blanks), or the list is empty or names a system twice.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -11694,7 +11728,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_modifier_combination
 
-A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).
+A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` alone (an error the tenant refuses), beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -11710,7 +11744,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_modifier_unsupported
 
-A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule.
+A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers, less those a 6.3.25 tenant refuses although its documentation lists them): an error, since the tenant refuses the rule.
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -11774,7 +11808,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_unknown_field
 
-A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields).
+A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue, and an error for one its tenant refuses: under a service alone, or an `event_data.` or `user_data.` field outside a service and `eventlog`; a hint under the standard taxonomy, only where it lists that log source's fields).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -11806,7 +11840,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## sigma_unknown_logsource
 
-A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy).
+A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

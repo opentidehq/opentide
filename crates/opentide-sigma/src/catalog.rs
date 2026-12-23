@@ -382,6 +382,10 @@ fn harfanglab_model() -> HarfangLabModel {
     )
 }
 
+/// The HarfangLab field family of a Windows event log record, which the Windows services and
+/// `windows/eventlog` take (harfanglab-1.0 1.32).
+const HARFANGLAB_EVENT_LOG_FAMILY: &str = "eventlog";
+
 /// The indices of `entries` per product, in the order the products first appear.
 fn buckets(entries: &[LogsourceEntry]) -> Vec<(Option<String>, Vec<usize>)> {
     let mut buckets: Vec<(Option<String>, Vec<usize>)> = Vec::new();
@@ -438,6 +442,10 @@ pub struct Catalog {
     dialect_modifiers: Option<Vec<DialectModifier>>,
     /// Edit-distance candidates for products, categories and services, prepared on first use.
     names: OnceLock<Names>,
+    /// HarfangLab's fields of a Windows event log service with no category: the `eventlog`
+    /// family's members and the families of `windows/eventlog` (harfanglab-1.0 1.32). `None` for
+    /// the standard dialect.
+    service_fields: Option<FieldSet>,
 }
 
 /// A list of names with its prepared candidates.
@@ -528,11 +536,31 @@ impl Catalog {
             field_summaries,
             dialect_modifiers: None,
             names: OnceLock::new(),
+            service_fields: None,
         }
     }
 
     fn harfanglab() -> Catalog {
         let (products, categories, fields, field_sets, set_fields, modifiers) = harfanglab_model();
+        // A Windows service with no category: the `eventlog` family, then the families that
+        // `windows/eventlog` names (one it already has is not named twice).
+        let mut service_families = vec![HARFANGLAB_EVENT_LOG_FAMILY.to_owned()];
+        if let Some(eventlog) = categories
+            .iter()
+            .find(|c| c.product == "windows" && c.name == HARFANGLAB_EVENT_LOG_FAMILY)
+        {
+            for family in &eventlog.field_sets {
+                if !service_families.contains(family) {
+                    service_families.push(family.clone());
+                }
+            }
+        }
+        let service_fields = Some(with_families(
+            Vec::new(),
+            &service_families,
+            &field_sets,
+            &set_fields,
+        ));
         let mut by_category: HashMap<(&str, &str), Vec<Field>> = HashMap::new();
         for field in &fields {
             by_category
@@ -547,15 +575,27 @@ impl Catalog {
             .iter()
             .map(|category| {
                 // A category's own fields, then the members and prefixes of its families. One
-                // that lists no field of its own stays open, whatever families it names.
-                let fields = by_category
-                    .remove(&(category.product.as_str(), category.name.as_str()))
-                    .map(|own| with_families(own, &category.field_sets, &field_sets, &set_fields));
+                // with no field of its own and no family that lists its members stays open: a
+                // prefix alone does not close it.
+                let own = by_category.remove(&(category.product.as_str(), category.name.as_str()));
+                let listed = category
+                    .field_sets
+                    .iter()
+                    .any(|set| set_fields.iter().any(|member| &member.set == set));
+                let fields = (own.is_some() || listed).then(|| {
+                    with_families(
+                        own.unwrap_or_default(),
+                        &category.field_sets,
+                        &field_sets,
+                        &set_fields,
+                    )
+                });
                 let summary = if category.documented {
                     category.summary.clone()
                 } else {
                     format!(
-                        "{} Not in HarfangLab's documentation: its stock rules use it.",
+                        "{} Not in HarfangLab's documentation: its stock rules or its API's list \
+                         of log sources name it.",
                         category.summary
                     )
                 };
@@ -580,6 +620,7 @@ impl Catalog {
             field_summaries: HashMap::new(),
             dialect_modifiers: Some(modifiers),
             names: OnceLock::new(),
+            service_fields,
         }
     }
 
@@ -733,6 +774,13 @@ impl Catalog {
         self.logsource(product, category, service)?.fields.as_ref()
     }
 
+    /// HarfangLab's fields of a Windows event log service with no `category`: the `eventlog`
+    /// family and the families of `windows/eventlog` (harfanglab-1.0 1.32). `None` under the
+    /// standard taxonomy, whose services have their own rows.
+    pub fn harfanglab_service_fields(&self) -> Option<&FieldSet> {
+        self.service_fields.as_ref()
+    }
+
     fn names(&self) -> &Names {
         self.names.get_or_init(|| Names {
             products: NameSet::new(self.products.iter().map(|p| p.name.clone()).collect()),
@@ -855,6 +903,7 @@ impl Catalog {
 mod tests {
     use super::*;
     use serde::Deserialize;
+    use std::collections::BTreeMap;
 
     fn rule_toml() -> &'static str {
         opentide_dataset::text!("data/catalogs/sigma/rule.toml")
@@ -1168,23 +1217,106 @@ mod tests {
         assert_eq!(c.kind(), CatalogKind::HarfangLab);
         let names: Vec<&str> = c.products().iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["windows", "linux", "macos"]);
-        // coretide's 37, 12 and 6, with HarfangLab 6.3's 8 documented categories and one its
-        // stock rules use (#4197, #4200).
-        assert_eq!(c.categories(Some("windows")).len(), 45);
-        assert_eq!(c.categories(Some("linux")).len(), 13);
-        assert_eq!(c.categories(Some("macos")).len(), 6);
-        assert_eq!(c.entries.len(), 64);
+        // coretide's 37, 12 and 6; HarfangLab 6.3's 19 documented categories (8 of #4245, the 11
+        // ETW-TI ones) and the 19 its documentation does not list (#4197, #4200).
+        assert_eq!(c.categories(Some("windows")).len(), 70);
+        assert_eq!(c.categories(Some("linux")).len(), 14);
+        assert_eq!(c.categories(Some("macos")).len(), 9);
+        assert_eq!(c.entries.len(), 93);
         let total: usize = c
             .entries
             .iter()
             .map(|e| e.fields.as_ref().map_or(0, FieldSet::len))
             .sum();
-        // coretide's 740 and the 5 of #4199.
-        assert_eq!(total, 745);
-        // The 9 added categories list no field yet, so they stay open.
-        assert_eq!(c.entries.iter().filter(|e| e.fields.is_none()).count(), 9);
+        // Every pair's fields, its families' members included, as the tenant accepts them.
+        assert_eq!(total, 11_127);
+        // Every category lists its fields: none is open (#4196).
+        assert_eq!(c.entries.iter().filter(|e| e.fields.is_none()).count(), 0);
         assert!(c.services(Some("windows")).is_empty());
-        assert_eq!(c.accepted_modifiers().count(), 21);
+        // The documentation's 21, less the 6 a 6.3.25 tenant refuses (#4196).
+        assert_eq!(c.accepted_modifiers().count(), 15);
+    }
+
+    /// The groups of `crates/testdata/harfanglab/compiler-6.3.25.toml`: what a 6.3.25 tenant's
+    /// compiler accepts and refuses, per log source.
+    #[derive(Deserialize)]
+    struct Recorded {
+        fields: Vec<RecordedGroup>,
+        families: Vec<RecordedGroup>,
+        refused: Vec<RecordedGroup>,
+    }
+
+    #[derive(Deserialize)]
+    struct RecordedGroup {
+        sources: Vec<String>,
+        fields: Vec<String>,
+    }
+
+    /// Each recorded (product, category) and the union of its groups' fields. A source without
+    /// a product, or a `service:` one, names no (product, category) pair, so it is left out.
+    fn recorded(groups: &[RecordedGroup]) -> BTreeMap<(String, String), BTreeSet<String>> {
+        let mut out: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+        for group in groups {
+            for source in &group.sources {
+                let Some((product, category)) = source.split_once('/') else {
+                    continue;
+                };
+                if category.contains(':') {
+                    continue;
+                }
+                out.entry((product.to_owned(), category.to_owned()))
+                    .or_default()
+                    .extend(group.fields.iter().cloned());
+            }
+        }
+        out
+    }
+
+    /// The catalogue is the tenant's: its (product, category) pairs are the recorded ones, and
+    /// each pair's fields, families included, are exactly what the compiler accepted there; no
+    /// field it refused is in (#4197, #4198, #4199, #4200).
+    #[test]
+    fn harfanglab_matches_the_recorded_compiler() {
+        let data: Recorded = toml::from_str(include_str!(
+            "../../testdata/harfanglab/compiler-6.3.25.toml"
+        ))
+        .unwrap();
+        let mut accepted = recorded(&data.fields);
+        for (pair, names) in recorded(&data.families) {
+            accepted.entry(pair).or_default().extend(names);
+        }
+        let c = Catalog::cached(CatalogKind::HarfangLab);
+        let ours: BTreeSet<(String, String)> = c
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.product.clone().unwrap_or_default(),
+                    e.category.clone().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let theirs: BTreeSet<(String, String)> = accepted.keys().cloned().collect();
+        assert_eq!(ours, theirs);
+        for ((product, category), names) in &accepted {
+            let fields = c
+                .fields(Some(product), Some(category), None)
+                .unwrap_or_else(|| panic!("{product}/{category} is open"));
+            let listed: BTreeSet<String> = fields.iter().map(|f| f.name.clone()).collect();
+            let missing: Vec<&String> = names.difference(&listed).collect();
+            let extra: Vec<&String> = listed.difference(names).collect();
+            assert!(
+                missing.is_empty() && extra.is_empty(),
+                "{product}/{category}: missing {missing:?}, not accepted {extra:?}"
+            );
+            assert!(fields.prefixes().is_empty(), "{product}/{category}");
+        }
+        for ((product, category), names) in recorded(&data.refused) {
+            let fields = c.fields(Some(&product), Some(&category), None).unwrap();
+            for name in names {
+                assert!(!fields.contains(&name), "{product}/{category}: {name}");
+            }
+        }
     }
 
     #[test]
@@ -1203,20 +1335,29 @@ mod tests {
         let fields = c
             .fields(Some("windows"), Some("process_creation"), None)
             .unwrap();
-        assert_eq!(fields.len(), 41);
+        // Its own 55 and the 101 of the agent, session and Windows process families.
+        assert_eq!(fields.len(), 156);
         assert!(fields.contains("Ancestors"));
-        for added in ["Protection", "ServiceName", "SignatureDetails"] {
+        for added in [
+            "Protection",
+            "ServiceName",
+            "SignatureDetails",
+            "Wsl1DistributionName",
+        ] {
             assert!(fields.get(added).is_some(), "{added}");
         }
+        assert!(!fields.contains("EventID"));
+        // coretide's own description is kept where it had one.
         assert!(
-            !c.fields(Some("windows"), Some("process_creation"), None)
-                .unwrap()
-                .contains("EventID")
+            fields
+                .get("Ancestors")
+                .and_then(|f| f.summary.as_deref())
+                .is_some_and(|s| !s.is_empty())
         );
         let ptrace = c
             .fields(Some("linux"), Some("process_ptrace"), None)
             .unwrap();
-        assert_eq!(ptrace.len(), 9);
+        assert_eq!(ptrace.len(), 88);
         assert!(
             c.category_summary(Some("linux"), "process_ptrace")
                 .is_some()
@@ -1224,100 +1365,168 @@ mod tests {
         assert!(c.product_summary("macos").is_some());
     }
 
-    /// HarfangLab 6.3's categories and fields are in the catalogue; a category it does not
-    /// document says so, and one with no field list judges no field (#4197, #4199, #4200).
+    /// HarfangLab 6.3's categories are in the catalogue with their fields; one its documentation
+    /// does not list says so, and the event log fields the tenant refuses are gone (#4197, #4199,
+    /// #4200).
     #[test]
     fn harfanglab_has_its_6_3_categories_and_fields() {
         let c = Catalog::cached(CatalogKind::HarfangLab);
         for category in [
-            "file_written_executable",
-            "file_written_pdf",
-            "ldap_request",
-            "msi_installation",
-            "primary_token_change",
-            "volume_shadow_copy",
+            "etwti_keinsertqueueapc",
+            "etwti_ntmapviewofsection",
+            "etwti_ntprotectvirtualmemory",
+            "etwti_ntreadvirtualmemory",
+            "etwti_ntresumeprocess",
+            "etwti_ntresumethread",
+            "etwti_ntsetcontextthread",
+            "etwti_ntsuspendprocess",
+            "etwti_ntsuspendthread",
+            "etwti_ntwritevirtualmemory",
+            "etwti_psimpersonateclient",
             "wmi_event",
-            "filesystem_event",
         ] {
             assert!(c.has_category(Some("windows"), category), "{category}");
-            assert!(c.fields(Some("windows"), Some(category), None).is_none());
+            assert!(
+                !c.category_summary(Some("windows"), category)
+                    .unwrap()
+                    .contains("Not in HarfangLab's documentation"),
+                "{category}"
+            );
+            assert!(c.fields(Some("windows"), Some(category), None).is_some());
         }
-        assert!(c.has_category(Some("linux"), "driver_load"));
-        assert!(!c.has_category(Some("macos"), "driver_load"));
-        assert_eq!(
-            c.category_summary(Some("windows"), "filesystem_event"),
-            Some(
-                "A file system operation. Not in HarfangLab's documentation: its stock rules use it."
-            )
-        );
+        for (product, category) in [
+            ("windows", "filesystem_create"),
+            ("windows", "filesystem_written_antivirus"),
+            ("windows", "network_event"),
+            ("windows", "ps_script"),
+            ("macos", "filesystem_create"),
+            ("macos", "file_event"),
+            ("linux", "auth_event"),
+        ] {
+            assert!(
+                c.has_category(Some(product), category),
+                "{product}/{category}"
+            );
+            assert!(
+                c.category_summary(Some(product), category)
+                    .unwrap()
+                    .ends_with(
+                        "Not in HarfangLab's documentation: its stock rules or its API's list of \
+                         log sources name it."
+                    ),
+                "{product}/{category}"
+            );
+        }
+        // `filesystem_create` and `file_event` are on windows and macos, not linux.
+        assert!(!c.has_category(Some("linux"), "filesystem_create"));
+        assert!(!c.has_category(Some("linux"), "file_event"));
         assert_eq!(
             c.category_summary(Some("linux"), "filesystem_event"),
             Some("A file system operation.")
         );
-        assert_eq!(
-            c.category_summary(Some("windows"), "wmi_event"),
-            Some("A WMI event.")
-        );
+        assert!(c.has_category(Some("linux"), "driver_load"));
+        assert!(!c.has_category(Some("macos"), "driver_load"));
+        // A field summary is this repository's, never "not transcribed".
         let linux = c
             .fields(Some("linux"), Some("process_creation"), None)
             .unwrap();
-        for added in ["Stdin", "Stdout"] {
-            let field = linux.get(added).unwrap();
-            assert_eq!(
-                field.summary.as_deref(),
-                Some("Documented by HarfangLab 6.3; its description is not transcribed yet.")
-            );
-        }
+        assert_eq!(
+            linux.get("Stdin").and_then(|f| f.summary.as_deref()),
+            Some("The standard input of the process.")
+        );
+        assert!(
+            c.entries
+                .iter()
+                .filter_map(|e| e.fields.as_ref())
+                .flat_map(FieldSet::iter)
+                .all(|f| !f
+                    .summary
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("not transcribed"))
+        );
         let windows = c
             .fields(Some("windows"), Some("process_creation"), None)
             .unwrap();
         assert!(windows.get("Stdin").is_none());
+        // The seven event log fields the tenant refuses; `EventID` stays.
+        let eventlog = c.fields(Some("windows"), Some("eventlog"), None).unwrap();
+        for refused in [
+            "Computer", "Keywords", "Level", "Message", "Opcode", "Provider", "Task",
+        ] {
+            assert!(!eventlog.contains(refused), "{refused}");
+        }
+        assert!(eventlog.contains("EventID"));
     }
 
-    /// The process, parent, grandparent, session and agent families are fields of every
-    /// category that lists its fields, by prefix while their members are not listed (#4198).
+    /// The agent family is on every category, the session family on every windows one, and a
+    /// process family per operating system on all but the eight windows categories that take
+    /// none. Members are listed, with no prefix: a made-up `Process...` name is unknown (#4198).
     #[test]
-    fn harfanglab_field_families_are_shared_by_prefix() {
+    fn harfanglab_field_families_are_listed_per_operating_system() {
         let c = Catalog::cached(CatalogKind::HarfangLab);
-        let families = [
-            "ProcessImage",
-            "ProcessParentCommandLine",
-            "ProcessGrandparentImage",
-            "SessionLogonType",
-            "AgentVersion",
+        let without_process = [
+            "driver_load",
+            "group",
+            "ldap_request",
+            "login_event",
+            "logout_event",
+            "msi_installation",
+            "user",
+            "wmi_event",
         ];
-        let mut listing = 0;
         for entry in &c.entries {
-            let Some(fields) = entry.fields.as_ref() else {
-                continue;
-            };
-            listing += 1;
+            let product = entry.product.as_deref().unwrap();
+            let category = entry.category.as_deref().unwrap();
+            let fields = entry.fields.as_ref().unwrap();
+            assert!(fields.prefixes().is_empty(), "{product}/{category}");
+            assert!(fields.contains("AgentVersion"), "{product}/{category}");
             assert_eq!(
-                fields.prefixes(),
-                [
-                    "Process",
-                    "ProcessParent",
-                    "ProcessGrandparent",
-                    "Session",
-                    "Agent"
-                ]
+                fields.contains("SessionLogonType"),
+                product == "windows",
+                "{product}/{category}"
             );
-            for name in families {
-                assert!(fields.contains(name), "{name} on {:?}", entry.category);
-                // A family member is accepted, not listed: no summary, no completion.
-                assert!(fields.get(name).is_none(), "{name}");
+            let narrow = product == "windows" && without_process.contains(&category);
+            assert_eq!(
+                fields.contains("ProcessCommandLine"),
+                !narrow,
+                "{product}/{category}"
+            );
+            // The eight still take the process's logon type.
+            if narrow {
+                assert!(fields.contains("ProcessSessionLogonType"), "{category}");
             }
-            // A prefix is case-sensitive and must start the name.
-            for name in ["processImage", "agentVersion", "ParentProcessImage", "Agen"] {
-                assert!(!fields.contains(name), "{name} on {:?}", entry.category);
+            // The tenant refuses names a prefix would accept.
+            for name in ["ProcessMadeUp", "AgentMadeUp", "SessionId", "processImage"] {
+                assert!(!fields.contains(name), "{name} on {product}/{category}");
             }
         }
-        assert_eq!(listing, 55);
-        let ptrace = c
-            .fields(Some("linux"), Some("process_ptrace"), None)
+        // Each operating system's process family has its own members.
+        let member = |product: &str, name: &str| {
+            c.fields(Some(product), Some("process_creation"), None)
+                .unwrap()
+                .contains(name)
+        };
+        assert!(member("windows", "ProcessIntegrityLevel"));
+        assert!(!member("linux", "ProcessIntegrityLevel"));
+        assert!(member("linux", "ProcessMemfdName"));
+        assert!(!member("macos", "ProcessMemfdName"));
+        assert!(member("macos", "ProcessCdHash"));
+        assert!(!member("windows", "ProcessCdHash"));
+        // `process_tampered` takes one name more than the family.
+        let tampered = c
+            .fields(Some("windows"), Some("process_tampered"), None)
             .unwrap();
-        assert_eq!(ptrace.len(), 9);
-        assert!(ptrace.iter().all(|f| !f.name.starts_with("Agent")));
+        assert!(tampered.contains("ProcessID"));
+        assert!(!member("windows", "ProcessID"));
+        // A family member has a summary and is offered for completion.
+        assert!(
+            c.fields(Some("linux"), Some("dns_query"), None)
+                .unwrap()
+                .get("AgentHostname")
+                .and_then(|f| f.summary.as_deref())
+                .is_some()
+        );
         // The standard taxonomy has no families.
         let standard = Catalog::cached(CatalogKind::Taxonomy)
             .fields(Some("windows"), Some("process_creation"), None)
@@ -1415,16 +1624,20 @@ mod tests {
             "contains",
             "re",
             "base64offset",
-            "windash",
             "cidr",
             "fieldref",
-            "utf16",
+            "utf16le",
+            "utf16be",
         ] {
             assert!(c.accepts_modifier(name), "{name}");
             assert!(c.modifier_note(name).is_some(), "{name}");
         }
-        // The specification has them; HarfangLab's list does not.
-        for name in ["neq", "i", "m", "s", "hour", "minute"] {
+        // The specification has them; HarfangLab's list does not, or a 6.3.25 tenant refuses
+        // them although its documentation lists them (#4196).
+        for name in [
+            "neq", "i", "m", "s", "hour", "minute", "exists", "cased", "windash", "wide", "utf16",
+            "expand",
+        ] {
             assert!(c.modifier(name).is_some(), "{name}");
             assert!(!c.accepts_modifier(name), "{name}");
             assert!(c.modifier_note(name).is_none(), "{name}");

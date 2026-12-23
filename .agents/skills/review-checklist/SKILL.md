@@ -239,7 +239,7 @@ contract, the files a command writes, exit codes and a small rendering set; the 
    and passes with it, next to the existing tests for that module. Mutation testing and fuzzing
    are the nightly's: a pull request runs neither ([`mutants`](../mutants/SKILL.md) section 6).
 2. `scripts/ci-local.sh` green (`--full` before pushing anything that touches `src/` or tests).
-   A Rust change also passes `cargo fmt --all --check`,
+   A Rust change also passes `cargo fmt --all --check`, `cargo xtask verusfmt --check`,
    `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask check-layers`,
    `cargo nextest run --workspace` and `cargo test --workspace --doc` with the pinned toolchain
    ([`rust`](../rust/SKILL.md)).

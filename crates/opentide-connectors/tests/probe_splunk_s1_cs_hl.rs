@@ -195,7 +195,18 @@ async fn options(server: &MockServer, endpoint: &str, status: u16, body: &str) {
 
 /// What `doctor --live`'s setup check of the tenant at *uri* answers: the audit after a probe.
 async fn audited(uri: &str) -> Result<Vec<(String, bool, String)>, String> {
-    let (tenant, http) = harfanglab_at(uri);
+    audited_with(uri, "").await
+}
+
+/// [`audited`] with the setup lines *sources* added to the tenant's (its source keys, #4217).
+async fn audited_with(uri: &str, sources: &str) -> Result<Vec<(String, bool, String)>, String> {
+    let env = Environment::from_pairs([("HARFANGLAB_API_TOKEN", TOKEN)]);
+    let (tenant, http) = tenant(
+        harfanglab::PLATFORM,
+        &format!("{}{sources}\n", HARFANGLAB.replace("URL", uri)),
+        &env,
+        None,
+    );
     let cancel = CancellationToken::new();
     let registry = opentide_connectors::builtin();
     let platform: &dyn Platform = registry.get(harfanglab::PLATFORM).unwrap();
@@ -373,6 +384,252 @@ async fn harfanglab_options_answering_429_is_a_warning() {
     assert_eq!(
         audit_at(&server.uri()).await,
         [unconfirmed("Sigma rules", "OPTIONS answered HTTP 429")]
+    );
+}
+
+const SIGMA_SOURCES: &str = "/api/data/threat_intelligence/SigmaSource/";
+const YARA_SOURCES: &str = "/api/data/threat_intelligence/YaraSource/";
+const NO_SOURCE: &str = r#"{"detail": "No SigmaSource matches the given query."}"#;
+
+/// A tenant whose token may read and write both kinds: the access reads answer as allowed.
+async fn allowed(server: &MockServer) {
+    read(server, YARA_FILES, 200, 1).await;
+    options(server, SIGMA_RULES, 200, WRITABLE).await;
+    options(server, YARA_FILES, 200, WRITABLE).await;
+}
+
+/// A read of the source *id* at *endpoint*, answering *status* with *body* of *content_type*.
+async fn source(
+    server: &MockServer,
+    endpoint: &str,
+    id: &str,
+    status: u16,
+    content_type: &str,
+    body: &str,
+) {
+    Mock::given(method("GET"))
+        .and(path(format!("{endpoint}{id}/")))
+        .and(header("authorization", format!("Token {TOKEN}").as_str()))
+        .respond_with(
+            ResponseTemplate::new(status)
+                .insert_header("content-type", content_type)
+                .set_body_string(body),
+        )
+        .mount(server)
+        .await;
+}
+
+/// The paths of the reads of a source the server at *server* received, in order.
+async fn source_reads(server: &MockServer) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path().contains("Source/"))
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect()
+}
+
+const JSON: &str = "application/json";
+
+/// #4217 (platform-harfanglab 1.37): each source the tenant setup names is read at its kind's
+/// endpoint, `SigmaSource/{id}/` or `YaraSource/{id}/`; a JSON object answered `200` passes.
+/// A tenant that names no source sends no read of one.
+#[tokio::test]
+async fn harfanglab_sources_the_setup_names_are_read_at_their_kind() {
+    let server = MockServer::start().await;
+    allowed(&server).await;
+    source(&server, SIGMA_SOURCES, "s-1", 200, JSON, r#"{"id":"s-1"}"#).await;
+    source(&server, YARA_SOURCES, "y-1", 200, JSON, r#"{"id":"y-1"}"#).await;
+    let found = audited_with(
+        &server.uri(),
+        "sigma_source_id = \"s-1\"\nyara_source_id = \"y-1\"",
+    )
+    .await
+    .unwrap();
+    assert_eq!(found, Vec::new());
+    assert_eq!(
+        source_reads(&server).await,
+        [
+            format!("GET {SIGMA_SOURCES}s-1/"),
+            format!("GET {YARA_SOURCES}y-1/")
+        ]
+    );
+
+    let server = MockServer::start().await;
+    allowed(&server).await;
+    assert_eq!(audit_at(&server.uri()).await, Vec::new());
+    assert_eq!(source_reads(&server).await, Vec::<String>::new());
+}
+
+/// #4217: a JSON `404` with a `detail` is a missing source, an error at the key that named it.
+/// The tenant answers so for a source of the other kind too, so the id is read at the other
+/// endpoint: found there, the finding names it and the key to set it as.
+#[tokio::test]
+async fn harfanglab_a_missing_source_is_an_error_naming_one_of_the_other_kind() {
+    let server = MockServer::start().await;
+    allowed(&server).await;
+    source(&server, SIGMA_SOURCES, "s-1", 404, JSON, NO_SOURCE).await;
+    source(&server, YARA_SOURCES, "s-1", 404, JSON, NO_SOURCE).await;
+    source(&server, YARA_SOURCES, "y-1", 404, JSON, NO_SOURCE).await;
+    source(&server, SIGMA_SOURCES, "y-1", 200, JSON, r#"{"id":"y-1"}"#).await;
+    let found = audited_with(
+        &server.uri(),
+        "sigma_source_id = \"s-1\"\nyara_source_id = \"y-1\"",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        found,
+        [
+            (
+                "harfanglab_source_missing".to_owned(),
+                true,
+                "sigma_source_id = \"s-1\" names no Sigma source on the tenant: a deploy of \
+                 Sigma rules to it would be refused"
+                    .to_owned()
+            ),
+            (
+                "harfanglab_source_missing".to_owned(),
+                true,
+                "yara_source_id = \"y-1\" names no YARA source on the tenant: a deploy of YARA \
+                 files to it would be refused; it is a Sigma source, which sigma_source_id names"
+                    .to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        source_reads(&server).await,
+        [
+            format!("GET {SIGMA_SOURCES}s-1/"),
+            format!("GET {YARA_SOURCES}s-1/"),
+            format!("GET {YARA_SOURCES}y-1/"),
+            format!("GET {SIGMA_SOURCES}y-1/"),
+        ]
+    );
+}
+
+/// #4217: an answer that neither shows the source nor says it is missing leaves it unchecked,
+/// a warning naming the status, never a pass: a refusal (a read-only token's is unrecorded), a
+/// `404` that is not JSON (a route the tenant does not serve), a JSON `404` with no `detail`,
+/// a `200` that is no object, a server error.
+#[tokio::test]
+async fn harfanglab_a_source_neither_shown_nor_missing_is_unchecked() {
+    for (status, content_type, body) in [
+        (
+            403,
+            JSON,
+            r#"{"detail":"You do not have permission to perform this action."}"#,
+        ),
+        (401, JSON, r#"{"detail":"Invalid token."}"#),
+        (404, "text/html", "<html><body>Not Found</body></html>"),
+        (404, JSON, "{}"),
+        (200, JSON, "[]"),
+        (500, "text/html", "<html>Server Error</html>"),
+    ] {
+        let server = MockServer::start().await;
+        allowed(&server).await;
+        source(&server, SIGMA_SOURCES, "s-1", status, content_type, body).await;
+        let found = audited_with(&server.uri(), "sigma_source_id = \"s-1\"")
+            .await
+            .unwrap();
+        assert_eq!(
+            found,
+            [(
+                "harfanglab_source_unchecked".to_owned(),
+                false,
+                format!(
+                    "the Sigma source sigma_source_id = \"s-1\" could not be checked: reading it \
+                     answered HTTP {status}"
+                )
+            )],
+            "{status} {body}"
+        );
+        // An unchecked source is not read at the other endpoint.
+        assert_eq!(
+            source_reads(&server).await,
+            [format!("GET {SIGMA_SOURCES}s-1/")]
+        );
+    }
+}
+
+/// #4217: the deprecated `source_id` stands for a kind with no key of its own, read at that
+/// kind's endpoint and named in the finding; a blank key of its own is unset. A YARA source is
+/// not read when the token may not read YARA files.
+#[tokio::test]
+async fn harfanglab_the_deprecated_source_id_is_read_for_each_kind_without_its_own_key() {
+    let server = MockServer::start().await;
+    allowed(&server).await;
+    source(
+        &server,
+        SIGMA_SOURCES,
+        "both",
+        200,
+        JSON,
+        r#"{"id":"both"}"#,
+    )
+    .await;
+    source(&server, YARA_SOURCES, "both", 404, JSON, NO_SOURCE).await;
+    let found = audited_with(
+        &server.uri(),
+        "sigma_source_id = \"  \"\nsource_id = \"both\"",
+    )
+    .await
+    .unwrap();
+    // A shared `source_id` that is a source of the other kind is a warning: a workspace of
+    // Sigma rules alone deploys with it.
+    assert_eq!(
+        found,
+        [(
+            "harfanglab_source_missing".to_owned(),
+            false,
+            "source_id = \"both\" names no YARA source on the tenant: a deploy of YARA files to \
+             it would be refused; it is a Sigma source, which sigma_source_id names; set \
+             yara_source_id for YARA files"
+                .to_owned()
+        )]
+    );
+
+    // A `source_id` that is no source of either kind stays an error, for each kind.
+    let server = MockServer::start().await;
+    allowed(&server).await;
+    source(&server, SIGMA_SOURCES, "gone", 404, JSON, NO_SOURCE).await;
+    source(&server, YARA_SOURCES, "gone", 404, JSON, NO_SOURCE).await;
+    let found = audited_with(&server.uri(), "source_id = \"gone\"")
+        .await
+        .unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|(code, error, _)| (code.as_str(), *error))
+            .collect::<Vec<_>>(),
+        [
+            ("harfanglab_source_missing", true),
+            ("harfanglab_source_missing", true)
+        ]
+    );
+
+    let server = MockServer::start().await;
+    options(&server, SIGMA_RULES, 200, WRITABLE).await;
+    read(&server, YARA_FILES, 403, 1).await;
+    source(&server, SIGMA_SOURCES, "s-1", 200, JSON, r#"{"id":"s-1"}"#).await;
+    let found = audited_with(
+        &server.uri(),
+        "sigma_source_id = \"s-1\"\nyara_source_id = \"y-1\"",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|(code, _, _)| code.as_str())
+            .collect::<Vec<_>>(),
+        ["harfanglab_yara_unreadable"]
+    );
+    assert_eq!(
+        source_reads(&server).await,
+        [format!("GET {SIGMA_SOURCES}s-1/")]
     );
 }
 

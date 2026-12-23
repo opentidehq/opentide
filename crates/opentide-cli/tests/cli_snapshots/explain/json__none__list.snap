@@ -1601,6 +1601,14 @@ exit: 0
       "meaning": "A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace."
     },
     {
+      "code": "harfanglab_source_missing",
+      "meaning": "`opentide doctor --live` found that a HarfangLab tenant setup names a source that is not on the tenant, or is a source of the other kind."
+    },
+    {
+      "code": "harfanglab_source_unchecked",
+      "meaning": "`opentide doctor --live` could not check a source a HarfangLab tenant setup names."
+    },
+    {
       "code": "harfanglab_write_unconfirmed",
       "meaning": "`opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files."
     },
@@ -1618,7 +1626,7 @@ exit: 0
     },
     {
       "code": "harfanglab_yara_os",
-      "meaning": "A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice."
+      "meaning": "A decomposed HarfangLab YARA meta.os system is not Windows, MacOS or Linux (spelled so; a value may join several with commas and no blanks), or the list is empty or names a system twice."
     },
     {
       "code": "harfanglab_yara_rule_name",
@@ -2394,11 +2402,11 @@ exit: 0
     },
     {
       "code": "sigma_modifier_combination",
-      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`)."
+      "meaning": "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` alone (an error the tenant refuses), beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`)."
     },
     {
       "code": "sigma_modifier_unsupported",
-      "meaning": "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule."
+      "meaning": "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers, less those a 6.3.25 tenant refuses although its documentation lists them): an error, since the tenant refuses the rule."
     },
     {
       "code": "sigma_parse_error",
@@ -2414,7 +2422,7 @@ exit: 0
     },
     {
       "code": "sigma_unknown_field",
-      "meaning": "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields)."
+      "meaning": "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue, and an error for one its tenant refuses: under a service alone, or an `event_data.` or `user_data.` field outside a service and `eventlog`; a hint under the standard taxonomy, only where it lists that log source's fields)."
     },
     {
       "code": "sigma_unknown_identifier",
@@ -2422,7 +2430,7 @@ exit: 0
     },
     {
       "code": "sigma_unknown_logsource",
-      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy)."
+      "meaning": "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`, and an error for a service HarfangLab's tenant refuses; a hint under the standard taxonomy)."
     },
     {
       "code": "sigma_unknown_modifier",
@@ -3169,13 +3177,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "789 diagnostic codes",
+  "message": "791 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 789
+    "codes": 791
   }
 }
 

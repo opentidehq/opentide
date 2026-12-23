@@ -33,6 +33,7 @@ use opentide_connectors::deploy::driver::{StateEffect, StateTarget, apply_state}
 use opentide_connectors::deploy::outcome::StateChange;
 use opentide_connectors::deploy::resolved_table;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, Registry, Tenant};
+use opentide_workspace::state::fold::ProductionCopy;
 use opentide_workspace::{OsFs, Workspace};
 use tokio_util::sync::CancellationToken;
 
@@ -73,6 +74,7 @@ mod render;
 #[cfg(test)]
 mod results;
 mod retire;
+mod routes;
 mod routing;
 mod sending;
 mod splunk_macros;
@@ -92,7 +94,7 @@ use raised::{
 };
 use reading::{promote, promotion_warnings, scope, strategies};
 use render::At;
-pub(crate) use retire::{accepts_release, replaced_kept};
+pub(crate) use retire::{accepts_release, replaced_kept, unfinished_kept};
 pub(crate) use routing::dry_run_deprecated_note;
 use routing::{deployment, plan_payload, retirements, select, targets, tenant_count, tenantless};
 use sending::{header, log_unrouted, send_all, sender};
@@ -501,27 +503,48 @@ pub(crate) fn fold_before_planning(
     // to the staging cleanup.
     let compile_cx = owned.context(workspace.index());
     let production = std::cell::OnceCell::new();
-    let production_derives = |platform: &str, tenant: &str, address: &str| match production
-        .get_or_init(|| {
-            let read = derived::workspace_production(&compile_cx, workspace, runs);
-            // Said once, with the reason: a staging copy the fold then drops
-            // is left on its tenant, and this is how it is traced.
-            if let Err(why) = &read {
-                tracing::warn!(detail = why.as_str(), "derived_address_production_unread");
-            }
-            read
-        }) {
+    let derives = |platform: &str, tenant: &str, address: &str| match production.get_or_init(|| {
+        let read = derived::workspace_production(&compile_cx, workspace, runs);
+        // Said once, with the reason: a staging copy the fold then drops
+        // is left on its tenant, and this is how it is traced.
+        if let Err(why) = &read {
+            tracing::warn!(detail = why.as_str(), "derived_address_production_unread");
+        }
+        read
+    }) {
         Ok(deployed) => deployed
             .get(&(platform.to_owned(), tenant.to_owned()))
             .is_some_and(|addresses| addresses.contains(address)),
         Err(_) => true,
     };
+    // A Sysdig rename makes another rule, so a merged copy is production's
+    // only under the name and kind the pushed workspace gives it
+    // (deployment-state 1.42). A rule that cannot be read is not: the shard
+    // keeps its rule, and a later push takes the copy back if it deploys it.
+    let rules = std::cell::OnceCell::new();
+    let names = |uuid: &str, tenant: &str, copy: (&str, bool)| {
+        let rules = rules.get_or_init(|| derived::workspace_rules(workspace));
+        routes::sysdig_named(&compile_cx, rules, uuid, tenant, copy, runs).unwrap_or_else(|why| {
+            tracing::warn!(
+                detail = why.as_str(),
+                object_uuid = uuid,
+                tenant,
+                "sysdig_production_name_unread"
+            );
+            false
+        })
+    };
+    let production_deploys =
+        |uuid: &str, platform: &str, tenant: &str, copy: ProductionCopy<'_>| match copy {
+            ProductionCopy::Address(address) => derives(platform, tenant, address),
+            ProductionCopy::SysdigRule { name, tuning } => names(uuid, tenant, (name, tuning)),
+        };
     fold::fold_records(
         fs,
         workspace,
         &owned.config,
         &|change| states.ask(change),
-        &production_derives,
+        &production_deploys,
         events,
     )
 }

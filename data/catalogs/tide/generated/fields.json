@@ -1,5 +1,5 @@
 {
-  "opentide": "1.4.1-261-gbf22371e1",
+  "opentide": "1.4.1-262-g7a5fcba59",
   "generator": "opentide.generation.lsp_catalog",
   "ref_leaves": {
     "threats": "threat",
@@ -13087,7 +13087,7 @@
       "path": "configurations.harfanglab.yara.meta.os",
       "name": "os",
       "title": "Os",
-      "description": "Windows, MacOS, or Linux, or a non-empty list of them without duplicates. Written to meta os, a list joined with commas (os = \"Windows,Linux\").",
+      "description": "Windows, MacOS, or Linux, or a non-empty list of them; a value may join several with commas and no blanks ('Windows,Linux'), as HarfangLab reads it. No system twice. Written to meta os, the systems joined with commas (os = \"Windows,Linux\").",
       "type": "array",
       "required": true,
       "markdown": false,
@@ -31383,7 +31383,7 @@
       "path": "configurations.harfanglab.yara.meta.os",
       "name": "os",
       "title": "Os",
-      "description": "Windows, MacOS, or Linux, or a non-empty list of them without duplicates. Written to meta os, a list joined with commas (os = \"Windows,Linux\").",
+      "description": "Windows, MacOS, or Linux, or a non-empty list of them; a value may join several with commas and no blanks ('Windows,Linux'), as HarfangLab reads it. No system twice. Written to meta os, the systems joined with commas (os = \"Windows,Linux\").",
       "type": "array",
       "required": true,
       "markdown": false,

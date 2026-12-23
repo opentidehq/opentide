@@ -820,6 +820,59 @@ fn a_pull_request_prune_leaves_another_changes_copy_on_a_preview_tenant() {
         stand.seen(),
         document.to_compact()
     );
+    // The read-back holds the delete to the saved search it deleted, not to
+    // the copy the run kept on purpose: no `deploy_unverified`, and no wait
+    // out of its window (#4594).
+    let json = document.to_compact();
+    assert!(
+        !err.contains("deploy_unverified") && !json.contains("deploy_unverified"),
+        "{json}\n{err}"
+    );
+}
+
+/// The rule's row is verified, with no re-read of the 30 s window (#4594).
+fn verified_at_once(document: &Json, err: &str) {
+    let text = document.to_compact();
+    let Some(Json::Array(rows)) = document.get("results") else {
+        panic!("no results: {text}")
+    };
+    let row = (rows.iter())
+        .find(|row| row.get("id").and_then(Json::as_str) == Some(UUID))
+        .unwrap_or_else(|| panic!("no row: {text}"));
+    let said = |key: &str| row.get(key).and_then(Json::as_str);
+    assert_eq!(said("action"), Some("delete"), "{text}");
+    assert_eq!(said("verification"), Some("verified"), "{text}");
+    assert!(!text.contains("deploy_unverified"), "{text}");
+    assert!(!err.contains("reading again"), "{err}");
+}
+
+/// #4594 by the rule's status: `--wide` sends a `DELETION` to a
+/// `PREVIEW`-only tenant too. The change's own copy goes, another change's
+/// under an earlier name stays, and the read-back does not count it.
+#[test]
+fn a_wide_pull_request_deletion_verifies_beside_a_copy_it_kept() {
+    let ws = workspace_as("[\"PREVIEW\"]", NEW, "REMOVED");
+    recorded_as(ws.path(), NEW, &[41]);
+    let stand = Stand::holding(&[(NEW, marked()), (OLD, marked())]);
+    let (code, document, err) = cli(
+        &stand,
+        ws.path(),
+        &[
+            "deploy",
+            "--platform",
+            "splunk",
+            "--strategy",
+            "PREVIEW",
+            "--wide",
+            "--all",
+            "--keep-deprecated",
+        ],
+        PR_41,
+    );
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(stand.deletes(), [NEW], "{err}");
+    assert_eq!(stand.names(), [OLD], "{err}");
+    verified_at_once(&document, &err);
 }
 
 /// S1 of #4589's review: `--persist-state-externally` makes a pull request

@@ -7944,8 +7944,9 @@ class HarfangLabYaraMeta:
     @property
     def os(self, /) -> str | list[str]:
         """
-        `Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to
-        meta `os`, a list joined with commas (`os = "Windows,Linux"`).
+        `Windows`, `MacOS`, or `Linux`, or a non-empty list of them; a value may join several with
+        commas and no blanks (`'Windows,Linux'`), as HarfangLab reads it. No system twice. Written to
+        meta `os`, the systems joined with commas (`os = "Windows,Linux"`).
         """
     @property
     def score(self, /) -> str | int | None:

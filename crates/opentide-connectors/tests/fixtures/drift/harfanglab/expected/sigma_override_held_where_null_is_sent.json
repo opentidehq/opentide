@@ -1,0 +1,17 @@
+{
+  "state": "drifted",
+  "differences": [
+    {
+      "path": "rule_confidence_override",
+      "kind": "changed",
+      "expected": null,
+      "observed": "strong"
+    },
+    {
+      "path": "rule_level_override",
+      "kind": "changed",
+      "expected": null,
+      "observed": "high"
+    }
+  ]
+}

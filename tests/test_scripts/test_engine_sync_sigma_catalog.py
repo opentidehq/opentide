@@ -47,9 +47,13 @@ def overlay(**tables: list[dict]) -> dict[str, list[dict]]:
     base: dict[str, list[dict]] = {
         "categories": [],
         "fields": [],
+        "category_fields": [],
+        "removed_fields": [],
         "field_sets": [],
         "set_fields": [],
+        "summaries": [],
         "modifiers": [],
+        "refused_modifiers": [],
     }
     base.update(tables)
     return base
@@ -118,6 +122,64 @@ def test_a_star_attaches_a_family_to_every_category_with_a_field_list(sync: Modu
     assert ("windows", "dns_query") not in merged["attached"]
 
 
+def test_a_refused_modifier_leaves_the_list(sync: ModuleType) -> None:
+    """A modifier coretide lists that the tenant refuses (#4196) is dropped, in place."""
+    listed = coretide()
+    listed["modifiers"] = [("contains", "c"), ("windash", "w"), ("re", "r")]
+    merged = sync.merge_harfanglab(
+        listed, overlay(refused_modifiers=[{"name": "windash", "issue": 4196}])
+    )
+    assert merged["modifiers"] == [("contains", "c"), ("re", "r")]
+    with pytest.raises(sync.SourceChanged, match="refused modifier nosuch is not listed"):
+        sync.merge_harfanglab(
+            coretide(), overlay(refused_modifiers=[{"name": "nosuch", "issue": 4196}])
+        )
+
+
+def test_removed_listed_and_family_fields_take_their_summaries(sync: ModuleType) -> None:
+    merged = sync.merge_harfanglab(
+        coretide(),
+        overlay(
+            removed_fields=[
+                {"product": "linux", "category": "process_creation", "name": "Image", "reason": "r"}
+            ],
+            category_fields=[
+                {"product": "windows", "category": "process_creation", "fields": ["Stdin", "Tty"]}
+            ],
+            field_sets=[
+                {
+                    "name": "agent",
+                    "summary": "a",
+                    "categories": ["windows/dns_query", "windows/process_creation"],
+                    "fields": ["AgentId", "Tty"],
+                }
+            ],
+            summaries=[
+                {"name": "AgentId", "summary": "agent id"},
+                {"name": "Stdin", "summary": "input"},
+                {"name": "Tty", "summary": "terminal"},
+            ],
+        ),
+    )
+    # A removed field is gone from coretide's list.
+    assert merged["fields"][("linux", "process_creation")] == []
+    assert merged["fields"][("windows", "process_creation")] == [
+        ("Image", "image"),
+        ("Stdin", "input"),
+        ("Tty", "terminal"),
+    ]
+    # A family with listed members attaches to a pair that has no field of its own.
+    assert merged["attached"] == {
+        ("windows", "dns_query"): ["agent"],
+        ("windows", "process_creation"): ["agent"],
+    }
+    assert merged["set_fields"] == [
+        {"set": "agent", "name": "AgentId", "summary": "agent id"},
+        {"set": "agent", "name": "Tty", "summary": "terminal"},
+    ]
+    assert coretide()["fields"][("linux", "process_creation")] == [("Image", "image")]
+
+
 @pytest.mark.parametrize(
     ("tables", "message"),
     [
@@ -181,6 +243,53 @@ def test_a_star_attaches_a_family_to_every_category_with_a_field_list(sync: Modu
         ),
         (
             {
+                "removed_fields": [
+                    {
+                        "product": "windows",
+                        "category": "process_creation",
+                        "name": "X",
+                        "reason": "r",
+                    }
+                ]
+            },
+            "removed field X is no field of",
+        ),
+        (
+            {
+                "category_fields": [{"product": "linux", "category": "dns_query", "fields": ["Q"]}],
+                "summaries": [{"name": "Q", "summary": "q"}],
+            },
+            "which is no category",
+        ),
+        (
+            {
+                "category_fields": [
+                    {"product": "windows", "category": "process_creation", "fields": ["Image"]}
+                ],
+                "summaries": [{"name": "Image", "summary": "i"}],
+            },
+            "has Image",
+        ),
+        (
+            {"category_fields": [{"product": "windows", "category": "dns_query", "fields": ["Q"]}]},
+            "Q of windows/dns_query has no",
+        ),
+        (
+            {
+                "field_sets": [{"name": "s", "summary": "s", "categories": [], "fields": ["A"]}],
+            },
+            "A of s has no",
+        ),
+        (
+            {"summaries": [{"name": "A", "summary": "a"}, {"name": "A", "summary": "b"}]},
+            "summary of A twice",
+        ),
+        (
+            {"summaries": [{"name": "A", "summary": "a"}]},
+            r"summaries no field uses: \['A'\]",
+        ),
+        (
+            {
                 "field_sets": [{"name": "s", "summary": "s", "categories": []}],
                 "set_fields": [
                     {"set": "s", "name": "A", "summary": "a"},
@@ -231,10 +340,23 @@ def test_the_committed_catalogue_carries_the_committed_overlay(sync: ModuleType)
     assert written[-len(extra["modifiers"]) :] == [
         (m["name"], m["summary"]) for m in extra["modifiers"]
     ]
-    listing = {(f["product"], f["category"]) for f in catalog["fields"]}
-    every = [s["name"] for s in extra["field_sets"] if "*" in s["categories"]]
+    refused = {m["name"] for m in extra["refused_modifiers"]}
+    assert refused, "the overlay refuses the modifiers of #4196"
+    assert refused.isdisjoint(m["name"] for m in catalog["modifiers"])
+    # Each category names exactly the families whose `categories` name it, in overlay order.
     for key, category in categories.items():
-        if key in listing:
-            assert category.get("field_sets", [])[: len(every)] == every, key
-        else:
-            assert "field_sets" not in category, key
+        pair = "/".join(key)
+        expected = [s["name"] for s in extra["field_sets"] if pair in s["categories"]]
+        assert category.get("field_sets", []) == expected, key
+    # Every member of a family, and every field a category lists, is written with the summary
+    # of its `[[summaries]]` row.
+    summaries = {s["name"]: s["summary"] for s in extra["summaries"]}
+    members = [(m["set"], m["name"], m["summary"]) for m in catalog["set_fields"]]
+    assert members == [
+        (s["name"], name, summaries[name]) for s in extra["field_sets"] for name in s["fields"]
+    ]
+    for row in extra["category_fields"]:
+        for name in row["fields"]:
+            assert fields[(row["product"], row["category"], name)] == summaries[name]
+    for row in extra["removed_fields"]:
+        assert (row["product"], row["category"], row["name"]) not in fields

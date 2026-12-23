@@ -102,6 +102,11 @@ pub enum Binding {
         /// shard's rule and binding stay for the production run
         /// (`deployment_state_shard_kept`).
         keeps_replaced: Option<String>,
+        /// The rule the shard's own Sysdig binding still replaces, on a
+        /// tenant that accepts `RELEASE`: production has not finished, and
+        /// the rule this binding names may be the one that runs, so a run
+        /// that cannot persist state deletes none (deployment-state 1.43).
+        unfinished: Option<String>,
     },
 }
 
@@ -195,6 +200,23 @@ impl Retirement {
                 Some(rule_id.clone())
             }
             Binding::Record { .. } => None,
+        }
+    }
+
+    /// The Sysdig rule a record binding names, and the one the shard's own
+    /// binding still replaces ([`Binding::Record`]'s `unfinished`).
+    pub fn unfinished(&self) -> Option<(&str, &str)> {
+        match &self.request {
+            Request::Delete {
+                rule_id,
+                binding:
+                    Binding::Record {
+                        unfinished: Some(old),
+                        ..
+                    },
+                ..
+            } => Some((rule_id, old)),
+            _ => None,
         }
     }
 }
@@ -953,17 +975,29 @@ fn seen_binding(
     }
     // Row 3c: a rename's record binding replaces the shard's rule, which
     // production deploys on a tenant that accepts RELEASE; that rule stays.
-    let keeps_replaced = (platform == opentide_workspace::state::sysdig::PLATFORM
-        && super::deploy_send::accepts_release(tables, tenant))
-    .then(|| {
-        let shard = shard.as_ref()?;
-        record
-            .replaces_shards(shard, platform, tenant)
-            .then(|| shard.get(platform, tenant).map(str::to_owned))
-            .flatten()
-    })
-    .flatten();
-    Some(Ok((id, Some(Binding::Record { keeps_replaced }))))
+    let productions = platform == opentide_workspace::state::sysdig::PLATFORM
+        && super::deploy_send::accepts_release(tables, tenant);
+    let unfinished = shard
+        .as_ref()
+        .filter(|_| productions)
+        .and_then(|shard| shard.sysdig_binding(tenant)?.recorded.replaces)
+        .map(|old| old.id);
+    let keeps_replaced = productions
+        .then(|| {
+            let shard = shard.as_ref()?;
+            record
+                .replaces_shards(shard, platform, tenant)
+                .then(|| shard.get(platform, tenant).map(str::to_owned))
+                .flatten()
+        })
+        .flatten();
+    Some(Ok((
+        id,
+        Some(Binding::Record {
+            keeps_replaced,
+            unfinished,
+        }),
+    )))
 }
 
 /// What retiring `orphan` sends to a platform that keeps no state.

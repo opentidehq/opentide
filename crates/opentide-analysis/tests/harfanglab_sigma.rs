@@ -238,6 +238,22 @@ fn a_modifier_harfanglab_lacks_is_an_error_on_that_modifier() {
             at(&source, "neq", 0)
         )]
     );
+    // Listed by HarfangLab's documentation, refused by a 6.3.25 tenant (#4196).
+    let windash = rule(&block(
+        PROCESS,
+        &[["selection", "CommandLine", "[windash, contains]", "' -e '"]],
+        "selection",
+    ));
+    assert_eq!(
+        sigma(&windash),
+        [found(
+            "sigma_modifier_unsupported",
+            "error",
+            "selections.0.modifiers.0",
+            "windash",
+            at(&windash, "windash", 0)
+        )]
+    );
 }
 
 #[test]
@@ -411,6 +427,7 @@ fn a_value_is_reported_on_its_item() {
 
 /// An unquoted version is a number in the rule as in a `.sigma` file: `3.10` is the float `3.1`,
 /// which a deploy would send, so it is a warning on that value; a quoted one is a version (#4303).
+/// `version` alone the tenant refuses: an error on that modifier (#4196).
 #[test]
 fn an_unquoted_version_is_a_warning_on_its_value() {
     let source = |value: &str| {
@@ -443,7 +460,7 @@ fn an_unquoted_version_is_a_warning_on_its_value() {
         sigma(&alone),
         [found(
             "sigma_modifier_combination",
-            "warning",
+            "error",
             "selections.0.modifiers.0",
             "version",
             at(&alone, "version", 0)

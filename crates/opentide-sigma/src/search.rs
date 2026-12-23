@@ -394,14 +394,15 @@ fn unknown_field(ctx: &Ctx, ls: &Logsource, key: &FieldKey, sink: &mut Sink) {
     if fields.contains(name) {
         return;
     }
-    // A Windows event log member, under every pair (harfanglab-1.0 1.12, "Event data fields").
-    if ctx.dialect == Dialect::HarfangLab
-        && (name.starts_with("event_data.") || name.starts_with("user_data."))
-    {
+    // A Windows event log member: a field of a service or of `eventlog`, and refused elsewhere
+    // (harfanglab-1.0 1.32, "Event data fields").
+    let member = ctx.dialect == Dialect::HarfangLab && crate::logsource::is_event_log_member(name);
+    if member && ls.event_log {
         return;
     }
     let severity = match ctx.dialect {
         Dialect::Standard => Severity::Hint,
+        Dialect::HarfangLab if ls.closed || member => Severity::Error,
         Dialect::HarfangLab => Severity::Warning,
     };
     sink.suggest(
@@ -545,17 +546,20 @@ fn combinations(ctx: &Ctx, mods: &[(&str, ByteSpan)], vals: &[Val], sink: &mut S
         );
     }
     // HarfangLab's `version` compares: `lt`, `lte`, `gt` or `gte` goes with it, and nothing else
-    // does (#4303). Warnings until HarfangLab documents what its tenant refuses.
+    // does (#4303). A 6.3.25 tenant refuses `version` alone (#4196), so that is an error; the
+    // other misuses were not recorded and stay warnings.
     let version = (ctx.dialect == Dialect::HarfangLab)
         .then(|| first("version"))
         .flatten();
     if let Some(at) = version {
         if comparisons.is_empty() {
-            sink.warning(
-                code,
-                mods[at].1,
-                "`version` compares versions: put `lt`, `lte`, `gt` or `gte` with it".to_owned(),
-            );
+            let message =
+                "`version` compares versions: put `lt`, `lte`, `gt` or `gte` with it".to_owned();
+            if mods.len() == 1 {
+                sink.error(code, mods[at].1, message);
+            } else {
+                sink.warning(code, mods[at].1, message);
+            }
         }
         for (name, span) in mods
             .iter()
@@ -1268,9 +1272,9 @@ mod tests {
         }
     }
 
-    /// HarfangLab's `version` with a comparison and a version passes; without a comparison,
-    /// beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted
-    /// version, it is a warning (#4303).
+    /// HarfangLab's `version` with a comparison and a version passes; alone it is an error, which
+    /// the tenant refuses (#4196); beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a
+    /// value that is not a quoted version, it is a warning (#4303).
     #[test]
     #[expect(clippy::too_many_lines, reason = "one table per form of the warning")]
     fn harfanglab_warns_on_a_misused_version() {
@@ -1355,17 +1359,18 @@ mod tests {
             combination(Dialect::HarfangLab, "gte|version", "['3.2', 3.10, latest]").len(),
             2
         );
-        // `version` without a comparison, and beside a modifier that is not one; the value of
-        // such a key is not checked as a version.
+        // `version` alone is refused by a 6.3.25 tenant (#4196): an error. Beside a modifier that
+        // is not a comparison it was not recorded and warns; the value of such a key is not
+        // checked as a version.
         let alone = "`version` compares versions: put `lt`, `lte`, `gt` or `gte` with it";
-        assert_eq!(
-            combination(Dialect::HarfangLab, "version", "3.2"),
-            [warning(alone)]
-        );
-        assert_eq!(
-            combination(Dialect::HarfangLab, "version", "latest"),
-            [warning(alone)]
-        );
+        let error = |message: &str| (Severity::Error, message.to_owned());
+        for value in ["3.2", "'3.2'", "latest"] {
+            assert_eq!(
+                combination(Dialect::HarfangLab, "version", value),
+                [error(alone)],
+                "{value}"
+            );
+        }
         for (chain, value, other) in [
             ("contains|version", "'abc'", "contains"),
             ("version|startswith", "'3.'", "startswith"),

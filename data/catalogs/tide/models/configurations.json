@@ -5053,7 +5053,7 @@
           }
         },
         "os": {
-          "description": "`Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to\nmeta `os`, a list joined with commas (`os = \"Windows,Linux\"`).",
+          "description": "`Windows`, `MacOS`, or `Linux`, or a non-empty list of them; a value may join several with\ncommas and no blanks (`'Windows,Linux'`), as HarfangLab reads it. No system twice. Written to\nmeta `os`, the systems joined with commas (`os = \"Windows,Linux\"`).",
           "$ref": "#/$defs/HarfangLabYaraOs"
         },
         "score": {
