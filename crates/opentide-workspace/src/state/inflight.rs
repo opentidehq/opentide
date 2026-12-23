@@ -356,7 +356,9 @@ pub fn add(list: &mut Vec<Change>, change: Change) {
 /// The sorted union of *a* and *b*. A change in both is the newer: the
 /// higher `version`, then the later `recorded_at` (compared as instants, so
 /// `Z` and `+00:00` agree; text that is not RFC 3339 falls back to a text
-/// comparison); it is merged if either side has it merged.
+/// comparison), then the later text and the greater `url`, so the union of
+/// the same two sides is the same in either order; it is merged if either
+/// side has it merged.
 #[must_use]
 pub fn union(a: &[Change], b: &[Change]) -> Vec<Change> {
     let mut out: Vec<Change> = a.to_vec();
@@ -369,6 +371,10 @@ pub fn union(a: &[Change], b: &[Change]) -> Vec<Change> {
                     .version
                     .cmp(&held.version)
                     .then_with(|| compare_instants(&change.recorded_at, &held.recorded_at))
+                    // A total order, so the union does not depend on which
+                    // side came first (the record replay commutes).
+                    .then_with(|| change.recorded_at.cmp(&held.recorded_at))
+                    .then_with(|| change.url.cmp(&held.url))
                     == Ordering::Greater;
                 if newer {
                     *held = change.clone();
