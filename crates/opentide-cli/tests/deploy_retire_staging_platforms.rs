@@ -1,8 +1,8 @@
 //! `opentide deploy retire-staging` end to end on SentinelOne, CrowdStrike,
-//! Google SecOps, Graylog and Datadog (#4228, #4232, #4233): a git workspace
-//! at its default-branch tip, an inflight id record, and a stand-in tenant of
-//! the platform that makes the ownership check. SentinelOne, Google SecOps,
-//! Graylog and Datadog are wiremock servers;
+//! Google SecOps, Graylog, Datadog and Exabeam (#4228, #4232, #4233): a git
+//! workspace at its default-branch tip, an inflight id record, and a stand-in
+//! tenant of the platform that makes the ownership check. SentinelOne, Google
+//! SecOps, Graylog, Datadog and Exabeam are wiremock servers;
 //! CrowdStrike talks only to its region's URL, so it is replayed through the
 //! cassette proxy. Every answer is synthetic.
 
@@ -599,4 +599,78 @@ fn datadog_leaves_a_copy_with_another_rules_marker() {
     let (report, record, _ws) = retire_datadog(&org);
     assert_left(&report, DATADOG_COPY, &record);
     assert_eq!(org.calls(), [format!("GET {DATADOG_RULE}")]);
+}
+
+/// The Exabeam staging copy.
+const EXABEAM_COPY: &str = "7a1b2c3d-0000-4000-8000-00000000000a";
+const EXABEAM_RULE: &str = "/correlation-rules/v2/rules/7a1b2c3d-0000-4000-8000-00000000000a";
+
+/// An Exabeam tenant holding the correlation rule [`EXABEAM_COPY`], whose
+/// description ends with the marker of *marker*, with its token endpoint.
+fn exabeam(marker: &str) -> Tenant {
+    let rule = json!({"id": EXABEAM_COPY, "name": "Staged rule",
+        "description": format!("Finds X.\nopentide: {marker}\n")});
+    Tenant::new(
+        move |request| match (request.method.as_str(), request.url.path()) {
+            ("POST", "/auth/v1/token") => ok(&json!({
+            "access_token": "t1", "token_type": "Bearer", "expires_in": 14400})),
+            ("GET", EXABEAM_RULE) => ok(&rule),
+            ("DELETE", EXABEAM_RULE) => ResponseTemplate::new(204),
+            _ => ResponseTemplate::new(599),
+        },
+    )
+}
+
+/// Runs the command on an Exabeam record against *tenant*.
+fn retire_exabeam(tenant: &Tenant) -> (Report, PathBuf, tempfile::TempDir) {
+    let ws = workspace(
+        "exabeam",
+        &format!(
+            "region = \"eu\"\nclient_id = \"$EXABEAM_CLIENT_ID\"\nclient_secret = \
+             \"$EXABEAM_CLIENT_SECRET\"\napi_url = \"{}/\"\n",
+            tenant.server.uri()
+        ),
+    );
+    let record = write_record(ws.path(), "exabeam", EXABEAM_COPY);
+    let report = retire(
+        ws.path(),
+        &[
+            ("EXABEAM_CLIENT_ID".to_owned(), "id".to_owned()),
+            ("EXABEAM_CLIENT_SECRET".to_owned(), "secret".to_owned()),
+        ],
+    );
+    (report, record, ws)
+}
+
+/// An Exabeam copy whose description ends with the rule's marker is read by
+/// its id, then deleted, and its record removed.
+#[test]
+fn exabeam_deletes_a_closed_changes_marked_copy() {
+    let tenant = exabeam(UUID);
+    let (report, record, _ws) = retire_exabeam(&tenant);
+    assert_deleted(&report, EXABEAM_COPY, &record);
+    assert_eq!(
+        tenant.calls(),
+        [
+            "POST /auth/v1/token".to_owned(),
+            format!("GET {EXABEAM_RULE}"),
+            format!("DELETE {EXABEAM_RULE}"),
+        ]
+    );
+}
+
+/// An Exabeam copy with another rule's marker is only read: left, and the
+/// record forgets it.
+#[test]
+fn exabeam_leaves_a_copy_with_another_rules_marker() {
+    let tenant = exabeam(OTHER);
+    let (report, record, _ws) = retire_exabeam(&tenant);
+    assert_left(&report, EXABEAM_COPY, &record);
+    assert_eq!(
+        tenant.calls(),
+        [
+            "POST /auth/v1/token".to_owned(),
+            format!("GET {EXABEAM_RULE}")
+        ]
+    );
 }
