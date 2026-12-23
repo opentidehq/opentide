@@ -21,6 +21,7 @@ pub mod schema;
 pub mod shape;
 /// The catalog module by its name before ADR 0017's layout, `tables`.
 #[doc(hidden)]
+pub mod filters;
 pub use catalog as tables;
 
 // The pure-Rust parser (#1230, ADR 0012): a logos lexer, a recursive
