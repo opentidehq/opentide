@@ -53,5 +53,23 @@
   },
   "sigma_hl_status_demoted_to_testing": {
     "compiled": "sigma-stable"
+  },
+  "sigma_override_held_where_null_is_sent": {
+    "compiled": "sigma-overrides-null"
+  },
+  "sigma_override_cleared_held_null": {
+    "compiled": "sigma-overrides-null"
+  },
+  "sigma_override_cleared_left_out_of_the_read": {
+    "compiled": "sigma-overrides-null"
+  },
+  "yara_override_held_where_null_is_sent": {
+    "compiled": "yara-overrides-null"
+  },
+  "yara_override_cleared_held_null": {
+    "compiled": "yara-overrides-null"
+  },
+  "yara_override_cleared_left_out_of_the_read": {
+    "compiled": "yara-overrides-null"
   }
 }

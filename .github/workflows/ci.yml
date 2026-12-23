@@ -297,9 +297,9 @@ jobs:
       # lemmas) is Verus syntax that rustfmt skips: verusfmt formats it,
       # pinned like Verus (xtask/verus.toml's `[verusfmt]`, installed by
       # scripts/verusfmt-install.sh, checked against the pinned SHA-256 and
-      # kept by actions/cache under the pin). CI holds only the files that
-      # list names, which a migrated file joins (#4122); the check runs the
-      # driver package xtask-verus alone, never xtask and the workspace.
+      # kept by actions/cache under the pin). CI holds every file with a
+      # `verus!` block to it (#4122); the check runs the driver package
+      # xtask-verus alone, never xtask and the workspace.
       - name: The pinned verusfmt
         id: verusfmt-pin
         if: needs.changes.outputs.rust == 'true'
@@ -326,7 +326,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/verusfmt
           key: ${{ steps.verusfmt-pin.outputs.key }}
-      - name: verusfmt (the files in xtask/verus.toml)
+      - name: verusfmt (every file with a verus! block)
         if: needs.changes.outputs.rust == 'true'
         run: cargo run --locked --quiet --package xtask-verus --bin verusfmt -- --check
 

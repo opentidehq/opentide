@@ -179,7 +179,8 @@ pub open spec fn same_key(a: Entry, b: Entry) -> bool {
 
 /// No two entries of `entries` of one class with one key.
 pub open spec fn no_duplicate(entries: Seq<Entry>) -> bool {
-    forall|i: int, j: int| 0 <= i < j < entries.len() ==> !same_key(#[trigger] entries[i], #[trigger] entries[j])
+    forall|i: int, j: int|
+        0 <= i < j < entries.len() ==> !same_key(#[trigger] entries[i], #[trigger] entries[j])
 }
 
 /// `of` and `first` are `entries`' classes: every entry is in one class, the class of its name
@@ -188,11 +189,18 @@ pub open spec fn no_duplicate(entries: Seq<Entry>) -> bool {
 pub open spec fn grouped(entries: Seq<Entry>, of: Seq<usize>, first: Seq<usize>) -> bool {
     &&& of.len() == entries.len()
     &&& forall|k: int| 0 <= k < entries.len() ==> (#[trigger] of[k]) < first.len()
-    &&& forall|k: int, c: int| 0 <= k < entries.len() && 0 <= c < first.len() ==>
-        ((#[trigger] of[k]) == c <==> same_class(entries[k], #[trigger] entries[first[c] as int]))
-    &&& forall|c: int| 0 <= c < first.len() ==> (#[trigger] first[c]) < entries.len() && of[first[c] as int] == c
-    &&& forall|c: int, k: int| #![trigger first[c], of[k]] 0 <= c < first.len() && 0 <= k < first[c] ==> of[k] != c
-    &&& forall|c: int, d: int| 0 <= c < d < first.len() ==> (#[trigger] first[c]) < (#[trigger] first[d])
+    &&& forall|k: int, c: int|
+        0 <= k < entries.len() && 0 <= c < first.len() ==> ((#[trigger] of[k]) == c <==> same_class(
+            entries[k],
+            #[trigger] entries[first[c] as int],
+        ))
+    &&& forall|c: int|
+        0 <= c < first.len() ==> (#[trigger] first[c]) < entries.len() && of[first[c] as int] == c
+    &&& forall|c: int, k: int|
+        #![trigger first[c], of[k]]
+        0 <= c < first.len() && 0 <= k < first[c] ==> of[k] != c
+    &&& forall|c: int, d: int|
+        0 <= c < d < first.len() ==> (#[trigger] first[c]) < (#[trigger] first[d])
 }
 
 /// One class is a relation that is symmetric and transitive.
@@ -205,7 +213,13 @@ pub proof fn lemma_same_class_trans(a: Entry, b: Entry, c: Entry)
 }
 
 /// Two classes of `grouped` with first entries of one name and group are the same class.
-pub proof fn lemma_classes_distinct(entries: Seq<Entry>, of: Seq<usize>, first: Seq<usize>, c: int, d: int)
+pub proof fn lemma_classes_distinct(
+    entries: Seq<Entry>,
+    of: Seq<usize>,
+    first: Seq<usize>,
+    c: int,
+    d: int,
+)
     requires
         grouped(entries, of, first),
         0 <= c < first.len(),
@@ -222,25 +236,41 @@ pub proof fn lemma_classes_distinct(entries: Seq<Entry>, of: Seq<usize>, first: 
 }
 
 /// One entry more, put in class `g`: the class it is of, or a new one when no class is.
-pub proof fn lemma_grouped_push(entries: Seq<Entry>, of: Seq<usize>, first: Seq<usize>, e: Entry, g: usize, k: usize)
+pub proof fn lemma_grouped_push(
+    entries: Seq<Entry>,
+    of: Seq<usize>,
+    first: Seq<usize>,
+    e: Entry,
+    g: usize,
+    k: usize,
+)
     requires
         grouped(entries, of, first),
         k == entries.len(),
         0 <= g <= first.len(),
         g < first.len() ==> same_class(entries[first[g as int] as int], e),
-        g == first.len() ==> forall|h: int| 0 <= h < first.len() ==> !same_class(entries[(#[trigger] first[h]) as int], e),
+        g == first.len() ==> forall|h: int|
+            0 <= h < first.len() ==> !same_class(entries[(#[trigger] first[h]) as int], e),
     ensures
         grouped(
             entries.push(e),
             of.push(g),
-            if g == first.len() { first.push(k) } else { first },
+            if g == first.len() {
+                first.push(k)
+            } else {
+                first
+            },
         ),
 {
     let es = entries.push(e);
     let os = of.push(g);
-    let fs = if g == first.len() { first.push(k) } else { first };
-    assert forall|j: int, c: int| 0 <= j < es.len() && 0 <= c < fs.len() implies
-        ((#[trigger] os[j]) == c <==> same_class(es[j], #[trigger] es[fs[c] as int])) by {
+    let fs = if g == first.len() {
+        first.push(k)
+    } else {
+        first
+    };
+    assert forall|j: int, c: int| 0 <= j < es.len() && 0 <= c < fs.len() implies ((#[trigger] os[j])
+        == c <==> same_class(es[j], #[trigger] es[fs[c] as int])) by {
         if c < first.len() {
             assert(fs[c] == first[c]);
             assert(es[fs[c] as int] == entries[first[c] as int]);
@@ -249,13 +279,25 @@ pub proof fn lemma_grouped_push(entries: Seq<Entry>, of: Seq<usize>, first: Seq<
             } else {
                 assert(es[j] == e && os[j] == g);
                 if g < first.len() {
-                    lemma_same_class_trans(entries[first[g as int] as int], e, entries[first[g as int] as int]);
+                    lemma_same_class_trans(
+                        entries[first[g as int] as int],
+                        e,
+                        entries[first[g as int] as int],
+                    );
                     if same_class(e, entries[first[c] as int]) {
-                        lemma_same_class_trans(entries[first[g as int] as int], e, entries[first[c] as int]);
+                        lemma_same_class_trans(
+                            entries[first[g as int] as int],
+                            e,
+                            entries[first[c] as int],
+                        );
                         lemma_classes_distinct(entries, of, first, g as int, c);
                     }
                     if c == g as int {
-                        lemma_same_class_trans(entries[first[g as int] as int], e, entries[first[g as int] as int]);
+                        lemma_same_class_trans(
+                            entries[first[g as int] as int],
+                            e,
+                            entries[first[g as int] as int],
+                        );
                     }
                 } else {
                     if same_class(e, entries[first[c] as int]) {
@@ -286,12 +328,20 @@ pub proof fn lemma_grouped_push(entries: Seq<Entry>, of: Seq<usize>, first: Seq<
         }
     }
     assert forall|j: int| 0 <= j < es.len() implies (#[trigger] os[j]) < fs.len() by {
-        if j < k { assert(os[j] == of[j]); }
+        if j < k {
+            assert(os[j] == of[j]);
+        }
     }
-    assert forall|c: int| 0 <= c < fs.len() implies (#[trigger] fs[c]) < es.len() && os[fs[c] as int] == c by {
-        if c < first.len() { assert(fs[c] == first[c]); assert(os[first[c] as int] == of[first[c] as int]); }
+    assert forall|c: int| 0 <= c < fs.len() implies (#[trigger] fs[c]) < es.len()
+        && os[fs[c] as int] == c by {
+        if c < first.len() {
+            assert(fs[c] == first[c]);
+            assert(os[first[c] as int] == of[first[c] as int]);
+        }
     }
-    assert forall|c: int, j: int| #![trigger fs[c], os[j]] 0 <= c < fs.len() && 0 <= j < fs[c] implies os[j] != c by {
+    assert forall|c: int, j: int|
+        #![trigger fs[c], os[j]]
+        0 <= c < fs.len() && 0 <= j < fs[c] implies os[j] != c by {
         if c < first.len() {
             assert(fs[c] == first[c]);
             assert(os[j] == of[j]);
@@ -299,7 +349,8 @@ pub proof fn lemma_grouped_push(entries: Seq<Entry>, of: Seq<usize>, first: Seq<
             assert(os[j] == of[j]);
         }
     }
-    assert forall|c: int, d: int| 0 <= c < d < fs.len() implies (#[trigger] fs[c]) < (#[trigger] fs[d]) by {
+    assert forall|c: int, d: int| 0 <= c < d < fs.len() implies (#[trigger] fs[c]) < (
+    #[trigger] fs[d]) by {
         if d < first.len() {
             assert(fs[c] == first[c] && fs[d] == first[d]);
         } else {
@@ -309,7 +360,13 @@ pub proof fn lemma_grouped_push(entries: Seq<Entry>, of: Seq<usize>, first: Seq<
 }
 
 /// One entry more with no key repeated in its class keeps the list free of duplicates.
-pub proof fn lemma_no_duplicate_push(entries: Seq<Entry>, e: Entry, of: Seq<usize>, first: Seq<usize>, g: int)
+pub proof fn lemma_no_duplicate_push(
+    entries: Seq<Entry>,
+    e: Entry,
+    of: Seq<usize>,
+    first: Seq<usize>,
+    g: int,
+)
     requires
         no_duplicate(entries),
         forall|i: int| 0 <= i < entries.len() ==> !same_key(#[trigger] entries[i], e),
@@ -317,7 +374,10 @@ pub proof fn lemma_no_duplicate_push(entries: Seq<Entry>, e: Entry, of: Seq<usiz
         no_duplicate(entries.push(e)),
 {
     let es = entries.push(e);
-    assert forall|i: int, j: int| 0 <= i < j < es.len() implies !same_key(#[trigger] es[i], #[trigger] es[j]) by {
+    assert forall|i: int, j: int| 0 <= i < j < es.len() implies !same_key(
+        #[trigger] es[i],
+        #[trigger] es[j],
+    ) by {
         assert(es[i] == entries[i]);
         if j < entries.len() {
             assert(es[j] == entries[j]);

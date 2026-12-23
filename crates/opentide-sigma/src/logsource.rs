@@ -4,7 +4,8 @@
 //!
 //! Under the standard dialect the taxonomy advises (a hint) and a log source it does not list
 //! is the team's own. Under `harfanglab` the catalogue is closed (a warning), and it needs a
-//! `product` and a `category` or a `service` (one of [`HARFANGLAB_SERVICES`]).
+//! `product` and a `category` or a `service` (one of [`HARFANGLAB_SERVICES`]); what the tenant
+//! refuses is an error: an unknown service, and a field a service does not have.
 //!
 //! Verus: out of scope (rule 5): the log sources mirror the dialect's catalogue
 
@@ -15,11 +16,31 @@ use crate::check::Sink;
 use crate::model::{self, Scalar, Shape, Type};
 use opentide_core::{ByteSpan, Severity, codes};
 
-/// The Windows event log services HarfangLab's Sigma is known to take (harfanglab-1.0 1.12,
-/// "Services", opentide#4205): four of the eight its 6.3 documentation lists, in the Sigma
-/// specification's spelling. Another is a warning, never an error, until the other four are
-/// transcribed.
-pub(crate) const HARFANGLAB_SERVICES: [&str; 4] = ["security", "system", "powershell", "windefend"];
+/// The Windows event log services HarfangLab's Sigma takes, all under `product: windows`
+/// (harfanglab-1.0 1.32, "Services"): the eight of its 6.3 documentation, spelled as a
+/// HarfangLab 6.3.25 tenant accepts them (opentide#4205). Another service is the error
+/// `sigma_unknown_logsource`: the tenant refuses it ("Does not match any known logsource", as it
+/// does `windefend`), except those of [`HARFANGLAB_UNDOCUMENTED_SERVICES`].
+pub(crate) const HARFANGLAB_SERVICES: [&str; 8] = [
+    "application",
+    "security",
+    "system",
+    "powershell",
+    "powershell-classic",
+    "defender",
+    "terminalservices-remoteconnectionmanager",
+    "terminalservices-localsessionmanager",
+];
+
+/// Services the tenant's API lists and HarfangLab's documentation does not (linux `auditd`, a
+/// `sysmon` with no product): a warning, since whether a rule on them deploys is unverified.
+const HARFANGLAB_UNDOCUMENTED_SERVICES: [&str; 2] = ["auditd", "sysmon"];
+
+/// The product the services are Windows event logs of.
+const HARFANGLAB_SERVICE_PRODUCT: &str = "windows";
+
+/// The category whose fields a service has: a service accepts the same fields as `eventlog`.
+const HARFANGLAB_EVENT_LOG: &str = "eventlog";
 
 /// A document's log source, as the checks of its fields need it.
 pub(crate) struct Logsource {
@@ -28,6 +49,13 @@ pub(crate) struct Logsource {
     pub(crate) fields: Option<&'static FieldSet>,
     /// How a message names the log source.
     pub(crate) name: String,
+    /// Whether a field that starts with `event_data.` or `user_data.` (a Windows event log
+    /// member) is one of the log source's fields: under `harfanglab`, with a `service` or the
+    /// category `eventlog` (harfanglab-1.0 1.32, "Event data fields").
+    pub(crate) event_log: bool,
+    /// Whether the tenant refuses a field outside [`Self::fields`], so that it is an error rather
+    /// than the dialect's usual severity: under `harfanglab`, a `service` with no `category`.
+    pub(crate) closed: bool,
 }
 
 impl Logsource {
@@ -35,8 +63,15 @@ impl Logsource {
         Logsource {
             fields: None,
             name: String::new(),
+            event_log: false,
+            closed: false,
         }
     }
+}
+
+/// Whether `name` is a Windows event log member: it starts with `event_data.` or `user_data.`.
+pub(crate) fn is_event_log_member(name: &str) -> bool {
+    name.starts_with("event_data.") || name.starts_with("user_data.")
 }
 
 /// A string value of `logsource`.
@@ -125,15 +160,40 @@ pub(crate) fn fields(
             Logsource {
                 fields: ctx.catalog.fields(product, category, service),
                 name: name(product, category, service),
+                event_log: false,
+                closed: false,
             }
         }
-        Dialect::HarfangLab => match (product, category) {
-            (Some(p), Some(c)) => Logsource {
-                fields: ctx.catalog.fields(Some(p), Some(c), None),
-                name: name(Some(p), Some(c), None),
-            },
-            _ => Logsource::open(),
-        },
+        Dialect::HarfangLab => {
+            // An empty service names no event log (`harfanglab_sigma_empty`).
+            let service = service.filter(|s| !s.is_empty());
+            // Event log members are Windows fields: a service's or `eventlog`'s, on `windows`.
+            let event_log = product == Some(HARFANGLAB_SERVICE_PRODUCT)
+                && (service.is_some() || category == Some(HARFANGLAB_EVENT_LOG));
+            match (product, category, service) {
+                (Some(p), Some(c), _) => Logsource {
+                    fields: ctx.catalog.fields(Some(p), Some(c), None),
+                    name: name(Some(p), Some(c), service),
+                    event_log,
+                    closed: false,
+                },
+                // A Windows service has the `eventlog` family, and the tenant refuses another field.
+                (Some(p), None, Some(s))
+                    if p == HARFANGLAB_SERVICE_PRODUCT && HARFANGLAB_SERVICES.contains(&s) =>
+                {
+                    Logsource {
+                        fields: ctx.catalog.harfanglab_service_fields(),
+                        name: name(Some(p), None, Some(s)),
+                        event_log,
+                        closed: true,
+                    }
+                }
+                _ => Logsource {
+                    event_log,
+                    ..Logsource::open()
+                },
+            }
+        }
     }
 }
 
@@ -199,8 +259,8 @@ fn standard(
     }
 }
 
-/// A `service` with no `category` is a log source of its own: no (product, category) pair
-/// applies, so its fields are not checked ([`fields`]).
+/// A `service` with no `category` is a log source of its own, with the `eventlog` field family
+/// ([`fields`]).
 fn harfanglab(
     ctx: &Ctx,
     at: ByteSpan,
@@ -213,7 +273,7 @@ fn harfanglab(
     // `harfanglab_sigma_empty`).
     let service = service.filter(|s| !s.text.is_empty());
     if let Some(s) = service {
-        harfanglab_service(s, sink);
+        harfanglab_service(product, s, sink);
     }
     let catalog = ctx.catalog;
     let code = codes::SIGMA_UNKNOWN_LOGSOURCE;
@@ -282,22 +342,54 @@ fn harfanglab(
     }
 }
 
-/// A `service` outside [`HARFANGLAB_SERVICES`]: a warning, as the other documented services
-/// are not transcribed yet.
-fn harfanglab_service(service: &Scalar, sink: &mut Sink) {
-    if HARFANGLAB_SERVICES.contains(&service.text.as_str()) {
+/// A `service` outside [`HARFANGLAB_SERVICES`] is an error, since the tenant refuses it, unless
+/// the tenant's API lists it ([`HARFANGLAB_UNDOCUMENTED_SERVICES`], a warning). A service of the
+/// list under a product other than `windows` is a warning: whether the tenant takes it there is
+/// unverified.
+fn harfanglab_service(product: Option<&Scalar>, service: &Scalar, sink: &mut Sink) {
+    let name = service.text.as_str();
+    let code = codes::SIGMA_UNKNOWN_LOGSOURCE;
+    if HARFANGLAB_SERVICES.contains(&name) {
+        if let Some(p) = product
+            && p.text != HARFANGLAB_SERVICE_PRODUCT
+        {
+            sink.warning(
+                code,
+                service.span,
+                format!(
+                    "`{}` is a service of `product: windows`, not of `{}`",
+                    service.shown(),
+                    p.shown()
+                ),
+            );
+        }
         return;
     }
+    let (severity, message) = if HARFANGLAB_UNDOCUMENTED_SERVICES.contains(&name) {
+        (
+            Severity::Warning,
+            format!(
+                "`{}` is a service HarfangLab's API lists and its documentation does not ({})",
+                service.shown(),
+                HARFANGLAB_SERVICES.join(", ")
+            ),
+        )
+    } else {
+        (
+            Severity::Error,
+            format!(
+                "HarfangLab's tenant refuses the service `{}` ({})",
+                service.shown(),
+                HARFANGLAB_SERVICES.join(", ")
+            ),
+        )
+    };
     sink.suggest(
-        codes::SIGMA_UNKNOWN_LOGSOURCE,
-        Severity::Warning,
+        code,
+        severity,
         service.span,
-        format!(
-            "`{}` is not a service HarfangLab's Sigma is known to take ({})",
-            service.shown(),
-            HARFANGLAB_SERVICES.join(", ")
-        ),
-        opentide_core::suggest::closest(&service.text, HARFANGLAB_SERVICES),
+        message,
+        opentide_core::suggest::closest(name, HARFANGLAB_SERVICES),
     );
 }
 
@@ -392,9 +484,19 @@ mod tests {
                 "{service}"
             );
         }
+        // #4205: the eight a HarfangLab 6.3.25 tenant accepts, `defender` and not `windefend`.
         assert_eq!(
             super::HARFANGLAB_SERVICES,
-            ["security", "system", "powershell", "windefend"]
+            [
+                "application",
+                "security",
+                "system",
+                "powershell",
+                "powershell-classic",
+                "defender",
+                "terminalservices-remoteconnectionmanager",
+                "terminalservices-localsessionmanager",
+            ]
         );
     }
 
@@ -435,37 +537,58 @@ mod tests {
         );
     }
 
-    /// A `service` outside the four listed is a warning at the service, never an error, with
-    /// or without a category, and with the nearest listed one.
+    /// #4205: a `service` outside the eight is an error at the service, which the tenant refuses
+    /// ("Does not match any known logsource"), with or without a category and with the nearest
+    /// listed one; one the tenant's API lists and the documentation does not is a warning, and so
+    /// is a listed service under another product than `windows`.
     #[test]
-    fn harfanglab_warns_on_a_service_it_does_not_list() {
-        let warning = |service: &str, suggestion: Option<&str>| {
+    fn harfanglab_refuses_a_service_it_does_not_list() {
+        let list = super::HARFANGLAB_SERVICES.join(", ");
+        let refused = |service: &str, suggestion: Option<&str>| {
             vec![(
-                Severity::Warning,
-                format!(
-                    "`{service}` is not a service HarfangLab's Sigma is known to take (security, system, powershell, windefend)"
-                ),
+                Severity::Error,
+                format!("HarfangLab's tenant refuses the service `{service}` ({list})"),
                 service.to_owned(),
                 suggestion.map(str::to_owned),
             )]
         };
         assert_eq!(
-            harfanglab("{product: windows, service: sysmon}"),
-            warning("sysmon", None)
+            harfanglab("{product: windows, service: windefend}"),
+            refused("windefend", None)
         );
         assert_eq!(
             harfanglab("{product: windows, service: securty}"),
-            warning("securty", Some("security"))
+            refused("securty", Some("security"))
         );
         assert_eq!(
             harfanglab("{product: windows, category: process_creation, service: Security}"),
-            warning("Security", Some("security"))
+            refused("Security", Some("security"))
+        );
+        for service in ["auditd", "sysmon"] {
+            let found = harfanglab(&format!("{{product: windows, service: {service}}}"));
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].0, Severity::Warning, "{found:?}");
+            assert_eq!(
+                found[0].1,
+                format!(
+                    "`{service}` is a service HarfangLab's API lists and its documentation does not ({list})"
+                )
+            );
+        }
+        assert_eq!(
+            harfanglab("{product: linux, service: security}"),
+            [(
+                Severity::Warning,
+                "`security` is a service of `product: windows`, not of `linux`".to_owned(),
+                "security".to_owned(),
+                None
+            )]
         );
         // Even under a product HarfangLab does not have, the service is still read.
-        let unknown = harfanglab("{product: plan9, service: sysmon}");
+        let unknown = harfanglab("{product: plan9, service: windefend}");
         assert_eq!(unknown.len(), 2, "{unknown:?}");
-        // The standard dialect is unchanged: `sysmon` is in the SigmaHQ taxonomy.
-        let source = "title: t\nlogsource: {product: windows, service: sysmon}\ndetection:\n  s:\n    a: 1\n  condition: s\n";
+        // The standard dialect is unchanged: `windefend` is in the SigmaHQ taxonomy.
+        let source = "title: t\nlogsource: {product: windows, service: windefend}\ndetection:\n  s:\n    a: 1\n  condition: s\n";
         assert!(
             findings(source, Dialect::Standard)
                 .iter()
@@ -473,10 +596,12 @@ mod tests {
         );
     }
 
-    /// The fields of a HarfangLab rule: `event_data.` and `user_data.` members are never
-    /// unknown, and a `service` with no `category` checks no field.
+    /// #4205, the fields of a HarfangLab rule. `event_data.` and `user_data.` members are fields
+    /// of a Windows service or of `eventlog`, and an error elsewhere (refused on linux and on
+    /// `process_creation`). A service with no `category` has the `eventlog` family, and the
+    /// tenant refuses another (an error).
     #[test]
-    fn harfanglab_takes_event_log_members_and_checks_no_field_under_a_service_alone() {
+    fn harfanglab_scopes_event_log_members_to_a_service_or_eventlog() {
         let unknown_fields = |logsource: &str, field: &str, dialect: Dialect| {
             let source = format!(
                 "title: t\nlogsource: {logsource}\ndetection:\n  s:\n    {field}: a\n  condition: s\n"
@@ -484,26 +609,34 @@ mod tests {
             findings(&source, dialect)
                 .into_iter()
                 .filter(|f| f.code == codes::SIGMA_UNKNOWN_FIELD)
-                .count()
+                .map(|f| f.severity)
+                .collect::<Vec<_>>()
         };
         let pair = "{product: windows, category: process_creation}";
+        let service = "{product: windows, service: security}";
         for field in ["event_data.TargetUserName", "user_data.Param1"] {
-            assert_eq!(
-                unknown_fields(pair, field, Dialect::HarfangLab),
-                0,
-                "{field}"
-            );
-            assert_eq!(
-                unknown_fields(
-                    "{product: windows, service: security}",
-                    field,
-                    Dialect::HarfangLab
-                ),
-                0,
-                "{field}"
-            );
+            for at in [
+                service,
+                "{product: windows, service: powershell-classic}",
+                "{product: windows, category: eventlog}",
+                "{product: windows, category: process_creation, service: security}",
+            ] {
+                assert_eq!(
+                    unknown_fields(at, field, Dialect::HarfangLab),
+                    [],
+                    "{at} {field}"
+                );
+            }
+            for at in [pair, "{product: linux, category: process_creation}"] {
+                assert_eq!(
+                    unknown_fields(at, field, Dialect::HarfangLab),
+                    [Severity::Error],
+                    "{at} {field}"
+                );
+            }
         }
-        // Only the prefix with its dot, and only under `harfanglab`.
+        // Under a category the catalogue's departures stay warnings, and only the prefix with
+        // its dot is a member.
         for field in [
             "event_dataTargetUserName",
             "Event_data.X",
@@ -512,21 +645,88 @@ mod tests {
         ] {
             assert_eq!(
                 unknown_fields(pair, field, Dialect::HarfangLab),
-                1,
+                [Severity::Warning],
                 "{field}"
             );
         }
-        assert_eq!(
-            unknown_fields(
-                "{product: windows, service: security}",
-                "NoSuchField",
-                Dialect::HarfangLab
-            ),
-            0
-        );
+        // A service that is not listed, or under another product, checks no field.
+        for at in [
+            "{product: windows, service: windefend}",
+            "{product: linux, service: security}",
+            "{product: linux, service: auditd}",
+        ] {
+            assert_eq!(unknown_fields(at, "NoSuchField", Dialect::HarfangLab), []);
+        }
+        // Event log members are Windows fields: a service under another product does not make
+        // them fields of a category it lists.
+        for at in [
+            "{product: linux, category: process_creation, service: auditd}",
+            "{product: linux, category: process_creation, service: security}",
+        ] {
+            assert_eq!(
+                unknown_fields(at, "event_data.TargetUserName", Dialect::HarfangLab),
+                [Severity::Error],
+                "{at}"
+            );
+        }
         assert_eq!(
             unknown_fields(pair, "event_data.TargetUserName", Dialect::Standard),
-            1
+            [Severity::Hint]
         );
+    }
+
+    /// #4205, #4197, #4199: a Windows service with no `category` has the `eventlog` family the
+    /// tenant accepts and the shared families; the tenant refuses any other field (an error).
+    #[test]
+    fn harfanglab_gives_a_service_alone_the_eventlog_family() {
+        let unknown_fields = |logsource: &str, field: &str, dialect: Dialect| {
+            let source = format!(
+                "title: t\nlogsource: {logsource}\ndetection:\n  s:\n    {field}: a\n  condition: s\n"
+            );
+            findings(&source, dialect)
+                .into_iter()
+                .filter(|f| f.code == codes::SIGMA_UNKNOWN_FIELD)
+                .map(|f| f.severity)
+                .collect::<Vec<_>>()
+        };
+        let service = "{product: windows, service: security}";
+        // Under a service alone: the `eventlog` family the tenant accepts (#4197's recording),
+        // the families of `windows/eventlog`, and no other.
+        for field in [
+            "EventID",
+            "LogName",
+            "TargetUserName",
+            "LogonType",
+            "Channel",
+            "SubjectUserName",
+            "ServiceName",
+            "ProcessImage",
+            "AgentVersion",
+        ] {
+            assert_eq!(
+                unknown_fields(service, field, Dialect::HarfangLab),
+                [],
+                "{field}"
+            );
+        }
+        // The seven the tenant refuses on `eventlog` (#4199) are not members.
+        for field in [
+            "NoSuchField",
+            "CommandLine",
+            "event_dataTargetUserName",
+            "Computer",
+            "Keywords",
+            "Level",
+            "Message",
+            "Opcode",
+            "Provider",
+            "Task",
+        ] {
+            assert_eq!(
+                unknown_fields(service, field, Dialect::HarfangLab),
+                [Severity::Error],
+                "{field}"
+            );
+        }
     }
 }

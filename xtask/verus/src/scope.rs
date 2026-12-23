@@ -626,7 +626,6 @@ verus_builtin = "0.0.0-0"
 repository = "https://github.com/verus-lang/verusfmt"
 version = "0.1.0"
 sha256 = "00"
-files = []
 
 [verusdoc]
 sha256 = "00"

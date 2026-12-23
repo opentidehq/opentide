@@ -147,15 +147,13 @@ enum Cmd {
     /// Format what stays in `verus!` with the pinned verusfmt (#4122)
     ///
     /// verusfmt formats the `verus!` blocks only (`--verus-only`: `cargo fmt`
-    /// owns the code outside them). It runs on the files of xtask/verus.toml's
-    /// `[verusfmt] files`, which CI holds to it, or on the FILES named (those
-    /// without a `verus!` block are skipped), or on every file with one
-    /// (`--all`). A migrated file joins the list. The formatter must be on PATH
-    /// at the pinned version: `export PATH="$(scripts/verusfmt-install.sh):$PATH"`.
+    /// owns the code outside them). It runs on every file under crates/ with a
+    /// `verus!` block, which CI holds to it, or on the FILES named (those
+    /// without one are skipped). The release xtask/verus.toml pins is used from
+    /// PATH, or installed once by scripts/verusfmt-install.sh.
     ///
     /// Exit status: 0 formatted (nothing to change under `--check`), 1 a file
-    /// needs formatting or the list is wrong, 2 usage error or the formatter
-    /// could not run.
+    /// needs formatting, 2 usage error or the formatter could not run.
     Verusfmt(xtask_verus::FmtArgs),
     /// Build the verified crates' rustdoc with each contract shown (#4122)
     ///

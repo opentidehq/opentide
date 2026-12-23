@@ -346,7 +346,7 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
 ## Definition of done
 
 - Every box above is ticked, or the pull request says why one does not apply.
-- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- `cargo fmt --all --check`, `cargo xtask verusfmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo xtask check-layers`, `cargo xtask check-languages` (with no new `EXCEPTIONS` entry),
   `cargo xtask codegen --check`,
   `bash scripts/engine/check-io-free.sh`, `bash scripts/engine/check-names.sh`,

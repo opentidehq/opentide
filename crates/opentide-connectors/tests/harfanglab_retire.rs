@@ -519,10 +519,7 @@ fn a_displaced_yara_file_needs_no_marker_but_the_yara_source() {
 
 #[test]
 fn a_value_that_is_not_one_path_segment_sends_nothing() {
-    for id in [
-        "", ".", "..", "a/b", "a\\b", "a?b", "a#b", "a%20", " a", "a ", " 17 ", "a b", "a\tb",
-        "a\nb", "a\u{a0}b",
-    ] {
+    for id in ["", " ", "\t", "\u{a0}", ".", ".."] {
         let stand = Stand::new(|_| (200, marked()));
         for request in [
             StagedDelete::new(id, UUID),
@@ -541,6 +538,41 @@ fn a_value_that_is_not_one_path_segment_sends_nothing() {
             );
         }
         assert_eq!(stand.seen(), Vec::<String>::new(), "{id:?}");
+    }
+}
+
+/// A YARA file's id holds its name (#4598), so it is sent percent-encoded as one segment, and
+/// the file is deleted only when the answer's `id` is the recorded value.
+#[test]
+fn a_yara_id_that_needs_encoding_is_read_and_deleted_as_one_segment() {
+    for (id, segment) in [
+        ("yara-src-Loader in memory", "yara-src-Loader%20in%20memory"),
+        ("yara-src-100% [x]?", "yara-src-100%25%20[x]%3F"),
+        ("yara-src-a%20b", "yara-src-a%2520b"),
+        ("yara-src-a/../b", "yara-src-a%2F..%2Fb"),
+        ("yara-src-é#1", "yara-src-%C3%A9%231"),
+        ("yara-src-end ", "yara-src-end%20"),
+    ] {
+        let read = format!("GET {BASE}/YaraFile/{segment}/");
+        let delete = format!("DELETE {BASE}/YaraFile/{segment}/");
+        for (answered, outcome) in [(id, true), ("yara-src-other", false)] {
+            let body = file_with(&json!(answered), &json!("yara-src"), &yara(UUID));
+            let stand = Stand::new(move |line| {
+                if line.starts_with("DELETE ") {
+                    (204, String::new())
+                } else {
+                    (200, body.clone())
+                }
+            });
+            let retired = stand.retire(&StagedDelete::new(id, UUID));
+            if outcome {
+                assert_eq!(retired.unwrap(), Retired::Deleted, "{id:?}");
+                assert_eq!(stand.seen(), [read.clone(), delete.clone()], "{id:?}");
+            } else {
+                retired.unwrap_err();
+                assert_eq!(stand.seen(), std::slice::from_ref(&read), "{id:?}");
+            }
+        }
     }
 }
 
@@ -676,6 +708,23 @@ fn a_file_not_found_is_gone_only_when_the_complete_listing_lacks_it() {
     let stand = unfound(SOURCES, 200, page(&[("18", "yara-src"), ("170", "other")]));
     assert_eq!(stand.retire(&binding()).unwrap(), Retired::Gone);
     assert_eq!(stand.seen(), [GET_FILE, LIST]);
+}
+
+/// The listing holds the id as the tenant writes it, not as the path encodes it (#4598).
+#[test]
+fn an_encoded_id_not_found_is_gone_only_when_the_complete_listing_lacks_it() {
+    let id = "yara-src-Loader in memory";
+    let read = format!("GET {BASE}/YaraFile/yara-src-Loader%20in%20memory/");
+    let request = StagedDelete::new(id, UUID);
+
+    let stand = unfound(SOURCES, 200, page(&[(id, "yara-src")]));
+    let error = stand.retire(&request).unwrap_err();
+    assert_eq!(error.failure.code, "harfanglab_rule_lookup_failed");
+    assert_eq!(stand.seen(), [read.as_str(), LIST]);
+
+    let stand = unfound(SOURCES, 200, page(&[("yara-src-Loader", "yara-src")]));
+    assert_eq!(stand.retire(&request).unwrap(), Retired::Gone);
+    assert_eq!(stand.seen(), [read.as_str(), LIST]);
 }
 
 #[test]

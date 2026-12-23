@@ -97,6 +97,7 @@ The workspace's lints are in the root `Cargo.toml` (`[workspace.lints]`), each a
 
 ```bash
 cargo fmt --all -- --check
+cargo xtask verusfmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo xtask check-layers
 bash scripts/engine/check-io-free.sh
