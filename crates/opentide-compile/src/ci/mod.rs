@@ -2590,10 +2590,11 @@ mod tests {
             3
         );
         // A variable the pipeline does not define is left unset, not `$(NAME)`:
-        // the query check, the two deploys, and the three steps that push
-        // (`OPENTIDE_PUSH_URL`, #2300).
+        // the query check, the two deploys, and the four steps that push
+        // (`OPENTIDE_PUSH_URL`, #2300; the staging job publishes its records
+        // in a step of its own).
         let unset = "for name; do if [ \"$(printenv \"$name\")\" = \"\\$($name)\" ]; then unset \"$name\"; fi; done";
-        assert_eq!(written.matches(unset).count(), 7, "{written}");
+        assert_eq!(written.matches(unset).count(), 8, "{written}");
         assert!(written.contains("set -- AZURE_CLIENT_ID "), "{written}");
     }
 

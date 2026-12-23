@@ -795,3 +795,70 @@ fn the_deploy_jobs_record_deployments_in_environments() {
     let gitlab = render(&self::options(Provider::GitLab)).unwrap();
     assert!(gitlab.contains("environment:"));
 }
+
+/// The staging job publishes its inflight records whenever its deploy
+/// started, a failed, cancelled or timed-out deploy included (CI
+/// requirement 9): GitHub's publish step runs `always()` once the deploy
+/// step ran, Azure's once the deploy set `OPENTIDE_DEPLOY_STARTED`, GitLab's
+/// `after_script` once the deploy started and its publish never finished.
+/// A fork's pull request does not deploy at all.
+#[test]
+fn the_staging_job_publishes_whenever_its_deploy_started() {
+    let github = data(&render(&self::options(Provider::GitHub)).unwrap());
+    let job = github
+        .get("jobs")
+        .and_then(|jobs| jobs.get("deploy_staging"))
+        .unwrap();
+    let guard = job.get("if").and_then(Json::as_str).unwrap();
+    assert!(
+        guard.contains("github.event.pull_request.head.repo.full_name == github.repository"),
+        "{guard}"
+    );
+    let named = |name: &str| {
+        steps(job)
+            .iter()
+            .find(|step| step.get("name").and_then(Json::as_str) == Some(name))
+            .unwrap()
+    };
+    let deploy = named("Deploy staging to reviewed tenants");
+    assert_eq!(deploy.get("id").and_then(Json::as_str), Some("deploy"));
+    let publish = named("Publish the inflight records");
+    assert_eq!(
+        publish.get("if").and_then(Json::as_str),
+        Some("${{ always() && steps.deploy.outcome != 'skipped' }}")
+    );
+    let run = publish.get("run").and_then(Json::as_str).unwrap();
+    assert!(run.contains("trap opentide_records_exit EXIT"), "{run}");
+    assert!(
+        run.contains(
+            "git push origin \"$record_commit:refs/opentide/deployment-state/$record_commit\""
+        ),
+        "{run}"
+    );
+
+    let azure = render(&self::options(Provider::Azure)).unwrap();
+    let at = azure
+        .find("displayName: Publish the inflight records\n                  condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))")
+        .unwrap();
+    let started = azure
+        .find("##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true\"\n                    opentide deploy --strategy PREVIEW")
+        .unwrap();
+    assert!(started < at);
+
+    let gitlab = data(&render(&self::options(Provider::GitLab)).unwrap());
+    let staging = gitlab.get("deploy_staging").unwrap();
+    let after = staging
+        .get("after_script")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect::<String>();
+    assert!(
+        after.starts_with(
+            "if [ -f \"$(git rev-parse --git-path opentide-deploy-started)\" ] && [ ! -f \"$(git rev-parse --git-path opentide-publish-done)\" ]; then"
+        ),
+        "{after}"
+    );
+    assert!(after.contains("trap opentide_records_exit EXIT"), "{after}");
+}

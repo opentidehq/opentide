@@ -39,8 +39,11 @@ env:
   [[ name | scalar(2) ]]: ${{ secrets.[[ name ]] }}
 {% endfor %}
 {%- endmacro %}
-{% macro reviewed(name, commands, cond=none, names=none) -%}
+{% macro reviewed(name, commands, cond=none, names=none, id=none) -%}
 - name: [[ name ]]
+{% if id %}
+  id: [[ id ]]
+{% endif %}
 {% if cond %}
   if: ${{ [[ cond ]] }}
 {% endif %}
@@ -148,7 +151,14 @@ jobs:
 {% endif %}
     steps:
       [[ setup(full_history=true) | indent(6) ]]
-      [[ reviewed("Deploy staging to reviewed tenants and publish its records", (identity | lines) + (sh.staging_overlay() | lines) + [staging_dry_run] + (sh.deploy_then_publish(staging_deploy, 'git push origin "HEAD:' ~ branch ~ '"', "git fetch origin " ~ branch) | lines)) | indent(6) ]]
+      [[ reviewed("Deploy staging to reviewed tenants", (sh.staging_overlay() | lines) + [staging_dry_run, staging_deploy], id="deploy") | indent(6) ]]
+      # A deploy that failed, was cancelled or timed out still publishes the
+      # records it wrote (CI requirement 9).
+      - name: Publish the inflight records
+        if: ${{ always() && steps.deploy.outcome != 'skipped' }}
+        run: |
+          [[ identity | indent(10) ]]
+          [[ sh.publish_records('git push origin "HEAD:' ~ branch ~ '"', "git fetch origin " ~ branch, 'git push origin "$record_commit:refs/opentide/deployment-state/$record_commit"') | indent(10) ]]
 {% endif %}
 {% if inflight %}
   inflight_shards:
