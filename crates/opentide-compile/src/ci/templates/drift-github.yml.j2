@@ -1,12 +1,6 @@
 {#- GitHub Actions: `.github/workflows/opentide-drift.yml`, the nightly
     drift run (`setup ci github --drift`). A workflow of its own: its
     schedule never starts the deploy pipeline's jobs. -#}
-{% macro secrets(names) -%}
-env:
-{% for name in names %}
-  [[ name | scalar(2) ]]: ${{ secrets.[[ name ]] }}
-{% endfor %}
-{%- endmacro %}
 [[ drift_header ]]name: opentide drift
 
 # Every night, and by hand: each tenant's rules are read back and compared
@@ -51,11 +45,9 @@ jobs:
     # tenants with a branch they do not deploy.
     if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
-    # The secrets of the environment the strategy reads, as its deploy reads them.
+    # The secrets of the environment the strategy reads, as its deploy reads
+    # them, on the steps that read the tenants alone.
     environment: [[ drift_site ]]
-{% if drift_credentials %}
-    [[ secrets(drift_credentials) | indent(4) ]]
-{% endif %}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -108,6 +100,9 @@ jobs:
         env:
           OPENTIDE_DRIFT_PLATFORM: ${{ inputs.platform }}
           OPENTIDE_DRIFT_TENANT: ${{ inputs.tenant }}
+{% for name in drift_credentials %}
+          [[ name | scalar(10) ]]: ${{ secrets.[[ name ]] }}
+{% endfor %}
         run: |
           [[ drift_run | indent(10) ]]
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
@@ -146,6 +141,9 @@ jobs:
         env:
           OPENTIDE_DRIFT_PLATFORM: ${{ inputs.platform }}
           OPENTIDE_DRIFT_TENANT: ${{ inputs.tenant }}
+{% for name in drift_credentials %}
+          [[ name | scalar(10) ]]: ${{ secrets.[[ name ]] }}
+{% endfor %}
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
