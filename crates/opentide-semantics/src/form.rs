@@ -459,9 +459,92 @@ pub open spec fn keyed_by(r: Readers, j: Json, key: Text) -> Option<Keyed> {
     }
 }
 
+/// The days of the week an alert is raised on.
+pub open spec fn days(j: Json) -> Option<Seq<nat>> {
+    all_of(j, |v: Json| day(v))
+}
+
+/// The cases of a `choose`, `[predicate, term]` each.
+pub open spec fn cases(r: Readers, j: Json) -> Option<Seq<(Predicate, Term)>> {
+    all_of(j, |c: Json| two(c, r.predicate, r.term))
+}
+
+/// The arguments of a box.
+pub open spec fn arguments(r: Readers, j: Json) -> Option<Seq<Argument>> {
+    all_of(j, |a: Json| argument(r, a))
+}
+
+/// Aggregates.
+pub open spec fn aggregates(r: Readers, j: Json) -> Option<Seq<Aggregate>> {
+    all_of(j, |a: Json| aggregate(r, a))
+}
+
+/// The steps of a `scan`.
+pub open spec fn scan_steps(r: Readers, j: Json) -> Option<Seq<(Predicate, Seq<(Text, Term)>)>> {
+    all_of(j, |s: Json| scan_step(r, s))
+}
+
+/// The steps of a sequence.
+pub open spec fn steps(r: Readers, j: Json) -> Option<Seq<Step>> {
+    all_of(j, |s: Json| step(r, s))
+}
+
+/// The pairs of terms that a join compares.
+pub open spec fn equals(r: Readers, j: Json) -> Option<Seq<(Term, Term)>> {
+    all_of(j, |p: Json| two(p, r.term, r.term))
+}
+
+/// Rows of terms.
+pub open spec fn rows(r: Readers, j: Json) -> Option<Seq<Seq<Term>>> {
+    all_of(j, |row: Json| all_of(row, r.term))
+}
+
+/// How much later the same window is read again.
+pub open spec fn reruns(j: Json) -> Option<Seq<Choice<int>>> {
+    all_of(j, |l: Json| lasting(l))
+}
+
+/// The hours in which runs alert.
+pub open spec fn all_hours(j: Json) -> Option<Seq<Hours>> {
+    all_of(j, |h: Json| hours(h))
+}
+
+/// The most alerts, or rows, in a period.
+pub open spec fn guardrails(j: Json) -> Option<Seq<(Choice<nat>, Choice<int>, Option<Text>)>> {
+    all_of(j, |g: Json| guardrail(g))
+}
+
+/// The bounds of a module.
+pub open spec fn bounds(j: Json) -> Option<Seq<(Text, Choice<Value>)>> {
+    all_of(j, |b: Json| bound(b))
+}
+
+/// Pairs of names.
+pub open spec fn two_names(j: Json) -> Option<Seq<(Text, Text)>> {
+    pairs(j, |v: Json| a_name(v))
+}
+
+/// Names by names.
+pub open spec fn names_by_name(j: Json) -> Option<Map<Text, Text>> {
+    by_names(j, |v: Json| a_name(v))
+}
+
+/// The keys of an order.
+pub open spec fn order_keys(r: Readers, j: Json) -> Option<Seq<OrderKey>> {
+    all_of(j, |k: Json| order_key(r, k))
+}
+
+/// A day of the week, 1 for Monday.
+pub open spec fn day(j: Json) -> Option<nat> {
+    match natural(j) {
+        Some(n) if 1 <= n <= 7 => Some(n),
+        _ => None,
+    }
+}
+
 /// "An **order** is a list of `{\"by\": term, \"dir\", \"missing\"}`", or open.
 pub open spec fn order(r: Readers, j: Json) -> Option<Choice<Seq<OrderKey>>> {
-    choice(j, |of: Json| all_of(of, |k: Json| order_key(r, k)))
+    choice(j, |of: Json| order_keys(r, of))
 }
 
 /// One of its keys.
@@ -842,7 +925,7 @@ pub open spec fn opaque(r: Readers, j: Json) -> Option<Opaque> {
     } else {
         match (
             need(j, "box"@, |v: Json| a_name(v)),
-            unless(j, "args"@, |v: Json| all_of(v, |a: Json| argument(r, a)), Seq::empty()),
+            unless(j, "args"@, |v: Json| arguments(r, v), Seq::empty()),
             unless(j, "reads"@, |v: Json| word_of::<Depends>(v), Depends::Outside),
             unless(j, "same_answer"@, |v: Json| word_of::<Repeats>(v), Repeats::Never),
             maybe(j, "on_failure"@, |v: Json| word_of::<OnFailure>(v)),
@@ -962,7 +1045,7 @@ pub open spec fn term_form(r: Readers, j: Json) -> Option<Term> {
     } else if has_key(j, "choose"@) {
         match (
             only(j, seq!["choose"@, "else"@]),
-            need(j, "choose"@, |v: Json| all_of(v, |c: Json| two(c, r.predicate, r.term))),
+            need(j, "choose"@, |v: Json| cases(r, v)),
             maybe(j, "else"@, |v: Json| boxed(r.term, v)),
         ) {
             (true, Some(cases), Some(otherwise)) if cases.len() > 0 => Some(
@@ -1282,7 +1365,7 @@ pub open spec fn schedule(j: Json) -> Option<Schedule> {
         match (
             need(j, "every"@, |v: Json| lasting(v)),
             need(j, "lookback"@, |v: Json| lasting(v)),
-            maybe(j, "reruns"@, |v: Json| all_of(v, |l: Json| lasting(l))),
+            maybe(j, "reruns"@, |v: Json| reruns(v)),
             unless(j, "delay"@, |v: Json| lasting(v), nothing),
             unless(j, "snap"@, |v: Json| lasting(v), Choice::Set(1int)),
             unless(j, "edges"@, |v: Json| option::<Edges>(v), Choice::Set(Edges::RightOpen)),
@@ -1314,16 +1397,11 @@ pub open spec fn schedule(j: Json) -> Option<Schedule> {
 
 /// "`[{\"days\", \"from\", \"to\", \"zone\"}]`."
 pub open spec fn hours(j: Json) -> Option<Hours> {
-    let day = |v: Json|
-        match natural(v) {
-            Some(n) if 1 <= n <= 7 => Some(n),
-            _ => None,
-        };
     if !exactly(j, seq!["days"@, "from"@, "to"@, "zone"@]) {
         None
     } else {
         match (
-            need(j, "days"@, |v: Json| all_of(v, day)),
+            need(j, "days"@, |v: Json| days(v)),
             need(j, "from"@, |v: Json| a_name(v)),
             need(j, "to"@, |v: Json| a_name(v)),
             need(j, "zone"@, |v: Json| a_name(v)),
@@ -1468,14 +1546,14 @@ pub open spec fn alert_form(r: Readers, j: Json) -> Option<Alert> {
                 need(j, "schedule"@, |v: Json| schedule(v)),
                 need(j, "unit"@, |v: Json| word_of::<Unit>(v)),
             ),
-            maybe(j, "active"@, |v: Json| all_of(v, |h: Json| hours(h))),
+            maybe(j, "active"@, |v: Json| all_hours(v)),
             unless(j, "group_by"@, |v: Json| all_of(v, r.term), Seq::empty()),
             unless(j, "trigger"@, |v: Json| trigger(v), (TriggerOp::Gt, Choice::Set(0nat))),
             maybe(j, "cap"@, |v: Json| cap(r, v)),
             maybe(j, "dedup"@, |v: Json| dedup(r, v)),
             maybe(j, "consumes"@, |v: Json| consumes(r, v)),
             maybe(j, "suppression"@, |v: Json| suppression(r, v)),
-            unless(j, "guardrails"@, |v: Json| all_of(v, |g: Json| guardrail(g)), Seq::empty()),
+            unless(j, "guardrails"@, |v: Json| guardrails(v), Seq::empty()),
             unless(j, "payload"@, |v: Json| pairs(v, r.term), Seq::empty()),
         ) {
             (
@@ -1549,9 +1627,9 @@ pub open spec fn module_of(j: Json) -> Option<Module> {
             need(j, "profile"@, |v: Json| a_name(v)),
             need(j, "plans"@, |v: Json| by_names(v, r.plan)),
             unless(j, "once"@, |v: Json| names(v), Seq::empty()),
-            unless(j, "tokenizers"@, |v: Json| by_names(v, |w: Json| a_name(w)), Map::empty()),
+            unless(j, "tokenizers"@, |v: Json| names_by_name(v), Map::empty()),
             unless(j, "context"@, |v: Json| names(v), Seq::empty()),
-            unless(j, "bounds"@, |v: Json| all_of(v, |b: Json| bound(b)), Seq::empty()),
+            unless(j, "bounds"@, |v: Json| bounds(v), Seq::empty()),
             need(j, "alert"@, |v: Json| or_null(v, |a: Json| alert_form(r, a))),
         ) {
             (
@@ -1629,10 +1707,7 @@ pub open spec fn values_form(r: Readers, j: Json) -> Option<Plan> {
     if !only(j, seq!["node"@, "columns"@, "rows"@]) {
         None
     } else {
-        match (
-            need(j, "columns"@, |j: Json| names(j)),
-            need(j, "rows"@, |j: Json| all_of(j, |row: Json| all_of(row, r.term))),
-        ) {
+        match (need(j, "columns"@, |j: Json| names(j)), need(j, "rows"@, |j: Json| rows(r, j))) {
             (Some(columns), Some(rows)) => Some(Plan::Values { columns, rows }),
             _ => None,
         }
@@ -1698,7 +1773,7 @@ pub open spec fn expand_form(r: Readers, j: Json) -> Option<Plan> {
     } else {
         match (
             need(j, "input"@, |j: Json| boxed(r.plan, j)),
-            need(j, "columns"@, |j: Json| pairs(j, |v: Json| a_name(v))),
+            need(j, "columns"@, |j: Json| two_names(j)),
             maybe(j, "index"@, |j: Json| a_name(j)),
             need(j, "missing"@, |j: Json| option::<DropKeep>(j)),
             need(j, "empty"@, |j: Json| option::<DropKeep>(j)),
@@ -1797,7 +1872,7 @@ pub open spec fn group_form(r: Readers, j: Json) -> Option<Plan> {
             need(j, "input"@, |j: Json| boxed(r.plan, j)),
             need(j, "keys"@, |j: Json| pairs(j, r.term)),
             keyed(j, Seq::empty()),
-            need(j, "aggs"@, |j: Json| all_of(j, |a: Json| aggregate(r, a))),
+            need(j, "aggs"@, |j: Json| aggregates(r, j)),
             maybe(j, "max_groups"@, |j: Json| count(j)),
             maybe(j, "past"@, |j: Json| option::<PastGroups>(j)),
             maybe(j, "on_empty"@, |j: Json| option::<OnEmpty>(j)),
@@ -1850,7 +1925,7 @@ pub open spec fn window_form(r: Readers, j: Json) -> Option<Plan> {
             need(j, "order"@, |j: Json| order(r, j)),
             need(j, "frame"@, |j: Json| frame(r, j)),
             unless(j, "reset"@, |j: Json| resets(r, j), (None, None)),
-            need(j, "aggs"@, |j: Json| all_of(j, |a: Json| aggregate(r, a))),
+            need(j, "aggs"@, |j: Json| aggregates(r, j)),
         ) {
             (
                 Some(input),
@@ -1970,7 +2045,7 @@ pub open spec fn scan_form(r: Readers, j: Json) -> Option<Plan> {
             keyed_by(r, j, "partition"@),
             need(j, "order"@, |j: Json| order(r, j)),
             need(j, "state"@, |j: Json| pairs(j, r.term)),
-            need(j, "steps"@, |j: Json| all_of(j, |s: Json| scan_step(r, s))),
+            need(j, "steps"@, |j: Json| scan_steps(r, j)),
             need(j, "emit"@, r.predicate),
         ) {
             (
@@ -2083,11 +2158,11 @@ pub open spec fn join_form(r: Readers, j: Json) -> Option<Plan> {
             need(j, "kind"@, |j: Json| word_of::<JoinKind>(j)),
             need(j, "left"@, |j: Json| boxed(r.plan, j)),
             need(j, "right"@, |j: Json| boxed(r.plan, j)),
-            need(j, "on"@, |j: Json| all_of(j, |p: Json| two(p, r.term, r.term))),
+            need(j, "on"@, |j: Json| equals(r, j)),
             maybe(j, "missing_key"@, |j: Json| option::<MissingKey>(j)),
             unless(j, "list_key"@, |j: Json| option::<ListKey>(j), Choice::Set(ListKey::Whole)),
             maybe(j, "where"@, r.predicate),
-            unless(j, "names"@, |j: Json| by_names(j, |v: Json| a_name(v)), Map::empty()),
+            unless(j, "names"@, |v: Json| names_by_name(v), Map::empty()),
         ) {
             (
                 Some(kind),
@@ -2132,7 +2207,7 @@ pub open spec fn sequence_form(r: Readers, j: Json) -> Option<Plan> {
         None
     } else {
         match (
-            need(j, "steps"@, |j: Json| all_of(j, |s: Json| step(r, s))),
+            need(j, "steps"@, |j: Json| steps(r, j)),
             need(j, "order"@, |j: Json| order(r, j)),
             unless(j, "in_order"@, |j: Json| option::<bool>(j), Choice::Set(true)),
             unless(j, "reuse"@, |j: Json| option::<bool>(j), Choice::Set(false)),

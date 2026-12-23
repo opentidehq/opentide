@@ -1,37 +1,37 @@
-//! The words a module's options take, read and written.
+//! The words a module's options take, read from the JSON of a module.
 
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form::word_of;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::json as formal;
+use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 use opentide_semantics::words::{
     Algorithm, As, BoxRows, Case, Clash, Clock, DateCount, DatePart, DateUnit, Depends, Dialect,
     Dir, DropKeep, Edge, Edges, Elements, Fraction, Half, JoinKind, KeepTies, Kind, ListKey, Maps,
-    Method, MissingKey, Negative, NoMatch, OnEmpty, OnFail, OnFailure, OnUrlFail, Over, PastApply,
-    PastCap, PastGroups, PastKeep, PastLength, PickKind, Place, Plus, Quantor, Quotient, Repeats,
-    Span, StepTies, TextSide, TextUnit, TriggerOp, Unit, Whole, Wildcards, Word, WordPart,
+    Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure, OnUrlFail, Over,
+    PastApply, PastCap, PastGroups, PastKeep, PastLength, PickKind, Place, Plus, Quantor, Quotient,
+    Repeats, Span, StepTies, TextSide, TextUnit, TriggerOp, Unit, Whole, Wildcards, Word, WordPart,
 };
+
+#[cfg(verus_keep_ghost)]
+use crate::json::json;
+use crate::json::{Json, Kind as Is};
+#[cfg(verus_keep_ghost)]
+use crate::shape::sound;
 
 /// A word of an option.
 #[verus_verify]
 pub trait Worded: Word + Copy {
-    /// The word that a text writes.
+    /// The word that a JSON value writes.
     #[verus_spec(r =>
+        requires
+            sound(*j),
         ensures
-            r == word_of::<Self>(formal::Json::Str(text@)),
+            r == word_of::<Self>(json(*j)),
     )]
-    fn read(text: &str) -> Option<Self>;
-
-    /// The text that writes it.
-    #[verus_spec(r =>
-        ensures
-            self.word() == Value::Str(r@),
-    )]
-    fn text(self) -> &'static str;
+    fn read(j: &Json) -> Option<Self>;
 }
 
 /// The words of a type, each with its text.
@@ -40,12 +40,17 @@ macro_rules! worded {
         #[verus_verify]
         impl Worded for $of {
             #[verus_spec]
-            fn read(text: &str) -> Option<Self> {
+            fn read(j: &Json) -> Option<Self> {
                 proof! {
                     $(reveal_strlit($text);)+
                     $(assert($of::$word.word() == Value::Str($text@));)+
                     assert forall|a: $of, b: $of| #[trigger] a.word() == #[trigger] b.word() implies a == b by {}
+                    assert forall|a: $of| #[trigger] a.word() is Str by {}
                 }
+                let Is::Str(text) = &j.kind else {
+                    return None;
+                };
+                let text = text.as_str();
                 $(
                     if text == $text {
                         return Some($of::$word);
@@ -53,15 +58,60 @@ macro_rules! worded {
                 )+
                 None
             }
-
-            #[verus_spec]
-            fn text(self) -> &'static str {
-                match self {
-                    $($of::$word => $text,)+
-                }
-            }
         }
     };
+}
+
+#[verus_verify]
+impl Worded for bool {
+    #[verus_spec]
+    fn read(j: &Json) -> Option<Self> {
+        match j.kind {
+            Is::Bool(b) => {
+                proof! { assert(b.word() == Value::Bool(b)); }
+                Some(b)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[verus_verify]
+impl Worded for Truth {
+    #[verus_spec]
+    fn read(j: &Json) -> Option<Self> {
+        proof! {
+            assert(Truth::True.word() == Value::Bool(true));
+            assert(Truth::False.word() == Value::Bool(false));
+            assert(Truth::Unknown.word() == Value::Str("unknown"@));
+            assert forall|a: Truth, b: Truth| #[trigger] a.word() == #[trigger] b.word() implies a == b by {}
+            assert forall|a: Truth| #[trigger] a.word() is Str || a.word() is Bool by {}
+        }
+        match &j.kind {
+            Is::Bool(true) => Some(Truth::True),
+            Is::Bool(false) => Some(Truth::False),
+            Is::Str(text) if text.as_str() == "unknown" => Some(Truth::Unknown),
+            _ => None,
+        }
+    }
+}
+
+#[verus_verify]
+impl Worded for OfOne {
+    #[verus_spec]
+    fn read(j: &Json) -> Option<Self> {
+        proof! {
+            assert(OfOne::Missing.word() == Value::Str("missing"@));
+            assert(OfOne::Zero.word() == Value::Int(0));
+            assert forall|a: OfOne, b: OfOne| #[trigger] a.word() == #[trigger] b.word() implies a == b by {}
+            assert forall|a: OfOne| #[trigger] a.word() is Str || a.word() is Int by {}
+        }
+        match &j.kind {
+            Is::Int(0) => Some(OfOne::Zero),
+            Is::Str(text) if text.as_str() == "missing" => Some(OfOne::Missing),
+            _ => None,
+        }
+    }
 }
 
 worded!(MissingKey: Same "same", Drop "drop", Alone "alone");

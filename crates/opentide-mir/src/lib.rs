@@ -14,12 +14,19 @@
 
 mod address;
 mod json;
+mod module;
 mod moment;
 mod read;
+mod shape;
+mod value;
+mod view;
 mod words;
 
 pub use address::{Network, network};
 pub use json::{Json, Kind};
+pub use module::*;
 pub use moment::{duration, time};
 pub use read::{DEEPEST, read_text};
+pub use shape::Problem;
+pub use value::Value;
 pub use words::Worded;
