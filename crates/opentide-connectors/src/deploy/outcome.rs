@@ -728,7 +728,7 @@ pub fn settle(deployed: Result<DeployOutcome, DeployError>, plan: &Plan<'_>) -> 
         Err(error)
             if plan.absent_on_not_found
                 && error.failure.status == Some(404)
-                && error.failure.code != crate::connector::ROUTE_NOT_FOUND =>
+                && error.failure.code != crate::microsoft_defender::ROUTE_NOT_FOUND =>
         {
             RuleOutcome::Absent(error)
         }
@@ -1261,7 +1261,7 @@ mod tests {
         assert!(matches!(settle(missing(), &plan), RuleOutcome::Absent(_)));
         // A `404` that is the route's is never the rule gone (#4435).
         let route = || {
-            let mut failure = DeployFailure::new(crate::connector::ROUTE_NOT_FOUND, "m");
+            let mut failure = DeployFailure::new(crate::microsoft_defender::ROUTE_NOT_FOUND, "m");
             failure.status = Some(404);
             Err(DeployError::rule(failure))
         };

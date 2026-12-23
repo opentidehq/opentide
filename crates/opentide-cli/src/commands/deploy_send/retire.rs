@@ -273,7 +273,8 @@ impl Sender<'_, '_> {
             // still run, so the row names the id asked for (#1886).
             Err(failed)
                 if failed.failure.status == Some(404)
-                    && failed.failure.code != opentide_connectors::connector::ROUTE_NOT_FOUND
+                    && failed.failure.code
+                        != opentide_connectors::microsoft_defender::ROUTE_NOT_FOUND
                     && a_404_is_gone(platform) =>
             {
                 if PlatformId::parse(platform) == Some(PlatformId::MicrosoftDefender) {
@@ -303,8 +304,10 @@ impl Sender<'_, '_> {
 }
 
 /// Whether a retirement *platform*'s connector fails with `404` answers that
-/// the rule is gone: on Microsoft Defender, whose delete takes any `404` for
-/// the rule's, and on a plugin. The other built-in platforms report their
+/// the rule is gone: on Microsoft Defender, whose delete fails with its
+/// status `404` only on the rule's own not-found (any other `404` is
+/// [`ROUTE_NOT_FOUND`](opentide_connectors::microsoft_defender::ROUTE_NOT_FOUND),
+/// excluded above; microsoft-defender 1.11), and on a plugin. The other built-in platforms report their
 /// own "no such rule" as gone
 /// ([`RULE_GONE`](opentide_connectors::connector::RULE_GONE)), so a `404`
 /// that fails their delete is the route's (Graylog's read, Sysdig's policy

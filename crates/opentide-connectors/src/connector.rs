@@ -562,13 +562,6 @@ pub const ADOPTED_SUFFIX: &str = "_rule_adopted";
 /// a retirement the tenant answers `404`, and forgets the rule's binding.
 pub const RULE_GONE: &str = "rule_gone";
 
-/// The code of a rule failure a `404` answered that is not the tenant's own
-/// "no such rule" (a route the vendor does not know, an empty body): the
-/// failure keeps its status, `404`, and is never read as the rule gone, by a
-/// deletion's [`Plan::absent_on_not_found`](crate::deploy::outcome::Plan) or
-/// a retirement (#3849, #4435).
-pub const ROUTE_NOT_FOUND: &str = "tenant_route_not_found";
-
 /// How many `DELETE`s a deploy sends a SentinelOne rule the console still
 /// lists after a `200` that matched it
 /// ([`crate::sentinel_one::SentinelOne::delete_unless_gone`]), and how many

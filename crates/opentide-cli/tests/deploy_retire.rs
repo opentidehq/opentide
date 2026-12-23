@@ -808,7 +808,7 @@ fn a_retirement_the_tenant_no_longer_has_is_skipped_and_forgotten() {
 }
 
 /// On Microsoft Defender, a retirement that fails with a `404` that is the
-/// route's (the connector's `tenant_route_not_found`, whose answer does not
+/// route's (the connector's `microsoft_defender_route_not_found`, whose answer does not
 /// name the rule) is not gone: it fails, and the binding is kept (#4435).
 #[test]
 fn a_defender_retirement_a_route_answers_404_fails() {
@@ -821,8 +821,11 @@ fn a_defender_retirement_a_route_answers_404_fails() {
     );
     deleted_in_last_commit(ws.path(), "gone.yaml");
     let route = DeployError::rule(
-        DeployFailure::new(opentide_connectors::connector::ROUTE_NOT_FOUND, "route")
-            .with_status(404),
+        DeployFailure::new(
+            opentide_connectors::microsoft_defender::ROUTE_NOT_FOUND,
+            "route",
+        )
+        .with_status(404),
     );
     let (registry, _) = recorder("microsoft_defender", vec![Err(route)]);
     let (sent, _) = deploy(ws.path(), &release("microsoft_defender", true), &registry);
