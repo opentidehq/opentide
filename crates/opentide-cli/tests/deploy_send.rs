@@ -13697,23 +13697,30 @@ enum Held {
     OtherShardNotTuning,
 }
 
-/// A renamed tuning beside a tuning of the new base rule, 43: a binding of
-/// any rule, this one's own record's included, names it, so the two coexist;
-/// listed under a record's `duplicates`, which is no binding, or bound by a
-/// binding that is not a tuning's, it holds the name (sysdig-1.1, line 591).
+/// A renamed tuning beside a tuning of the new base rule, 43: a shard's
+/// tuning binding names it in any run, and this rule's own record's in the
+/// pull-request run that writes the record, so the two coexist. A run that
+/// persists state reads no record's tuning as its own, so there the record's
+/// holds the name, as do one listed under a record's `duplicates`, which is
+/// no binding, and one bound by a binding that is not a tuning's
+/// (sysdig-1.1, line 591).
 #[test]
-#[expect(clippy::too_many_lines, reason = "four placements of one tuning")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "four placements of one tuning, in two runs"
+)]
 fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let uuid = "00000000-0000-4000-8099-000000000315";
     let other = "00000000-0000-4000-8099-000000000316";
     let tuning = r#"{"id": "43", "name": "New base", "policies": [], "tuning": true}"#;
     let mut read = Vec::new();
-    for held in [
-        Held::OtherShard,
-        Held::OtherDuplicates,
-        Held::OwnRecord,
-        Held::OtherShardNotTuning,
+    for (held, pull_request) in [
+        (Held::OtherShard, false),
+        (Held::OtherDuplicates, false),
+        (Held::OwnRecord, true),
+        (Held::OwnRecord, false),
+        (Held::OtherShardNotTuning, false),
     ] {
         let stand = SysdigPolicies::new("Old base", &[]);
         stand.add_tuning("43", "New base");
@@ -13777,22 +13784,38 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
             held == Held::OwnRecord,
             "{held:?}"
         );
-        let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+        let events = tempfile::tempdir().unwrap();
+        let env = if pull_request {
+            pull_request_env(events.path(), SYSDIG_TOKEN)
+        } else {
+            Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())])
+        };
         let args = Args {
-            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            strategies: if pull_request {
+                vec!["PREVIEW".into()]
+            } else {
+                vec!["PREVIEW".into(), "RELEASE".into()]
+            },
             uuids: vec![uuid.to_owned()],
             platform: Some("sysdig".to_owned()),
             keep_deprecated: Some(true),
             ..Args::default()
         };
         let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
-        read.push((held, rows(&sent).remove(0).0, stand.rules(), err));
+        read.push((
+            held,
+            pull_request,
+            rows(&sent).remove(0).0,
+            stand.rules(),
+            err,
+        ));
     }
-    let read: Vec<(Held, &str, Vec<&str>)> = read
+    let read: Vec<(Held, bool, &str, Vec<&str>)> = read
         .iter()
-        .map(|(held, status, rules, _)| {
+        .map(|(held, pull_request, status, rules, _)| {
             (
                 *held,
+                *pull_request,
                 status.as_str(),
                 rules.iter().map(String::as_str).collect(),
             )
@@ -13801,10 +13824,11 @@ fn sysdig_a_renamed_tuning_coexists_with_a_bound_tuning_only() {
     assert_eq!(
         read,
         [
-            (Held::OtherShard, "deployed", vec!["43", "44"]),
-            (Held::OtherDuplicates, "failed", vec!["42", "43"]),
-            (Held::OwnRecord, "deployed", vec!["43", "44"]),
-            (Held::OtherShardNotTuning, "failed", vec!["42", "43"]),
+            (Held::OtherShard, false, "deployed", vec!["43", "44"]),
+            (Held::OtherDuplicates, false, "failed", vec!["42", "43"]),
+            (Held::OwnRecord, true, "deployed", vec!["42", "43", "44"]),
+            (Held::OwnRecord, false, "failed", vec!["42", "43"]),
+            (Held::OtherShardNotTuning, false, "failed", vec!["42", "43"]),
         ]
     );
 }

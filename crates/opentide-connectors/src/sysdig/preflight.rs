@@ -358,7 +358,7 @@ pub(super) fn check_tuning_name(
         status: None,
         message: format!(
             "preflight on tenant {tenant}: the tuning of rule '{name}' cannot be told from the \
-             custom tuning(s) {} of that name, which no deployment state binds, and a tuning \
+             custom tuning(s) {} of that name, which no deployment state binds as a tuning, and a tuning \
              carries no opentide marker; nothing was written. Record the right id in deployment \
              state, or delete the tuning in Sysdig",
             holders.join(", ")

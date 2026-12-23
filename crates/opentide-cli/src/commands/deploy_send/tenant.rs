@@ -375,7 +375,8 @@ impl<'s, 'c> Sender<'s, 'c> {
         );
         let adopts = self.adopts_by_marker(platform);
         let bound = if adopts {
-            bound_on(&root, platform, tenant)
+            let staging = self.with_planning(|planning| planning.records_inflight());
+            bound_on(&root, platform, tenant, staging)
         } else {
             Bound::default()
         };
@@ -402,7 +403,18 @@ impl<'s, 'c> Sender<'s, 'c> {
 /// makes them not known to be whole: a lookup by marker then fails rather
 /// than adopt what that shard may bind. (The inflight records' bindings,
 /// `displaced` and `duplicates` join them in #4231.)
-pub(super) fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> Bound {
+///
+/// A Sysdig tuning a binding names shares its name (sysdig-1.1, line 591):
+/// one a shard binds, in every run, and one only a record binds only in a
+/// run that writes the records (*staging*), whose copies they are. A run that
+/// persists state reads no record's tuning as its own: it refuses the name
+/// unless a shard binds the tuning.
+pub(super) fn bound_on(
+    root: &std::path::Path,
+    platform: &str,
+    tenant: &str,
+    staging: bool,
+) -> Bound {
     use opentide_workspace::state::shard::tenant_key;
     let tenant = tenant_key(tenant);
     let (bindings, unusable) = opentide_workspace::state::shard_bindings_whole(&OsFs, root);
@@ -429,7 +441,7 @@ pub(super) fn bound_on(root: &std::path::Path, platform: &str, tenant: &str) -> 
         if bound.platform != platform || tenant_key(&bound.tenant) != tenant {
             continue;
         }
-        if bound.tuning {
+        if staging && bound.tuning {
             tunings.push(bound.id.clone());
         }
         match bound.owner {
