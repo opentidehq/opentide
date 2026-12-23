@@ -12,4 +12,4 @@ graylog_rule_lookup_failed: the lookup of rule 00000000-0000-4000-8003-000000000
 
 ## How to fix
 
-Read the error at the end of the message. For an HTTP 403, give the token's user a role with `eventdefinitions:read`, not limited to one definition (`eventdefinitions:read:<id>`): Graylog's `Event Definition Creator` role and definitions shared with the user are not enough. `opentide doctor --live` checks it. Once the lookup answers, deploy again. A tenant of more than 5,000 definitions cannot be looked up: remove the definitions it does not need.
+Read the error at the end of the message. For an HTTP 403, give the token's user a role with `eventdefinitions:read`, not limited to one definition (`eventdefinitions:read:<id>`): Graylog's `Event Definition Creator` role and definitions shared with the user are not enough. `opentide doctor --live` checks it. For a 404 that is not Graylog's own, check the tenant's `url` and any proxy in front of it. Once the lookup answers, deploy again. A tenant of more than 5,000 definitions cannot be looked up: remove the definitions it does not need.

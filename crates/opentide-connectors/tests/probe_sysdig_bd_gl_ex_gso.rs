@@ -248,11 +248,18 @@ fn graylog_refusing_the_token_fails_authentication_and_any_other_answer_is_refus
                 &serde_json::json!({"type": "ApiError", "message": "HTTP 404 Not Found"}),
             )
             .await;
-            assert_eq!(
-                code(graylog_probe(&server.uri()).await),
-                expected,
-                "{status}"
-            );
+            let error = graylog_probe(&server.uri()).await.unwrap_err();
+            assert_eq!(error.failure.code, expected, "{status}");
+            if status != 401 {
+                assert_eq!(
+                    error.failure.message,
+                    format!(
+                        "graylog tenant 'prod' answered HTTP {status} to GET {GRAYLOG_UNKNOWN}, \
+                         not Graylog's own 404 for an event definition that does not exist: \
+                         check the tenant's url"
+                    )
+                );
+            }
         }
     });
 }

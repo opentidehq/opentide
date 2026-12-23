@@ -55,7 +55,7 @@ pub const ROOT_PATH: &str = "/api/";
 /// The id of no event definition: Graylog gives a definition a `MongoDB`
 /// `ObjectId`, which starts with the time it was made. What a read of it
 /// answers says what the token may read ([`Client::reads_every_definition`]).
-pub const NO_DEFINITION: &str = "000000000000000000000000";
+const NO_DEFINITION: &str = "000000000000000000000000";
 /// The permission a deploy's lookup by marker, and `doctor --live`, need: held
 /// whole, not for named definitions (`eventdefinitions:read:<id>`).
 const READ_PERMISSION: &str = "eventdefinitions:read";
@@ -2128,7 +2128,7 @@ fn resolve(cx: TenantContext<'_>) -> Result<(), ConnectorError> {
 impl Prober for Graylog {
     /// The credentials resolved as a deploy resolves them (Graylog has no
     /// sign-in), then the read that says whether the token may read every
-    /// event definition ([`Client::reads_every_definition`]), which every
+    /// event definition (`Client::reads_every_definition`), which every
     /// deploy needs. Neither the root ([`ROOT_PATH`]), which answers anyone,
     /// nor the definitions listing, which answers `200` and an empty page to
     /// a token that may read none, says so. A 401 is `authentication_failed`,
@@ -2140,21 +2140,25 @@ impl Prober for Graylog {
             let Err(error) = Client::new(cx).reads_every_definition().await? else {
                 return Ok(());
             };
-            if error.status < 300 {
-                return Err(ConnectorError::refused(
+            if error.forbidden() {
+                return crate::connector::probe_verdict(
                     PLATFORM,
                     tenant,
-                    Some(error.status),
-                    format!("{PLATFORM} tenant '{tenant}': {error}"),
-                    None,
-                ));
+                    &format!("reading every event definition, which needs {READ_PERMISSION}"),
+                    error.status,
+                );
             }
-            crate::connector::probe_verdict(
+            Err(ConnectorError::refused(
                 PLATFORM,
                 tenant,
-                &format!("reading every event definition, which needs {READ_PERMISSION}"),
-                error.status,
-            )
+                Some(error.status),
+                format!(
+                    "{PLATFORM} tenant '{tenant}' answered HTTP {} to {} {}, not Graylog's own \
+                     404 for an event definition that does not exist: check the tenant's url",
+                    error.status, error.method, error.path
+                ),
+                None,
+            ))
         })
     }
 }
