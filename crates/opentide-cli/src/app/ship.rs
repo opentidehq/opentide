@@ -149,6 +149,38 @@ impl Run<'_> {
             .collect()
     }
 
+    /// `opentide deploy change-states`: the forge's answers for the staging
+    /// cleanup.
+    fn run_change_states(
+        &self,
+        asked: &crate::tree::DeployChangeStatesArgs,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> std::io::Result<i32> {
+        if self.interrupted() {
+            // No answer of an earlier run is left for the cleanup to read.
+            let _ = crate::commands::deploy_change_states::discard(&self.cwd.join(&asked.output));
+            return Ok(INTERRUPTED_EXIT_CODE);
+        }
+        let interrupt = &self.host.interrupt;
+        let interrupted = || interrupt.requested();
+        let report = crate::commands::deploy_change_states::report(
+            &crate::commands::deploy_change_states::Args {
+                forge: asked.forge.clone(),
+                output: asked.output.clone(),
+            },
+            &crate::commands::deploy_change_states::Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                interrupted: &interrupted,
+                time_limit: crate::commands::deploy_change_states::TOTAL,
+            },
+        );
+        self.emit_report(&report, out, err)
+    }
+
     /// `opentide deploy`: a send, a dry run, or one of its subcommands.
     pub(super) fn run_deploy(
         &self,
@@ -196,6 +228,7 @@ impl Run<'_> {
                 );
                 self.emit_report(&report, out, err)
             }
+            Some(Command::ChangeStates(asked)) => self.run_change_states(asked, out, err),
             Some(Command::Metadata(metadata)) => {
                 let platform = clap::ValueEnum::to_possible_value(&metadata.platform)
                     .map(|value| value.get_name().to_owned())
