@@ -710,6 +710,23 @@ fn a_file_not_found_is_gone_only_when_the_complete_listing_lacks_it() {
     assert_eq!(stand.seen(), [GET_FILE, LIST]);
 }
 
+/// The listing holds the id as the tenant writes it, not as the path encodes it (#4598).
+#[test]
+fn an_encoded_id_not_found_is_gone_only_when_the_complete_listing_lacks_it() {
+    let id = "yara-src-Loader in memory";
+    let read = format!("GET {BASE}/YaraFile/yara-src-Loader%20in%20memory/");
+    let request = StagedDelete::new(id, UUID);
+
+    let stand = unfound(SOURCES, 200, page(&[(id, "yara-src")]));
+    let error = stand.retire(&request).unwrap_err();
+    assert_eq!(error.failure.code, "harfanglab_rule_lookup_failed");
+    assert_eq!(stand.seen(), [read.as_str(), LIST]);
+
+    let stand = unfound(SOURCES, 200, page(&[("yara-src-Loader", "yara-src")]));
+    assert_eq!(stand.retire(&request).unwrap(), Retired::Gone);
+    assert_eq!(stand.seen(), [read.as_str(), LIST]);
+}
+
 #[test]
 fn a_file_not_found_but_not_proven_gone_is_a_failure() {
     let listed = |source: &str| {
