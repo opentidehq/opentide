@@ -10,8 +10,8 @@
 //! the fixture when they were written). Three departures from 0.28.1 are
 //! deliberate and recorded in `quote_title` (GitLab's quoted titles),
 //! `inherited_techniques` (a rule's inherited techniques on its pages) and
-//! `described_fields` (three field descriptions that only restated the
-//! field's name), and the tests of inherited techniques and of the
+//! `described_fields` (field descriptions rewritten since 0.28: three that only restated the
+//! field's name, and Carbon Black Cloud's `query`), and the tests of inherited techniques and of the
 //! descriptions assert the last two.
 //!
 //! A fourth departure is deliberate (#588): RFC 0011 ("Coverage") has a rule implement every
@@ -199,7 +199,9 @@ fn check(flavor: &str) {
 /// only restated the field's name (Elastic's `scheduling.interval`, "Runs
 /// every."; SentinelOne's sub-query `query`, "S1QL sub-query."; Splunk's
 /// `query`, which 0.28 printed with no description) now say what the field is,
-/// so each page shows the new sentence where 0.28 showed the old text. The sentences are the
+/// so each page shows the new sentence where 0.28 showed the old text. Carbon
+/// Black Cloud's `query`, "Lucene query.", follows its specification row (#4495):
+/// "Lucene process search (Query language)." The sentences are the
 /// models' doc comments (`opentide-schema`'s `objects::platform`); the
 /// specification's row for Elastic's `interval` still says the old text, so
 /// `cargo xtask spec-fields` lists it as a deliberate rewrite (`REWRITTEN`).
@@ -209,6 +211,10 @@ fn described_fields(page: &str) -> String {
         "| How often the rule runs, as a duration such as 5m. |",
     )
     .replace("(S1QL): S1QL sub-query.", "(S1QL): The sub-query, in S1QL.")
+    .replace(
+        "(Lucene): Lucene query.",
+        "(Lucene): Lucene process search (Query language).",
+    )
     .replace(
         "**`query`** (SPL)\n",
         "**`query`** (SPL): The search the rule runs, in SPL.\n",
