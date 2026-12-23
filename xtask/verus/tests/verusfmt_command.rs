@@ -82,7 +82,10 @@ impl Scratch {
         write_executable(
             &dir.join("bin/git"),
             // b.rs before a.rs and twice (an unmerged path), and a file deleted from the tree.
-            "#!/bin/sh\nprintf 'crates/c/src/b.rs\\0crates/c/src/b.rs\\0crates/c/src/plain.rs\\0crates/c/src/comment.rs\\0crates/c/src/gone.rs\\0crates/c/src/a.rs\\0'\n",
+            &format!(
+                "#!/bin/sh\necho \"$*\" >> '{here}/git.log'\n\
+                 printf 'crates/c/src/b.rs\\0crates/c/src/b.rs\\0crates/c/src/plain.rs\\0crates/c/src/comment.rs\\0crates/c/src/gone.rs\\0crates/c/src/a.rs\\0'\n"
+            ),
         );
         let shown = &pin.verusfmt.version;
         write_executable(
@@ -141,6 +144,11 @@ fn every_file_with_a_block_is_formatted_with_verus_only() {
     let output = scratch.run(&[]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert_eq!(scratch.log().trim(), format!("--verus-only {A} {B}"));
+    // The files git would add are asked for too, so a new one is checked before its commit.
+    assert_eq!(
+        std::fs::read_to_string(scratch.dir.join("git.log")).unwrap(),
+        "ls-files -z --cached --others --exclude-standard -- crates/**/*.rs\n"
+    );
     assert!(
         text(&output).contains("verusfmt: 2 files, formatted"),
         "{}",
