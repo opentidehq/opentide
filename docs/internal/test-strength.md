@@ -377,11 +377,18 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   90 days); the next night's plan diffs from it (`git diff -M <base> <head> -- '*.rs'`, then
   `cargo mutants --list --in-diff`). Code that only moved is not new: a run of added lines that the
   same diff removes elsewhere becomes context, so splitting a file mutates only the lines the split
-  edited. A copy is new, and so is what moves out of a `verus!` block or out of a file
-  `.cargo/mutants.toml` excludes, since no night could mutate it there. A night whose run failed leaves no gap: the base stays where
-  it was, and the next window covers both nights. A state that exists but cannot be read fails the
+  edited. A copy is new, and so is what moves out of a `verus!` block, a file
+  `.cargo/mutants.toml` excludes or a file no night finished, since no night tested it there. A
+  night that did not run, or none of whose shards reported, leaves no gap: the base stays where it
+  was, and the next window covers both nights. A state that exists but cannot be read fails the
   plan rather than falling back. Without any state (the first night, or 90 days without a run),
   the base is the last commit a day before the head.
+- **Whole files, the newest code first.** A night has room for about 1,000 minutes of mutants, and a
+  busy day brings five times that. So the plan takes the files that fit, each whole: those that
+  changed since the last night first, the cheapest first, then the carried ones, the oldest first. A
+  file's mutants are then all tested at once, while its author remembers it. Before 2026-12-23 every
+  file got a random part of its mutants, and most files came back night after night: 14% of
+  December's new mutants were tested.
 - **Sharded by cost, time-boxed, in parallel.** A mutant's cost depends on its package: about
   5 s in `opentide-core`, 35 s in the analysis or the connectors, 77 s in `opentide-cli` (run
   47460346599, whose shard 1 drew `opentide-cli` mutants by count and reached a sixth of them).
@@ -391,8 +398,8 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   less 15 for the build and the baseline, less 15% for the estimate's error. A package over that
   gets shards of its own (`--package P --shard k/n`); the others share shards, largest first
   (`--package A --package B`, which also keeps a slow package's build out of their baseline). At
-  most 16 shards, 12 at once (runners stay free for the rest of the nightly); past 16 the shards
-  grow evenly, and the plan's summary names the packages that need more. `shards.json` in the
+  most 16 shards, 12 at once (runners stay free for the rest of the nightly); only a single file
+  that needs more than all of them makes them longer, and the plan's summary names it. `shards.json` in the
   plan's artifact holds each shard's packages and estimate; the report's summary sets each
   estimate against the time the shard took, and the report folds the night's seconds per mutant
   into `costs` (a package's earlier cost weighing as at most 100 mutants, so a change shows within
@@ -400,11 +407,12 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   under `timeout --signal=INT` for 100 minutes, which keeps what it tested; `--shuffle` makes that
   a random sample, not the start of the list. Generated code (each grammar's `src/generated/`, the
   binding's models) is excluded in `.cargo/mutants.toml`.
-- **What the box did not reach is carried.** The state lists each file with a mutant the time
-  box did not reach (a shard the build and baseline filled reaches none), with the base it was
-  diffed from; the next night diffs that file from that base again, so its mutants come back. A
-  file is dropped, and the plan's summary says so, after 7 days or when it is gone: on a day of
-  big merges (thousands of mutants) the nights sample, they do not keep up.
+- **What a night did not finish is carried.** The state lists each file that did not fit
+  (`deferred.json`) and each with a planned mutant no shard tested (`planned.json`: the box ended,
+  or its shard was lost), with the base it was diffed from; the next night diffs that file from
+  that base again, under its new name if it was renamed. One lost shard costs its own files only.
+  A file is dropped, and the plan's summary says so, after 7 days or when it is gone: after days
+  of big merges the nights do not keep up, and it is the large files that go untested.
 - **Issues for new survivors only.** A survivor in code the Linux test build leaves out (under a
   `cfg` for another platform, `not(test)` or a feature off by default, or a module declared under
   one; code under `cfg(test)` is compiled by the unit tests, so it counts) is listed in the run's
@@ -420,7 +428,7 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
 - **A runner shutdown is a memory or disk loss, not the time box.** "The runner has received a
   shutdown signal" in a shard's log, with cargo-mutants' `ERROR interrupted`, is the runner's agent
   dying (out of memory, out of disk), and the upload step never runs, so that shard's outcomes are
-  gone and the report leaves the base where it was (the window runs again the next night). It
+  gone and the report carries its files to the next night. It
   happened in #844's run (shards 13 and 14) and on 2026-12-05 (run 47460346599, shard 9, 30
   minutes in). The cause found: a mutant that loops while allocating. `run_of_tables ->
   Some(0)` in `opentide-schema`'s `configuration/merge.rs` grows its test process by about 200 MB a

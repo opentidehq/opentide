@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -436,6 +437,19 @@ def test_a_move_out_of_a_carried_file_is_seen_and_its_untested_code_stays_new(re
     assert "let beta_total = size + 4;" in new and "let alpha_total = size + 3;" not in new
 
 
+def test_a_move_into_a_carried_file_is_still_a_move_the_next_night(repo: Path) -> None:
+    """`b.rs` took `alpha` from `a.rs` the night it was left out: the night that tests it reads
+    `a.rs`'s change from the same base, and a rename from both names."""
+    old = commit(repo, {"src/a.rs": "".join(ITEMS), "src/c.rs": ITEMS[0]}, "old", 1_790_000_000)
+    commit(repo, {"src/a.rs": "".join(ITEMS[1:]), "src/b.rs": ITEMS[0]}, "split", 1_790_000_100)
+    (repo / "src/c.rs").rename(repo / "src/d.rs")
+    renamed = ITEMS[0].replace("+ 3", "+ 9")
+    last = commit(repo, {"src/d.rs": renamed}, "rename", 1_790_000_150)
+    head = commit(repo, {"src/e.rs": "fn e() {}\n"}, "head", 1_790_000_200)
+    diff = nm.night_diff(last, head, {"src/b.rs": old, "src/d.rs": old}, git_in(repo))
+    assert added(diff) == {"src/d.rs": ["let alpha_total = size + 9;"], "src/e.rs": ["fn e() {}"]}
+
+
 def test_the_rewritten_hunks_count_their_lines_and_stay_in_order(repo: Path) -> None:
     """cargo-mutants drops the hunks after one with a wrong header, and refuses overlapping ones."""
     filler = "".join(f"static LINE_{n}_THAT_STAYS: u8 = {n};\n" for n in range(30))
@@ -623,7 +637,8 @@ def test_the_plan_reads_the_last_state_and_lists_the_diffs_mutants(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     base = commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
-    head = commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n", "x.md": "x"}, "head", 1_790_000_100)
+    after = {"src/a.rs": "fn a() -> u8 { 1 }\n", "src/b.rs": "fn b() {}\n", "x.md": "x"}
+    head = commit(repo, after, "head", 1_790_000_100)
     gh = FakeGh(
         {
             "repos/o/r/actions/artifacts": artifact_listing(),
@@ -665,7 +680,102 @@ def test_the_plan_reads_the_last_state_and_lists_the_diffs_mutants(
     assert "| 0 | `slow` | 1 of 2 | 50 | 50 |" in summary.read_text(encoding="utf-8")
 
 
-def test_a_night_past_the_cap_names_the_packages_that_need_more_shards(
+def test_the_night_takes_whole_files_that_fit_the_newest_code_first() -> None:
+    """The files that changed tonight before the carried ones, the cheapest first; a file that
+    does not fit is left out whole, and a smaller one after it still gets in."""
+    box = nm.SHARD_SECONDS
+    costs = {name: {"seconds": box / 10, "mutants": 50.0} for name in ("p", "q")}
+    sizes = {"old.rs": 10, "older.rs": 10, "big.rs": 10 * nm.MAX_SHARDS, "small.rs": 5,
+             "mid.rs": 10 * (nm.MAX_SHARDS - 3)}  # fmt: skip
+    listed = [
+        {"file": file, "package": "p" if file == "small.rs" else "q", "name": f"{file}:{n}"}
+        for file, count in sizes.items()
+        for n in range(count)
+    ]
+    carried = ["older.rs", "old.rs", "small.rs"]
+    taken = nm.whole_files(listed, ["big.rs", "mid.rs", "small.rs"], carried, costs)
+    assert taken == ["small.rs", "mid.rs", "older.rs", "old.rs"]
+    # Alone, a file over every shard's box is taken all the same: else no night would.
+    assert nm.whole_files([m for m in listed if m["file"] == "big.rs"] * 2, [], [], costs) == [
+        "big.rs"
+    ]
+    assert nm.whole_files([], ["big.rs"], [], costs) == []
+
+
+def test_a_file_that_does_not_fit_is_left_to_the_next_night_whole(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its section leaves the diff, so no shard tests a part of it, and `deferred.json` holds the
+    base to diff it from: tonight's, or its own when it was already carried."""
+    old = commit(
+        repo, {"src/a.rs": "".join(ITEMS), "src/w.rs": "fn w() {}\n"}, "old", 1_790_000_000
+    )
+    last = commit(repo, {"src/w.rs": "fn w() -> u8 { 1 }\n"}, "last", 1_790_000_100)
+    (repo / "src/a.rs").rename(repo / "src/b.rs")
+    edited = "".join(ITEMS).replace("+ 3", "+ 9")
+    commit(repo, {"src/b.rs": edited, "src/big.rs": ITEMS[0]}, "head", 1_790_000_200)
+    state = {"schema": 2, "sha": last, "pending": {"src/w.rs": old}, "costs": {}}
+    gh = FakeGh({"repos/o/r/actions/artifacts": artifact_listing(), "state": json.dumps(state)})
+    monkeypatch.setattr(nm, "MAX_SHARDS", 1)
+    full = nm.SHARD_SECONDS // int(nm.DEFAULT_SECONDS)
+    listed = [entry("src/b.rs", 1, f"replace b with {n}", package="new") for n in range(full)]
+    listed += [
+        entry("src/big.rs", 1, f"replace c with {n}", package="new") for n in range(full + 1)
+    ]
+    listed += [entry("src/w.rs", 1, "replace w -> u8 with 0", package="new")]
+    outputs, summary = plan_env(tmp_path, monkeypatch)
+    plan = tmp_path / "plan"
+    args = argparse.Namespace(out=plan, no_state=False)
+    nm.plan(args, run_gh=gh, git=git_in(repo), cargo=lambda *a: json.dumps(listed))
+    diff = (plan / "mutants.diff").read_text(encoding="utf-8")
+    # A renamed file stays a rename: its other lines are not new code.
+    assert "rename from src/a.rs" in diff
+    assert added(diff) == {"src/b.rs": ["let alpha_total = size + 9;"]}
+    planned = json.loads((plan / nm.PLANNED_FILE).read_text(encoding="utf-8"))
+    assert planned == {"src/b.rs": [e["name"] for e in listed[:full]]}
+    deferred = json.loads((plan / nm.DEFERRED_FILE).read_text(encoding="utf-8"))
+    assert deferred == {"src/big.rs": last, "src/w.rs": old}
+    assert read_outputs(outputs)["count"] == str(full)
+    assert "2 file(s) that do not fit are left to the next." in summary.read_text(encoding="utf-8")
+
+
+def test_a_carried_file_is_carried_on_under_its_new_name(repo: Path) -> None:
+    """Else a rename would drop its untested code; a file that is gone is dropped by name."""
+    old = commit(repo, {"src/a.rs": ITEMS[0], "src/b.rs": ITEMS[1]}, "old", 1_790_000_000)
+    last = commit(repo, {"src/a.rs": ITEMS[0] + ITEMS[2]}, "last", 1_790_000_100)
+    (repo / "src/a.rs").rename(repo / "src/c.rs")
+    (repo / "src/b.rs").unlink()
+    head = commit(repo, {"src/d.rs": ITEMS[3]}, "head", 1_790_000_200)
+    pending = {"src/a.rs": last, "src/b.rs": last, "src/d.rs": old}
+    due, dropped = nm.carried_files(pending, last, head, git_in(repo))
+    assert (list(due.items()), dropped) == ([("src/d.rs", old), ("src/c.rs", last)], ["src/b.rs"])
+
+
+def test_a_dropped_files_untested_code_is_new_where_it_moved(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file split in two is gone, and no night tested it: its lines are not a plain move."""
+    old = commit(repo, {"src/z.rs": ITEMS[3]}, "old", 1_790_000_000)
+    last = commit(repo, {"src/a.rs": ITEMS[0] + ITEMS[1]}, "last", 1_790_000_100)
+    (repo / "src/a.rs").unlink()
+    halves = {"src/b.rs": ITEMS[0] + ITEMS[2], "src/c.rs": ITEMS[1] + ITEMS[2]}
+    commit(repo, halves, "split", 1_790_000_200)
+    state = {"schema": 2, "sha": last, "pending": {"src/a.rs": old}, "costs": {}}
+    gh = FakeGh({"repos/o/r/actions/artifacts": artifact_listing(), "state": json.dumps(state)})
+    diffs: list[str] = []
+
+    def cargo(*argv: str) -> str:
+        diffs.append(Path(argv[-1]).read_text(encoding="utf-8"))
+        return "[]"
+
+    plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=False)
+    nm.plan(args, run_gh=gh, git=git_in(repo), cargo=cargo)
+    assert "let alpha_total = size + 3;" in added(diffs[0])["src/b.rs"]
+    assert "let beta_total = size + 4;" in added(diffs[0])["src/c.rs"]
+
+
+def test_a_file_past_every_shards_time_is_named(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
@@ -676,7 +786,9 @@ def test_a_night_past_the_cap_names_the_packages_that_need_more_shards(
     nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=lambda *a: json.dumps(many))
     assert read_outputs(outputs)["shard-count"] == str(nm.MAX_SHARDS)
     assert "`opentide-cli`" in summary.read_text(encoding="utf-8")
-    assert "opentide-cli need(s) more shards than the cap allows" in summary.read_text("utf-8")
+    assert "`src/a.rs` alone needs more than the 16 shards' time boxes" in summary.read_text(
+        "utf-8"
+    )
 
 
 def test_a_carried_file_is_diffed_from_its_own_base_until_it_is_too_old(
@@ -869,6 +981,8 @@ def night(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[s
     planned = [nm.ShardPlan(("p",), 0, 2, 3, 600.0), nm.ShardPlan(("p",), 1, 2, 3, 600.0)]
     (plan / nm.SHARDS_FILE).write_text(json.dumps([s.to_json() for s in planned]), "utf-8")
     (plan / nm.COSTS_FILE).write_text(json.dumps({"p": {"seconds": 40, "mutants": 0}}), "utf-8")
+    names = {f: [e["name"] for e in every if e["file"] == f] for f in ("src/lib.rs", "src/win.rs")}
+    (plan / nm.PLANNED_FILE).write_text(json.dumps(names), encoding="utf-8")
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_RUN_ID", "99")
     summary = tmp_path / "summary.md"
@@ -931,7 +1045,7 @@ def test_the_report_files_one_issue_per_pull_request_for_new_survivors_only(
     summary = night["summary"].read_text(encoding="utf-8")
     assert "1 in code the Linux test build leaves out" in summary
     assert "1 already reported, 2 new" in summary
-    assert "1 not reached in the time box (their 1 file(s) are carried" in summary
+    assert "1 not reached. 1 file(s) finished; 1 unfinished and 0 that did not fit" in summary
     state = json.loads((night["args"].state_dir / "state.json").read_text(encoding="utf-8"))
     assert state["sha"] == night["head"] and state["schema"] == 2
     assert state["pending"] == {"src/lib.rs": night["base"]}
@@ -982,12 +1096,34 @@ def test_off_development_the_report_files_nothing(night: dict[str, Any], tmp_pat
     assert sorted(p.name for p in args.dry_run_dir.iterdir()) == ["11.md", "12.md"]
 
 
-def test_a_shard_that_did_not_report_keeps_the_base(night: dict[str, Any]) -> None:
+def test_a_shard_that_did_not_report_keeps_the_others_progress(night: dict[str, Any]) -> None:
+    """Its files come back, with the ones the plan left out; what the others finished stands."""
     args = night["args"]
-    (args.shards / "mutants-shard-1" / "status").write_text("101\n", encoding="utf-8")
+    shutil.rmtree(args.shards / "mutants-shard-1")
+    planned = json.loads((args.plan / nm.PLANNED_FILE).read_text(encoding="utf-8"))
+    tested = json.loads((args.shards / "mutants-shard-0/mutants.out/mutants.json").read_text())
+    planned["src/done.rs"] = [mutant["name"] for mutant in tested]
+    (args.plan / nm.PLANNED_FILE).write_text(json.dumps(planned), encoding="utf-8")
+    (args.plan / nm.DEFERRED_FILE).write_text(json.dumps({"src/x.rs": "d" * 40}), "utf-8")
+    report(night)
+    state = json.loads((args.state_dir / "state.json").read_text(encoding="utf-8"))
+    base = night["base"]
+    assert state["sha"] == night["head"]
+    assert state["pending"] == {"src/lib.rs": base, "src/win.rs": base, "src/x.rs": "d" * 40}
+    summary = night["summary"].read_text(encoding="utf-8")
+    assert "Shard(s) 1 did not report: their files are carried." in summary
+    assert "1 file(s) finished; 2 unfinished and 1 that did not fit" in summary
+
+
+def test_a_night_no_shard_reported_keeps_the_base(night: dict[str, Any]) -> None:
+    args = night["args"]
+    for shard in (0, 1):
+        (args.shards / f"mutants-shard-{shard}" / "status").write_text("101\n", encoding="utf-8")
     report(night)
     assert not (args.state_dir / "state.json").exists()
-    assert "Shard(s) 1 did not report" in night["summary"].read_text(encoding="utf-8")
+    assert "Shard(s) 0, 1 did not report: the next night tests" in night["summary"].read_text(
+        "utf-8"
+    )
 
 
 def test_a_shard_that_reached_nothing_carries_its_files(night: dict[str, Any]) -> None:
@@ -1349,7 +1485,7 @@ def test_the_spec_plan_lists_only_the_proved_mutants_from_its_own_state(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     base = commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
-    commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n"}, "head", 1_790_000_100)
+    commit(repo, {"crates/c/src/lib.rs": "fn proved() {}\n"}, "head", 1_790_000_100)
     workspace = spec_workspace(tmp_path)
     gh = FakeGh(
         {
