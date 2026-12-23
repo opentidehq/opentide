@@ -1071,8 +1071,14 @@ jobs:
                 git fetch origin "+refs/heads/main:refs/remotes/origin/main"
                 git checkout -q --detach "refs/remotes/origin/main"
                 git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
+                change_states="$(git rev-parse --git-path opentide-change-states.json)"
+                if ! opentide deploy change-states --output "$change_states"; then
+                  rm -f -- "$change_states"
+                  change_states=""
+                  echo "change_states_unanswered: the forge was not asked which recorded changes closed; retire-staging runs without --change-states, and a closed change's staging copies wait for the age rule (inflight_max_age)." >&2
+                fi
                 deploy_status=0
-                opentide deploy retire-staging || deploy_status=$?
+                opentide deploy retire-staging${change_states:+ --change-states "$change_states"} || deploy_status=$?
                 if [ "$deploy_status" -ne 0 ]; then
                   echo "The staging cleanup failed (exit $deploy_status); publishing the inflight records it wrote before it stopped." >&2
                 fi
@@ -1160,6 +1166,7 @@ jobs:
                 exit "$publish_exit"
               displayName: Delete the staging copies and publish the records
               env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
                 AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
                 CBC_TOKEN: $(CBC_TOKEN)
                 CROWDSTRIKE_CLIENT_SECRET: $(CROWDSTRIKE_CLIENT_SECRET)

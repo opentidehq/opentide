@@ -707,7 +707,7 @@ opentide --json deploy retire-staging --forge gitlab --closed-unmerged 7
 | `--forge FORGE` | `github`, `gitlab` or `azure`: the forge `--closed-unmerged` numbers belong to. Default: the CI's (GitHub Actions, GitLab CI, Azure Pipelines). Outside CI, `--closed-unmerged` without it is refused (`change_forge_unknown`) |
 | `--change-states FILE` | The forge's answers, in the shape [`--change-states`](#folding-the-inflight-id-records) gives `deploy`; only a change it reports `closed` counts, as `--closed-unmerged`. A change it reports `merged` or `open` is never retired, and a `--closed-unmerged` number it reports `merged` or `open` refuses the run before a record is read (`change_merged` or `change_open`, exit `1`): the flag never overrides the forge. A file that cannot be read or is not of its shape fails the run (`change_states_invalid`) |
 
-A pull request that merged is not closed without merging: its copies may already be production's before the production job's fold reaches the tip. In GitHub Actions, a `--closed-unmerged` number whose event (`GITHUB_EVENT_PATH`) is that pull request with `merged: true` refuses the run before a record is read (`change_merged`, exit `1`). GitLab CI and Azure Pipelines run no job when a merge request closes, so their cleanup runs on a schedule with `--change-states`, which says which changes merged; a number given by hand on them is taken as given.
+A pull request that merged is not closed without merging: its copies may already be production's before the production job's fold reaches the tip. In GitHub Actions, a `--closed-unmerged` number whose event (`GITHUB_EVENT_PATH`) is that pull request with `merged: true` refuses the run before a record is read (`change_merged`, exit `1`). GitLab CI and Azure Pipelines run no job when a merge request closes, so their cleanup runs on a schedule with `--change-states`, which [`deploy change-states`](#deploy-change-states) writes from the forge's answers; a number given by hand on them is taken as given.
 
 The checkout must be the fetched default-branch tip: `HEAD` must be the commit `refs/remotes/origin/<branch>` names, the branch `OPENTIDE_DEFAULT_BRANCH` or the CI names, else the one `refs/remotes/origin/HEAD` points to. Every fact the command reads (the shards, the records, the rules and the configuration) comes from that checkout, never from a pull request's merge ref. Any other checkout is refused before a record is read (`staging_tip_unread`, exit `1`), and so is a working tree whose `.opentide/states/`, `.opentide/configurations/` or rules folder differs from `HEAD` (a file changed, added or deleted, line endings aside: `uncommitted changes: <path>`). The records under `.opentide/inflight/`, which the command writes, are not compared.
 
@@ -725,6 +725,44 @@ Each record is written as the deletes leave it, and removed once it holds nothin
 `--json` returns `staging_retired` (each id deleted or left: `platform`, `tenant`, `id`, `object_uuid`, `held` (`binding`, `displaced`, `duplicates` or `replaced`), `changes`, `outcome` (`deleted` or `left`), and `reason` when left), `staging_retire_failed` (the same, with `outcome` `failed` and `message`), `records_unread` (`path`, `message`), and the record paths `written` and `removed`. `summary` counts `deleted`, `left`, `failed` and `records_unread`. Each id is also logged, as `staging_retired` (info) or `staging_retire_failed` (error), with its `change` numbers. The command exits `0` when nothing failed, `1` when a delete failed or a record could not be read or written; a run that ends with failures carries the code `staging_retire_failed`.
 
 Not yet done (#4228, slice C): the scheduled sweep's treatment of a change the forge cannot be asked about (`inflight_max_age`), and the `PREVIEW`-only tenant's own prune of a rule the default branch no longer holds.
+
+### deploy change-states
+
+Asks the forge for the state of every pull or merge request the inflight id records name, and writes the answers as a [`--change-states`](#folding-the-inflight-id-records) file for [`deploy retire-staging`](#deploy-retire-staging). The `staging_cleanup` job that [`setup ci`](./setup.md#setup-ci) writes runs it before the retire on its schedule ([Staging cleanup](../usage/workflows/ci-cd.md#staging-cleanup)). It deploys, deletes and commits nothing.
+
+```bash
+opentide deploy change-states --output change-states.json
+opentide --json deploy change-states --forge gitlab --output change-states.json
+```
+
+| Option | Description |
+|--------|-------------|
+| `--output FILE` | The file to write, relative to the working directory. Required |
+| `--forge FORGE` | `github`, `gitlab` or `azure`: the forge to ask. Default: the CI's (GitHub Actions, GitLab CI, Azure Pipelines). Outside CI, the command without it is refused (`change_forge_unknown`) |
+
+It reads every `changes` list of the records under `.opentide/inflight/deployment/`, `.opentide/inflight/sysdig-falco/` and `.opentide/inflight/splunk-macros/`, keeps the changes of that forge, and asks for each number once, in order, with the job's own read token:
+
+| Forge | Request | Token | Variables |
+|---|---|---|---|
+| `github` | `GET {GITHUB_API_URL}/repos/{owner}/{repo}/pulls/{number}` | `GITHUB_TOKEN` (`Authorization: Bearer`) | `GITHUB_API_URL` (default `https://api.github.com`), `GITHUB_REPOSITORY` |
+| `gitlab` | `GET {CI_API_V4_URL}/projects/{CI_PROJECT_ID}/merge_requests/{iid}` | `OPENTIDE_FORGE_TOKEN` when set (`PRIVATE-TOKEN`), else `CI_JOB_TOKEN` (`JOB-TOKEN`) | `CI_API_V4_URL`, `CI_PROJECT_ID` |
+| `azure` | `GET {SYSTEM_COLLECTIONURI}{SYSTEM_TEAMPROJECT}/_apis/git/repositories/{BUILD_REPOSITORY_ID}/pullrequests/{number}?api-version=7.1` | `SYSTEM_ACCESSTOKEN` (`Authorization: Bearer`) | `SYSTEM_COLLECTIONURI`, `SYSTEM_TEAMPROJECT`, `BUILD_REPOSITORY_ID` |
+
+A token is sent over `https` only (or to this machine). Each change number is a path segment of its own, read from the record as a JSON whole number from 1; a record whose change of that forge holds anything else fails the run before a request is sent.
+
+| Forge's answer | Written |
+|---|---|
+| Open (`open`, `opened`, `active`) | `open` |
+| Merged (`merged`, `completed`) into the default branch | `merged` |
+| Merged into another branch (a stacked pull request) | `closed` |
+| Closed without merging (`closed`, `abandoned`) | `closed` |
+| A passing state (GitLab `locked`, Azure DevOps `notSet`) | Left out, and reported in `unanswered` with a `change_state_unknown` warning |
+
+The default branch is `OPENTIDE_DEFAULT_BRANCH`, else the CI's (on GitHub, the pull request's own `base.repo.default_branch` too). An answer for another number than the one asked fails the run.
+
+The file is all or nothing: it is written only once every change is answered, checked against the rules of `--change-states`, and renamed into place whole. Any fault (a record that does not read, a variable that is not set, a request that fails or answers anything but HTTP 200, an answer that does not read) writes no file and removes the one `--output` names, so no stale answer is left (`change_states_unanswered`, exit `1`). The cleanup then runs `retire-staging` without `--change-states`. On GitLab, an HTTP 401, 403 or 404 names `OPENTIDE_FORGE_TOKEN`, a `read_api` token to set when the job token may not read merge requests.
+
+`--json` returns `forge`, `path`, `states` (number to state) and `unanswered` (numbers), with `summary` counting `merged`, `open`, `closed` and `unanswered`. It exits `0` when the file was written, `1` otherwise.
 
 ### deploy metadata
 

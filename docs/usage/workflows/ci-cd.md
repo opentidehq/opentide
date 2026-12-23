@@ -97,7 +97,17 @@ A pull request that closes without merging leaves its staging copies on the stag
 | GitLab | The `staging_cleanup` job in `.gitlab-ci.yml` | A pipeline schedule on the default branch with the variable `OPENTIDE_STAGING_CLEANUP=true` (CI/CD > Schedules; the file's header suggests `37 4 * * *`), or a pipeline run by hand on the default branch with that variable. Such a pipeline runs that job alone. It holds `deploy_staging`'s `resource_group` |
 | Azure | `opentide-staging-cleanup.yml`, a pipeline of its own: create it in Azure DevOps | Every day at `37 4 * * *` (UTC). A deployment job on the `staging` environment, whose Exclusive Lock check makes it wait for a staging deploy; it pushes through `opentide_push` ([below](#azure-write-back-credentials)) |
 
-GitLab and Azure run no job when a merge request or pull request closes, so their cleanup is the schedule. A scheduled run names no change: it deletes every staging copy that no open or merged change holds, and every id a record lists under `displaced` or `duplicates`, after the ownership check. Asking the forge which recorded changes closed (`--change-states`) is tracked separately; until then a copy whose change merged into another base, or that the forge alone would call closed, is left. On GitHub the `closed` event covers the usual case.
+GitLab and Azure run no job when a merge request or pull request closes, so their cleanup is the schedule. A scheduled run names no change. It first asks the forge which recorded changes merged, are open, or closed, with [`opentide deploy change-states`](../../cli/deploy.md#deploy-change-states), and passes the answers to `retire-staging` as `--change-states`. A change that closed without merging, or merged into a branch other than the default branch (a stacked pull request), then has its staging copies deleted on the next scheduled run. The run also deletes every staging copy that no open or merged change holds, and every id a record lists under `displaced` or `duplicates`, after the ownership check. On GitHub the `closed` event covers the usual case, and the daily run asks the forge as GitLab and Azure do.
+
+The question uses the job's own token, read-only:
+
+| Forge | Token | What it needs |
+|---|---|---|
+| GitHub | `GITHUB_TOKEN` | `pull-requests: read`, which the workflow grants |
+| GitLab | `CI_JOB_TOKEN`, sent as `JOB-TOKEN` | The job token may read its own project's merge requests (`GET /projects/:id/merge_requests/:iid`). When it may not (fine-grained job-token permissions without `READ_MERGE_REQUESTS`, or a self-managed instance that restricts it), set a masked CI/CD variable `OPENTIDE_FORGE_TOKEN` to a project access token with the `read_api` scope: it is sent as `PRIVATE-TOKEN` in the job token's place. Never give it a write scope |
+| Azure | `System.AccessToken`, mapped to the step as `SYSTEM_ACCESSTOKEN` | Read on the repository's pull requests, which the build service has by default |
+
+When the forge cannot be asked (a token it refuses, a variable that is not set, an error, an answer that does not read), the step writes no file, prints `change_states_unanswered` with the reason, and the cleanup runs `retire-staging` without `--change-states`. It never writes part of the answers. A change the forge holds in a passing state (a GitLab merge request that is `locked`, an Azure DevOps pull request `notSet`) is left out of the file; only the age rule (`inflight_max_age`, #4408) decides it.
 
 ### Tenant configuration on pull requests
 

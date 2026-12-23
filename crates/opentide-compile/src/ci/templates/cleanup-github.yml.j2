@@ -20,7 +20,8 @@ on:
   workflow_dispatch:
 
 # contents: write publishes the inflight records to [[ branch ]];
-# pull-requests: read reads the closed pull request.
+# pull-requests: read reads the closed pull request, and on the schedule
+# asks which recorded pull requests merged, are open or closed.
 permissions:
   contents: write
   pull-requests: read
@@ -62,7 +63,9 @@ jobs:
       - name: Delete closed pull requests' staging copies and publish the records
         env:
           CLOSED_UNMERGED: ${{ github.event.pull_request.number }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           [[ identity | indent(10) ]]
           [[ sh.cleanup_tip(branch) | indent(10) ]]
+          [[ sh.ask_forge('[ -z "$CLOSED_UNMERGED" ]') | indent(10) ]]
           [[ sh.deploy_then_publish(staging_retire ~ '${CLOSED_UNMERGED:+ --closed-unmerged "$CLOSED_UNMERGED"}', 'git push origin "HEAD:' ~ branch ~ '"', "git fetch origin " ~ branch, "The staging cleanup", "ci: staging cleanup [skip ci]") | indent(10) ]]

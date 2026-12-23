@@ -267,8 +267,15 @@ impl Scene {
     /// Runs the staging cleanup's step for the closed pull request
     /// *closed* (none: the schedule), with a stand-in `opentide deploy
     /// retire-staging` that logs its arguments and the commit it ran on,
-    /// deletes the record, and exits *exit*.
+    /// deletes the record, and exits *exit*, and a stand-in `opentide
+    /// deploy change-states` that logs its arguments and writes *answers*
+    /// to its `--output`, or fails when there are none.
     fn cleanup(&self, closed: Option<&str>, exit: i32) -> Output {
+        self.cleanup_asking(closed, exit, None)
+    }
+
+    /// [`cleanup`](Self::cleanup), the forge answering *answers*.
+    fn cleanup_asking(&self, closed: Option<&str>, exit: i32, answers: Option<&str>) -> Output {
         let bin = self.dir.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let stub = bin.join("opentide");
@@ -276,15 +283,26 @@ impl Scene {
             &stub,
             format!(
                 "#!/bin/bash\n\
+                 if [ \"$1 $2\" = \"deploy change-states\" ]; then\n\
+                 echo \"$*\" > '{asked}'\n\
+                 {answer}\n\
+                 fi\n\
                  if [ \"$1 $2\" = \"deploy retire-staging\" ]; then\n\
                  echo \"$*\" > '{args}'\n\
+                 if [ \"$3\" = --change-states ]; then cp \"$4\" '{read}'; fi\n\
                  git rev-parse HEAD > '{head}'\n\
                  rm -f '{record}'\n\
                  exit {exit}\n\
                  fi\n\
                  echo \"unexpected: opentide $*\" >&2\n\
                  exit 99\n",
+                asked = self.dir.path().join("asked").display(),
+                answer = answers.map_or_else(
+                    || "exit 1".to_owned(),
+                    |answers| format!("printf '%s' '{answers}' > \"$4\"; exit 0")
+                ),
                 args = self.dir.path().join("args").display(),
+                read = self.dir.path().join("read").display(),
                 head = self.dir.path().join("head").display(),
                 record = RECORD,
             ),
@@ -536,7 +554,57 @@ fn the_scheduled_cleanup_names_no_change_and_keeps_a_failed_retires_status() {
     let scene = Scene::new(&[CONFIGURATION, (RECORD, &theirs)]);
     let output = scene.cleanup(None, 1);
     assert_eq!(code(&output), 1, "{output:?}");
+    // The forge could not be asked: the retire runs without its answers.
+    assert!(
+        scene
+            .logged("asked")
+            .starts_with("deploy change-states --output ")
+    );
+    assert!(
+        stderr(&output).contains("change_states_unanswered"),
+        "{output:?}"
+    );
     assert_eq!(scene.logged("args"), "deploy retire-staging");
     // What the retire changed before it failed is still published.
     assert!(scene.main(RECORD).is_none());
+}
+
+/// The schedule asks the forge (#4412) and hands its answers to the retire,
+/// from a file outside the working tree.
+#[test]
+fn the_scheduled_cleanup_passes_the_forges_answers_to_the_retire() {
+    let theirs = record("200", &[42]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &theirs)]);
+    let answers = r#"{"github":{"42":"closed"}}"#;
+    let output = scene.cleanup_asking(None, 0, Some(answers));
+    assert_eq!(code(&output), 0, "{output:?}");
+    let asked = scene.logged("asked");
+    let file = asked
+        .strip_prefix("deploy change-states --output ")
+        .unwrap();
+    assert!(file.contains(".git/"), "{file}");
+    assert_eq!(
+        scene.logged("args"),
+        format!("deploy retire-staging --change-states {file}")
+    );
+    assert_eq!(scene.logged("read"), answers);
+    assert!(
+        !stderr(&output).contains("change_states_unanswered"),
+        "{output:?}"
+    );
+}
+
+/// A pull request's `closed` event names its own number: the forge is not
+/// asked, so an answer that lags the event cannot refuse the retire.
+#[test]
+fn the_closed_event_does_not_ask_the_forge() {
+    let theirs = record("200", &[42]);
+    let scene = Scene::new(&[CONFIGURATION, (RECORD, &theirs)]);
+    let output = scene.cleanup_asking(Some("42"), 0, Some(r#"{"github":{"42":"open"}}"#));
+    assert_eq!(code(&output), 0, "{output:?}");
+    assert!(!scene.dir.path().join("asked").exists());
+    assert_eq!(
+        scene.logged("args"),
+        "deploy retire-staging --closed-unmerged 42"
+    );
 }

@@ -66,9 +66,11 @@ jobs:
                 [[ identity | indent(16) ]]
                 [[ sh.azure_push_setup() | indent(16) ]]
                 [[ sh.cleanup_tip(branch) | indent(16) ]]
+                [[ sh.ask_forge() | indent(16) ]]
                 [[ sh.deploy_then_publish(staging_retire, "opentide_push HEAD:" ~ branch, "git fetch origin " ~ branch, "The staging cleanup", "ci: staging cleanup [skip ci]") | indent(16) ]]
               displayName: Delete the staging copies and publish the records
               env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 {% for name in secrets %}
                 [[ name | scalar(16) ]]: $([[ name ]])
 {% endfor %}

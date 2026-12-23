@@ -139,8 +139,10 @@ pub const STAGING_CLEANUP_CRON: &str = "37 4 * * *";
 
 /// The staging cleanup's retire (deployment-state CI requirement 10): on a
 /// schedule it takes no change, and deletes what no open or merged change
-/// holds and every `displaced` and `duplicates` id.
-const STAGING_RETIRE: &str = "opentide deploy retire-staging";
+/// holds and every `displaced` and `duplicates` id. It reads the forge's
+/// answers (`ask_forge` in `scripts.sh.j2`) when they were written.
+const STAGING_RETIRE: &str =
+    "opentide deploy retire-staging${change_states:+ --change-states \"$change_states\"}";
 
 /// The production job's preview of its deploy: a RELEASE plan that shows
 /// the rules whose file the push deleted retired (`--prune`, #1713).
