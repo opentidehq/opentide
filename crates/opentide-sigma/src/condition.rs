@@ -118,7 +118,9 @@ pub(crate) fn check(ctx: &Ctx, kind: Document, top: &[Top], doc: &Doc, sink: &mu
         match Shape::of(entry.value()) {
             Shape::Condition(_) | Shape::Alias(_) => {}
             Shape::Seq(seq) => {
-                for (item, whole) in model::items_at(&seq) {
+                for (item, whole) in
+                    model::items_at(&seq, |item, node| (item, model::span(node.text_range())))
+                {
                     if !matches!(item, Shape::Condition(_) | Shape::Alias(_)) {
                         sink.error(
                             codes::SIGMA_ATTRIBUTE_TYPE,

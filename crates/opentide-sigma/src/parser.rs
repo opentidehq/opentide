@@ -291,10 +291,10 @@ impl<'a> P<'a> {
         m.complete(&mut self.p, K::ERROR.raw());
     }
 
-    /// Records the current scalar to be cut, unless it holds an escape YAML refuses: that is a
+    /// Records the current token, a `scalar`, to be cut, unless it holds an escape YAML refuses: that is a
     /// syntax error, and the scalar stays whole.
-    fn record(&mut self, kind: SplitKind) {
-        if self.bad_escape() {
+    fn record(&mut self, scalar: K, kind: SplitKind) {
+        if scalar == K::DQUOTED && self.bad_escape() {
             return;
         }
         if let Some(range) = self.p.current_range() {
@@ -302,12 +302,9 @@ impl<'a> P<'a> {
         }
     }
 
-    /// The error of a double-quoted scalar at the current token that holds an escape YAML refuses
-    /// (the first one's, which `errors::describe` places); whether there was one.
+    /// The error of the double-quoted scalar at the current token when it holds an escape YAML
+    /// refuses (the first one's, which `errors::describe` places); whether there was one.
     fn bad_escape(&mut self) -> bool {
-        if !self.at(K::DQUOTED) {
-            return false;
-        }
         let Some((_, fault)) = model::bad_escape(self.text(0)) else {
             return false;
         };
@@ -538,10 +535,11 @@ fn scalar(p: &mut P<'_>, m: Marker, ctx: Ctx) {
             };
             p.bump_as(kind);
         }
-        _ => {
+        K::DQUOTED => {
             p.bad_escape();
             p.bump();
         }
+        _ => p.bump(),
     }
     p.complete(m, K::SCALAR);
 }
@@ -575,8 +573,8 @@ fn key(p: &mut P<'_>, ctx: Ctx) -> (Option<K>, Ctx) {
     let fields = ctx == Ctx::Search;
     let mut value = child_ctx(ctx, "");
     match p.k(0) {
-        K::PLAIN | K::SQUOTED | K::DQUOTED if fields => {
-            p.record(SplitKind::Key);
+        scalar @ (K::PLAIN | K::SQUOTED | K::DQUOTED) if fields => {
+            p.record(scalar, SplitKind::Key);
             p.bump();
         }
         // The pieces of a split key: `splice` cuts them only from a key the first parse read in
@@ -586,9 +584,11 @@ fn key(p: &mut P<'_>, ctx: Ctx) -> (Option<K>, Ctx) {
                 p.bump();
             }
         }
-        K::PLAIN | K::SQUOTED | K::DQUOTED => {
-            value = key_ctx(ctx, p.k(0), p.text(0));
-            p.bad_escape();
+        scalar @ (K::PLAIN | K::SQUOTED | K::DQUOTED) => {
+            value = key_ctx(ctx, scalar, p.text(0));
+            if scalar == K::DQUOTED {
+                p.bad_escape();
+            }
             p.bump();
         }
         K::ALIAS => p.alias(),
@@ -848,8 +848,8 @@ fn is_condition_start(p: &P<'_>) -> bool {
 /// lexing) an optional quote, the expression, an optional Sigma 1 aggregation, the quote.
 fn condition(p: &mut P<'_>, m: Marker) {
     match p.k(0) {
-        K::PLAIN | K::SQUOTED | K::DQUOTED => {
-            p.record(SplitKind::Condition);
+        scalar @ (K::PLAIN | K::SQUOTED | K::DQUOTED) => {
+            p.record(scalar, SplitKind::Condition);
             p.bump();
             p.complete(m, K::CONDITION);
             return;
@@ -863,7 +863,7 @@ fn condition(p: &mut P<'_>, m: Marker) {
         K::BLOCK_HEADER => {
             p.bump();
             if p.at(K::BLOCK_BODY) {
-                p.record(SplitKind::Condition);
+                p.record(K::BLOCK_BODY, SplitKind::Condition);
                 p.bump();
                 p.complete(m, K::CONDITION);
                 return;
