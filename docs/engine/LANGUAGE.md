@@ -469,7 +469,7 @@ Language id `datadog` (`.datadog`). The Datadog log search syntax of Datadog Clo
 
 ## S1QL
 
-Language id `s1ql` (`.s1ql`). S1QL 2.0 as SentinelOne's STAR custom rules read it ([s1ql-1.0](https://github.com/opentidehq/specifications/blob/main/specs/languages/s1ql-1.0.md); `crates/opentide-s1ql`): a rule body is one filter expression, no pipe. `.s1ql` files and the single-event and correlation sub-query bodies of `configurations.sentinel_one` (profile `rule`, the only one). A comment is `//` to the end of the line, so each fixture's tag is that comment, on its first line, which the gate drops. Precedence, tightest first: a prefix (`!`, `not`, unary `-`), `*` `/` `%`, `+` `-`, a comparison, AND (written, `&&` or implied), OR, the ternary; a run of one operator is one flat node.
+Language id `s1ql` (`.s1ql`). S1QL 2.0 as SentinelOne's STAR custom rules read it ([s1ql-1.0](https://github.com/opentidehq/specifications/blob/main/specs/languages/s1ql-1.0.md); `crates/opentide-s1ql`): a rule body is one filter expression, no pipe. `.s1ql` files and the single-event and correlation sub-query bodies of `configurations.sentinel_one` (profile `rule`). A comment is `//` to the end of the line, so each fixture's tag is that comment, on its first line, which the gate drops. Precedence, tightest first: a prefix (`!`, `not`, unary `-`), `*` `/` `%`, `+` `-`, a comparison, AND (written, `&&` or implied), OR, the ternary; a run of one operator is one flat node.
 
 | id | grammar rule | fixture ids | capture |
 | --- | --- | --- | --- |
@@ -493,6 +493,48 @@ Language id `s1ql` (`.s1ql`). S1QL 2.0 as SentinelOne's STAR custom rules read i
 | s1ql.literal | `literal` | `literal__valid`, `literal__invalid` | string, number, boolean, constant (`null`) |
 
 An invalid fixture of a production that is one token (`all_fields`, `literal`, `regex_shorthand`, `shortcut_field`) fails in the node around it: the gate lists those as unlocated.
+
+### A hunt (profile `search`)
+
+A hunt (`response.procedure.searches[].query` with `system: sentinel_one`) is a PowerQuery pipeline: a filter, then stages after `|`. The parser takes the profile as an input, so the nodes below stand in a hunt's tree only, and a rule body's tree never holds one. A fixture cannot say its profile, so they have a directory of their own, `crates/testdata/corpus/s1ql-search/*.powerquery`, with the same `//` tag. The words of a stage are names the parser re-kinds where the stage reads them (`by`, `from`, `on`), so a field may be called `by`. A command the engine does not know keeps its body unread, and the next `|` starts afresh.
+
+| id | grammar rule | fixture ids | capture |
+| --- | --- | --- | --- |
+| s1ql.filter-stage | `filter_stage` | `filter_stage__valid`, `filter_stage__invalid` | keyword (the command) |
+| s1ql.columns-stage | `columns_stage` | `columns_stage__valid`, `columns_stage__invalid` | keyword |
+| s1ql.let-stage | `let_stage` | `let_stage__valid`, `let_stage__invalid` | keyword |
+| s1ql.group-stage | `group_stage` | `group_stage__valid`, `group_stage__invalid` | keyword; an aggregate function.builtin |
+| s1ql.sort-stage | `sort_stage` | `sort_stage__valid`, `sort_stage__invalid` | keyword |
+| s1ql.sort-key | `sort_key` | `sort_key__valid`, `sort_key__invalid` | operator (`+`, `-`), property |
+| s1ql.limit-stage | `limit_stage` | `limit_stage__valid`, `limit_stage__invalid` | keyword, number |
+| s1ql.nolimit-stage | `nolimit_stage` | `nolimit_stage__valid`, `nolimit_stage__invalid` | keyword |
+| s1ql.parse-stage | `parse_stage` | `parse_stage__valid`, `parse_stage__invalid` | keyword, string (the format) |
+| s1ql.from-clause | `from_clause` | `from_clause__valid`, `from_clause__invalid` | keyword (`from`), property |
+| s1ql.lookup-stage | `lookup_stage` | `lookup_stage__valid`, `lookup_stage__invalid` | keyword |
+| s1ql.lookup-column | `lookup_column` | `lookup_column__valid`, `lookup_column__invalid` | property |
+| s1ql.lookup-by | `lookup_by` | `lookup_by__valid`, `lookup_by__invalid` | keyword (`by`) |
+| s1ql.lookup-key | `lookup_key` | `lookup_key__valid`, `lookup_key__invalid` | property, operator (`=`), keyword (`:cidr`) |
+| s1ql.dataset-stage | `dataset_stage` | `dataset_stage__valid`, `dataset_stage__invalid` | keyword |
+| s1ql.savelookup-stage | `savelookup_stage` | `savelookup_stage__valid`, `savelookup_stage__invalid` | keyword |
+| s1ql.datasource-stage | `datasource_stage` | `datasource_stage__valid`, `datasource_stage__invalid` | keyword |
+| s1ql.source-name | `source_name` | `source_name__valid`, `source_name__invalid` | type, string |
+| s1ql.join-stage | `join_stage` | `join_stage__valid`, `join_stage__invalid` | keyword (`left join`, `sql inner join`) |
+| s1ql.union-stage | `union_stage` | `union_stage__valid`, `union_stage__invalid` | keyword |
+| s1ql.branch | `branch` | `branch__valid`, `branch__invalid` | punctuation.bracket, property (its name) |
+| s1ql.on-clause | `on_clause` | `on_clause__valid`, `on_clause__invalid` | keyword (`on`) |
+| s1ql.transpose-stage | `transpose_stage` | `transpose_stage__valid`, `transpose_stage__invalid` | keyword |
+| s1ql.compare-stage | `compare_stage` | `compare_stage__valid`, `compare_stage__invalid` | keyword |
+| s1ql.top-stage | `top_stage` | `top_stage__valid`, `top_stage__invalid` | keyword, number |
+| s1ql.unknown-stage | `unknown_stage` | `unknown_stage__valid`, `unknown_stage__invalid` | error (the word that is no command) |
+| s1ql.assignment | `assignment` | `assignment__valid`, `assignment__invalid` | property (the name), operator (`=`) |
+| s1ql.by-clause | `by_clause` | `by_clause__valid`, `by_clause__invalid` | keyword (`by`) |
+| s1ql.where-clause | `where_clause` | `where_clause__valid`, `where_clause__invalid` | keyword (`where`) |
+| s1ql.subquery | `subquery` | `subquery__valid`, `subquery__invalid` | punctuation.bracket |
+| s1ql.lambda | `lambda` | `lambda__valid`, `lambda__invalid` | keyword (`func`), variable (a parameter), operator (`->`) |
+| s1ql.method-call | `method_call` | `method_call__valid`, `method_call__invalid` | function.builtin, function |
+| s1ql.quoted-key | `quoted_key` | `quoted_key__valid`, `quoted_key__invalid` | string |
+
+`quoted_key` and `source_name` are listed as unlocated: what is wrong stands after them.
 
 ## Sigma
 

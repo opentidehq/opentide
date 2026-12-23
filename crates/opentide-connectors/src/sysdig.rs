@@ -68,9 +68,11 @@ mod preflight;
 pub use definitions::{
     BASE_MISSING as FALCO_BASE_MISSING, BindingChange, CHANGED as FALCO_CHANGED, Content,
     DefinitionAction, DefinitionDeploy, DefinitionFinish, DefinitionOutcome,
-    FAILED as FALCO_FAILED, IN_USE as FALCO_IN_USE, MANAGED as FALCO_MANAGED,
-    NAME_TAKEN as FALCO_NAME_TAKEN, OVERWRITTEN as FALCO_OVERWRITTEN, RECREATED as FALCO_RECREATED,
-    RETIRABLE as FALCO_RETIRABLE, RETIRE_SKIPPED as FALCO_RETIRE_SKIPPED, Retire, StagedRetire,
+    ENTRY_ADOPTED as FALCO_ENTRY_ADOPTED, ENTRY_DUPLICATED as FALCO_ENTRY_DUPLICATED,
+    ENTRY_LOOKUP_FAILED as FALCO_ENTRY_LOOKUP_FAILED, FAILED as FALCO_FAILED,
+    IN_USE as FALCO_IN_USE, MANAGED as FALCO_MANAGED, NAME_TAKEN as FALCO_NAME_TAKEN,
+    OVERWRITTEN as FALCO_OVERWRITTEN, RECREATED as FALCO_RECREATED, RETIRABLE as FALCO_RETIRABLE,
+    RETIRE_SKIPPED as FALCO_RETIRE_SKIPPED, Retire, StagedRetire, Staging as FalcoStaging,
     UNVERIFIED as FALCO_UNVERIFIED, held_content as falco_held_content,
     unchanged as falco_unchanged,
 };
@@ -595,6 +597,9 @@ pub struct Client<'a> {
     /// stays as it is, so a rename does not retire it; the warning's code.
     /// `None` otherwise.
     kept: Option<&'static str>,
+    /// With [`Client::kept`]: the id the shard binds on the tenant
+    /// ([`DeployRequest::shard_bound`]), `None` when not known.
+    shard_bound: Option<String>,
 }
 
 impl std::fmt::Debug for Client<'_> {
@@ -625,14 +630,17 @@ impl<'a> Client<'a> {
             owner: String::new(),
             unknown: None,
             kept: None,
+            shard_bound: None,
         }
     }
 
     /// The same client for a run that keeps the rule deployment state binds
-    /// (row 3c, the request's [`DeployRequest::keep_bound`]).
+    /// (row 3c, the request's [`DeployRequest::keep_bound`]), *shard_bound*
+    /// the id the shard binds there, when known.
     #[must_use]
-    fn keeping(mut self) -> Self {
+    fn keeping(mut self, shard_bound: Option<String>) -> Self {
         self.kept = Some(SHARD_KEPT);
+        self.shard_bound = shard_bound;
         self
     }
 
@@ -2341,7 +2349,9 @@ fn retire_steps(old: &Replaced) -> Vec<String> {
 /// desired policy, read back; only then is the old rule retired: out of
 /// every policy that holds it, then deleted, and `replaces` dropped. A step
 /// that fails after the create is [`DEPLOY_PARTIAL`], and the next deploy
-/// finishes the replacement ([`finish`]).
+/// finishes the replacement ([`finish`]). A run that keeps the bound rule
+/// (row 3c) replaces no rule to disable by one it would create
+/// ([`keep_disabled`]).
 async fn replace(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -2367,6 +2377,9 @@ async fn replace(
     };
     if copy.is_none() {
         check_name(client, rule, Some(&old.id)).await?;
+    }
+    if let Some(event) = client.kept.filter(|_| rule.disable && copy.is_none()) {
+        return keep_disabled(client, event, rule, &old, outcome).await;
     }
     let targets = replacement_targets(client, rule).await?;
     let mut todo: Vec<String> = targets
@@ -2417,6 +2430,69 @@ async fn replace(
         .run(client, rule, &mut steps, outcome)
         .await
         .map_err(|failure| steps.unfinished(failure, true))
+}
+
+/// A rule to disable that row 3c would replace by creating a rule in no policy,
+/// which the run could not record (sysdig-1.26; deployment-state 1.35, row
+/// 3c): none is created, and the name has been checked free. When *old* is
+/// the rule the shard binds, or that is not known, nothing is written: a
+/// shard binding may carry a replacement of its own (a production replacement
+/// not yet finished), and the shard's rule stays in its policies. Otherwise,
+/// with a replacement pending, *old* is the rule an earlier run of this change
+/// made, recorded with the shard's rule as `replaces`: it leaves its policies
+/// under the name it holds. A tuning leaves none: the policies that hold its
+/// name hold the rule it tunes.
+async fn keep_disabled(
+    client: &Client<'_>,
+    event: &'static str,
+    rule: &RuleDeploy,
+    old: &Replaced,
+    outcome: &mut RuleOutcome,
+) -> Result<(), Failure> {
+    let change = if old.name == rule.name {
+        "no longer a tuning".to_owned()
+    } else {
+        format!("renamed to '{}'", rule.name)
+    };
+    // The change's own rule: a record binding, which a pending replacement of
+    // the shard's rule names; never the shard's rule itself.
+    let own = outcome
+        .replaces
+        .clone()
+        .filter(|_| client.shard_bound.as_deref().is_some_and(|id| id != old.id));
+    let detail = match own {
+        None => format!(
+            "the rule is disabled and {change}, and this run cannot persist state, so it keeps \
+             rule {} ('{}'), which deployment state binds: nothing was written; the production \
+             run retires it after merge",
+            old.id, old.name
+        ),
+        Some(bound) => {
+            let done = if old.tuning {
+                "nothing was written".to_owned()
+            } else {
+                let held = RuleDeploy {
+                    name: old.name.clone(),
+                    tuning: false,
+                    ..rule.clone()
+                };
+                let recorded = rule
+                    .recorded
+                    .as_ref()
+                    .map_or(&[][..], |recorded| recorded.policies.as_slice());
+                reconcile(client, &held, recorded, outcome).await?;
+                format!("it disables rule {} ('{}') instead", old.id, old.name)
+            };
+            format!(
+                "the rule is disabled and {change}, and this run cannot persist state, so it \
+                 creates no further rule: {done}; it keeps rule {} ('{}'), which deployment \
+                 state binds, and the production run retires it after merge",
+                bound.id, bound.name
+            )
+        }
+    };
+    outcome.warnings.push(Warning { event, detail });
+    Ok(())
 }
 
 /// Finishes the replacement pending in *outcome* (the recorded binding's
@@ -2517,8 +2593,15 @@ impl Switch<'_> {
         // stays pending; production retires it.
         if let Some(event) = client.kept {
             let kept = outcome.replaces.as_ref();
-            // None is pending once the block is back under its name.
-            if let Some(kept) = kept.filter(|kept| kept.name != self.name) {
+            // None is pending once the block is back under its name. A pending
+            // replacement the block renames again is reported once, by that
+            // rename (`replace`), which keeps or disables this rule; a rename
+            // back to the kept rule's name reports nothing else, so it is
+            // reported here (sysdig-1.26).
+            let renamed_again = self.resuming && rule.name != self.name;
+            if let Some(kept) = kept
+                .filter(|kept| kept.name != self.name && !(renamed_again && rule.name != kept.name))
+            {
                 outcome.warnings.push(Warning {
                     event,
                     detail: format!(
@@ -3294,7 +3377,7 @@ impl Deployer for Sysdig {
                 );
             }
             if request.keep_bound.is_some() {
-                client = client.keeping();
+                client = client.keeping(request.shard_bound.clone());
             }
             let mut body: Option<Json> = serde_json::from_slice(&request.body).ok();
             let delete = request.operation == Operation::Delete;

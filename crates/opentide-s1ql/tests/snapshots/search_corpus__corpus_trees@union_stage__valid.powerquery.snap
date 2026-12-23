@@ -1,0 +1,53 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/union_stage__valid.powerquery
+---
+QUERY@0..103
+  UNION_STAGE@0..103
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "union"
+    WHITESPACE@7..8 " "
+    BRANCH@8..54
+      L_PAREN@8..9 "("
+      COMPARISON@9..29
+        FIELD@9..19
+          IDENT@9..19 "event.type"
+        WHITESPACE@19..20 " "
+        EQ@20..21 "="
+        WHITESPACE@21..22 " "
+        LITERAL@22..29
+          STRING@22..29 "'Logon'"
+      WHITESPACE@29..30 " "
+      COLUMNS_STAGE@30..53
+        PIPE@30..31 "|"
+        WHITESPACE@31..32 " "
+        COMMAND@32..39 "columns"
+        WHITESPACE@39..40 " "
+        ASSIGNMENT@40..53
+          FIELD@40..53
+            IDENT@40..53 "endpoint.name"
+      R_PAREN@53..54 ")"
+    COMMA@54..55 ","
+    WHITESPACE@55..56 " "
+    BRANCH@56..103
+      L_PAREN@56..57 "("
+      COMPARISON@57..78
+        FIELD@57..67
+          IDENT@57..67 "event.type"
+        WHITESPACE@67..68 " "
+        EQ@68..69 "="
+        WHITESPACE@69..70 " "
+        LITERAL@70..78
+          STRING@70..78 "'Logout'"
+      WHITESPACE@78..79 " "
+      COLUMNS_STAGE@79..102
+        PIPE@79..80 "|"
+        WHITESPACE@80..81 " "
+        COMMAND@81..88 "columns"
+        WHITESPACE@88..89 " "
+        ASSIGNMENT@89..102
+          FIELD@89..102
+            IDENT@89..102 "endpoint.name"
+      R_PAREN@102..103 ")"

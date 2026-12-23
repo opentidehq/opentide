@@ -1,0 +1,2 @@
+// prod:by_clause invalid
+| group count() by event.type,

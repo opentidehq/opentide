@@ -508,8 +508,9 @@ pub exec const PLATFORMS: &[Platform]
             query_runner: true,
             runner_languages: &["powerquery"],
             // A rule's bodies are S1QL 2.0 (`condition.single_event.query`, the
-            // correlation sub-queries), and a `.s1ql` file. A hunt, and the
-            // `--live` run, are PowerQuery, which the engine does not parse.
+            // correlation sub-queries), and a `.s1ql` file. A hunt is a
+            // PowerQuery pipeline, the same engine's `search` profile, and
+            // so is what `--live` runs.
             offline_languages: &["s1ql"],
             query_file_suffixes: &["s1ql"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
@@ -1109,17 +1110,21 @@ pub fn has_integer_id(id: &str) -> bool {
 }
 
 /// Whether Sysdig's Falco definitions (`[[macros]]` and `[[lists]]`, keyed by
-/// kind, name and append) are found on the tenant by name before one is
-/// created, in a run that cannot persist state (#4228). Their own switch,
-/// apart from Sysdig's rules ([`adopts_by_marker`]): until it is on, their
-/// creates in such a run keep `deployment_state_unpersisted`.
-pub const SYSDIG_FALCO_ADOPTS_BY_NAME: bool = false;
+/// kind, name and append) are created in a run that cannot persist state
+/// (#4228, #4383): a pull-request run looks each up by its key and records
+/// what it creates in the tenant's inflight record (sysdig-falco 1.3,
+/// "Pull-request staging"). Their own switch, apart from Sysdig's rules
+/// ([`adopts_by_marker`]); off, their creates in such a run keep
+/// `deployment_state_unpersisted`.
+pub const SYSDIG_FALCO_ADOPTS_BY_NAME: bool = true;
 
-/// Whether Splunk's search macros (keyed by app, name and arity) are found on
-/// the tenant by name before one is created, in a run that cannot persist
-/// state (#4228), apart from Splunk's rules: until it is on, their creates in
-/// such a run keep `deployment_state_unpersisted`.
-pub const SPLUNK_MACROS_ADOPTS_BY_NAME: bool = false;
+/// Whether Splunk's search macros (keyed by app, name and arity) are created
+/// in a run that cannot persist state (#4228, #4383), apart from Splunk's
+/// rules: a pull-request run reads each identity first and records what it
+/// creates in the tenant's inflight record (splunk-macros 1.2, "Pull-request
+/// staging"). Off, their creates in such a run keep
+/// `deployment_state_unpersisted`.
+pub const SPLUNK_MACROS_ADOPTS_BY_NAME: bool = true;
 
 /// Whether built-in platform `id` adopts a rule by its opentide marker before
 /// it creates one ([`Platform::adopts_by_marker`]). A platform that is not

@@ -1,0 +1,21 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/parse_stage__invalid.powerquery
+---
+QUERY@0..29
+  PARSE_STAGE@0..15
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..7 "parse"
+    WHITESPACE@7..8 " "
+    ERROR@8..15
+      IDENT@8..15 "message"
+  ERROR@15..16
+    COMMA@15..16 ","
+  WHITESPACE@16..17 " "
+  LITERAL@17..29
+    STRING@17..29 "\"user=$who$\""
+7..8: `parse` takes a quoted format, then `from` and a value: `parse "user=$name$" from message`
+7..8: unexpected
+15..15: unexpected

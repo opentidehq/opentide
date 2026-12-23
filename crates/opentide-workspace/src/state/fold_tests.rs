@@ -966,3 +966,74 @@ fn a_harfanglab_binding_equal_to_the_uuid_folds_as_derived_and_another_as_stored
     assert_eq!(shard.get("harfanglab", T), Some("yara-7"));
     assert_eq!(record.get("harfanglab", T), None);
 }
+
+/// A HarfangLab YARA file's id is stored like any state-backed platform's
+/// (deployment-state, "On merge (fold)", 2): a merge the forge confirms
+/// replaces the shard's other id, which goes to `displaced`. The id is shaped
+/// like a uuid but is not the rule's: only the rule's own uuid is a derived
+/// address.
+#[test]
+fn a_confirmed_merge_displaces_the_shards_harfanglab_yara_id() {
+    let mut record = bound("harfanglab", OTHER, &[change(1, 2)]);
+    let mut shard = holding("harfanglab", "yara-7");
+    let folded = run(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::MergedIntoDefault)],
+        true,
+        None,
+    );
+    assert_eq!(outcome(&folded), Outcome::Displaced(json!("yara-7")));
+    assert_eq!(shard.get("harfanglab", T), Some(OTHER));
+    assert_eq!(record.displaced["harfanglab"][T], [json!("yara-7")]);
+    assert!(record.duplicates.is_empty() && record.platforms.is_empty());
+}
+
+/// Without the forge, a merged YARA binding never displaces the shard's: the
+/// shard keeps its id and the record's goes to `duplicates`.
+#[test]
+fn a_fallback_merge_never_displaces_the_shards_harfanglab_yara_id() {
+    let mut record = bound("harfanglab", "yara-8", &[change(1, 2)]);
+    let mut shard = holding("harfanglab", "yara-7");
+    let folded = run(
+        &mut record,
+        &mut shard,
+        &[(1, Merged::Unknown)],
+        true,
+        Some(2),
+    );
+    assert_eq!(outcome(&folded), Outcome::Duplicate(json!("yara-8")));
+    assert_eq!(shard.get("harfanglab", T), Some("yara-7"));
+    assert_eq!(record.duplicates["harfanglab"][T], [json!("yara-8")]);
+    assert!(record.displaced.is_empty() && record.platforms.is_empty());
+}
+
+/// A HarfangLab binding equal to the rule's uuid is a derived address even
+/// where the shard holds a YARA file's id: a confirmed merge neither writes it
+/// to the shard nor displaces that id. Production deploys the address, so the
+/// binding is dropped; it does not, so the address is listed as a duplicate.
+#[test]
+fn a_harfanglab_binding_equal_to_the_uuid_never_replaces_the_shards_yara_id() {
+    for (derives, expected) in [
+        (true, Outcome::Dropped),
+        (false, Outcome::Duplicate(json!(UUID))),
+    ] {
+        let mut record = bound("harfanglab", UUID, &[change(1, 2)]);
+        let mut shard = holding("harfanglab", "yara-7");
+        let folded = run_deriving(
+            &mut record,
+            &mut shard,
+            &[(1, Merged::MergedIntoDefault)],
+            (true, None),
+            &|_, _, _| derives,
+        );
+        assert_eq!(outcome(&folded), expected);
+        assert_eq!(shard.get("harfanglab", T), Some("yara-7"), "{expected:?}");
+        assert!(record.displaced.is_empty(), "{expected:?}");
+        assert!(record.platforms.is_empty(), "{expected:?}");
+        assert_eq!(record.duplicates.is_empty(), derives, "{expected:?}");
+        if !derives {
+            assert_eq!(record.duplicates["harfanglab"][T], [json!(UUID)]);
+        }
+    }
+}

@@ -684,6 +684,118 @@ fn harfanglab_deletes_a_yara_file_with_the_documented_requests() {
     assert_eq!(sent.result.exit, ExitCode::Success);
 }
 
+/// #4399: the push that merges pull request 41 folds the record's YARA file id
+/// into the shard of a tenant that takes RELEASE, displacing production's
+/// earlier id, not into the record's `duplicates`, where `retire-staging`
+/// would delete the file production now runs; the rule is then updated at that
+/// id, with no create and no delete. The record's id is shaped like a uuid but
+/// is not the rule's, and only the forge's answer displaces: the version
+/// fallback would list it as a duplicate.
+#[test]
+fn harfanglab_a_merged_yara_binding_folds_into_the_shard() {
+    use wiremock::matchers::{method, path};
+    const YARA: &str = "00000000-0000-4000-8003-000000000008";
+    // A YARA file id the tenant gave the change's copy.
+    const FILE: &str = "00000000-0000-4000-8003-0000000000f8";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("PUT"))
+            .and(path(format!("{YARA_FILES}{FILE}/")))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(HARFANGLAB_STORED))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for write in ["POST", "DELETE"] {
+            wiremock::Mock::given(method(write))
+                .respond_with(wiremock::ResponseTemplate::new(204))
+                .expect(0)
+                .mount(&server)
+                .await;
+        }
+    });
+    let ws = workspace(
+        "harfanglab",
+        "lab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nsource_id = \"src-0001\"\n",
+            server.uri()
+        ),
+        &[(
+            "a-loader.yaml",
+            rule(
+                "HarfangLab YARA Loader",
+                YARA,
+                "Merged.",
+                "  harfanglab:\n    status: PRODUCTION\n    yara:\n      meta:\n        \
+                 context: [file]\n        os: Windows\n      strings: '$a = \"loader\"'\n      \
+                 condition: $a\n",
+            ),
+        )],
+    );
+    let shards = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(
+        shards.join(format!("{YARA}.json")),
+        format!(
+            "{{\"object_uuid\": \"{YARA}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \
+             \"16\"}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let inflight = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&inflight).unwrap();
+    let record = inflight.join(format!("{YARA}.json"));
+    std::fs::write(
+        &record,
+        format!(
+            "{{\"changes\": {{\"harfanglab\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{YARA}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \"{FILE}\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let states = ws.path().join("states.json");
+    std::fs::write(&states, r#"{"github": {"41": "merged"}}"#).unwrap();
+    let env = Env::from_pairs([
+        ("HARFANGLAB_API_TOKEN".to_owned(), "token".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+    ]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("harfanglab".to_owned()),
+        change_states: Some(states.to_str().unwrap().to_owned()),
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+    rt.block_on(server.verify());
+    assert_eq!(rows(&sent), [("deployed".to_owned(), None)], "{err}");
+    assert_eq!(sent.result.exit, ExitCode::Success, "{err}");
+    assert_eq!(
+        harfanglab_id(ws.path(), YARA).as_deref(),
+        Some(FILE),
+        "{err}"
+    );
+    // The record keeps only production's displaced id, for `retire-staging`
+    // to delete: nothing under `duplicates`, no binding.
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(
+        kept["displaced"],
+        serde_json::json!({"harfanglab": {"lab": ["16"]}}),
+        "{kept}"
+    );
+    let empty = |key: &str| {
+        kept.get(key)
+            .is_none_or(|value| value.as_object().is_some_and(serde_json::Map::is_empty))
+    };
+    assert!(empty("duplicates") && empty("platforms"), "{kept}");
+}
+
 /// #4224: deploys one HarfangLab YARA rule to a stub tenant whose `SigmaRule/{uuid}/` answers
 /// `status` with `body`, through the command line with `json` or not: the YARA PUT is sent once
 /// and the Sigma rule read once, never retried, and the run exits 0. Its stdout and stderr.
@@ -13550,6 +13662,127 @@ fn sysdig_a_pull_request_rename_keeps_the_rule_the_shard_binds() {
     }
 }
 
+/// Row 3c, a rule renamed and disabled at once (#4341, sysdig-1.1 1.26,
+/// deployment-state 1.35): the pull request's run, repeated, creates no rule
+/// and writes nothing, to the tenant or to state. The production run creates
+/// the rule under its new name, in no policy, and retires 42.
+#[test]
+fn sysdig_a_pull_request_disable_of_a_renamed_rule_creates_nothing() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000343";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("DISABLED"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let committed = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    for _ in 0..2 {
+        let captured = Buffer::default();
+        let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+        let layer = LogLayer::new(
+            Config {
+                debug: false,
+                quiet: false,
+                json_lines: true,
+            },
+            sink,
+            Redactor::new(Vec::new(), Vec::new()),
+            || "12:00:00".to_owned(),
+        );
+        let (sent, err) = tracing::subscriber::with_default(subscriber(layer), || {
+            deploy(
+                ws.path(),
+                "sysdig",
+                &env,
+                &opentide_connectors::builtin(),
+                0,
+            )
+        });
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("deployment_state_shard_kept"), "{log}");
+        assert_eq!(stand.rules(), ["42"]);
+        assert_eq!(stand.holding("Old rule"), ["102"]);
+        assert_eq!(shard_of(ws.path(), uuid), committed);
+        assert_eq!(record_of(ws.path(), uuid), "");
+    }
+    let writes: Vec<String> = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    assert!(writes.is_empty(), "{writes:?}");
+
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["43"]);
+    assert!(stand.holding("Old rule").is_empty());
+    assert!(stand.holding("Recorded rule").is_empty());
+    let shard = shard_of(ws.path(), uuid);
+    for bound in [r#""id": "43""#, r#""policies": []"#] {
+        assert!(shard.contains(bound), "{bound}: {shard}");
+    }
+    assert!(!shard.contains("replaces"), "{shard}");
+}
+
+/// #4341 review: the shard's own binding can carry a replacement (a production
+/// replacement not yet finished, here of 41). A pull request's run that renames
+/// and disables the rule still writes nothing: rule 42, which the shard binds,
+/// stays in policy 102.
+#[test]
+fn sysdig_a_pull_request_disable_of_a_shard_rule_replacing_another_writes_nothing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000344";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("DISABLED"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102], "replaces": "41", "replaces_name": "Older rule"}"#,
+    );
+    let committed = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let (sent, err) = deploy(
+        ws.path(),
+        "sysdig",
+        &env,
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    assert_eq!(stand.rules(), ["42"]);
+    assert_eq!(stand.holding("Old rule"), ["102"]);
+    assert_eq!(shard_of(ws.path(), uuid), committed);
+    assert_eq!(record_of(ws.path(), uuid), "");
+    let writes: Vec<String> = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    assert!(writes.is_empty(), "{writes:?}");
+}
+
 /// Row 3c, rerun (#4232): the pull request's run is repeated from the shard as
 /// committed, which still binds rule 42. It finds rule 43, which the first run
 /// created, by its marker: no second `POST`, no `sysdig_rule_name_taken`. The
@@ -14508,6 +14741,65 @@ fn sysdig_a_pull_request_rerun_finishes_the_replacement_its_record_holds() {
     let record = record_of(ws.path(), uuid);
     assert!(!record.contains("replaces"), "{record}");
     assert_eq!(shard_of(ws.path(), uuid), "");
+}
+
+/// Row 3c, a second pull request: 7 renamed the rule the shard binds (43
+/// replaces 42), and 41's run uses 43, in policy 102 where the record still
+/// says 101. The record then lists both changes, policy 102, and still the
+/// rule 43 replaces.
+#[test]
+fn sysdig_a_second_pull_request_is_listed_on_a_rename_of_the_shards_rule() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(101, &["Old rule"]), (102, &["Old rule"])]);
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000317";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let shard = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let run = || {
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(stand.rules(), ["42", "43"], "{err}");
+    };
+    run();
+    // The record as pull request 7's run would have left it, with the rule in
+    // policy 101 then.
+    write_record(
+        ws.path(),
+        uuid,
+        "sysdig",
+        "lab",
+        r#"{"id": "43", "name": "Recorded rule", "policies": [101], "replaces": "42", "replaces_name": "Old rule"}"#,
+    );
+    let path = ws
+        .path()
+        .join(format!(".opentide/inflight/deployment/{uuid}.json"));
+    let first = record_of(ws.path(), uuid)
+        .replace("\"number\": 41", "\"number\": 7")
+        .replace("/pull/41", "/pull/7");
+    std::fs::write(&path, first).unwrap();
+    run();
+    let record: serde_json::Value = serde_json::from_str(&record_of(ws.path(), uuid)).unwrap();
+    let binding = &record["platforms"]["sysdig"]["lab"];
+    assert_eq!(binding["id"], "43", "{record}");
+    assert_eq!(binding["replaces"], "42", "{record}");
+    assert_eq!(binding["policies"], serde_json::json!([102]), "{record}");
+    let changes = record["changes"]["sysdig"]["lab"].as_array().unwrap();
+    let numbers: Vec<_> = changes.iter().map(|change| &change["number"]).collect();
+    assert_eq!(numbers, [7, 41], "{record}");
+    assert_eq!(shard_of(ws.path(), uuid), shard);
 }
 
 /// A pull request rerun of a rule whose `from: signals` query names another

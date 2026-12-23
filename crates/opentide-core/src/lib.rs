@@ -102,9 +102,10 @@ pub enum LanguageId {
     /// queries, `.datadog` files): Datadog's API calls it `event_query`.
     #[serde(rename = "datadog", alias = "opentide-datadog")]
     Datadog,
-    /// S1QL 2.0, the query language of a SentinelOne STAR custom detection
-    /// rule's body (s1ql-1.0; `configurations.sentinel_one`, `.s1ql` files).
-    /// Not S1QL 1.0 (Deep Visibility) and not PowerQuery.
+    /// S1QL 2.0, the query language of SentinelOne (s1ql-1.0): the body of a
+    /// STAR custom detection rule (`configurations.sentinel_one`, `.s1ql`
+    /// files), and a hunt's `PowerQuery` pipeline. Not S1QL 1.0 (Deep
+    /// Visibility).
     #[serde(rename = "s1ql", alias = "opentide-s1ql")]
     S1ql,
     /// Sigma: the generic detection rule format (Sigma specification 2.1.0:
@@ -5003,7 +5004,7 @@ pub mod codes {
         DATADOG_MESSAGE_TEMPLATE = "datadog_message_template"
             => "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification pages do not list.";
 
-        // --- S1QL (SentinelOne STAR rule bodies, specs/languages/s1ql-1.0.md).
+        // --- S1QL (SentinelOne STAR rule bodies and hunts, specs/languages/s1ql-1.0.md).
         //
         // Errors are the forms STAR rule creation refuses, auto-disables, or accepts and
         // never matches with a certain wrong result; warnings depend on the data. A query
@@ -5018,13 +5019,13 @@ pub mod codes {
         S1QL_NOT_STAR = "s1ql_not_star"
             => "`field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`.";
         S1QL_NULL_COMPARISON = "s1ql_null_comparison"
-            => "`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`.";
+            => "`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`.";
         S1QL_UNPARENTHESISED_NEGATION = "s1ql_unparenthesised_negation"
             => "A `!` or `not` in an S1QL query negates the bare field, not the comparison that follows (or stands before `in` or a word operator): the rule matches nothing, or every event. Write `!(field contains 'x')`.";
         S1QL_LEGACY_OPERATOR = "s1ql_legacy_operator"
             => "An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning).";
         S1QL_SHORTCUT_FIELD = "s1ql_shortcut_field"
-            => "A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body: SentinelOne auto-disables the rule (`Don't understand [#]`). Name the fields.";
+            => "A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body, where SentinelOne auto-disables the rule, or after a `|` in a hunt, which it refuses (`Don't understand [#]`). Name the fields.";
         S1QL_ANY_QUOTED_FIELD = "s1ql_any_quoted_field"
             => "A string literal in the field list of `any()` or `all()`, which SentinelOne refuses (HTTP 400 `Expected \")\"`): the list takes bare field names, with an escaped space for a name that holds one.";
         S1QL_INDEXED_ARRAY = "s1ql_indexed_array"
@@ -5063,6 +5064,32 @@ pub mod codes {
             => "A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event.";
         S1QL_OCSF_VALUE = "s1ql_ocsf_value" suggests Replacement
             => "A literal compared with an OCSF enum attribute in an S1QL query (`severity_id = 7`, `class_uid in (3002, 9999)`) is not a number OCSF gives that attribute, so no OCSF-normalised event carries it: a hint, since other sources may have a field of that name. A caption written where its number goes (`severity_id = 'High'`) has the number as its suggestion.";
+        // The codes below are a hunt's only (`response.procedure.searches[]`, a PowerQuery
+        // pipeline): each is a form SentinelOne refuses.
+        S1QL_UNKNOWN_COMMAND = "s1ql_unknown_command" suggests Replacement
+            => "A stage of a SentinelOne hunt starts with a word that is no PowerQuery command, which SentinelOne refuses (HTTP 400 `Unknown command`): `head` is `limit`.";
+        S1QL_SORT_DIRECTION = "s1ql_sort_direction"
+            => "`asc` or `desc` after a key of `sort` in a SentinelOne hunt, which SentinelOne refuses (HTTP 400): `sort -field` sorts downwards, `sort field` upwards.";
+        S1QL_COLUMNS_STAR = "s1ql_columns_star"
+            => "`columns *` in a SentinelOne hunt, which SentinelOne refuses (HTTP 400): name the columns.";
+        S1QL_COMMAND_POSITION = "s1ql_command_position"
+            => "A command of a SentinelOne hunt stands where SentinelOne refuses it: `union` and `join` only start a pipeline, `transpose` and `compare` only end one.";
+        S1QL_DUPLICATE_LET = "s1ql_duplicate_let"
+            => "`let` defines a name twice in one pipeline of a SentinelOne hunt, which SentinelOne refuses (HTTP 400 `duplicate definition of field`): use a new name.";
+        S1QL_AMBIGUOUS_HYPHEN = "s1ql_ambiguous_hyphen" suggests Replacement
+            => "A hyphen without spaces next to a name a SentinelOne hunt already uses (`total-min`), which SentinelOne refuses (HTTP 400 `Identifier is ambiguous`): write `total - min` to subtract.";
+        S1QL_NAMED_SUBQUERY = "s1ql_named_subquery"
+            => "`let` or `columns` gives a name to a query in parentheses in a SentinelOne hunt, which SentinelOne does not support: write the values, or use `join`.";
+        S1QL_FIRST_LAST_WITHOUT_SORT = "s1ql_first_last_without_sort"
+            => "`first()` or `last()` in a `group` of a SentinelOne hunt with no `sort` before it, which SentinelOne refuses: sort first, or use `min_by` or `max_by`.";
+        S1QL_NOLIMIT_SUBQUERY = "s1ql_nolimit_subquery"
+            => "`nolimit` and a membership subquery (`field in (filter | …)`) in one SentinelOne hunt, which SentinelOne refuses: drop one of the two.";
+        S1QL_DOT_QUOTE = "s1ql_dot_quote"
+            => "A quoted key after a dot (`field.\"key\"`) in the `columns`, `group` or `let` of a SentinelOne hunt, which SentinelOne refuses (HTTP 400): write the flattened field name.";
+        S1QL_PRESENCE_IN_EXPRESSION = "s1ql_presence_in_expression"
+            => "`field = *` in an aggregate's argument, in `let` or in `columns` of a SentinelOne hunt, which SentinelOne refuses (HTTP 400 `Don't understand [*]`): presence is `field != null` there, absence `field == null`.";
+        S1QL_SUBQUERY_POSITION = "s1ql_subquery_position"
+            => "A membership subquery (`field in (filter | …)`) stands after `group`, `sort` or `limit` in a SentinelOne hunt, which SentinelOne refuses (HTTP 400): filter with it first.";
         // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
 
         // Severity policy: an error is what pySigma refuses, what HarfangLab's tenant refuses
@@ -5077,7 +5104,7 @@ pub mod codes {
         SIGMA_MISSING_ATTRIBUTE = "sigma_missing_attribute"
             => "A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource` (with a `category`, a `product` or a `service`), `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.";
         SIGMA_ATTRIBUTE_TYPE = "sigma_attribute_type"
-            => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is `.inf` or `.nan`, or a `timespan` that is not `<n>[smhdMy]`.";
+            => "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is an unquoted date, `.inf`, `.nan`, a number too large for a float or `!!binary` data, a `timespan` that is not `<n>[smhdMy]`, or, anywhere in the file, what YAML cannot load: a date the calendar does not have, or a tag it does not know or that does not fit its value.";
         SIGMA_UNKNOWN_IDENTIFIER = "sigma_unknown_identifier" suggests Replacement
             => "A Sigma condition names a search identifier the detection does not define.";
         SIGMA_PATTERN_MATCHES_NONE = "sigma_pattern_matches_none"

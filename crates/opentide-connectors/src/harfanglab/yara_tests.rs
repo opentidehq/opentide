@@ -78,6 +78,6 @@ fn the_next_page_stays_on_the_tenants_endpoint() {
 /// Nothing is listed until a rule needs it.
 #[test]
 fn a_listing_not_read_is_not_answered() {
-    assert!(listed(&tenant_state()).is_none());
-    assert!(listed(&TenantState::none()).is_none());
+    assert!(listed(&tenant_state(), "t").is_none());
+    assert!(listed(&TenantState::none(), "t").is_none());
 }

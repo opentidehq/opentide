@@ -1,0 +1,38 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy.change-states/json/tide-corpus/nothing-recorded
+---
+args: opentide --json deploy change-states --forge github --output change-states.json
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "deploy change-states",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "forge": "github",
+  "message": "Asked github for 0 changes · 0 merged, 0 open, 0 closed",
+  "next_actions": [],
+  "not_found": [],
+  "ok": true,
+  "path": "change-states.json",
+  "schema_version": 1,
+  "states": {},
+  "status": "completed",
+  "summary": {
+    "closed": 0,
+    "merged": 0,
+    "not_found": 0,
+    "open": 0,
+    "unanswered": 0
+  },
+  "unanswered": []
+}
+
+━━━ stderr · empty
+
+━━━ ws/change-states.json · created 0644
+{
+  "github": {}
+}

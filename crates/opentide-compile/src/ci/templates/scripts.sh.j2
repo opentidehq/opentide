@@ -347,29 +347,42 @@ git checkout -q --detach "refs/remotes/origin/[[ branch ]]"
 git rev-parse HEAD > "$(git rev-parse --git-path opentide-record-base)"
 {%- endmacro %}
 
-{#- The staging cleanup's forge answers (CI requirement 10, deployment-state
-    "Forge answers"): `opentide deploy change-states` asks the forge, with the
-    job's read token, for the state of each change the inflight records name,
-    and writes them for `retire-staging --change-states`. When the forge
-    cannot be asked it writes no file, and the cleanup runs without one: a
-    closed change's staging copies then wait for the age rule. `when`, if
-    given, is the shell test under which the forge is asked. -#}
-{% macro forge_answers() -%}
+{#- The forge answers (deployment-state "Forge answers"): `opentide deploy
+    change-states` asks the forge, with the job's read token, for the state
+    of each change the inflight records name, and writes them for
+    `--change-states`. When the forge cannot be asked it writes no file, and
+    the job runs without one. `reader` names who reads the file: `cleanup` (CI
+    requirement 10: `retire-staging`, whose closed change then waits for the
+    age rule) or `release` (#4438: the production deploy's RELEASE fold,
+    which then guesses from the rule versions). `when`, if given, is the
+    shell test under which the forge is asked. -#}
+{% macro forge_answers(reader="cleanup") -%}
 change_states="$(git rev-parse --git-path opentide-change-states.json)"
 if ! opentide deploy change-states --output "$change_states"; then
   rm -f -- "$change_states"
   change_states=""
+{% if reader == "release" %}
+  echo "change_states_unanswered: the forge was not asked which recorded changes merged; the RELEASE deploy runs without --change-states, and its fold guesses from the rule versions (a closed change whose rule version the default branch reached is folded as merged)." >&2
+{% else %}
   echo "change_states_unanswered: the forge was not asked which recorded changes closed; retire-staging runs without --change-states, and a closed change's staging copies wait for the age rule (inflight_max_age)." >&2
+{% endif %}
 fi
 {%- endmacro %}
-{% macro ask_forge(when="") -%}
+{#- The forge's answers an earlier step of the same job wrote
+    (`forge_answers`): the file when it is there, none when the forge could
+    not be asked (that step removed it and warned). -#}
+{% macro forge_answered() -%}
+change_states="$(git rev-parse --git-path opentide-change-states.json)"
+[ -f "$change_states" ] || change_states=""
+{%- endmacro %}
+{% macro ask_forge(when="", reader="cleanup") -%}
 {% if when -%}
 change_states=""
 if [[ when ]]; then
-  [[ forge_answers() | indent(2) ]]
+  [[ forge_answers(reader) | indent(2) ]]
 fi
 {%- else -%}
-[[ forge_answers() ]]
+[[ forge_answers(reader) ]]
 {%- endif %}
 {%- endmacro %}
 

@@ -1,0 +1,1 @@
+| sql outer join a = (event.type = 'IP Connect' | group n = count() by endpoint.name), b = (event.type = 'DNS Resolved' | group m = count() by host = endpoint.name) on a.endpoint.name = b.host

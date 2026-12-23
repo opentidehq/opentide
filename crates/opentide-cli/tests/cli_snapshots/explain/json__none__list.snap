@@ -2085,6 +2085,10 @@ exit: 0
       "meaning": "`* contains …` or `* matches …` in an S1QL query: valid, but it searches every field, which is slow in a rule body."
     },
     {
+      "code": "s1ql_ambiguous_hyphen",
+      "meaning": "A hyphen without spaces in a SentinelOne hunt joins names of which the query already uses one (`total-errors` after `total`), so SentinelOne cannot tell a name from a subtraction and refuses it (HTTP 400 `Identifier is ambiguous`)."
+    },
+    {
       "code": "s1ql_any_quoted_field",
       "meaning": "A string literal in the field list of `any()` or `all()`, which SentinelOne refuses (HTTP 400 `Expected \")\"`): the list takes bare field names, with an escaped space for a name that holds one."
     },
@@ -2105,8 +2109,24 @@ exit: 0
       "meaning": "A bracketed key (`field['key']`) in an S1QL query, which SentinelOne refuses (HTTP 400)."
     },
     {
+      "code": "s1ql_columns_star",
+      "meaning": "A SentinelOne hunt asks for every column with `columns *`, which SentinelOne refuses (HTTP 400)."
+    },
+    {
+      "code": "s1ql_command_position",
+      "meaning": "A command of a SentinelOne hunt stands where SentinelOne refuses it."
+    },
+    {
       "code": "s1ql_contradiction",
       "meaning": "An S1QL query ANDs one field with `=` to two different literals: no event carries both, so it matches nothing. Write `field in ('a', 'b')`."
+    },
+    {
+      "code": "s1ql_dot_quote",
+      "meaning": "A `columns`, `group` or `let` of a SentinelOne hunt names a field with a quoted key after a dot (`unmapped.\"user id\"`), which SentinelOne refuses there (HTTP 400)."
+    },
+    {
+      "code": "s1ql_duplicate_let",
+      "meaning": "A `let` of a SentinelOne hunt defines a name that a `let` of the same pipeline has already defined, which SentinelOne refuses (HTTP 400 `duplicate definition of field`)."
     },
     {
       "code": "s1ql_event_type_case",
@@ -2115,6 +2135,10 @@ exit: 0
     {
       "code": "s1ql_field_near_miss",
       "meaning": "A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own."
+    },
+    {
+      "code": "s1ql_first_last_without_sort",
+      "meaning": "A `group` of a SentinelOne hunt uses `first()` or `last()` with no `sort` before it, which SentinelOne refuses (`requires a previous sort command`)."
     },
     {
       "code": "s1ql_hyphen_field",
@@ -2133,12 +2157,20 @@ exit: 0
       "meaning": "A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`."
     },
     {
+      "code": "s1ql_named_subquery",
+      "meaning": "A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support."
+    },
+    {
+      "code": "s1ql_nolimit_subquery",
+      "meaning": "A SentinelOne hunt has a `nolimit` and a membership subquery (`field in (filter | ...)`), which SentinelOne refuses together."
+    },
+    {
       "code": "s1ql_not_star",
       "meaning": "`field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`."
     },
     {
       "code": "s1ql_null_comparison",
-      "meaning": "`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`."
+      "meaning": "`field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`."
     },
     {
       "code": "s1ql_ocsf_field",
@@ -2157,6 +2189,10 @@ exit: 0
       "meaning": "A SentinelOne rule body holds a single `|`: a rule body is one filter expression, and the console refuses a pipeline (`Don't understand [|]`)."
     },
     {
+      "code": "s1ql_presence_in_expression",
+      "meaning": "A SentinelOne hunt uses `field = *` as a value: in `let`, in `columns`, or in the argument of an aggregate. SentinelOne refuses it there (HTTP 400 `Don't understand [*]`)."
+    },
+    {
       "code": "s1ql_regex_backslash",
       "meaning": "A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash."
     },
@@ -2170,15 +2206,27 @@ exit: 0
     },
     {
       "code": "s1ql_shortcut_field",
-      "meaning": "A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body: SentinelOne auto-disables the rule (`Don't understand [#]`). Name the fields."
+      "meaning": "A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body, where SentinelOne auto-disables the rule, or after a `|` in a hunt, which it refuses (`Don't understand [#]`). Name the fields."
+    },
+    {
+      "code": "s1ql_sort_direction",
+      "meaning": "A key of `sort` in a SentinelOne hunt is followed by `asc` or `desc`, which SentinelOne refuses (HTTP 400)."
     },
     {
       "code": "s1ql_subquery_leading_not",
       "meaning": "A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term."
     },
     {
+      "code": "s1ql_subquery_position",
+      "meaning": "A membership subquery (`field in (filter | ...)`) of a SentinelOne hunt stands after a `group`, a `sort` or a `limit`, which SentinelOne refuses (HTTP 400 `subqueries can't be used after group, sort, or limit`)."
+    },
+    {
       "code": "s1ql_subquery_too_long",
       "meaning": "A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses."
+    },
+    {
+      "code": "s1ql_unknown_command",
+      "meaning": "A stage of a SentinelOne hunt starts with a word that is no PowerQuery command, so SentinelOne refuses the query (HTTP 400 `Unknown command`)."
     },
     {
       "code": "s1ql_unknown_function",
@@ -2262,7 +2310,7 @@ exit: 0
     },
     {
       "code": "sigma_attribute_type",
-      "meaning": "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is `.inf` or `.nan`, or a `timespan` that is not `<n>[smhdMy]`."
+      "meaning": "A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is an unquoted date, `.inf`, `.nan`, a number too large for a float or `!!binary` data, a `timespan` that is not `<n>[smhdMy]`, or, anywhere in the file, what YAML cannot load: a date the calendar does not have, or a tag it does not know or that does not fit its value."
     },
     {
       "code": "sigma_comparison_decimal",
@@ -2385,6 +2433,10 @@ exit: 0
       "meaning": "A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event."
     },
     {
+      "code": "splunk_macro_adopted",
+      "meaning": "A pull-request run bound a Splunk search macro the tenant's inflight record lists."
+    },
+    {
       "code": "splunk_macro_args",
       "meaning": "An argument name of a `[[macros]]` entry is not valid, or is given twice."
     },
@@ -2431,6 +2483,10 @@ exit: 0
     {
       "code": "splunk_macro_in_use",
       "meaning": "A Splunk search macro to retire is still called."
+    },
+    {
+      "code": "splunk_macro_lookup_failed",
+      "meaning": "A pull-request run could not read the stanza of a Splunk search macro it would create, so it did not create it."
     },
     {
       "code": "splunk_macro_managed",
@@ -2531,6 +2587,18 @@ exit: 0
     {
       "code": "sysdig_falco_duplicate",
       "meaning": "Two enabled `[[macros]]` or `[[lists]]` entries of `platforms/sysdig.toml` are one entry on a tenant."
+    },
+    {
+      "code": "sysdig_falco_entry_adopted",
+      "meaning": "A pull-request run bound a Falco macro or list by the id the tenant's inflight record names."
+    },
+    {
+      "code": "sysdig_falco_entry_duplicated",
+      "meaning": "A pull-request run found more than one Falco entry it could take for a macro or list, and wrote nothing."
+    },
+    {
+      "code": "sysdig_falco_entry_lookup_failed",
+      "meaning": "A pull-request run could not look a Falco macro or list up by name, so it did not create it."
     },
     {
       "code": "sysdig_falco_failed",
@@ -3041,13 +3109,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "757 diagnostic codes",
+  "message": "774 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 757
+    "codes": 774
   }
 }
 

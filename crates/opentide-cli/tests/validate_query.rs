@@ -738,7 +738,7 @@ fn datadog_queries_and_datadog_files_are_checked_offline() {
 
 /// #1562: SentinelOne's rule bodies are S1QL 2.0, checked offline: the single-event query and each
 /// correlation sub-query of a block (the sub-query's own checks apply there), and a `.s1ql` file. A
-/// hunt's PowerQuery stays unchecked.
+/// hunt is a pipeline: `a_sentinel_one_hunt_is_checked_as_powerquery`.
 #[test]
 fn sentinel_one_rule_bodies_and_s1ql_files_are_checked_offline() {
     let (_scratch, ws) = corpus();
@@ -815,6 +815,86 @@ fn sentinel_one_rule_bodies_and_s1ql_files_are_checked_offline() {
         &[],
     );
     assert_eq!(clean.code, 0, "{}", clean.stdout);
+}
+
+/// #4106: a hunt of `system: sentinel_one` is a `PowerQuery` pipeline, checked offline by `validate`,
+/// `validate query` and `lint` as any other hunt: a stage `SentinelOne` refuses is an error at its
+/// place, and one it takes is none, where the same text in a `.s1ql` file is a rule body's pipe.
+#[test]
+fn a_sentinel_one_hunt_is_checked_as_powerquery() {
+    let (_scratch, ws) = corpus();
+    let path = ws.join("objects/rules/sentinel-one-hunt.yaml");
+    let rule = |hunt: &str| {
+        format!(
+            "name: SentinelOne hunt\nmetadata:\n  uuid: 00000000-0000-4000-8003-0000000005e2\n  \
+             schema: rule::1.1\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  \
+             tlp: clear\ndescription: d\nresponse:\n  alert_severity: High\n  procedure:\n    \
+             searches:\n      - purpose: Hunt\n        system: sentinel_one\n        \
+             query: \"{hunt}\"\nconfigurations:\n  \
+             sentinel_one:\n    status: STAGING\n    condition:\n      type: Single Event\n      \
+             single_event:\n        query: \"event.type = 'Login'\"\n"
+        )
+    };
+    let query = ["--json", "validate", "query", "--platform", "sentinel_one"];
+    let codes = |document: &Value| -> Vec<String> {
+        document["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["code"].as_str().map(str::to_owned))
+            .collect()
+    };
+
+    let clean = "event.type = 'Login' | group n = count() by src.process.user | sort -n";
+    std::fs::write(&path, rule(clean)).unwrap();
+    let ran = opentide(&ws, &["--json", "validate"], &[]);
+    assert!(!ran.stdout.contains("s1ql_"), "{}", ran.stdout);
+    let ran = opentide(&ws, &query, &[]);
+    let document = ran.json();
+    assert_eq!(ran.code, 0, "{}", ran.stdout);
+    let hunt = document["queries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| {
+            q["path"] == "objects/rules/sentinel-one-hunt.yaml" && q["field_path"][0] == "response"
+        })
+        .unwrap_or_else(|| panic!("the hunt is not checked: {}", ran.stdout));
+    assert_eq!(hunt["language"], "s1ql");
+
+    let refused = "event.type = 'Login' | sort event.time desc | head 5";
+    std::fs::write(&path, rule(refused)).unwrap();
+    let ran = opentide(&ws, &["--json", "validate"], &[]);
+    assert_eq!(ran.code, 1, "{}", ran.stdout);
+    for code in ["s1ql_sort_direction", "s1ql_unknown_command"] {
+        assert!(ran.stdout.contains(code), "{code}: {}", ran.stdout);
+    }
+    let ran = opentide(&ws, &query, &[]);
+    assert_eq!(ran.code, 1, "{}", ran.stdout);
+    assert_eq!(
+        codes(&ran.json()),
+        ["s1ql_sort_direction", "s1ql_unknown_command"],
+        "{}",
+        ran.stdout
+    );
+
+    // A warning of a hunt is lint's.
+    std::fs::write(&path, rule("event.type = 'login' | limit 5")).unwrap();
+    let ran = opentide(&ws, &["--json", "lint"], &[]);
+    assert!(
+        ran.stdout.contains("s1ql_event_type_case"),
+        "{}",
+        ran.stdout
+    );
+
+    std::fs::write(ws.join("hunt.s1ql"), format!("{clean}\n")).unwrap();
+    let file = opentide(
+        &ws,
+        &["--json", "validate", "query", "--file", "hunt.s1ql"],
+        &[],
+    );
+    assert_eq!(file.code, 1, "{}", file.stdout);
+    assert_eq!(codes(&file.json()), ["s1ql_pipe_in_rule"]);
 }
 
 /// #3416: `lint --file` takes a `.datadog` search: its warnings are lint's,
@@ -958,6 +1038,36 @@ fn sigma_files_are_checked_offline_standard_and_under_harfanglab() {
         &[],
     );
     assert_eq!(yml.code, 1, "{}", yml.stdout);
+}
+
+/// A value pySigma refuses fails a standalone Sigma file, under both dialects (#4529).
+#[test]
+fn a_sigma_file_with_a_value_pysigma_refuses_fails() {
+    let (_scratch, ws) = corpus();
+    for value in [
+        "2024-01-31",
+        "2024-13-45",
+        &"9".repeat(310),
+        "!!float '.inf'",
+        "!!binary aGk=",
+        "!foo x",
+    ] {
+        let text = format!(
+            "title: t\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  s:\n    Image: {value}\n  condition: s\n"
+        );
+        std::fs::write(ws.join("refused.sigma"), text).unwrap();
+        for platform in [&[][..], &["--platform", "harfanglab"]] {
+            let mut words = vec!["--json", "validate", "query"];
+            words.extend(platform);
+            words.extend(["--file", "refused.sigma"]);
+            let ran = opentide(&ws, &words, &[]);
+            assert_eq!(ran.code, 1, "{value}: {}", ran.stdout);
+            let document = ran.json();
+            let found = document["diagnostics"].as_array().unwrap();
+            assert_eq!(found.len(), 1, "{value}: {}", ran.stdout);
+            assert_eq!(found[0]["code"], "sigma_attribute_type", "{value}");
+        }
+    }
 }
 
 /// YARA and Sigma are the two languages of HarfangLab, and Sigma belongs to

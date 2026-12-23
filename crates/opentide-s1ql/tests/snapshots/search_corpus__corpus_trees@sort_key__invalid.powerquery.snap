@@ -1,0 +1,20 @@
+---
+source: crates/opentide-s1ql/tests/search_corpus.rs
+expression: "debug_tree_as(&body(path), true)"
+input_file: crates/testdata/corpus/s1ql-search/sort_key__invalid.powerquery
+---
+QUERY@0..24
+  SORT_STAGE@0..24
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    COMMAND@2..6 "sort"
+    WHITESPACE@6..7 " "
+    SORT_KEY@7..8
+      MINUS@7..8 "-"
+    WHITESPACE@8..9 " "
+    COMMA@9..10 ","
+    WHITESPACE@10..11 " "
+    SORT_KEY@11..24
+      FIELD@11..24
+        IDENT@11..24 "endpoint.name"
+8..9: expected a value or `name = value`

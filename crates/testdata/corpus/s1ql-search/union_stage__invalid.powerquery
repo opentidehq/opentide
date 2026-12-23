@@ -1,0 +1,2 @@
+// prod:union_stage invalid
+| union event.type = 'Logon'

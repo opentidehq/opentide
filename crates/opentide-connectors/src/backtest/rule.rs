@@ -138,7 +138,7 @@ pub fn native_allowed(platform: &str, held: &crate::tenant::Backtest) -> bool {
 /// no query a backtest replays (HarfangLab, Sysdig, Bitdefender), and for an
 /// Elastic language the engine has no parser for.
 ///
-/// SentinelOne's PowerQuery has no language of the engine's, and its
+/// SentinelOne's PowerQuery has no backtest analysis in the engine, and its
 /// backtester reads none: a streaming rule is an estimate whatever the shape
 /// of its query, and `Kql` stands for it.
 #[must_use]
