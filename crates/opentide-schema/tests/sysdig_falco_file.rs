@@ -111,8 +111,6 @@ fn converted<T: opentide_schema::FromNode>(text: &str) -> T {
 #[test]
 fn an_entry_without_enabled_is_enabled() {
     use opentide_schema::configuration::models::{SysdigFalcoList, SysdigFalcoMacro};
-    use opentide_schema::generate::configuration::model_schema;
-
     const MACRO: &str = "name = \"m\"\ntenants = [\"eu3\"]\ncondition = \"evt.type = execve\"\n";
     const LIST: &str = "name = \"l\"\ntenants = [\"eu3\"]\nitems = [\"x\"]\n";
     assert!(converted::<SysdigFalcoMacro>(MACRO).enabled);
@@ -120,8 +118,8 @@ fn an_entry_without_enabled_is_enabled() {
     assert!(converted::<SysdigFalcoList>(LIST).enabled);
     assert!(!converted::<SysdigFalcoList>(&format!("{LIST}enabled = false\n")).enabled);
     for schema in [
-        model_schema::<SysdigFalcoMacro>(),
-        model_schema::<SysdigFalcoList>(),
+        schemars::schema_for!(SysdigFalcoMacro),
+        schemars::schema_for!(SysdigFalcoList),
     ] {
         let schema = serde_json::to_value(schema).unwrap();
         assert_eq!(

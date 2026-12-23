@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HarfangLabConfig",
+  "type": "object",
+  "properties": {
+    "action": {
+      "description": "What the agent does on a match. Mapped to `global_state`.",
+      "type": "string",
+      "default": "Alert"
+    },
+    "confidence": {
+      "description": "Analyst confidence. Mapped to `rule_confidence_override`.",
+      "type": "string",
+      "default": "Moderate"
+    },
+    "contributors": {
+      "description": "Platform contributors.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "enabled": {
+      "description": "Whether this platform block is active.",
+      "type": "boolean",
+      "default": false
+    },
+    "flags": {
+      "description": "Platform flags.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "maturity": {
+      "description": "Rule maturity. Mapped to HarfangLab `hl_status`.",
+      "type": "string",
+      "default": "Experimental"
+    },
+    "name": {
+      "description": "Platform-specific rule name.",
+      "type": "string",
+      "default": ""
+    },
+    "schema": {
+      "description": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "tide.template.required": true
+    },
+    "sigma": {
+      "description": "Behavioural rule. Not with `yara`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HarfangLabSigma"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "description": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+      "type": "string"
+    },
+    "tags": {
+      "description": "Sigma tags, and the YARA `tags` meta line of the decomposed form.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "tenants": {
+      "description": "Target tenant identifiers.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "yara": {
+      "description": "File or memory scan rule. Not with `sigma`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HarfangLabYara"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status"
+  ],
+  "$defs": {
+    "HarfangLabSigma": {
+      "type": "object",
+      "properties": {
+        "condition": {
+          "description": "Sigma condition expression (`selection`, `selection1 and selection2`).",
+          "type": "string"
+        },
+        "false_positives": {
+          "description": "Sigma false-positive notes.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "logsource": {
+          "description": "Sigma logsource: `product`, and `category`, `service`, or both.",
+          "$ref": "#/$defs/HarfangLabSigmaLogSource"
+        },
+        "selections": {
+          "description": "Named selections.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarfangLabSigmaSelection"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "logsource",
+        "selections",
+        "condition"
+      ]
+    },
+    "HarfangLabSigmaLogSource": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "description": "Sigma logsource category (`process_creation`). Required unless `service` is set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "product": {
+          "description": "Sigma logsource product (`windows`).",
+          "type": "string"
+        },
+        "service": {
+          "description": "Sigma logsource service: a Windows event log channel (`security`, `system`). Not empty.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "product"
+      ]
+    },
+    "HarfangLabSigmaSelection": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Event field (`Image`, `CommandLine`).",
+          "type": "string"
+        },
+        "group": {
+          "description": "OR group within the selection `name`. The entries of one name that carry a group become\na Sigma list of maps, one map per group in the order each group first appears, which\nmatches when any map matches; the group names are not written. Either every entry of a\nname has a group or none does (`harfanglab_sigma_group_mixed`). Not empty\n(`harfanglab_sigma_empty`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modifiers": {
+          "description": "Sigma modifiers (`contains`, `endswith`). Empty when omitted.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "Selection name used by `condition`.",
+          "type": "string"
+        },
+        "value": {
+          "description": "Match value: a string, a number, a boolean, `null`, or a Sigma list of strings, numbers\nand `null`. An unquoted number is sent as a number (`3.10` as `3.1`): quote a number\nwhose spelling matters.",
+          "$ref": "#/$defs/SelectionValue"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "field",
+        "value"
+      ]
+    },
+    "HarfangLabYara": {
+      "description": "One form: `signature`, or the decomposed `meta`, `strings`, `condition`, and `imports`.",
+      "type": "object",
+      "properties": {
+        "condition": {
+          "description": "Decomposed form: YARA condition body, without the `condition:` header. Required without\n`signature`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "imports": {
+          "description": "Decomposed form: YARA modules (`pe`, `elf`). Each becomes `import \"<module>\"`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "meta": {
+          "description": "Decomposed form: scan context, OS, and optional score override. Required without\n`signature`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HarfangLabYaraMeta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signature": {
+          "description": "A whole YARA text: imports, then one or more YARA rules, written out in the block. Deploy\nsends it as the YaraFile `content`, verbatim.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "tide.template.multiline": true
+        },
+        "strings": {
+          "description": "Decomposed form: YARA string section body, one definition per line, without the\n`strings:` header. Optional: without it, the rule has no `strings:` section.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "HarfangLabYaraMeta": {
+      "type": "object",
+      "properties": {
+        "arch": {
+          "description": "Architectures, joined with commas.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "classification": {
+          "description": "Free-form classification written to meta.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "context": {
+          "description": "Scan contexts. The value `file` is rewritten from `os`, each OS in the order written:\n`Windows` → `file.pe`, `MacOS` → `file.macho`, `Linux` → `file.elf`, so `os: [Windows,\nLinux]` writes `file.pe,file.elf`. Other context values are kept in place.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "os": {
+          "description": "`Windows`, `MacOS`, or `Linux`, or a non-empty list of them without duplicates. Written to\nmeta `os`, a list joined with commas (`os = \"Windows,Linux\"`).",
+          "$ref": "#/$defs/HarfangLabYaraOs"
+        },
+        "score": {
+          "description": "`Informational`, `Low`, `Medium`, `High`, or `Critical`, or a number from 0 to 100. A\nnumber is written as the meta `score`; a known word overrides the score taken from\n`response.alert_severity`. An unknown word falls back to that severity, then to 50.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HarfangLabYaraScore"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "context",
+        "os"
+      ]
+    },
+    "HarfangLabYaraOs": {
+      "description": "The systems a decomposed YARA rule is for: one, or a list of them (`HarfangLabYaraOs`,\nharfanglab-1.0 1.14, #4222).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "HarfangLabYaraScore": {
+      "description": "A decomposed YARA rule's score: a severity word, or a number from 0 to 100\n(`HarfangLabYaraScore`, harfanglab-1.0 1.14, #4222).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        }
+      ]
+    },
+    "SelectionItem": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "SelectionValue": {
+      "description": "A selection's match value: `str | list[str | int | float | null] | bool | int | float | null`.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SelectionItem"
+          }
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

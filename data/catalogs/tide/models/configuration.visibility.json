@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VisibilityConfig",
+  "description": "Merged `visibility.toml`, with `name` unique per `system`.",
+  "$ref": "#/$defs/VisibilityFields",
+  "$defs": {
+    "DetailValue": {
+      "description": "A `custom_details` value.",
+      "anyOf": [
+        {
+          "description": "A string.",
+          "type": "string"
+        },
+        {
+          "description": "A boolean.",
+          "type": "boolean"
+        },
+        {
+          "description": "An integer.",
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "description": "A number.",
+          "type": "number",
+          "format": "double"
+        }
+      ]
+    },
+    "VisibilityAsset": {
+      "description": "One `[[assets]]` entry.",
+      "type": "object",
+      "properties": {
+        "criticality": {
+          "description": "Criticality vocabulary value.",
+          "type": "string"
+        },
+        "custom_details": {
+          "description": "Free-form keys.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailValue"
+          },
+          "default": null
+        },
+        "description": {
+          "description": "What the asset is.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Asset name.",
+          "type": "string"
+        },
+        "surface": {
+          "description": "Threat surface vocabulary values.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "criticality"
+      ]
+    },
+    "VisibilityColumn": {
+      "description": "One column of a log source's dataset.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "What the column holds.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "type": {
+          "description": "Column type, from the system's type set.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "VisibilityDetector": {
+      "description": "One `[[detectors]]` entry.",
+      "type": "object",
+      "properties": {
+        "assets": {
+          "description": "Names of the assets the detector monitors.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "description": "What the detector covers.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Detector name.",
+          "type": "string"
+        },
+        "references": {
+          "description": "Reference links.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description"
+      ]
+    },
+    "VisibilityFields": {
+      "description": "Merged `visibility.toml` (`visibility::1.0`).",
+      "type": "object",
+      "properties": {
+        "assets": {
+          "description": "Assets that generate logs.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/VisibilityAsset"
+          }
+        },
+        "detectors": {
+          "description": "External detectors.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/VisibilityDetector"
+          }
+        },
+        "logsources": {
+          "description": "Log sources, one dataset each.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisibilityLogSource"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "logsources"
+      ]
+    },
+    "VisibilityLogSource": {
+      "description": "One `[[logsources]]` entry: one dataset.",
+      "type": "object",
+      "properties": {
+        "assets": {
+          "description": "Names of the `[[assets]]` that produce the logs.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "columns": {
+          "description": "The dataset's columns, keyed by column name, in the file's order.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/VisibilityColumn"
+          }
+        },
+        "description": {
+          "description": "What the log source records.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The dataset, unique per `system`.",
+          "type": "string"
+        },
+        "references": {
+          "description": "Reference links.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "system": {
+          "description": "Platform identifier of the system that holds the logs.",
+          "type": "string"
+        },
+        "tenants": {
+          "description": "Tenants of `system` that hold the logs.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "system"
+      ]
+    }
+  }
+}
