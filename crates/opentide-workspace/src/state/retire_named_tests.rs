@@ -217,10 +217,14 @@ fn the_release_guard_leaves_a_key_the_tip_holds_and_only_there() {
         tip: vec!["m"],
         ..Given::default()
     };
+    let plan = falco_plan(&record, &guarded);
     assert_eq!(
-        actions(&falco_plan(&record, &guarded)),
+        actions(&plan),
         [(id("7"), NamedHeld::Entry, Action::Leave(Left::Production))]
     );
+    // Handed to production (deployment-state 1.38): left on the tenant, the
+    // record keeps the entry with its closed change.
+    assert_eq!(settle_falco(plan, &[Outcome::Left]), record);
     for given in [
         Given {
             release: true,
@@ -479,8 +483,11 @@ fn a_splunk_macro_on_a_release_tenant_the_tip_holds_is_left() {
         tip: vec!["m"],
         ..Given::default()
     };
+    let plan = macros_plan(&record, &given);
     assert_eq!(
-        actions(&macros_plan(&record, &given)),
+        actions(&plan),
         [(None, NamedHeld::Entry, Action::Leave(Left::Production))]
     );
+    // Handed to production: the record keeps the macro and its closed change.
+    assert_eq!(settle_macros(plan, &[Outcome::Left]), record);
 }

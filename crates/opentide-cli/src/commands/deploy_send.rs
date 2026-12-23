@@ -539,11 +539,23 @@ impl<'a> Ownership<'a> {
         }
     }
 
-    /// Whether a record's entry held by *changes* binds.
-    pub(crate) fn binds(self, changes: &[opentide_workspace::state::inflight::Change]) -> bool {
+    /// Whether a record's entry held by *changes* binds; *defined* says
+    /// whether the run's own definitions or macros file defines its key for
+    /// the tenant.
+    ///
+    /// A production run also binds an entry whose changes all closed when
+    /// it deploys the key (deployment-state 1.38, sysdig-falco 1.4,
+    /// splunk-macros 1.3): retire hands it such an entry, one whose key
+    /// reached the default branch without its change merging, and it writes
+    /// it into the state file.
+    pub(crate) fn binds(
+        self,
+        changes: &[opentide_workspace::state::inflight::Change],
+        defined: bool,
+    ) -> bool {
         match self {
             Self::Production(ask) => {
-                opentide_workspace::state::fold_named::production_owns(changes, ask)
+                defined || opentide_workspace::state::fold_named::production_owns(changes, ask)
             }
             Self::StateFile => false,
             Self::PullRequest | Self::PreviewOnly => true,

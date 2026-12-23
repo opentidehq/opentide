@@ -474,9 +474,40 @@ fn a_key_the_tip_defines_on_a_release_tenant_is_left_to_production() {
     );
     let stand = Stand::new(|_, _| not_found());
     let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     assert!(stand.seen().is_empty(), "{:?}", stand.seen());
     let retired = &entries(&report, "staging_retired")[0];
-    assert_eq!(field(retired, "reason"), "deployed by the default branch");
+    assert_eq!(
+        field(retired, "reason"),
+        "handed to production: the default branch deploys it"
+    );
+    // Handed to production (deployment-state 1.38): the record keeps the
+    // entry, its list the closed change, for production to bind.
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(FALCO_RECORD)).unwrap(),
+        record
+    );
+    // Once production wrote it into the state file, the next retire finds
+    // the state file naming it, while the tip still defines it: forgotten,
+    // and nothing is sent.
+    let state = json!({
+        "entries": [{"append": false, "id": "7", "kind": "macro", "name": "m"}],
+        "schema": "sysdig.falco.state::1.0",
+        "tenant": "eu3",
+    });
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        (SYSDIG_MACRO, ""),
+        &[
+            (FALCO_RECORD, record.clone()),
+            (".opentide/states/sysdig-falco/eu3.json", state.to_string()),
+        ],
+    );
+    let stand = Stand::new(|_, _| not_found());
+    let report = retire(ws.path(), &stand);
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    let retired = &entries(&report, "staging_retired")[0];
+    assert_eq!(field(retired, "reason"), "bound elsewhere");
     assert!(!ws.path().join(FALCO_RECORD).exists());
     // A `PREVIEW`-only tenant has no guard: it is deleted.
     let ws = workspace(
@@ -623,13 +654,22 @@ fn a_splunk_macro_the_tip_defines_on_a_release_tenant_is_left_and_sends_nothing(
     let ws = workspace(
         "[\"PREVIEW\", \"RELEASE\"]",
         ("", SPLUNK_MACRO),
-        &[(MACROS_RECORD, record)],
+        &[(MACROS_RECORD, record.clone())],
     );
     let stand = splunk("1", json!({"entry": []}), 200);
     let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
     assert!(stand.seen().is_empty(), "{:?}", stand.seen());
     let retired = &entries(&report, "staging_retired")[0];
-    assert_eq!(field(retired, "reason"), "deployed by the default branch");
+    assert_eq!(
+        field(retired, "reason"),
+        "handed to production: the default branch deploys it"
+    );
+    // Handed to production: the record keeps the macro and its closed change.
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join(MACROS_RECORD)).unwrap(),
+        record
+    );
 }
 
 #[test]

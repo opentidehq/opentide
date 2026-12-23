@@ -25,7 +25,7 @@ use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::state::inflight::{
     Change, FalcoRecord, MacroKey, MacrosRecord, falco_record_dir, macros_record_dir,
 };
-use opentide_workspace::state::retire::{Action, Answer, Outcome};
+use opentide_workspace::state::retire::{Action, Answer, Left, Outcome};
 use opentide_workspace::state::retire_named::{
     self, NamedFacts, NamedHeld, NamedPlan, NamedRetirement,
 };
@@ -245,6 +245,16 @@ fn held_name(held: NamedHeld) -> &'static str {
     }
 }
 
+/// Why a name-keyed entry is left: as a rule's, but an entry the
+/// `RELEASE`-tenant guard leaves is handed to production, which binds it and
+/// writes it into the state file (deployment-state 1.38).
+fn named_left_reason(left: Left) -> &'static str {
+    match left {
+        Left::Production => "handed to production: the default branch deploys it",
+        Left::OwnedElsewhere => left_reason(left),
+    }
+}
+
 /// The report's entry for *retirement* on *tenant* of *platform*.
 fn entry<K>(
     platform: &str,
@@ -335,7 +345,7 @@ impl Retiring<'_> {
         for retirement in &plan.retirements {
             let id = retirement.id.clone().unwrap_or_default();
             let (outcome, reason) = match retirement.action {
-                Action::Leave(left) => (Outcome::Left, Some(left_reason(left).to_owned())),
+                Action::Leave(left) => (Outcome::Left, Some(named_left_reason(left).to_owned())),
                 Action::Delete => {
                     let own: Vec<String> = if retirement.key.append {
                         Vec::new()
@@ -453,7 +463,7 @@ impl Retiring<'_> {
         let mut outcomes = Vec::new();
         for retirement in &plan.retirements {
             let (outcome, reason) = match retirement.action {
-                Action::Leave(left) => (Outcome::Left, Some(left_reason(left).to_owned())),
+                Action::Leave(left) => (Outcome::Left, Some(named_left_reason(left).to_owned())),
                 Action::Delete => self.delete_macro(
                     tenants,
                     tenant,
