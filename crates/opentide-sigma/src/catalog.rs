@@ -382,6 +382,10 @@ fn harfanglab_model() -> HarfangLabModel {
     )
 }
 
+/// The HarfangLab field family of a Windows event log record, which the Windows services and
+/// `windows/eventlog` take (harfanglab-1.0 1.32).
+const HARFANGLAB_EVENT_LOG_FAMILY: &str = "eventlog";
+
 /// The indices of `entries` per product, in the order the products first appear.
 fn buckets(entries: &[LogsourceEntry]) -> Vec<(Option<String>, Vec<usize>)> {
     let mut buckets: Vec<(Option<String>, Vec<usize>)> = Vec::new();
@@ -438,6 +442,10 @@ pub struct Catalog {
     dialect_modifiers: Option<Vec<DialectModifier>>,
     /// Edit-distance candidates for products, categories and services, prepared on first use.
     names: OnceLock<Names>,
+    /// HarfangLab's fields of a Windows event log service with no category: the `eventlog`
+    /// family's members and the families of `windows/eventlog` (harfanglab-1.0 1.32). `None` for
+    /// the standard dialect.
+    service_fields: Option<FieldSet>,
 }
 
 /// A list of names with its prepared candidates.
@@ -528,11 +536,31 @@ impl Catalog {
             field_summaries,
             dialect_modifiers: None,
             names: OnceLock::new(),
+            service_fields: None,
         }
     }
 
     fn harfanglab() -> Catalog {
         let (products, categories, fields, field_sets, set_fields, modifiers) = harfanglab_model();
+        // A Windows service with no category: the `eventlog` family, then the families that
+        // `windows/eventlog` names (one it already has is not named twice).
+        let mut service_families = vec![HARFANGLAB_EVENT_LOG_FAMILY.to_owned()];
+        if let Some(eventlog) = categories
+            .iter()
+            .find(|c| c.product == "windows" && c.name == HARFANGLAB_EVENT_LOG_FAMILY)
+        {
+            for family in &eventlog.field_sets {
+                if !service_families.contains(family) {
+                    service_families.push(family.clone());
+                }
+            }
+        }
+        let service_fields = Some(with_families(
+            Vec::new(),
+            &service_families,
+            &field_sets,
+            &set_fields,
+        ));
         let mut by_category: HashMap<(&str, &str), Vec<Field>> = HashMap::new();
         for field in &fields {
             by_category
@@ -592,6 +620,7 @@ impl Catalog {
             field_summaries: HashMap::new(),
             dialect_modifiers: Some(modifiers),
             names: OnceLock::new(),
+            service_fields,
         }
     }
 
@@ -743,6 +772,13 @@ impl Catalog {
         service: Option<&str>,
     ) -> Option<&FieldSet> {
         self.logsource(product, category, service)?.fields.as_ref()
+    }
+
+    /// HarfangLab's fields of a Windows event log service with no `category`: the `eventlog`
+    /// family and the families of `windows/eventlog` (harfanglab-1.0 1.32). `None` under the
+    /// standard taxonomy, whose services have their own rows.
+    pub fn harfanglab_service_fields(&self) -> Option<&FieldSet> {
+        self.service_fields.as_ref()
     }
 
     fn names(&self) -> &Names {

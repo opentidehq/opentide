@@ -294,6 +294,41 @@ fn a_create_records_the_id_of_the_status_entry() {
     }
 }
 
+/// A refusal is HTTP 400 (#4227, row 1): `{"content": "<compiler message>"}` for a rule that
+/// does not compile, `{"<member>": [messages]}` for a member refused. The rule fails with the
+/// tenant's message as the vendor's detail, and nothing is recorded.
+#[test]
+fn a_refusal_fails_the_rule_with_the_tenant_s_message() {
+    for refusal in [
+        json!({"content": "line 3: syntax error, unexpected identifier"}),
+        json!({"source_id": ["Invalid pk \"nope\" - object does not exist."]}),
+    ] {
+        let body = refusal.to_string();
+        let answer = body.clone();
+        let stand = Stand::new(SOURCE, move |method, _, _| match method {
+            "GET" => page(&[]),
+            _ => (400, answer.clone()),
+        });
+        let error = stand.deploy(unrecorded(Operation::Create)).unwrap_err();
+        assert_eq!(code(&error), "tenant_refused", "{body}");
+        assert!(
+            error.failure.message.contains("(HTTP 400)"),
+            "{:?}",
+            error.failure
+        );
+        assert!(
+            error
+                .failure
+                .fields
+                .iter()
+                .any(|(key, value)| key == "detail" && *value == body),
+            "{:?}",
+            error.failure
+        );
+        assert!(error.partial.is_none(), "{body}");
+    }
+}
+
 /// A blank record is what the sender fails as a create that gave no id.
 #[test]
 fn a_create_answered_without_an_id_records_no_id() {

@@ -2354,7 +2354,7 @@ fn an_infinite_or_not_a_number_value_is_one_error() {
 fn harfanglab_reports_an_infinite_comparison_as_a_decimal() {
     let rule = |key: &str| {
         format!(
-            "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:\n    {key}: .inf\n  condition: s\n"
+            "title: t\nlogsource:\n  product: windows\n  category: file_written_executable\n  service: security\ndetection:\n  s:\n    {key}: .inf\n  condition: s\n"
         )
     };
     for (key, code) in [
@@ -2365,7 +2365,7 @@ fn harfanglab_reports_an_infinite_comparison_as_a_decimal() {
         ("a", codes::SIGMA_ATTRIBUTE_TYPE),
     ] {
         assert_eq!(
-            found_at(&rule(key), Dialect::HarfangLab),
+            refused(&rule(key), Dialect::HarfangLab),
             [(code, ".inf")],
             "{key}"
         );
@@ -2701,18 +2701,23 @@ fn a_correlation_reads_its_timespan_as_text_and_compares_finite_numbers() {
     assert_eq!(found_at(&source, Dialect::Standard), [(code, "!foo")]);
 }
 
-/// What `found_at` finds, but for the advice on an attribute Sigma does not name: these tests put
-/// values in one.
+/// What `found_at` finds, but for the advice on an attribute Sigma does not name (these tests put
+/// values in one) and on a placeholder field.
 fn refused(source: &str, dialect: Dialect) -> Vec<(&'static str, &str)> {
     let mut found = found_at(source, dialect);
-    found.retain(|(code, _)| *code != codes::SIGMA_UNKNOWN_ATTRIBUTE);
+    found.retain(|(code, _)| {
+        *code != codes::SIGMA_UNKNOWN_ATTRIBUTE && *code != codes::SIGMA_UNKNOWN_FIELD
+    });
     found
 }
 
-/// A rule with the search identifier `s` written as `search`.
+/// A rule with the search identifier `s` written as `search`. Its fields are placeholders (`a`):
+/// the standard dialect checks none (the taxonomy's `security` service lists none), and
+/// HarfangLab's `file_written_executable` lists its fields (#4197), so [`refused`] sets
+/// `sigma_unknown_field` aside.
 fn search_rule(search: &str) -> String {
     format!(
-        "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:{search}\n  condition: s\n"
+        "title: t\nlogsource:\n  product: windows\n  category: file_written_executable\n  service: security\ndetection:\n  s:{search}\n  condition: s\n"
     )
 }
 
