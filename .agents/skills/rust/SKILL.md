@@ -207,7 +207,8 @@ worktrees and target pools", has the recipe and the reasons. The rules:
   stale rlib, and the error is a misleading `unresolved import`. `touch -c` does not recreate a file you deleted.
 - `CARGO_INCREMENTAL=0` for one-shot runs.
 - Keep a pool's environment the same (`RUSTFLAGS`, `CARGO_PROFILE_*`): a change rebuilds the
-  workspace crates. CI's `engine` job sets `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
+  workspace crates. The dev profile has line tables only; a debugger that needs the variables
+  asks for `CARGO_PROFILE_DEV_DEBUG=2`.
 - A warm pool is several GB. Check `df -h /` and delete a pool nothing uses any more.
 
 ## Do not

@@ -135,8 +135,7 @@ uv sync --group dev                             # this worktree's .venv; _native
 - A compiler cache does not bridge pools as this recipe stands: sccache (0.19) keys each crate on
   every `CARGO_*` variable, `CARGO_TARGET_DIR` included, so two pools never share an entry.
 - Size pools to the disk (a warm pool is several GB). Keep each pool's environment the same
-  (`RUSTFLAGS`, `CARGO_PROFILE_*`): a change rebuilds the workspace crates. CI's Rust jobs set
-  `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
+  (`RUSTFLAGS`, `CARGO_PROFILE_*`): a change rebuilds the workspace crates.
 - nextest keeps its JUnit report under the worktree's own `target/nextest/` (gitignored), whatever
   `CARGO_TARGET_DIR` says.
 - Done with a worktree: `git worktree remove ../wt/slug`; delete a pool nothing uses any more.
