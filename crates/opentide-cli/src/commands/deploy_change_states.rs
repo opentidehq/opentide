@@ -14,9 +14,11 @@
 //! `--change-states`, and a closed change waits for the age rule
 //! (`inflight_max_age`). A change the forge holds in a passing state (a
 //! GitLab merge request being `locked`, an Azure DevOps pull request
-//! `notSet`), or answers HTTP 404 for, is left out of the file, and the age
-//! rule decides it alone. A change a record already marks merged is not
-//! asked. *FILE* under `.opentide/` is refused. The file is checked against the rules
+//! `notSet`), or answers HTTP 404 for, is left out of the file, and only the
+//! age rule retires its copies; when every change answers 404 the
+//! repository itself is asked, so a token that cannot see it fails the run.
+//! A change every record marks merged is not asked. *FILE* inside the
+//! workspace's `.opentide/` is refused. The file is checked against the rules
 //! `--change-states` reads ([`ChangeStates::parse`]) before it is written,
 //! and written whole, by a rename.
 //!
@@ -29,7 +31,7 @@
 //! JSON whole numbers from 1 and are path segments of the URL, never text
 //! spliced into it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -136,18 +138,10 @@ struct Answers {
 /// Runs the command.
 pub fn report(args: &Args, cx: &Context<'_>) -> Report {
     let output = cx.cwd.join(&args.output);
-    if under_opentide(&output) {
-        return refused(
-            OUTPUT_REFUSED,
-            &format!(
-                "--output {} is under .opentide/, which holds the workspace's own state: \
-                 name a file outside it",
-                args.output
-            ),
-        );
-    }
     match run(args, cx, &output) {
         Ok(answers) => answers.report(),
+        // Nothing at a refused path is touched.
+        Err((code, message)) if code == OUTPUT_REFUSED => refused(code, &message),
         Err((code, message)) => {
             let message = match discard(&output) {
                 Ok(()) => message,
@@ -158,20 +152,35 @@ pub fn report(args: &Args, cx: &Context<'_>) -> Report {
     }
 }
 
-/// Whether *path*, read without following links, has a `.opentide`
-/// folder among its parts.
-fn under_opentide(path: &Path) -> bool {
-    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
+/// Whether *output* is in the `.opentide` folder of the workspace at
+/// *root*, at any depth: its parent folder with links resolved (as written
+/// when it does not exist yet), taken relative to the workspace, has a part
+/// that is `.opentide` in any letter case. A folder above the workspace
+/// with that name does not count.
+fn under_opentide(output: &Path, root: &Path) -> bool {
+    let resolved = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| lexical(path));
+    let parent = output.parent().map_or_else(|| lexical(output), resolved);
+    let root = resolved(root);
+    parent.strip_prefix(&root).is_ok_and(|inside| {
+        inside
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".opentide"))
+    })
+}
+
+/// *path* with `.` and `..` folded away, without reading the disk.
+fn lexical(path: &Path) -> PathBuf {
+    let mut folded = PathBuf::new();
     for part in path.components() {
         match part {
             std::path::Component::ParentDir => {
-                parts.pop();
+                folded.pop();
             }
-            std::path::Component::Normal(name) => parts.push(name),
-            _ => {}
+            std::path::Component::CurDir => {}
+            other => folded.push(other),
         }
     }
-    parts.iter().any(|name| *name == ".opentide")
+    folded
 }
 
 /// Removes the change-states file at *output*, so a run that could not ask
@@ -182,9 +191,6 @@ fn under_opentide(path: &Path) -> bool {
 ///
 /// The file could not be read or removed, or is not a change-states file.
 pub fn discard(output: &Path) -> Result<(), String> {
-    if under_opentide(output) {
-        return Ok(());
-    }
     let text = match std::fs::read_to_string(output) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -275,7 +281,7 @@ impl Answers {
         );
         let not_found = self.not_found.iter().map(|(number, record)| {
             format!(
-                "change_not_found: {} has no change {number} (HTTP 404), which {record} names; left out of {}, the age rule decides it",
+                "change_not_found: {} has no change {number} (HTTP 404), which {record} names; left out of {}, it is left to the age rule (inflight_max_age)",
                 self.forge.as_str(),
                 self.path
             )
@@ -285,7 +291,7 @@ impl Answers {
             .iter()
             .map(|number| {
                 format!(
-                    "change_state_unknown: {} change {number} is in a passing state; left out of {}, the age rule decides it",
+                    "change_state_unknown: {} change {number} is in a passing state; left out of {}, it is left to the age rule (inflight_max_age)",
                     self.forge.as_str(),
                     self.path
                 )
@@ -320,8 +326,47 @@ fn run(args: &Args, cx: &Context<'_>, output: &Path) -> Result<Answers, (&'stati
     };
     let (_, options) = super::placement(cx.repo, cx.env, cx.cwd);
     let workspace = super::open(options).map_err(|message| (super::COMMAND_FAILED, message))?;
+    if under_opentide(output, workspace.root()) {
+        return Err((
+            OUTPUT_REFUSED,
+            format!(
+                "--output {} is under .opentide/, which holds the workspace's own state: \
+                 name a file outside it",
+                args.output
+            ),
+        ));
+    }
     let numbers = recorded_changes(workspace.root(), forge).map_err(|why| (UNANSWERED, why))?;
     let asker = Asker::new(forge, workspace.root(), cx).map_err(|why| (UNANSWERED, why))?;
+    let (states, unanswered, not_found) = ask_all(&asker, numbers, cx)?;
+    let text = render(forge, &states);
+    ChangeStates::parse(&text).map_err(|why| {
+        (
+            UNANSWERED,
+            format!("the answers do not make a change-states file: {why}"),
+        )
+    })?;
+    write_whole(output, &text).map_err(|why| (UNANSWERED, why))?;
+    Ok(Answers {
+        forge,
+        path: args.output.clone(),
+        states,
+        unanswered,
+        not_found,
+    })
+}
+
+/// What the changes found and their states.
+type Answered = (BTreeMap<u64, State>, Vec<u64>, Vec<(u64, String)>);
+
+/// Asks *asker* for every change of *numbers*, within the time limit: the
+/// states, the changes in a passing state, and those the forge does not
+/// know.
+fn ask_all(
+    asker: &Asker,
+    numbers: BTreeMap<u64, String>,
+    cx: &Context<'_>,
+) -> Result<Answered, (&'static str, String)> {
     let started = std::time::Instant::now();
     let mut states = BTreeMap::new();
     let mut unanswered = Vec::new();
@@ -365,21 +410,28 @@ fn run(args: &Args, cx: &Context<'_>, output: &Path) -> Result<Answers, (&'stati
             Asked::Late => return Err(late()),
         }
     }
-    let text = render(forge, &states);
-    ChangeStates::parse(&text).map_err(|why| {
-        (
+    // A token that may not see the repository gets 404 for everything, as
+    // a deleted change does: when every change asked is unknown, the
+    // repository itself must answer.
+    if !not_found.is_empty() && states.is_empty() && unanswered.is_empty() {
+        let remaining = cx
+            .time_limit
+            .checked_sub(started.elapsed())
+            .filter(|left| !left.is_zero())
+            .ok_or_else(late)?;
+        asker
+            .probe(remaining)
+            .map_err(|why| (UNANSWERED, why))?
+            .then_some(())
+            .ok_or_else(late)?;
+    }
+    if (cx.interrupted)() {
+        return Err((
             UNANSWERED,
-            format!("the answers do not make a change-states file: {why}"),
-        )
-    })?;
-    write_whole(output, &text).map_err(|why| (UNANSWERED, why))?;
-    Ok(Answers {
-        forge,
-        path: args.output.clone(),
-        states,
-        unanswered,
-        not_found,
-    })
+            "interrupted before the answers were written".to_owned(),
+        ));
+    }
+    Ok((states, unanswered, not_found))
 }
 
 /// The file's text: the forge's object of change numbers, in number order.
@@ -416,8 +468,9 @@ fn write_whole(output: &Path, text: &str) -> Result<(), String> {
 /// The numbers of *forge*'s changes the inflight records under *root* name,
 /// in order, each once with the first record that names it: every `changes`
 /// list of the deployment, Sysdig Falco and Splunk macro records. A change a
-/// record already marks `merged` is left out: it is never asked again, so a
-/// renamed default branch cannot turn its old base into `closed`.
+/// record marks `merged` everywhere it appears is left out: it is never asked
+/// again, so a renamed default branch cannot turn its old base into
+/// `closed`. One entry not marked merged is enough to ask it.
 ///
 /// # Errors
 ///
@@ -425,7 +478,8 @@ fn write_whole(output: &Path, text: &str) -> Result<(), String> {
 /// is not a whole number from 1.
 pub fn recorded_changes(root: &Path, forge: Forge) -> Result<BTreeMap<u64, String>, String> {
     let mut numbers = BTreeMap::new();
-    let mut merged = BTreeSet::new();
+    // Whether every entry of a number is marked merged so far.
+    let mut merged: BTreeMap<u64, bool> = BTreeMap::new();
     for dir in [RECORDS, FALCO_RECORDS, MACROS_RECORDS] {
         for path in json_files(&root.join(dir))? {
             let shown = path
@@ -440,14 +494,12 @@ pub fn recorded_changes(root: &Path, forge: Forge) -> Result<BTreeMap<u64, Strin
             let mut found = Vec::new();
             collect(&record, false, forge, &mut found).map_err(|why| format!("{shown}: {why}"))?;
             for (number, is_merged) in found {
-                if is_merged {
-                    merged.insert(number);
-                }
+                *merged.entry(number).or_insert(true) &= is_merged;
                 numbers.entry(number).or_insert_with(|| shown.clone());
             }
         }
     }
-    numbers.retain(|number, _| !merged.contains(number));
+    numbers.retain(|number, _| merged.get(number) != Some(&true));
     Ok(numbers)
 }
 
@@ -619,17 +671,63 @@ impl Asker {
         url.into()
     }
 
-    /// What the forge says of change *number*, within *remaining*: the
-    /// requests, their retries and their waits included.
-    fn ask(&self, number: u64, remaining: Duration) -> Result<Asked, String> {
-        let url = self.url(number);
+    /// The repository's own URL: the change path without its last segment
+    /// (`pulls`, `merge_requests`, `pullrequests`).
+    fn repository_url(&self) -> String {
+        let mut url = self.base.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty();
+            path.extend(self.segments.split_last().map_or(&[][..], |(_, rest)| rest));
+        }
+        url.set_query(self.query);
+        url.into()
+    }
+
+    /// Whether the token may read the repository, within *remaining*:
+    /// `Ok(false)` when the time ran out.
+    fn probe(&self, remaining: Duration) -> Result<bool, String> {
         let forge = self.forge.as_str();
-        let stopped = || format!("the request for {forge} change {number} stopped unexpectedly");
-        let answered = opentide_connectors::runtime::sync_call(|| {
+        let Some((status, _)) = self.get(&self.repository_url(), remaining, || {
+            format!("the request for the {forge} repository stopped unexpectedly")
+        })?
+        else {
+            return Ok(false);
+        };
+        if status == 200 {
+            return Ok(true);
+        }
+        Err(format!(
+            "{forge} answered HTTP 404 for every change asked, and HTTP {status} for the repository itself: the token may not read it{}",
+            self.token_hint()
+        ))
+    }
+
+    /// The hint for a token the forge refuses.
+    fn token_hint(&self) -> String {
+        match self.forge {
+            Forge::GitLab => format!(
+                "; if the job token may not read merge requests, set {GITLAB_TOKEN} to a read_api token"
+            ),
+            Forge::GitHub => "; the job needs pull-requests: read".to_owned(),
+            Forge::Azure => {
+                "; the build service account needs read access to the repository".to_owned()
+            }
+        }
+    }
+
+    /// GETs *url* within *remaining*: the status and body, or `None` when
+    /// the time ran out.
+    fn get(
+        &self,
+        url: &str,
+        remaining: Duration,
+        stopped: impl Fn() -> String + Sync,
+    ) -> Result<Option<(u16, Vec<u8>)>, String> {
+        opentide_connectors::runtime::sync_call(|| {
             opentide_connectors::runtime::block_on(async {
                 let cancel = CancellationToken::new();
                 let asked = async {
-                    let mut request = self.client.request(Method::GET, &url);
+                    let mut request = self.client.request(Method::GET, url);
                     for (name, value) in &self.headers {
                         request = request.header(*name, value.as_str());
                     }
@@ -657,7 +755,17 @@ impl Asker {
             })
             .unwrap_or_else(|_| Err(stopped()))
         })
-        .unwrap_or_else(|_| Err(stopped()))?;
+        .unwrap_or_else(|_| Err(stopped()))
+    }
+
+    /// What the forge says of change *number*, within *remaining*: the
+    /// requests, their retries and their waits included.
+    fn ask(&self, number: u64, remaining: Duration) -> Result<Asked, String> {
+        let url = self.url(number);
+        let forge = self.forge.as_str();
+        let answered = self.get(&url, remaining, || {
+            format!("the request for {forge} change {number} stopped unexpectedly")
+        })?;
         let Some((status, body)) = answered else {
             return Ok(Asked::Late);
         };
@@ -668,9 +776,7 @@ impl Asker {
             404 => return Ok(Asked::NotFound),
             _ => {
                 let hint = match (self.forge, status) {
-                    (Forge::GitLab, 401 | 403) => format!(
-                        "; if the job token may not read merge requests, set {GITLAB_TOKEN} to a read_api token"
-                    ),
+                    (Forge::GitLab, 401 | 403) => self.token_hint(),
                     _ => String::new(),
                 };
                 return Err(format!(
@@ -974,23 +1080,44 @@ mod tests {
         let record = json!({"changes": {"splunk": {
             "a": [{"platform": "github", "number": 40, "merged": true},
                   {"platform": "github", "number": 41, "merged": false}],
-            "b": [{"platform": "github", "number": 40}]
+            "b": [{"platform": "github", "number": 40, "merged": true}],
+            "c": [{"platform": "github", "number": 42, "merged": true},
+                  {"platform": "github", "number": 42, "merged": false}]
         }}});
         std::fs::write(dir.join("r.json"), record.to_string()).expect("write");
         let numbers = recorded_changes(root.path(), Forge::GitHub).expect("read");
-        assert_eq!(numbers.keys().copied().collect::<Vec<_>>(), vec![41]);
+        // 42 is merged in one entry only: the fold may have guessed it.
+        assert_eq!(numbers.keys().copied().collect::<Vec<_>>(), vec![41, 42]);
     }
 
     #[test]
     fn an_output_under_opentide_is_recognised() {
-        assert!(under_opentide(Path::new(
-            "/w/.opentide/inflight/deployment/x.json"
-        )));
-        assert!(under_opentide(Path::new("/w/out/../.opentide/x.json")));
-        assert!(!under_opentide(Path::new("/w/.opentide/../out.json")));
-        assert!(!under_opentide(Path::new(
-            "/w/.git/opentide-change-states.json"
-        )));
+        let root = Path::new("/nowhere/w");
+        let under = |path: &str| under_opentide(Path::new(path), root);
+        assert!(under("/nowhere/w/.opentide/inflight/deployment/x.json"));
+        assert!(under("/nowhere/w/out/../.opentide/x.json"));
+        assert!(under("/nowhere/w/.OpenTide/x.json"));
+        assert!(!under("/nowhere/w/.opentide/../out.json"));
+        assert!(!under("/nowhere/w/.git/opentide-change-states.json"));
+        // A workspace inside a folder named `.opentide` is not refused.
+        let nested = Path::new("/nowhere/.opentide/w");
+        assert!(!under_opentide(
+            Path::new("/nowhere/.opentide/w/out.json"),
+            nested
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_opentide_is_recognised() {
+        let root = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(root.path().join(".opentide/inflight")).expect("dir");
+        std::os::unix::fs::symlink(
+            root.path().join(".opentide/inflight"),
+            root.path().join("out"),
+        )
+        .expect("link");
+        assert!(under_opentide(&root.path().join("out/x.json"), root.path()));
     }
 
     #[test]

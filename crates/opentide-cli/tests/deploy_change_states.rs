@@ -939,3 +939,155 @@ fn an_interrupted_run_asks_nothing_and_removes_the_stale_file() {
     assert!(message.contains("interrupted"), "{message}");
     forge.verify();
 }
+
+/// Every change answering 404 asks the repository itself: a token that may
+/// not see it fails the run with no file, never an empty success.
+#[test]
+fn every_change_unknown_and_an_unreadable_repository_writes_no_file() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    write_stale(ws.path());
+    let forge = Stand::new();
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/detections/pulls/41"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1),
+    );
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/detections"))
+            .and(header("authorization", "Bearer gh-token"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1),
+    );
+
+    let api = forge.server.uri();
+    let report = ask(ws.path(), Some("github"), &github_env(&api));
+
+    let message = assert_no_file(&report, ws.path());
+    forge.verify();
+    assert!(
+        message.contains("HTTP 404 for the repository itself")
+            && message.contains("pull-requests: read"),
+        "{message}"
+    );
+}
+
+/// On GitLab the hint names the read_api token; a readable project keeps
+/// the run's answer: the changes are gone, the file is written empty.
+#[test]
+fn every_change_unknown_on_gitlab_asks_the_project() {
+    for (status, written_ok) in [(403, false), (200, true)] {
+        let ws = workspace();
+        write_record(ws.path(), UUID, &[change("gitlab", 7)]);
+        let forge = Stand::new();
+        forge.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v4/projects/42/merge_requests/7"))
+                .respond_with(ResponseTemplate::new(404)),
+        );
+        forge.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v4/projects/42"))
+                .and(header("job-token", "job-tok"))
+                .and(header_regex("user-agent", r"^opentide/\S+$"))
+                .respond_with(ResponseTemplate::new(status).set_body_json(json!({"id": 42})))
+                .expect(1),
+        );
+        let api = format!("{}/api/v4", forge.server.uri());
+        let report = ask(
+            ws.path(),
+            Some("gitlab"),
+            &[
+                ("CI_API_V4_URL", api.as_str()),
+                ("CI_PROJECT_ID", "42"),
+                ("CI_JOB_TOKEN", "job-tok"),
+                ("OPENTIDE_DEFAULT_BRANCH", "main"),
+            ],
+        );
+        forge.verify();
+        if written_ok {
+            assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+            assert_eq!(written(ws.path()), json!({"gitlab": {}}));
+        } else {
+            let message = assert_no_file(&report, ws.path());
+            assert!(message.contains("OPENTIDE_FORGE_TOKEN"), "{message}");
+        }
+    }
+}
+
+/// Ctrl-C while the last answer comes in: the answers are not written.
+#[test]
+fn ctrl_c_after_the_last_answer_writes_no_file() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    let forge = Stand::new();
+    forge.answer(
+        "/repos/acme/detections/pulls/41",
+        ("authorization", "Bearer gh-token"),
+        &github_pr(41, "closed", false, "main"),
+    );
+    // Asked before the run, before the change, and before the write.
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let interrupted = || calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2;
+
+    let api = forge.server.uri();
+    let report = ask_with(
+        ws.path(),
+        Some("github"),
+        &github_env(&api),
+        OUTPUT,
+        &interrupted,
+        Duration::from_secs(300),
+    );
+
+    assert_eq!(forge.requests().len(), 1);
+    let message = assert_no_file(&report, ws.path());
+    assert!(
+        message.contains("before the answers were written"),
+        "{message}"
+    );
+}
+
+/// The command line, Ctrl-C already pressed: it exits 130, asks nothing,
+/// and removes the earlier answer so the cleanup cannot read it.
+#[test]
+fn the_command_line_interrupted_removes_the_stale_file() {
+    use opentide_cli::logging::Sink;
+    use opentide_cli::{Host, run};
+    use std::sync::{Arc, Mutex};
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    write_stale(ws.path());
+    let interrupt = opentide_cli::app::Interrupt::default();
+    interrupt.request();
+    let sink: Sink = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let host = Host {
+        version: "0.0.0".into(),
+        stdout_tty: false,
+        stderr_tty: false,
+        log_sink: sink,
+        cwd: Some(ws.path().to_path_buf()),
+        width: None,
+        interrupt,
+    };
+    let argv: Vec<String> = [
+        "deploy",
+        "change-states",
+        "--forge",
+        "github",
+        "--output",
+        OUTPUT,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let env = Env::from_pairs([("HOME".to_owned(), ws.path().display().to_string())]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+
+    let code = run(&argv, &env, &host, &mut out, &mut err);
+
+    assert_eq!(code, 130, "{}", String::from_utf8_lossy(&err));
+    assert!(!ws.path().join(OUTPUT).exists());
+}
