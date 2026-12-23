@@ -783,3 +783,113 @@ fn a_tenant_failure_fails_its_other_deletes_unsent() {
     );
     assert!(first.exists() && second.exists());
 }
+
+/// Exabeam makes the ownership check (exabeam-1.0, Retiring a closed pull
+/// request): a closed change's two copies are read by id; the one whose
+/// description ends with its rule's marker is deleted, the one that holds
+/// another rule's is left and never sent a `DELETE`, and both records, left
+/// holding nothing, removed.
+#[test]
+fn exabeam_deletes_a_marked_copy_and_leaves_an_unmarked_one() {
+    use wiremock::matchers::{method, path};
+    const MARKED: &str = "016dbc1d-a727-43df-a143-9546dcc81a5a";
+    const UNMARKED: &str = "7a1b2c3d-0000-4000-8000-00000000000b";
+    const RULES: &str = "/correlation-rules/v2/rules";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "access_token": "t1", "token_type": "Bearer", "expires_in": 14400,
+                })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        // Both copies carry UUID's marker: OTHER's copy is not OTHER's.
+        for id in [MARKED, UNMARKED] {
+            wiremock::Mock::given(method("GET"))
+                .and(path(format!("{RULES}/{id}")))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({
+                        "id": id, "name": "Staged rule",
+                        "description": format!("Staged.\nopentide: {UUID}"),
+                    }),
+                ))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        wiremock::Mock::given(method("DELETE"))
+            .and(path(format!("{RULES}/{MARKED}")))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("DELETE"))
+            .and(path(format!("{RULES}/{UNMARKED}")))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path();
+    let platforms = ws.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("exabeam.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \
+             \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nregion = \
+             \"eu\"\nclient_id = \"$EXABEAM_CLIENT_ID\"\nclient_secret = \
+             \"$EXABEAM_CLIENT_SECRET\"\napi_url = \"{}/\"\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(ws.join("objects/rules")).unwrap();
+    git(ws, &["init", "-q", "-b", "main"]);
+    commit_tip(ws);
+    let records = ws.join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    for (uuid, id) in [(UUID, MARKED), (OTHER, UNMARKED)] {
+        std::fs::write(
+            records.join(format!("{uuid}.json")),
+            format!(
+                "{{\"changes\": {{\"exabeam\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+                 \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+                 \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+                 \"{uuid}\", \"platforms\": {{\"exabeam\": {{\"lab\": \"{id}\"}}}}, \"schema\": \
+                 \"inflight.deployment::1.0\"}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    let report = retire(
+        ws,
+        &closed_41(),
+        &[
+            ("EXABEAM_CLIENT_ID", "id"),
+            ("EXABEAM_CLIENT_SECRET", "secret"),
+        ],
+    );
+    rt.block_on(server.verify());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let mut retired: Vec<(&str, &str)> = entries(&report, "staging_retired")
+        .iter()
+        .map(|entry| (field(entry, "id"), field(entry, "outcome")))
+        .collect();
+    retired.sort_unstable();
+    assert_eq!(retired, [(MARKED, "deleted"), (UNMARKED, "left")]);
+    let left = entries(&report, "staging_retired")
+        .iter()
+        .find(|entry| field(entry, "id") == UNMARKED)
+        .unwrap();
+    assert!(field(left, "reason").contains("marker"), "{left:?}");
+    for uuid in [UUID, OTHER] {
+        assert!(!records.join(format!("{uuid}.json")).exists(), "{uuid}");
+    }
+}
