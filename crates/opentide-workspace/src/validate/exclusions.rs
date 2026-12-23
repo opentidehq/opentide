@@ -4,7 +4,7 @@
 //! block model's (`exclusion_invalid`) or the file's reader's
 //! ([`opentide_schema::configuration::exclusions`]); what only the compiled
 //! query shows is found by compiling each query the block is deployed as
-//! ([`compiled_issues`]), with [`crate::exclusions`], deploy's compiler. The
+//! (`compiled_issues`), with [`crate::exclusions`], deploy's compiler. The
 //! language server publishes these findings as they are.
 //!
 //! The dates: `exclusion_lifetime` compares `expires` with the reference date
