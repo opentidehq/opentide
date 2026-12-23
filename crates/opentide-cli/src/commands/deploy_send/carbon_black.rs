@@ -1,3 +1,4 @@
+//! Verus: out of scope (rule 4): resolves tenants' setup through the connectors' credential lookup and reads the workspace index; the comparison is `carbon_black::Organization::same`, held by tests.
 //! Carbon Black Cloud's tenants of one organization
 //! (platform-carbon-black-cloud 1.10, "Tenants of one organization"): two
 //! configured tenants with equal console `url` and `org_key` reach one
