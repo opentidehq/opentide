@@ -544,6 +544,34 @@ fn splunk_as_written(recorded: &str, uuid: &str) -> Option<String> {
     Some(Json::Array(writes).to_compact())
 }
 
+/// The recorded Sysdig body (compact JSON: the rule, or a preview with its
+/// `api_request`) as opentide writes it since #4232: its `tags` ending with
+/// the rule's marker, `opentide_uuid:<uuid>`. `None` for a tuning, which
+/// carries none, and for a text that is not a Sysdig body (a compile
+/// failure).
+fn sysdig_marked(recorded: &str, uuid: &str) -> Option<String> {
+    let mut document: Json = serde_json::from_str(recorded).ok()?;
+    let Json::Object(top) = &mut document else {
+        return None;
+    };
+    let body = match top.get_mut("api_request") {
+        Some(Json::Object(request)) => request,
+        Some(_) => return None,
+        None => top,
+    };
+    // A tuning (`append: true`) carries no marker.
+    if let Some(Json::Object(details)) = body.get("details")
+        && details.get("append") == Some(&Json::Bool(true))
+    {
+        return None;
+    }
+    let Some(Json::Array(tags)) = body.get_mut("tags") else {
+        return None;
+    };
+    tags.push(Json::Str(opentide_compile::sysdig::marker_tag(uuid)));
+    Some(document.to_compact())
+}
+
 /// The approved differences of the compile corpus (`[[diff]]` entries of
 /// `tests/golden/payloads/APPROVED.toml` for the corpus `payloads`): uuid,
 /// platform, what, recorded and candidate.
@@ -718,6 +746,10 @@ impl Ledger {
         let as_written = |text: &str| match what.strip_prefix("tenant:") {
             Some(_) if rewrites_here("splunk_as_written", platform) => {
                 splunk_as_written(text, uuid).unwrap_or_else(|| text.to_owned())
+            }
+            // The marker a Sysdig rule's tags end with, on every body.
+            _ if rewrites_here("sysdig_marked", platform) => {
+                sysdig_marked(text, uuid).unwrap_or_else(|| text.to_owned())
             }
             _ => text.to_owned(),
         };
@@ -1090,7 +1122,8 @@ fn a_dry_run_without_a_tenant_shows_the_writes_with_tenant_placeholders() {
         "crowdstrike:api",
         "crowdstrike:customer_id",
         "harfanglab:url",
-        "harfanglab:source_id",
+        "harfanglab:sigma_source_id",
+        "harfanglab:yara_source_id",
         "splunk:url",
         "splunk:port",
         "splunk:app",

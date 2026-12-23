@@ -4028,7 +4028,7 @@ pub mod codes {
         SCHEMA_VALIDATION = "schema_validation"
             => "A Tide object does not match its schema: a required field is missing, or a value has the wrong shape.";
         VOCAB_UNKNOWN = "vocab_unknown" => "A value is not in the vocabulary its field draws from.";
-        INVALID_UUID = "invalid_uuid" => "An object id is not a version 4 UUID.";
+        INVALID_UUID = "invalid_uuid" => "An object id is not a version 4 UUID (a rule's: not a UUID of a version from 1 to 8).";
         BINDING_REQUIRES_1_1 = "binding_requires_1_1"
             => "A signal binding (reuse) is written on an objective::1.0 document, which only takes definitions.";
         SIGNAL_ENTRY_MIXED = "signal_entry_mixed"
@@ -4472,6 +4472,11 @@ pub mod codes {
             => "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one.";
         // The language server's checks of `policies` against the tenants'
         // snapshots (`opentide sync sysdig`, #3453): the editor's, not validate's.
+        // `doctor --live`'s reads of a HarfangLab token's access (#4217).
+        HARFANGLAB_WRITE_UNCONFIRMED = "harfanglab_write_unconfirmed"
+            => "`doctor --live` could not confirm the HarfangLab API token may write Sigma rules or YARA files: the endpoint's OPTIONS answer lists no POST action, or answered another status.";
+        HARFANGLAB_YARA_UNREADABLE = "harfanglab_yara_unreadable"
+            => "`doctor --live` found the HarfangLab API token may not read YARA files: a deploy of YARA rules with it is refused.";
         SYSDIG_POLICY_MISSING = "sysdig_policy_missing"
             => "A desired Sysdig policy id is not on the tenant: deploy's preflight and `doctor --live` read the tenant, the editor a snapshot (`opentide sync sysdig`), which may predate the policy.";
         SYSDIG_POLICY_TYPE_MISMATCH = "sysdig_policy_type_mismatch"
@@ -4617,6 +4622,8 @@ pub mod codes {
             => "A YARA condition is invariant, unsatisfiable or not boolean, or compares an integer with a boolean.";
         YARA_MODULE_UNCONFIRMED = "yara_module_unconfirmed"
             => "The YARA module is known but not confirmed on the platform's agents.";
+        YARA_ENGINE_VERSION = "yara_engine_version"
+            => "This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule.";
         YARA_META_MISSING = "yara_meta_missing"
             => "A non-private YARA rule lacks a meta key the platform profile recommends.";
 
@@ -4630,10 +4637,22 @@ pub mod codes {
             => "A decomposed HarfangLab YARA fragment contains a strings:, condition: or rule header, which deploy writes itself.";
         HARFANGLAB_YARA_IMPORT = "harfanglab_yara_import"
             => "A decomposed HarfangLab YARA imports entry is not a module the YARA language knows.";
+        HARFANGLAB_YARA_OS = "harfanglab_yara_os"
+            => "A decomposed HarfangLab YARA meta.os value is not Windows, MacOS or Linux (spelled so; several systems are a list, not one comma-joined string), or the list is empty or names a system twice.";
+        HARFANGLAB_YARA_SCORE = "harfanglab_yara_score"
+            => "A decomposed HarfangLab YARA meta.score number is outside 0 to 100.";
         HARFANGLAB_YARA_RULE_NAME = "harfanglab_yara_rule_name"
             => "The YARA rule name deploy derives from the rule name is a YARA keyword or keeps a character other than an ASCII letter, digit or underscore.";
+        HARFANGLAB_SIGMA_GROUP_MIXED = "harfanglab_sigma_group_mixed"
+            => "A HarfangLab Sigma selection name has entries both with and without a group; either every entry of a name has a group or none does.";
+        HARFANGLAB_SIGMA_EMPTY = "harfanglab_sigma_empty"
+            => "A HarfangLab Sigma block's logsource.service or a selection's group is the empty string, which names nothing; write it, or leave the key out.";
+        HARFANGLAB_SIGMA_NAME = "harfanglab_sigma_name"
+            => "A HarfangLab Sigma rule's name is longer than the 100 characters the tenant stores; `opentide deploy` and its dry run refuse the rule.";
         HARFANGLAB_YARA_CONTEXT = "harfanglab_yara_context"
-            => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf and file.macho.";
+            => "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf, file.macho, file.pdf, process and thread.";
+        HARFANGLAB_BLOCK_NOT_STABLE = "harfanglab_block_not_stable"
+            => "A HarfangLab rule blocks or quarantines but its maturity is not Stable, so the agent only alerts.";
 
         // --- Exabeam.
 
@@ -5040,7 +5059,8 @@ pub mod codes {
             => "A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event.";
         // --- Sigma (specification 2.1.0; design: sigma-language, opentide#1561).
 
-        // Severity policy: an error is what pySigma refuses or YAML broken; a warning is
+        // Severity policy: an error is what pySigma refuses, what HarfangLab's tenant refuses
+        // (a modifier outside its list, `count()`: #4196) or YAML broken; a warning is
         // the dialect's closed catalogue saying no, or a form that loads but never does
         // what it seems; a hint is taxonomy or convention advice. The dialect-dependent
         // severities (aggregation, unknown log source, unknown field) are the checks'.
@@ -5059,17 +5079,19 @@ pub mod codes {
         SIGMA_UNKNOWN_MODIFIER = "sigma_unknown_modifier" suggests Replacement
             => "A Sigma field uses a value modifier the specification does not define.";
         SIGMA_MODIFIER_COMBINATION = "sigma_modifier_combination"
-            => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, or two value-type modifiers that conflict.";
+            => "A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, two value-type modifiers that conflict, or HarfangLab's `version` without a comparison, beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).";
         SIGMA_INVALID_REGEX = "sigma_invalid_regex"
             => "A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).";
         SIGMA_INVALID_CIDR = "sigma_invalid_cidr"
             => "A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block.";
+        SIGMA_COMPARISON_DECIMAL = "sigma_comparison_decimal"
+            => "A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only).";
         SIGMA_AGGREGATION = "sigma_aggregation"
-            => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect, a warning under HarfangLab's, whose support is not documented.";
+            => "A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented.";
         SIGMA_MODIFIER_UNSUPPORTED = "sigma_modifier_unsupported"
-            => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers).";
+            => "A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers): an error, since the tenant refuses the rule.";
         SIGMA_UNKNOWN_LOGSOURCE = "sigma_unknown_logsource" suggests Replacement
-            => "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs `product` and `category`; a hint under the standard taxonomy).";
+            => "A Sigma log source's product, category or service is outside the dialect's catalogue (a warning under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`; a hint under the standard taxonomy).";
         SIGMA_UNKNOWN_FIELD = "sigma_unknown_field" suggests Replacement
             => "A Sigma field is not among the fields of its log source (a warning under HarfangLab's closed catalogue; a hint under the standard taxonomy, only where it lists that log source's fields).";
         SIGMA_UNUSED_IDENTIFIER = "sigma_unused_identifier"

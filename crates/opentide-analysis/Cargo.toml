@@ -23,6 +23,9 @@ thiserror.workspace = true
 tracing.workspace = true
 opentide-core.workspace = true
 opentide-highlight.workspace = true
+# The proved scan of a quoted scalar (`tide::flow`); the fuzz targets (crates/opentide-fuzz) also
+# assert with it that no parse took a repair (`repairs`).
+opentide-parse.workspace = true
 opentide-kql.workspace = true
 opentide-spl.workspace = true
 opentide-esql.workspace = true
@@ -72,8 +75,6 @@ sysdig-falco = ["dep:opentide-workspace"]
 splunk-macros = ["dep:opentide-workspace"]
 
 [dev-dependencies]
-# The fuzz targets (crates/opentide-fuzz) assert that no parse took a repair (`repairs`).
-opentide-parse.workspace = true
 # The signal library the editor builds is held to the one `validate` builds
 # (`tests/signal_library_parity.rs`): the workspace crate is the layer below.
 opentide-workspace.workspace = true

@@ -20,6 +20,7 @@
 use std::path::Path;
 
 use opentide_workspace::FileSystem;
+use opentide_workspace::state::inflight::DeploymentRecord;
 use opentide_workspace::state::shard::{Shard, StateError};
 
 use crate::git::{self, Env, IgnoreRule, OsEnv};
@@ -28,6 +29,9 @@ use crate::strategy::StatusStrategy;
 /// The warning of a deletion a run that cannot persist state leaves for the
 /// production run (deployment-state, row 3c): the shard's binding is kept.
 pub const SHARD_KEPT: &str = "deployment_state_shard_kept";
+
+/// What [`Settings::cannot_persist`] calls a pull or merge request run.
+const CHANGE_REQUEST: &str = "pull or merge request";
 
 /// The ignore line `opentide setup` writes, which a workspace that ignores
 /// deployment state should use instead.
@@ -199,10 +203,20 @@ impl Settings<'_> {
             return None;
         }
         Some(if change_request {
-            "pull or merge request"
+            CHANGE_REQUEST
         } else {
             "push"
         })
+    }
+
+    /// Whether the run's bindings go to the inflight id record
+    /// (deployment-state 1.23, "Where a binding is recorded"): a pull or
+    /// merge request run in CI that does not persist state. It reads the
+    /// record after the shard, and writes what it creates, adopts, uses and
+    /// deletes there, never in the shard.
+    #[must_use]
+    pub fn records_inflight(&self) -> bool {
+        self.cannot_persist() == Some(CHANGE_REQUEST)
     }
 
     /// Row 3c's guard, shared by a status-driven deletion and a `--prune`
@@ -279,6 +293,12 @@ impl Settings<'_> {
         release_tenant: bool,
         strategy: StatusStrategy,
     ) -> Result<Planning, StateError> {
+        // A run that records reads the record first: one that does not read
+        // refuses the rule even where the shard binds it (row 2).
+        let record = self
+            .records_inflight()
+            .then(|| DeploymentRecord::load(fs, self.root, uuid))
+            .transpose()?;
         let shard = Shard::load(fs, self.root, uuid)?;
         if let Some(id) = shard.get(platform, tenant) {
             // Row 3c: on a tenant production deploys (it accepts RELEASE),
@@ -291,6 +311,13 @@ impl Settings<'_> {
             {
                 return Err(error);
             }
+            // Unless the record's binding replaces it: the rule an earlier
+            // run of the change created in its place is the one taken.
+            let id = record
+                .as_ref()
+                .filter(|record| record.replaces_shards(&shard, platform, tenant))
+                .and_then(|record| record.get(platform, tenant))
+                .unwrap_or(id);
             return Ok(Planning {
                 action: if strategy == StatusStrategy::Deletion {
                     Planned::Delete(id.to_owned())
@@ -298,6 +325,23 @@ impl Settings<'_> {
                     Planned::Update(id.to_owned())
                 },
                 ignored: git::state_ignore(self.root, self.os_env),
+            });
+        }
+        // A pull or merge request run reads the inflight id record after the
+        // shard: the binding an earlier run of a change made (this one's or
+        // another's) is updated, or deleted, through it. Deleting it is not
+        // row 3c: the shard keeps no binding there.
+        if let Some(id) = record
+            .as_ref()
+            .and_then(|record| record.get(platform, tenant))
+        {
+            return Ok(Planning {
+                action: if strategy == StatusStrategy::Deletion {
+                    Planned::Delete(id.to_owned())
+                } else {
+                    Planned::Update(id.to_owned())
+                },
+                ignored: None,
             });
         }
         let removes = matches!(
@@ -765,6 +809,133 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A workspace whose rule UUID the inflight id record binds to
+    /// `sentinel_one` id 41 on tenant `lab`, for pull request 9.
+    fn with_record() -> tempfile::TempDir {
+        use opentide_workspace::state::inflight::{Change, DeploymentRecord, Forge};
+        let dir = tempfile::tempdir().unwrap();
+        let mut record = DeploymentRecord::load(&OsFs, dir.path(), UUID).unwrap();
+        let change = Change {
+            forge: Forge::GitHub,
+            number: 9,
+            url: "https://github.com/o/r/pull/9".to_owned(),
+            version: Some(1),
+            recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+            merged: false,
+        };
+        record
+            .bind("sentinel_one", "lab", &ExternalId::Int(41), change)
+            .unwrap();
+        record.save(&OsFs).unwrap();
+        dir
+    }
+
+    /// Only a pull or merge request run that does not persist state records
+    /// in the inflight id record; `--persist-state-externally` and a push or
+    /// local run, whatever their strategies, do not.
+    #[test]
+    fn only_a_pull_request_run_that_does_not_persist_records_inflight() {
+        let dir = tempfile::tempdir().unwrap();
+        for (place, env) in runs_in() {
+            for runs in [&[StatusStrategy::Preview][..], &ALL[..]] {
+                let mut planning = settings(dir.path(), runs, env);
+                assert_eq!(
+                    planning.records_inflight(),
+                    place == "pull request",
+                    "{place} {runs:?}"
+                );
+                planning.persist = true;
+                assert!(!planning.records_inflight(), "{place} {runs:?}");
+            }
+        }
+    }
+
+    /// A pull request run reads the record before the shard: one that does
+    /// not read refuses the rule even where the shard binds it. A push or
+    /// local run does not read it, and plans by the shard.
+    #[test]
+    fn an_unreadable_record_refuses_a_pull_request_run_whatever_the_shard_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+        shard
+            .set("sentinel_one", "lab", &ExternalId::Int(7))
+            .unwrap();
+        shard.save(&OsFs).unwrap();
+        let records = opentide_workspace::state::inflight::record_dir(dir.path());
+        std::fs::create_dir_all(&records).unwrap();
+        std::fs::write(records.join(format!("{UUID}.json")), "{ not json").unwrap();
+        for (place, env) in runs_in() {
+            let planning = settings(dir.path(), &ALL, env);
+            let plan = planning
+                .plan(
+                    &OsFs,
+                    UUID,
+                    "sentinel_one",
+                    "lab",
+                    false,
+                    StatusStrategy::Preview,
+                )
+                .map(|planning| planning.action);
+            if place == "pull request" {
+                assert!(plan.is_err(), "{place}: {plan:?}");
+            } else {
+                assert_eq!(plan.unwrap(), Planned::Update("7".to_owned()), "{place}");
+            }
+        }
+    }
+
+    /// A pull request run plans through the record's binding when the shard
+    /// has none: an update, or a delete (row 3c does not keep it, on a tenant
+    /// that accepts RELEASE too). A push or local run does not read it.
+    #[test]
+    fn a_pull_request_run_plans_through_the_records_binding() {
+        let dir = with_record();
+        for (place, env) in runs_in() {
+            let mut planning = settings(dir.path(), &ALL, env);
+            planning.adopting = &s1_adopts;
+            for release_tenant in [false, true] {
+                let plan = |strategy| {
+                    planning
+                        .plan(
+                            &OsFs,
+                            UUID,
+                            "sentinel_one",
+                            " lab ",
+                            release_tenant,
+                            strategy,
+                        )
+                        .map(|planning| planning.action)
+                };
+                let (update, delete) = if place == "pull request" {
+                    (
+                        Planned::Update("41".to_owned()),
+                        Planned::Delete("41".to_owned()),
+                    )
+                } else {
+                    (Planned::Adopt, Planned::Adopt)
+                };
+                assert_eq!(plan(StatusStrategy::Preview).unwrap(), update, "{place}");
+                assert_eq!(plan(StatusStrategy::Deletion).unwrap(), delete, "{place}");
+            }
+            // Another tenant's or platform's binding is not this one's.
+            assert_eq!(
+                planning
+                    .plan(
+                        &OsFs,
+                        UUID,
+                        "sentinel_one",
+                        "other",
+                        false,
+                        StatusStrategy::Preview
+                    )
+                    .unwrap()
+                    .action,
+                Planned::Adopt,
+                "{place}"
+            );
         }
     }
 }

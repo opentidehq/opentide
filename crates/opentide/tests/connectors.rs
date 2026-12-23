@@ -263,11 +263,14 @@ async fn a_live_check_runs_on_a_platform_that_has_one_only() {
 
 /// One HarfangLab tenant takes a Sigma rule and a YARA file through the
 /// SDK: each request names its kind, and the compiled rule reaches that
-/// kind's endpoint byte for byte (a YARA file put by its uuid first, #3574).
+/// kind's endpoint byte for byte. HarfangLab gives a YARA file an id of its own, which the
+/// create reports and the delete addresses (#4194).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deploy_sends_the_compiled_body() {
     let server = MockServer::start().await;
     let rule = "11111111-1111-4111-8111-111111111111";
+    // The tenant's own id of the YARA file, never the rule's uuid.
+    let file = "yara-7";
     let sigma = r#"{"name": "Example", "content": "title: Example"}"#;
     let yara = format!(
         r#"{{"id": "{rule}", "name": "Loader", "content": "rule loader {{ condition: true }}"}}"#
@@ -283,48 +286,60 @@ async fn a_deploy_sends_the_compiled_body() {
     Mock::given(method("POST"))
         .and(path("/api/data/threat_intelligence/SigmaRule/"))
         .and(body_string(sigma))
-        .respond_with(ResponseTemplate::new(201))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("PUT"))
-        .and(path(format!(
-            "/api/data/threat_intelligence/YaraFile/{rule}/"
-        )))
-        .and(body_string(yara.clone()))
-        .respond_with(ResponseTemplate::new(404))
+        // A write is deployed only when its answer says it stored the rule (#4193): the
+        // Sigma answer with a true `status` entry, the YARA one with the file echoed back.
+        .respond_with(
+            ResponseTemplate::new(201).set_body_string(r#"{"status": [{"status": true}]}"#),
+        )
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/api/data/threat_intelligence/YaraFile/"))
         .and(body_string(yara.clone()))
-        .respond_with(ResponseTemplate::new(201))
+        .respond_with(ResponseTemplate::new(201).set_body_string(r#"{"id": "yara-7"}"#))
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("DELETE"))
         .and(path(format!(
-            "/api/data/threat_intelligence/YaraFile/{rule}/"
+            "/api/data/threat_intelligence/YaraFile/{file}/"
         )))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
         .mount(&server)
         .await;
-    let connection = Connection::open(&harfanglab(&server.uri()), &options()).unwrap();
-    for (kind, operation, body) in [
-        ("Sigma", Operation::Create, Some(sigma)),
-        ("YARA", Operation::Create, Some(yara.as_str())),
-        ("YARA", Operation::Delete, None),
+    // A tenant with no YARA source deletes no YARA file (harfanglab-1.0 1.18).
+    let tenant = TenantConfig::new(
+        "harfanglab",
+        "lab",
+        [
+            ("url", server.uri().as_str()),
+            ("api_token", "$HL_TOKEN"),
+            ("yara_source_id", "src-1"),
+        ],
+    );
+    let connection = Connection::open(&tenant, &options()).unwrap();
+    for (kind, operation, id, body, remote_id) in [
+        ("Sigma", Operation::Create, rule, Some(sigma), None),
+        (
+            "YARA",
+            Operation::Create,
+            rule,
+            Some(yara.as_str()),
+            Some(file),
+        ),
+        // A caller deletes the file by the id the create answered.
+        ("YARA", Operation::Delete, file, None, Some(file)),
     ] {
         let envelope = match body {
             Some(body) => format!(r#"{{"kind": "{kind}", "rule": {body}}}"#),
             None => format!(r#"{{"kind": "{kind}"}}"#),
         };
-        let request = DeployRequest::new(rule.to_owned(), operation, envelope.into_bytes());
+        let request = DeployRequest::new(id.to_owned(), operation, envelope.into_bytes());
         let outcome = connection.deploy(&request).await.unwrap();
         assert_eq!(outcome.operation, operation);
-        assert_eq!(outcome.remote_id, None);
+        assert_eq!(outcome.remote_id.as_deref(), remote_id);
     }
 }
 
@@ -795,4 +810,129 @@ async fn a_planned_elastic_rule_deploys_with_its_checks() {
     let codes: Vec<&str> = outcome.warnings.iter().map(|w| w.code.as_str()).collect();
     assert_eq!(codes, ["elasticsearch_check_warning"], "{outcome:?}");
     assert_eq!(outcome.events[0].name, "elastic_rule_created");
+}
+
+/// A stand-in GravityZone console (JSON-RPC): its rules, the methods it was
+/// called with, and whether its next listing fails.
+#[derive(Clone, Default)]
+struct GravityZone {
+    rules: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    methods: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    fail_listing: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl wiremock::Respond for GravityZone {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        let (id, method) = (
+            body["id"].clone(),
+            body["method"].as_str().unwrap().to_owned(),
+        );
+        self.methods.lock().unwrap().push(method.clone());
+        let mut rules = self.rules.lock().unwrap();
+        let result = match method.as_str() {
+            "getCustomRulesList" => {
+                if self
+                    .fail_listing
+                    .swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    return ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "jsonrpc": "2.0", "id": id,
+                        "error": {"code": -32000, "message": "Server error"}
+                    }));
+                }
+                serde_json::json!({
+                    "items": *rules, "page": 1, "pagesCount": 1, "perPage": 100,
+                    "total": rules.len(),
+                })
+            }
+            "createCustomRule" => {
+                let rule_id = format!("{:024x}", rules.len() + 1);
+                rules.push(serde_json::json!({
+                    "id": rule_id, "name": body["params"]["name"], "tags": body["params"]["tags"],
+                }));
+                serde_json::json!(rule_id)
+            }
+            "updateCustomRule" => {
+                let rule_id = body["params"]["ruleId"].clone();
+                let rule = rules.iter_mut().find(|rule| rule["id"] == rule_id).unwrap();
+                rule["name"] = body["params"]["name"].clone();
+                serde_json::json!(true)
+            }
+            other => panic!("unexpected method {other}"),
+        };
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    }
+}
+
+/// The compiled create of the Bitdefender rule `00000000-…-000000000051`,
+/// named *name*, as an adoption by its marker tag.
+fn gravityzone_adoption(name: &str) -> DeployRequest {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/bitdefender/rule-bitdefender-detection-1.0.create.api.json");
+    let mut body: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fixture).unwrap()).unwrap();
+    body["params"]["name"] = serde_json::json!(name);
+    DeployRequest::new(
+        "00000000-0000-4000-8003-000000000051".to_owned(),
+        Operation::Create,
+        serde_json::to_vec(&body).unwrap(),
+    )
+    .adopting()
+}
+
+/// Deploys on one long-lived connection are one run of the marker lookup
+/// (#4228): a listing that failed is not kept, so the next deploy lists
+/// again; a rule the connection created is found by its marker afterwards,
+/// renamed or not, so it is updated and never created twice.
+#[tokio::test]
+async fn a_connection_keeps_no_failed_listing_and_finds_the_rule_it_created() {
+    let server = MockServer::start().await;
+    let console = GravityZone::default();
+    console
+        .fail_listing
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    Mock::given(method("POST"))
+        .respond_with(console.clone())
+        .mount(&server)
+        .await;
+    let tenant = TenantConfig::new(
+        "bitdefender",
+        "gz",
+        [
+            ("url", format!("{}/api", server.uri())),
+            ("api_key", "$GZ_KEY".to_owned()),
+        ],
+    );
+    let connection = Connection::open(
+        &tenant,
+        &ConnectOptions::default().environment([("GZ_KEY", "gz-secret")]),
+    )
+    .unwrap();
+    let failed = connection
+        .deploy(&gravityzone_adoption("First name"))
+        .await
+        .unwrap_err();
+    assert_eq!(code(&failed), "bitdefender_rule_lookup_failed");
+    let created = connection
+        .deploy(&gravityzone_adoption("First name"))
+        .await
+        .unwrap();
+    let id = created.remote_id.unwrap();
+    let renamed = connection
+        .deploy(&gravityzone_adoption("Second name"))
+        .await
+        .unwrap();
+    assert_eq!(renamed.remote_id.as_deref(), Some(id.as_str()));
+    assert_eq!(
+        *console.methods.lock().unwrap(),
+        [
+            "getCustomRulesList",
+            "getCustomRulesList",
+            "createCustomRule",
+            "updateCustomRule"
+        ]
+    );
+    assert_eq!(console.rules.lock().unwrap().len(), 1);
 }

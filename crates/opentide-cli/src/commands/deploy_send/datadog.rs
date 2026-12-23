@@ -109,7 +109,34 @@ impl Sender<'_, '_> {
         // disable is compiled without the tenant there (RFC §8.2). The rules
         // its `from: signals` queries name are read from deployment state
         // now: a rule created earlier in this run has recorded its id.
-        let ids = recorded_ids(&OsFs, self.workspace.root(), &tenant, rule);
+        // A pull or merge request run reads the inflight id record too: a
+        // rule it created is bound there, not in the shard.
+        let records = self.records();
+        // A record of a named rule that does not read fails the rule with
+        // the state's code: its id is not known to be absent.
+        if let Some(error) = opentide_compile::datadog::unreadable_record(
+            &OsFs,
+            self.workspace.root(),
+            &tenant,
+            rule,
+            records,
+        ) {
+            tracing::error!(
+                uuid = rule.uuid.as_str(),
+                tenant = tenant.as_str(),
+                name = rule.name.as_str(),
+                code = error.code,
+                error = error.message.as_str(),
+                "{}",
+                error.code
+            );
+            let raised = Raised::new(format!(
+                "{}: Rule {} ({}): {}",
+                error.code, rule.uuid, rule.name, error.message
+            ));
+            return Ok(Prep::Report(Box::new((result, raised))));
+        }
+        let ids = recorded_ids(&OsFs, self.workspace.root(), &tenant, rule, records);
         let request = match opentide_connectors::deploy::datadog_request(
             self.compile,
             rule,

@@ -234,6 +234,15 @@ fn a_modifier_moves_a_report_into_another_watchlist() {
             (Some("b"), Some("B".to_owned()))
         ]
     );
+    // A watchlist set empty names none: the report lands in the tenant's.
+    let emptied = modifiers(r#"[{"conditions": {"tenants": ["b"]}, "set": {"watchlist": ""}}]"#);
+    assert_eq!(
+        target(Some("W"), &[]).landings(&tenants, &emptied),
+        [
+            (Some("a"), Some("W".to_owned())),
+            (Some("b"), Some("B".to_owned()))
+        ]
+    );
     // Two rules of one name, one in W, one in the tenant's: apart, until a
     // modifier moves the first into the tenant's watchlist on `b`.
     let rule = |extra: &str| {

@@ -129,6 +129,7 @@ pub(super) fn scope(
     let local = plan::local_scope(fs, &rules_dir, &folder);
     let selecting = args.narrowed();
     let request = opentide_compile::dry_run::Request {
+        records_inflight: false,
         strategies: args.strategies.clone(),
         all: args.all,
         uuids: args.uuids.clone(),

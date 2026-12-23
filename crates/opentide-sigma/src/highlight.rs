@@ -14,14 +14,13 @@ use opentide_highlight::Capture;
 /// `None` for trivia and for a token the spec gives no colour.
 pub(crate) fn capture(token: &SyntaxToken, above: &[K]) -> Option<Capture> {
     let parent = above.last().copied().unwrap_or(K::SOURCE_FILE);
-    if parent == K::ERROR || above.contains(&K::ERROR) {
+    if above.contains(&K::ERROR) {
         return match token.kind() {
             K::WHITESPACE | K::NEWLINE => None,
             _ => Some(Capture::ERROR),
         };
     }
     Some(match token.kind() {
-        K::WHITESPACE | K::NEWLINE | K::EOF => return None,
         K::COMMENT => Capture::COMMENT,
         // A key: a search identifier where `detection` or a filter defines it, any other key a
         // property.
@@ -38,7 +37,6 @@ pub(crate) fn capture(token: &SyntaxToken, above: &[K]) -> Option<Capture> {
         K::PIPE => Capture::PIPE,
         K::QUOTE if parent == K::FIELD_KEY => Capture::VARIABLE,
         K::QUOTE => Capture::STRING,
-        K::NAME if matches!(parent, K::NAME_REF | K::OF_EXPR) => Capture::CONSTANT,
         K::NAME => Capture::CONSTANT,
         K::AND_KW
         | K::OR_KW
@@ -195,5 +193,107 @@ mod tests {
                 .as_slice()
             )
         );
+    }
+
+    #[test]
+    fn an_error_colours_its_tokens_but_not_its_blanks() {
+        assert_eq!(
+            captures("a: b: c d\n"),
+            [
+                ("a", "property"),
+                (":", "punctuation.delimiter"),
+                ("b", "error"),
+                (":", "error"),
+                ("c d", "error"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_number_of_n_of_is_a_keyword() {
+        assert_eq!(
+            captures("detection:\n  condition: 1 of sel*\n").get(4..),
+            Some(
+                [
+                    ("1", "keyword"),
+                    ("of", "keyword"),
+                    ("sel", "constant"),
+                    ("*", "operator"),
+                ]
+                .as_slice()
+            )
+        );
+    }
+
+    #[test]
+    fn comments_properties_blocks_and_quoted_field_keys_have_their_captures() {
+        assert_eq!(
+            captures("# c\na: &x !!str v\nb: *x\nc: |\n  text\n"),
+            [
+                ("# c", "comment"),
+                ("a", "property"),
+                (":", "punctuation.delimiter"),
+                ("&x", "type"),
+                ("!!str", "type"),
+                ("v", "string"),
+                ("b", "property"),
+                (":", "punctuation.delimiter"),
+                ("*x", "type"),
+                ("c", "property"),
+                (":", "punctuation.delimiter"),
+                ("|", "operator"),
+                ("  text", "string"),
+            ]
+        );
+        assert_eq!(
+            captures(
+                "detection:\n  sel:\n    'Image|endswith': x\n  condition: sel | count() > 5\n"
+            )
+            .get(4..),
+            Some(
+                [
+                    ("'", "variable"),
+                    ("Image", "variable"),
+                    ("|", "operator.pipe"),
+                    ("endswith", "function"),
+                    ("'", "variable"),
+                    (":", "punctuation.delimiter"),
+                    ("x", "string"),
+                    ("condition", "property"),
+                    (":", "punctuation.delimiter"),
+                    ("sel", "constant"),
+                    ("|", "operator.pipe"),
+                    ("count", "function.builtin"),
+                    ("(", "punctuation.bracket"),
+                    (")", "punctuation.bracket"),
+                    (">", "operator"),
+                    ("5", "number"),
+                ]
+                .as_slice()
+            )
+        );
+    }
+
+    #[test]
+    fn an_error_token_is_an_error_wherever_it_sits() {
+        use crate::syntax::SyntaxKind as K;
+        use opentide_highlight::Capture;
+        // The parser puts these in an `ERROR` node; the capture says so on its own too.
+        for (source, kind) in [
+            ("? a\n", K::QUESTION),
+            ("detection:\n  condition: $\n", K::COND_JUNK),
+            ("\ta: b\n", K::ERROR_TOKEN),
+        ] {
+            let (root, _) = crate::parser::parse(source);
+            let token = root
+                .descendants_with_tokens()
+                .filter_map(rowan::NodeOrToken::into_token)
+                .find(|t| t.kind() == kind);
+            assert_eq!(
+                token.and_then(|t| super::capture(&t, &[K::SOURCE_FILE, K::DOCUMENT])),
+                Some(Capture::ERROR),
+                "{source:?}"
+            );
+        }
     }
 }

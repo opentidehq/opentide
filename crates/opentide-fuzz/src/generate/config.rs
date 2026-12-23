@@ -176,7 +176,18 @@ fn setup(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
         "harfanglab" => {
             entries.push(("url", Json::Str(draw.url())));
             entries.push(("api_token", secret(draw, "HARFANGLAB_API_TOKEN")));
-            entries.push(("source_id", Json::Str(draw.slug())));
+            // #4207: a source of one kind, or of each. A valid configuration resolves without a
+            // finding, so it sets neither nothing (`missing_field`) nor the deprecated
+            // `source_id` (`harfanglab_source_id_deprecated`, a warning): the schema's and the
+            // compiler's tests hold those.
+            let keys: &[&str] = choose!(*draw;
+                3 => &["sigma_source_id"],
+                2 => &["yara_source_id"],
+                else 3 => &["sigma_source_id", "yara_source_id"],
+            );
+            for key in keys {
+                entries.push((*key, Json::Str(draw.slug())));
+            }
         }
         "carbon_black_cloud" => {
             entries.push(("url", secret(draw, "CBC_URL")));
@@ -610,7 +621,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("config.rs"),
-            0xabc5_8f42_bfa9_3827,
+            0x827a_62c4_1e6c_9e7b,
             |written| {
                 for seed in 0..3_000 {
                     let data = seeded(seed);

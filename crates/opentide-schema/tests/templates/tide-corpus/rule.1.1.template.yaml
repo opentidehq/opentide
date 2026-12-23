@@ -411,6 +411,7 @@ configurations:
       #logsource:
         #category: 
         #product: 
+        #service: 
       #selections:
         #- name: 
           #field: 
@@ -418,6 +419,7 @@ configurations:
             #- 
           #modifiers:
             #- 
+          #group: 
       #condition: 
       #false_positives:
         #- 
@@ -427,7 +429,8 @@ configurations:
       #meta:
         #context:
           #- 
-        #os: 
+        #os:
+          #- 
         #arch:
           #- 
         #score: 

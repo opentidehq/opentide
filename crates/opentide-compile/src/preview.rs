@@ -212,7 +212,7 @@ fn tenant_keys(platform: PlatformId) -> &'static [&'static str] {
     match platform {
         PlatformId::SentinelOne => &["url", "site_id"],
         PlatformId::Crowdstrike => &["api", "customer_id"],
-        PlatformId::Harfanglab => &["url", "source_id"],
+        PlatformId::Harfanglab => &["url", "sigma_source_id", "yara_source_id"],
         PlatformId::Splunk => &["url", "port", "app"],
         PlatformId::CarbonBlackCloud => &["url", "org_key", "watchlist"],
         // Defender's requests carry no `setup` value; the others are not
@@ -682,7 +682,9 @@ fn no_body(cx: &Context<'_>, platform: PlatformId, rule: &Rule, known: Option<&s
     match strategy_of(cx, platform, rule) {
         Some(StatusStrategy::Deletion) => true,
         Some(StatusStrategy::Disablement) => {
-            platform.spec().external_id.is_stored() && known.is_none()
+            platform.spec().external_id.is_stored()
+                && !crate::plan::keeps_no_id(platform.as_str(), rule.block(platform.as_str()))
+                && known.is_none()
         }
         _ => false,
     }

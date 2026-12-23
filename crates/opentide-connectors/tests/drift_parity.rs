@@ -78,6 +78,7 @@ fn cases(platform: &str) -> Vec<Case> {
             let expected = read(&dir.join(format!("expected/{name}.json")));
             Case {
                 request: AuditRequest {
+                    uuid: None,
                     rule_id: "id".into(),
                     expect: Expect::Present,
                     disabled,
@@ -271,8 +272,8 @@ fn harfanglab_drift_is_the_deploys_check_and_explains_it() {
         "harfanglab",
         |request, held| harfanglab::audit_held(request, Some(held)),
         |request, held| {
-            let (_, rule) = harfanglab::expectation(&request.body).unwrap();
-            !harfanglab::unchanged(held, &resolve_placeholders(&rule, held))
+            let (kind, rule) = harfanglab::expectation(&request.body).unwrap();
+            !harfanglab::unchanged(kind, held, &resolve_placeholders(&rule, held))
         },
     );
 }
@@ -437,6 +438,7 @@ fn sysdig_drift_is_the_deploys_check_and_explains_it() {
         let disabled = option("disabled") == Some(&Json::Bool(true));
         let absent = option("expect") == Some(&Json::Str("absent".into()));
         let request = AuditRequest {
+            uuid: None,
             rule_id: "4242".into(),
             expect: if absent {
                 Expect::Absent

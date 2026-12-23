@@ -53,6 +53,7 @@ fn with(json: &Json, path: &str, value: Json) -> Json {
 fn audit(platform: &str, held: &Json) -> Audit {
     let compiled = read(&root().join(platform).join("compiled.json"));
     let request = AuditRequest {
+        uuid: None,
         rule_id: "id".into(),
         expect: Expect::Present,
         disabled: false,
@@ -348,7 +349,10 @@ fn a_path_the_fixtures_name_is_mapped_exactly_when_the_table_says() {
                             "priority",
                             "sub_query",
                             "signature",
-                            "condition"
+                            "condition",
+                            "action",
+                            "maturity",
+                            "confidence"
                         ]
                         .contains(&field.id),
                         "{name}: {path} finds {}",
@@ -475,6 +479,7 @@ fn the_two_sysdig_paths_the_body_does_not_carry_are_the_documented_exceptions() 
     let rule = case.get("rule").unwrap();
     let compiled = read(&root().join("sysdig/compiled.json"));
     let request = AuditRequest {
+        uuid: None,
         rule_id: "4242".into(),
         expect: Expect::Present,
         disabled: true,

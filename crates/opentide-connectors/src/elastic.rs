@@ -2326,6 +2326,8 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     seconds: crate::drift::no_seconds,
     sets: &[],
     trim_end: false,
+    final_newlines: &[],
+    kept: &[],
     // What an action or a response action carries (a webhook body, an email,
     // a command) is the tenant's; a report says only that it changed.
     secrets: &["actions[].params", "response_actions[].params"],
@@ -5065,6 +5067,7 @@ mod tests {
     /// rule Kibana holds (`held`): its state, and the paths it names.
     fn audited(sent: &str, held: &str) -> (crate::connector::AuditState, Vec<String>) {
         let request = crate::connector::AuditRequest {
+            uuid: None,
             rule_id: "r".into(),
             expect: crate::connector::Expect::Present,
             disabled: false,

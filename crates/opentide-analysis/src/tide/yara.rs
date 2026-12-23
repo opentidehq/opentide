@@ -33,7 +33,7 @@ use opentide_core::tree::{Node, NodeRef, Value};
 use opentide_core::yara::escape_string as escape;
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, codes};
 use opentide_schema::objects::platform::harfanglab::yara::{
-    OS_FILE_CONTEXT, derived_rule_name, rule_name_problem,
+    derived_rule_name, file_context, rule_name_problem,
 };
 
 /// harfanglab-1.0 `SCORE_OVERRIDE_MAP`.
@@ -612,16 +612,37 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
         let (text, map, _) = s.into_parts();
         Some((text, map))
     };
-    let (strings, strings_map) = body("strings")?;
+    let doc = document(source);
+    // `strings` is optional (harfanglab-1.0 1.14, #4222): absent or null, the rule has no
+    // section, as deploy writes it. A value read otherwise than in place (an alias) is the
+    // loader's text, mapped to where the value is written.
+    let strings_p = ["configurations", "harfanglab", "yara", "strings"];
+    let strings_value = doc
+        .as_ref()
+        .and_then(|doc| value_at(doc.node(), &strings_p))
+        .map(|node| (node.value(), node.as_str().map(str::to_owned)));
+    let strings = match strings_value {
+        Some((Value::Null, _)) => None,
+        Some((_, Some(text))) => body("strings").or_else(|| {
+            let key = find(keys, &strings_p)?;
+            let at = key.scalar.unwrap_or(key.key_start);
+            Some((text.clone(), vec![at; text.len()]))
+        }),
+        _ => body("strings"),
+    };
     let (condition, condition_map) = body("condition")?;
-    if section_header(&strings).is_some() || section_header(&condition).is_some() {
+    if strings
+        .as_ref()
+        .is_some_and(|(text, _)| section_header(text).is_some())
+        || section_header(&condition).is_some()
+    {
         return None;
     }
     let yara_path = path(&block);
     let mut rule = Assembly {
         source,
         keys,
-        doc: document(source),
+        doc,
         host: yara_key.key_start,
         b: Builder {
             core: parts::Builder::new(),
@@ -633,7 +654,10 @@ pub(crate) fn decomposed_injection(source: &str, keys: &[YamlKey]) -> Option<Inj
     rule.meta_identity();
     rule.meta_lists();
     rule.meta_scoring();
-    rule.bodies(&[(&strings, &strings_map), (&condition, &condition_map)]);
+    rule.bodies(
+        strings.as_ref().map(|(text, map)| (text, map)),
+        (&condition, &condition_map),
+    );
     let Builder { core, items } = rule.b;
     // `inner` and `host_map`: one map entry per byte of the text
     // (`parts::Builder::into_parts`, proved).
@@ -854,28 +878,41 @@ impl Assembly<'_> {
                 ";",
             );
         }
-        let os = self.scalar(&["configurations", "harfanglab", "yara", "meta", "os"]);
-        let os_text = os.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
+        // `meta.os`: one system, or a list of them (harfanglab-1.0 1.14, #4222).
+        let os_path = meta_field("os");
+        let os_items = self.items(&strs(&os_path));
+        let os = self.scalar(&strs(&os_path));
+        let os_names: Vec<&str> = if os_items.is_empty() {
+            os.iter().map(|(text, _)| text.as_str()).collect()
+        } else {
+            os_items.iter().map(|item| item.text.as_str()).collect()
+        };
+        let file = file_context(&os_names);
         let context_path = meta_field("context");
         let contexts: Vec<Item> = self
             .items(&strs(&context_path))
             .into_iter()
             .map(|item| {
-                match OS_FILE_CONTEXT.iter().find(|(o, _)| *o == os_text) {
-                    // Deploy writes `file` as the os's file context.
-                    Some((_, file)) if item.text == "file" => Item {
-                        text: file.to_string(),
+                // Deploy writes `file` as each system's file context, in order.
+                if item.text == "file" && file != "file" {
+                    Item {
+                        text: file.clone(),
                         map: vec![item.start; file.len()],
                         ..item
-                    },
-                    _ => item,
+                    }
+                } else {
+                    item
                 }
             })
             .collect();
         if !contexts.is_empty() {
             self.joined("context", &strs(&context_path), &contexts, ",");
         }
-        self.verbatim("os", &strs(&meta_field("os")), os);
+        if os_items.is_empty() {
+            self.verbatim("os", &strs(&os_path), os);
+        } else {
+            self.joined("os", &strs(&os_path), &os_items, ",");
+        }
         let arch_path = meta_field("arch");
         let arch_items = self.items(&strs(&arch_path));
         if !arch_items.is_empty() {
@@ -895,6 +932,15 @@ impl Assembly<'_> {
     fn meta_scoring(&mut self) {
         let (source, keys) = (self.source, self.keys);
         let score_path = meta_field("score");
+        // A number is written as it is (harfanglab-1.0 1.14, #4222); a word by the table.
+        let number = self
+            .doc
+            .as_ref()
+            .and_then(|doc| value_at(doc.node(), &strs(&score_path)))
+            .and_then(|node| match node.value() {
+                Value::Int(number) => Some(number.to_string()),
+                _ => None,
+            });
         let score = self
             .scalar(&strs(&score_path))
             .and_then(|(s, _)| score_of(&s))
@@ -905,6 +951,7 @@ impl Assembly<'_> {
             })
             .unwrap_or("50");
         let at = self.host_of(&strs(&score_path));
+        let score = number.as_deref().unwrap_or(score);
         self.b
             .synthetic(&format!("        score = {score}\n"), at, &score_path);
         let confidence_path = ["configurations", "harfanglab", "confidence"];
@@ -917,22 +964,32 @@ impl Assembly<'_> {
         );
     }
 
-    /// The `strings:` and `condition:` sections, then the closing brace;
-    /// `bodies` are the strings' and the condition's text and source map.
-    fn bodies(&mut self, bodies: &[(&String, &Vec<usize>); 2]) {
+    /// The `strings:` section when the block has `strings`, the `condition:`
+    /// section, then the closing brace; each body is its text and source map.
+    fn bodies(
+        &mut self,
+        strings: Option<(&String, &Vec<usize>)>,
+        condition: (&String, &Vec<usize>),
+    ) {
         let strings_p = ["configurations", "harfanglab", "yara", "strings"];
         let condition_p = ["configurations", "harfanglab", "yara", "condition"];
         let strings_path = path(&strings_p);
         let condition_path = path(&condition_p);
         let strings_at = self.host_of(&strings_p);
         let condition_at = self.host_of(&condition_p);
-        self.b
-            .synthetic("    strings:\n", strings_at, &strings_path);
+        if strings.is_some() {
+            self.b
+                .synthetic("    strings:\n", strings_at, &strings_path);
+        } else {
+            self.b
+                .synthetic("    condition:\n", condition_at, &condition_path);
+        }
         // `condition:` closes the strings: an unclosed hex string is found there.
-        for ((text, map), (field, at, header)) in bodies.iter().zip([
-            (&strings_path, strings_at, Some("    condition:\n")),
-            (&condition_path, condition_at, None),
-        ]) {
+        let sections = strings
+            .map(|body| (body, (&strings_path, strings_at, Some("    condition:\n"))))
+            .into_iter()
+            .chain([(condition, (&condition_path, condition_at, None))]);
+        for ((text, map), (field, at, header)) in sections {
             let (text, map) = stripped(text, map);
             let mut offset = 0;
             for line in text.split('\n') {
@@ -1126,6 +1183,22 @@ mod tests {
             missing.is_empty(),
             "keywords the catalog lacks: {missing:?}"
         );
+    }
+
+    /// The model's HarfangLab scan contexts (copied, as the modules are) are the
+    /// HarfangLab profile's `context_values` (#4211).
+    #[test]
+    fn the_model_knows_the_catalog_s_harfanglab_contexts() {
+        use opentide_schema::objects::platform::harfanglab::yara::HARFANGLAB_CONTEXTS;
+        use opentide_yara::catalog::Catalog;
+        let model: std::collections::BTreeSet<&str> = HARFANGLAB_CONTEXTS.iter().copied().collect();
+        let catalog: std::collections::BTreeSet<&str> = Catalog::cached().profiles["harfanglab"]
+            .context_values
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(model, catalog);
+        assert_eq!(model.len(), HARFANGLAB_CONTEXTS.len());
     }
 
     #[test]

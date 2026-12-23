@@ -1638,6 +1638,8 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     seconds: crate::drift::no_seconds,
     sets: &["tags"],
     trim_end: false,
+    final_newlines: &[],
+    kept: &[],
     secrets: &[],
 };
 
@@ -2078,6 +2080,7 @@ mod tests {
 
     fn audit_request(body: Json, expect: Expect, disabled: bool) -> AuditRequest {
         AuditRequest {
+            uuid: None,
             rule_id: "u-1".into(),
             expect,
             disabled,

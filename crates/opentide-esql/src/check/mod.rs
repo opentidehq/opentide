@@ -176,6 +176,8 @@ fn node_diagnostics(
                 range(source, span_of(node)),
             ));
         }
+    } else if kind == K::INDEX_PATTERN {
+        diagnostics.extend(index_characters(node, source));
     } else if kind == K::QUALIFIED_INTERVAL {
         // The number; the unit after it.
         let value = node
@@ -190,6 +192,73 @@ fn node_diagnostics(
             ));
         }
     }
+}
+
+/// An index `FROM` or `TS` reads whose name has a character Elasticsearch
+/// refuses in one, an error when it parses the query (#4329). A quoted source
+/// may list several names. A name on a remote cluster and one a `-` leaves out
+/// are not checked: Elasticsearch may take either.
+fn index_characters(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
+    // Most names have none: read the text before the tree.
+    if !text_of(node, source)
+        .trim_matches('"')
+        .contains(is_refused_in_index)
+    {
+        return None;
+    }
+    if !node
+        .parent()
+        .is_some_and(|p| matches!(p.kind(), K::FROM_COMMAND | K::TS_COMMAND))
+        || node.children().any(|c| c.kind() == K::CLUSTER)
+    {
+        return None;
+    }
+    let name = node.children().find(|c| c.kind() == K::INDEX_NAME)?;
+    let raw = text_of(&name, source);
+    let refused = if raw.starts_with('"') {
+        let value = string_value(raw)?;
+        let mut depth = 0_usize;
+        value
+            // A comma in a date math format separates no names.
+            .split(|c| {
+                match c {
+                    '{' => depth += 1,
+                    '}' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                c == ',' && depth == 0
+            })
+            .find_map(refused_character)
+    } else {
+        refused_character(raw)
+    }?;
+    Some(Diagnostic::error(
+        codes::ESQL_PARSE_ERROR,
+        format!(
+            "an index name cannot contain `{refused}`; Elasticsearch refuses `\\`, `/`, `?`, `\"`, `<`, `>`, `|`, a space and a comma in one, and takes a date math name as `<logs-{{now/d}}>`"
+        ),
+        range(source, span_of(&name)),
+    ))
+}
+
+/// The first character of `name` Elasticsearch refuses in an index name (`*`
+/// is a wildcard here), if it has one. `None` for a date math name,
+/// `<logs-{now/d}>`, a remote one, `cluster:logs`, one left out, `-logs`, and
+/// for the spaces around a name.
+fn refused_character(name: &str) -> Option<char> {
+    let name = name.trim();
+    // `logs::data` reads one of the index's stores.
+    let name = name.split_once("::").map_or(name, |(index, _)| index);
+    let date_math = name.starts_with('<') && name.ends_with('>');
+    if date_math || name.starts_with('-') || name.contains(':') {
+        return None;
+    }
+    name.chars().find(|&c| is_refused_in_index(c))
+}
+
+/// Whether Elasticsearch refuses `c` in an index name.
+fn is_refused_in_index(c: char) -> bool {
+    matches!(c, '\\' | '/' | '?' | '"' | '<' | '>' | '|' | ' ' | ',')
 }
 
 /// `root` and the nodes below it in document order, but not the insides of
@@ -1577,9 +1646,9 @@ fn metadata_id_advisory(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
 pub(crate) struct Walked {
     /// The nodes the checks see, as [`named_nodes`] gives them.
     pub(crate) named: Vec<SyntaxNode>,
-    /// The tree-sitter tree's leaves in document order, as the highlight
-    /// read them ([`tree_children`](gates::tree_children) down to a node
-    /// with none): tokens, comments, one-token nodes and empty nodes.
+    /// What the highlight reads, in document order: tokens, comments and
+    /// one-token nodes. No other node has a capture ([`capture`](crate::highlight::capture)),
+    /// an empty one included.
     pub(crate) leaves: Vec<SyntaxElement>,
 }
 
@@ -1593,21 +1662,10 @@ thread_local! {
 
 /// Visits each element of `root` once, in preorder. The elements below a
 /// one-token node (`tree::is_leaf`) are visited but taken by neither the
-/// checks nor the highlight, as neither walk it replaces read there. The
-/// root is never read in place. A node is a leaf of the highlight when none of its children is
-/// listed: whitespace is not, and a `WITH {…}` (`NamedParameters`) child
-/// lists its own children in its place, so it is never a leaf itself.
+/// checks nor the highlight, as neither walk it replaces read there.
 pub(crate) fn walk(root: &SyntaxNode) -> Walked {
-    /// An open node: its depth, its place among the leaves while no child is
-    /// listed, and whether it is a `NamedParameters` read in place.
-    struct Open {
-        depth: usize,
-        leaf_at: Option<usize>,
-        in_place: bool,
-    }
     let mut named = Vec::new();
-    let mut leaves: Vec<Option<SyntaxElement>> = Vec::new();
-    let mut open: Vec<Open> = Vec::new();
+    let mut leaves: Vec<SyntaxElement> = Vec::new();
     // The depth of the one-token node being skipped.
     let mut skipping: Option<usize> = None;
     opentide_parse::walk_once(root, |element, depth| {
@@ -1619,52 +1677,20 @@ pub(crate) fn walk(root: &SyntaxNode) -> Walked {
             }
             skipping = None;
         }
-        while open.last().is_some_and(|o| o.depth >= depth) {
-            open.pop();
-        }
-        let listed = match &element {
-            NodeOrToken::Token(t) => t.kind() != K::WHITESPACE,
-            NodeOrToken::Node(_) => true,
-        };
-        // The child is listed by the nearest node not read in place: a
-        // listed child makes it no leaf.
-        let in_place = depth > 0
-            && matches!(&element, NodeOrToken::Node(n) if n.kind() == K::NAMED_PARAMETERS)
-            && !open.last().is_some_and(|o| o.in_place);
-        if listed
-            && !in_place
-            && let Some(parent) = open.iter_mut().rev().find(|o| !o.in_place)
-            && let Some(at) = parent.leaf_at.take()
-        {
-            leaves[at] = None;
-        }
         match element {
             NodeOrToken::Token(token) => {
-                if listed {
-                    leaves.push(Some(NodeOrToken::Token(token)));
+                if token.kind() != K::WHITESPACE {
+                    leaves.push(NodeOrToken::Token(token));
                 }
             }
             NodeOrToken::Node(node) => {
-                let one_token = tree::is_leaf(node.kind());
-                let leaf_at = (!in_place).then(|| {
-                    leaves.push(Some(NodeOrToken::Node(node.clone())));
-                    leaves.len() - 1
-                });
-                if one_token {
+                if tree::is_leaf(node.kind()) {
+                    leaves.push(NodeOrToken::Node(node.clone()));
                     skipping = Some(depth);
-                } else {
-                    open.push(Open {
-                        depth,
-                        leaf_at,
-                        in_place,
-                    });
                 }
                 named.push(node);
             }
         }
     });
-    Walked {
-        named,
-        leaves: leaves.into_iter().flatten().collect(),
-    }
+    Walked { named, leaves }
 }

@@ -22,7 +22,7 @@ use opentide_cli::env::Env;
 use opentide_cli::json::{Json, Object};
 use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const PROJECT: &str = "acme-secops";
@@ -95,6 +95,18 @@ async fn mount_token(server: &MockServer) {
                 serde_json::json!({"access_token": "ya29.test", "expires_in": 3600}),
             ),
         )
+        .mount(server)
+        .await;
+}
+
+/// The instance's rules, listed for the lookup by opentide marker (#4233)
+/// a rule with no recorded id makes before its create: none carries it.
+async fn mount_listing(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/{}/rules", resource())))
+        .and(query_param("view", "FULL"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"rules": []})))
+        .expect(1)
         .mount(server)
         .await;
 }
@@ -218,6 +230,7 @@ fn a_created_rule_records_its_id_in_deployment_state() {
     let server = runtime.block_on(async {
         let server = MockServer::start().await;
         mount_token(&server).await;
+        mount_listing(&server).await;
         mount_verify(
             &server,
             serde_json::json!({"success": true, "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]}),
@@ -261,6 +274,7 @@ fn a_created_rule_whose_run_state_fails_is_recorded_and_fails() {
     let server = runtime.block_on(async {
         let server = MockServer::start().await;
         mount_token(&server).await;
+        mount_listing(&server).await;
         mount_verify(
             &server,
             serde_json::json!({"success": true, "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]}),
@@ -325,6 +339,7 @@ fn a_tenant_failure_after_the_create_records_the_created_id() {
     let server = runtime.block_on(async {
         let server = MockServer::start().await;
         mount_token(&server).await;
+        mount_listing(&server).await;
         mount_verify(
             &server,
             serde_json::json!({"success": true, "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]}),
@@ -500,8 +515,20 @@ fn a_removed_rule_google_no_longer_has_is_skipped_and_forgotten() {
                 .mount(&server)
                 .await;
             let reads = u64::from(list.is_some());
+            // A rule confirmed gone is looked up by its marker (row 3b),
+            // over the listing's own read: none carries it.
             Mock::given(method("GET"))
                 .and(path(format!("/v1/{}/rules", resource())))
+                .and(query_param("view", "FULL"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({"rules": []})),
+                )
+                .expect(u64::from(deleted))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(format!("/v1/{}/rules", resource())))
+                .and(query_param_is_missing("view"))
                 .respond_with(list.unwrap_or_else(|| ResponseTemplate::new(500)))
                 .expect(reads)
                 .mount(&server)
@@ -553,6 +580,7 @@ fn a_rule_google_refuses_fails_with_the_compile_error() {
     let server = runtime.block_on(async {
         let server = MockServer::start().await;
         mount_token(&server).await;
+        mount_listing(&server).await;
         mount_verify(
             &server,
             serde_json::json!({"compilationDiagnostics": [{
@@ -657,6 +685,7 @@ fn a_tenant_refusing_the_token_on_a_rule_stops_and_is_not_deployed() {
     let server = runtime.block_on(async {
         let server = MockServer::start().await;
         mount_token(&server).await;
+        mount_listing(&server).await;
         mount_verify(
             &server,
             serde_json::json!({"success": true, "allowedRunFrequencies": ["LIVE", "HOURLY", "DAILY"]}),

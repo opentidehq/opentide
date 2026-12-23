@@ -57,7 +57,7 @@ fn pr(number: u64) -> Change {
 #[test]
 fn every_valid_fixture_loads_and_renders_back_byte_for_byte() {
     let valid = fixtures("valid");
-    assert_eq!(valid.len(), 3);
+    assert_eq!(valid.len(), 4);
     for (name, text) in valid {
         let fs = MemoryFs::new();
         put(&fs, &name, &text);
@@ -127,6 +127,13 @@ fn expected(name: &str) -> (&'static str, &'static str) {
             "deployment_state_uuid_mismatch",
         ),
         "unsupported-platform.json" => (valid, "deployment_state_platform"),
+        // Checked under the derived fixture's name (deployment-state 1.25).
+        "derived-duplicates-unsorted.json"
+        | "derived-duplicates-bound.json"
+        | "derived-displaced.json" => (
+            "00000000-0000-4000-8003-000000000044.json",
+            "deployment_state_shape",
+        ),
         _ => (valid, "deployment_state_shape"),
     }
 }
@@ -134,7 +141,7 @@ fn expected(name: &str) -> (&'static str, &'static str) {
 #[test]
 fn every_invalid_fixture_fails_with_its_code_and_names_the_file() {
     let invalid = fixtures("invalid");
-    assert_eq!(invalid.len(), 17);
+    assert_eq!(invalid.len(), 20);
     for (name, text) in invalid {
         let (file, code) = expected(&name);
         let fs = MemoryFs::new();
@@ -457,25 +464,50 @@ fn displaced_and_duplicates_render_when_they_hold_something() {
 }
 
 #[test]
-fn displaced_and_duplicates_take_only_the_platforms_that_keep_an_id() {
-    for name in ["displaced", "duplicates"] {
-        for platform in [
-            "splunk",
-            "sentinel",
-            "elastic",
-            "microsoft_defender",
-            "harfanglab",
+fn displaced_takes_only_the_platforms_that_keep_an_id_and_duplicates_every_one() {
+    const DERIVED: [&str; 5] = [
+        "splunk",
+        "sentinel",
+        "elastic",
+        "microsoft_defender",
+        "carbon_black_cloud",
+    ];
+    for platform in DERIVED {
+        let error = read(&record_text(|d| {
+            d["displaced"] = json!({platform: {"t": ["x"]}});
+        }))
+        .expect_err(platform);
+        assert_eq!(error.code, "deployment_state_shape", "displaced {platform}");
+        assert!(error.message.contains("keeps no id"), "{error}");
+        // A derived address a later run replaced is listed under
+        // `duplicates` (deployment-state 1.25): sorted, distinct, non-blank.
+        let record = read(&record_text(|d| {
+            d["duplicates"] = json!({platform: {"t": ["a b", "x"]}});
+        }))
+        .expect(platform);
+        assert_eq!(
+            record.duplicates[platform]["t"],
+            [json!("a b"), json!("x")],
+            "{platform}"
+        );
+        for (list, says) in [
+            (json!(["x", "a"]), "out of order"),
+            (json!(["x", "x"]), "repeats an id"),
+            (json!([" "]), "blank address"),
+            (json!([]), "empty list"),
         ] {
             let error = read(&record_text(|d| {
-                d[name] = json!({platform: {"t": ["x"]}});
+                d["duplicates"] = json!({platform: {"t": list.clone()}});
             }))
             .expect_err(platform);
-            assert_eq!(error.code, "deployment_state_shape", "{name} {platform}");
-            assert!(error.message.contains("keeps no id"), "{error}");
+            assert!(error.message.contains(says), "{platform} {list}: {error}");
         }
+    }
+    for name in ["displaced", "duplicates"] {
         for platform in [
             "sentinel_one",
             "crowdstrike",
+            "harfanglab",
             "bitdefender",
             "graylog",
             "exabeam",
@@ -500,7 +532,8 @@ fn displaced_and_duplicates_take_only_the_platforms_that_keep_an_id() {
             }
         }
     }
-    // The writers refuse such a platform, and change nothing.
+    // The writer refuses `displaced` on a derived platform, and changes
+    // nothing; `duplicates` it takes.
     let mut record = read(&record_text(|_| {})).expect("reads");
     let before = record.clone();
     assert_eq!(
@@ -510,17 +543,13 @@ fn displaced_and_duplicates_take_only_the_platforms_that_keep_an_id() {
             .code,
         "deployment_state_shape"
     );
-    assert_eq!(
-        record
-            .set_duplicates("splunk", "t", vec![json!("a")])
-            .expect_err("derived")
-            .code,
-        "deployment_state_shape"
-    );
     assert_eq!(record, before);
-    // A record that holds one directly is not written.
     record
-        .duplicates
+        .set_duplicates("splunk", "t", vec![json!("a")])
+        .expect("derived duplicates");
+    // A record that holds a displaced one directly is not written.
+    record
+        .displaced
         .entry("splunk".into())
         .or_default()
         .insert("t".into(), vec![json!("a")]);
@@ -1264,13 +1293,32 @@ fn save_writes_what_load_reads_back_and_refuses_the_rest_before_writing() {
             }),
         ),
         (
+            "a derived duplicate the record binds",
+            Box::new(|r| {
+                let bound = r.get("elastic", "t").map(str::to_owned);
+                let address = bound.unwrap_or_else(|| "x".to_owned());
+                r.platforms
+                    .entry("elastic".into())
+                    .or_default()
+                    .insert("t".into(), address.clone());
+                r.changes
+                    .entry("elastic".into())
+                    .or_default()
+                    .insert("t".into(), vec![pr(41)]);
+                r.duplicates
+                    .entry("elastic".into())
+                    .or_default()
+                    .insert("t".into(), vec![json!(address)]);
+            }),
+        ),
+        (
             "displaced on a derived platform",
             Box::new(|r| put_displaced(r, "splunk", vec![json!("a")])),
         ),
         (
-            "duplicates on a derived platform",
+            "displaced on a derived platform",
             Box::new(|r| {
-                r.duplicates
+                r.displaced
                     .entry("elastic".into())
                     .or_default()
                     .insert("t".into(), vec![json!("a")]);
@@ -1346,4 +1394,202 @@ fn save_writes_what_load_reads_back_and_refuses_the_rest_before_writing() {
         assert!(!record.exists, "{what}");
         assert!(record.render().is_err(), "{what}");
     }
+}
+
+/// A Sysdig binding of *id*, recording *policies* and nothing else.
+fn sysdig_bound(id: &str, policies: Vec<i64>) -> sysdig::SysdigBinding {
+    sysdig::SysdigBinding::new(
+        id,
+        sysdig::Recorded {
+            name: "Rule".to_owned(),
+            policies,
+            replaces: None,
+            tuning: false,
+        },
+    )
+}
+
+/// The binding a run sees: the shard's; the record's only when the run
+/// records and the shard has none, for an id and a whole Sysdig binding.
+#[test]
+fn a_run_sees_the_shards_binding_then_the_records_when_it_records() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+    record
+        .bind("sentinel_one", "lab", &ExternalId::Int(41), pr(9))
+        .unwrap();
+    record
+        .bind_sysdig("lab", &sysdig_bound("10", vec![3]), pr(9))
+        .unwrap();
+    record.save(&fs).unwrap();
+    let seen = |platform, records| seen_id(&fs, ws, UUID, platform, "lab", records).unwrap();
+    assert_eq!(seen("sentinel_one", true).as_deref(), Some("41"));
+    assert_eq!(seen("sentinel_one", false), None);
+    assert_eq!(seen("crowdstrike", true), None);
+    let sysdig = |records| seen_sysdig(&fs, ws, UUID, "lab", records).unwrap();
+    assert_eq!(sysdig(true), Some(sysdig_bound("10", vec![3])));
+    assert_eq!(sysdig(false), None);
+    // The shard's binding wins, whole: the record's policies are not mixed in.
+    let mut shard = Shard::load(&fs, ws, UUID).unwrap();
+    shard
+        .set("sentinel_one", "lab", &ExternalId::Int(7))
+        .unwrap();
+    shard
+        .set_sysdig("lab", &sysdig_bound("20", vec![]))
+        .unwrap();
+    shard.save(&fs).unwrap();
+    assert_eq!(seen("sentinel_one", true).as_deref(), Some("7"));
+    assert_eq!(seen("sentinel_one", false).as_deref(), Some("7"));
+    assert_eq!(sysdig(true), Some(sysdig_bound("20", vec![])));
+}
+
+/// A run that records sees the record's Sysdig binding over the shard's where
+/// it replaces the shard's id (a kept rename's new rule), and only then.
+#[test]
+fn a_record_that_replaces_the_shards_sysdig_rule_wins_for_a_run_that_records() {
+    let replacing = |replaced: Option<&str>| {
+        let mut binding = sysdig_bound("43", vec![3]);
+        binding.recorded.replaces = replaced.map(|id| sysdig::Replaced::new(id, "Old"));
+        binding
+    };
+    let committed = sysdig_bound("42", vec![7]);
+    for (replaced, record_wins) in [(Some("42"), true), (Some("41"), false), (None, false)] {
+        let fs = MemoryFs::new();
+        let ws = Path::new(WS);
+        let mut shard = Shard::load(&fs, ws, UUID).unwrap();
+        shard.set_sysdig("lab", &committed).unwrap();
+        shard.save(&fs).unwrap();
+        let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+        record
+            .bind_sysdig("lab", &replacing(replaced), pr(9))
+            .unwrap();
+        record.save(&fs).unwrap();
+        let (binding, id) = if record_wins {
+            (replacing(replaced), "43")
+        } else {
+            (committed.clone(), "42")
+        };
+        let seen = |records| seen_sysdig(&fs, ws, UUID, "lab", records).unwrap();
+        let seen_as = |records| seen_id(&fs, ws, UUID, "sysdig", "lab", records).unwrap();
+        assert_eq!(seen(true), Some(binding), "{replaced:?}");
+        assert_eq!(seen_as(true).as_deref(), Some(id), "{replaced:?}");
+        assert_eq!(seen(false), Some(committed.clone()), "{replaced:?}");
+        assert_eq!(seen_as(false).as_deref(), Some("42"), "{replaced:?}");
+    }
+}
+
+/// A run that records reads the record first: one that does not read is an
+/// error even where the shard binds the tenant. A run that does not record
+/// never reads it.
+#[test]
+fn an_unreadable_record_is_an_error_only_for_a_run_that_records() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut shard = Shard::load(&fs, ws, UUID).unwrap();
+    shard
+        .set("sentinel_one", "lab", &ExternalId::Int(7))
+        .unwrap();
+    shard.save(&fs).unwrap();
+    put(&fs, &format!("{UUID}.json"), "{ not json");
+    assert!(seen_id(&fs, ws, UUID, "sentinel_one", "lab", true).is_err());
+    assert!(seen_sysdig(&fs, ws, UUID, "lab", true).is_err());
+    assert_eq!(
+        seen_id(&fs, ws, UUID, "sentinel_one", "lab", false)
+            .unwrap()
+            .as_deref(),
+        Some("7")
+    );
+    assert!(seen_sysdig(&fs, ws, UUID, "lab", false).unwrap().is_none());
+}
+
+/// A record's Sysdig binding says whether it names a tuning (sysdig-1.1,
+/// line 591); a `duplicates` entry is no binding, whatever it says, and no
+/// other platform's binding is one.
+#[test]
+fn record_bindings_flag_a_sysdig_tuning_binding_only() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+    record
+        .bind("sentinel_one", "lab", &ExternalId::Int(41), pr(9))
+        .unwrap();
+    let mut tuning = sysdig_bound("10", vec![]);
+    tuning.recorded.tuning = true;
+    record.bind_sysdig("lab", &tuning, pr(9)).unwrap();
+    record
+        .bind_sysdig("dev", &sysdig_bound("11", vec![]), pr(9))
+        .unwrap();
+    record
+        .duplicates
+        .entry("sysdig".to_owned())
+        .or_default()
+        .insert(
+            "lab".to_owned(),
+            vec![json!({"id": "12", "name": "Old", "policies": [], "tuning": true})],
+        );
+    record.save(&fs).unwrap();
+    let (ids, unusable) = record_bindings(&fs, ws);
+    let found: Vec<(&str, &str, bool)> = ids
+        .iter()
+        .map(|bound| (bound.platform.as_str(), bound.id.as_str(), bound.tuning))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("sentinel_one", "41", false),
+            ("sysdig", "11", false),
+            ("sysdig", "10", true),
+            ("sysdig", "12", false),
+        ]
+    );
+    assert!(unusable.is_empty());
+}
+
+/// Every id a record binds, with who binds it: a rule's bindings, Sysdig's
+/// included, and the ids under `displaced` and `duplicates`, as text or a
+/// Sysdig object's `id`, which no rule owns; an unreadable record is named.
+#[test]
+fn record_bindings_lists_each_bound_and_retiring_id() {
+    let fs = MemoryFs::new();
+    let ws = Path::new(WS);
+    let mut record = DeploymentRecord::load(&fs, ws, UUID).unwrap();
+    record
+        .bind("sentinel_one", "lab", &ExternalId::Int(41), pr(9))
+        .unwrap();
+    record
+        .bind_sysdig("lab", &sysdig_bound("10", vec![]), pr(9))
+        .unwrap();
+    record
+        .duplicates
+        .entry("sentinel_one".to_owned())
+        .or_default()
+        .insert("lab".to_owned(), vec![json!("43")]);
+    record
+        .displaced
+        .entry("sysdig".to_owned())
+        .or_default()
+        .insert(
+            "lab".to_owned(),
+            vec![json!({"id": "12", "name": "Old", "policies": []})],
+        );
+    record.save(&fs).unwrap();
+    put(&fs, &format!("{OTHER}.json"), "{ not json");
+    let (ids, unusable) = record_bindings(&fs, ws);
+    let found: Vec<(&str, &str, &RecordOwner)> = ids
+        .iter()
+        .map(|bound| (bound.platform.as_str(), bound.id.as_str(), &bound.owner))
+        .collect();
+    let rule = RecordOwner::Rule(UUID.to_owned());
+    assert_eq!(
+        found,
+        [
+            ("sentinel_one", "41", &rule),
+            ("sysdig", "10", &rule),
+            ("sysdig", "12", &RecordOwner::Retiring),
+            ("sentinel_one", "43", &RecordOwner::Retiring),
+        ]
+    );
+    assert!(ids.iter().all(|bound| bound.tenant == "lab"));
+    assert_eq!(unusable, [format!("{OTHER}.json")]);
 }

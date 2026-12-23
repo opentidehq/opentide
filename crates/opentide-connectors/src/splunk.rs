@@ -2026,6 +2026,8 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     seconds: crate::drift::no_seconds,
     sets: &[],
     trim_end: false,
+    final_newlines: &[],
+    kept: &[],
     secrets: &[],
 };
 
@@ -2822,6 +2824,7 @@ mod tests {
             serde_json::from_str(r#"[{"body": {"search": "x"}}]"#).unwrap_or(Json::Null),
         ] {
             let request = AuditRequest {
+                uuid: None,
                 rule_id: "id".into(),
                 expect: Expect::Present,
                 disabled: false,

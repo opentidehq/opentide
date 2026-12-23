@@ -77,6 +77,12 @@ pub struct Args {
     pub retire_definitions: bool,
     /// `--allow-bulk`.
     pub allow_bulk: bool,
+    /// `--change-states`: the dry run refuses a file the run itself would
+    /// refuse (`change_states_invalid`), though it folds nothing.
+    pub change_states: Option<String>,
+    /// `--persist-state-externally`: the run writes the shard, so it neither
+    /// reads nor writes the inflight id record.
+    pub persist_state_externally: bool,
 }
 
 impl From<&crate::tree::DeployArgs> for Args {
@@ -92,9 +98,18 @@ impl From<&crate::tree::DeployArgs> for Args {
             prune: args.prune,
             retire_definitions: args.retire_definitions,
             allow_bulk: args.allow_bulk,
+            change_states: args.change_states.clone(),
+            persist_state_externally: args.persist_state_externally,
             wide: args.wide,
             keep_deprecated: args.keep_deprecated.get(),
         }
+    }
+}
+
+impl Args {
+    /// Whether `--uuid` or `--file` narrowed the run to the rules they name.
+    fn selecting(&self) -> bool {
+        !self.uuids.is_empty() || !self.files.is_empty()
     }
 }
 
@@ -305,9 +320,33 @@ fn planned(
     )
 }
 
+/// A `--change-states` file the run itself would refuse: exit 1 and
+/// `change_states_invalid`, as without `--dry-run`, though nothing is folded.
+fn change_states_refused(args: &Args, cwd: &Path) -> Option<DryRun> {
+    super::deploy_send::change_states(args.change_states.as_deref(), cwd)
+        .err()
+        .map(|message| failed_with("change_states_invalid", message))
+}
+
+/// Whether the dry run reads the inflight id record after the shard: a pull
+/// or merge request run does, as its deploy does; the strategies do not
+/// change that.
+fn records_inflight(
+    workspace: &opentide_workspace::Workspace,
+    cx: &Context<'_>,
+    args: &Args,
+) -> bool {
+    super::deploy_send::records_inflight(
+        workspace.root(),
+        &[],
+        args.persist_state_externally,
+        cx.env,
+    )
+}
+
 /// Runs `deploy --dry-run`.
 pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
-    if let Some(refused) = refusal(args) {
+    if let Some(refused) = refusal(args).or_else(|| change_states_refused(args, cx.cwd)) {
         return refused;
     }
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
@@ -348,6 +387,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         Some(super::promotion_preview::Preview::Nothing) | None => (workspace, None, None),
     };
     let request = Request {
+        records_inflight: records_inflight(&workspace, cx, args),
         strategies: args.strategies.clone(),
         all: args.all,
         uuids: args.uuids.clone(),
@@ -428,8 +468,9 @@ fn finish(
     with_retirements(dry, args, cx, workspace, owned);
     with_definitions(dry, args, workspace, owned);
     with_macros(dry, args, cx, workspace, owned);
-    super::deploy_replace::with_replacements(dry, workspace);
-    super::deploy_bindings::with_policies(dry, workspace, owned);
+    let records = records_inflight(workspace, cx, args);
+    super::deploy_replace::with_replacements(dry, workspace, records);
+    super::deploy_bindings::with_policies(dry, workspace, owned, records);
     with_kept(dry, args, cx, workspace, owned);
     with_bulk(dry, args, cx, owned);
     super::deploy_read::with_stored(dry, cx, owned);
@@ -674,7 +715,7 @@ fn with_definitions(
         runs: &runs,
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
-        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        selecting: args.selecting(),
         keys: &[],
         rules: &rules,
     });
@@ -726,7 +767,7 @@ fn with_macros(
         runs: &runs,
         platform: args.platform.as_deref(),
         retire: args.retire_definitions,
-        selecting: !args.uuids.is_empty() || !args.files.is_empty(),
+        selecting: args.selecting(),
         keys: &[],
         rules: &rules,
         env: cx.env,
@@ -1409,6 +1450,23 @@ mod tests {
             .collect();
         assert_eq!(rules, [("prod", vec!["b", "a"]), ("dr", vec![])]);
         assert!(planned_rules(&dry, "datadog").is_empty());
+    }
+
+    /// A `--uuid` or a `--file` alone narrows the run.
+    #[test]
+    fn a_uuid_or_a_file_alone_selects() {
+        let with = |uuids: &[&str], files: &[&str]| {
+            Args {
+                uuids: uuids.iter().map(|u| (*u).to_owned()).collect(),
+                files: files.iter().map(|f| (*f).to_owned()).collect(),
+                ..Args::default()
+            }
+            .selecting()
+        };
+        assert!(!with(&[], &[]));
+        assert!(with(&["u"], &[]));
+        assert!(with(&[], &["f.yml"]));
+        assert!(with(&["u"], &["f.yml"]));
     }
 
     #[test]

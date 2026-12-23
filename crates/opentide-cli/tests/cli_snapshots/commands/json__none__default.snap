@@ -14562,6 +14562,21 @@ exit: 0
         },
         {
           "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--change-states"
+          ],
+          "help": "A JSON file of what the forge says of each pull or merge request, {\"github\": {\"41\": \"merged\"}}: merged (into the default branch), open or closed. A RELEASE run on a push reads it to fold the inflight id records; the generated CI jobs will write it (planned, #4228). Without it, a change counts as merged only when the rule's version says so, and never displaces",
+          "is_flag": false,
+          "multiple": false,
+          "name": "change_states",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
           "default": false,
           "envvars": [],
           "flags": [
@@ -14620,7 +14635,8 @@ exit: 0
       "runs_alone": true,
       "subcommands": [
         "migrate-state",
-        "replay-state"
+        "replay-state",
+        "retire-staging"
       ],
       "summary": "Deploy rules to platform tenants"
     },
@@ -14680,6 +14696,70 @@ exit: 0
       "runs_alone": true,
       "subcommands": [],
       "summary": "Replay one commit's deployment-state changes onto the checkout (CI write-back)"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide deploy retire-staging --closed-unmerged 41",
+      "group": false,
+      "help": "Delete closed pull requests' staging copies (CI staging cleanup).\n\nReads every inflight id record under .opentide/inflight/deployment/: the\nchanges --closed-unmerged and --change-states name closed without merging\nleave every list, and a binding no open or merged change holds is deleted\non its staging tenant, as is every displaced and duplicates id, after the ownership check and, on a\ntenant that accepts RELEASE, the default-branch guard. Each record is\nwritten as the deletes leave it; a delete that fails keeps its entry for\nthe next run (staging_retire_failed, exit 1). Run it on a checkout of the\nfetched default-branch tip (staging_tip_unread otherwise). Writes no shard.",
+      "name": "retire-staging",
+      "options": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--closed-unmerged"
+          ],
+          "help": "Number of a pull or merge request that closed without merging (repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "closed_unmerged",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": [
+            "github",
+            "gitlab",
+            "azure"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--forge"
+          ],
+          "help": "Forge the --closed-unmerged numbers belong to: github, gitlab or azure (default: the CI's)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "forge",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--change-states"
+          ],
+          "help": "JSON file of the forge's answers ({\"github\": {\"41\": \"merged|open|closed\"}}); only closed counts, as --closed-unmerged",
+          "is_flag": false,
+          "multiple": false,
+          "name": "change_states",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": null,
+      "path": "deploy retire-staging",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Delete closed pull requests' staging copies (CI staging cleanup)"
     },
     {
       "arguments": [],
@@ -18984,14 +19064,14 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "66 commands",
+  "message": "67 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 66,
+    "commands": 67,
     "groups": 17
   },
   "version": "0.28.1"

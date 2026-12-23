@@ -13,6 +13,7 @@ mod elastic;
 pub mod engines;
 mod falco;
 mod field_tokens;
+mod flow;
 mod folded;
 mod google_secops;
 mod harfanglab_sigma;
@@ -1756,7 +1757,7 @@ fn highlight_scalar(
     value: &str,
     field: Option<&TideField>,
 ) {
-    let trimmed = value.trim_end_matches(['\n', '\r', ' ']);
+    let trimmed = value.trim_end_matches(['\n', '\r', ' ', '\t']);
     let leading = value.len() - value.trim_start().len();
     let start = start + leading;
     let value = trimmed.trim_start();
@@ -1799,15 +1800,15 @@ fn is_yaml_key_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '&' | '-')
 }
 
-fn line_key(line: &str) -> Option<(&str, &str, usize, usize)> {
+fn line_key(line: &str) -> Option<(&str, usize, usize)> {
     let body = line.trim_end_matches(['\n', '\r']);
     let indent = body.bytes().take_while(|b| *b == b' ').count();
     let rest = body.get(indent..)?;
-    let (key, value) = rest.split_once(':')?;
+    let (key, _) = rest.split_once(':')?;
     if key.is_empty() || !key.chars().all(is_yaml_key_char) {
         return None;
     }
-    Some((key, value, indent, indent + key.len()))
+    Some((key, indent, indent + key.len()))
 }
 
 fn line_list_item(line: &str) -> Option<(&str, usize)> {
@@ -1871,66 +1872,96 @@ fn highlight_block_line(
     }
 }
 
-/// What highlighting a list item needs from the scan of its document.
-struct ItemScan<'a> {
+/// What highlighting an entry (a key or a list item) needs from the scan of its document.
+struct EntryScan<'a> {
     spans: &'a mut Vec<(ByteSpan, &'static str)>,
     skip: &'a [ByteSpan],
     schema: &'a str,
     parent_path: &'a str,
     stack: &'a mut Vec<(usize, String, bool)>,
     block: &'a mut BlockScalar,
+    flow: &'a mut flow::Flow,
 }
 
-impl ItemScan<'_> {
-    /// Highlights the list `item` of the line starting at `byte`, its dash
-    /// at `item_indent`.
-    fn highlight(&mut self, byte: usize, item: &str, item_indent: usize) {
+impl EntryScan<'_> {
+    /// Highlights the list `item` of the line `body` (without its break)
+    /// starting at `byte`, its dash at `item_indent`.
+    fn highlight(&mut self, byte: usize, body: &str, item: &str, item_indent: usize) {
         let dash = byte + item_indent;
         push_span(self.spans, self.skip, dash, dash + 1, "punctuation");
-        if let Some((key, rest)) = item.split_once(':') {
-            if !key.is_empty() && key.chars().all(is_yaml_key_char) {
-                let path = join_field_path(self.parent_path, key);
-                let field = lookup_field(self.schema, &path);
-                let key_start = byte + item_indent + 2;
-                push_span(
-                    self.spans,
-                    self.skip,
-                    key_start,
-                    key_start + key.len(),
-                    tide_key_capture_at_or(field),
-                );
-                let colon_at = key_start + key.len();
-                push_span(
-                    self.spans,
-                    self.skip,
-                    colon_at,
-                    colon_at + 1,
-                    "punctuation.delimiter",
-                );
-                let opens_block = is_block_scalar(rest);
-                if opens_block {
-                    self.block.start(item_indent, field, &path, key);
-                } else {
-                    highlight_scalar(
-                        self.spans,
-                        self.skip,
-                        key_start + key.len() + 1,
-                        rest,
-                        field,
-                    );
-                }
-                if rest.trim().is_empty() || opens_block {
-                    self.stack.push((item_indent, key.to_string(), true));
-                }
-            } else {
-                let field = lookup_field(self.schema, self.parent_path);
-                highlight_scalar(self.spans, self.skip, byte + item_indent + 2, item, field);
-            }
-        } else {
-            let field = lookup_field(self.schema, self.parent_path);
-            highlight_scalar(self.spans, self.skip, byte + item_indent + 2, item, field);
+        let item_at = item_indent + 2;
+        let key = item
+            .split_once(':')
+            .map(|(key, _)| key)
+            .filter(|key| !key.is_empty() && key.chars().all(is_yaml_key_char));
+        let Some(key) = key else {
+            let path = self.parent_path;
+            self.value(byte, body, item_at, path, item_indent);
+            return;
+        };
+        let path = join_field_path(self.parent_path, key);
+        let field = lookup_field(self.schema, &path);
+        let key_start = byte + item_at;
+        let colon_at = key_start + key.len();
+        push_span(
+            self.spans,
+            self.skip,
+            key_start,
+            colon_at,
+            tide_key_capture_at_or(field),
+        );
+        push_span(
+            self.spans,
+            self.skip,
+            colon_at,
+            colon_at + 1,
+            "punctuation.delimiter",
+        );
+        let value = self.value(byte, body, item_at + key.len() + 1, &path, item_at);
+        if value == Opens::Block {
+            self.block.start(item_indent, field, &path, key);
+        }
+        if value != Opens::Nothing {
+            self.stack.push((item_indent, key.to_string(), true));
         }
     }
+
+    /// Highlights the value at `from` of the line `body`, which starts at
+    /// `byte`: a scalar or a flow collection of the field at `path`, whose key
+    /// or dash is at column `indent`, and the comment after it.
+    fn value(&mut self, byte: usize, body: &str, from: usize, path: &str, indent: usize) -> Opens {
+        let mut line = flow::Line {
+            spans: self.spans,
+            skip: self.skip,
+            schema: self.schema,
+            byte,
+            text: body,
+        };
+        if self.flow.open(&mut line, from, path, indent) {
+            return Opens::Nothing;
+        }
+        let end = line.end_before_comment(from);
+        let value = body.get(from..end).unwrap_or_default();
+        if value.trim().is_empty() {
+            return Opens::Entries;
+        }
+        if is_block_scalar(value) {
+            return Opens::Block;
+        }
+        line.scalar(from, end, Some(path));
+        Opens::Nothing
+    }
+}
+
+/// What the lines under a value are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opens {
+    /// The next entries: the value is whole.
+    Nothing,
+    /// The entries of the value itself: nothing is on its key's line.
+    Entries,
+    /// A block scalar's text.
+    Block,
 }
 
 fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<HighlightToken> {
@@ -1939,10 +1970,23 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
     let mut spans = Vec::new();
     let mut stack: Vec<(usize, String, bool)> = Vec::new();
     let mut block = BlockScalar::default();
+    let mut flow = flow::Flow::default();
     let mut byte = 0usize;
     for line in yaml_path::lines_inclusive(source) {
         let indent = line.bytes().take_while(|b| *b == b' ').count();
         let trimmed = line.trim();
+        let body = line.trim_end_matches(['\n', '\r']);
+        let resumed = flow.resume(&mut flow::Line {
+            spans: &mut spans,
+            skip,
+            schema: &schema,
+            byte,
+            text: body,
+        });
+        if resumed {
+            byte += line.len();
+            continue;
+        }
         if block.open && !trimmed.is_empty() && indent <= block.indent {
             block.open = false;
             block.markdown = false;
@@ -1950,8 +1994,7 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
 
         if !block.open && trimmed.starts_with('#') {
             if let Some(hash) = line.find('#') {
-                let end = byte + line.trim_end_matches(['\n', '\r']).len();
-                push_span(&mut spans, skip, byte + hash, end, "comment");
+                push_span(&mut spans, skip, byte + hash, byte + body.len(), "comment");
             }
             byte += line.len();
             continue;
@@ -1960,7 +2003,6 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
         // Block-scalar bodies are literal text, never nested YAML keys.
         if block.open {
             if !trimmed.is_empty() {
-                let body = line.trim_end_matches(['\n', '\r']);
                 highlight_block_line(&mut spans, skip, byte, line, body, block.markdown);
             }
             byte += line.len();
@@ -1983,50 +2025,42 @@ fn highlight_tide(spec: &HighlightSpec, source: &str, skip: &[ByteSpan]) -> Vec<
             .collect::<Vec<_>>()
             .join(".");
 
-        if let Some((key, rest_text, key_start, key_end)) = line_key(line) {
+        let mut scan = EntryScan {
+            spans: &mut spans,
+            skip,
+            schema: &schema,
+            parent_path: &parent_path,
+            stack: &mut stack,
+            block: &mut block,
+            flow: &mut flow,
+        };
+        if let Some((key, key_start, key_end)) = line_key(line) {
             let path = join_field_path(&parent_path, key);
             let field = lookup_field(&schema, &path);
             push_span(
-                &mut spans,
+                scan.spans,
                 skip,
                 byte + key_start,
                 byte + key_end,
                 tide_key_capture_at_or(field),
             );
             let colon_at = byte + key_end;
-            if source.as_bytes().get(colon_at) == Some(&b':') {
-                push_span(
-                    &mut spans,
-                    skip,
-                    colon_at,
-                    colon_at + 1,
-                    "punctuation.delimiter",
-                );
-            }
-            let rest_off = key_end + 1;
-            let opens_block = is_block_scalar(rest_text);
-            if opens_block {
-                block.start(indent, field, &path, key);
-            } else {
-                highlight_scalar(&mut spans, skip, byte + rest_off, rest_text, field);
-            }
-            if rest_text.trim().is_empty() || opens_block {
-                stack.push((indent, key.to_string(), false));
-            }
-            byte += line.len();
-            continue;
-        }
-
-        if let Some((item, item_indent)) = line_list_item(line) {
-            let mut scan = ItemScan {
-                spans: &mut spans,
+            push_span(
+                scan.spans,
                 skip,
-                schema: &schema,
-                parent_path: &parent_path,
-                stack: &mut stack,
-                block: &mut block,
-            };
-            scan.highlight(byte, item, item_indent);
+                colon_at,
+                colon_at + 1,
+                "punctuation.delimiter",
+            );
+            let value = scan.value(byte, body, key_end + 1, &path, key_start);
+            if value == Opens::Block {
+                scan.block.start(indent, field, &path, key);
+            }
+            if value != Opens::Nothing {
+                scan.stack.push((indent, key.to_string(), false));
+            }
+        } else if let Some((item, item_indent)) = line_list_item(line) {
+            scan.highlight(byte, body, item, item_indent);
         }
 
         byte += line.len();
@@ -2533,7 +2567,7 @@ mod same_uuid_tests {
 mod tests {
     use super::{
         ByteSpan, InjectedQuery, LanguageId, ScalarStyle, ShownStyles, add_splunk_macro_findings,
-        merged, overlaps, push_span, with_splunk_macros,
+        merged, overlaps, push_span, stack_targeted, with_splunk_macros,
     };
     use opentide_core::Diagnostic;
     use opentide_core::splunk_macros::{Macro, MacroWorkspace, Origin, Sharing, Tenant};
@@ -2554,6 +2588,19 @@ mod tests {
             style: ScalarStyle::Plain,
             place: None,
         }
+    }
+
+    /// The Elastic stack's version is for ES|QL and the Elastic block's Kibana KQL alone.
+    #[test]
+    fn the_stack_version_targets_esql_and_the_elastic_blocks_kuery() {
+        let targeted =
+            |language, platform| stack_targeted(&injected(language, platform, "process.name : x"));
+        assert!(targeted(LanguageId::Esql, "elastic"));
+        assert!(targeted(LanguageId::Kuery, "elastic"));
+        assert!(!targeted(LanguageId::Kuery, "splunk"));
+        assert!(!targeted(LanguageId::Eql, "elastic"));
+        assert!(!targeted(LanguageId::Lucene, "elastic"));
+        assert!(!targeted(LanguageId::Kql, "sentinel"));
     }
 
     /// A workspace of one tenant with one macro, `known`.
@@ -3711,7 +3758,7 @@ configurations:
     /// #1946: keys, drive letters and names among multi-byte text.
     #[test]
     fn keys_paths_and_names_with_multi_byte_text() {
-        assert_eq!(super::line_key("  key: é😀\n"), Some(("key", " é😀", 2, 5)));
+        assert_eq!(super::line_key("  key: é😀\n"), Some(("key", 2, 5)));
         assert_eq!(super::line_key("  clé: 1"), None);
         assert!(super::same_file("C:\\w\\é😀.yaml", "c:/w/é😀.yaml"));
         assert!(!super::same_file("É:/w", "é:/w"));

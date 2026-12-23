@@ -47,6 +47,7 @@ impl Auditor for Scripted {
         ));
         let audit = match request.rule_id.as_str() {
             "abc-123-eu" => Ok(Audit {
+                found: None,
                 state: AuditState::Drifted,
                 held: None,
                 differences: vec![Difference {
@@ -57,11 +58,13 @@ impl Auditor for Scripted {
                 }],
             }),
             "abc-456-eu" => Ok(Audit {
+                found: None,
                 state: AuditState::InSync,
                 held: None,
                 differences: Vec::new(),
             }),
             "abc-456-us" => Ok(Audit {
+                found: None,
                 state: AuditState::Lingering,
                 held: None,
                 differences: Vec::new(),
@@ -96,6 +99,7 @@ impl Auditor for Failing {
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
         let audit = if self.leaking && request.rule_id == "abc-123-eu" {
             Ok(Audit {
+                found: None,
                 state: AuditState::Drifted,
                 // The unmasked body a write-back reads: it holds a secret
                 // and must reach no report.
@@ -785,6 +789,7 @@ impl Auditor for Unexplained {
         };
         Box::pin(async move {
             Ok(Audit {
+                found: None,
                 state,
                 held: None,
                 differences: Vec::new(),
@@ -1039,10 +1044,160 @@ fn the_dry_run_plans_only_the_platforms_asked_for() {
     // The platform not asked for is not planned: no warning names it.
     let text = format!("{:?}", report.outcome);
     assert!(!text.contains("DEFENDER_CLIENT_SECRET"), "{text}");
-    // Every platform is planned when none is named, and the broken one
-    // fails the plan: the filter is the dry run's, not the report's.
-    assert_eq!(compare(&[]).outcome.exit_code, ExitCode::Usage);
+    // Every platform is planned when none is named, the broken one with it: the filter is the dry
+    // run's, not the report's (its rule is reported not compiled, #4223).
+    assert_eq!(
+        named(&compare(&[])),
+        ["datadog", "elastic", "microsoft_defender", "sentinel"]
+    );
     assert_eq!(named(&compare(&["elastic"])), ["elastic"]);
+}
+
+/// A rule that does not compile, where no finding can carry it, stops the run as a failed plan,
+/// exit 2, never `passed` or `skipped` (#4223): on a platform with no tenant, or left out by
+/// `--kind`.
+#[test]
+fn a_rule_not_compiled_that_no_finding_carries_fails_the_plan() {
+    let tenantless = three_platform_workspace();
+    let config = tenantless
+        .path()
+        .join(".opentide/configurations/platforms/microsoft_defender.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let (platform, _) = text.split_once("[[tenants]]").unwrap();
+    std::fs::write(&config, platform).unwrap();
+    let report = run(tenantless.path(), &Args::default(), &Registry::new());
+    assert_eq!(
+        report.outcome.exit_code,
+        ExitCode::Usage,
+        "{:?}",
+        report.outcome
+    );
+    assert_ne!(report.outcome.status, Status::Passed);
+    let filtered = three_platform_workspace();
+    let report = run(
+        filtered.path(),
+        &Args {
+            kinds: vec!["sysdig_policy_membership".into()],
+            ..Args::default()
+        },
+        &Registry::new(),
+    );
+    assert_eq!(
+        report.outcome.exit_code,
+        ExitCode::Usage,
+        "{:?}",
+        report.outcome
+    );
+    assert_ne!(report.outcome.status, Status::Skipped);
+}
+
+/// A rule refused before it was planned (`external_id_in_rule`) beside one that does not
+/// compile fails the plan, exit 2: only rules that did not compile let the comparison run.
+#[test]
+fn a_refused_rule_beside_one_not_compiled_fails_the_plan() {
+    let ws = three_platform_workspace();
+    let refused = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../tests/golden/fixtures/deploy-tenants/objects/rules/microsoft-defender-a-create.yaml",
+    ))
+    .unwrap()
+    .replace("0000000000d1", "0000000000d2")
+    .replace(
+        "    status: STAGING\n",
+        "    status: STAGING\n    rule_id: 7\n",
+    );
+    std::fs::write(ws.path().join("objects/rules/refused.yaml"), refused).unwrap();
+    let report = run(ws.path(), &Args::default(), &Registry::new());
+    assert_eq!(
+        report.outcome.exit_code,
+        ExitCode::Usage,
+        "{:?}",
+        report.outcome
+    );
+}
+
+/// A rule that does not compile for its platform is reported on each of its tenants as not
+/// compiled, with the compiler's code, and every other rule is still read back (#4223): the run is
+/// never in sync with it, and exits 1, not 2.
+#[test]
+fn a_rule_that_does_not_compile_is_reported_and_the_rest_is_compared() {
+    let ws = three_platform_workspace();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Scripted {
+            asked: Arc::clone(&asked),
+        }))
+        .unwrap();
+    let report = run(ws.path(), &Args::default(), &registry);
+    // Never a pass: exit 1, as drift found (which the scripted tenant also reports) or as
+    // incomplete, never exit 2.
+    assert_eq!(
+        report.outcome.exit_code,
+        ExitCode::Failure,
+        "{:?}",
+        report.outcome
+    );
+    assert_ne!(report.outcome.status, Status::Passed);
+    assert!(
+        matches!(
+            report
+                .outcome
+                .failure
+                .as_ref()
+                .map(|failure| failure.code.as_str()),
+            Some("drift_found" | "drift_incomplete")
+        ),
+        "{:?}",
+        report.outcome.failure
+    );
+    let rows = report.outcome.data["findings"].as_array().unwrap();
+    let defender: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|row| at(row, "platform").as_str() == Some("microsoft_defender"))
+        .map(|row| {
+            (
+                at(row, "state").as_str().unwrap(),
+                at(row, "reason").as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(!defender.is_empty());
+    // The compiler's message, with the rule's file, is a warning: the reason is fixed.
+    let warnings = format!("{:?}", report.warnings);
+    assert!(
+        warnings.contains("objects/rules/microsoft-defender-a-create.yaml: rule not compiled"),
+        "{warnings}"
+    );
+    for (state, reason) in &defender {
+        assert_eq!(*state, "unreadable");
+        assert!(reason.starts_with("rule not compiled ("), "{reason}");
+        assert!(reason.ends_with(')'), "{reason}");
+    }
+    // The Datadog rules were read back exactly as in a run that plans Datadog alone.
+    let on = |rows: &[Json], platform: &str| -> Vec<Json> {
+        rows.iter()
+            .filter(|row| at(row, "platform").as_str() == Some(platform))
+            .cloned()
+            .collect()
+    };
+    let alone = run(
+        ws.path(),
+        &Args {
+            platforms: vec!["datadog".into()],
+            ..Args::default()
+        },
+        &registry,
+    );
+    let datadog = on(rows, "datadog");
+    assert!(!datadog.is_empty());
+    assert_eq!(
+        datadog,
+        on(
+            alone.outcome.data["findings"].as_array().unwrap(),
+            "datadog"
+        )
+    );
+    assert!(!asked.lock().unwrap().is_empty());
 }
 
 /// A `--tenant` that no platform in scope configures is a usage error, as it

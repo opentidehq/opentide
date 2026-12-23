@@ -38,7 +38,7 @@ fn dialect_of(parts: &[&str]) -> Dialect {
 #[test]
 fn every_valid_file_is_clean() {
     let paths = files("valid");
-    assert!(paths.len() >= 8);
+    assert!(paths.len() >= 10);
     for path in paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let parts: Vec<&str> = name.split('.').collect();
@@ -55,13 +55,10 @@ fn expected(code: &str, dialect: Dialect, warning: bool) -> Severity {
         return Severity::Warning;
     }
     match (code, dialect) {
-        (
-            codes::SIGMA_UNKNOWN_LOGSOURCE | codes::SIGMA_UNKNOWN_FIELD | codes::SIGMA_AGGREGATION,
-            Dialect::HarfangLab,
-        )
-        | (codes::SIGMA_MODIFIER_UNSUPPORTED | codes::SIGMA_UNUSED_IDENTIFIER, _) => {
-            Severity::Warning
-        }
+        // HarfangLab's tenant refuses `count()` and a modifier outside its list (#4196): errors;
+        // its other aggregations are the `warning` fixture.
+        (codes::SIGMA_UNKNOWN_LOGSOURCE | codes::SIGMA_UNKNOWN_FIELD, Dialect::HarfangLab)
+        | (codes::SIGMA_UNUSED_IDENTIFIER, _) => Severity::Warning,
         (
             codes::SIGMA_UNKNOWN_LOGSOURCE
             | codes::SIGMA_UNKNOWN_FIELD

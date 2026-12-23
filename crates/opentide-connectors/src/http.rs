@@ -125,6 +125,16 @@ impl HttpClient {
         )
     }
 
+    /// This client sending again as *retry* says, in place of its settings' policy: the same
+    /// tenant, connections, permits and count of what reached it. A read that a spec sends once
+    /// (HarfangLab's look for a leftover Sigma rule, #4224) takes [`RetryPolicy::none`].
+    #[must_use]
+    pub fn with_retry(&self, retry: RetryPolicy) -> Self {
+        let mut client = self.clone();
+        client.settings.retry = retry;
+        client
+    }
+
     /// How long this client waits for each part of an answer once connected.
     pub fn read_timeout(&self) -> Duration {
         self.read_timeout

@@ -528,9 +528,6 @@ impl Json {
     }
 }
 
-// The contract: what the code above is proved against. Ghost only, erased from a normal build.
-verus! {
-
 /// An object: its members in insertion order.
 ///
 /// An [`IndexMap`] behind a pointer. A [`Json`] is as large as its largest
@@ -542,10 +539,13 @@ verus! {
 /// To the proofs its view is its members in order; the few `IndexMap`
 /// operations the proofs read are trusted adapters below that state
 /// `IndexMap`'s documented behaviour over that view (docs/internal/proofs.md).
-#[verifier::external_body]
-#[verifier::external_derive]
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Default, PartialEq)]
 pub struct Object(Box<IndexMap<String, Json>>);
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
 
 /// The whole number a value holds: an [`Json::Int`]'s or a [`Json::UInt`]'s.
 pub open spec fn whole(json: Json) -> Option<int> {

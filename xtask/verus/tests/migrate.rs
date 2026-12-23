@@ -408,7 +408,6 @@ fn verifier_attributes_external_derive_and_recursive_types() {
     let text = out(concat!(
         "#[verifier::external_derive]\n#[derive(Clone)]\nenum E {\n    A,\n}\n\n",
         "#[verifier::reject_recursive_types(T)]\nstruct S<T> {\n    t: T,\n}\n\n",
-        "#[verifier::external_body]\n#[verifier::external_derive]\n#[derive(Clone)]\nstruct Opaque(u8);\n",
     ));
     assert!(
         text.contains("#[verus_verify(external_derive)]\n#[derive(Clone)]\nenum E"),
@@ -418,9 +417,172 @@ fn verifier_attributes_external_derive_and_recursive_types() {
         text.contains("#[verus_verify(reject_recursive_types(T))]\nstruct S<T>"),
         "{text}"
     );
-    // `verus_verify` refuses the pair: it stays, reported.
-    let block = text.find("verus! {").unwrap();
-    assert!(text[block..].contains("struct Opaque(u8);"), "{text}");
+}
+
+/// `verus_verify` refuses `external_body` or `external` beside `external_derive`, `rlimit`,
+/// `spinoff_prover` or `ext_equal`: each of those is an attribute of its own.
+#[test]
+fn what_verus_verify_refuses_beside_an_external_attribute_is_written_apart() {
+    for (external, apart) in [
+        ("external_body", "external_derive"),
+        ("external_body", "rlimit(20)"),
+        ("external_body", "spinoff_prover"),
+        ("external_body", "ext_equal"),
+        ("external", "external_derive"),
+    ] {
+        let text = out(&format!(
+            "#[verifier::{external}]\n#[verifier::{apart}]\n#[derive(Clone)]\nstruct Opaque(u8);\n"
+        ));
+        assert_eq!(
+            text,
+            format!(
+                "#[verus_verify({external})]\n#[cfg_attr(verus_keep_ghost, verifier::{apart})]\n#[derive(Clone)]\nstruct Opaque(u8);\n"
+            )
+        );
+    }
+    // Written before the external attribute, on a function, beside a modifier that stays.
+    let text = out(
+        "#[verifier::rlimit(2)]\n#[verifier::external_body]\n#[verifier::accept_recursive_types(T)]\nfn f<T>() {}\n",
+    );
+    assert_eq!(
+        text,
+        "#[cfg_attr(verus_keep_ghost, verifier::rlimit(2))]\n#[verus_verify(external_body, accept_recursive_types(T))]\nfn f<T>() {}\n"
+    );
+}
+
+/// The `hide`s that start a body are headers: together, in one `verus_exec_expr!`, first.
+#[test]
+fn the_hides_that_start_a_body_stay_together_in_one_exec_expr() {
+    let text = out("fn g(x: u8) -> u8 {\n    // Folded.\n    hide(f);\n    hide(h);\n    x\n}\n");
+    assert_eq!(
+        text,
+        "#[verus_verify]\nfn g(x: u8) -> u8 {\n    // Folded.\n    verus_exec_expr! { {\n        hide(f);\n        hide(h);\n    } };\n    x\n}\n"
+    );
+    let text = out("fn g(x: u8) -> u8 {\n    hide(f);\n    x\n}\n");
+    assert_eq!(
+        text,
+        "#[verus_verify]\nfn g(x: u8) -> u8 {\n    verus_exec_expr! { { hide(f); } };\n    x\n}\n"
+    );
+}
+
+/// A `hide` after another statement is no header, and a comment between two would be lost.
+#[test]
+fn a_hide_that_does_not_start_the_body_keeps_its_function() {
+    for (body, why) in [
+        (
+            "    let y = 0;\n    hide(f);\n",
+            "a `hide` statement that does not start the body, which `proof!` cannot hold",
+        ),
+        (
+            "    hide(f);\n    // Why.\n    hide(h);\n",
+            "a comment between two `hide` statements",
+        ),
+    ] {
+        let migrated = run(&format!("fn g() {{\n{body}}}\n"));
+        assert_eq!(migrated.moved, 0, "{body}");
+        let found: Vec<&str> = migrated.findings.iter().map(|f| f.why.as_str()).collect();
+        assert_eq!(found, [why], "{body}");
+    }
+}
+
+#[test]
+fn a_closure_contract_on_an_argument_is_an_attribute_on_the_closure() {
+    // A long one, on a closure that starts its line.
+    let text = out(concat!(
+        "fn order(ts: &mut Vec<(u32, u32, usize)>) {\n",
+        "    ts.sort_by_key(\n",
+        "        |t: &(u32, u32, usize)| -> (k: (usize, u32, u32))\n",
+        "            ensures\n",
+        "                k == (t.2, t.0, t.1),\n",
+        "            { (t.2, t.0, t.1) },\n",
+        "    );\n",
+        "}\n",
+    ));
+    assert_eq!(
+        text,
+        concat!(
+            "#[verus_verify]\n",
+            "fn order(ts: &mut Vec<(u32, u32, usize)>) {\n",
+            "    ts.sort_by_key(\n",
+            "        #[cfg_attr(verus_keep_ghost, verus_spec(k => ensures k == (t.2, t.0, t.1)))]\n",
+            "        |t: &(u32, u32, usize)| -> (usize, u32, u32) { (t.2, t.0, t.1) },\n",
+            "    );\n",
+            "}\n",
+        )
+    );
+    // A short one inside its line; a result with no name stays in the signature.
+    let text = out("fn f() {\n    g(|x: u8| -> (r: u8) ensures r == x { x });\n}\n");
+    assert_eq!(
+        text,
+        "#[verus_verify]\nfn f() {\n    g(#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == x))] |x: u8| -> u8 { x });\n}\n"
+    );
+    let text = out("fn f() {\n    s.g(1, |x: u8| -> u8 requires x > 0 { x });\n}\n");
+    assert_eq!(
+        text,
+        "#[verus_verify]\nfn f() {\n    s.g(1, #[cfg_attr(verus_keep_ghost, verus_spec(requires x > 0))] |x: u8| -> u8 { x });\n}\n"
+    );
+    assert!(run("fn f() {\n    g(|x: u8| -> u8 ensures true { x });\n}\n").loops);
+}
+
+#[test]
+fn a_closure_contract_bound_by_let_keeps_its_function() {
+    let migrated = run("fn f() {\n    let key = |x: u8| -> (r: u8) ensures r == x { x };\n}\n");
+    assert_eq!(migrated.moved, 0);
+    let found: Vec<&str> = migrated.findings.iter().map(|f| f.why.as_str()).collect();
+    assert_eq!(
+        found,
+        [
+            "a closure with a contract that is not a call's argument (an attribute there needs a nightly feature): pass it inline, or name it as a `fn` (line 6)"
+        ]
+    );
+}
+
+/// `-> Ghost<T>` alone stays the return type: each `Ghost(..)` the body builds is in
+/// `verus_exec_expr!`, the ghost parameter goes to `with`, and a call to a trait method,
+/// which stays in `verus!`, is in Verus syntax.
+#[test]
+fn a_ghost_result_alone_and_a_trait_call_are_exec_exprs() {
+    let migrated = run(concat!(
+        "pub trait T {\n",
+        "    fn read(&self, at: usize, Tracked(log): Tracked<&mut Seq<usize>>) -> u8;\n",
+        "}\n\n",
+        "pub fn walk_logged<O: T>(o: &O, n: usize, Tracked(log): Tracked<&mut Seq<usize>>) -> (walked: Ghost<int>)\n",
+        "    ensures\n        walked@ == 0,\n{\n",
+        "    let read = o.read(n, Tracked(&mut *log));\n",
+        "    if read == 0 {\n        return Ghost(0);\n    }\n",
+        "    T::read(o, n, Tracked(&mut *log));\n",
+        "    Ghost(0)\n}\n",
+    ));
+    assert_eq!(
+        migrated.text.strip_prefix(PRELUDE).unwrap(),
+        concat!(
+            "#[verus_spec(walked => with Tracked(log): Tracked<&mut Seq<usize>> ensures walked@ == 0)]\n",
+            "pub fn walk_logged<O: T>(o: &O, n: usize) -> Ghost<int> {\n",
+            "    let read = verus_exec_expr!(o.read(n, Tracked(&mut *log)));\n",
+            "    if read == 0 {\n        return verus_exec_expr!(Ghost(0));\n    }\n",
+            "    verus_exec_expr!(T::read(o, n, Tracked(&mut *log)));\n",
+            "    verus_exec_expr!(Ghost(0))\n}\n\n",
+            "// The contract: what the code above is proved against. Ghost only, erased from a normal build.\n",
+            "verus! {\n\n",
+            "pub trait T {\n    fn read(&self, at: usize, Tracked(log): Tracked<&mut Seq<usize>>) -> u8;\n}\n\n",
+            "} // verus!\n",
+        )
+    );
+    assert_eq!(migrated.moved, 1);
+}
+
+/// A call with a ghost argument to a name no trait declares so is not written.
+#[test]
+fn a_call_with_a_ghost_argument_to_no_known_function_keeps_its_caller() {
+    for declared in [
+        "",
+        "pub trait T {\n    fn read(&self, Tracked(l): Tracked<u8>);\n}\n\n",
+    ] {
+        let migrated = run(&format!(
+            "{declared}fn f<O: T>(o: &O) {{\n    o.read(1, Tracked(2));\n}}\n"
+        ));
+        assert_eq!(migrated.moved, 0, "{declared}");
+    }
 }
 
 #[test]
@@ -707,9 +869,18 @@ fn a_call_to_a_function_with_ghost_parameters_that_stays_keeps_its_caller() {
         "{PRELUDE}verus! {{\n\nfn callee(x: u8, reads: &mut Ghost<int>) -> u8 {{\n    x\n}}\n\n}}\n"
     );
     let alone = migrate_files(&[&own], &[]).unwrap();
-    assert_eq!(alone[0].moved, 1);
+    // Nothing says `callee` takes a ghost: the call would leave `reads`, which a normal
+    // build does not have.
+    assert_eq!(whys(&alone[0]), [("fn caller", READS_LEFT)]);
     let with_world = migrate_files(&[&own], &[&world]).unwrap();
     assert_eq!(with_world[0].moved, 0);
+    assert_eq!(
+        whys(&with_world[0]),
+        [(
+            "fn caller",
+            "ghost parameters, and a caller that stays in `verus!` (or elsewhere) passes them"
+        )]
+    );
     assert!(
         with_world[0]
             .text
@@ -935,17 +1106,6 @@ fn a_call_with_ghost_arguments_that_may_not_run_or_follows_an_effect_stays_put()
         );
         assert!(!text.contains("call_1"), "{text}");
     }
-}
-
-#[test]
-fn a_hide_statement_keeps_its_function_in_verus() {
-    // `hide(f)` is a header Verus wants at the head of a function body, which
-    // `proof!` does not give it.
-    let text = out(
-        "closed spec fn f(x: u8) -> bool {\n    x == 0\n}\n\nfn g(x: u8) -> u8 {\n    hide(f);\n    x\n}\n",
-    );
-    assert!(!text.contains("proof! { hide"), "{text}");
-    assert!(text.contains("fn g(x: u8) -> u8 {\n    hide(f);"), "{text}");
 }
 
 #[test]
@@ -1192,21 +1352,51 @@ fn a_removed_attribute_leaves_no_blank_and_no_space() {
     );
 }
 
-/// A trait impl's method with a ghost parameter and a plain result stays: `with` does not
-/// support traits, whichever of the two is ghost.
+/// A trait impl's method with a ghost parameter or a `with` result stays for Verus's sake,
+/// not the tool's: by design, and listed.
 #[test]
-fn a_trait_method_with_only_a_ghost_parameter_stays() {
-    let why =
-        "a trait method with ghost parameters or a ghost result (`with` does not support traits)";
-    let migrated = run(
-        "struct V;\n\nimpl T for V {\n    fn f(&self, x: u8, Ghost(k): Ghost<int>) -> u8 {\n        x\n    }\n}\n",
+fn a_trait_method_with_ghost_parts_stays_for_verus() {
+    for signature in [
+        "fn f(&self, x: u8, Ghost(k): Ghost<int>) -> u8",
+        "fn f(&self, x: u8, Tracked(log): Tracked<&mut Seq<u8>>) -> u8",
+        "fn f(&self, x: u8) -> (u8, Ghost<int>)",
+    ] {
+        let migrated = run(&format!(
+            "struct V;\n\nimpl T for V {{\n    {signature} {{\n        x\n    }}\n}}\n"
+        ));
+        let found: Vec<(&str, &str, bool, bool)> = migrated
+            .findings
+            .iter()
+            .map(|f| (f.what.as_str(), f.why.as_str(), f.by_design, f.upstream))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                "fn V::f",
+                "a trait method with ghost parameters or a ghost result: Verus refuses `with` on trait methods",
+                true,
+                true
+            )],
+            "{signature}"
+        );
+    }
+}
+
+/// An inherent or free fn with a ghost parameter has a `with` form: it moves.
+#[test]
+fn an_inherent_or_free_fn_with_a_ghost_parameter_does_not_stay_for_verus() {
+    let migrated = run(concat!(
+        "struct V;\n\n",
+        "impl V {\n    fn f(&self, x: u8, Ghost(k): Ghost<int>) -> u8 {\n        x\n    }\n}\n\n",
+        "fn g(x: u8, Ghost(k): Ghost<int>) -> u8 {\n    x\n}\n",
+    ));
+    assert_eq!(migrated.moved, 3);
+    assert!(
+        migrated.findings.iter().all(|f| !f.upstream),
+        "{:?}",
+        migrated.findings
     );
-    let found: Vec<(&str, &str)> = migrated
-        .findings
-        .iter()
-        .map(|f| (f.what.as_str(), f.why.as_str()))
-        .collect();
-    assert_eq!(found, [("fn V::f", why)]);
+    assert!(!migrated.text.contains("verus! {"), "{}", migrated.text);
 }
 
 /// An outer doc comment inside a contract keeps the fn in `verus!`, as an inner one does.
@@ -1256,6 +1446,59 @@ fn run_reads_a_name_in_the_crates_its_dep_list_names() {
     assert!(xtask_verus::migrate::run(&args("")).unwrap());
 }
 
+#[test]
+fn an_item_the_tool_does_not_write_stays_by_design_and_says_what_it_is() {
+    let migrated = run(concat!(
+        "trait Shape {\n    fn area(&self) -> u8;\n}\n\n",
+        "type Byte = u8;\n\n",
+        "macro_rules! m {\n    () => {};\n}\n\n",
+        "broadcast use vstd::seq::group_seq_axioms;\n\n",
+        "union U {\n    a: u8,\n    b: u16,\n}\n\n",
+        "spec const LIMIT: u8 = 1;\n\n",
+        "fn fine() -> u8 {\n    1\n}\n",
+    ));
+    let why: Vec<(&str, &str, bool)> = migrated
+        .findings
+        .iter()
+        .map(|f| (f.what.as_str(), f.why.as_str(), f.by_design))
+        .collect();
+    assert_eq!(
+        why,
+        [
+            (
+                "trait Shape",
+                "a trait stays whole (its specs are ghost)",
+                true
+            ),
+            ("type Byte", "a type alias stays with its users", true),
+            ("a macro", "a macro stays", true),
+            ("a broadcast use", "ghost", true),
+            ("union U", "a union is not written yet", true),
+            ("const LIMIT", "a spec const", true),
+        ]
+    );
+    assert_eq!(migrated.moved, 1);
+}
+
+#[test]
+fn a_proof_block_that_is_not_a_statement_keeps_its_function() {
+    let migrated =
+        run("fn f(x: u8) -> u8 {\n    let _ = proof {\n        assert(true);\n    };\n    x\n}\n");
+    assert_eq!(migrated.moved, 0);
+    assert!(
+        migrated
+            .findings
+            .iter()
+            .any(|f| f.what == "fn f" && f.why.contains("a `proof` block that is not a statement")),
+        "{:?}",
+        migrated
+            .findings
+            .iter()
+            .map(|f| (&f.what, &f.why))
+            .collect::<Vec<_>>()
+    );
+}
+
 /// Functions with ghost parameters a caller's statement can call, and a function with a ghost
 /// result.
 const CALLEES: &str = concat!(
@@ -1285,6 +1528,7 @@ fn a_call_with_ghost_arguments_that_may_change_what_its_statement_read_first_sta
         "let w = s.a + s.step(&mut reads);\n    w",
         "let w = (&mut v, count(x, &mut reads));\n    w.1",
         "let w = (v += 1, count(x, &mut reads));\n    w.1",
+        "let w = (*&mut v, count(x, &mut reads));\n    w.1",
     ] {
         let migrated = caller(body);
         let text = &migrated.text;
@@ -1321,6 +1565,18 @@ fn a_call_with_ghost_arguments_after_reads_it_cannot_change_is_taken_out_into_a_
         (
             "let w = (v + 1, count(x, &mut reads));\n    w.1",
             "let call_1 = count(x);\n    let w = (v + 1, call_1);",
+        ),
+        (
+            "let w = x.clamp(x, count(x, &mut reads));\n    w",
+            "let call_1 = count(x);\n    let w = x.clamp(x, call_1);",
+        ),
+        (
+            "let w = T { a: x, b: count(x, &mut reads) };\n    w.b",
+            "let call_1 = count(x);\n    let w = T { a: x, b: call_1 };",
+        ),
+        (
+            "let w = !count(x, &mut reads);\n    w",
+            "let call_1 = count(x);\n    let w = !call_1;",
         ),
     ] {
         let migrated = caller(body);
@@ -1397,6 +1653,22 @@ fn an_assignment_to_a_ghost_field_goes_in_a_proof() {
     assert!(
         text.ends_with("#[verus_verify]\nfn set(t: &mut T) {\n    proof! { t.g = Ghost(1); }\n}\n"),
         "{text}"
+    );
+}
+
+#[test]
+fn a_ghost_result_s_own_value_is_not_read_as_exec_code() {
+    // `hasnt` in exec code keeps its function: in the ghost value, it is spec code.
+    let migrated = run(
+        "fn three(s: Set<u8>, x: u8) -> (r: (u8, u8, Ghost<bool>))\n    ensures r.0 == x,\n{\n    (x, x, Ghost(s hasnt 1))\n}\n",
+    );
+    assert!(migrated.findings.is_empty(), "{}", migrated.text);
+    assert!(
+        migrated.text.contains(
+            "    proof_decl! { let ghost ghost_out = s hasnt 1; }\n    proof_with! { |= Ghost(ghost_out) }\n    (x, x)\n}\n"
+        ),
+        "{}",
+        migrated.text
     );
 }
 
@@ -1512,4 +1784,267 @@ fn only_verus_blocks_are_migrated() {
         "use vstd::prelude::*;\n\nother! {\n    fn f() {}\n}\n\n#[verus_verify]\nfn g(x: u8) -> u8 {\n    x\n}\n"
     );
     assert_eq!(migrated.moved, 1);
+}
+
+/// Each finding's item and reason.
+fn whys(migrated: &Migrated) -> Vec<(&str, &str)> {
+    migrated
+        .findings
+        .iter()
+        .map(|f| (f.what.as_str(), f.why.as_str()))
+        .collect()
+}
+
+/// The findings of the items the tool could not write.
+fn refused(migrated: &Migrated) -> Vec<(&str, &str)> {
+    migrated
+        .findings
+        .iter()
+        .filter(|f| !f.by_design)
+        .map(|f| (f.what.as_str(), f.why.as_str()))
+        .collect()
+}
+
+/// The text `block` is read as, which a block that stays whole keeps.
+fn unchanged(block: &str) -> String {
+    format!("{PRELUDE}verus! {{\n\n{block}\n}} // verus!\n")
+}
+
+const READS_LEFT: &str =
+    "`reads`, a ghost value, used in exec code: a normal build would not have it";
+
+#[test]
+fn a_closure_s_result_type_stays_on_the_closure() {
+    // Without it a normal build would read `1` as an `i32`, and sort by another key.
+    let text = out(concat!(
+        "fn f(v: &mut Vec<(u32, u32)>) {\n",
+        "    v.sort_by_key(|x: &(u32, u32)| -> (k: u64) requires x.0 < 64 ensures k == 1u64 << x.0 { 1 << x.0 });\n",
+        "}\n",
+    ));
+    assert_eq!(
+        text,
+        concat!(
+            "#[verus_verify]\n",
+            "fn f(v: &mut Vec<(u32, u32)>) {\n",
+            "    v.sort_by_key(#[cfg_attr(verus_keep_ghost, verus_spec(k => requires x.0 < 64 ensures k == 1u64 << x.0))] |x: &(u32, u32)| -> u64 { 1 << x.0 });\n",
+            "}\n",
+        )
+    );
+}
+
+#[test]
+fn a_closure_contract_the_attribute_cannot_say_keeps_its_function() {
+    let long =
+        "ensures r == x && r == x && r == x && r == x && r == x && r == x && r == x && r == x";
+    let untyped = "a closure with a contract and no result type: write `-> T`, which Verus needs on the attribute form";
+    for (closure, why) in [
+        ("g(|x: u8| ensures true { x });".to_string(), untyped),
+        ("g(|b: &u32| requires *b < 3 { });".to_string(), untyped),
+        (
+            "g(|&x| -> u8 ensures true { x });".to_string(),
+            "a closure with a contract and a parameter pattern without a type",
+        ),
+        (
+            "g(|x: u8| -> tracked u8 ensures true { x });".to_string(),
+            "a closure with a `tracked` result",
+        ),
+        (
+            "g(|x: u8| -> (r: /* one */ u8) ensures r == x { x });".to_string(),
+            "a comment in a closure's named result",
+        ),
+        (
+            "g(|x: u8| -> (r: u8) /* one */ ensures r == x { x });".to_string(),
+            "a comment between a closure and its contract",
+        ),
+        (
+            format!("g(1, |x: u8| -> (r: u8) {long} {{ x }});"),
+            "a closure with a long contract that does not start a line",
+        ),
+    ] {
+        let block = format!("fn f() {{\n    {closure}\n}}\n");
+        let migrated = run(&block);
+        assert_eq!(migrated.moved, 0, "{closure}");
+        assert_eq!(migrated.text, unchanged(&block), "{closure}");
+        assert_eq!(whys(&migrated), [("fn f", why)], "{closure}");
+    }
+}
+
+#[test]
+fn a_ghost_value_that_exec_code_reads_keeps_its_function() {
+    for (block, name) in [
+        (
+            "fn pre(x: u32) -> Ghost<u32> {\n    let y = Ghost(x);\n    y\n}\n",
+            "y",
+        ),
+        (
+            "fn pre(x: u32) -> u32 {\n    let y: Ghost<u32> = make(x);\n    take(y)\n}\n",
+            "y",
+        ),
+        ("fn pre(g: Ghost<u32>) -> Ghost<u32> {\n    g\n}\n", "g"),
+    ] {
+        let migrated = run(block);
+        assert_eq!(migrated.text, unchanged(block), "{block}");
+        let why =
+            format!("`{name}`, a ghost value, used in exec code: a normal build would not have it");
+        assert_eq!(whys(&migrated), [("fn pre", why.as_str())], "{block}");
+    }
+}
+
+const COUNT_TRAIT: &str = concat!(
+    "pub trait Count {\n",
+    "    fn bump(&self, reads: &mut Ghost<int>);\n",
+    "    fn take(&self, t: &mut Tracked<int>);\n",
+    "    fn mark(&self, Ghost(n): Ghost<int>);\n",
+    "}\n\n",
+);
+
+#[test]
+fn a_trait_call_that_passes_a_ghost_as_a_name_keeps_its_caller() {
+    for (function, name) in [
+        (
+            "fn f<C: Count>(c: &C, reads: u8) {\n    c.bump(reads);\n}\n",
+            "bump",
+        ),
+        (
+            "fn f<C: Count>(c: &C, t: u8) {\n    let u = c.take(t);\n}\n",
+            "take",
+        ),
+        (
+            "fn f<C: Count>(c: &C, t: u8) {\n    Count::take(c, t);\n}\n",
+            "take",
+        ),
+    ] {
+        let migrated = run(&format!("{COUNT_TRAIT}{function}"));
+        assert_eq!(migrated.moved, 0, "{function}");
+        let why = format!(
+            "a call to `{name}`, a trait method with ghost parameters, that passes one without `Ghost(..)` or `Tracked(..)` (line 12)"
+        );
+        assert_eq!(refused(&migrated), [("fn f", why.as_str())], "{function}");
+    }
+    // Marked, it is written in Verus syntax.
+    let text = out(&format!(
+        "{COUNT_TRAIT}fn f<C: Count>(c: &C) {{\n    c.mark(Ghost(0));\n}}\n"
+    ));
+    assert!(
+        text.contains("    verus_exec_expr!(c.mark(Ghost(0)));\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_trait_named_call_without_ghost_arguments_is_left_as_it_is() {
+    // Another parameter count: not the trait's method.
+    let text = out(&format!(
+        "{COUNT_TRAIT}fn f(v: &V) {{\n    v.bump();\n    bump(v);\n}}\n"
+    ));
+    assert!(
+        text.starts_with("#[verus_verify]\nfn f(v: &V) {\n    v.bump();\n    bump(v);\n}\n"),
+        "{text}"
+    );
+}
+
+/// Were the inner call not noticed, `g` would move and leave the outer one calling it with
+/// arguments it no longer takes. The first pass keeps `f` for it, so `g` stays too, and the
+/// last says `f` calls a function that stays.
+#[test]
+fn a_ghost_call_inside_a_trait_call_keeps_both() {
+    let block = concat!(
+        "pub trait T {\n    fn read(&self, at: u8, Tracked(l): Tracked<u8>);\n}\n\n",
+        "fn g(Ghost(n): Ghost<int>) -> u8 {\n    0\n}\n\n",
+        "fn f<O: T>(o: &O) {\n    o.read(g(Ghost(1)), Tracked(2));\n}\n",
+    );
+    let migrated = run(block);
+    assert_eq!(migrated.text, unchanged(block));
+    assert_eq!(
+        refused(&migrated),
+        [
+            (
+                "fn g",
+                "ghost parameters, and a caller that stays in `verus!` (or elsewhere) passes them"
+            ),
+            (
+                "fn f",
+                "a call to `g`, which takes ghost parameters and stays in `verus!` (line 14)"
+            ),
+        ]
+    );
+}
+
+const READ_TRAIT: &str = "pub trait Objects {\n    fn read(&self, at: usize, Tracked(log): Tracked<&mut Seq<usize>>);\n}\n\n";
+const READ_IMPL: &str = "impl Objects for E {\n    fn read(&self, at: usize, Tracked(log): Tracked<&mut Seq<usize>>) {}\n}\n\n";
+const INHERENT: &str = "impl D {\n    fn read(&self, at: usize, Ghost(n): Ghost<int>) {}\n}\n\n";
+const CALLER: &str =
+    "fn caller(o: &E, Tracked(log): Tracked<&mut Seq<usize>>) {\n    o.read(1, Tracked(log));\n}\n";
+const COLLIDES: &str = "its name and parameter count are also a trait method's with ghost parts: a call by name cannot tell them apart";
+const AMBIGUOUS: &str = "a call to `read`, which a trait method and another function with ghost parts both are: a call by name cannot tell them apart";
+
+#[test]
+fn a_name_a_trait_method_shares_keeps_the_function_and_its_callers() {
+    for (traits, line) in [
+        (READ_TRAIT.to_string(), 14),
+        (READ_IMPL.to_string(), 14),
+        (format!("{READ_TRAIT}{READ_IMPL}"), 18),
+        (format!("mod m {{\n{READ_TRAIT}}}\n\n"), 17),
+    ] {
+        let migrated = run(&format!("{traits}{INHERENT}{CALLER}"));
+        assert_eq!(migrated.moved, 0, "{traits}");
+        assert_eq!(
+            refused(&migrated),
+            [
+                ("fn D::read", COLLIDES),
+                ("fn caller", format!("{AMBIGUOUS} (line {line})").as_str())
+            ],
+            "{traits}"
+        );
+    }
+    // A trait method with a ghost result alone shares its name too.
+    let migrated = run(concat!(
+        "pub trait T {\n    fn get(&self) -> (u8, Ghost<int>);\n}\n\n",
+        "impl D {\n    fn get(&self) -> (u8, Ghost<int>) {\n        (0, Ghost(0))\n    }\n}\n",
+    ));
+    assert_eq!(refused(&migrated), [("fn D::get", COLLIDES)]);
+    // With no such function, a call to it is plain Rust as it stands.
+    let text = out(
+        "pub trait T {\n    fn get(&self) -> (u8, Ghost<int>);\n}\n\nfn f<O: T>(o: &O) {\n    let r = o.get();\n}\n",
+    );
+    assert!(text.contains("    let r = o.get();\n"), "{text}");
+    // Another parameter count is another function.
+    let migrated = run(&format!(
+        "{READ_TRAIT}impl D {{\n    fn read(&self, Ghost(n): Ghost<int>) {{}}\n}}\n"
+    ));
+    assert_eq!(migrated.moved, 1, "{}", migrated.text);
+}
+
+#[test]
+fn a_trait_of_another_file_is_read_too() {
+    let (declared, inherent, caller) = (
+        unchanged(READ_TRAIT),
+        unchanged(INHERENT),
+        unchanged(CALLER),
+    );
+    // Of the run, and of the world.
+    for migrated in [
+        migrate_files(&[&inherent, &caller, &declared], &[]).unwrap(),
+        migrate_files(&[&inherent, &caller], &[&declared]).unwrap(),
+    ] {
+        assert_eq!(refused(&migrated[0]), [("fn D::read", COLLIDES)]);
+        let why = format!("{AMBIGUOUS} (line 6)");
+        assert_eq!(refused(&migrated[1]), [("fn caller", why.as_str())]);
+    }
+    // Of a crate that a crate of the run depends on.
+    let texts = [Unit {
+        krate: "top",
+        text: &inherent,
+    }];
+    let base = [Unit {
+        krate: "base",
+        text: &declared,
+    }];
+    let visible: Visible = [("top".to_string(), BTreeSet::from(["base".to_string()]))].into();
+    let kept = migrate_scoped(&texts, &base, &visible).unwrap();
+    assert_eq!(refused(&kept[0]), [("fn D::read", COLLIDES)]);
+    // A sibling's trait is not seen.
+    let blind: Visible = [("top".to_string(), BTreeSet::new())].into();
+    let moved = migrate_scoped(&texts, &base, &blind).unwrap();
+    assert_eq!(moved[0].moved, 1);
 }

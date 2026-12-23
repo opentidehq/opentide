@@ -609,8 +609,14 @@ impl Compiler for Harfanglab {
         rule: &Rule,
         tenant: Option<TenantView<'_>>,
     ) -> Result<Json, CompileError> {
+        let id = tenant.and_then(|tenant| tenant.inputs.known.as_deref());
         let (config, _) = deployer_inputs(tenant);
-        Self::compile(cx, rule, &config).map(|compiled| deploy::writes_json(&compiled.writes))
+        Self::compile(cx, rule, &config).map(|mut compiled| {
+            if compiled.kind == Some(harfanglab::Kind::Yara) {
+                harfanglab::addressed(&mut compiled.writes, &rule.uuid, id);
+            }
+            deploy::writes_json(&compiled.writes)
+        })
     }
 }
 

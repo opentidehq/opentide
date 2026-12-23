@@ -192,6 +192,18 @@ pub struct DeployRequest {
     /// `<platform>_rule_lookup_failed` with it rather than risk adopting a
     /// rule another rule binds ([`crate::deploy::adopt`]). `None` otherwise.
     pub bound_unknown: Option<String>,
+    /// The ids on the tenant that any inflight id record lists under
+    /// `duplicates` or `displaced`, which cleanup deletes. A list entry is no
+    /// binding: they are in [`DeployRequest::bound_elsewhere`] too, so none
+    /// is adopted, but a rule under one still holds its name. Sysdig's name
+    /// check of a tuning, which carries no marker, reads them.
+    pub retiring: Vec<String>,
+    /// The ids on the tenant that a deployment state binding names as a
+    /// Sysdig tuning (`tuning`), in any shard or inflight id record, this
+    /// rule's own included: a binding names its tuning (sysdig-1.1, line
+    /// 591), so Sysdig's name check of a tuning never counts one as taking
+    /// the name. Empty on any other platform.
+    pub tunings_bound: Vec<String>,
     /// Row 3c (deployment-state 1.22): the rule deployment state binds on
     /// this tenant must stay as it is, because this run cannot persist state
     /// and the tenant accepts `RELEASE`. A deployer that would delete or
@@ -224,6 +236,8 @@ impl DeployRequest {
             uuid: None,
             bound_elsewhere: Vec::new(),
             bound_unknown: None,
+            retiring: Vec::new(),
+            tunings_bound: Vec::new(),
             keep_bound: None,
             state: TenantState::none(),
         }
@@ -244,6 +258,22 @@ impl DeployRequest {
     pub fn marked(mut self, uuid: impl Into<String>, bound_elsewhere: Vec<String>) -> Self {
         self.uuid = Some(uuid.into());
         self.bound_elsewhere = bound_elsewhere;
+        self
+    }
+
+    /// The same request with the ids the inflight id records retire
+    /// ([`DeployRequest::retiring`]).
+    #[must_use]
+    pub fn with_retiring(mut self, ids: Vec<String>) -> Self {
+        self.retiring = ids;
+        self
+    }
+
+    /// The same request with the ids deployment state binds as Sysdig
+    /// tunings ([`DeployRequest::tunings_bound`]).
+    #[must_use]
+    pub fn with_tunings_bound(mut self, ids: Vec<String>) -> Self {
+        self.tunings_bound = ids;
         self
     }
 
@@ -506,11 +536,25 @@ impl DeployOutcome {
     }
 
     /// Whether a deletion found the rule gone from the tenant already (its
-    /// [`RULE_GONE`] event): nothing was deleted.
+    /// [`RULE_GONE`] event): nothing was deleted. A recorded rule found gone
+    /// whose marked copy was then adopted and acted on is not: the adopted
+    /// rule was ([`DeployOutcome::adopted`]).
     pub fn gone(&self) -> bool {
-        self.events.iter().any(|event| event.name == RULE_GONE)
+        !self.adopted() && self.events.iter().any(|event| event.name == RULE_GONE)
+    }
+
+    /// Whether the deploy acted on a rule it adopted by its marker (#4228):
+    /// one of its events is `<platform>_rule_adopted`.
+    pub fn adopted(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| event.name.ends_with(ADOPTED_SUFFIX))
     }
 }
+
+/// The end of every platform's adoption event, `<platform>_rule_adopted`
+/// ([`DeployOutcome::adopted`]).
+pub const ADOPTED_SUFFIX: &str = "_rule_adopted";
 
 /// The event of a deletion the tenant answered with its own "no such rule":
 /// the rule is gone from the tenant already, so nothing was deleted
@@ -1402,6 +1446,125 @@ pub trait Deployer: Send + Sync {
         cx: TenantContext<'a>,
         request: &'a DeployRequest,
     ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>>;
+
+    /// Deletes a pull request's staging copy, *request*, once the platform
+    /// has made the remote half of the ownership check (`opentide deploy
+    /// retire-staging`, deployment-state "The ownership check"): the rule
+    /// read by its id carries the marker of the rule it was deployed for,
+    /// unless *request* is a `displaced` id ([`StagedDelete::displaced`],
+    /// whose shard proved it), and passes the platform's other checks (not
+    /// vendor-managed, of the kind it was deployed as). A rule the read does
+    /// not find counts as deleted ([`Retired::Gone`]); one that fails a check
+    /// is left ([`Retired::Left`]). It acts on exactly the id passed; an id
+    /// not in the platform's canonical form is [`Retired::Left`].
+    ///
+    /// **The caller makes the rest of the check first**, and calls this only
+    /// for an id it passed: no shard, no other record's binding and no
+    /// `displaced` or `duplicates` entry binds it, and the `RELEASE`-tenant
+    /// guard does not protect it (`opentide_workspace::state::retire`).
+    /// [`Retired::Deleted`] proves only that the rule carried the marker:
+    /// production's own copy carries it too, once production adopted it.
+    /// The caller also begins each tenant ([`Deployer::begin`]) before its
+    /// first retirement, so a platform that lists the tenant once a run
+    /// lists it afresh.
+    ///
+    /// By default the platform cannot make the check: [`Retired::Unavailable`],
+    /// so nothing is deleted and the caller keeps the entry for a later run
+    /// (deployment-state 1.27). A platform that can, says so by implementing
+    /// this.
+    ///
+    /// # Errors
+    ///
+    /// The delete the vendor refused, or an answer that cannot be read (a
+    /// rule's failure: the caller keeps the entry, `staging_retire_failed`),
+    /// or the tenant's failure, which stops the tenant.
+    fn retire_staged<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        let _ = (cx, request);
+        Box::pin(async { Ok(Retired::Unavailable) })
+    }
+
+    /// Whether [`Deployer::retire_staged`] makes the ownership check on this
+    /// platform: `false` by default, when it only answers
+    /// [`Retired::Unavailable`]. `opentide deploy retire-staging` connects to
+    /// no tenant of a platform that cannot, and keeps its entries.
+    fn retires_staged(&self) -> bool {
+        false
+    }
+}
+
+/// A pull request's staging copy that `opentide deploy retire-staging`
+/// deletes ([`Deployer::retire_staged`]). Its fields are read through its
+/// accessors: whether the marker is required is set only by the
+/// constructor that names a `displaced` id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagedDelete {
+    id: String,
+    uuid: String,
+    marker_required: bool,
+}
+
+impl StagedDelete {
+    /// The copy *id* of the rule *uuid*, which must carry its marker: a
+    /// binding or a `duplicates` entry.
+    pub fn new(id: impl Into<String>, uuid: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            uuid: uuid.into(),
+            marker_required: true,
+        }
+    }
+
+    /// The copy *id* of the rule *uuid* that the record lists under
+    /// `displaced`, deleted without the marker check: the shard it came from
+    /// proved it this rule's. For that id only, which the caller vouches
+    /// for; never for a binding or a `duplicates` entry.
+    pub fn displaced(id: impl Into<String>, uuid: impl Into<String>) -> Self {
+        Self {
+            marker_required: false,
+            ..Self::new(id, uuid)
+        }
+    }
+
+    /// The platform's id of the copy (a derived platform's address).
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The UUID of the rule it was deployed for: the marker it must carry.
+    #[must_use]
+    pub fn uuid(&self) -> &str {
+        &self.uuid
+    }
+
+    /// Whether the copy must carry the marker: every id but a `displaced`
+    /// one.
+    #[must_use]
+    pub fn marker_required(&self) -> bool {
+        self.marker_required
+    }
+}
+
+/// What [`Deployer::retire_staged`] did with a staging copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Retired {
+    /// The ownership check held, and the tenant deleted the copy.
+    Deleted,
+    /// The tenant has no such copy (its read or its delete answered not
+    /// found): counted as deleted.
+    Gone,
+    /// The copy failed a check (it does not carry the marker, it is
+    /// vendor-managed, of another kind): left on the tenant. The reason.
+    Left(String),
+    /// The platform cannot make the ownership check: nothing was asked, the
+    /// copy is left and its entry kept (deployment-state 1.27, `ownership
+    /// check not available`).
+    Unavailable,
 }
 
 /// [`Deployer::open`]'s future from a resolution whose failures are connector
@@ -1590,6 +1753,11 @@ pub struct AuditRequest {
     /// retire, anything). `None` where the platform does not need it, and where
     /// the compile found none. A report never prints it.
     pub compiled: Option<opentide_compile::Json>,
+    /// The rule's `metadata.uuid`, which `opentide drift` always sets: a
+    /// platform that finds a rule by its marker looks it up by this uuid
+    /// when `rule_id` is not an id the tenant gave (HarfangLab's YARA
+    /// files). `None` where the caller has none to give.
+    pub uuid: Option<String>,
 }
 
 /// What the tenant holds of a rule, against what was expected.
@@ -1667,6 +1835,10 @@ pub struct Audit {
     /// What the tenant held, for [`AuditState::Drifted`]: the body each
     /// difference's path resolves in. Never part of a report.
     pub held: Option<Held>,
+    /// The tenant's id of the rule read, when the request named no binding and the platform
+    /// found it another way (a HarfangLab YARA file, by its marker); `None` otherwise. A report
+    /// names the rule by it (drift.md, "Remote id").
+    pub found: Option<String>,
 }
 
 impl Audit {
@@ -1717,6 +1889,7 @@ impl Audit {
             (Expect::Present, Some(_)) => (AuditState::InSync, Vec::new()),
         };
         Self {
+            found: None,
             state,
             differences,
             held: None,
@@ -1730,6 +1903,7 @@ impl Audit {
         differences: Vec<crate::drift::Difference>,
     ) -> Self {
         Self {
+            found: None,
             state,
             differences,
             held: None,
@@ -1755,6 +1929,10 @@ pub struct AuditError {
     pub class: AuditFailure,
     /// The HTTP status the tenant answered, when it did.
     pub status: Option<u16>,
+    /// The platform's code for the failure, when its spec names one
+    /// (HarfangLab's `harfanglab_rule_duplicated`): the reason a report
+    /// prints, in place of the class's.
+    pub code: Option<&'static str>,
 }
 
 /// The classes of [`AuditError`].
@@ -1791,6 +1969,7 @@ impl AuditError {
         Self {
             class,
             status: None,
+            code: None,
         }
     }
 
@@ -1799,12 +1978,27 @@ impl AuditError {
         Self {
             class,
             status: Some(status),
+            code: None,
         }
     }
 
-    /// The reason a report prints: the class and the status, with a fixed
-    /// message (`refused (HTTP 403)`).
+    /// An `unreadable` read-back the platform names by *code*, its reason
+    /// (HarfangLab's lookup by marker: `harfanglab_rule_duplicated`).
+    pub const fn coded(code: &'static str) -> Self {
+        Self {
+            class: AuditFailure::Unreadable,
+            status: None,
+            code: Some(code),
+        }
+    }
+
+    /// The reason a report prints: the platform's code when it names one,
+    /// else the class and the status, with a fixed message
+    /// (`refused (HTTP 403)`).
     pub fn reason(self) -> String {
+        if let Some(code) = self.code {
+            return code.to_owned();
+        }
         let class = match self.class {
             AuditFailure::Cancelled => "interrupted",
             AuditFailure::Unreachable => "tenant unreachable",
@@ -1944,6 +2138,18 @@ pub trait Auditor: Send + Sync {
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
         let _ = recorded;
         self.audit(cx, request)
+    }
+
+    /// The codes that qualify *request*'s finding beside its verdict, information and never
+    /// drift (HarfangLab's `harfanglab_rule_leftover`), from a read of their own that `opentide
+    /// drift` makes after a verdict. None by default; a read that fails gives none.
+    fn notes<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a AuditRequest,
+    ) -> BoxFuture<'a, Vec<&'static str>> {
+        let _ = (cx, request);
+        Box::pin(async { Vec::new() })
     }
 
     /// Whether the auditor reads [`AuditRequest::compiled`], the body the

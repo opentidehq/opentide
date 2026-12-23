@@ -1634,15 +1634,62 @@ pub struct HarfangLabSetup {
     /// API token.
     #[serde(skip_serializing)]
     pub api_token: String,
-    /// Rule source the rules are written to.
-    pub source_id: String,
+    /// The source Sigma rules are written to. HarfangLab answers 404 for the
+    /// id of a YARA source here.
+    #[serde(default)]
+    pub sigma_source_id: Option<String>,
+    /// The source YARA files are written to. HarfangLab answers 404 for the
+    /// id of a Sigma source here.
+    #[serde(default)]
+    pub yara_source_id: Option<String>,
+    /// Deprecated: the source both kinds are written to, as the fallback for
+    /// whichever of `sigma_source_id` and `yara_source_id` is not set. A
+    /// source serves one kind, so set the two keys instead
+    /// (`harfanglab_source_id_deprecated`).
+    #[serde(default)]
+    pub source_id: Option<String>,
 }
 debug_redacting!(HarfangLabSetup {
     ssl,
     url,
     api_token: redacted,
+    sigma_source_id,
+    yara_source_id,
     source_id
 });
+
+/// The id of a HarfangLab source that takes Sigma rules.
+///
+/// A source takes one kind: HarfangLab answers 404 for a Sigma rule sent to a
+/// YARA source's id. A distinct type from [`YaraSourceId`], with no
+/// conversion between them, so a Sigma write cannot be given a YARA source's
+/// id: the mix-up does not compile.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SigmaSourceId(String);
+
+/// The id of a HarfangLab source that takes YARA files (see [`SigmaSourceId`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct YaraSourceId(String);
+
+macro_rules! source_id {
+    ($name:ident) => {
+        impl $name {
+            /// The id as the tenant's setup holds it.
+            #[must_use]
+            pub fn new(id: impl Into<String>) -> Self {
+                Self(id.into())
+            }
+
+            /// The id's text.
+            #[must_use]
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+    };
+}
+source_id!(SigmaSourceId);
+source_id!(YaraSourceId);
 tenant!(
     /// `[[tenants]]` for HarfangLab.
     HarfangLabTenant, "HarfangLabTenant", HarfangLabSetup, HarfangLabBacktest

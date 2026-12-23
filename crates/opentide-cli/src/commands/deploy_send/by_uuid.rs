@@ -4,19 +4,21 @@
 
 use opentide_compile::strategy::StatusStrategy;
 use opentide_connectors::connector::{
-    DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, TenantContext,
+    DeployError, DeployFailure, DeployOutcome, DeployRequest, Deployer, TenantContext, TenantState,
 };
-use opentide_connectors::deploy::{self, BuildError};
+use opentide_connectors::deploy::{self, BuildError, operation_of};
 use opentide_schema::platforms::PlatformId;
 
 use super::{
-    Batch, Connection, DeployLog, Outgoing, Prep, Raised, RuleResult, Sender, TENANTS_AT_ONCE,
-    unset_variable,
+    Batch, Connection, DeployLog, Outgoing, Planned, Prep, Raised, RuleResult, Sender,
+    TENANTS_AT_ONCE, WARNING_CODES, unset_variable,
 };
 
 impl Sender<'_, '_> {
     /// Sentinel, Splunk, Carbon Black Cloud and HarfangLab: the rule's UUID
-    /// (or name) addresses it, nothing is kept in deployment state.
+    /// (or name) addresses it, nothing is kept in deployment state. A
+    /// HarfangLab YARA file is the exception ([`yara_send`](Self::yara_send)):
+    /// the tenant gives it its id, which state holds.
     pub(super) fn by_uuid(
         &mut self,
         platform: &str,
@@ -56,7 +58,7 @@ impl Sender<'_, '_> {
             Some(deployer) => deployer,
             None => &NoOpen,
         };
-        let Some(connection) = self.open_or_fail(platform, batch, log, deployer)? else {
+        let Some((connection, state)) = self.begin_or_fail(platform, batch, log, deployer)? else {
             return Ok(());
         };
         // A Splunk tenant's search macros, callees first, before its saved
@@ -89,13 +91,17 @@ impl Sender<'_, '_> {
             log,
             false,
             &mut |sender, connection, log, rule| {
-                sender.by_uuid_prepare(platform, connection, batch, rule, &clashes, log)
+                sender.by_uuid_prepare(platform, connection, batch, rule, &clashes, &state, log)
             },
         )
     }
 
     /// One by-uuid rule's request, and the rule reported when it has none
     /// (skipped, compiles to nothing, or does not build).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one rule's request: its tenant's connection, batch and run state, and the pass over its YARA names"
+    )]
     fn by_uuid_prepare(
         &mut self,
         platform: &str,
@@ -103,6 +109,7 @@ impl Sender<'_, '_> {
         batch: &Batch,
         rule: &opentide_compile::Rule,
         clashes: &std::collections::HashMap<String, opentide_compile::CompileError>,
+        state: &TenantState,
         log: &mut DeployLog<'_>,
     ) -> Result<Prep, Raised> {
         let tenant = batch.tenant.name.clone();
@@ -151,12 +158,24 @@ impl Sender<'_, '_> {
             None => self.by_uuid_request(platform, connection, batch, rule),
         };
         match built {
+            Ok(Some((request, id, _)))
+                if id == PlatformId::Harfanglab
+                    && !opentide_compile::plan::keeps_no_id(platform, rule.block(platform)) =>
+            {
+                Ok(self.yara_send(batch, rule, result, request.with_state(state.clone()), log))
+            }
             // Nothing is kept in deployment state; a deletion Defender answers
             // `404` to is not "already gone": a rule opentide 1.0.0 deployed
             // under the bare uuid may still run there (#1886).
             Ok(Some((request, id, deletion))) => Ok(Prep::Send(Box::new(Outgoing {
                 result,
-                request,
+                // A HarfangLab Sigma write reads the run's YARA listing, which it never makes
+                // (harfanglab-1.0 1.23, #4369).
+                request: if id == PlatformId::Harfanglab {
+                    request.with_state(state.clone())
+                } else {
+                    request
+                },
                 stored: None,
                 refusal: None,
                 absent_on_not_found: id == PlatformId::MicrosoftDefender && deletion,
@@ -180,6 +199,70 @@ impl Sender<'_, '_> {
                 Ok(Prep::Next)
             }
         }
+    }
+
+    /// A HarfangLab YARA file's request (harfanglab-1.0 1.18, "YARA
+    /// files"): addressed by the id state records, else a lookup by marker.
+    /// The rule is reported when deployment state refuses it.
+    fn yara_send(
+        &mut self,
+        batch: &Batch,
+        rule: &opentide_compile::Rule,
+        result: RuleResult,
+        built: DeployRequest,
+        log: &mut DeployLog<'_>,
+    ) -> Prep {
+        const PLATFORM: &str = PlatformId::Harfanglab.as_str();
+        let tenant = batch.tenant.name.clone();
+        let release_tenant = opentide_compile::plan::Tenant::from_config(&batch.table)
+            .strategies
+            .contains(&StatusStrategy::Release);
+        // The strategy was read to build the request.
+        let strategy = self
+            .strategy_of(rule, PLATFORM)
+            .unwrap_or(StatusStrategy::Release);
+        let action =
+            match self.plan_external_id(&rule.uuid, PLATFORM, &tenant, release_tenant, strategy) {
+                Ok(action) => action,
+                Err(error) => {
+                    self.report_failure(&error, &rule.uuid, PLATFORM, &tenant);
+                    let row = (
+                        PLATFORM,
+                        tenant.as_str(),
+                        rule.uuid.as_str(),
+                        rule.name.as_str(),
+                    );
+                    if WARNING_CODES.contains(&error.code) {
+                        log.skipped(row.0, row.1, row.2, row.3, &error.message);
+                    } else {
+                        log.refused(row.0, row.1, row.2, row.3, &error.message);
+                    }
+                    return Prep::Next;
+                }
+            };
+        let (operation, stored) = operation_of(&action, strategy);
+        let mut request = built;
+        request.operation = operation;
+        if let Some(id) = stored {
+            id.clone_into(&mut request.rule_id);
+        }
+        if action == Planned::Adopt {
+            request = request.adopting();
+        }
+        let refusal = self.recreate_refusal(&rule.uuid, PLATFORM, &tenant);
+        if let Some(refusal) = &refusal {
+            request = request
+                .refusing_recreate(DeployFailure::new(refusal.code, refusal.message.clone()));
+        }
+        Prep::Send(Box::new(Outgoing {
+            result,
+            request,
+            stored: stored.map(str::to_owned),
+            refusal,
+            absent_on_not_found: false,
+            names_rule: false,
+            verb: "",
+        }))
     }
 
     /// The request a Sentinel rule sends: the compiled analytic rule, or its

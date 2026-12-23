@@ -1275,6 +1275,8 @@ pub const DRIFT: crate::drift::Profile = crate::drift::Profile {
     seconds: drift_seconds,
     sets: &SETS,
     trim_end: false,
+    final_newlines: &[],
+    kept: &[],
     secrets: &[],
 };
 
@@ -1351,6 +1353,7 @@ pub fn audit_held(
     use crate::connector::{Audit, AuditState, Expect};
     if held.is_none() && request.expect == Expect::Present && request.disabled {
         return Audit {
+            found: None,
             state: AuditState::InSync,
             differences: Vec::new(),
             held: None,

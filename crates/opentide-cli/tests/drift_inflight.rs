@@ -69,26 +69,31 @@ impl Auditor for Held {
         let audit = match self.names.get(&request.rule_id) {
             // A rule expected absent: held absent is the deletion's result.
             None if request.expect == Expect::Absent => Ok(Audit {
+                found: None,
                 state: AuditState::InSync,
                 held: None,
                 differences: Vec::new(),
             }),
             Some(_) if request.expect == Expect::Absent => Ok(Audit {
+                found: None,
                 state: AuditState::Lingering,
                 held: None,
                 differences: Vec::new(),
             }),
             None => Ok(Audit {
+                found: None,
                 state: AuditState::Missing,
                 held: None,
                 differences: Vec::new(),
             }),
             Some(held) if *held == expected => Ok(Audit {
+                found: None,
                 state: AuditState::InSync,
                 held: None,
                 differences: Vec::new(),
             }),
             Some(held) => Ok(Audit {
+                found: None,
                 state: AuditState::Drifted,
                 held: Some(HeldBody::new(Json::object([("name", Json::str(held))]))),
                 differences: vec![Difference {
@@ -336,6 +341,37 @@ fn a_body_matching_only_the_shards_version_is_inflight_with_the_committed_differ
         *at(&found.report.outcome.data["summary"], "drifted"),
         Json::from(0_usize)
     );
+}
+
+/// A rule of another platform that does not compile leaves the shards applicable (#4223): the
+/// plan with them fails only on that rule, so a body matching the shard's version stays
+/// `inflight`, not `drifted`.
+#[test]
+fn a_rule_that_does_not_compile_leaves_the_shards_applicable() {
+    let ws = workspace(&[]);
+    let tenants =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/fixtures/deploy-tenants");
+    std::fs::copy(
+        tenants.join(".opentide/configurations/platforms/microsoft_defender.toml"),
+        ws.path()
+            .join(".opentide/configurations/platforms/microsoft_defender.toml"),
+    )
+    .unwrap();
+    let rule =
+        std::fs::read_to_string(tenants.join("objects/rules/microsoft-defender-a-create.yaml"))
+            .unwrap();
+    let broken = rule.replace("    schedule:\n      frequency: 1H\n", "");
+    assert_ne!(broken, rule);
+    std::fs::write(ws.path().join("objects/rules/broken.yaml"), broken).unwrap();
+    let held = with(committed(), "a-eu", A_SHARD);
+    let found = run(ws.path(), &held, &Args::default());
+    assert_eq!(
+        found.state("eu", A),
+        "inflight",
+        "{:?}",
+        found.report.warnings
+    );
+    assert_eq!(found.state("eu", B), "in_sync");
 }
 
 #[test]

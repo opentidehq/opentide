@@ -72,6 +72,7 @@ fn env() -> Env {
             "S1_API_TOKEN",
             "DEFENDER_CLIENT_SECRET",
             "CBC_TOKEN",
+            "HARFANGLAB_API_TOKEN",
         ]
         .map(|name| (name.to_owned(), "secret".to_owned())),
     )
@@ -893,5 +894,206 @@ fn a_change_detection_run_retires_a_deleted_rule_by_its_recorded_id() {
         !ws.path()
             .join(format!(".opentide/states/deployment/{GONE}.json"))
             .exists()
+    );
+}
+
+/// A HarfangLab tenant listing `files`, that deletes any YARA file asked for.
+fn harfanglab_tenant(
+    rt: &tokio::runtime::Runtime,
+    files: &[serde_json::Value],
+) -> wiremock::MockServer {
+    use wiremock::matchers::method;
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(method("GET"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"count": files.len(), "next": null, "results": files}),
+            ))
+            .mount(&server),
+    );
+    rt.block_on(
+        wiremock::Mock::given(method("DELETE"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server),
+    );
+    server
+}
+
+/// A workspace whose last commit deleted a YARA rule, on the stand-in tenant *server* with the
+/// setup's *source* line.
+fn retired_yara(server: &wiremock::MockServer, source: &str) -> tempfile::TempDir {
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n{source}\n",
+            server.uri()
+        ),
+        &[(
+            "gone.yaml",
+            rule(
+                "Gone YARA",
+                GONE,
+                "  harfanglab:\n    status: STAGING\n    yara:\n      meta:\n        context: \
+                 [file]\n        os: Windows\n      strings: '$a = \"loader\"'\n      \
+                 condition: $a\n",
+            ),
+        )],
+    );
+    deleted_in_last_commit(ws.path(), "gone.yaml");
+    ws
+}
+
+/// What the stand-in received, as `METHOD path`.
+fn received(rt: &tokio::runtime::Runtime, server: &wiremock::MockServer) -> Vec<String> {
+    rt.block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect()
+}
+
+const YARA_FILES: &str = "/api/data/threat_intelligence/YaraFile/";
+
+fn marked_file(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "source_id": "yara-src",
+        "content": format!("rule r {{ meta: id = \"{GONE}\" condition: true }}"),
+    })
+}
+
+#[test]
+fn a_retired_yara_file_is_deleted_by_its_recorded_id() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = harfanglab_tenant(&rt, &[]);
+    let ws = retired_yara(&server, "yara_source_id = \"yara-src\"");
+    record(ws.path(), "harfanglab", GONE, "41");
+    let (sent, text) = deploy(
+        ws.path(),
+        &release("harfanglab", true),
+        &opentide_connectors::builtin(),
+    );
+    assert_eq!(sent.result.status, Status::Completed, "{text}");
+    assert_eq!(received(&rt, &server), [format!("DELETE {YARA_FILES}41/")]);
+    assert!(
+        !ws.path()
+            .join(format!(".opentide/states/deployment/{GONE}.json"))
+            .exists()
+    );
+}
+
+#[test]
+fn a_retired_yara_file_with_no_id_is_found_by_its_marker() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = harfanglab_tenant(&rt, &[marked_file("42")]);
+    let ws = retired_yara(&server, "yara_source_id = \"yara-src\"");
+    let (sent, text) = deploy(
+        ws.path(),
+        &release("harfanglab", true),
+        &opentide_connectors::builtin(),
+    );
+    assert_eq!(sent.result.status, Status::Completed, "{text}");
+    assert_eq!(
+        received(&rt, &server),
+        [
+            format!("GET {YARA_FILES}"),
+            format!("DELETE {YARA_FILES}42/")
+        ]
+    );
+}
+
+/// A file no marker finds is never "already gone".
+#[test]
+fn a_retired_yara_file_no_marker_finds_is_skipped_for_removal_by_hand() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = harfanglab_tenant(&rt, &[]);
+    let ws = retired_yara(&server, "yara_source_id = \"yara-src\"");
+    let (sent, text) = deploy(
+        ws.path(),
+        &release("harfanglab", true),
+        &opentide_connectors::builtin(),
+    );
+    assert_eq!(sent.result.status, Status::Completed, "{text}");
+    assert_eq!(rows(&sent)[0].1, "skipped", "{text}");
+    let Some(Json::Array(results)) = get(&sent, "results") else {
+        panic!("no results")
+    };
+    let said = format!("{:?}", results[0]);
+    assert!(said.contains("removed by hand"), "{said}");
+    assert_eq!(received(&rt, &server), [format!("GET {YARA_FILES}")]);
+}
+
+#[test]
+fn a_retirement_on_a_tenant_with_no_yara_source_sends_no_delete() {
+    for bound in [true, false] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = harfanglab_tenant(&rt, &[marked_file("42")]);
+        let ws = retired_yara(&server, "sigma_source_id = \"sigma-src\"");
+        if bound {
+            record(ws.path(), "harfanglab", GONE, "41");
+        }
+        let (sent, text) = deploy(
+            ws.path(),
+            &release("harfanglab", true),
+            &opentide_connectors::builtin(),
+        );
+        assert_eq!(sent.result.status, Status::Failed, "{text}");
+        assert!(text.contains("harfanglab_rule_lookup_failed"), "{text}");
+        assert_eq!(
+            received(&rt, &server),
+            Vec::<String>::new(),
+            "bound {bound}"
+        );
+        assert_eq!(
+            ws.path()
+                .join(format!(".opentide/states/deployment/{GONE}.json"))
+                .exists(),
+            bound,
+            "the binding is kept"
+        );
+    }
+}
+
+/// A rule deployed as YARA, then changed to `sigma`, keeps the file's binding: retiring it
+/// deletes both, the file by its id and the Sigma rule by its uuid.
+#[test]
+fn a_retired_sigma_rule_with_a_yara_binding_deletes_both() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = harfanglab_tenant(&rt, &[]);
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nyara_source_id = \
+             \"yara-src\"\nsigma_source_id = \"sigma-src\"\n",
+            server.uri()
+        ),
+        &[(
+            "gone.yaml",
+            rule(
+                "Gone Sigma",
+                GONE,
+                "  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        \
+                 category: process_creation\n        product: windows\n      selections:\n        \
+                 - name: selection\n          field: Image\n          value: cmd.exe\n      \
+                 condition: selection\n",
+            ),
+        )],
+    );
+    deleted_in_last_commit(ws.path(), "gone.yaml");
+    record(ws.path(), "harfanglab", GONE, "41");
+    let (sent, text) = deploy(
+        ws.path(),
+        &release("harfanglab", true),
+        &opentide_connectors::builtin(),
+    );
+    assert_eq!(sent.result.status, Status::Completed, "{text}");
+    let mut got = received(&rt, &server);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            format!("DELETE /api/data/threat_intelligence/SigmaRule/{GONE}/"),
+            format!("DELETE {YARA_FILES}41/"),
+        ]
     );
 }
