@@ -1448,3 +1448,22 @@ fn github_secrets_reach_only_the_steps_that_use_them() {
         "{drift}"
     );
 }
+
+/// A tenant variable with a name a generated step sets itself is not mapped:
+/// the step's `env` would hold the key twice, which GitHub refuses.
+#[test]
+fn a_tenant_variable_never_repeats_a_key_the_step_sets() {
+    let mut options = options(Provider::GitHub);
+    let own = ["GH_TOKEN", "RUN_URL", "CLOSED_UNMERGED"];
+    options.credentials =
+        IndexMap::from([("sentinel".to_owned(), own.map(str::to_owned).to_vec())]);
+    options.drift = true;
+    options.drift_options.fix_pr = true;
+    let (_, cleanup) = render_cleanup(&options).unwrap().unwrap();
+    let (_, drift) = render_drift(&options).unwrap().unwrap();
+    for text in [render(&options).unwrap(), cleanup, drift] {
+        for name in own {
+            assert!(!text.contains(&format!("secrets.{name}")), "{text}");
+        }
+    }
+}

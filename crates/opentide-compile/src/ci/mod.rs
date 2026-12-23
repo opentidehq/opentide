@@ -1303,7 +1303,7 @@ fn mappable(mut names: Vec<String>) -> Vec<String> {
 /// never maps it from the secret store, and `setup ci` warns a tenant that
 /// names one.
 pub fn runner_owned(name: &str) -> bool {
-    const NAMES: [&str; 22] = [
+    const NAMES: [&str; 25] = [
         "PATH",
         "HOME",
         "SHELL",
@@ -1326,6 +1326,11 @@ pub fn runner_owned(name: &str) -> bool {
         "PYTHONHOME",
         "GIT_DIR",
         "SSL_CERT_FILE",
+        // Set in the `env:` of a generated step that also maps the tenants'
+        // names: a second key of the same name is not valid YAML.
+        "GH_TOKEN",
+        "RUN_URL",
+        "CLOSED_UNMERGED",
     ];
     const PREFIXES: [&str; 14] = [
         "GITHUB_",
