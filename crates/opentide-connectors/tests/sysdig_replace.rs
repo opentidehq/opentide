@@ -1631,16 +1631,63 @@ fn sysdig_a_rename_that_must_keep_the_bound_rule_retires_nothing() {
     );
 }
 
+/// Row 3c's bound on a kept rename taken back (sysdig-1.1 1.27, #4534): one
+/// `DELETE`, of 43, after every policy write (43 leaves its policies first),
+/// and no write that names 42 but the `PUT` of its update or disable (none
+/// when the rule already reads as the block does).
+fn taken_back_writes(sent: &[String]) {
+    let writes: Vec<&String> = sent
+        .iter()
+        .filter(|line| !line.starts_with("GET"))
+        .collect();
+    let deletes: Vec<usize> = (0..writes.len())
+        .filter(|&i| writes[i].starts_with("DELETE"))
+        .collect();
+    assert_eq!(deletes.len(), 1, "{writes:?}");
+    assert_eq!(
+        writes[deletes[0]].as_str(),
+        "DELETE /api/secure/rules/43",
+        "{writes:?}"
+    );
+    assert!(
+        writes[..deletes[0]]
+            .iter()
+            .any(|line| line.starts_with("PUT /api/v2/policies/")),
+        "43 leaves its policies before it is deleted: {writes:?}"
+    );
+    assert!(
+        writes[deletes[0]..]
+            .iter()
+            .all(|line| !line.contains("/policies/")),
+        "{writes:?}"
+    );
+    let on_42: Vec<&&String> = writes
+        .iter()
+        .filter(|line| line.contains("/rules/42"))
+        .collect();
+    assert!(
+        on_42.len() <= 1
+            && on_42
+                .iter()
+                .all(|line| line.as_str() == "PUT /api/secure/rules/42"),
+        "{writes:?}"
+    );
+}
+
 /// Row 3c, renamed again in the same change: the replacement still names the
-/// rule deployment state binds (42), not the one between, and a block back
-/// under that rule's name takes the rule again, replacing nothing. Neither
-/// writes a `DELETE`.
+/// rule deployment state binds (42), not the one between, and writes no
+/// `DELETE`. A block back under that rule's name takes the rule again,
+/// replacing nothing, and retires the rule between, this change's own (43):
+/// out of its policies, then deleted (sysdig-1.1 1.27, #4534). 42 is never
+/// deleted.
 #[test]
 fn sysdig_a_kept_rename_renamed_again_or_taken_back_still_names_the_bound_rule() {
     const NEWER: &str = "opentide-scratch rule renamed twice";
     let platform = sysdig::Sysdig::default();
     let deployer = platform.deployer().unwrap();
-    for (name, id, replaces, posts) in [(NEWER, "44", Some(old()), 1), (OLD, "42", None, 0)] {
+    for (name, id, replaces, posts, deletes) in
+        [(NEWER, "44", Some(old()), 1, 0), (OLD, "42", None, 0, 1)]
+    {
         let stand = Stand::new(&[OLD, NEW], &[OLD]);
         stand.hold(42, OLD, false).hold(43, NEW, false);
         stand.0.lock().unwrap().next_id = 44;
@@ -1654,23 +1701,36 @@ fn sysdig_a_kept_rename_renamed_again_or_taken_back_still_names_the_bound_rule()
         .keeping_bound(opentide_connectors::connector::DeployWarning::new(
             "deployment_state_shard_kept",
             "this run cannot persist state: the bound rule is kept",
-        ));
+        ))
+        .with_shard_bound("42");
         let (done, sent) = deploy_with(&stand, |cx| {
             block_on(deployer.deploy(cx, &request)).unwrap()
         });
         let done = done.unwrap();
-        let binding = done.sysdig().unwrap();
-        assert_eq!(
-            (binding.id.as_str(), &binding.recorded.replaces),
-            (id, &replaces),
-            "{name}: {sent:?}"
-        );
+        if deletes == 1 {
+            released(&done);
+        } else {
+            let binding = done.sysdig().unwrap();
+            assert_eq!(
+                (binding.id.as_str(), &binding.recorded.replaces),
+                (id, &replaces),
+                "{name}: {sent:?}"
+            );
+        }
         let count = |method: &str| sent.iter().filter(|line| line.starts_with(method)).count();
         assert_eq!(
             (count("POST"), count("DELETE")),
-            (posts, 0),
+            (posts, deletes),
             "{name}: {sent:?}"
         );
+        if deletes == 1 {
+            taken_back_writes(&sent);
+            assert_eq!(stand.rules(), [42], "{sent:?}");
+            assert_eq!(stand.names(7), json!([OLD]), "{sent:?}");
+            assert_eq!(stand.names(9), json!([OLD]), "{sent:?}");
+        } else {
+            assert!(stand.rules().contains(&42), "{sent:?}");
+        }
     }
 }
 
@@ -1740,7 +1800,7 @@ fn sysdig_a_kept_rename_taken_back_keeps_a_rule_still_listed() {
 /// A tuning its rule's own record lists is taken back by a rename and by a
 /// deploy with no id: when the tenant holds that id as a custom tuning of the
 /// listed name that no other rule holds, and only for that name. Any other
-/// tuning of the name stays a clash (deployment-state 1.38).
+/// tuning of the name stays a clash (deployment-state 1.39).
 #[test]
 fn sysdig_a_listed_tuning_is_taken_back_by_its_id_name_and_kind() {
     let platform = sysdig::Sysdig::default();
@@ -1797,6 +1857,264 @@ fn sysdig_a_listed_tuning_is_taken_back_by_its_id_name_and_kind() {
                     assert!(sent.iter().all(|line| line.starts_with("GET")), "{case}");
                 }
             }
+        }
+    }
+}
+
+/// #4534 (sysdig-1.1 1.27): a kept rename taken back while the rule is
+/// disabled takes 42 again and disables it, and retires 43, this change's own
+/// rule, as the enabled one does. 42 is never deleted.
+#[test]
+fn sysdig_a_kept_rename_taken_back_while_disabled_retires_the_changes_rule() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::new(&[OLD, NEW], &[OLD]);
+    stand.hold(42, OLD, false).hold(43, NEW, false);
+    let request = DeployRequest::new(
+        "43",
+        Operation::Disable,
+        serde_json::to_vec(&body(OLD, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["7".to_owned()]))
+    .with_recorded(Some(pending(&[7])))
+    .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+        "deployment_state_shard_kept",
+        "this run cannot persist state: the bound rule is kept",
+    ))
+    .with_shard_bound("42");
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let done = done.unwrap();
+    let count = |prefix: &str| sent.iter().filter(|line| line.starts_with(prefix)).count();
+    taken_back_writes(&sent);
+    assert_eq!(count("POST"), 0, "{sent:?}");
+    assert_eq!(stand.rules(), [42], "{sent:?}");
+    released(&done);
+    assert!(
+        !stand.names(7).as_array().unwrap().contains(&json!(NEW)),
+        "{sent:?}"
+    );
+}
+
+/// A kept rename taken back, as a rerun sends it: the change's rule 43, which
+/// the record binds with `replaces` 42, the shard binding *shard*.
+fn taken_back(shard: Option<&str>) -> DeployRequest {
+    let request = DeployRequest::new(
+        "43",
+        Operation::Update,
+        serde_json::to_vec(&body(OLD, false)).unwrap(),
+    )
+    .with_policies(Some(vec!["7".to_owned()]))
+    .with_recorded(Some(pending(&[7])))
+    .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+        "deployment_state_shard_kept",
+        "this run cannot persist state: the bound rule is kept",
+    ));
+    match shard {
+        Some(id) => request.with_shard_bound(id),
+        None => request,
+    }
+}
+
+/// A take back's outcome (sysdig-1.1 1.27): the rule deployed is the shard's
+/// (42), and no binding is left to write: the record's is released.
+fn released(done: &opentide_connectors::connector::DeployOutcome) {
+    assert_eq!(done.remote_id.as_deref(), Some("42"));
+    assert!(done.sysdig().is_none(), "{:?}", done.sysdig());
+}
+
+/// #4534: the rule taken back is retired only when the record's binding
+/// replaces the shard's own rule. A shard that binds 43 itself (its own
+/// replacement of 42 not yet finished), or whose id the run does not know,
+/// leaves both rules where they are.
+#[test]
+fn sysdig_a_kept_rename_taken_back_never_retires_the_shards_rule() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for shard in [Some("43"), None] {
+        let stand = Stand::new(&[OLD, NEW], &[OLD]);
+        stand.hold(42, OLD, false).hold(43, NEW, false);
+        let request = taken_back(shard);
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        done.unwrap();
+        assert!(
+            !sent.iter().any(|line| line.starts_with("DELETE")),
+            "{shard:?}: {sent:?}"
+        );
+        assert_eq!(stand.rules(), [42, 43], "{shard:?}");
+        assert!(
+            stand.names(7).as_array().unwrap().contains(&json!(NEW)),
+            "{shard:?}: {sent:?}"
+        );
+    }
+}
+
+/// #4534: a take back whose retire fails is `sysdig_deploy_partial`, and
+/// leaves the binding as it was (no binding written), so the rerun, sent as
+/// before, takes the back path again and finishes the retire; 42 is never
+/// deleted.
+#[test]
+fn sysdig_a_kept_rename_taken_back_whose_retire_fails_is_finished_by_the_rerun() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::new(&[OLD, NEW], &[OLD]);
+    stand.hold(42, OLD, false).hold(43, NEW, false);
+    stand.fail(
+        "DELETE",
+        "/api/secure/rules/43",
+        500,
+        r#"{"message":"boom"}"#,
+        1,
+    );
+    let request = taken_back(Some("42"));
+    let (error, _) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let error = error.unwrap_err();
+    assert_eq!(
+        error.failure.code,
+        sysdig::DEPLOY_PARTIAL,
+        "{}",
+        error.failure.message
+    );
+    assert!(
+        error
+            .partial
+            .as_deref()
+            .and_then(|partial| partial.sysdig())
+            .is_none(),
+        "{:?}",
+        error.partial
+    );
+    assert_eq!(stand.rules(), [42, 43]);
+
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let done = done.unwrap();
+    assert_eq!(stand.rules(), [42], "{sent:?}");
+    assert!(
+        !sent
+            .iter()
+            .any(|line| line.contains("DELETE /api/secure/rules/42")),
+        "{sent:?}"
+    );
+    released(&done);
+}
+
+/// #4534 (sysdig-1.1 1.27): a rule of this change another open change also
+/// lists is that change's staging copy too: taken back, it is left where it
+/// is, the run reports `sysdig_rule_shared` naming the other change, and
+/// only this change leaves the binding.
+#[test]
+fn sysdig_a_kept_rename_taken_back_leaves_a_rule_another_change_holds() {
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    let stand = Stand::new(&[OLD, NEW], &[OLD]);
+    stand.hold(42, OLD, false).hold(43, NEW, false);
+    let request = taken_back(Some("42")).with_shared_with(vec!["#52".to_owned()]);
+    let (done, sent) = deploy_with(&stand, |cx| {
+        block_on(deployer.deploy(cx, &request)).unwrap()
+    });
+    let done = done.unwrap();
+    assert!(
+        !sent.iter().any(|line| line.starts_with("DELETE")),
+        "{sent:?}"
+    );
+    assert_eq!(stand.rules(), [42, 43]);
+    assert!(
+        stand.names(7).as_array().unwrap().contains(&json!(NEW)),
+        "{sent:?}"
+    );
+    released(&done);
+    let shared: Vec<&str> = done
+        .warnings
+        .iter()
+        .filter(|warning| warning.code == sysdig::RULE_SHARED)
+        .map(|warning| warning.message.as_str())
+        .collect();
+    assert_eq!(shared.len(), 1, "{:?}", done.warnings);
+    assert!(shared[0].contains("#52"), "{}", shared[0]);
+}
+
+/// sysdig-1.1 1.29: a kept rename renamed again, whose rule 43 another open
+/// change also lists, is that change's staging copy: enabled or disabled, a
+/// tuning or not, nothing is written, no rule is taken by its marker, and the
+/// run reports `sysdig_rule_shared`. Without the other change, with a shard
+/// that does not bind the rule replaced, or one the run does not know, the
+/// rename is made.
+#[test]
+fn sysdig_a_kept_rename_renamed_again_leaves_a_rule_another_change_holds() {
+    const NEWER: &str = "opentide-scratch rule renamed twice";
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (operation, tuning) in [
+        (Operation::Update, false),
+        (Operation::Update, true),
+        (Operation::Disable, false),
+    ] {
+        for (shared, shard, left) in [
+            (true, Some("42"), true),
+            (false, Some("42"), false),
+            (true, Some("9"), false),
+            (true, None, false),
+        ] {
+            let case = format!("{operation:?} {tuning} {shared} {shard:?}");
+            let stand = Stand::new(&[OLD], &[OLD]);
+            stand.hold(42, OLD, tuning).hold(43, NEW, tuning);
+            stand.0.lock().unwrap().next_id = 44;
+            let recorded = Recorded::new(NEW, [7])
+                .with_tuning(tuning)
+                .replacing(Some(old().with_tuning(tuning)));
+            let mut request = DeployRequest::new(
+                "43",
+                operation,
+                serde_json::to_vec(&body(NEWER, tuning)).unwrap(),
+            )
+            .with_policies((!tuning).then(|| vec!["7".to_owned()]))
+            .with_recorded(Some(recorded))
+            .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+                "deployment_state_shard_kept",
+                "this run cannot persist state: the bound rule is kept",
+            ))
+            .with_shared_with(if shared {
+                vec!["#52".to_owned()]
+            } else {
+                vec![]
+            });
+            if let Some(id) = shard {
+                request = request.with_shard_bound(id);
+            }
+            let (done, sent) = deploy_with(&stand, |cx| {
+                block_on(deployer.deploy(cx, &request)).unwrap()
+            });
+            let done = done.unwrap();
+            let warned: Vec<&str> = done
+                .warnings
+                .iter()
+                .filter(|warning| warning.code == sysdig::RULE_SHARED)
+                .map(|warning| warning.message.as_str())
+                .collect();
+            if !left {
+                assert!(warned.is_empty(), "{case}: {warned:?}");
+                if operation == Operation::Update {
+                    assert_eq!(stand.rules(), [42, 43, 44], "{case}: {sent:?}");
+                }
+                continue;
+            }
+            assert_eq!(warned.len(), 1, "{case}: {:?}", done.warnings);
+            for named in ["#52", "43", NEWER] {
+                assert!(warned[0].contains(named), "{case}: {}", warned[0]);
+            }
+            assert!(
+                sent.iter().all(|line| line.starts_with("GET")),
+                "{case}: {sent:?}"
+            );
+            assert_eq!(stand.rules(), [42, 43], "{case}");
+            assert!(done.sysdig().is_none(), "{case}");
         }
     }
 }

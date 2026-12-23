@@ -11,6 +11,7 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 use super::inflight::{Change, DeploymentRecord, Forge, compare_instants};
+use super::retire::{replaced, shard_holds, without_replaces};
 use super::shard::{ExternalId, Shard, StateError};
 use super::stores_ids;
 use super::sysdig::{self, SysdigBinding};
@@ -268,13 +269,39 @@ fn replaces<'r>(record: &'r DeploymentRecord, platform: &str, tenant: &str) -> O
 }
 
 /// Whether the record lists *former*, the Sysdig rule the shard binds, under
-/// `duplicates` (deployment-state 1.38): production took it back while a pull
+/// `duplicates` (deployment-state 1.39): production took it back while a pull
 /// request's run, which knew only the shard before, wrote the record's
 /// binding, and the two were replayed together. That binding displaces
 /// nothing.
 fn taken_back(record: &DeploymentRecord, platform: &str, tenant: &str, former: &str) -> bool {
     platform == sysdig::PLATFORM
         && without_id(&record.duplicates, platform, tenant, former).is_some()
+}
+
+/// Lists under the record's `duplicates` the rule its Sysdig binding on
+/// *tenant* replaces, when the fold takes that binding out of the record
+/// without writing it to the shard: the retire of that rule has not run, or
+/// failed, and nothing else says it is on the tenant, unless the shard names
+/// it, or `displaced` or `duplicates` lists it (deployment-state 1.39).
+fn list_replaced(
+    record: &mut DeploymentRecord,
+    shard: &Shard,
+    platform: &str,
+    tenant: &str,
+) -> Result<(), StateError> {
+    let Some((old, entry)) = (platform == sysdig::PLATFORM)
+        .then(|| record.sysdig.get(tenant).and_then(replaced))
+        .flatten()
+    else {
+        return Ok(());
+    };
+    if shard_holds(shard, (platform, tenant, &old))
+        || without_id(&record.displaced, platform, tenant, &old).is_some()
+    {
+        return Ok(());
+    }
+    let list = with_binding(&record.duplicates, platform, tenant, entry);
+    record.set_duplicates(platform, tenant, list)
 }
 
 /// Step 2 for one binding a merged change holds, on a `RELEASE` tenant.
@@ -298,7 +325,10 @@ fn into_shard(
                 write(record, shard, platform, tenant, &id)?;
                 Outcome::Moved
             }
-            Some(former) if former == id => Outcome::Confirmed,
+            Some(former) if former == id => {
+                list_replaced(record, shard, platform, tenant)?;
+                Outcome::Confirmed
+            }
             // A Sysdig replacement of the very rule the shard binds is
             // production's to finish (sysdig 1.21): the shard takes the
             // binding with its `replaces`, and the former rule is not
@@ -326,13 +356,10 @@ fn into_shard(
                     })?;
                 // A duplicate is only deleted: a replacement it was making is
                 // not the cleanup's to finish (deployment-state 1.25).
-                if let Value::Object(object) = &mut own {
-                    for key in ["replaces", "replaces_name", "replaces_tuning"] {
-                        object.remove(key);
-                    }
-                }
+                own = without_replaces(own);
                 let list = with_binding(&record.duplicates, platform, tenant, own.clone());
                 record.set_duplicates(platform, tenant, list)?;
+                list_replaced(record, shard, platform, tenant)?;
                 if taken_back(record, platform, tenant, &former) {
                     release_bound(record, platform, tenant, &former)?;
                 }

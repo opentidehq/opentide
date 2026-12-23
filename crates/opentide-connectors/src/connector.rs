@@ -207,7 +207,7 @@ pub struct DeployRequest {
     /// The Sysdig tunings this rule's own inflight id record lists under
     /// `duplicates` on the tenant, each as its id and the name it is listed
     /// by: a tuning carries no marker, so the rule takes one back
-    /// (deployment-state 1.38) by this list and the name the tenant holds it
+    /// (deployment-state 1.39) by this list and the name the tenant holds it
     /// under. Empty on any other platform.
     pub tunings_listed: Vec<(String, String)>,
     /// Row 3c (deployment-state 1.22): the rule deployment state binds on
@@ -222,6 +222,11 @@ pub struct DeployRequest {
     /// A binding the run read from the shard is that rule; one it read from
     /// the inflight id record is the change's own. `None` when not known.
     pub shard_bound: Option<String>,
+    /// With [`DeployRequest::keep_bound`]: the other open changes the
+    /// inflight id record's binding lists beside this run's, as they read
+    /// in a message (`#41`): a rule of this change they also hold is theirs
+    /// too, and is not retired (sysdig-1.1 1.27). Empty when none.
+    pub shared_with: Vec<String>,
     /// What [`Deployer::begin`] returned for the tenant: a platform that
     /// read something of the tenant once (Graylog's version) uses it instead
     /// of reading it again. None when the caller did not begin the tenant.
@@ -252,6 +257,7 @@ impl DeployRequest {
             tunings_listed: Vec::new(),
             keep_bound: None,
             shard_bound: None,
+            shared_with: Vec::new(),
             state: TenantState::none(),
         }
     }
@@ -319,6 +325,14 @@ impl DeployRequest {
     #[must_use]
     pub fn with_shard_bound(mut self, id: impl Into<String>) -> Self {
         self.shard_bound = Some(id.into());
+        self
+    }
+
+    /// The same request with the other changes the record's binding lists
+    /// ([`DeployRequest::shared_with`]).
+    #[must_use]
+    pub fn with_shared_with(mut self, changes: Vec<String>) -> Self {
+        self.shared_with = changes;
         self
     }
 

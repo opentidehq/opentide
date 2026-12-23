@@ -13035,6 +13035,18 @@ impl SysdigPolicies {
         }
     }
 
+    /// Adds custom rule *id* named *name*, as an earlier run left it.
+    fn add_rule(&self, id: &str, name: &str) {
+        let rule = Json::parse(&format!(
+            r#"{{"id": {id}, "version": 1, "name": "{name}", "tags": []}}"#
+        ))
+        .unwrap();
+        let mut held = self.0.lock().unwrap();
+        if let Json::Object(rules) = &mut held.0 {
+            rules.insert(id.to_owned(), rule);
+        }
+    }
+
     /// Answers the next *times* rule deletes `500`.
     fn fail_deletes(&self, times: u32) {
         *self.1.lock().unwrap() = times;
@@ -13640,6 +13652,144 @@ fn sysdig_a_pull_request_disable_of_a_shard_rule_replacing_another_writes_nothin
     assert!(writes.is_empty(), "{writes:?}");
 }
 
+/// #4534: a pull request run retires only a rule of its own change. A shard
+/// binding with a replacement of its own pending (42 replacing 41, a
+/// production run's not finished) keeps both rules in a pull request run,
+/// enabled or disabled: neither is deleted.
+#[test]
+fn sysdig_a_pull_request_run_keeps_the_rule_the_shards_binding_replaces() {
+    for status in ["STAGING", "DISABLED"] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule", "Older rule"])]);
+        stand.add_rule("41", "Older rule");
+        let server = stand.mount(&rt);
+        let uuid = "00000000-0000-4000-8099-000000000346";
+        let ws = sysdig_bound(
+            &server,
+            uuid,
+            Some(status),
+            r#"{"id": "42", "name": "Old rule", "policies": [102], "replaces": "41", "replaces_name": "Older rule"}"#,
+        );
+        sysdig_rule_named(ws.path(), uuid, "Old rule", status);
+        let committed = shard_of(ws.path(), uuid);
+        let events = tempfile::tempdir().unwrap();
+        let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+        let (sent, err) = deploy(
+            ws.path(),
+            "sysdig",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        );
+        assert_eq!(
+            rows(&sent),
+            vec![("deployed".to_owned(), None)],
+            "{status}: {err}"
+        );
+        let mut rules = stand.rules();
+        rules.sort();
+        assert_eq!(rules, ["41", "42"], "{status}: {err}");
+        assert_eq!(shard_of(ws.path(), uuid), committed, "{status}");
+        let deletes: Vec<String> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .filter(|request| request.method.as_str() == "DELETE")
+            .map(|request| request.url.path().to_owned())
+            .collect();
+        assert!(deletes.is_empty(), "{status}: {deletes:?}");
+    }
+}
+
+/// #4534 (sysdig-1.1 1.27): rule 43, which pull request 41 created renaming
+/// the shard's rule 42, is listed by pull request 52 too. Pull request 41's
+/// run with the name taken back takes 42 again but leaves 43 to 52: nothing
+/// is deleted, `sysdig_rule_shared` names 52, and the record keeps the
+/// binding, `replaces` and all, for 52 alone.
+#[test]
+fn sysdig_a_pull_request_rename_taken_back_leaves_a_rule_another_change_holds() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule", "Recorded rule"])]);
+    stand.add_rule("43", "Recorded rule");
+    let server = stand.mount(&rt);
+    let uuid = "00000000-0000-4000-8099-000000000347";
+    let ws = sysdig_bound(
+        &server,
+        uuid,
+        Some("STAGING"),
+        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+    );
+    let change = |number: u64| {
+        format!(
+            "{{\"number\": {number}, \"platform\": \"github\", \"recorded_at\": \
+             \"2026-12-21T10:15:00+00:00\", \"url\": \"https://github.com/o/r/pull/{number}\", \
+             \"version\": 1}}"
+        )
+    };
+    let records = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(
+        records.join(format!("{uuid}.json")),
+        format!(
+            "{{\"changes\": {{\"sysdig\": {{\"lab\": [{}, {}]}}}}, \"object_uuid\": \"{uuid}\", \
+             \"platforms\": {{\"sysdig\": {{\"lab\": {{\"id\": \"43\", \"name\": \"Recorded rule\", \
+             \"policies\": [102], \"replaces\": \"42\", \"replaces_name\": \"Old rule\"}}}}}}, \
+             \"schema\": \"inflight.deployment::1.0\"}}\n",
+            change(41),
+            change(52)
+        ),
+    )
+    .unwrap();
+    sysdig_rule_named(ws.path(), uuid, "Old rule", "STAGING");
+    let committed = shard_of(ws.path(), uuid);
+    let events = tempfile::tempdir().unwrap();
+    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("sysdig".to_owned()),
+        keep_deprecated: Some(true),
+        ..Args::default()
+    };
+    let captured = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let (sent, err) = tracing::subscriber::with_default(subscriber(layer), || {
+        deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0)
+    });
+    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let shared: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("sysdig_rule_shared"))
+        .collect();
+    assert_eq!(shared.len(), 1, "{log}");
+    assert!(
+        shared[0].contains("https://github.com/o/r/pull/52"),
+        "{log}"
+    );
+    let mut rules = stand.rules();
+    rules.sort();
+    assert_eq!(rules, ["42", "43"]);
+    assert_eq!(shard_of(ws.path(), uuid), committed);
+    let record = record_of(ws.path(), uuid);
+    assert!(record.contains(r#""id": "43""#), "{record}");
+    assert!(record.contains(r#""replaces": "42""#), "{record}");
+    assert!(record.contains("pull/52"), "{record}");
+    assert!(!record.contains("pull/41"), "{record}");
+}
+
 /// Row 3c, rerun (#4232): the pull request's run is repeated from the shard as
 /// committed, which still binds rule 42. It finds rule 43, which the first run
 /// created, by its marker: no second `POST`, no `sysdig_rule_name_taken`. The
@@ -13702,6 +13852,79 @@ fn sysdig_a_kept_rename_is_rerun_and_then_finished_by_production() {
     let shard = shard_of(ws.path(), uuid);
     assert!(shard.contains("\"id\": \"43\""), "{shard}");
     assert!(!shard.contains("replaces"), "{shard}");
+}
+
+/// The Sysdig block of [`sysdig_bound`]'s rule, its status *status*, under
+/// the rule name *name*.
+fn sysdig_rule_named(ws: &Path, uuid: &str, name: &str, status: &str) {
+    std::fs::write(
+        ws.join("objects/rules/a.yaml"),
+        rule(
+            name,
+            uuid,
+            "Recorded.",
+            &format!(
+                "  sysdig:\n    schema: platform::sysdig::1.0\n    status: {status}\n    \
+                 condition: spawned_process and container\n    tags: [container]\n    \
+                 policies: [102]\n"
+            ),
+        ),
+    )
+    .unwrap();
+}
+
+/// #4534 (sysdig-1.1 1.27): a pull request renames rule 42, which the shard
+/// binds, so its run creates rule 43 and records it with `replaces` 42; the
+/// next run takes the name back. It takes 42 again, enabled or disabled, and
+/// retires 43, this change's own rule, which no binding would name any more:
+/// out of policy 102, then deleted. The record keeps no binding for the
+/// change (it is deleted, holding nothing else); the shard is never written.
+#[test]
+fn sysdig_a_pull_request_rename_taken_back_retires_the_changes_rule() {
+    for status in ["STAGING", "DISABLED"] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
+        let server = stand.mount(&rt);
+        let uuid = "00000000-0000-4000-8099-000000000345";
+        let ws = sysdig_bound(
+            &server,
+            uuid,
+            Some("STAGING"),
+            r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
+        );
+        let committed = shard_of(ws.path(), uuid);
+        let events = tempfile::tempdir().unwrap();
+        let env = pull_request_env(events.path(), SYSDIG_TOKEN);
+        let args = Args {
+            strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+            all: true,
+            platform: Some("sysdig".to_owned()),
+            keep_deprecated: Some(true),
+            ..Args::default()
+        };
+        let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
+        assert_eq!(stand.rules(), ["42", "43"], "{status}");
+        assert!(
+            record_of(ws.path(), uuid).contains("\"replaces\": \"42\""),
+            "{status}"
+        );
+
+        sysdig_rule_named(ws.path(), uuid, "Old rule", status);
+        let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
+        assert_eq!(
+            rows(&sent),
+            vec![("deployed".to_owned(), None)],
+            "{status}: {err}"
+        );
+        assert_eq!(stand.rules(), ["42"], "{status}: {err}");
+        assert!(stand.holding("Recorded rule").is_empty(), "{status}");
+        if status == "STAGING" {
+            assert_eq!(stand.holding("Old rule"), ["102"]);
+        }
+        assert_eq!(shard_of(ws.path(), uuid), committed, "{status}");
+        assert_eq!(record_of(ws.path(), uuid), "", "{status}");
+    }
 }
 
 /// A rename the tenant takes is an update: rule 42 is there, so no row says
@@ -14713,11 +14936,11 @@ fn sysdig_a_pull_request_that_renames_a_rule_again_lists_the_one_it_leaves() {
     assert_eq!(stand.rules(), ["42", "43", "44"]);
 }
 
-/// Table 1 of #4575: a rename, taken back, then another. The rule the first
-/// rename made is on the tenant after the second run, so the record names it
-/// from then on.
+/// Table 1 of #4575: a rename, taken back, then another. The rename back
+/// retires the rule the first rename made (sysdig-1.1 1.28), so the record,
+/// which is gone with its last binding, has nothing to list, then or later.
 #[test]
-fn sysdig_a_pull_request_that_takes_a_rename_back_lists_the_rule_it_leaves() {
+fn sysdig_a_pull_request_that_takes_a_rename_back_leaves_no_rule_unnamed() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
     let server = stand.mount(&rt);
@@ -14734,17 +14957,10 @@ fn sysdig_a_pull_request_that_takes_a_rename_back_lists_the_rule_it_leaves() {
     let rule_file = ws.path().join("objects/rules/a.yaml");
     let mut held = "Recorded rule";
     for (name, rules, recorded) in [
-        (
-            "Recorded rule",
-            &["42", "43"][..],
-            ("43", Some("42"), &[][..]),
-        ),
-        ("Old rule", &["42", "43"], ("42", None, &["43"])),
-        (
-            "Third rule",
-            &["42", "43", "44"],
-            ("44", Some("42"), &["43"]),
-        ),
+        ("Recorded rule", &["42", "43"][..], Some(("43", Some("42")))),
+        ("Old rule", &["42"], None),
+        // The stand-in gives the deleted rule's id again.
+        ("Third rule", &["42", "43"], Some(("43", Some("42")))),
     ] {
         let text = std::fs::read_to_string(&rule_file).unwrap();
         let text = text.replace(&format!("name: {held}\n"), &format!("name: {name}\n"));
@@ -14759,20 +14975,13 @@ fn sysdig_a_pull_request_that_takes_a_rename_back_lists_the_rule_it_leaves() {
         );
         assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
         assert_eq!(stand.rules(), rules, "{name}");
-        let (id, replaces, duplicates) = recorded_ids(ws.path(), uuid);
-        assert_eq!(
-            (id.as_str(), replaces.as_deref(), duplicates.as_slice()),
-            (
-                recorded.0,
-                recorded.1,
-                &recorded
-                    .2
-                    .iter()
-                    .map(|id| (*id).to_owned())
-                    .collect::<Vec<_>>()[..]
-            ),
-            "{name}"
-        );
+        match recorded {
+            Some((id, replaces)) => {
+                let held = (id.to_owned(), replaces.map(str::to_owned), Vec::new());
+                assert_eq!(recorded_ids(ws.path(), uuid), held, "{name}");
+            }
+            None => assert_eq!(record_of(ws.path(), uuid), "", "{name}"),
+        }
         assert_eq!(shard_of(ws.path(), uuid), shard);
     }
 }
@@ -14844,70 +15053,6 @@ fn sysdig_a_renamed_tuning_on_a_preview_only_tenant_is_created_once() {
         assert!(record.contains("\"replaces_tuning\": true"), "{record}");
         assert_eq!(shard_of(ws.path(), uuid), shard);
     }
-}
-
-/// Pull request 7 renamed the rule the shard binds (43), then 41, with
-/// another name, took the record's binding (44) and 43 went to `duplicates`.
-/// The production run of 7's merge still takes 43 by its marker and retires
-/// 42: a listed rule whose name production deploys is not refused its name.
-#[test]
-fn sysdig_production_takes_a_rename_another_pull_requests_run_set_aside() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let stand = SysdigPolicies::new("Old rule", &[(102, &["Old rule"])]);
-    let server = stand.mount(&rt);
-    let uuid = "00000000-0000-4000-8099-000000000321";
-    let ws = sysdig_bound(
-        &server,
-        uuid,
-        Some("STAGING"),
-        r#"{"id": "42", "name": "Old rule", "policies": [102]}"#,
-    );
-    let events = tempfile::tempdir().unwrap();
-    let env = pull_request_env(events.path(), SYSDIG_TOKEN);
-    let rule_file = ws.path().join("objects/rules/a.yaml");
-    let renamed = std::fs::read_to_string(&rule_file).unwrap();
-    let other = renamed.replace("name: Recorded rule", "name: Third rule");
-    let record = ws
-        .path()
-        .join(format!(".opentide/inflight/deployment/{uuid}.json"));
-    for (text, recorded) in [
-        (&renamed, ("43", vec![])),
-        (&other, ("44", vec!["43".to_owned()])),
-    ] {
-        std::fs::write(&rule_file, text).unwrap();
-        let (sent, err) = deploy(
-            ws.path(),
-            "sysdig",
-            &env,
-            &opentide_connectors::builtin(),
-            0,
-        );
-        assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
-        let (id, _, duplicates) = recorded_ids(ws.path(), uuid);
-        assert_eq!((id.as_str(), duplicates), recorded);
-        // The first of the two runs was pull request 7's.
-        if id == "43" {
-            let first = record_of(ws.path(), uuid)
-                .replace("\"number\": 41", "\"number\": 7")
-                .replace("/pull/41", "/pull/7");
-            std::fs::write(&record, first).unwrap();
-        }
-    }
-    std::fs::write(&rule_file, &renamed).unwrap();
-    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN".to_owned(), "token".to_owned())]);
-    let args = Args {
-        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
-        all: true,
-        platform: Some("sysdig".to_owned()),
-        keep_deprecated: Some(true),
-        ..Args::default()
-    };
-    let (sent, err) = deploy_with(ws.path(), &args, &env, &opentide_connectors::builtin(), 0);
-    assert_eq!(rows(&sent), vec![("deployed".to_owned(), None)], "{err}");
-    assert_eq!(stand.rules(), ["43", "44"]);
-    let shard = shard_of(ws.path(), uuid);
-    assert!(shard.contains("\"id\": \"43\""), "{shard}");
-    assert!(!shard.contains("replaces"), "{shard}");
 }
 
 /// Runs git in *dir*, as a person with no configuration of their own.
@@ -15112,23 +15257,26 @@ impl SysdigRename {
     }
 }
 
-/// Pull request 41 renamed the rule (43), then 52, which does not, took the
-/// record's binding: under the shard's name (42) or a third (44). 41 merges,
-/// whether the forge was asked or not, and a cleanup may run before
-/// production does: production takes 43 back, and 52, closed unmerged, takes
-/// nothing of it. A tuning, which carries no marker, the same.
+/// Pull request 41 renamed the rule (43), then 52 ran, which names it as the
+/// shard does (42) or by a third name: 43 is 41's, so the record keeps it as
+/// it is (sysdig-1.1 1.28 and 1.29). 41 merges, whether the forge was asked
+/// or not, and a cleanup may run before production does: production has 43,
+/// and 52, closed unmerged, takes nothing of it. A tuning, which carries no
+/// marker, the same.
 #[test]
 fn sysdig_production_takes_a_merged_rename_back_beside_another_open_change() {
     let merged = r#"{"github": {"41": "merged", "52": "open"}}"#;
     for tuning in [false, true] {
-        for (theirs, taken) in [("Old name", "42"), ("Third name", "44")] {
+        for theirs in ["Old name", "Third name"] {
             for states in [Some(merged), None] {
                 for cleaned_first in [false, true] {
                     let case = format!("{tuning} {theirs} {states:?} {cleaned_first}");
                     let run = SysdigRename::new("00000000-0000-4000-8099-000000000323", tuning);
                     assert_eq!(run.pull_request(41, "New name").0, "43", "{case}");
-                    let (bound, _, listed) = run.pull_request(52, theirs);
-                    assert_eq!((bound.as_str(), listed), (taken, vec!["43".to_owned()]));
+                    let record = record_of(run.ws.path(), run.uuid);
+                    run.pull_request(52, theirs);
+                    assert_eq!(record_of(run.ws.path(), run.uuid), record, "{case}");
+                    assert_eq!(run.stand.rules(), ["42", "43"], "{case}");
                     run.named("New name", "PRODUCTION");
                     if cleaned_first {
                         let held = run.stand.rules();
@@ -15146,6 +15294,90 @@ fn sysdig_production_takes_a_merged_rename_back_beside_another_open_change() {
                     assert_eq!(run.left(), ("43".to_owned(), only), "{case}");
                     assert_eq!(record_of(run.ws.path(), run.uuid), "", "{case}");
                 }
+            }
+        }
+    }
+}
+
+/// Pull requests 41 and 52 share rule 43, and 41 renames it again: 43 is 52's
+/// staging copy too, so nothing is created, written or listed, a tuning or
+/// not (sysdig-1.1 1.29), and a cleanup leaves it. Once 52 closes, 41's rerun
+/// makes the rename; merged instead, 41's name is production's to make.
+#[test]
+fn sysdig_a_rename_again_leaves_a_rule_another_open_change_holds() {
+    for tuning in [false, true] {
+        for merges in [false, true] {
+            let case = format!("{tuning} {merges}");
+            let run = SysdigRename::new("00000000-0000-4000-8099-000000000327", tuning);
+            run.pull_request(41, "New name");
+            run.pull_request(52, "New name");
+            let record = record_of(run.ws.path(), run.uuid);
+            for number in [41, 52] {
+                assert!(
+                    record.contains(&format!("pull/{number}")),
+                    "{case}: {record}"
+                );
+            }
+            let held = (vec!["42", "43"], run.stand.names());
+            run.pull_request(41, "Third name");
+            assert_eq!(record_of(run.ws.path(), run.uuid), record, "{case}");
+            run.named("Old name", "PRODUCTION");
+            retire_staging(run.ws.path(), Vec::new());
+            assert_eq!(
+                (run.stand.rules(), run.stand.names()),
+                (held.0.iter().map(|id| (*id).to_owned()).collect(), held.1),
+                "{case}"
+            );
+            if merges {
+                run.production(
+                    "Third name",
+                    Some(r#"{"github": {"41": "merged", "52": "open"}}"#),
+                );
+                retire_staging(run.ws.path(), vec![52]);
+                let (_, names) = run.left();
+                let names: Vec<&str> = names.iter().map(|(_, name)| name.as_str()).collect();
+                assert_eq!(names, ["Third name"], "{case}");
+                assert_eq!(record_of(run.ws.path(), run.uuid), "", "{case}");
+            } else {
+                retire_staging(run.ws.path(), vec![52]);
+                let again = run.pull_request(41, "Third name");
+                let expected = (
+                    "44".to_owned(),
+                    Some("42".to_owned()),
+                    vec!["43".to_owned()],
+                );
+                assert_eq!(again, expected, "{case}");
+            }
+            run.nothing_is_forgotten();
+        }
+    }
+}
+
+/// Pull request 41 renamed the rule (43), then again (44), which lists 43; 52
+/// merges with the name 43 has, whether the forge was asked or not. Production
+/// takes 43 back rather than fail on its name, retires 42, and 44 goes when
+/// 41 closes. A cleanup that runs first leaves 43 to production.
+#[test]
+fn sysdig_production_takes_a_listed_rule_back_for_another_merged_change() {
+    for tuning in [false, true] {
+        for states in [Some(r#"{"github": {"41": "open", "52": "merged"}}"#), None] {
+            for cleaned_first in [false, true] {
+                let case = format!("{tuning} {states:?} {cleaned_first}");
+                let run = SysdigRename::new("00000000-0000-4000-8099-000000000328", tuning);
+                run.pull_request(41, "New name");
+                assert_eq!(run.pull_request(41, "Third name").2, ["43"], "{case}");
+                run.named("New name", "PRODUCTION");
+                if cleaned_first {
+                    retire_staging(run.ws.path(), Vec::new());
+                    assert_eq!(run.stand.rules(), ["42", "43", "44"], "{case}");
+                }
+                run.production("New name", states);
+                assert_eq!(run.left().0, "43", "{case}");
+                retire_staging(run.ws.path(), vec![41]);
+                run.nothing_is_forgotten();
+                let only = vec![("43".to_owned(), "New name".to_owned())];
+                assert_eq!(run.left(), ("43".to_owned(), only), "{case}");
+                assert_eq!(record_of(run.ws.path(), run.uuid), "", "{case}");
             }
         }
     }

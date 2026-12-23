@@ -181,7 +181,7 @@ pub enum TipCopy<'n> {
     YaraFile,
     /// A Sysdig rule of this name, or a tuning of the rule so named: the tip
     /// deploys it only when its block, not one to delete, is of that name and
-    /// kind, since a rename makes another rule (deployment-state 1.38).
+    /// kind, since a rename makes another rule (deployment-state 1.39).
     SysdigRule {
         /// The name the copy has on the tenant.
         name: &'n str,
@@ -238,7 +238,7 @@ type Section = indexmap::IndexMap<String, indexmap::IndexMap<String, Vec<Value>>
 const REPLACES: [&str; 3] = ["replaces", "replaces_name", "replaces_tuning"];
 
 /// *binding* without the keys that name the rule it replaces.
-fn without_replaces(mut binding: Value) -> Value {
+pub(super) fn without_replaces(mut binding: Value) -> Value {
     if let Some(object) = binding.as_object_mut() {
         for key in REPLACES {
             object.remove(key);
@@ -266,7 +266,7 @@ pub(super) fn replaced(binding: &Value) -> Option<(String, Value)> {
 /// Whether the rule's shard holds *id* on *platform*'s *tenant*: its
 /// binding, or the rule its Sysdig binding replaces (a rename production
 /// has not retired yet).
-fn shard_holds(shard: &Shard, (platform, tenant, id): (&str, &str, &str)) -> bool {
+pub(super) fn shard_holds(shard: &Shard, (platform, tenant, id): (&str, &str, &str)) -> bool {
     shard.get(platform, tenant) == Some(id)
         || (platform == sysdig::PLATFORM
             && shard
@@ -290,7 +290,7 @@ fn derived(record: &DeploymentRecord, platform: &str, id: &str) -> bool {
 
 /// Whether the record goes on listing *retirement*, a Sysdig rule under
 /// `duplicates`, which is then not retired, nor as the rule another entry
-/// replaces (deployment-state 1.38):
+/// replaces (deployment-state 1.39):
 ///
 /// - a production run is about to take it back ([`to_take_back`]): the
 ///   tenant accepts `RELEASE`, and the tip deploys its name. Deleted now, the
@@ -391,7 +391,8 @@ fn to_take_back(
 /// not prove the rule a staging copy: production's write-back may be lost
 /// or racing, and its copy carries the same marker), but for a Sysdig
 /// binding that replaces the shard's own rule, since production deploys the
-/// shard's id. A `displaced` or `duplicates` entry, and the rule it
+/// shard's id. For any other Sysdig rule beside the one the shard binds, the
+/// tip must have that rule's name and kind. A `displaced` or `duplicates` entry, and the rule it
 /// replaces, is not guarded: the entry is the ownership proof, and
 /// production deploys the shard's id, not this one (deployment-state 1.28).
 ///
@@ -441,7 +442,31 @@ fn guarded(
             return Ok(false);
         }
     }
+    // Production deploys the rule the shard binds, so this one is its own only
+    // when the tip has its name: a run that has just adopted it and not
+    // written the shard back (deployment-state 1.39).
+    if platform == sysdig::PLATFORM
+        && shard.get(platform, tenant).is_some_and(|bound| bound != id)
+        && let Some((name, tuning)) = held_name(record, tenant, id)
+    {
+        let copy = TipCopy::SysdigRule {
+            name: &name,
+            tuning,
+        };
+        return (facts.tip_deploys)(platform, tenant, copy);
+    }
     (facts.tip_deploys)(platform, tenant, copy)
+}
+
+/// The name the record's Sysdig binding on *tenant* gives the rule *id*, its
+/// own or the one it replaces, and whether that is a tuning.
+fn held_name(record: &DeploymentRecord, tenant: &str, id: &str) -> Option<(String, bool)> {
+    let binding = record.sysdig_binding(tenant)?;
+    if binding.id == id {
+        return Some((binding.recorded.name, binding.recorded.tuning));
+    }
+    let replaced = binding.recorded.replaces.filter(|old| old.id == id)?;
+    Some((replaced.name, replaced.tuning))
 }
 
 /// Whether a binding of *platform*'s *tenant* that only merged changes hold

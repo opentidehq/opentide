@@ -820,7 +820,7 @@ fn sysdig_deletes_a_closed_changes_tuning() {
 /// next production run takes back is neither deleted nor forgotten: the tip
 /// deploys its name, by the rule's own name or the block's. Under another
 /// name, as a tuning, or to delete, the tip does not deploy it, and it is
-/// deleted (deployment-state 1.38).
+/// deleted (deployment-state 1.39).
 #[test]
 fn sysdig_keeps_a_duplicate_production_is_about_to_take_back() {
     for (name, status, block, kept) in [

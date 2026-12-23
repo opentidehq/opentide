@@ -77,7 +77,7 @@ pub struct SysdigBinding {
 
 /// The rules a Sysdig deploy took off the tenant, or found missing there: what
 /// the writer of the inflight id record need not list for a cleanup
-/// (deployment-state 1.38).
+/// (deployment-state 1.39).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OffTenant {
     /// The ids a finished replacement retired: deleted, or gone before it.

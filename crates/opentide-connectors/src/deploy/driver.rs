@@ -18,8 +18,8 @@ use opentide_workspace::state::inflight::Change;
 use opentide_workspace::state::shard::{ExternalId, StateError};
 use opentide_workspace::state::sysdig::{OffTenant, SysdigBinding};
 use opentide_workspace::state::{
-    inflight_created, inflight_deleted, inflight_sysdig, inflight_sysdig_used, inflight_used,
-    record_created, record_deleted, record_sysdig,
+    inflight_created, inflight_deleted, inflight_released, inflight_sysdig, inflight_sysdig_used,
+    inflight_used, record_created, record_deleted, record_sysdig,
 };
 
 use super::outcome::{Keeps, Plan, RemoteId, RuleOutcome, StateChange, settle};
@@ -85,7 +85,9 @@ pub fn apply_state(target: &StateTarget<'_>, change: &StateChange) -> Option<Sta
         return apply_inflight(target, change, pull);
     }
     match change {
-        StateChange::None | StateChange::Keep => None,
+        // Only a pull or merge request run releases a binding: the shard,
+        // which the run took the rule back to, stays as it is.
+        StateChange::None | StateChange::Keep | StateChange::Release => None,
         StateChange::Forget => Some(
             match record_deleted(
                 target.fs,
@@ -134,6 +136,17 @@ fn apply_inflight(
     match change {
         StateChange::None => None,
         StateChange::Keep => match inflight_used(
+            target.fs,
+            target.root,
+            target.uuid,
+            target.platform,
+            target.tenant,
+            pull,
+        ) {
+            Ok(_) => None,
+            Err(error) => Some(StateEffect::Refused(error)),
+        },
+        StateChange::Release => match inflight_released(
             target.fs,
             target.root,
             target.uuid,
@@ -195,9 +208,10 @@ pub fn apply_binding(
     ended: &OffTenant,
 ) -> Option<StateEffect> {
     match change {
-        StateChange::Forget | StateChange::NoId | StateChange::NotANumber(_) => {
-            apply_state(target, change)
-        }
+        StateChange::Forget
+        | StateChange::NoId
+        | StateChange::NotANumber(_)
+        | StateChange::Release => apply_state(target, change),
         StateChange::Record(_) | StateChange::Keep | StateChange::None => {
             let created = matches!(change, StateChange::Record(_));
             let (fs, root, uuid, tenant) = (target.fs, target.root, target.uuid, target.tenant);

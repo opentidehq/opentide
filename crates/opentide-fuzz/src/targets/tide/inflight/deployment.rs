@@ -272,9 +272,9 @@ pub(super) fn fold(draw: &mut Draw<'_, '_>) {
 
 /// No id is forgotten: what the record or the shard held is, after the fold,
 /// in one of them, but for an address production derives itself (the copy is
-/// its own: `Dropped`, which [`fate`] allows for nothing else). The rule a
-/// folded Sysdig binding was replacing is not followed: a duplicate or a
-/// confirmed one leaves without its `replaces` (deployment-state 1.25).
+/// its own: `Dropped`, which [`fate`] allows for nothing else). Nor is the
+/// rule a Sysdig binding was replacing, one the fold removes or sets aside
+/// without its `replaces` included (deployment-state 1.39).
 fn keeps_ids(
     before: (&DeploymentRecord, &Shard),
     after: (&DeploymentRecord, &Shard),
@@ -291,6 +291,7 @@ fn keeps_ids(
         }
     }
     let mut had = held(before.0);
+    had.extend(replaced(before.0.sysdig.iter()));
     for (platform, tenants) in &before.1.platforms {
         had.extend(
             tenants
@@ -338,7 +339,7 @@ fn fate(
     } else if platform == sysdig::PLATFORM
         && shards.is_some_and(|id| lists(before.0, List::Duplicates, (platform, tenant, id)))
     {
-        // Production took the shard's rule back (deployment-state 1.38).
+        // Production took the shard's rule back (deployment-state 1.39).
         "Duplicate"
     } else {
         "Displaced"
@@ -853,7 +854,7 @@ fn derived(platform: &str, id: &str) -> bool {
 }
 
 /// Whether the cleanup leaves the Sysdig rule `binding` under `duplicates`
-/// (deployment-state 1.38): production is about to take it back, or it has,
+/// (deployment-state 1.39): production is about to take it back, or it has,
 /// and the record still binds another rule that this plan does not retire.
 fn stays(
     (record, shard, answers): (&DeploymentRecord, &Shard, &Answers),
@@ -953,6 +954,17 @@ fn source(record: &DeploymentRecord, plan: &Plan, place: (&str, &str, &str)) -> 
     .map(|(held, _)| held)
 }
 
+/// The name and kind of the Sysdig rule `id`, as the binding of `tenant` or
+/// what that binding replaces.
+fn name_in(record: &DeploymentRecord, tenant: &str, id: &str) -> Option<(String, bool)> {
+    let (own, held) = sysdig::read(record.sysdig.get(tenant)?).ok()?;
+    if own == id {
+        return Some((held.name, held.tuning));
+    }
+    let old = held.replaces.filter(|old| old.id == id)?;
+    Some((old.name, old.tuning))
+}
+
 /// A plan deletes an id exactly when no shard, no other record and not the
 /// record's own binding holds it, and production does not deploy it on a
 /// `RELEASE` tenant ("The ownership check", "The `RELEASE`-tenant guard"); and
@@ -990,10 +1002,19 @@ fn spares(record: &DeploymentRecord, shard: &Shard, answers: &Answers, plan: &Pl
                 let bound = from == Held::Binding
                     && !(retirement.held == Held::Binding
                         && record.replaces_shards(shard, platform, tenant));
-                let copy = if file {
-                    TipCopy::YaraFile
-                } else {
-                    TipCopy::Any
+                // Beside the shard's rule, a Sysdig one is production's by
+                // its name alone (deployment-state 1.39).
+                let named = (platform == sysdig::PLATFORM
+                    && shard.get(platform, tenant).is_some_and(|other| other != id))
+                .then(|| name_in(record, tenant, id))
+                .flatten();
+                let copy = match &named {
+                    Some((name, tuning)) => TipCopy::SysdigRule {
+                        name,
+                        tuning: *tuning,
+                    },
+                    None if file => TipCopy::YaraFile,
+                    None => TipCopy::Any,
                 };
                 (bound || adopted) && answers.deploys(platform, tenant, copy) == Some(true)
             };

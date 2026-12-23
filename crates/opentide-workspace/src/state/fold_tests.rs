@@ -462,9 +462,9 @@ fn a_sysdig_binding_moves_and_displaces_as_an_object() {
 }
 
 /// Production took 43 back from `duplicates` and retired 42, which the
-/// record still binds for another change (deployment-state 1.38). That
+/// record still binds for another change (deployment-state 1.39). That
 /// change's merge displaces nothing: the shard keeps 43, which leaves the
-/// list, and 42 joins it, whatever it says it replaces. A shard's rule the
+/// list, and 42 joins it, with the rule it says it replaces. A shard's rule the
 /// record does not list is displaced as ever.
 #[test]
 fn a_sysdig_rule_production_took_back_is_not_displaced_by_a_stale_binding() {
@@ -474,10 +474,19 @@ fn a_sysdig_rule_production_took_back_is_not_displaced_by_a_stale_binding() {
     };
     let entry = |id: &str| json!({"id": id, "name": "Rule", "policies": [7]});
     for (replaces, listed, shards, displaced, duplicates) in [
-        (None, "43", "43", None, "42"),
-        (Some("41"), "43", "43", None, "42"),
-        (None, "44", "42", Some("43"), "44"),
-        (Some("41"), "44", "42", Some("43"), "44"),
+        (None, "43", "43", None, vec![entry("42")]),
+        (
+            Some("41"),
+            "43",
+            "43",
+            None,
+            vec![
+                json!({"id": "41", "name": "Old", "policies": []}),
+                entry("42"),
+            ],
+        ),
+        (None, "44", "42", Some("43"), vec![entry("44")]),
+        (Some("41"), "44", "42", Some("43"), vec![entry("44")]),
     ] {
         let mut record = record();
         record
@@ -502,7 +511,7 @@ fn a_sysdig_rule_production_took_back_is_not_displaced_by_a_stale_binding() {
             displaced,
             "{replaces:?} {listed}"
         );
-        assert_eq!(record.duplicates[sysdig::PLATFORM][T], [entry(duplicates)]);
+        assert_eq!(record.duplicates[sysdig::PLATFORM][T], duplicates);
         assert_eq!(record.get(sysdig::PLATFORM, T), None);
     }
 }
@@ -544,7 +553,7 @@ fn a_sysdig_duplicate_is_the_records_object() {
     let own = record.sysdig[T].clone();
     let mut shard = shard();
     shard
-        .set_sysdig(T, &sysdig_binding("10", "Former"))
+        .set_sysdig(T, &SysdigBinding::new("10", Recorded::new("Former", [7])))
         .expect("sets");
     let folded = run(
         &mut record,
@@ -563,9 +572,81 @@ fn a_sysdig_duplicate_is_the_records_object() {
         );
     }
     assert_eq!(outcome(&folded), Outcome::Duplicate(listed.clone()));
-    assert_eq!(record.duplicates[sysdig::PLATFORM][T], [listed]);
+    // The rule it replaced is not the shard's, so nothing else names it: it
+    // is listed too (deployment-state 1.39).
+    let replaced = serde_json::json!({"id": "3", "name": "Old", "policies": []});
+    assert_eq!(
+        record.duplicates[sysdig::PLATFORM][T],
+        [listed, replaced.clone()]
+    );
     assert!(record.sysdig.is_empty());
     record.validate().expect("valid");
+}
+
+/// The rule a binding the fold sets aside, or finds in the shard, replaced is
+/// listed once, and only while nothing else names it: not when the shard's
+/// own binding is replacing it (production retires it), nor when `displaced`
+/// or `duplicates` lists it (deployment-state 1.39).
+#[test]
+fn a_rule_a_sysdig_duplicate_replaced_is_named_once() {
+    let listed = serde_json::json!({"id": "3", "name": "As listed", "policies": [9]});
+    let other = serde_json::json!({"id": "4", "name": "Another", "policies": []});
+    let shards = |id: &str, replaces: &str| {
+        SysdigBinding::new(
+            id,
+            Recorded::new("Former", [7]).replacing(Some(Replaced::new(replaces, "Old"))),
+        )
+    };
+    let cases = [
+        ("3", vec![], vec![], vec!["20"]),
+        ("4", vec![], vec![], vec!["20", "3"]),
+        ("4", vec![listed.clone()], vec![], vec!["20"]),
+        ("4", vec![other.clone()], vec![], vec!["20", "3"]),
+        ("4", vec![], vec![listed.clone()], vec!["20", "3"]),
+    ];
+    // Set aside beside the shard's rule, or the rule the shard binds.
+    let cases = cases
+        .into_iter()
+        .flat_map(|case| [("10", case.clone()), ("20", case)]);
+    for (bound, (shard_replaces, displaced, duplicates, expected)) in cases {
+        let case = format!("{bound} {shard_replaces} {displaced:?} {duplicates:?}");
+        let mut record = record();
+        record
+            .bind_sysdig(T, &sysdig_binding("20", "New"), change(1, 2))
+            .expect("binds");
+        record
+            .set_displaced(sysdig::PLATFORM, T, displaced.clone())
+            .expect("sets");
+        record
+            .set_duplicates(sysdig::PLATFORM, T, duplicates.clone())
+            .expect("sets");
+        let mut shard = shard();
+        shard
+            .set_sysdig(T, &shards(bound, shard_replaces))
+            .expect("sets");
+        run(
+            &mut record,
+            &mut shard,
+            &[(1, Merged::Unknown)],
+            true,
+            Some(2),
+        );
+        let list = record
+            .duplicates
+            .get(sysdig::PLATFORM)
+            .map_or(&[][..], |tenants| tenants[T].as_slice());
+        let ids: Vec<&str> = list
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        // The shard's own rule is never listed.
+        let expected: Vec<&str> = expected.into_iter().filter(|id| *id != bound).collect();
+        assert_eq!(ids, expected, "{case}");
+        if !duplicates.is_empty() {
+            assert!(list.contains(&listed), "{case}: the entry stays as it was");
+        }
+        record.validate().expect("valid");
+    }
 }
 
 /// A Sysdig binding that replaces the very rule the shard binds (row 3c:

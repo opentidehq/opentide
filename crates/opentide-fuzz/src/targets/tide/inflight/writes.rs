@@ -397,7 +397,7 @@ fn with_listed(mut binding: SysdigBinding, listed: &[Value]) -> SysdigBinding {
     binding
 }
 
-/// A pull request's run binds a Sysdig rule (deployment-state 1.38): the
+/// A pull request's run binds a Sysdig rule (deployment-state 1.39): the
 /// binding is recorded as given, but that it goes on replacing the shard's
 /// rule once that rule is off the tenant; and each rule the record or the run
 /// named is bound, listed or displaced after it, unless the run took it off
@@ -546,7 +546,7 @@ fn bound(call: &Call<'_>, was: &State, now: &State, answer: Option<&str>) -> Ver
 }
 
 /// A production run takes a rule back from the record's `duplicates`
-/// (deployment-state 1.38): the shard binds it with its entry's policies, it
+/// (deployment-state 1.39): the shard binds it with its entry's policies, it
 /// leaves the list, and a record binding of the rule the shard bound before,
 /// which the run retired, goes. Nothing else of the place changes.
 fn taken_back(call: &Call<'_>, was: &State, now: &State) -> Verdict {

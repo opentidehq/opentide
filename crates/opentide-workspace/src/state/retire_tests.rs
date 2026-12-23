@@ -326,7 +326,7 @@ fn the_rule_a_sysdig_binding_replaces_is_left_where_the_tip_deploys_it() {
 }
 
 /// A Sysdig rule or tuning production is about to take back from
-/// `duplicates` (deployment-state 1.38) is neither deleted nor forgotten on
+/// `duplicates` (deployment-state 1.39) is neither deleted nor forgotten on
 /// a `RELEASE` tenant while the tip deploys its name, asked for by name and
 /// kind. One whose name the record's or the shard's binding, or another
 /// entry, has is deleted: production takes none of those.
@@ -633,6 +633,57 @@ fn a_sysdig_replacement_of_the_shards_rule_is_deleted_on_a_release_tenant() {
         actions(&planned(&record, &shard(), &given)),
         [(Held::Binding, "43", Action::Leave(Left::Production))]
     );
+}
+
+/// A Sysdig binding beside the rule the shard binds, whose `replaces` is not
+/// that rule (production has moved on to another since), is production's only
+/// when the tip deploys a rule of its name and kind; so is the rule it
+/// replaces. Else both are deleted: nothing would name them once the binding
+/// is forgotten (deployment-state 1.39). An empty shard still proves nothing.
+#[test]
+fn a_sysdig_binding_beside_another_shard_rule_is_guarded_by_its_name() {
+    let tip = |tip: &'static str, kind: bool| {
+        move |_: &str, _: &str, copy: TipCopy<'_>| {
+            Ok(match copy {
+                TipCopy::SysdigRule { name, tuning } => (name, tuning) == (tip, kind),
+                _ => true,
+            })
+        }
+    };
+    let production = Action::Leave(Left::Production);
+    for (bound, name, tuning, own, old) in [
+        (Some("50"), "Another", false, Action::Delete, Action::Delete),
+        (Some("50"), "Third", false, production, Action::Delete),
+        (Some("50"), "Third", true, Action::Delete, Action::Delete),
+        (Some("50"), "Second", true, Action::Delete, production),
+        (Some("50"), "Second", false, Action::Delete, Action::Delete),
+        (None, "Another", false, production, production),
+    ] {
+        let mut record = record();
+        let replaced = Replaced::new("43", "Second").with_tuning(true);
+        let binding =
+            SysdigBinding::new("44", Recorded::new("Third", [7]).replacing(Some(replaced)));
+        record.bind_sysdig(T, &binding, change(7)).expect("binds");
+        let mut shard = shard();
+        if let Some(id) = bound {
+            shard
+                .set_sysdig(T, &sysdig_binding(id, None))
+                .expect("sets");
+        }
+        let facts = Facts {
+            closed: &|_| true,
+            release_tenant: &|_, _| Ok(true),
+            tip_deploys: &tip(name, tuning),
+            tip_targets: &|_, _| Ok(true),
+            tip_derives: &|_, _, _| Ok(false),
+            owned_elsewhere: &|_, _, _| Ok(false),
+        };
+        assert_eq!(
+            actions(&plan(&record, &shard, &facts).expect("plans")),
+            [(Held::Replaced, "43", old), (Held::Binding, "44", own)],
+            "{bound:?} {name} {tuning}"
+        );
+    }
 }
 
 /// The rule a retired Sysdig binding replaces never reaches the delete
