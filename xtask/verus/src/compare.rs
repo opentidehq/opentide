@@ -1,9 +1,8 @@
 //! `cargo xtask verify --compare <rev>`: a refactor of verified code proves
 //! the same and builds the same (#4116).
 //!
-//! Moving a crate's code out of `verus!` into `#[verus_spec]` style
-//! (`cargo xtask verus-migrate`) must change neither what is proved nor what
-//! ships. Two gates hold it, each run on the tree at `<rev>` (extracted
+//! Moving a crate's code out of `verus!` into `#[verus_spec]` style must
+//! change neither what is proved nor what ships. Two gates hold it, each run on the tree at `<rev>` (extracted
 //! beside the target directory with `git archive`, the working tree never
 //! touched) and on the working tree:
 //!
@@ -104,8 +103,7 @@ pub fn disagreements(
 /// The text of a doc comment reaches the expansion by two routes (rustc's own
 /// lowering, and the `verus!` macro's printing, which escapes a quote another
 /// way); a lint expectation moves with the code it covers, and one that a move
-/// made unfulfilled fails `clippy -D warnings`, which the migration runs. The
-/// migration keeps every comment as written, which its diff shows.
+/// made unfulfilled fails `clippy -D warnings`.
 fn without_inert_attributes(key: &str) -> String {
     const OPEN: &str = "# [";
     let mut out = String::with_capacity(key.len());
