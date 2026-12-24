@@ -20,7 +20,8 @@
 //! 8. after a crash, one more run reaches what a run that never crashed
 //!    does;
 //! 9. the report says what happened;
-//! 10. staging holds what the open pull requests say.
+//! 10. staging holds what the open pull requests say;
+//! 11. the deployment state names every policy a job put a rule in.
 //!
 //! Law 8 has no code of its own: `next job: request 2 killed` cuts a job off
 //! in the middle, the history ends by running it again, and the other laws
@@ -358,6 +359,20 @@ fn a_copy_lost_under_an_old_name_makes_no_report_a_lie() {
                    merge 1
                    push 1: rename 3 a
                    lose the state
+                   push 1: disable a
+                   merge 1";
+    let broken = broken(&SYSDIG, Layout::TwoNames, &ops::history(history));
+    assert!(broken.is_none(), "{}", broken.unwrap());
+}
+
+/// opentide leaves no policy that no deployment state records: a rule disabled
+/// after the state was lost goes on running there, and the job warns of it
+/// (`sysdig_policy_unrecorded`), so "disabled" is no lie.
+#[test]
+fn a_policy_lost_with_the_state_makes_no_report_a_lie() {
+    let history = "push 1: new a
+                   lose the state
+                   push 1: edit a
                    push 1: disable a
                    merge 1";
     let broken = broken(&SYSDIG, Layout::TwoNames, &ops::history(history));

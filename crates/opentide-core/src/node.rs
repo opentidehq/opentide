@@ -180,7 +180,7 @@ impl Document {
     /// (TOML's, with the positions it holds), so spans and lines work the same as for YAML.
     #[must_use]
     pub fn from_tree(text: &str, root: &NodeRef) -> Self {
-        let mut tree = root.tree().nodes_at(root.id());
+        let mut tree = root.alone();
         tree.set_source(text.strip_prefix('\u{feff}').unwrap_or(text).to_owned());
         Self {
             tree: Arc::new(tree),
@@ -190,9 +190,7 @@ impl Document {
     /// The root node.
     #[must_use]
     pub fn root_node(&self) -> Option<crate::tree::Node<'_>> {
-        self.tree
-            .root
-            .map(|root| crate::tree::Node::new(&self.tree, root))
+        Tree::root_node(&self.tree)
     }
 
     /// The root node, as an owning handle that keeps the document alive.

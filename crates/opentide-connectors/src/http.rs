@@ -349,6 +349,30 @@ impl HttpClient {
         }
     }
 
+    /// Sends *request* once, whatever the tenant's [`RetryPolicy`], and says
+    /// a failure as the transport does: for a caller that decides itself what
+    /// to send again, and tells a refused certificate from a host that is
+    /// down.
+    ///
+    /// # Errors
+    ///
+    /// The [`TransportFailure`]; [`TransportFailure::Cancelled`] when *cancel*
+    /// fires.
+    pub async fn send_once(
+        &self,
+        request: Request,
+        cancel: &CancellationToken,
+    ) -> Result<Response, TransportFailure> {
+        let _permit = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(TransportFailure::Cancelled),
+            permit = self.permits.acquire() => permit.map_err(|_| TransportFailure::Cancelled)?,
+        };
+        self.attempt(request, cancel)
+            .await
+            .unwrap_or(Err(TransportFailure::Cancelled))
+    }
+
     /// One attempt at *request*, stopped with [`ConnectorError::Cancelled`]
     /// when *cancel* fires.
     async fn attempt(

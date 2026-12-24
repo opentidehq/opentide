@@ -1,0 +1,1 @@
+- **Taking a rename back leaves other pull requests' Sysdig policies** ([#4855](https://github.com/opentidehq/opentide/issues/4855)). A pull request that renamed a rule and then gave it its former name back left the rule in the policy another open pull request had put it in, beside its own.
