@@ -15,8 +15,9 @@
 )]
 
 pub use opentide_core::datasets::{
-    DatasetKind, Declaration, DeclaredColumn, DeclaredDatasets, DeclaredSource,
+    DatasetKind, Declaration, DeclaredColumn, DeclaredDatasets, DeclaredSource, UndeclaredDataset,
 };
+pub use opentide_core::platform::PlatformId;
 pub use visibility::{DatasetDeclaration, DatasetEdit, VISIBILITY_CONFIGURATION, declare_dataset};
 
 mod visibility;
