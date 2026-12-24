@@ -1,7 +1,8 @@
 //! Measurement over Exabeam's published correlation rules
 //! (ExabeamLabs/new-scale-content-hub, `Correlation-Rules/**/*.json`). Its
 //! README forbids redistribution, so nothing of it is in this repository: the
-//! test is ignored and reads a local checkout.
+//! test is ignored and reads a local checkout; run without one, or over fewer than `MIN_RULES`
+//! files, it fails.
 //!
 //! ```text
 //! EXABEAM_CONTENT_HUB=../new-scale-content-hub \
@@ -21,6 +22,9 @@ use opentide_exabeam::{Profile, check};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// Fewer files than this is not the content hub (2375 at commit 5f05387ee43b).
+const MIN_RULES: usize = 2_000;
+
 fn rule_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -35,11 +39,13 @@ fn rule_files(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 #[ignore = "needs a local new-scale-content-hub checkout (EXABEAM_CONTENT_HUB)"]
 fn published_correlation_rules() {
-    let root = std::env::var("EXABEAM_CONTENT_HUB").expect("set EXABEAM_CONTENT_HUB");
+    let root = std::env::var("EXABEAM_CONTENT_HUB")
+        .expect("EXABEAM_CONTENT_HUB names a checkout of ExabeamLabs/new-scale-content-hub");
     let root = PathBuf::from(root);
     let mut paths = Vec::new();
     rule_files(&root.join("Correlation-Rules"), &mut paths);
     paths.sort();
+    assert!(paths.len() >= MIN_RULES, "{} rules to check", paths.len());
     let mut results = Vec::new();
     let mut totals: BTreeMap<String, usize> = BTreeMap::new();
     let mut with_errors: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
@@ -118,4 +124,9 @@ fn published_correlation_rules() {
     if let Ok(out) = std::env::var("EXABEAM_RESULTS") {
         std::fs::write(out, serde_json::to_string(&results).unwrap()).unwrap();
     }
+    assert_eq!(tree_errors, 0, "error-free queries with a tree error");
+    assert_eq!(
+        token_disagreements, 0,
+        "error-free queries highlighted differently"
+    );
 }

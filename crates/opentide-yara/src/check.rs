@@ -36,8 +36,8 @@ const YARA_X_READERS: &[(&str, Ty)] = &[
     ("float64be", Ty::Float),
 ];
 
-/// libyara's `YR_STRING_CHAINING_THRESHOLD`: the longest jump inside a hex
-/// alternative.
+/// libyara's `YR_STRING_CHAINING_THRESHOLD`: a string is split at a jump whose
+/// upper bound is above it.
 const CHAINING_THRESHOLD: u32 = 200;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1564,8 +1564,13 @@ impl<'a> Checker<'a> {
                 Some(items.len())
             }
         };
-        if let (Quantifier::Percentage(e), Some(_)) = (&of.quantifier, &of.anchor) {
-            self.yara_x_only("A percentage with `at` or `in`", self.written(e));
+        if let Quantifier::Percentage(e) = &of.quantifier {
+            if of.anchor.is_some() {
+                self.yara_x_only("A percentage with `at` or `in`", self.written(e));
+            } else if self.folds.exact(e) == Some(0) {
+                // YARA-X compiles `0%`; libyara reads 1 to 100.
+                self.yara_x_only("A percentage of 0", self.written(e));
+            }
         }
         self.quantifier(&of.quantifier, size);
         if let (OfItems::PatternSet(_), Some(MatchAnchor::At(_))) = (&of.items, &of.anchor) {
@@ -1773,9 +1778,10 @@ impl<'a> Checker<'a> {
     }
 
     fn quantifier(&mut self, q: &Quantifier, size: Option<usize>) {
-        if let Quantifier::Expr(e) | Quantifier::Percentage(e) = q
-            && let Some(v) = self.folds.value(e)
-            && v < 0
+        // A percentage has a narrower range, checked below.
+        if let Quantifier::Expr(e) = q
+            && let Some(v) = self.folds.exact(e)
+            && outside_offsets(v)
         {
             self.error(
                 codes::YARA_NUMBER_OUT_OF_RANGE,
@@ -1793,13 +1799,14 @@ impl<'a> Checker<'a> {
                     "a percentage is an integer",
                     self.written(e),
                 );
-                if let Expr::LiteralInteger(i) = e
-                    && !(0..=100).contains(&i.value)
+                // A literal or computed: YARA-X and libyara fold it alike.
+                if let Some(v) = self.folds.exact(e)
+                    && !(0..=100).contains(&v)
                 {
                     self.error(
                         codes::YARA_NUMBER_OUT_OF_RANGE,
-                        format!("a percentage is between 0 and 100, not {}", i.value),
-                        span(&e.span()),
+                        format!("a percentage is between 0 and 100, not {v}"),
+                        self.written(e),
                     );
                 }
             }
@@ -1820,6 +1827,7 @@ impl<'a> Checker<'a> {
                             span(&e.span()),
                         );
                     } else if let Some(size) = size
+                        && !i.is_unsigned
                         && !usize::try_from(i.value).is_ok_and(|v| v <= size)
                     {
                         self.warn(
@@ -1845,7 +1853,7 @@ impl<'a> Checker<'a> {
                     "`at` takes an integer offset",
                     self.written(&a.expr),
                 );
-                if self.folds.value(&a.expr).is_some_and(|v| v < 0) || is_unsigned(&a.expr) {
+                if self.folds.exact(&a.expr).is_some_and(outside_offsets) {
                     self.error(
                         codes::YARA_NUMBER_OUT_OF_RANGE,
                         "an offset is between 0 and 2^63 - 1".to_string(),
@@ -1870,7 +1878,8 @@ impl<'a> Checker<'a> {
             );
         }
         let at = self.written_between(&range.lower_bound, &range.upper_bound);
-        if is_unsigned(&range.lower_bound) || is_unsigned(&range.upper_bound) {
+        let above = |e: &Expr| self.folds.exact(e).is_some_and(|v| v > I64_MAX);
+        if above(&range.lower_bound) || above(&range.upper_bound) {
             self.error(
                 codes::YARA_NUMBER_OUT_OF_RANGE,
                 "a range bound is between 0 and 2^63 - 1".to_string(),
@@ -1890,6 +1899,11 @@ impl<'a> Checker<'a> {
             (Some(lo), Some(hi)) if lo > hi => self.error(
                 codes::YARA_NUMBER_OUT_OF_RANGE,
                 format!("invalid value in condition: the range lower bound {lo} is greater than its upper bound {hi}"),
+                at,
+            ),
+            (None, Some(hi)) if hi < 0 => self.error(
+                codes::YARA_NUMBER_OUT_OF_RANGE,
+                "invalid value in condition: a range upper bound can not be negative".to_string(),
                 at,
             ),
             _ => {}
@@ -2596,10 +2610,9 @@ fn apply_exec(op: Arith, a: i128, b: i128) -> Option<i128> {
     }
 }
 
-/// `first op rest[0] op rest[1] ...` as YARA-X folds it, every partial
-/// result held to `[lo, hi]`: the exact fold when each one fits (`fits`), and
-/// `None` ("integer overflow", or no value for a division) as soon as one
-/// does not.
+/// `first op rest[0] op rest[1] ...`, every partial result held to
+/// `[lo, hi]`: the exact fold when each one fits (`fits`), and `None` as soon
+/// as one does not.
 #[verus_spec(r =>
     requires
         i128::MIN < lo <= hi,
@@ -2671,29 +2684,54 @@ enum Shift {
     Right,
 }
 
-/// `a << s` or `a >> s` as YARA-X shifts an `i64`: `None` for a negative
-/// shift (an error); a shift of 64 or more gives 0, or -1 for a negative
-/// `>>`.
+/// `a << s` or `a >> s` as YARA-X shifts the 64 bits `a`: `None` for a
+/// negative shift (an error); a shift of 64 or more gives 0; below 64, `>>`
+/// copies the sign bit of a signed `a` and shifts in zeros for an `unsigned`
+/// one.
+#[expect(clippy::cast_sign_loss, reason = "the same 64 bits, read unsigned")]
+#[expect(clippy::cast_possible_wrap, reason = "the same 64 bits, read signed")]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a shift in `0..64`: proved"
+)]
 #[verus_spec(r =>
     ensures
         s < 0 <==> r is None,
-        s >= 64 ==> r == Some(if dir is Right && a < 0 { -1i64 } else { 0i64 }),
-        0 <= s < 64 ==> r == Some(if dir is Left { a << s } else { a >> s }),
+        s >= 64 ==> r == Some(0i64),
+        0 <= s < 64 ==> r == Some(if dir is Left {
+            a << (s as i64)
+        } else if unsigned {
+            ((a as u64) >> (s as u64)) as i64
+        } else {
+            a >> (s as i64)
+        }),
 )]
-fn shift(dir: Shift, a: i64, s: i64) -> Option<i64> {
+fn shift(dir: Shift, a: i64, unsigned: bool, s: i128) -> Option<i64> {
     if s < 0 {
         None
     } else if s >= 64 {
-        Some(if matches!(dir, Shift::Right) && a < 0 {
-            -1
-        } else {
-            0
-        })
+        Some(0)
     } else {
         Some(match dir {
-            Shift::Left => a << s,
-            Shift::Right => a >> s,
+            Shift::Left => a << (s as i64),
+            Shift::Right if unsigned => ((a as u64) >> (s as u64)) as i64,
+            Shift::Right => a >> (s as i64),
         })
+    }
+}
+
+/// The value of the 64 bits `bits` as YARA-X types them: signed, or
+/// `unsigned`.
+#[expect(clippy::cast_sign_loss, reason = "the same 64 bits, read unsigned")]
+#[verus_spec(r =>
+    ensures
+        r == (if unsigned { (bits as u64) as i128 } else { bits as i128 }),
+)]
+fn typed(bits: i64, unsigned: bool) -> i128 {
+    if unsigned {
+        i128::from(bits as u64)
+    } else {
+        i128::from(bits)
     }
 }
 
@@ -3122,17 +3160,17 @@ fn constant_comparison(folds: &Folds, op: Cmp, lhs: &Expr, rhs: &Expr) -> Option
     }
 }
 
-/// A literal above `i64::MAX` (`0xFFFFFFFFFFFFFFFF`), which YARA-X reads as
-/// the `i64` of the same bits.
-fn is_unsigned(e: &Expr) -> bool {
-    matches!(e, Expr::LiteralInteger(i) if i.is_unsigned)
+/// Whether a constant cannot be an offset or a count, which YARA-X holds to
+/// `0 ..= i64::MAX`.
+fn outside_offsets(v: i128) -> bool {
+    !(0..=I64_MAX).contains(&v)
 }
 
 /// One folding step's result: `Ok(Some(v))` the value, `Ok(None)` not
 /// constant (or an operand that fails on its own), `Err` this operation
-/// fails; and whether the expression computes from YARA-X's unsigned
-/// integers (a literal above `i64::MAX`: `(0xFFFFFFFFFFFFFFFF \\ 2) * 2`
-/// reaches `u64::MAX`).
+/// fails; and whether YARA-X types the value as unsigned. A literal above
+/// `i64::MAX` is, and so is what an operator other than a negation computes
+/// from one (a shift: from its left operand).
 type Folded = (Result<Option<i128>, &'static str>, bool);
 
 /// Constant folding, as YARA-X folds, with each node folded once: the
@@ -3157,22 +3195,25 @@ fn visited() {
 }
 
 impl Folds {
-    /// `e`'s constant value as YARA-X's `i64`.
+    /// `e`'s constant value, when it is one of an `i64`'s.
     fn value(&self, e: &Expr) -> Option<i64> {
-        self.step(e).0.ok().flatten().and_then(as_i64)
+        self.exact(e).and_then(as_i64)
+    }
+
+    /// `e`'s constant value: an `i64`'s, or an unsigned one up to `u64::MAX`.
+    fn exact(&self, e: &Expr) -> Option<i128> {
+        self.step(e).0.ok().flatten()
     }
 
     /// `e`'s constant value as YARA-X stores it: an unsigned result above
     /// `i64::MAX` is the `i64` of the same bits (`0xFFFFFFFFFFFFFFFF` is
     /// `-1`), as YARA-X reads a string index.
     fn bits(&self, e: &Expr) -> Option<i64> {
-        self.step(e).0.ok().flatten().and_then(as_bits)
+        self.exact(e).and_then(as_bits)
     }
 
-    /// One folding step. Values are `i128`: a literal above `i64::MAX`
-    /// (`0xFFFFFFFFFFFFFFFF`) is YARA-X's unsigned integer, and a sum,
-    /// difference or product with one may reach `u64::MAX`; without one,
-    /// and for a negation, the result must fit `i64`.
+    /// One folding step, memoised. Values are exact (`i128`): a signed one
+    /// is an `i64`'s, an unsigned one a `u64`'s.
     fn step(&self, e: &Expr) -> Folded {
         let key = std::ptr::from_ref(e) as usize;
         if let Some(done) = self.0.borrow().get(&key) {
@@ -3187,8 +3228,17 @@ impl Folds {
         #[cfg(test)]
         COMPUTES.set(COMPUTES.get() + 1);
         const SIGNED: (i128, i128) = (I64_MIN, I64_MAX);
-        const UNSIGNED: (i128, i128) = (I64_MIN, U64_MAX);
-        let nary = |operands: &[Expr], op: Arith| -> Folded {
+        const UNSIGNED: (i128, i128) = (0, U64_MAX);
+        const EXACT: (i128, i128) = (-i128::MAX, i128::MAX);
+        let range = |unsigned: bool| if unsigned { UNSIGNED } else { SIGNED };
+        // An operand's 64 bits, and whether it is unsigned.
+        let operand = |e: &Expr| {
+            let (v, unsigned) = self.step(e);
+            (v.ok().flatten().and_then(as_bits), unsigned)
+        };
+        // `+`, `-` and `*`: exact, and only the result has to fit its type
+        // (`9223372036854775807 + 1 + -1` is a constant).
+        let arithmetic = |operands: &[Expr], op: Arith| -> Folded {
             let folded: Vec<Folded> = operands.iter().map(|o| self.step(o)).collect();
             let unsigned = folded.iter().any(|f| f.1);
             let values: Option<Vec<i128>> = folded.iter().map(|f| f.0.ok().flatten()).collect();
@@ -3196,77 +3246,93 @@ impl Folds {
             let Some((&first, rest)) = values.as_deref().and_then(<[i128]>::split_first) else {
                 return (Ok(None), unsigned);
             };
-            let (lo, hi) = if unsigned { UNSIGNED } else { SIGNED };
-            match fold(op, first, rest, lo, hi) {
+            let (lo, hi) = range(unsigned);
+            match fold(op, first, rest, EXACT.0, EXACT.1).filter(|v| (lo..=hi).contains(v)) {
                 Some(v) => (Ok(Some(v)), unsigned),
                 None => (Err("integer overflow"), unsigned),
             }
         };
-        let signed = |v: Folded| {
+        // `\` and `%`: one operation at a time, on 64 bits read as unsigned
+        // once an operand so far is. A division by zero or `i64::MIN \ -1`
+        // is `undefined`: no constant, and no error.
+        let division = |operands: &[Expr], op: Arith| -> Folded {
+            let folded: Vec<(Option<i64>, bool)> = operands.iter().map(operand).collect();
+            let any = folded.iter().any(|f| f.1);
+            let Some((first, rest)) = folded.split_first() else {
+                return (Ok(None), any);
+            };
+            let (mut acc, mut unsigned) = *first;
+            for &(bits, u) in rest {
+                unsigned |= u;
+                let (lo, hi) = range(unsigned);
+                acc = acc
+                    .zip(bits)
+                    .and_then(|(a, b)| fold(op, typed(a, unsigned), &[typed(b, unsigned)], lo, hi))
+                    .and_then(as_bits);
+            }
+            (Ok(acc.map(|bits| typed(bits, unsigned))), any)
+        };
+        let bitwise = |l: &Expr, r: &Expr, op: fn(i64, i64) -> i64| -> Folded {
+            let ((a, ua), (b, ub)) = (operand(l), operand(r));
+            let unsigned = ua || ub;
             (
-                v.0.map(|v| v.filter(|v| (SIGNED.0..=SIGNED.1).contains(v))),
-                v.1,
+                Ok(a.zip(b).map(|(a, b)| typed(op(a, b), unsigned))),
+                unsigned,
             )
         };
-        let binary = |l: &Expr, r: &Expr| match (self.value(l), self.value(r)) {
-            (Some(a), Some(b)) => Some((a, b)),
-            _ => None,
-        };
-        let wide = |v: Option<i64>| (Ok(v.map(i128::from)), false);
         match e {
-            Expr::LiteralInteger(i) if i.is_unsigned => (
-                Ok(Some(i128::from(u64::from_ne_bytes(i.value.to_ne_bytes())))),
-                true,
-            ),
+            Expr::LiteralInteger(i) if i.is_unsigned => (Ok(Some(typed(i.value, true))), true),
             Expr::LiteralInteger(i) => (Ok(Some(i128::from(i.value))), false),
+            // Signed, whatever the operand is.
             Expr::Minus(u) => {
-                let (v, unsigned) = self.step(&u.operand);
-                let v = match v.ok().flatten().map(|v| negate(v, SIGNED.0, SIGNED.1)) {
+                let v = match self
+                    .exact(&u.operand)
+                    .map(|v| negate(v, SIGNED.0, SIGNED.1))
+                {
                     Some(Some(v)) => Ok(Some(v)),
                     Some(None) => Err("integer overflow"),
                     None => Ok(None),
                 };
-                (v, unsigned)
+                (v, false)
             }
-            Expr::BitwiseNot(u) => (
-                Ok(self.value(&u.operand).map(|v| i128::from(!v))),
-                self.step(&u.operand).1,
-            ),
-            Expr::Add(n) => nary(n.as_slice(), Arith::Add),
-            Expr::Sub(n) => nary(n.as_slice(), Arith::Sub),
-            Expr::Mul(n) => nary(n.as_slice(), Arith::Mul),
-            // A division by zero or `i64::MIN \\ -1` is `undefined`, no error.
-            Expr::Div(n) => {
-                let (v, u) = nary(n.as_slice(), Arith::Div);
-                signed((Ok(v.unwrap_or(None)), u))
+            Expr::BitwiseNot(u) => {
+                let (v, unsigned) = operand(&u.operand);
+                (Ok(v.map(|v| typed(!v, unsigned))), unsigned)
             }
-            Expr::Mod(n) => {
-                let (v, u) = nary(n.as_slice(), Arith::Rem);
-                signed((Ok(v.unwrap_or(None)), u))
-            }
+            Expr::Add(n) => arithmetic(n.as_slice(), Arith::Add),
+            Expr::Sub(n) => arithmetic(n.as_slice(), Arith::Sub),
+            Expr::Mul(n) => arithmetic(n.as_slice(), Arith::Mul),
+            Expr::Div(n) => division(n.as_slice(), Arith::Div),
+            Expr::Mod(n) => division(n.as_slice(), Arith::Rem),
             Expr::Shl(b) | Expr::Shr(b) => {
                 let dir = if matches!(e, Expr::Shl(_)) {
                     Shift::Left
                 } else {
                     Shift::Right
                 };
-                match binary(&b.lhs, &b.rhs).map(|(a, s)| shift(dir, a, s)) {
-                    Some(Some(v)) => wide(Some(v)),
-                    Some(None) => (Err("a negative shift"), false),
-                    None => wide(None),
+                let (a, unsigned) = operand(&b.lhs);
+                // A negative shift fails whatever is shifted.
+                match self.exact(&b.rhs) {
+                    Some(s) if s < 0 => (Err("a negative shift"), unsigned),
+                    Some(s) => (
+                        Ok(a.and_then(|a| shift(dir, a, unsigned, s))
+                            .map(|v| typed(v, unsigned))),
+                        unsigned,
+                    ),
+                    None => (Ok(None), unsigned),
                 }
             }
-            Expr::BitwiseAnd(b) => wide(binary(&b.lhs, &b.rhs).map(|(x, y)| x & y)),
-            Expr::BitwiseOr(b) => wide(binary(&b.lhs, &b.rhs).map(|(x, y)| x | y)),
-            Expr::BitwiseXor(b) => wide(binary(&b.lhs, &b.rhs).map(|(x, y)| x ^ y)),
-            _ => wide(None),
+            Expr::BitwiseAnd(b) => bitwise(&b.lhs, &b.rhs, |x, y| x & y),
+            Expr::BitwiseOr(b) => bitwise(&b.lhs, &b.rhs, |x, y| x | y),
+            Expr::BitwiseXor(b) => bitwise(&b.lhs, &b.rhs, |x, y| x ^ y),
+            _ => (Ok(None), false),
         }
     }
 }
 
 /// A hex string's chain fragments, as libyara splits it at a jump that is
-/// unbounded or spans more than `YR_STRING_CHAINING_THRESHOLD` bytes: each
-/// fragment's runs of fixed or masked bytes.
+/// unbounded or whose upper bound is above `YR_STRING_CHAINING_THRESHOLD`,
+/// whatever its lower bound: each fragment's runs of fixed or masked bytes.
 #[expect(
     clippy::unwrap_used,
     reason = "`fragments` starts with one fragment and only grows"
@@ -3285,9 +3351,7 @@ fn hex_fragments(sub: &HexSubPattern) -> Vec<Vec<Vec<MaskedByte>>> {
                         .unwrap()
                         .push(std::mem::take(&mut current));
                 }
-                let long = j.end.is_none_or(|end| {
-                    end.saturating_sub(j.start.unwrap_or(0)) > CHAINING_THRESHOLD
-                });
+                let long = j.end.is_none_or(|end| end > CHAINING_THRESHOLD);
                 if long {
                     fragments.push(Vec::new());
                 }
@@ -3427,6 +3491,69 @@ mod tests {
             "A percentage in `for … in`",
         ),
     ];
+
+    /// A bound of a range is not negative, whatever is known of the other one.
+    #[test]
+    fn a_negative_range_bound_is_an_error_beside_an_unknown_one() {
+        let errors = |range: &str| {
+            let source = format!("rule r {{ strings: $a = \"abc\" condition: $a in ({range}) }}");
+            crate::diagnostics(&source, &crate::Context::default())
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        for out in [
+            "filesize..-1",
+            "filesize..(0-5)",
+            "(0-5)..filesize",
+            "-2..-1",
+        ] {
+            assert_eq!(errors(out), [codes::YARA_NUMBER_OUT_OF_RANGE], "{out}");
+        }
+        for fine in ["filesize..0", "0..filesize", "filesize..filesize"] {
+            assert!(errors(fine).is_empty(), "{fine}");
+        }
+    }
+
+    /// A percentage out of range, literal or computed, is an error in every
+    /// context; 0, which only YARA-X compiles, where the engine is libyara.
+    #[test]
+    fn a_percentage_is_held_to_its_range_whether_written_or_computed() {
+        let found = |quantifier: &str, ctx: &crate::Context| {
+            let source = format!(
+                "rule r {{ strings: $a = \"abc\" $b = \"abd\" condition: {quantifier}% of them }}"
+            );
+            crate::diagnostics(&source, ctx)
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        let libyara = [crate::Dialect::Harfanglab, crate::Dialect::Bitdefender]
+            .map(crate::Context::for_profile);
+        for ctx in libyara.iter().chain([&crate::Context::default()]) {
+            for out in [
+                "101",
+                "(50+100)",
+                "(0-1)",
+                "(1<<7)",
+                "(~0)",
+                "0xFFFFFFFFFFFFFFFF",
+            ] {
+                assert_eq!(found(out, ctx), [codes::YARA_NUMBER_OUT_OF_RANGE], "{out}");
+            }
+            for within in ["1", "100", "(50+50)", "(filesize)", "(filesize+200)"] {
+                assert!(found(within, ctx).is_empty(), "{within}");
+            }
+        }
+        for zero in ["0", "(50-50)"] {
+            assert!(found(zero, &crate::Context::default()).is_empty(), "{zero}");
+            for ctx in &libyara {
+                assert_eq!(found(zero, ctx), [codes::YARA_X_ONLY_SYNTAX], "{zero}");
+            }
+        }
+    }
 
     #[test]
     fn yara_x_only_syntax_names_the_engines_that_refuse_it() {

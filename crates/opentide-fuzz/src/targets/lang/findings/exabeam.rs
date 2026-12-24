@@ -10,7 +10,8 @@
 //!   or a prefix's entry is a code block (` ```exabeam `), whose name may be
 //!   the field an alias stands for, so only its form is held.
 //! - `cuts`: where the lexer cuts a run of letters in two, a keyword ends
-//!   (`ASCx` is `AS`, `C`, `x`): no other run is cut.
+//!   (`ASCx` is `AS`, `C`, `x`): no other run is cut, and no piece of letters
+//!   goes on past a keyword it starts with.
 //! - `tree`: in the tree of a text that parses, no token is empty, and a
 //!   clause's node starts with the keyword its kind names (`GroupByClause`
 //!   with `GROUP-BY`).
@@ -104,27 +105,39 @@ fn advanced_fault(advanced: bool, refused: bool) -> Option<&'static str> {
     }
 }
 
-/// What the lexer's `pieces` of `text` say wrong, if they do: two pieces of one
-/// run of letters with no keyword ending where they part.
+/// What the lexer's `pieces` of `text` say wrong, if they do: a piece of letters
+/// that goes on past a keyword it starts with, or two pieces of one run of
+/// letters with no keyword ending where they part.
 fn cuts_fault(text: &str, pieces: &[(String, Range<usize>)]) -> Option<String> {
-    pieces.windows(2).find_map(|pair| {
-        let [(left, before), (right, after)] = pair else {
-            return None;
-        };
-        if left != "Letters" || right != "Letters" {
-            return None;
-        }
-        let read = &text.as_bytes()[..before.end];
-        let keyword = KEYWORDS.iter().any(|keyword| {
-            read.len()
-                .checked_sub(keyword.len())
-                .is_some_and(|from| read[from..].eq_ignore_ascii_case(keyword.as_bytes()))
-        });
-        (!keyword).then(|| {
-            format!(
-                "letters are cut at byte {}, where no keyword ends",
-                after.start
-            )
+    let uncut = pieces.iter().find_map(|(kind, at)| {
+        let piece = text.as_bytes().get(at.clone())?;
+        let keyword = KEYWORDS.iter().find(|keyword| {
+            piece.len() > keyword.len()
+                && piece[..keyword.len()].eq_ignore_ascii_case(keyword.as_bytes())
+        })?;
+        (kind == "Letters")
+            .then(|| format!("letters at byte {} are not cut after `{keyword}`", at.start))
+    });
+    uncut.or_else(|| {
+        pieces.windows(2).find_map(|pair| {
+            let [(left, before), (right, after)] = pair else {
+                return None;
+            };
+            if left != "Letters" || right != "Letters" {
+                return None;
+            }
+            let read = &text.as_bytes()[..before.end];
+            let keyword = KEYWORDS.iter().any(|keyword| {
+                read.len()
+                    .checked_sub(keyword.len())
+                    .is_some_and(|from| read[from..].eq_ignore_ascii_case(keyword.as_bytes()))
+            });
+            (!keyword).then(|| {
+                format!(
+                    "letters are cut at byte {}, where no keyword ends",
+                    after.start
+                )
+            })
         })
     })
 }
@@ -261,6 +274,14 @@ mod tests {
                 "{text:?}"
             );
         }
+        let whole = [("Letters".to_owned(), 0..4)];
+        assert_eq!(
+            cuts_fault("orAb", &whole).as_deref(),
+            Some("letters at byte 0 are not cut after `OR`")
+        );
+        assert_eq!(cuts_fault("abor", &whole), None);
+        assert_eq!(cuts_fault("or", &[("Letters".to_owned(), 0..2)]), None);
+        assert_eq!(cuts_fault("orAb", &[("Word".to_owned(), 0..4)]), None);
         let cut = |at: usize, kind: &str| [("Letters".to_owned(), 0..at), (kind.to_owned(), at..6)];
         assert_eq!(
             cuts_fault("vendor", &cut(2, "Letters")).as_deref(),

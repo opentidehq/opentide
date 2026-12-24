@@ -1,0 +1,25 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "search TERM(a=b) CASE(x.y:z)",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:6 keyword",
+      "0:7-0:11 function.builtin",
+      "0:11-0:12 punctuation.bracket",
+      "0:12-0:15 string",
+      "0:15-0:16 punctuation.bracket",
+      "0:17-0:21 function.builtin",
+      "0:21-0:22 punctuation.bracket",
+      "0:22-0:27 string",
+      "0:27-0:28 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

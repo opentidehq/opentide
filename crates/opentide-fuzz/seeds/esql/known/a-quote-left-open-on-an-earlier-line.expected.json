@@ -1,0 +1,70 @@
+{
+  "at": [],
+  "complete": [
+    25
+  ],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file",
+      "stack": "9.5"
+    },
+    "text": "FROM a | WHERE x == \"b\n| ",
+    "diagnostics": [
+      {
+        "code": "esql_parse_error",
+        "severity": "error",
+        "range": "0:20-0:22",
+        "message": "ES|QL syntax error near `\"b`: expected an expression"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 operator.pipe",
+      "0:9-0:14 keyword",
+      "0:15-0:16 property",
+      "0:17-0:19 operator",
+      "1:0-1:1 operator.pipe"
+    ],
+    "at": [],
+    "complete": [
+      {
+        "offset": 25,
+        "items": [
+          "CHANGE_POINT (command)",
+          "COMPLETION (command)",
+          "DEDUP (command)",
+          "DENSE_VECTOR (command)",
+          "DISSECT (command)",
+          "DROP (command)",
+          "ENRICH (command)",
+          "EVAL (command)",
+          "FORK (command)",
+          "FUSE (command)",
+          "GROK (command)",
+          "HIGHLIGHT (command)",
+          "INLINE STATS (command)",
+          "IP_LOCATION (command)",
+          "KEEP (command)",
+          "LIMIT (command)",
+          "LOOKUP JOIN (command)",
+          "METRICS_INFO (command)",
+          "MMR (command)",
+          "MV_EXPAND (command)",
+          "REGISTERED_DOMAIN (command)",
+          "RENAME (command)",
+          "RERANK (command)",
+          "SAMPLE (command)",
+          "SORT (command)",
+          "STATS (command)",
+          "TS_COLLAPSE (command)",
+          "TS_INFO (command)",
+          "URI_PARTS (command)",
+          "USER_AGENT (command)",
+          "WHERE (command)"
+        ]
+      }
+    ]
+  }
+}
