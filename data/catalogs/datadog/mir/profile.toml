@@ -6,7 +6,7 @@ language = "datadog"
 
 [[answer]]
 to = 'letter case'
-says = 'Attribute values compare with their case. Tags and reserved attributes do too: `source:OTPROBE` did not find `otprobe`. Free text and `*:` ignore case; beyond the ASCII letters that is open.'
+says = 'Attribute values compare with their case. Tags and reserved attributes are taken to as well, as was measured of one: `source:OTPROBE` did not find `otprobe`. Free text and `*:` ignore case; beyond the ASCII letters that is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -114,7 +114,7 @@ reason = 'A quoted field name is the syntax of Observability Pipelines. The log 
 
 [[open]]
 name = 'status_case'
-reason = "Datadog writes a log's status in lower case. Nothing says whether a query in upper case still finds it."
+reason = 'Datadog maps the status of a log to values of its own, such as `error` and `info`. Nothing says whether a query in another case still finds one.'
 
 [[row]]
 of = 'syntax'
@@ -457,14 +457,14 @@ of = 'attribute'
 names = ['host']
 code = 'The column of that name, compared with its case.'
 status = 'documented'
-source = 'https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/'
+source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'attribute'
 names = ['device']
 code = 'The column of that name, compared with its case.'
 status = 'documented'
-source = 'https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/'
+source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'attribute'
@@ -478,35 +478,35 @@ of = 'attribute'
 names = ['service']
 code = 'The column of that name, compared with its case.'
 status = 'documented'
-source = 'https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/'
+source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'attribute'
 names = ['trace_id']
 code = 'The column of that name, compared with its case.'
 status = 'documented'
-source = 'https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/'
+source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'attribute'
 names = ['env']
 code = 'The column of that name, compared with its case.'
-status = 'measured'
-source = 'crates/testdata/oracles/datadog/expected.tsv'
+status = 'documented'
+source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'attribute'
 names = ['version']
 code = 'The column of that name, compared with its case.'
 status = 'documented'
-source = 'https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/'
+source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'attribute'
 names = ['status']
 code = 'The column `status`; a value in upper case leaves open whether case counts.'
 status = 'documented'
-source = 'https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/'
+source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'attribute'

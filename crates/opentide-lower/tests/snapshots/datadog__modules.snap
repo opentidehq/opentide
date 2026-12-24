@@ -19,11 +19,11 @@ NOT status:error
 
 ## status_upper_case_exact
 status:ERROR
-{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,12],"case":{"id":"datadog:status_case","open":["exact","simple"],"reason":"Datadog writes a log's status in lower case. Nothing says whether a query in upper case still finds it."},"missing":false,"op":"eq","test":{"at":[0,12],"field":"status"},"values":[{"at":[0,12],"const":"ERROR"}]}}},"profile":"datadog/1"}
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,12],"case":{"id":"datadog:status_case","open":["exact","simple"],"reason":"Datadog maps the status of a log to values of its own, such as `error` and `info`. Nothing says whether a query in another case still finds one."},"missing":false,"op":"eq","test":{"at":[0,12],"field":"status"},"values":[{"at":[0,12],"const":"ERROR"}]}}},"profile":"datadog/1"}
 
 ## status_upper_case_folded
 status:ERROR
-{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,12],"case":{"id":"datadog:status_case","open":["exact","simple"],"reason":"Datadog writes a log's status in lower case. Nothing says whether a query in upper case still finds it."},"missing":false,"op":"eq","test":{"at":[0,12],"field":"status"},"values":[{"at":[0,12],"const":"ERROR"}]}}},"profile":"datadog/1"}
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,12],"case":{"id":"datadog:status_case","open":["exact","simple"],"reason":"Datadog maps the status of a log to values of its own, such as `error` and `info`. Nothing says whether a query in another case still finds one."},"missing":false,"op":"eq","test":{"at":[0,12],"field":"status"},"values":[{"at":[0,12],"const":"ERROR"}]}}},"profile":"datadog/1"}
 
 ## and_binds_tighter_than_or
 source:a OR source:b @x:1
