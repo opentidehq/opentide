@@ -19,7 +19,7 @@
 //!
 //! A tenant without a snapshot is not checked. Nothing here reads a file.
 
-use opentide_core::{CompletionItem, Severity, codes};
+use opentide_core::{CompletionItem, CompletionKind, Severity, codes};
 use toml_edit::{Document, Item, TableLike};
 
 use crate::ConfigIssue;
@@ -498,10 +498,13 @@ fn item(policy: &SysdigPolicy, tenant: &str, insert: String) -> CompletionItem {
         format!("Sysdig policy, disabled on {tenant}")
     };
     let name = one_line(&policy.name);
-    CompletionItem::new(format!("{name} · {} · {}", policy.kind, policy.id), "value")
-        .with_detail(detail)
-        .with_filter_text(format!("{name} {}", policy.id))
-        .with_insert_text(insert)
+    CompletionItem::new(
+        format!("{name} · {} · {}", policy.kind, policy.id),
+        CompletionKind::Value,
+    )
+    .with_detail(detail)
+    .with_filter_text(format!("{name} {}", policy.id))
+    .with_insert_text(insert)
 }
 
 /// Completion of a tenant's `policies`: inside `policies = [` of

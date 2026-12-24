@@ -766,7 +766,7 @@ struct Reply {
 }
 
 /// The reply in `answer`'s `200`, by the fields the API documents; `None`
-/// when it is not an object with `data`.
+/// when it is not an object with `data`, or its cursor can't be read.
 fn reply_of(answer: &Answer) -> Option<Reply> {
     let value: Value = answer.read()?;
     let data = value.get("data")?.as_object()?;
@@ -780,11 +780,7 @@ fn reply_of(answer: &Answer) -> Option<Reply> {
         buckets,
         timed_out: status == Some("timeout"),
         partial,
-        after: value
-            .pointer("/meta/page/after")
-            .and_then(Value::as_str)
-            .filter(|after| !after.is_empty())
-            .map(str::to_owned),
+        after: crate::completeness::datadog_cursor(&value)?,
     })
 }
 

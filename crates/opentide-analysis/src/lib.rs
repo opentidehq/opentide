@@ -435,6 +435,30 @@ pub fn tide_diagnostics_parsed(
     })
 }
 
+/// The diagnostics of [`analyze`] of the Tide object `text`
+/// ([`LanguageId::TideYaml`]), all of them, without the tokens and symbols
+/// only an open document shows. `document` is the host's parse of `text`
+/// after its byte-order mark, where it has one: the text is parsed here only
+/// without it.
+pub fn tide_diagnostics(
+    host: &dyn WorkspaceHost,
+    text: &str,
+    document: Option<&opentide_core::node::Document>,
+) -> Vec<Diagnostic> {
+    let text = opentide_core::strip_bom(text);
+    let mut diagnostics = match document {
+        Some(document) => tide_diagnostics_parsed(host, text, document),
+        // A text that is not YAML is `validate`'s `yaml_parse`: nothing here.
+        None => opentide_core::node::load(text)
+            .map(|document| tide_diagnostics_parsed(host, text, &document))
+            .unwrap_or_default(),
+    };
+    if let Some(policies) = sysdig_policies_for(host, text) {
+        diagnostics.extend(crate::tide::sysdig_policies::diagnostics(text, &policies));
+    }
+    diagnostics
+}
+
 /// Where a query on its own will sit: the profile [`analyze_query_at`]
 /// checks it under (ADR 0015 §4: a profile is chosen by where the text sits;
 /// a caller that names the position says where it will sit).

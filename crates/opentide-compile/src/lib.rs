@@ -71,7 +71,6 @@ pub mod rule;
 pub mod rule_query;
 pub mod sentinel;
 pub mod sentinel_one;
-pub mod sigma_groups;
 pub mod splunk;
 pub mod state_plan;
 pub mod strategy;

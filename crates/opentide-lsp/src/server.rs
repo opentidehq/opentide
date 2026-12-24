@@ -411,7 +411,10 @@ impl ObjectFindings {
         analysis: &[opentide_core::Diagnostic],
     ) -> Vec<opentide_core::Diagnostic> {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-        let found = self.found.get(&self.checks.resolve(&file));
+        let resolved = self.checks.resolve(&file);
+        // Where the path leads is asked again for the next file, not kept.
+        self.checks.disk().forget();
+        let found = self.found.get(&resolved);
         crate::checks::object_diagnostics(text, found, analysis)
     }
 }
@@ -559,6 +562,41 @@ mod tests {
     use super::*;
     use opentide_core::LanguageId;
     use opentide_workspace::FileSystem as _;
+
+    /// A host keeps an [`ObjectFindings`] while the disk changes: where a link
+    /// leads is read for each file it asks about.
+    #[cfg(unix)]
+    #[test]
+    fn object_findings_follow_a_link_that_was_pointed_elsewhere() {
+        let root = std::env::temp_dir().join(format!("opentide-found-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rules = root.join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        // One rule's UUID is none.
+        let rule =
+            |uuid: &str| format!("name: r\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n");
+        let bad = rule("not-a-uuid");
+        let good = rule("00000000-0000-4000-8003-000000000001");
+        std::fs::write(rules.join("bad.yaml"), &bad).unwrap();
+        std::fs::write(rules.join("good.yaml"), &good).unwrap();
+        let found = ObjectFindings::validate(&root);
+        let codes = |file: &Path, text: &str| -> Vec<String> {
+            let found = found.for_file(file, text, &[]);
+            found.into_iter().map(|d| d.code).collect()
+        };
+        let (of_bad, of_good) = (
+            codes(&rules.join("bad.yaml"), &bad),
+            codes(&rules.join("good.yaml"), &good),
+        );
+        assert_ne!(of_bad, of_good);
+        let link = root.join("link.yaml");
+        std::os::unix::fs::symlink(rules.join("bad.yaml"), &link).unwrap();
+        assert_eq!(codes(&link, &bad), of_bad);
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(rules.join("good.yaml"), &link).unwrap();
+        assert_eq!(codes(&link, &good), of_good);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// #2311: the editor finds the root the command line does: it does not go
     /// up into a `GIT_CEILING_DIRECTORIES` entry, nor above the git work tree

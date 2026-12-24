@@ -63,8 +63,6 @@ gix-command = "0.12"
 dunce.workspace = true
 # CrowdStrike's delete names the rule in its query string, encoded as a form.
 form_urlencoded.workspace = true
-# HarfangLab's Sigma rule is YAML (the crate opentide-schema writes models with).
-serde-saphyr.workspace = true
 # Request bodies keep the order their keys are built in, as opentide 0.23.0's dicts do.
 indexmap = { workspace = true, features = ["serde"] }
 # generate: a phase's files written in parallel (UC-3.2).

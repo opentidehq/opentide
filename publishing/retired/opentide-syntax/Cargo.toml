@@ -1,0 +1,23 @@
+# The last version of opentide-syntax, which only says that the crate is deprecated
+# (docs/internal/publishing.md, "Retired crates").
+[package]
+name = "opentide-syntax"
+version = "0.17.0+deprecated"
+edition = "2024"
+rust-version = "1.85"
+license = "EUPL-1.2"
+description = "Deprecated since 24 December 2026: it held the tree-sitter grammars, which opentide no longer uses. Use the `opentide` crate."
+homepage = "https://opentide.org"
+repository = "https://github.com/opentidehq/opentide"
+readme = "README.md"
+include = ["/src/**", "/README.md", "/LICENSE"]
+
+[badges]
+maintenance = { status = "deprecated" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+# Outside the repository's workspace: it is published once, not with each release.
+[workspace]

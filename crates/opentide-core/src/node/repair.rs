@@ -15,19 +15,17 @@ use vstd::prelude::*;
 /// How many repairs this process has made.
 static REPAIRS: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg(test)]
 std::thread_local! {
-    /// This thread's repairs, for this crate's tests: `cargo test` runs them
-    /// as threads of one process, and some tests make repairs on purpose.
+    /// This thread's repairs, for the tests: `cargo test` runs them as
+    /// threads of one process, and some tests make repairs on purpose.
     static THREAD_REPAIRS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts one repair. It claims nothing (no `ensures`): the proofs do not
 /// rest on it. Trusted: docs/internal/proofs.md.
 #[verus_verify(external_body)]
-pub(crate) fn note_repair() {
+pub fn note_repair() {
     REPAIRS.fetch_add(1, Ordering::Relaxed);
-    #[cfg(test)]
     THREAD_REPAIRS.with(|count| count.set(count.get() + 1));
 }
 
@@ -38,10 +36,10 @@ pub fn repairs() -> usize {
     REPAIRS.load(Ordering::Relaxed)
 }
 
-/// The repairs made on this thread (tests only): exact where [`repairs`],
-/// shared by every test thread, is not.
-#[cfg(test)]
-pub(crate) fn thread_repairs() -> usize {
+/// The repairs made on this thread, which the tests read: exact where
+/// [`repairs`], shared by every test thread, is not.
+#[must_use]
+pub fn thread_repairs() -> usize {
     THREAD_REPAIRS.with(std::cell::Cell::get)
 }
 

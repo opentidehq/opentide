@@ -1071,11 +1071,12 @@ fn walk_vocab(
         if !field.is_object() {
             continue;
         }
-        path.push(name.clone());
-        let value = match payload.value() {
-            Value::Map(_) => payload.get(name),
-            _ => None,
+        // A field the object does not write holds nothing to look up, nor does
+        // anything below it.
+        let Some(value) = payload.get(name) else {
+            continue;
         };
+        path.push(name.clone());
         let resolved = deref(field, root);
         let vocab_schema = if field.get("tide.vocab").is_some() {
             field
@@ -1083,7 +1084,7 @@ fn walk_vocab(
             resolved
         };
         if vocab_schema.get("tide.vocab").is_some() {
-            out.extend(vocab_values(value, vocab_schema, path, walk));
+            out.extend(vocab_values(Some(value), vocab_schema, path, walk));
         }
         let config_schema = if config_keyword(field).is_some() {
             field
@@ -1091,18 +1092,16 @@ fn walk_vocab(
             resolved
         };
         if config_keyword(config_schema).is_some() {
-            out.extend(config_values(value, config_schema, path, graph));
+            out.extend(config_values(Some(value), config_schema, path, graph));
         }
         for branch in branches(field, root) {
-            if let (Some(_), Some(value)) = (branch.get("properties"), value)
-                && matches!(value.value(), Value::Map(_))
-            {
+            if branch.get("properties").is_some() && matches!(value.value(), Value::Map(_)) {
                 walk_vocab(value, branch, root, path, walk, out);
             }
             let Some(items) = branch.get("items").filter(|items| items.is_object()) else {
                 continue;
             };
-            let Some(Value::Seq(list)) = value.map(Node::value) else {
+            let Value::Seq(list) = value.value() else {
                 continue;
             };
             let item_schema = deref(items, root);
