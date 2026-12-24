@@ -1363,6 +1363,9 @@ fn a_comment_before_an_assignment_reads_as_a_blank() {
             })
             .collect()
     }
+    // The plain text reads its `1` as a name here, so only that both parse is held.
+    shape("a like := 1");
+    shape("a like /* c */ := 1");
     for query in [
         "groupBy(x, function=[404{c}:= max(y)])",
         "groupBy(x, function=[and{c}:= max(y), z{c}:= min(y)])",
@@ -1370,6 +1373,9 @@ fn a_comment_before_an_assignment_reads_as_a_blank() {
         "404{c}:= 2",
         "a=1 b{c}:= 2",
         "a=1 404{c}:= 2",
+        "a=1 and{c}:= 2",
+        "a=1 b or{c}:= 2",
+        "a match{c}:= 2",
         "a=1 | b{c}:= 2 | true{c}:= 1",
         "x := 1 404{c}:= 2",
         "case { a=1 | b{c}:= 2 ; * | not{c}:= 3 }",

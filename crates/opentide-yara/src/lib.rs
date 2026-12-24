@@ -296,7 +296,7 @@ fn diagnostics_of(source: &str, ctx: &Context, ast: &AST<'_>) -> Vec<Diagnostic>
         cst::parsed_leaves(source)
     };
     findings.extend(ast.errors().iter().map(|e| {
-        let mut finding = errors::classify(e, source, &tokens);
+        let mut finding = errors::classify(e, &tokens);
         if finding.start > last {
             (finding.start, finding.end) = (last, last);
         }

@@ -8,8 +8,9 @@
 //! - every reserved word is read as its keyword in any case (`aNd`), and
 //!   `every`, `first`, `cross`, `join` and `graph_*`, which are keywords only
 //!   where the grammar takes them, as names ([`K::IDENT`]);
-//! - a `/` after an operand is the division operator; anywhere else it starts
-//!   a regular expression whenever one is there to read;
+//! - a `/` after an operand is the division operator, unless what it starts
+//!   can only be the regular expression of a new statement (`/web/ = $e.x`);
+//!   anywhere else it starts one whenever one is there to read;
 //! - a path's dot and bracket have no blank before them ([`K::ACCESS_DOT`],
 //!   [`K::INDEX_L_BRACK`]) and follow a variable, a name or `]`; the word
 //!   right after an access dot is a [`K::FIELD_NAME`], whatever it is spelled
@@ -148,9 +149,9 @@ enum Tok {
 }
 
 /// What the lexer knows of the text before. After an operand a `/` is a
-/// division: no statement starts with a regular expression, and reading one
-/// there made a comment or a second division later on the line its end
-/// (`$x = 100 / 2 // half`, #4665). Inside a group (parentheses, brackets) a new
+/// division, but where it starts a statement ([`starts_statement`]): reading a
+/// regular expression whenever one closes made a comment or a second division
+/// later on the line its end (`$x = 100 / 2 // half`, #4665). Inside a group (parentheses, brackets) a new
 /// statement cannot start either, so after an operand `%name` is a modulo and a
 /// name; at the top of a section it is a reference list, the longer match.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1005,16 +1006,48 @@ fn block_comment(lex: &mut logos::Lexer<'_, Tok>) -> bool {
 }
 
 fn slash(lex: &mut logos::Lexer<'_, Tok>) -> Slash {
-    if lex.extras.context.operand {
+    let context = lex.extras.context;
+    if context.continues() {
         return Slash::Divide;
     }
     let (text, m, memo) = scan_at(lex);
     match scan_regex(text, m, memo) {
-        Some(end) => {
+        Some(end) if !context.operand || starts_statement(text, end, memo) => {
             lex.bump(end - m);
             Slash::Regex
         }
-        None => Slash::Divide,
+        _ => Slash::Divide,
+    }
+}
+
+/// Whether the `/` at an operand's end starts a statement, given the end of
+/// the regular expression it would be: a comparison follows it, after `nocase`,
+/// blanks and comments or none (`/web/ nocase = $e.x`). The second `/` of two
+/// divisions has an operand after it, never a comparison. The blanks and
+/// comments read are those between that `/` and the next token, so a text is
+/// read again at most once for each `/`.
+fn starts_statement(text: &str, end: usize, memo: &mut Memo) -> bool {
+    let mut at = trivia_end(text, end, memo);
+    let word = text.as_bytes().get(at..at + "nocase".len());
+    if word.is_some_and(|w| w.eq_ignore_ascii_case(b"nocase")) {
+        at = trivia_end(text, at + "nocase".len(), memo);
+    }
+    let rest = text.as_bytes().get(at..).unwrap_or_default();
+    matches!(rest, [b'=' | b'<' | b'>', ..] | [b'!', b'=', ..])
+}
+
+/// The end of the blanks and closed comments at `at`.
+fn trivia_end(text: &str, mut at: usize, memo: &mut Memo) -> usize {
+    loop {
+        at = blanks_end(text, at, memo);
+        at = match text.as_bytes().get(at..at + 2) {
+            Some(b"//") => line_end(text, at + 2, memo),
+            Some(b"/*") => match scan_block(text, at + 2, memo) {
+                Some(end) => end,
+                None => return at,
+            },
+            _ => return at,
+        };
     }
 }
 
@@ -2208,6 +2241,21 @@ mod tests {
                 divisions,
                 "{source}"
             );
+        }
+        // A regex that a comparison follows starts a statement, whatever is before it.
+        for source in [
+            "$a = 1\n/x/ = $b",
+            "$a = 1 /x/ nocase != $b",
+            "$a = 1\n/x/ /* c */ NOCASE // d\n = $b",
+            "f($a)\n/x/ = $b",
+        ] {
+            let k = kinds_of(source);
+            assert!(k.contains(&K::REGEX_LIT), "{source}: {k:?}");
+            assert!(!k.contains(&K::SLASH), "{source}: {k:?}");
+        }
+        // Two divisions, though a comparison comes later, and none in a group.
+        for source in ["$a / 2 + $b / 3 > 5", "$a / 2 // > 5", "($a /x/ = 2)"] {
+            assert!(!kinds_of(source).contains(&K::REGEX_LIT), "{source}");
         }
         // After an operator, a keyword or a section's label a `/` is a regex.
         for source in [

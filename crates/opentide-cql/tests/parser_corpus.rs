@@ -99,6 +99,8 @@ fn pinned_regressions() {
         ("upperhost a[0] /* c */ := upper", true),
         ("a * /* c */ := 1", true),
         ("a b /* c */ := 1", false),
+        ("a=1 #x /* c */ := 1", false),
+        ("a=1 #x := 1", false),
         // A call after an assignment's parenthesised value, then a filter.
         ("x := (a + b)f(a1, b) *", false),
         // `true` and `false` are keywords, not names.

@@ -323,8 +323,10 @@ fn check_term(
         // `status==200`, `status=="200"`. A term with nothing after the
         // operator (`dGVzdA==`, base64 padding) is a keyword, not a
         // comparison.
-        let has_value =
-            op_end < end || (op_end < clause_end && matches!(bytes[op_end], b'"' | b'\'' | b'`'));
+        let has_value = op_end < end
+            || (op_end < clause_end && matches!(bytes[op_end], b'"' | b'\'' | b'`')
+                // A comment is a blank, not a value.
+                && crate::hidden::comment_end_at(source, op_end, clause_end).is_none());
         is_field_name(cut(source, start, op_start)) && has_value
     };
     if reported {
@@ -519,6 +521,8 @@ mod tests {
                 "index=a a == 1",
                 "index=a ``` c ``` a ``` d ``` ``` e ``` == 1",
             ),
+            ("index=a dGVzdA==", "index=a dGVzdA==``` base64 ```"),
+            ("index=a a== 1", "index=a a==``` c ``` 1"),
             ("index=a (b) == 1", "index=a (b) ``` c ``` == 1"),
             ("index=a \"b\" == 1", "index=a \"b\" ``` c ``` == 1"),
         ] {

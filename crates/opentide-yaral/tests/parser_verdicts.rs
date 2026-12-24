@@ -88,6 +88,7 @@ const TEXTS: &[(&str, bool)] = &[
     // A `/` after an operand divides, a regular expression's too (#4665).
     ("$a = /x/ /y/", true),
     ("$x = 100 / 2 // half", false),
+    ("$a = 1\n/web[0-9]+/ = $e.principal.hostname", false),
     ("window_start window_end", false),
     ("first every", false),
     ("cross join $a, $b", false),

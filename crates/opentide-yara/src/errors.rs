@@ -9,9 +9,9 @@ use yara_x_parser::Span;
 use yara_x_parser::ast::{AST, Error as ParseError, Pattern, TextPattern};
 use yara_x_parser::cst::SyntaxKind;
 
-/// The diagnostic for one yara-x-parser error of `source`, whose tokens are
+/// The diagnostic for one yara-x-parser error of the text whose tokens are
 /// `tokens` ([`crate::cst::parsed_leaves`]).
-pub fn classify(error: &ParseError, source: &str, tokens: &[Tok]) -> Finding {
+pub fn classify(error: &ParseError, tokens: &[Tok]) -> Finding {
     let (code, message, span) = match error {
         ParseError::SyntaxError { message, span } => {
             let code = if in_hex_string(tokens, span.start()) {
@@ -20,7 +20,7 @@ pub fn classify(error: &ParseError, source: &str, tokens: &[Tok]) -> Finding {
                 codes::YARA_PARSE_ERROR
             };
             // On the wildcard itself, where the error is at the `)` after it.
-            if let Some((start, end)) = rule_wildcard_before(source, span.start()) {
+            if let Some((start, end)) = rule_wildcard_before(tokens, span.start()) {
                 return Finding::new(
                     code,
                     Severity::Error,
@@ -40,14 +40,7 @@ pub fn classify(error: &ParseError, source: &str, tokens: &[Tok]) -> Finding {
             span,
         ),
         ParseError::InvalidInteger { message, span } => {
-            let before = text_before(source, span.start()).trim_end();
-            // A bound of `xor(a-b)`: the number follows `xor(` or the `-`
-            // of a range whose `xor(` is still open. A `-` elsewhere is a
-            // negative number, whatever came earlier in the text.
-            let open_xor = before
-                .rsplit_once("xor(")
-                .is_some_and(|(_, after)| !after.contains(')'));
-            let code = if open_xor && (before.ends_with("xor(") || before.ends_with('-')) {
+            let code = if in_xor_bound(tokens, span.start()) {
                 codes::YARA_STRING_MODIFIER
             } else {
                 codes::YARA_NUMBER_OUT_OF_RANGE
@@ -109,42 +102,62 @@ pub fn span(error: &ParseError) -> Span {
     }
 }
 
+/// The kinds of the tokens before `offset`, the nearest first, without blanks
+/// and comments: what decides a code reads these, so a comment never does.
+fn kinds_before(tokens: &[Tok], offset: usize) -> impl Iterator<Item = SyntaxKind> + '_ {
+    let end = tokens.partition_point(|t| t.span().start() < offset);
+    tokens
+        .iter()
+        .take(end)
+        .rev()
+        .map(Tok::kind)
+        .filter(|&kind| !is_trivia(kind))
+}
+
+/// Whether the number at `offset` is a bound of `xor(a-b)`: it follows `xor(`,
+/// or the `-` of a range that does. A `-` elsewhere is a negative number,
+/// whatever came earlier in the text.
+fn in_xor_bound(tokens: &[Tok], offset: usize) -> bool {
+    let mut before = kinds_before(tokens, offset).peekable();
+    let dash = |kind: &SyntaxKind| matches!(kind, SyntaxKind::HYPHEN | SyntaxKind::MINUS);
+    if before.next_if(dash).is_some() {
+        before.next_if_eq(&SyntaxKind::INTEGER_LIT);
+    }
+    before.next() == Some(SyntaxKind::L_PAREN) && before.next() == Some(SyntaxKind::XOR_KW)
+}
+
 /// The span of `name*` when the error at `offset` follows it in an `of`
 /// tuple: libyara's rule wildcard, which YARA-X reads as an unfinished
 /// product.
-fn rule_wildcard_before(source: &str, offset: usize) -> Option<(usize, usize)> {
-    let before = text_before(source, offset).trim_end();
-    let name = before.strip_suffix('*')?;
-    let word = name.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
-    let opened = word.trim_end().ends_with('(') || word.trim_end().ends_with(',');
-    (word.len() < name.len() && !word.ends_with('$') && opened)
-        .then_some((word.len(), before.len()))
+fn rule_wildcard_before(tokens: &[Tok], offset: usize) -> Option<(usize, usize)> {
+    let end = tokens.partition_point(|t| t.span().start() < offset);
+    let star = tokens
+        .iter()
+        .take(end)
+        .rposition(|t| !is_trivia(t.kind()))
+        .filter(|&i| tokens[i].kind() == SyntaxKind::ASTERISK)?;
+    // The name touches its `*`.
+    let name = star
+        .checked_sub(1)
+        .map(|i| &tokens[i])
+        .filter(|t| t.kind() == SyntaxKind::IDENT)?;
+    let start = name.span().start();
+    matches!(
+        kinds_before(tokens, start).next(),
+        Some(SyntaxKind::L_PAREN | SyntaxKind::COMMA)
+    )
+    .then(|| (start, tokens[star].span().end()))
 }
 
 /// Whether `offset` falls inside a hex string: after `$id = {`, before its
 /// `}`. Read in the text's tokens (`tokens`, every one in source order), so a
 /// comment between them, or a brace inside one, counts for nothing.
 fn in_hex_string(tokens: &[Tok], offset: usize) -> bool {
-    let end = tokens.partition_point(|t| t.span().start() < offset);
-    let mut before = tokens
-        .iter()
-        .take(end)
-        .rev()
-        .map(Tok::kind)
-        .filter(|&kind| !is_trivia(kind));
+    let mut before = kinds_before(tokens, offset);
     before.find(|kind| matches!(kind, SyntaxKind::L_BRACE | SyntaxKind::R_BRACE))
         == Some(SyntaxKind::L_BRACE)
         && before.next() == Some(SyntaxKind::EQUAL)
         && before.next() == Some(SyntaxKind::PATTERN_IDENT)
-}
-
-/// The text before `offset`, a byte offset yara-x-parser gives: an offset
-/// past the end is the end, and one inside a character counts from that
-/// character's start.
-fn text_before(source: &str, offset: usize) -> &str {
-    source
-        .get(..source.floor_char_boundary(offset))
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -153,6 +166,50 @@ mod tests {
 
     fn in_hex(source: &str, offset: usize) -> bool {
         in_hex_string(&crate::cst::parsed_leaves(source), offset)
+    }
+
+    fn wildcard_at(source: &str, offset: usize) -> Option<(usize, usize)> {
+        rule_wildcard_before(&crate::cst::parsed_leaves(source), offset)
+    }
+
+    /// The bounds of an `xor` and a rule's wildcard are named past comments
+    /// too (#4670).
+    #[test]
+    fn comments_around_a_bound_or_a_wildcard_change_no_finding() {
+        let first = |source: &str| {
+            let found = crate::diagnostics(source, &crate::Context::default());
+            found
+                .first()
+                .map(|d| (d.code.clone(), d.message.clone()))
+                .unwrap()
+        };
+        for (text, code, says) in [
+            (
+                "rule a { strings: $h = \"x\" xor({c}99999999999{c}) condition: $h }",
+                codes::YARA_STRING_MODIFIER,
+                "",
+            ),
+            (
+                "rule a { strings: $h = \"x\" xor{c}(1{c}-{c}99999999999) condition: $h }",
+                codes::YARA_STRING_MODIFIER,
+                "",
+            ),
+            (
+                "rule a { condition: 1{c}-{c}99999999999999999999 }",
+                codes::YARA_NUMBER_OUT_OF_RANGE,
+                "",
+            ),
+            (
+                "rule a { condition: any of ({c}b*{c}, c*) }",
+                codes::YARA_PARSE_ERROR,
+                "rule wildcard",
+            ),
+        ] {
+            let plain = first(&text.replace("{c}", " "));
+            assert_eq!(plain.0, code, "{text}");
+            assert!(plain.1.contains(says), "{text}: {}", plain.1);
+            assert_eq!(first(&text.replace("{c}", " /* c ( */ ")), plain, "{text}");
+        }
     }
 
     #[test]
@@ -189,18 +246,12 @@ mod tests {
     #[test]
     fn rule_wildcards_are_named() {
         let source = "rule b { condition: any of (a, base*) }";
-        let at = rule_wildcard_before(source, source.find(')').unwrap());
+        let at = wildcard_at(source, source.find(')').unwrap());
         assert_eq!(at.and_then(|(s, e)| source.get(s..e)), Some("base*"));
         let strings = "rule b { condition: any of ($a*) }";
-        assert_eq!(
-            rule_wildcard_before(strings, strings.find(')').unwrap()),
-            None
-        );
+        assert_eq!(wildcard_at(strings, strings.find(')').unwrap()), None);
         let product = "rule b { condition: 2 * )";
-        assert_eq!(
-            rule_wildcard_before(product, product.find(')').unwrap()),
-            None
-        );
+        assert_eq!(wildcard_at(product, product.find(')').unwrap()), None);
     }
 
     /// yara-x-parser's offsets are bytes: one past the end reads the whole
@@ -214,13 +265,10 @@ mod tests {
         assert!(!in_hex(source, source.len() + 10));
         let unnamed = "rule a { strings: é = { 01";
         assert!(!in_hex(unnamed, unnamed.len()));
-        assert_eq!(text_before("é😀", 1), "");
-        assert_eq!(text_before("é😀", 3), "é");
-        assert_eq!(text_before("é😀", 99), "é😀");
-        let wildcard = "rule b { condition: any of (é, base*) }";
-        let at = rule_wildcard_before(wildcard, wildcard.find(')').unwrap());
+        let wildcard = "rule b { condition: any of (a, /* é */ base*) }";
+        let at = wildcard_at(wildcard, wildcard.find(')').unwrap());
         assert_eq!(at.and_then(|(s, e)| wildcard.get(s..e)), Some("base*"));
-        assert_eq!(rule_wildcard_before("any of (é😀*)", 13), None);
-        assert_eq!(rule_wildcard_before("any of (é😀*)", 15), None);
+        assert_eq!(wildcard_at("any of (é😀*)", 13), None);
+        assert_eq!(wildcard_at("any of (é😀*)", 15), None);
     }
 }

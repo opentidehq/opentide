@@ -178,10 +178,11 @@ fn wrap(p: &mut Parser<'_>, node: K, token: K) {
 /// Whether the `n`th token is the word `text` (lower case: CQL's `case`, `match`, `like`,
 /// `true` and `false` are not case-insensitive).
 fn word(p: &Parser<'_>, n: usize, text: &str) -> bool {
-    kind(p, n) == K::WORD && p.nth_text(n) == text
+    kind(p, n) == K::WORD && p.nth_text(n) == text && !assigned_word(p, n)
 }
 
-/// `and`, `or` or `not` at the `n`th token, in any case: reserved in every position.
+/// `and`, `or` or `not` at the `n`th token, in any case: reserved in every position but before
+/// `:=`, where it is a field.
 fn reserved(p: &Parser<'_>, n: usize) -> Option<K> {
     if kind(p, n) != K::WORD {
         return None;
@@ -191,6 +192,7 @@ fn reserved(p: &Parser<'_>, n: usize) -> Option<K> {
         .into_iter()
         .find(|(kw, _)| text.eq_ignore_ascii_case(kw))
         .map(|(_, k)| k)
+        .filter(|_| !assigned_word(p, n))
 }
 
 /// A word that may be a field, argument or identifier name: not `and`, `or`, `not`.
@@ -215,10 +217,11 @@ fn assigned_word(p: &Parser<'_>, n: usize) -> bool {
     }
 }
 
-/// The field of an assignment that starts a step after a filter: a plain word, as the scanner
-/// reads one (a quoted name, an indexed one and a `*` are more free text there).
+/// The field of an assignment that starts a step after a filter: a plain word or tag, as the
+/// scanner reads one (a quoted name, an indexed one and a `*` are more free text there).
 fn assigned_after_filter(p: &Parser<'_>) -> bool {
-    assigned_word(p, 0) && !p.nth_text(0).contains(['[', '*', '+', '-', ':', '/'])
+    (assigned_word(p, 0) || kind(p, 0) == K::TAG_TOKEN && kind(p, 1) == K::COLON_EQ)
+        && !p.nth_text(0).contains(['[', '*', '+', '-', ':', '/'])
 }
 
 /// A field at the `n`th token: a word, a tag or a quoted string.
