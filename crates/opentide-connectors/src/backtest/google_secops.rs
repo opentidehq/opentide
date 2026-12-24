@@ -1005,7 +1005,14 @@ fn read_search(body: &[u8], tenant: &str) -> Result<SourceEvents, ConnectorError
     .ok_or_else(|| unreadable(tenant, "search"))?;
     let flagged = ["/moreDataAvailable", "/stats/tooManyResults"]
         .iter()
-        .any(|pointer| value.pointer(pointer).and_then(Value::as_bool) == Some(true));
+        // A flag that can't be read is no proof of a whole answer, as
+        // `reply::says_more` has it for the search.
+        .any(|pointer| {
+            !matches!(
+                value.pointer(pointer),
+                None | Some(Value::Null | Value::Bool(false))
+            )
+        });
     Ok(SourceEvents {
         events: u64::try_from(events).unwrap_or(u64::MAX),
         partial: flagged || events >= MAX_UDM_LIMIT,
@@ -1270,6 +1277,13 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"events": [{}], "moreDataAvailable": true}"#),
+            SourceEvents {
+                events: 1,
+                partial: true
+            }
+        );
+        assert_eq!(
+            read(r#"{"events": [{}], "moreDataAvailable": "true"}"#),
             SourceEvents {
                 events: 1,
                 partial: true

@@ -25,9 +25,7 @@ mod outline;
 mod parts;
 mod placeholder;
 mod refs;
-mod repair;
 mod signals;
-mod span_map;
 pub mod splunk_macros;
 mod sysdig;
 pub mod sysdig_policies;
@@ -47,6 +45,7 @@ mod yaml_scalar;
 mod yaml_write;
 mod yara;
 
+use opentide_core::node::{repair, span_map};
 use opentide_core::tree::{Node, NodeRef, Value};
 use opentide_core::{ByteSpan, Diagnostic, LanguageId, Range, span_to_range};
 use opentide_highlight::{

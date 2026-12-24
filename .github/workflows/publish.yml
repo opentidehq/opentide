@@ -61,6 +61,10 @@
 #     repository_dispatch (event `publish`, client_payload.checkout_ref) is
 #     the same, for GitHub App tokens without actions: write; GitHub runs it
 #     from development's copy of this file.
+#   - retired_crates: releases nothing. `deprecate` publishes the last version of
+#     each crate of publishing/retired/, which only says that the crate is
+#     deprecated; `yank` yanks the versions before it, once 2.0.0 is out (#4880).
+#     Only the `retired-crates` job runs. With dry_run it lists what it would do.
 #
 # Jobs: the guard; `build` (release-pipeline.yml, the one release pipeline:
 # every artifact built once per platform, assembled, smoke-tested on its
@@ -112,6 +116,12 @@ on:
         required: false
         default: ""
         type: string
+      retired_crates:
+        description: "Not a release: deprecate (publish the notices of publishing/retired/) or yank (their earlier versions, once 2.0.0 is out)."
+        required: false
+        default: "no"
+        type: choice
+        options: ["no", deprecate, yank]
   repository_dispatch:
     types: [publish]
 
@@ -129,6 +139,8 @@ jobs:
   # tag being resumed).
   guard:
     name: Release guard
+    # Skipped, it skips every job of the release.
+    if: inputs.retired_crates == '' || inputs.retired_crates == 'no'
     runs-on: ubuntu-latest
     env:
       CHECKOUT_REF: ${{ github.event.inputs.checkout_ref || github.event.client_payload.checkout_ref }}
@@ -1005,6 +1017,68 @@ jobs:
           if ! python3 scripts/engine/release.py trust publish.yml; then
             echo "::warning::Trusted publishing was not registered for every crate (CARGO_REGISTRY_TOKEN deleted, revoked or without the trusted-publishing scope?). The crates are published; register publish.yml on the crates' settings pages (docs/internal/publishing.md, step 10)."
           fi
+
+  # The crates that left the workspace (docs/internal/publishing.md, "Retired
+  # crates"). What is already published or yanked is skipped, so a run can be
+  # repeated. The token is the stored one: opentide-syntax does not trust this
+  # workflow, and trusted publishing cannot yank.
+  retired-crates:
+    name: Retired crates
+    if: github.ref == 'refs/heads/development' && (inputs.retired_crates == 'deprecate' || inputs.retired_crates == 'yank')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        run: rustup toolchain install --profile minimal --no-self-update
+      # Builds each package, where the token is not.
+      - name: Rehearse
+        run: |
+          set -euo pipefail
+          for manifest in publishing/retired/*/Cargo.toml; do
+            cargo publish --dry-run --manifest-path "${manifest}"
+          done
+      - name: Deprecate or yank
+        env:
+          MODE: ${{ inputs.retired_crates }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CARGO_REGISTRY_TOKEN: ${{ !inputs.dry_run && secrets.CARGO_REGISTRY_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          run() { if [ "${DRY_RUN}" = "true" ]; then echo "would run: $*"; else "$@"; fi; }
+          # The index's versions of a crate that are not yanked, one per line.
+          live() {
+            curl -fsS --retry 5 --retry-all-errors "https://index.crates.io/op/en/$1" \
+              | jq -r 'select(.yanked | not) | .vers'
+          }
+          if [ "${MODE}" = "yank" ] && ! live opentide | grep -xF 2.0.0 > /dev/null; then
+            echo "::error::opentide 2.0.0 is not on crates.io: the notices promise the earlier versions until then." >&2
+            exit 1
+          fi
+          for manifest in publishing/retired/*/Cargo.toml; do
+            crate="$(basename "$(dirname "${manifest}")")"
+            last="$(cargo metadata --no-deps --format-version 1 --manifest-path "${manifest}" | jq -r '.packages[0].version')"
+            versions="$(live "${crate}")"
+            published=false
+            if grep -qxF "${last}" <<< "${versions}"; then published=true; fi
+            if [ "${MODE}" = "deprecate" ]; then
+              if [ "${published}" = "true" ]; then
+                echo "${crate} ${last} is already published"
+              else
+                run cargo publish --no-verify --manifest-path "${manifest}"
+              fi
+              continue
+            fi
+            if [ "${published}" != "true" ]; then
+              echo "::error::${crate} ${last} is not on crates.io: deprecate first." >&2
+              exit 1
+            fi
+            while read -r version; do
+              if [ "${version}" != "${last}" ]; then run cargo yank "${crate}@${version}"; fi
+            done <<< "${versions}"
+          done
 
   # npm, with trusted publishing (the workflow's OIDC identity, no token) and
   # provenance: the tarballs release-pipeline.yml packed and smoke-installed, in

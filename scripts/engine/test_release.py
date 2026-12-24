@@ -1057,6 +1057,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
             [
                 "crates",
                 "native",
+                # The notices of publishing/retired/.
+                "retired-crates",
                 "smoke-registries",
                 # `cargo install` from the crate packages (smoke_release.sh cargo).
                 "smoke-sources",

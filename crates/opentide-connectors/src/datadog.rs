@@ -2355,6 +2355,7 @@ async fn search(
                 "/data",
                 serde_json::Value::is_object,
             )
+            .filter(|said| crate::completeness::datadog_cursor(said).is_some())
             .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Datadog"))?;
             Ok((page, crate::completeness::datadog(&said)))
         }

@@ -114,6 +114,26 @@ pub(crate) fn datadog(body: &Value) -> Completeness {
     )
 }
 
+/// The `meta.page.after` of a Datadog answer: `Some(None)` on the last page,
+/// where a member on the way is absent or `null`, or the cursor is empty.
+/// `None` when one has another shape: a cursor that can't be read is no last
+/// page (#4803).
+#[expect(
+    clippy::option_option,
+    reason = "unreadable and no next page are different answers"
+)]
+pub(crate) fn datadog_cursor(body: &Value) -> Option<Option<String>> {
+    let mut held = body;
+    for member in ["meta", "page", "after"] {
+        held = match held.as_object()?.get(member) {
+            None | Some(Value::Null) => return Some(None),
+            Some(member) => member,
+        };
+    }
+    let cursor = held.as_str()?;
+    Some((!cursor.is_empty()).then(|| cursor.to_owned()))
+}
+
 /// Log Analytics and Graph's advanced hunting: an `error` beside the rows.
 /// <https://learn.microsoft.com/en-us/azure/azure-monitor/logs/api/response-format>
 /// Graph's `runHuntingQuery` documents no such member (assumed, as the
@@ -198,4 +218,39 @@ pub(crate) fn carbon_black(found: Option<u64>, available: Option<u64>) -> Comple
         found.is_none() || available.is_none(),
         "Carbon Black Cloud did not count the search's results",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_datadog_cursor_of_another_shape_is_never_the_last_page() {
+        let cursor = |body: &str| datadog_cursor(&serde_json::from_str(body).unwrap());
+        assert_eq!(
+            cursor(r#"{"meta":{"page":{"after":"c"}}}"#),
+            Some(Some("c".to_owned()))
+        );
+        for last in [
+            "{}",
+            r#"{"meta":null}"#,
+            r#"{"meta":{}}"#,
+            r#"{"meta":{"page":null}}"#,
+            r#"{"meta":{"page":{}}}"#,
+            r#"{"meta":{"page":{"after":null}}}"#,
+            r#"{"meta":{"page":{"after":""}}}"#,
+        ] {
+            assert_eq!(cursor(last), Some(None), "{last}");
+        }
+        for odd in [
+            "[]",
+            r#"{"meta":[1]}"#,
+            r#"{"meta":{"page":"x"}}"#,
+            r#"{"meta":{"page":[{"after":"c"}]}}"#,
+            r#"{"meta":{"page":{"after":7}}}"#,
+            r#"{"meta":{"page":{"after":["c"]}}}"#,
+        ] {
+            assert_eq!(cursor(odd), None, "{odd}");
+        }
+    }
 }

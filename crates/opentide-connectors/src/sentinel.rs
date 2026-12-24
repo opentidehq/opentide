@@ -346,7 +346,9 @@ impl Sentinel {
                             address: ARM_ENDPOINT.into(),
                             reason: format!(
                                 "listing the analytics rules: {}",
-                                answer.not_json_page().unwrap_or_default()
+                                answer.not_json_page().unwrap_or_else(|| {
+                                    "the answer is not a page of rules".to_owned()
+                                })
                             ),
                             status: Some(answer.status),
                         });
@@ -619,28 +621,11 @@ fn is_empty(value: &Json) -> bool {
     }
 }
 
-/// A page of ARM's list.
-#[derive(Default, Deserialize)]
-struct ArmPage {
-    /// The rules, as ARM wrote them.
-    #[serde(default, deserialize_with = "lenient")]
-    value: Vec<Json>,
-    /// The next page's address.
-    #[serde(default, rename = "nextLink")]
-    next_link: Member,
-}
-
 /// A page of ARM's list: the rules it holds and the `nextLink` it names;
-/// `None` when the answer is not JSON.
+/// `None` when the answer is not such a page ([`crate::reply::listed_page`]).
 fn page_of(answer: &Answer) -> Option<(Vec<Json>, Option<String>)> {
-    let page: ArmPage = answer.read()?;
-    let link = page
-        .next_link
-        .get()
-        .and_then(Json::as_str)
-        .filter(|link| !link.is_empty())
-        .map(str::to_owned);
-    Some((page.value, link))
+    let page = answer.json()?;
+    crate::reply::listed_page(page.get("value"), page.get("nextLink"))
 }
 
 /// Log Analytics' answer to a query.
@@ -1573,20 +1558,25 @@ mod tests {
             .map(|(items, link)| (items.iter().map(Json::to_compact).collect::<Vec<_>>(), link))
     }
 
-    /// What the list reads of a page, whatever its shape: the rules of
-    /// `value` when it is a list, the `nextLink` when it is a non-empty
-    /// string, and nothing for anything else; no page at all when it is not
-    /// JSON.
+    /// What the list reads of a page: the rules of `value` and the `nextLink`,
+    /// none when it is absent, `null` or empty. Any other answer is no page:
+    /// read as an empty or a last one, it would leave rules out in silence
+    /// (#4803).
     #[test]
-    fn a_page_gives_its_rules_and_its_link_and_ignores_the_rest() {
+    fn a_page_gives_its_rules_and_its_link_and_anything_else_is_no_page() {
         assert_eq!(
-            page(r#"{"value":[{"b":1,"a":2},3],"nextLink":"https://x/y"}"#),
-            Some((
-                vec![r#"{"b":1,"a":2}"#.into(), "3".into()],
-                Some("https://x/y".into())
-            ))
+            page(r#"{"value":[{"b":1,"a":2}],"nextLink":"https://x/y"}"#),
+            Some((vec![r#"{"b":1,"a":2}"#.into()], Some("https://x/y".into())))
         );
+        for last in [
+            r#"{"value":[]}"#,
+            r#"{"value":[],"nextLink":null}"#,
+            r#"{"value":[],"nextLink":""}"#,
+        ] {
+            assert_eq!(page(last), Some((Vec::new(), None)), "{last}");
+        }
         for body in [
+            r#"{"value":[{},3]}"#,
             r#"{"value":{"a":1},"nextLink":""}"#,
             r#"{"value":"x","nextLink":5}"#,
             r#"{"value":null,"nextLink":null}"#,
@@ -1596,7 +1586,7 @@ mod tests {
             "null",
             "7",
         ] {
-            assert_eq!(page(body), Some((Vec::new(), None)), "{body}");
+            assert_eq!(page(body), None, "{body}");
         }
         assert_eq!(page("<html>"), None);
         assert_eq!(page(""), None);
