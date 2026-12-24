@@ -136,14 +136,17 @@ fn a_held_rule_is_compared_and_only_read() {
 }
 
 #[test]
-fn an_id_the_answer_omits_is_missing_even_when_expected_disabled() {
-    for (disabled, fixture_name) in [(false, "compiled.json"), (true, "compiled/disable.json")] {
+fn an_id_the_answer_omits_is_missing_unless_expected_disabled() {
+    for (disabled, fixture_name, state) in [
+        (false, "compiled.json", AuditState::Missing),
+        (true, "compiled/disable.json", AuditState::InSync),
+    ] {
         let (audited, _) = audit(
             &request(fixture(fixture_name), Expect::Present, disabled),
             200,
             r#"{"meta":{},"resources":[],"errors":[]}"#,
         );
-        assert_eq!(audited.unwrap().state, AuditState::Missing, "{disabled}");
+        assert_eq!(audited.unwrap().state, state, "{disabled}");
     }
     // Another rule's item is not this rule's.
     let other = held_for("cs-rule-2");

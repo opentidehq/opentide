@@ -1845,3 +1845,47 @@ fn the_full_pipeline_names_the_nested_files_it_skipped() {
         "{stderr}"
     );
 }
+
+/// Two rules whose long names are cut to one page name get a page each, and
+/// the index links both (#4686): the run failed with "File name too long".
+#[test]
+fn generate_docs_writes_the_pages_of_very_long_names() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
+    fixture("tide-corpus", &ws);
+    let long = "Long name ".repeat(31);
+    for (file, end) in [
+        ("rule-0001-sentinel-kql.yaml", "one"),
+        ("rule-0002-defender-kql.yaml", "two"),
+    ] {
+        let path = ws.join("objects/rules").join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let named: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if line.starts_with("name:") {
+                    format!("name: {long}{end}")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
+        std::fs::write(&path, named.join("\n") + "\n").unwrap();
+    }
+    let (code, stdout) = run_at(&ws, &["--json", "generate", "docs"]);
+    assert_eq!(code, 0, "{stdout}");
+    let rules = ws.join("docs/rules");
+    let index = std::fs::read_to_string(rules.join("README.md")).unwrap();
+    let pages: Vec<String> = std::fs::read_dir(&rules)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("long-name-"))
+        .collect();
+    assert_eq!(pages.len(), 2, "{pages:?}");
+    for page in &pages {
+        assert!(
+            index.contains(&format!("({page})")) || index.contains(&format!("(./{page})")),
+            "{page}: {index}"
+        );
+    }
+}

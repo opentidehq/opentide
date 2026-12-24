@@ -11,11 +11,15 @@
 # Writes `mutants-shard/status` (cargo-mutants' exit status, always) and exits 0
 # for the statuses that reported (0 all caught, 2 missed, 3 timeouts, 124 and 137
 # the time box); a build or baseline failure (1, 4, any other) fails the shard
-# with the failing tests named in the log. A survivor is never a red job.
+# with the failing tests named in the log. A survivor is never a red job. A shard of the
+# spec-gap night whose proof could not run (mutants-spec-cargo.sh) fails with status 70,
+# whatever cargo-mutants says: it counted those mutants as caught.
 set -u
 : "${MUTANTS_MINUTES:?}" "${SHARD:?}" "${RUNNER_TEMP:?}"
 mkdir -p mutants-shard
 status=0
+export MUTANTS_PROOF_ERRORS="${RUNNER_TEMP}/mutants-proof-errors.txt"
+: > "${MUTANTS_PROOF_ERRORS}"
 
 # Memory and disk in the log every five minutes (a plain line: a step shows ten
 # annotations at most): a runner that dies takes the upload with it, the log is
@@ -106,6 +110,8 @@ if [ "${status}" -eq 4 ]; then
   left=$((MUTANTS_MINUTES - SECONDS / 60))
   if [ "${left}" -gt 10 ]; then
     status=0
+    # What the first baseline could not prove says nothing of the second.
+    : > "${MUTANTS_PROOF_ERRORS}"
     mutants "${left}m" || status=$?
     # Passed the second time: a flake. `flaky` is in the artifact, and the
     # report files it as an issue (a warning alone is read by no one).
@@ -117,6 +123,10 @@ fi
 
 kill "${sampler}" 2>/dev/null || true
 wait "${sampler}" 2>/dev/null || true
+if [ -s "${MUTANTS_PROOF_ERRORS}" ]; then
+  sort -u "${MUTANTS_PROOF_ERRORS}" | head -5 | while IFS= read -r line; do echo "::error::${line}"; done
+  status=70
+fi
 echo "${status}" > mutants-shard/status
 case "${status}" in
   0 | 2 | 3) ;;
@@ -128,7 +138,7 @@ case "${status}" in
       sed 's/\x1b\[[0-9;]*m//g' "${log}" | grep -a -E '(^|[[:space:]])FAIL[[:space:]]' | sort -u | head -5 \
         | while IFS= read -r line; do echo "::error::baseline: ${line}"; done
     fi
-    echo "::error::cargo mutants exited ${status}"
+    [ -s "${MUTANTS_PROOF_ERRORS}" ] || echo "::error::cargo mutants exited ${status}"
     exit 1
     ;;
 esac

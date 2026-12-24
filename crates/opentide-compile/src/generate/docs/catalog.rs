@@ -18,8 +18,8 @@ use opentide_workspace::coverage::{
     IndirectCoverage, IndirectReason, RuleCoverage, RuleTechniques, rule_technique_index,
 };
 use opentide_workspace::index::fold_uuid;
+use opentide_workspace::lint::stems::MAX_STEM_BYTES;
 
-use super::flavor::slugify;
 use super::vocab::Vocab;
 use crate::generate::relations::Relations;
 use crate::generate::{Cause, PhaseError};
@@ -1126,6 +1126,15 @@ fn insert(entries: &mut Vec<(String, Tree)>, key: String, value: Tree) {
 /// comparing with these is comparing without regard to case.
 const RESERVED_SLUGS: [&str; 1] = ["readme"];
 
+/// `slug`, `-` and `suffix` in at most [`MAX_STEM_BYTES`]: a long slug is cut,
+/// never the suffix that tells its page from another's. A slug is ASCII, so
+/// its chars are its bytes.
+fn suffixed(slug: &str, suffix: &str) -> String {
+    let room = MAX_STEM_BYTES.saturating_sub(suffix.len() + 1);
+    let kept: String = slug.chars().take(room).collect();
+    format!("{}-{suffix}", kept.trim_end_matches('-'))
+}
+
 /// Records sorted by name (case-insensitive, stable), each with a slug no
 /// other record of the folder shares: the lowest UUID keeps the plain slug,
 /// the others get the first 8 characters of their UUID.
@@ -1133,9 +1142,10 @@ fn records(scope: Scope, mut objects: Vec<(String, String, Model)>) -> Vec<Recor
     objects.sort_by_cached_key(|(_, name, _)| name.to_lowercase());
     let mut groups: IndexMap<String, Vec<usize>> = IndexMap::new();
     for (position, (_, name, _)) in objects.iter().enumerate() {
-        // A page named `con.md` cannot be made or checked out on Windows.
+        // The lint's stem: one a file system holds, however long the name,
+        // and never a Windows device's (`con.md` cannot be made there).
         groups
-            .entry(opentide_workspace::lint::device_safe(&slugify(name)))
+            .entry(opentide_workspace::lint::slugify(name))
             .or_default()
             .push(position);
     }
@@ -1161,10 +1171,10 @@ fn records(scope: Scope, mut objects: Vec<(String, String, Model)>) -> Vec<Recor
             } else {
                 uuid.chars().take(8).collect()
             };
-            let mut candidate = format!("{slug}-{suffix}");
+            let mut candidate = suffixed(slug, &suffix);
             let mut counter = 1;
             while taken.contains(&candidate) {
-                candidate = format!("{slug}-{suffix}-{counter}");
+                candidate = suffixed(slug, &format!("{suffix}-{counter}"));
                 counter += 1;
             }
             taken.insert(candidate.clone());
@@ -1605,6 +1615,35 @@ mod tests {
                 "_aux", "_com1", "_con", "con-txt", "console", "_lpt1", "_nul", "_prn"
             ]
         );
+    }
+
+    /// A name of any length gives a page a file name file systems take, and
+    /// two that are cut alike still get a page each (#4686).
+    #[test]
+    fn a_long_name_gives_a_page_name_that_fits() {
+        let long = "a".repeat(305);
+        let list = records(
+            Scope::Rules,
+            vec![
+                record("aaaaaaaa-1", &long),
+                record("bbbbbbbb-2", &format!("{long}b")),
+                record("bbbbbbbb-3", &format!("{long}c")),
+                record("cccccccc-4", &format!("{} {long}", "d".repeat(234))),
+                record("dddddddd-5", &format!("{} {long}", "d".repeat(234))),
+            ],
+        );
+        let slugs: Vec<&str> = list.iter().map(|r| r.slug.as_str()).collect();
+        assert_eq!(
+            slugs,
+            [
+                "a".repeat(243),
+                format!("{}-bbbbbbbb", "a".repeat(235)),
+                format!("{}-bbbbbbbb-1", "a".repeat(233)),
+                format!("{}-aaaaaaaa", "d".repeat(234)),
+                format!("{}-dddddddd", "d".repeat(234)),
+            ]
+        );
+        assert!(slugs.iter().all(|slug| slug.len() <= MAX_STEM_BYTES));
     }
 
     #[test]

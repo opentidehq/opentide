@@ -1507,6 +1507,65 @@ def test_the_spec_plan_lists_only_the_proved_mutants_from_its_own_state(
     assert shards[0]["seconds"] == round(20.5 + nm.DEFAULT_SECONDS)
 
 
+FIELD = "delete field a from struct S expression in "
+
+
+@pytest.mark.parametrize(("kind", "planned"), [("spec", {"c": 1}), ("tests", {"c": 1, "x": 1})])
+def test_the_plan_reads_the_deleted_fields_that_cargo_mutants_lists_for_every_function(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    planned: dict[str, int],
+) -> None:
+    """Run 51480787614: cargo-mutants holds a deleted struct field to no `--re` and no
+    `--exclude-re`, so the spec-gap night planned two crates with no proof, and their shards'
+    baselines failed. Each night takes its own functions' fields."""
+    files = ("crates/c/src/lib.rs", "crates/x/src/lib.rs")
+    commit(repo, dict.fromkeys(files, "fn a() {}\n"), "base", 1_790_000_000)
+    commit(repo, dict.fromkeys(files, "fn a() -> u8 { 1 }\n"), "head", 1_790_000_000 + DAY + 1)
+    listed = [
+        entry("crates/c/src/lib.rs", 2, FIELD + "proved", package="c"),
+        entry("crates/c/src/lib.rs", 9, FIELD + "plain", package="c"),
+        entry("crates/x/src/lib.rs", 2, FIELD + "proved", package="x"),
+    ]
+    plan_env(tmp_path, monkeypatch)
+    args = argparse.Namespace(out=tmp_path / "plan", no_state=True, kind=kind)
+    workspace = spec_workspace(tmp_path)
+    nm.plan(
+        args,
+        run_gh=FakeGh(),
+        git=git_in(repo),
+        cargo=lambda *_argv: json.dumps(listed),
+        root=workspace,
+    )
+    shards = json.loads((tmp_path / "plan" / nm.SHARDS_FILE).read_text(encoding="utf-8"))
+    assert {name for shard in shards for name in shard["packages"]} == set(planned)
+    assert sum(shard["mutants"] for shard in shards) == sum(planned.values())
+
+
+@pytest.mark.parametrize(("kind", "filed"), [("spec", "a"), ("tests", "b")])
+def test_the_report_counts_only_the_nights_own_mutants(
+    night: dict[str, Any], monkeypatch: pytest.MonkeyPatch, kind: str, filed: str
+) -> None:
+    """`a` is proved: its survivor is the spec-gap night's, and `b`'s the tests' night's."""
+    pattern = r"^src/lib\.rs:\d+:\d+: (?:replace (?:a) -> |.* in (?:a)$)"
+    args = night["args"]
+    for index in (0, 1):
+        shard = args.shards / f"mutants-shard-{index}"
+        shard.rename(args.shards / f"{nm.KINDS[kind].shard_prefix}-{index}")
+    args.kind = kind
+    monkeypatch.setattr(nm, "proved_exclusions", lambda _root: [pattern])
+    gh = report(night, FakeGh())
+    bodies = "\n".join(issue["body"] for issue in gh.issues)
+    survivors = {"a": "replace == with != in a", "b": "replace > with >= in b"}
+    ours = survivors.pop(filed)
+    assert ours in bodies
+    assert all(other not in bodies for other in survivors.values())
+    summary = night["summary"].read_text(encoding="utf-8")
+    assert ("1 caught, 1 missed" if kind == "spec" else "0 caught, 3 missed") in summary
+
+
 def test_with_nothing_proved_the_spec_plan_lists_nothing_rather_than_everything(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
