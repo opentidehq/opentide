@@ -1,0 +1,22 @@
+# Source: https://help.splunk.com/en/splunk-enterprise/administer/admin-manual/10.6/configuration-file-reference/10.6.1-configuration-file-reference/savedsearches.conf
+# Source: crates/opentide-compile/src/splunk.rs deployed_run_settings (what deploy writes, opentide#4687)
+# Behaviour: a key of advanced replaces the block's own, in the schedule, the read span and the alert model
+block:
+  status: RELEASE
+  query: index=main sourcetype=WinEventLog EventCode=4625
+  scheduling:
+    schedule:
+      frequency: 1h
+    timerange:
+      lookback: 1h
+  trigger:
+    type: once
+    condition: number of events
+    comparator: greater than
+    threshold: 10
+  advanced:
+    cron_schedule: "*/10 * * * *"
+    dispatch.earliest_time: -20m
+    dispatch.latest_time: -5m
+    alert_threshold: 3
+    alert.digest_mode: false

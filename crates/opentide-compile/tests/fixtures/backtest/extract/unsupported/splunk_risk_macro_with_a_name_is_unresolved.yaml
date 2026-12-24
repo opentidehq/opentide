@@ -3,6 +3,7 @@
 # Behaviour: a macro with risk in its name may expand to the risk index: unsupported
 platform: splunk
 block:
+  status: RELEASE
   query: "`risk_rule_base(1)` | stats count"
   scheduling:
     schedule:

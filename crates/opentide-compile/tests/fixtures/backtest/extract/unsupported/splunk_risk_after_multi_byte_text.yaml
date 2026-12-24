@@ -3,6 +3,7 @@
 # Behaviour: a risk search is finding-based: unsupported
 platform: splunk
 block:
+  status: RELEASE
   query: "| eval note=\"é東京😀\" | search index=risk | stats count"
   scheduling:
     schedule:

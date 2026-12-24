@@ -416,17 +416,39 @@ fn stretch(minutes: i64, skew: f64) -> Option<i64> {
 struct Settings {
     actions: Vec<String>,
     default_actions: Vec<String>,
+    timing: Timing,
+    enterprise_security: bool,
+}
+
+/// What a tenant's `setup` changes of when a rule runs and what it reads.
+struct Timing {
+    /// `frequency_scheduling` ([`timerange_mode`]).
     mode: String,
     /// `allow_skew`; `None` when unset or `0`.
     skew: Option<f64>,
+    /// `schedule_offset`, in minutes.
     offset: i64,
-    enterprise_security: bool,
+}
+
+impl Timing {
+    /// The timing a tenant's `setup` table sets ([`Json::Null`] for none).
+    fn read(setup: &Json) -> Result<Self, CompileError> {
+        let (skew, offset) = skew_and_offset(setup)?;
+        let mode = setup
+            .get("frequency_scheduling")
+            .filter(|value| !value.is_null());
+        Ok(Self {
+            mode: timerange_mode(mode).to_owned(),
+            skew,
+            offset,
+        })
+    }
 }
 
 /// The tenant's `allow_skew` (0.1 for 10 %; `None` when unset or 0) and
 /// `schedule_offset` (minutes), read from its `setup`: what deploy writes into
-/// `dispatch.earliest_time`, and what a backtest's schedule extraction reads.
-pub(crate) fn skew_and_offset(setup: &Json) -> Result<(Option<f64>, i64), CompileError> {
+/// `dispatch.earliest_time`.
+fn skew_and_offset(setup: &Json) -> Result<(Option<f64>, i64), CompileError> {
     let value = |key: &str| setup.get(key).filter(|value| !value.is_null());
     let skew = match value("allow_skew").filter(|value| value.is_filled()) {
         Some(value) => Json::to_text(value)
@@ -457,13 +479,10 @@ pub(crate) fn skew_and_offset(setup: &Json) -> Result<(Option<f64>, i64), Compil
 }
 
 fn settings(tenant: &Tenant) -> Result<Settings, CompileError> {
-    let (skew, offset) = skew_and_offset(&tenant.setup)?;
     Ok(Settings {
         actions: deploy::texts(deploy::setup(tenant, "actions_enabled")),
         default_actions: deploy::texts(deploy::setup(tenant, "default_actions")),
-        mode: timerange_mode(deploy::setup(tenant, "frequency_scheduling")).to_owned(),
-        skew,
-        offset,
+        timing: Timing::read(&tenant.setup)?,
         enterprise_security: enterprise_security(tenant)?,
     })
 }
@@ -569,12 +588,14 @@ fn saved_search_settings(
 ) -> Result<Object, CompileError> {
     let mut config = Object::new();
     let name = rule.name.trim();
-    if let Some(scheduling) = &block.scheduling {
-        scheduling_settings(&mut config, rule, scheduling, written, settings, clock)?;
-    }
-    if let Some(trigger) = &block.trigger {
-        trigger_settings(&mut config, trigger);
-    }
+    run_settings(
+        &mut config,
+        &rule.uuid,
+        block,
+        written,
+        &settings.timing,
+        clock,
+    )?;
     if !config.contains_key("alert.severity") && rule.response().is_some() {
         let severity = match rule.alert_severity() {
             "Informational" => 2,
@@ -599,20 +620,71 @@ fn saved_search_settings(
     // (which put the rule's responders here) would otherwise keep them.
     // `advanced` can still set it.
     config.insert("alert.managedBy".into(), "".into());
+    advanced_settings(&mut config, block);
+    config.insert("description".into(), rule.description().into());
+    Ok(config)
+}
+
+/// The settings that say when the search runs, what it reads and when it
+/// alerts, from the block's `scheduling` and `trigger`; a key `advanced` sets
+/// too takes that value ([`advanced_settings`]).
+fn run_settings(
+    config: &mut Object,
+    uuid: &str,
+    block: &SplunkConfig,
+    written: &Json,
+    timing: &Timing,
+    clock: Option<Clock>,
+) -> Result<(), CompileError> {
+    if let Some(scheduling) = &block.scheduling {
+        scheduling_settings(config, uuid, scheduling, written, timing, clock)?;
+    }
+    if let Some(trigger) = &block.trigger {
+        trigger_settings(config, trigger);
+    }
+    Ok(())
+}
+
+/// The block's `advanced` table, which wins over the keys already in `config`.
+fn advanced_settings(config: &mut Object, block: &SplunkConfig) {
     for (key, value) in block.advanced.iter().flatten() {
         config.insert(key.clone(), saved_search_value(value.as_ref()).into());
     }
-    config.insert("description".into(), rule.description().into());
+}
+
+/// The settings of the saved search a deploy writes for the rule `uuid` that
+/// say when it runs, what it reads and when it alerts: those of [`compile`]'s
+/// writes, built by the same functions, `advanced` last. What a backtest reads
+/// its schedule and its alert model from (#4687), so that it replays what is
+/// deployed and not a second reading of the block. `written` is the block as
+/// the tenant receives it, and `setup` the tenant's. There is no clock: under
+/// `frequency_scheduling = "current"` the schedule holds the placeholders of
+/// a dry run ([`cron_to_timeframe`]).
+///
+/// # Errors
+///
+/// What [`compile`] refuses of the block's shape, its schedule, its time range
+/// and the tenant's timing.
+pub(crate) fn deployed_run_settings(
+    uuid: &str,
+    written: &Json,
+    setup: &Json,
+) -> Result<Object, CompileError> {
+    let block: SplunkConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
+    let timing = Timing::read(setup)?;
+    let mut config = Object::new();
+    run_settings(&mut config, uuid, &block, written, &timing, None)?;
+    advanced_settings(&mut config, &block);
     Ok(config)
 }
 
 /// The settings of the block's `scheduling`.
 fn scheduling_settings(
     config: &mut Object,
-    rule: &Rule,
+    uuid: &str,
     scheduling: &SplunkScheduling,
     written: &Json,
-    settings: &Settings,
+    timing: &Timing,
     clock: Option<Clock>,
 ) -> Result<(), CompileError> {
     let kind = set(scheduling.r#type.as_ref());
@@ -635,12 +707,11 @@ fn scheduling_settings(
         } else if let Some(frequency) = set(schedule.frequency.as_ref()) {
             // A drawn schedule is the rule's own, known without a
             // clock; the current one is the send's (#1711).
-            let random =
-                clock.map_or_else(|| rule_minute_and_hour(&rule.uuid), |clock| clock.random);
+            let random = clock.map_or_else(|| rule_minute_and_hour(uuid), |clock| clock.random);
             let now = clock.map(|clock| clock.now);
             let cron = match set(schedule.custom_time.as_ref()) {
                 Some(custom) => timeframe(frequency, "custom", Some(custom), Some(random), now)?,
-                None => timeframe(frequency, &settings.mode, None, Some(random), now)?,
+                None => timeframe(frequency, &timing.mode, None, Some(random), now)?,
             };
             config.insert("cron_schedule".into(), cron.into());
         }
@@ -649,7 +720,7 @@ fn scheduling_settings(
         if let Some(lookback) = set(timerange.lookback.as_ref()) {
             config.insert(
                 "dispatch.earliest_time".into(),
-                splunk_timerange(lookback, settings.skew, settings.offset)?.into(),
+                splunk_timerange(lookback, timing.skew, timing.offset)?.into(),
             );
         }
         if let Some(earliest) = set(timerange.earliest.as_ref()) {
@@ -1327,7 +1398,7 @@ mod tests {
         assert_eq!(splunk_timerange(" 05m", None, 0).unwrap(), "-5m@m");
         // The offset itself may be negative.
         let read = settings(&es_tenant(r#""schedule_offset":" -2 ""#)).unwrap();
-        assert_eq!(read.offset, -2);
+        assert_eq!(read.timing.offset, -2);
     }
 
     /// A count or a setting that does not read as a number names itself
@@ -1360,14 +1431,21 @@ mod tests {
              \"lots\""
         );
         let read = settings(&tenant(r#""allow_skew":"10%","schedule_offset":" 2 ""#)).unwrap();
-        assert!(read.skew.is_some_and(|skew| (skew - 0.1).abs() < 1e-9));
-        assert_eq!(read.offset, 2);
+        assert!(
+            read.timing
+                .skew
+                .is_some_and(|skew| (skew - 0.1).abs() < 1e-9)
+        );
+        assert_eq!(read.timing.offset, 2);
         // No skew and a skew of 0 are the same: none.
         assert_eq!(
-            settings(&tenant(r#""allow_skew":"0%""#)).unwrap().skew,
+            settings(&tenant(r#""allow_skew":"0%""#))
+                .unwrap()
+                .timing
+                .skew,
             None
         );
-        assert_eq!(settings(&tenant("")).unwrap().skew, None);
+        assert_eq!(settings(&tenant("")).unwrap().timing.skew, None);
     }
 
     #[test]

@@ -20,6 +20,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The rule whose blocks these are: a Splunk frequency runs at its own minute.
+const UUID: &str = "11111111-2222-4333-8444-555555555555";
+
 use opentide_compile::Json;
 use opentide_compile::backtest::extract::{Extracted, Unsupported, extract};
 use opentide_compile::backtest::schedule::Schedule;
@@ -188,7 +191,7 @@ fn run_directory(directory: &str, platform: PlatformId) -> usize {
             .unwrap_or_else(|| panic!("{directory}/{name}: empty"));
         let block = document.get("block").expect("a `block`").clone();
         let setup = document.get("setup").cloned().unwrap_or(Json::Null);
-        let actual = render(&extract(platform, &block, &setup));
+        let actual = render(&extract(platform, UUID, &block, &setup));
 
         let expected_path = path.with_extension("json");
         let expected: Option<Value> = fs::read_to_string(&expected_path)

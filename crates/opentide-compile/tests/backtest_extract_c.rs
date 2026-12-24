@@ -20,6 +20,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The rule whose blocks these are: a Splunk frequency runs at its own minute.
+const UUID: &str = "11111111-2222-4333-8444-555555555555";
+
 use opentide_compile::Json;
 use opentide_compile::backtest::extract::unsupported;
 use opentide_compile::backtest::extract::{Extracted, Unsupported, extract};
@@ -197,7 +200,7 @@ fn run_directory(directory: &str, fixed: Option<PlatformId>) -> usize {
                 .find(|platform| platform.to_string() == name)
                 .unwrap_or_else(|| panic!("{directory}/{name}: {name} is not a platform"))
         });
-        let actual = render(&extract(platform, &block, &setup));
+        let actual = render(&extract(platform, UUID, &block, &setup));
 
         let expected_path = path.with_extension("json");
         let expected: Option<Value> = fs::read_to_string(&expected_path)
@@ -233,7 +236,7 @@ fn yaml(text: &str) -> Json {
 }
 
 fn run(platform: PlatformId, block: &str) -> Result<Extracted, Unsupported> {
-    extract(platform, &yaml(block), &Json::Null)
+    extract(platform, UUID, &yaml(block), &Json::Null)
 }
 
 fn fixture(directory: &str, name: &str) -> Result<Extracted, Unsupported> {
@@ -245,7 +248,7 @@ fn fixture(directory: &str, name: &str) -> Result<Extracted, Unsupported> {
         .find(|(known, _)| *known == directory)
         .map(|(_, platform)| *platform)
         .unwrap();
-    extract(platform, document.get("block").unwrap(), &Json::Null)
+    extract(platform, UUID, document.get("block").unwrap(), &Json::Null)
 }
 
 #[test]
@@ -809,11 +812,16 @@ fn the_platforms_without_a_backtest_answer_for_the_platform() {
         PlatformId::Bitdefender,
     ] {
         assert_eq!(
-            extract(platform, &Json::Null, &Json::Null),
+            extract(platform, UUID, &Json::Null, &Json::Null),
             Err(Unsupported::Platform(platform))
         );
         assert_eq!(
-            extract(platform, &yaml("query: \"index=risk\"\n"), &Json::Null),
+            extract(
+                platform,
+                UUID,
+                &yaml("query: \"index=risk\"\n"),
+                &Json::Null
+            ),
             Err(Unsupported::Platform(platform))
         );
     }

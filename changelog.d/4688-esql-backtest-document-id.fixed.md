@@ -1,0 +1,1 @@
+- **`opentide backtest` sees `_id` in an ES|QL rule's `METADATA` beside a comment** ([#4688](https://github.com/opentidehq/opentide/issues/4688)). `METADATA /* c */ _id` was read as a query without `_id`, so a document that several runs matched was counted once per run. A `METADATA _id` that is only in a comment or a string no longer counts as one.
