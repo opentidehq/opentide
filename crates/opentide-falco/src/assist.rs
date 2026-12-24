@@ -5,8 +5,8 @@ use crate::catalog::Lookup;
 use crate::cst::parse_memo;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{Catalog, Context, FALCO_DOCS, Field, MODIFIABLE, compile, cut, expr};
-use opentide_core::CompletionItem;
 use opentide_core::sysdig::DefinitionKind;
+use opentide_core::{CompletionItem, CompletionKind};
 use rowan::{NodeOrToken, TextSize};
 
 // ---------------------------------------------------------------------------
@@ -299,7 +299,7 @@ fn tenant_hover(word: &str, what: &str, ctx: &Context) -> Option<String> {
 /// ([`Context::tenant_macro`], [`Context::tenant_list`]).
 fn tenant_item(
     name: &str,
-    kind: &str,
+    kind: CompletionKind,
     what: &str,
     definitions: &[(String, Vec<&str>)],
 ) -> CompletionItem {
@@ -457,8 +457,8 @@ fn workspace_items(ctx: &Context, kind: DefinitionKind) -> Vec<CompletionItem> {
         })
         .collect();
     let (kind_name, what) = match kind {
-        DefinitionKind::Macro => ("macro", "macro"),
-        DefinitionKind::List => ("variable", "list"),
+        DefinitionKind::Macro => (CompletionKind::Macro, "macro"),
+        DefinitionKind::List => (CompletionKind::Variable, "list"),
     };
     names
         .into_iter()
@@ -762,7 +762,7 @@ fn spot(toks: &[Tok]) -> Spot {
 }
 
 fn field_item(field: &Field) -> CompletionItem {
-    let mut item = CompletionItem::new(field.name.clone(), "property");
+    let mut item = CompletionItem::new(field.name.clone(), CompletionKind::Property);
     item.detail = Some(field.field_type.clone());
     item.documentation = Some(field.description.clone());
     item
@@ -785,7 +785,7 @@ fn operator_items(field: Option<&Field>, modifiers: bool) -> Vec<CompletionItem>
         if !ok {
             continue;
         }
-        let mut item = CompletionItem::new(*op, "operator");
+        let mut item = CompletionItem::new(*op, CompletionKind::Operator);
         item.documentation = doc(op);
         items.push(item);
     }
@@ -801,7 +801,7 @@ fn operator_items(field: Option<&Field>, modifiers: bool) -> Vec<CompletionItem>
             if field.is_some_and(|f| compile::comparable(&full, &f.field_type, f.list).is_err()) {
                 continue;
             }
-            let mut item = CompletionItem::new(full, "operator");
+            let mut item = CompletionItem::new(full, CompletionKind::Operator);
             item.documentation = doc(m);
             items.push(item);
         }
@@ -819,13 +819,13 @@ fn value_items(field: Option<&Field>, ctx: &Context) -> Vec<CompletionItem> {
     if field.name == "evt.type" && ctx.source() == "syscall" {
         return catalog
             .events()
-            .map(|e| CompletionItem::new(e, "constant"))
+            .map(|e| CompletionItem::new(e, CompletionKind::Constant))
             .collect();
     }
     field
         .values
         .iter()
-        .map(|v| CompletionItem::new(v.clone(), "constant"))
+        .map(|v| CompletionItem::new(v.clone(), CompletionKind::Constant))
         .collect()
 }
 
@@ -838,6 +838,89 @@ fn resolve_field<'c>(toks: &[Tok], at: Option<usize>, ctx: &Context) -> Option<&
         Lookup::Known(f) => Some(f),
         _ => None,
     }
+}
+
+/// The macros a condition may name: the block's, the workspace's, the
+/// tenants' and Falco's own.
+fn macro_items(ctx: &Context) -> Vec<CompletionItem> {
+    let catalog = Catalog::cached();
+    let mut items = Vec::new();
+    for (name, condition) in &ctx.macros {
+        items.push(
+            CompletionItem::new(name.clone(), CompletionKind::Macro)
+                .with_detail("macro (this block)")
+                .with_docs(condition.clone()),
+        );
+    }
+    items.extend(workspace_items(ctx, DefinitionKind::Macro));
+    for name in tenant_names(ctx, false) {
+        let definitions: Vec<(String, Vec<&str>)> = ctx
+            .tenant_macro(name)
+            .into_iter()
+            .map(|(condition, tenants)| (condition.to_owned(), tenants))
+            .collect();
+        items.push(tenant_item(
+            name,
+            CompletionKind::Macro,
+            "macro",
+            &definitions,
+        ));
+    }
+    for (name, m) in &catalog.macros {
+        // With a snapshot, the bundled defaults are not offered.
+        if ctx.macros.contains_key(name)
+            || ctx.snapshotted()
+            || in_workspace(ctx, DefinitionKind::Macro, name)
+        {
+            continue;
+        }
+        items.push(
+            CompletionItem::new(name.clone(), CompletionKind::Macro)
+                .with_detail("macro (Falco default rules)")
+                .with_docs(m.condition.clone()),
+        );
+    }
+    items
+}
+
+/// The lists a value may name, from the same places as [`macro_items`].
+fn list_items(ctx: &Context) -> Vec<CompletionItem> {
+    let catalog = Catalog::cached();
+    let mut items = Vec::new();
+    for name in ctx.lists.keys() {
+        items.push(
+            CompletionItem::new(name.clone(), CompletionKind::Variable)
+                .with_detail("list (this block)"),
+        );
+    }
+    items.extend(workspace_items(ctx, DefinitionKind::List));
+    for name in tenant_names(ctx, true) {
+        let definitions: Vec<(String, Vec<&str>)> = ctx
+            .tenant_list(name)
+            .into_iter()
+            .map(|(items, tenants)| (items.join(", "), tenants))
+            .collect();
+        items.push(tenant_item(
+            name,
+            CompletionKind::Variable,
+            "list",
+            &definitions,
+        ));
+    }
+    for (name, l) in &catalog.lists {
+        if ctx.lists.contains_key(name)
+            || ctx.snapshotted()
+            || in_workspace(ctx, DefinitionKind::List, name)
+        {
+            continue;
+        }
+        items.push(
+            CompletionItem::new(name.clone(), CompletionKind::Variable)
+                .with_detail("list (Falco default rules)")
+                .with_docs(l.items.join(", ")),
+        );
+    }
+    items
 }
 
 /// Completion in a condition: what the cursor's position takes, filtered by the
@@ -866,36 +949,9 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
         Spot::Check => {
             let key = ctx.field_source();
             items.extend(catalog.fields_for(&key).map(field_item));
-            for (name, condition) in &ctx.macros {
-                let mut item = CompletionItem::new(name.clone(), "macro");
-                item.detail = Some("macro (this block)".into());
-                item.documentation = Some(condition.clone());
-                items.push(item);
-            }
-            items.extend(workspace_items(ctx, DefinitionKind::Macro));
-            for name in tenant_names(ctx, false) {
-                let definitions: Vec<(String, Vec<&str>)> = ctx
-                    .tenant_macro(name)
-                    .into_iter()
-                    .map(|(condition, tenants)| (condition.to_owned(), tenants))
-                    .collect();
-                items.push(tenant_item(name, "macro", "macro", &definitions));
-            }
-            for (name, m) in &catalog.macros {
-                // With a snapshot, the bundled defaults are not offered.
-                if ctx.macros.contains_key(name)
-                    || ctx.snapshotted()
-                    || in_workspace(ctx, DefinitionKind::Macro, name)
-                {
-                    continue;
-                }
-                let mut item = CompletionItem::new(name.clone(), "macro");
-                item.detail = Some("macro (Falco default rules)".into());
-                item.documentation = Some(m.condition.clone());
-                items.push(item);
-            }
+            items.extend(macro_items(ctx));
             for kw in ["not"].iter().chain(expr::TRANSFORMERS.iter()) {
-                items.push(CompletionItem::new(*kw, "keyword"));
+                items.push(CompletionItem::new(*kw, CompletionKind::Keyword));
             }
         }
         Spot::Operator(at) => {
@@ -907,38 +963,13 @@ pub fn completions(text: &str, offset: usize, ctx: &Context) -> Vec<CompletionIt
             items.extend(value_items(field, ctx));
         }
         Spot::List(at) => {
-            for name in ctx.lists.keys() {
-                let mut item = CompletionItem::new(name.clone(), "variable");
-                item.detail = Some("list (this block)".into());
-                items.push(item);
-            }
-            items.extend(workspace_items(ctx, DefinitionKind::List));
-            for name in tenant_names(ctx, true) {
-                let definitions: Vec<(String, Vec<&str>)> = ctx
-                    .tenant_list(name)
-                    .into_iter()
-                    .map(|(items, tenants)| (items.join(", "), tenants))
-                    .collect();
-                items.push(tenant_item(name, "variable", "list", &definitions));
-            }
-            for (name, l) in &catalog.lists {
-                if ctx.lists.contains_key(name)
-                    || ctx.snapshotted()
-                    || in_workspace(ctx, DefinitionKind::List, name)
-                {
-                    continue;
-                }
-                let mut item = CompletionItem::new(name.clone(), "variable");
-                item.detail = Some("list (Falco default rules)".into());
-                item.documentation = Some(l.items.join(", "));
-                items.push(item);
-            }
+            items.extend(list_items(ctx));
             let field = resolve_field(&toks, at, ctx);
             items.extend(value_items(field, ctx));
         }
         Spot::Boolean => {
             for kw in ["and", "or"] {
-                items.push(CompletionItem::new(kw, "keyword"));
+                items.push(CompletionItem::new(kw, CompletionKind::Keyword));
             }
         }
         Spot::Nothing => {}

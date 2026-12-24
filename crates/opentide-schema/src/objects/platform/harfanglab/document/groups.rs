@@ -4,20 +4,22 @@
 //! Each selection entry is a `(name, group, key)`: its `name`, its OR `group` when it has one,
 //! and its map key `field|modifier|…`. The entries of one `name` and one `group` (or no group)
 //! are one *class*: one map of the detection. [`group_selections`] gives each entry its class,
-//! and each class the entry it first appears at, in order of first appearance; or refuses two
-//! entries of one class with one key, which a map can hold only once (`sigma_duplicate_key`).
+//! and each class the entry it first appears at, in order of first appearance; and names the
+//! first two entries of one class with one key, which a map can hold only once
+//! (`sigma_duplicate_key`): deploy refuses such a block, and the document
+//! ([`super::sigma`]) writes both, so that the engine reports the second.
 //!
 //! Proved with Verus, for every list of entries:
 //!
 //! - every entry is in exactly one class (`of[k]`), and it is the class of its name and group;
 //! - two classes are never the same name and group, and each is named by the first entry of
 //!   it, so the classes are in the order their names and groups first appear;
-//! - `Ok` holds no two entries of one class with one key, and `Err((i, j))` names two such
-//!   entries, `i < j`: a duplicate is refused, never silently lost.
+//! - `repeat` is `None` exactly when no class holds one key twice, and `Some((i, j))` names two
+//!   such entries, `i < j`: a duplicate is never silently lost.
 //!
 //! So a detection written from it, class by class with each class's entries in order, holds
-//! every entry once and nothing else. The writer (`harfanglab::detection`) is trusted: it walks
-//! the classes and, in each, the entries whose class it is.
+//! every entry once and nothing else. The writer ([`super::sigma`]) is trusted: it walks the
+//! classes and, in each, the entries whose class it is.
 
 use vstd::prelude::*;
 
@@ -35,7 +37,8 @@ pub struct Entry {
     pub key: String,
 }
 
-/// The selections' classes: each entry's class, and each class's first entry.
+/// The selections' classes: each entry's class, each class's first entry, and a key a class
+/// holds twice.
 #[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Classes {
@@ -43,6 +46,8 @@ pub struct Classes {
     pub of: Vec<usize>,
     /// The first entry of each class, in increasing order.
     pub first: Vec<usize>,
+    /// The first entry that repeats a key of its class, after the entry it repeats.
+    pub repeat: Option<(usize, usize)>,
 }
 
 /// Whether `a` and `b` are of one name and one group (or both of none).
@@ -81,33 +86,40 @@ fn class_of(entries: &[Entry], first: &[usize], k: usize) -> usize {
     g
 }
 
-/// The classes of `entries`, or the first two entries of one class with one key.
+/// The classes of `entries`, and the first two entries of one class with one key.
+#[must_use]
 #[verus_spec(r =>
     ensures
-        r matches Ok(c) ==> grouped(entries@, c.of@, c.first@),
-        r matches Ok(c) ==> no_duplicate(entries@),
-        r matches Err((i, j)) ==> i < j < entries@.len() && same_key(entries@[i as int], entries@[j as int]),
+        grouped(entries@, r.of@, r.first@),
+        r.repeat is None <==> no_duplicate(entries@),
+        r.repeat matches Some((i, j)) ==> i < j < entries@.len() && same_key(entries@[i as int], entries@[j as int]),
 )]
-pub fn group_selections(entries: &[Entry]) -> Result<Classes, (usize, usize)> {
+pub fn group_selections(entries: &[Entry]) -> Classes {
     let mut of: Vec<usize> = Vec::new();
     let mut first: Vec<usize> = Vec::new();
+    let mut repeat: Option<(usize, usize)> = None;
     let mut k = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= k <= entries@.len(),
             of@.len() == k,
             grouped(entries@.take(k as int), of@, first@),
-            no_duplicate(entries@.take(k as int)),
+            repeat is None ==> no_duplicate(entries@.take(k as int)),
+            repeat matches Some((i, j)) ==> i < j < k && same_key(entries@[i as int], entries@[j as int]),
         decreases entries.len() - k,
     ))]
     while k < entries.len() {
         proof_decl! { let ghost before = entries@.take(k as int); }
         // The class of entry `k`: the one whose first entry is of its name and group.
         let g = class_of(entries, &first, k);
-        // A key entry `k` repeats in its class.
+        // A key entry `k` repeats in its class: the first is enough.
         let mut j = 0;
+        proof_decl! { let ghost found = repeat; }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                found is Some ==> repeat == found,
+                repeat is None ==> forall|i: int| 0 <= i < j ==> !same_key(#[trigger] entries@[i], entries@[k as int]),
+                found is None ==> (repeat matches Some((a, b)) ==> a < k && b == k && same_key(entries@[a as int], entries@[k as int])),
                 0 <= j <= k,
                 k < entries@.len(),
                 of@.len() == k,
@@ -116,10 +128,9 @@ pub fn group_selections(entries: &[Entry]) -> Result<Classes, (usize, usize)> {
                 g <= first@.len(),
                 g < first@.len() ==> same_class(entries@[first@[g as int] as int], entries@[k as int]),
                 g == first@.len() ==> forall|h: int| 0 <= h < first@.len() ==> !same_class(entries@[(#[trigger] first@[h]) as int], entries@[k as int]),
-                forall|i: int| 0 <= i < j ==> !same_key(#[trigger] entries@[i], entries@[k as int]),
             decreases k - j,
         ))]
-        while j < k {
+        while j < k && repeat.is_none() {
             if of[j] == g && entries[j].key == entries[k].key {
                 proof! {
                     assert(before[j as int] == entries@[j as int]);
@@ -129,21 +140,22 @@ pub fn group_selections(entries: &[Entry]) -> Result<Classes, (usize, usize)> {
                     assert(same_class(before[j as int], before[first@[g as int] as int]));
                     lemma_same_class_trans(entries@[j as int], entries@[first@[g as int] as int], entries@[k as int]);
                 }
-                return Err((j, k));
-            }
-            proof! {
-                assert(before[j as int] == entries@[j as int]);
-                if same_key(entries@[j as int], entries@[k as int]) {
-                    // Entry `j` is of `k`'s class, which is class `of[j]`: so `of[j] == g`.
-                    let c = of@[j as int];
-                    assert(same_class(before[j as int], before[first@[c as int] as int]));
-                    assert(before[first@[c as int] as int] == entries@[first@[c as int] as int]);
-                    lemma_same_class_trans(entries@[k as int], entries@[j as int], entries@[first@[c as int] as int]);
-                    if g < first@.len() {
-                        lemma_same_class_trans(entries@[first@[g as int] as int], entries@[k as int], entries@[first@[c as int] as int]);
-                        lemma_classes_distinct(before, of@, first@, g as int, c as int);
+                repeat = Some((j, k));
+            } else {
+                proof! {
+                    assert(before[j as int] == entries@[j as int]);
+                    if same_key(entries@[j as int], entries@[k as int]) {
+                        // Entry `j` is of `k`'s class, which is class `of[j]`: so `of[j] == g`.
+                        let c = of@[j as int];
+                        assert(same_class(before[j as int], before[first@[c as int] as int]));
+                        assert(before[first@[c as int] as int] == entries@[first@[c as int] as int]);
+                        lemma_same_class_trans(entries@[k as int], entries@[j as int], entries@[first@[c as int] as int]);
+                        if g < first@.len() {
+                            lemma_same_class_trans(entries@[first@[g as int] as int], entries@[k as int], entries@[first@[c as int] as int]);
+                            lemma_classes_distinct(before, of@, first@, g as int, c as int);
+                        }
+                        assert(false);
                     }
-                    assert(false);
                 }
             }
             j += 1;
@@ -156,12 +168,22 @@ pub fn group_selections(entries: &[Entry]) -> Result<Classes, (usize, usize)> {
         proof! {
             assert(entries@.take(k + 1) =~= before.push(entries@[k as int]));
             lemma_grouped_push(before, old_of, old_first, entries@[k as int], g, k);
-            lemma_no_duplicate_push(before, entries@[k as int], old_of, old_first, g as int);
+            if repeat is None {
+                assert forall|i: int| 0 <= i < before.len() implies !same_key(#[trigger] before[i], entries@[k as int]) by {
+                    assert(before[i] == entries@[i]);
+                }
+                lemma_no_duplicate_push(before, entries@[k as int]);
+            }
         }
         k += 1;
     }
-    proof! { assert(entries@.take(k as int) =~= entries@); }
-    Ok(Classes { of, first })
+    proof! {
+        assert(entries@.take(k as int) =~= entries@);
+        if let Some((i, j)) = repeat {
+            assert(!no_duplicate(entries@));
+        }
+    }
+    Classes { of, first, repeat }
 }
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
@@ -360,13 +382,7 @@ pub proof fn lemma_grouped_push(
 }
 
 /// One entry more with no key repeated in its class keeps the list free of duplicates.
-pub proof fn lemma_no_duplicate_push(
-    entries: Seq<Entry>,
-    e: Entry,
-    of: Seq<usize>,
-    first: Seq<usize>,
-    g: int,
-)
+pub proof fn lemma_no_duplicate_push(entries: Seq<Entry>, e: Entry)
     requires
         no_duplicate(entries),
         forall|i: int| 0 <= i < entries.len() ==> !same_key(#[trigger] entries[i], e),
@@ -418,24 +434,27 @@ mod tests {
         ];
         assert_eq!(
             group_selections(&entries),
-            Ok(Classes {
+            Classes {
                 of: vec![0, 1, 2, 0, 1, 3, 4],
                 first: vec![0, 1, 2, 5, 6],
-            })
+                repeat: None,
+            }
         );
         assert_eq!(
             group_selections(&[]),
-            Ok(Classes {
+            Classes {
                 of: vec![],
-                first: vec![]
-            })
+                first: vec![],
+                repeat: None,
+            }
         );
     }
 
-    /// One key twice in one class is refused at its first repeat; the same key in another
-    /// group, another name, or with other modifiers is not a repeat.
+    /// One key twice in one class is named at its first repeat, and every entry still has its
+    /// class; the same key in another group, another name, or with other modifiers is not a
+    /// repeat.
     #[test]
-    fn a_key_twice_in_one_class_is_refused() {
+    fn a_key_twice_in_one_class_is_named() {
         let entries = [
             entry("s", Some("a"), "Image"),
             entry("s", Some("b"), "Image"),
@@ -445,14 +464,14 @@ mod tests {
             entry("s", Some("b"), "Image"),
             entry("s", Some("a"), "Image"),
         ];
-        assert_eq!(group_selections(&entries), Err((1, 5)));
+        let found = group_selections(&entries);
+        assert_eq!(found.repeat, Some((1, 5)));
+        assert_eq!(found.of, [0, 1, 2, 0, 3, 1, 0]);
+        let found = group_selections(&entries[..5]);
+        assert_eq!((found.first, found.repeat), (vec![0, 1, 2, 4], None));
         assert_eq!(
-            group_selections(&entries[..5]).map(|c| c.first),
-            Ok(vec![0, 1, 2, 4])
-        );
-        assert_eq!(
-            group_selections(&[entry("s", None, "a"), entry("s", None, "a")]),
-            Err((0, 1))
+            group_selections(&[entry("s", None, "a"), entry("s", None, "a")]).repeat,
+            Some((0, 1))
         );
     }
 }

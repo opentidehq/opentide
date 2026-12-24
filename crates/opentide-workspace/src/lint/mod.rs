@@ -979,7 +979,11 @@ fn lint_with(
         );
     }
     let engine_at = apply_severities(config, &mut findings, &mut engine, engine_at);
-    let all = finish_findings(fs, &target, findings, engine, engine_at);
+    // A run that renames files may have put one at the path of another: what
+    // is there now is read.
+    let moved = Parses::new();
+    let held = if writer.is_some() { &moved } else { parses };
+    let all = finish_findings(fs, held, &target, findings, engine, engine_at);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
     warn_first(&mut result, config);
@@ -1299,14 +1303,19 @@ fn apply_severities(
 }
 
 /// The drafts made into findings, the engine's after the first `engine_at`.
+///
+/// A finding is placed in the text lint read: the one `parses` holds, else the
+/// file's.
 fn finish_findings(
     fs: &dyn FileSystem,
+    parses: &Parses<'_>,
     target: &Path,
     findings: Vec<Draft>,
     engine: Vec<LintFinding>,
     engine_at: usize,
 ) -> Vec<LintFinding> {
-    let mut sources = Sources::files(fs);
+    let held = |path: &Path| parses.get(path).map(std::sync::Arc::as_ref);
+    let mut sources = Sources::files(fs).held_by(&held);
     let mut all: Vec<LintFinding> = Vec::with_capacity(findings.len() + engine.len());
     let mut drafts = findings.into_iter();
     for draft in drafts.by_ref().take(engine_at) {
@@ -1734,7 +1743,10 @@ fn top_level_key() -> &'static regex::Regex {
 fn top_level_key_lines(text: &str) -> IndexMap<String, usize> {
     let mut found = IndexMap::new();
     for (number, line) in lines(text).into_iter().enumerate() {
-        if let Some(captures) = top_level_key().captures(line)
+        // Most lines are indented: told by their first byte, before the pattern.
+        if line.starts_with(|first: char| {
+            first.is_ascii_alphabetic() || matches!(first, '_' | '"' | '\'')
+        }) && let Some(captures) = top_level_key().captures(line)
             && let Some(key) = (1..=3).find_map(|group| captures.get(group))
         {
             found.entry(key.as_str().to_owned()).or_insert(number);
@@ -1805,6 +1817,10 @@ fn list_item_label(lines: &[&str], number: usize, indent: usize) -> String {
 /// value. A block scalar (`description: |`) points at its key, since the
 /// value starts on the next line.
 fn placeholder_lines(text: &str) -> Vec<Marked> {
+    // Most files mark nothing: no line of theirs is read.
+    if !text.contains("opentide:placeholder") {
+        return Vec::new();
+    }
     let all = lines(text);
     let mut marked = Vec::new();
     for (number, line) in all.iter().enumerate() {

@@ -6,12 +6,14 @@ use crate::syntax::SyntaxKind as K;
 use crate::{
     Catalog, CatalogRef, ColumnRow, Dialect, OperatorOption, ParamRow, catalog, check, schema,
 };
-use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use opentide_core::{
+    CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
+};
 use std::collections::{BTreeSet, HashMap};
 
 fn complete_item(
     label: impl Into<String>,
-    kind: &str,
+    kind: CompletionKind,
     detail: Option<String>,
     docs: Option<String>,
 ) -> CompletionItem {
@@ -181,7 +183,14 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
         return catalog
             .operators
             .iter()
-            .map(|o| complete_item(o.name.clone(), "operator", o.docs.clone(), o.docs.clone()))
+            .map(|o| {
+                complete_item(
+                    o.name.clone(),
+                    CompletionKind::Operator,
+                    o.docs.clone(),
+                    o.docs.clone(),
+                )
+            })
             .collect();
     }
     let trimmed = before.trim_end();
@@ -190,7 +199,14 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
         return catalog
             .plugins
             .iter()
-            .map(|p| complete_item(p.name.clone(), "plugin", p.docs.clone(), p.docs.clone()))
+            .map(|p| {
+                complete_item(
+                    p.name.clone(),
+                    CompletionKind::Plugin,
+                    p.docs.clone(),
+                    p.docs.clone(),
+                )
+            })
             .collect();
     }
     if let Some(items) = option_value_completions(catalog, before) {
@@ -206,37 +222,50 @@ pub fn completions(source: &str, offset: usize, profile: Dialect) -> Vec<Complet
         .map(|f| {
             complete_item(
                 f.name.clone(),
-                "function",
+                CompletionKind::Function,
                 f.docs.clone().or(f.signature.clone()),
                 f.docs.clone(),
             )
         })
         .collect();
-    items.extend(
-        catalog
-            .tables
-            .iter()
-            .map(|t| complete_item(t.name.clone(), "table", t.docs.clone(), t.docs.clone())),
-    );
+    items.extend(catalog.tables.iter().map(|t| {
+        complete_item(
+            t.name.clone(),
+            CompletionKind::Table,
+            t.docs.clone(),
+            t.docs.clone(),
+        )
+    }));
     items.extend(
         catalog
             .scalar_operators
             .iter()
             .filter(|o| o.deprecated.is_none())
-            .map(|o| complete_item(o.name.clone(), "operator", o.docs.clone(), o.docs.clone())),
+            .map(|o| {
+                complete_item(
+                    o.name.clone(),
+                    CompletionKind::Operator,
+                    o.docs.clone(),
+                    o.docs.clone(),
+                )
+            }),
     );
-    items.extend(
-        catalog
-            .plugins
-            .iter()
-            .map(|p| complete_item(p.name.clone(), "plugin", p.docs.clone(), p.docs.clone())),
-    );
-    items.extend(
-        catalog
-            .types
-            .iter()
-            .map(|t| complete_item(t.clone(), "type", Some("KQL scalar type".into()), None)),
-    );
+    items.extend(catalog.plugins.iter().map(|p| {
+        complete_item(
+            p.name.clone(),
+            CompletionKind::Plugin,
+            p.docs.clone(),
+            p.docs.clone(),
+        )
+    }));
+    items.extend(catalog.types.iter().map(|t| {
+        complete_item(
+            t.clone(),
+            CompletionKind::Type,
+            Some("KQL scalar type".into()),
+            None,
+        )
+    }));
     if let Some(op) = last_operator(before) {
         let opts = catalog.options_for(&op);
         if !opts.is_empty() && text_after_operator(before, &op).trim().is_empty() {
@@ -267,7 +296,7 @@ fn option_value_completions(catalog: &Catalog, before: &str) -> Option<Vec<Compl
                     .map(|value| {
                         complete_item(
                             value.clone(),
-                            "keyword",
+                            CompletionKind::Keyword,
                             Some(format!("{call} {}", opt.name)),
                             opt.docs.clone(),
                         )
@@ -292,7 +321,7 @@ fn option_value_completions(catalog: &Catalog, before: &str) -> Option<Vec<Compl
                         opt.values.iter().map(|value| {
                             complete_item(
                                 value.clone(),
-                                "keyword",
+                                CompletionKind::Keyword,
                                 Some(format!("{call} {}", opt.name)),
                                 opt.docs.clone(),
                             )
@@ -313,7 +342,7 @@ fn option_value_completions(catalog: &Catalog, before: &str) -> Option<Vec<Compl
                         .map(|value| {
                             complete_item(
                                 value.clone(),
-                                "keyword",
+                                CompletionKind::Keyword,
                                 Some(format!("{op} {}", opt.name)),
                                 opt.docs.clone(),
                             )
@@ -423,7 +452,12 @@ fn column_item<'a>(
         Some(from) => format!("{from} ({type_name})"),
         None => type_name.to_owned(),
     };
-    complete_item(column.name.clone(), "column", Some(detail), None)
+    complete_item(
+        column.name.clone(),
+        CompletionKind::Column,
+        Some(detail),
+        None,
+    )
 }
 
 fn row_item(col: &ColumnRow) -> CompletionItem {
@@ -434,7 +468,7 @@ fn row_item(col: &ColumnRow) -> CompletionItem {
     );
     complete_item(
         col.name.to_string(),
-        "column",
+        CompletionKind::Column,
         Some(detail),
         col.docs.as_deref().map(str::to_owned),
     )
@@ -487,7 +521,7 @@ fn prefix_option_items(op: &str, options: &[&OperatorOption]) -> Vec<CompletionI
                 for value in &opt.values {
                     items.push(complete_item(
                         value.clone(),
-                        "keyword",
+                        CompletionKind::Keyword,
                         Some(format!("{op} {}", opt.name)),
                         opt.docs.clone(),
                     ));
@@ -498,7 +532,7 @@ fn prefix_option_items(op: &str, options: &[&OperatorOption]) -> Vec<CompletionI
             Some("token" | "alongside") => {
                 items.push(complete_item(
                     opt.name.clone(),
-                    "keyword",
+                    CompletionKind::Keyword,
                     opt.docs.clone(),
                     opt.docs.clone(),
                 ));
@@ -511,7 +545,7 @@ fn prefix_option_items(op: &str, options: &[&OperatorOption]) -> Vec<CompletionI
                 };
                 items.push(complete_item(
                     label,
-                    "keyword",
+                    CompletionKind::Keyword,
                     opt.docs.clone(),
                     opt.docs.clone(),
                 ));
