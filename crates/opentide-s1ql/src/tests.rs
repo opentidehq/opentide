@@ -1267,7 +1267,7 @@ fn nearest_by_scanning(name: &str) -> Option<&'static str> {
 /// Every catalogued name, and spellings of it one and two edits away of each kind, a name under an
 /// uncatalogued root, and a few with characters beyond ASCII; each with the name it came from (empty
 /// for those that came from none).
-fn misspellings() -> Vec<(String, String)> {
+pub(crate) fn misspellings() -> Vec<(String, String)> {
     let mut names: Vec<(String, String)> = [
         "zzz.process.name",
         "src.process",
@@ -1318,78 +1318,6 @@ fn the_field_index_finds_what_scanning_every_field_finds() {
         hits += usize::from(fast.is_some());
     }
     assert!(hits > 1000, "the sample must reach the suggestions: {hits}");
-}
-
-#[test]
-fn within_is_the_distance_at_most_the_limit() {
-    let fields: Vec<&str> = Catalog::cached()
-        .fields
-        .iter()
-        .map(|f| f.name.as_str())
-        .collect();
-    for (i, (parent, name)) in misspellings().iter().enumerate() {
-        // The name it came from, and a stride of the fields: all of them would be quadratic.
-        let others = fields.iter().skip(i % 7).step_by(7).copied();
-        for field in std::iter::once(parent.as_str()).chain(others) {
-            for limit in [1, 2] {
-                assert_eq!(
-                    check::within(field, name, limit),
-                    strsim::osa_distance(field, name) <= limit,
-                    "{field:?} {name:?} {limit}"
-                );
-            }
-        }
-    }
-    // Remainders too long for the stack's table are measured by `strsim`, with the same answer.
-    let long = format!("{}{}", "a".repeat(30), "b".repeat(30));
-    for (other, limit) in [
-        (format!("x{}y", &long[1..long.len() - 1]), 2),
-        (format!("x{}y", &long[1..long.len() - 1]), 1),
-        (format!("{}c{}", &long[..20], &long[21..]), 2),
-        (format!("{}cc{}", &long[..20], &long[22..]), 2),
-        (format!("{}ccc{}", &long[..20], &long[23..]), 2),
-    ] {
-        assert_eq!(
-            check::within(&long, &other, limit),
-            strsim::osa_distance(&long, &other) <= limit,
-            "{other:?} {limit}"
-        );
-    }
-    // The edges of the screen: a transposition is one edit, two a pair apart.
-    assert!(check::within("abcd", "abdc", 1));
-    assert!(!check::within("abcd", "badc", 1));
-    assert!(check::within("abcd", "badc", 2));
-    assert!(!check::within("abcdef", "badcfe", 2));
-    assert!(check::within("ab", "ab", 1));
-}
-
-/// Every pair of short texts over three characters: each way a swap, an insertion, a deletion and
-/// a substitution can follow one another, where a row of the table is past the limit included.
-#[test]
-fn within_agrees_with_the_distance_on_every_short_pair() {
-    let mut texts = vec![String::new()];
-    let mut from = 0;
-    for _ in 0..5 {
-        let to = texts.len();
-        for at in from..to {
-            for c in ['a', 'b', 'c'] {
-                texts.push(format!("{}{c}", texts[at]));
-            }
-        }
-        from = to;
-    }
-    for one in &texts {
-        for other in &texts {
-            let distance = strsim::osa_distance(one, other);
-            for limit in [1, 2] {
-                assert_eq!(
-                    check::within(one, other, limit),
-                    distance <= limit,
-                    "{one:?} {other:?} {limit}"
-                );
-            }
-        }
-    }
 }
 
 // ---- Tide-only checks ----------------------------------------------------------------------

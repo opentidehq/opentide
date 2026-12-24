@@ -1266,3 +1266,37 @@ fn highlight_and_fillnull_take_patterns_inside_a_subquery() {
         top
     );
 }
+
+/// #4808: Elasticsearch 9.5.5 refuses each of these with "token recognition error" or
+/// "mismatched input", and reads the last as the index `logs\u{a0}`.
+#[test]
+fn a_no_break_space_is_no_white_space() {
+    for src in [
+        "FROM logs | KEEP a\u{a0}",
+        "FROM logs \u{a0}| LIMIT 1",
+        "FROM logs | WHERE a\u{a0}== 1",
+        "FROM logs |\u{a0}LIMIT 1",
+        "FROM\u{a0}logs",
+        "FROM logs | LIMIT 1\u{b}",
+        "FROM logs | LIMIT 1\u{3000}",
+        "FROM logs\u{a0}| LIMIT 1",
+    ] {
+        let found = analyze(src).diagnostics;
+        let d = found
+            .iter()
+            .find(|d| d.message.contains("no white space to Elasticsearch"))
+            .unwrap_or_else(|| panic!("{src:?}: {found:?}"));
+        let index = src.starts_with("FROM logs\u{a0}");
+        assert_eq!(d.severity == Severity::Warning, index, "{src:?}");
+    }
+    // In a string or a comment it is text.
+    for src in [
+        "FROM logs | WHERE a == \"x\u{a0}y\"",
+        "FROM logs // a\u{a0}b\n| LIMIT 1\t\r\n",
+    ] {
+        assert!(
+            !codes_of(src).contains(&codes::ESQL_PARSE_ERROR.to_string()),
+            "{src:?}"
+        );
+    }
+}

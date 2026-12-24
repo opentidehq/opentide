@@ -245,7 +245,6 @@ opentide_parse::kinds! {
         UNKNOWN_OPERATOR,
         OR_EXPR,
         AND_EXPR,
-        NOT_EXPR,
         COMPARISON_EXPR,
         IN_EXPR,
         BETWEEN_EXPR,

@@ -974,13 +974,14 @@ impl<'a> Session<'a> {
     /// `GET /security_monitoring/rules`, page after page: the org's custom
     /// rules (a default rule or one deleted is left out), with their tags.
     ///
-    /// The listing ends when the rules read reach the answer's
-    /// `meta.page.total_count`, never on a short page alone: a page that comes
-    /// back short before that total, or an answer without it, fails, as does an
-    /// org of more than [`LISTING_PAGE`] times [`LISTING_PAGES`] rules.
+    /// The listing ends when the distinct rules read reach the largest
+    /// `meta.page.total_count` a page gave ([`crate::paging::Census`]), never
+    /// on a short page alone: a page that comes back short before that total,
+    /// or an answer without it, fails, as does an org of more than
+    /// [`LISTING_PAGE`] times [`LISTING_PAGES`] rules.
     pub async fn list_rules(&self) -> Result<Vec<Listed>, Failure> {
         let mut rules = Vec::new();
-        let mut read = 0_u64;
+        let mut census = crate::paging::Census::new();
         for number in 0..LISTING_PAGES {
             let path =
                 format!("{RULES_PATH}?page%5Bsize%5D={LISTING_PAGE}&page%5Bnumber%5D={number}");
@@ -1011,14 +1012,23 @@ impl<'a> Session<'a> {
                 ));
             };
             let count = data.len();
-            read += count as u64;
-            rules.extend(data.into_iter().filter_map(listed));
-            if read >= total {
+            census = census.total(total);
+            for rule in data {
+                // The total counts every rule, the ones `listed` leaves out too.
+                let (counted, fresh) = census.item(id_of(&rule));
+                census = counted;
+                if fresh {
+                    rules.extend(listed(rule).map_err(|why| failed(why.to_owned()))?);
+                }
+            }
+            if census.whole() {
                 return Ok(rules);
             }
             if count < LISTING_PAGE {
                 return Err(failed(format!(
-                    "the listing read {read} rules of the {total} its answer counts"
+                    "the listing read {} rules of the {} its answers count",
+                    census.held(),
+                    census.expected()
                 )));
             }
         }
@@ -1069,24 +1079,35 @@ pub struct Listed {
     pub tags: Vec<String>,
 }
 
-/// A rule of a listing's page, when it is a custom rule with an id.
-fn listed(rule: Json) -> Option<Listed> {
+/// A rule of a listing's page, when it is a custom one: `None` for a default
+/// or deleted rule.
+///
+/// # Errors
+///
+/// Why the item cannot be read: it is no rule, names no id, or holds tags
+/// that are no list. It could be the rule deploy looks for, so it fails the
+/// listing (no `tags` at all, or `null`, is a rule without tags).
+fn listed(rule: Json) -> Result<Option<Listed>, &'static str> {
     let Json::Object(rule) = rule else {
-        return None;
+        return Err("a listed rule is not an object");
     };
     if rule.get("isDefault") == Some(&Json::Bool(true))
         || rule.get("isDeleted") == Some(&Json::Bool(true))
     {
-        return None;
+        return Ok(None);
     }
-    let id = rule.get("id").map(Json::to_text)?.trim().to_owned();
-    if id.is_empty() {
-        return None;
+    if !matches!(rule.get("tags"), None | Some(Json::Null | Json::Array(_))) {
+        return Err("a listed rule's tags are not a list");
     }
-    Some(Listed {
-        id,
-        tags: tags_of(&rule),
-    })
+    let tags = tags_of(&rule);
+    let id = id_of(&Json::Object(rule)).ok_or("a listed rule has no id")?;
+    Ok(Some(Listed { id, tags }))
+}
+
+/// A listed rule's id; `None` when it names none.
+fn id_of(rule: &Json) -> Option<String> {
+    let id = rule.get("id")?.to_text().trim().to_owned();
+    (!id.is_empty()).then_some(id)
 }
 
 /// A rule's tags, as Datadog holds them; none when it answers no list.
@@ -3200,32 +3221,40 @@ mod tests {
     fn a_listing_keeps_the_custom_rules_with_an_id() {
         assert_eq!(
             listed(json(r#"{"id": " a ", "tags": ["x:1", "opentide_uuid:u"]}"#)),
-            Some(Listed {
+            Ok(Some(Listed {
                 id: "a".to_owned(),
                 tags: vec!["x:1".to_owned(), "opentide_uuid:u".to_owned()],
-            })
+            }))
         );
-        assert_eq!(
-            listed(json(r#"{"id": "a"}"#)),
-            Some(Listed {
-                id: "a".to_owned(),
-                tags: Vec::new(),
-            })
-        );
+        for untagged in [r#"{"id": "a"}"#, r#"{"id": "a", "tags": null}"#] {
+            assert_eq!(
+                listed(json(untagged)),
+                Ok(Some(Listed {
+                    id: "a".to_owned(),
+                    tags: Vec::new(),
+                })),
+                "{untagged}"
+            );
+        }
         for left_out in [
             r#"{"id": "a", "isDefault": true}"#,
             r#"{"id": "a", "isDeleted": true}"#,
+        ] {
+            assert_eq!(listed(json(left_out)), Ok(None), "{left_out}");
+        }
+        for unread in [
             r#"{"id": " "}"#,
             r#"{"tags": []}"#,
             r#"["a"]"#,
+            r#"{"id": "a", "tags": "x:1"}"#,
         ] {
-            assert_eq!(listed(json(left_out)), None, "{left_out}");
+            assert!(listed(json(unread)).is_err(), "{unread}");
         }
         assert!(
             listed(json(
                 r#"{"id": "a", "isDefault": false, "isDeleted": false}"#
             ))
-            .is_some()
+            .is_ok_and(|rule| rule.is_some())
         );
     }
 
