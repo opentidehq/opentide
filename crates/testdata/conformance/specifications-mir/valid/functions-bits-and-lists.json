@@ -1,0 +1,38 @@
+{
+  "about": "a bit of a flag field, two lists side by side, and a sine",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["pre_auth_off", {"call": "bit_and", "args": [{"field": "uac"}, {"const": 4194304}]}],
+          ["pairs", {"call": "list_zip", "args": [{"field": "a"}, {"field": "b"}]}],
+          ["all", {"call": "list_concat", "args": [{"field": "a"}, {"field": "b"}, {"field": "nope"}, {"const": "z"}]}],
+          ["back", {"call": "reverse", "args": [{"const": "exe.cmd"}]}],
+          ["sine", {"call": "round", "args": [{"call": "sin", "args": [{"const": 1.5707963267948966}]}], "digits": 6, "half": "away"}],
+          ["no", {"call": "bit_and", "args": [{"const": "x"}, {"const": 1}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"uac": "4260352", "a": [1, 2, 3], "b": ["x", "y"]}}]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {"pre_auth_off": 4194304, "pairs": [[1, "x"], [2, "y"]], "all": [1, 2, 3, "x", "y", "z"], "back": "dmc.exe", "sine": 1.0}
+        }
+      ]
+    }
+  ]
+}

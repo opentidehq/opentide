@@ -1,0 +1,5 @@
+{
+  "about": "a key the node does not have",
+  "module": {"mir": "1.0", "language": "test", "profile": "test/1", "plans": {"main": {"node": "source", "name": "events", "limit": 5}}, "alert": null},
+  "says": "'limit' was unexpected"
+}

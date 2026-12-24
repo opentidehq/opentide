@@ -1,0 +1,21 @@
+{
+  "about": "two columns of a join's right side get one name",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "join",
+        "kind": "inner",
+        "left": {"node": "source", "name": "l"},
+        "right": {"node": "source", "name": "r"},
+        "on": [[{"field": "u"}, {"field": "u"}]],
+        "missing_key": "drop",
+        "names": {"a": "c", "b": "c"}
+      }
+    },
+    "alert": null
+  },
+  "says": "plans.main: a name twice in names"
+}

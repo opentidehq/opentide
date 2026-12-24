@@ -1,0 +1,25 @@
+{
+  "about": "Sigma: a correlation names a rule nobody supplied: a box over the whole event",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"truth": {"box": "rule:mimikatz", "why": "unresolved", "args": [{"row": true}]}}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "x"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "y"}}
+    ]
+  },
+  "environment": {"boxes": {"rule:mimikatz": {"cases": [{"args": [{"p": "y"}], "gives": true}], "else": false}}},
+  "expect": [{"rows": [{"events": ["b"]}]}]
+}

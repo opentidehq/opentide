@@ -1,0 +1,37 @@
+{
+  "about": "what type a value has, percent signs, and the sum and the ends of a list",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["list", {"call": "type_of", "args": [{"field": "l"}]}],
+          ["int", {"call": "type_of", "args": [{"const": 3}]}],
+          ["none", {"call": "type_of", "args": [{"field": "nope"}]}],
+          ["map", {"call": "type_of", "args": [{"field": "m"}]}],
+          ["plus", {"call": "url_decode", "args": [{"const": "a+%20b"}], "plus": "space"}],
+          ["bad", {"call": "url_decode", "args": [{"const": "50%"}], "plus": "keep", "on_fail": "keep"}],
+          ["gone", {"call": "url_decode", "args": [{"const": "50%"}], "plus": "keep"}],
+          ["sum", {"call": "list_sum", "args": [{"field": "l"}]}],
+          ["least", {"call": "get", "args": [{"call": "list_sort", "args": [{"field": "l"}]}, {"const": 0}]}],
+          ["most", {"call": "get", "args": [{"call": "list_sort", "args": [{"field": "l"}]}, {"const": -1}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"l": [5, 1, 9], "m": {"k": 1}}}]
+  },
+  "expect": [
+    {
+      "rows": [{"events": ["a"], "columns": {"list": "list", "int": "int", "map": "map", "plus": "a  b", "bad": "50%", "sum": 15, "least": 1, "most": 9}}]
+    }
+  ]
+}

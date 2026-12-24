@@ -1,0 +1,43 @@
+{
+  "about": "a union keeps both copies of an event that both inputs hold",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "union",
+        "inputs": [
+          {
+            "node": "filter",
+            "input": {"node": "source", "name": "events"},
+            "where": {"test": {"field": "n"}, "op": "ge", "values": [{"const": 1}], "missing": false}
+          },
+          {
+            "node": "filter",
+            "input": {"node": "source", "name": "events"},
+            "where": {"test": {"field": "n"}, "op": "ge", "values": [{"const": 2}], "missing": false}
+          }
+        ],
+        "tag": "arg"
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 2}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"arg": 0, "n": 1}},
+        {"events": ["b"], "columns": {"arg": 0, "n": 2}},
+        {"events": ["b"], "columns": {"arg": 1, "n": 2}}
+      ]
+    }
+  ]
+}

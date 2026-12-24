@@ -1,0 +1,27 @@
+{
+  "about": "rows tied with the last one kept stay too",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "keep",
+        "input": {"node": "source", "name": "events"},
+        "n": 1,
+        "order": [{"by": {"field": "n"}, "dir": "desc", "missing": "last"}],
+        "ties": "all"
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 2}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 2}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}, {"events": ["b"]}]}]
+}

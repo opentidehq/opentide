@@ -1,0 +1,97 @@
+{
+  "about": "positions, slices, fractions and digits",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["at", {"call": "index_of", "args": [{"field": "l"}, {"const": "c"}]}],
+          ["absent", {"call": "index_of", "args": [{"field": "l"}, {"const": "z"}]}],
+          ["in_text", {"call": "index_of", "args": [{"const": "abcabc"}, {"const": "ca"}]}],
+          ["slice", {"call": "slice", "args": [{"field": "l"}, {"const": 1}, {"const": 1}]}],
+          ["tail", {"call": "slice", "args": [{"field": "l"}, {"const": -2}]}],
+          ["cut", {"call": "cast", "args": [{"const": -1.7}], "to": "int"}],
+          ["floor", {"call": "cast", "args": [{"const": -1.7}], "to": "int", "fraction": "floor"}],
+          ["round", {"call": "cast", "args": [{"const": "2.5"}], "to": "int", "fraction": "round"}],
+          ["whole", {"call": "cast", "args": [{"const": 2.5}], "to": "int", "fraction": "missing"}],
+          ["hex", {"call": "format_number", "args": [{"const": -1073741718}], "base": 16, "negative": "complement_64", "case": "lower"}],
+          ["minus", {"call": "format_number", "args": [{"const": -255}], "base": 16, "width": 4}],
+          ["dec", {"call": "format_number", "args": [{"const": 2.5}], "decimals": 2}],
+          [
+            "groups",
+            {
+              "call": "replace",
+              "args": [{"const": "ab-12"}, {"const": "([a-z]+)-([0-9]+)"}, {"const": "$2/${1}$$"}],
+              "dialect": "re2",
+              "case": "exact"
+            }
+          ],
+          ["time", {"call": "cast", "args": [{"const": 1700000000.123}], "to": "time", "unit": "1s"}],
+          ["first", {"call": "coalesce", "args": [{"field": "none"}, {"field": "l"}]}],
+          [
+            "label",
+            {
+              "call": "get",
+              "args": [
+                {
+                  "call": "list_filter",
+                  "args": [{"field": "kv"}],
+                  "as": "x",
+                  "where": {
+                    "test": {"call": "get", "args": [{"element": "x"}, {"const": "key"}]},
+                    "op": "eq",
+                    "values": [{"const": "dtHash"}],
+                    "missing": false
+                  }
+                },
+                {"const": "value"}
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {"l": ["a", "b", "c"], "kv": [{"key": "dtHash", "value": "d"}, {"key": "o", "value": "p"}]}
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {
+            "at": 2,
+            "in_text": 2,
+            "slice": "b",
+            "tail": ["b", "c"],
+            "cut": -1,
+            "floor": -2,
+            "round": 3,
+            "hex": "ffffffffc000006a",
+            "minus": "-00ff",
+            "dec": "2.50",
+            "groups": "12/ab$",
+            "time": "2023-11-14T22:13:20.123Z",
+            "first": ["a", "b", "c"],
+            "label": "d"
+          }
+        }
+      ]
+    }
+  ]
+}

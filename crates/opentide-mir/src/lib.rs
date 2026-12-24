@@ -1,0 +1,143 @@
+//! The detection MIR: the one language every detection query lowers to
+//! (opentidehq/specifications, `specs/mir.md`; RFC 0045, #4515).
+//!
+//! The crate is proved in full. Every function is checked by Verus against
+//! `opentide-semantics`, the formal definition; nothing here is assumed or
+//! left out; and what a proof must take as given of the standard library is
+//! in `opentide-spec` and `opentide-real`.
+//!
+//! So far it reads, checks and writes a module: [`read`] gives the one a text
+//! writes when it is well formed, or what is wrong and where; [`Checked::write`]
+//! gives a text that reads back as the same module; [`check`] says whether a
+//! module made in Rust is well formed; and [`read_text`] reads any JSON.
+//!
+//! And it says what a module depends on: [`provenance`], the sources behind the
+//! rows of a plan; [`reads()`], [`decides`] and [`lineage()`], the columns of
+//! their events that its alerts, or one column, are made from; [`position`],
+//! what a part stands under; and [`missing_in_place`], what becomes of a row
+//! that lacks a tested value.
+//!
+//! Of what runs a module it has the first parts: [`stand()`], which of two values
+//! comes first, [`same_key`], and [`keys_of`], the keys a row is grouped by.
+//!
+//! Verus: out of scope (rule 1): the list of the modules; every function is in them, and proved
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+#![expect(
+    clippy::collapsible_if,
+    clippy::collapsible_match,
+    reason = "Verus reads no `let` in a condition of several"
+)]
+#![expect(
+    clippy::bool_to_int_with_if,
+    clippy::manual_is_multiple_of,
+    clippy::manual_map,
+    reason = "the function that would do it has no specification, or needs one for its closure"
+)]
+#![expect(
+    clippy::ref_option,
+    clippy::single_match,
+    reason = "each part of a module is read as the formal definition writes it"
+)]
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "all of it: a module's types, or what reads a part"
+    )
+)]
+#![expect(
+    clippy::ptr_arg,
+    reason = "the formal view of a list is that of a `Vec`"
+)]
+#![expect(
+    clippy::large_enum_variant,
+    reason = "a module has few parts, and a box would be one more thing to prove through"
+)]
+
+// Verus reads its specification of `char::from_u32`; a normal build, nothing.
+use opentide_spec as _;
+
+mod address;
+mod alert;
+mod arithmetic;
+mod as_text;
+mod asked;
+mod big;
+mod canonical;
+mod cast;
+mod check;
+mod checked;
+mod compared;
+mod constant;
+mod demand;
+mod double;
+mod explained;
+mod form;
+mod free;
+mod gather;
+mod gathered;
+mod going;
+mod heights;
+mod json;
+mod keyed;
+mod leftover;
+mod lineage;
+mod matching;
+mod missing;
+mod module;
+mod moment;
+mod names;
+mod nearest;
+mod numeral;
+mod open;
+mod opened;
+mod order;
+mod part;
+mod position;
+mod provenance;
+mod ratio;
+mod read;
+mod reads;
+mod rules;
+mod settled;
+mod shape;
+mod sized;
+mod stand;
+mod steps;
+mod tall;
+mod value;
+mod view;
+mod walk;
+mod well;
+mod whole;
+mod words;
+mod write;
+
+pub use address::{Network, network};
+pub use arithmetic::{Operation, arithmetic, divide};
+pub use as_text::as_text;
+pub use asked::Asked;
+pub use cast::cast;
+pub use check::{Fault, Where, check};
+pub use checked::{Checked, read};
+pub use compared::{Comparison, Operator, compare};
+pub use going::Read;
+pub use json::{Json, Kind};
+// For the crates that prove what they make of a value (opentide-lower's `seal`).
+#[cfg(verus_keep_ghost)]
+pub use json::json;
+pub use keyed::keys_of;
+pub use missing::{InPlace, missing_in_place};
+pub use module::*;
+pub use moment::{duration, time};
+pub use part::{Own, Part, parts, parts_of_alert};
+pub use position::{MOST_POSITIONS, TooMany, position};
+pub use provenance::{Origin, provenance};
+pub use read::{DEEPEST, read_text};
+pub use reads::{decides, lineage, reads};
+pub use shape::Problem;
+pub use sized::{Bits, absolute, bits, ceil, floor, power, round};
+pub use stand::{same_key, stand};
+pub use value::Value;
+pub use walk::{Found, all_parts};
+pub use words::Worded;

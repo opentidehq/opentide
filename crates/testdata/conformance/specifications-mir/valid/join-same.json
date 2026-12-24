@@ -1,0 +1,37 @@
+{
+  "about": "missing keys equal each other",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "join",
+          "kind": "inner",
+          "left": {"node": "source", "name": "l"},
+          "right": {"node": "source", "name": "r"},
+          "on": [[{"field": "u"}, {"field": "u"}]],
+          "missing_key": "same",
+          "clash": "right",
+          "names": {"q": "q2"}
+        },
+        "set": [],
+        "drop": ["$time", "$arrived", "$id", "$source"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "l", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x", "p": 1}},
+      {"id": "b", "source": "l", "time": "2026-01-01T11:00:00Z", "fields": {"u": "y"}},
+      {"id": "c", "source": "l", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "p", "source": "r", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x", "p": 2, "q": 3}},
+      {"id": "q", "source": "r", "time": "2026-01-01T11:00:00Z", "fields": {"q": 4}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a", "p"], "columns": {"p": 2, "q2": 3, "u": "x"}}, {"events": ["c", "q"], "columns": {"q2": 4}}]}]
+}

@@ -1,0 +1,77 @@
+{
+  "about": "every match, at most so many, and what no match gives",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "two",
+            {
+              "call": "capture",
+              "args": [{"field": "p"}],
+              "max": 2,
+              "pattern": "[a-z]=(\\d+)",
+              "dialect": "pcre",
+              "case": "exact",
+              "group": 1,
+              "all": true
+            }
+          ],
+          [
+            "flat",
+            {
+              "call": "capture",
+              "args": [{"field": "l"}],
+              "lists": "each",
+              "pattern": "[a-z]=(\\d+)",
+              "dialect": "pcre",
+              "case": "exact",
+              "group": 1,
+              "all": true
+            }
+          ],
+          [
+            "none",
+            {
+              "call": "coalesce",
+              "args": [
+                {"call": "capture", "args": [{"const": "x"}], "pattern": "[a-z]=(\\d+)", "dialect": "pcre", "case": "exact", "group": 1, "all": true},
+                {"const": "kept"}
+              ]
+            }
+          ],
+          [
+            "empty",
+            {
+              "call": "size",
+              "args": [
+                {
+                  "call": "capture",
+                  "args": [{"const": "x"}],
+                  "no_match": "empty",
+                  "pattern": "[a-z]=(\\d+)",
+                  "dialect": "pcre",
+                  "case": "exact",
+                  "group": 1,
+                  "all": true
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "a=1 b=2 c=3", "l": ["a=1 b=2", "c=3"]}}]
+  },
+  "expect": [{"rows": [{"events": ["a"], "columns": {"two": ["1", "2"], "flat": ["1", "2", "3"], "none": "kept", "empty": 0}}]}]
+}

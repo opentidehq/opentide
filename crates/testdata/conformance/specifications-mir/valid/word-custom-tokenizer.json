@@ -1,0 +1,25 @@
+{
+  "about": "an underscore belongs to a word in one language and not in another",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "u"}, "op": "word", "values": [{"const": "adm"}], "case": "exact", "tokenizer": "mine", "part": "whole", "missing": false}
+      }
+    },
+    "tokenizers": {"mine": "[A-Za-z0-9_]+"},
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "svc_adm"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "svc-adm"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["b"]}]}]
+}

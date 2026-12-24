@@ -1,0 +1,33 @@
+{
+  "about": "ten minutes back, the edge counted",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "window",
+          "input": {"node": "source", "name": "events"},
+          "partition": [],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "frame": {"span": ["-10m", "0s"], "of": {"field": "$time"}, "edges": "[]"},
+          "aggs": [{"name": "s", "agg": "sum", "of": {"field": "n"}}]
+        },
+        "set": [],
+        "keep": ["s"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:05:00Z", "fields": {"n": 2}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:10:00Z", "fields": {"n": 4}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"], "columns": {"s": 1}}, {"events": ["b"], "columns": {"s": 3}}, {"events": ["c"], "columns": {"s": 7}}]}]
+}

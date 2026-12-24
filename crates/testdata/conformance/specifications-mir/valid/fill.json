@@ -1,0 +1,36 @@
+{
+  "about": "points without a row get one that no event stands behind",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "fill",
+        "input": {
+          "node": "group",
+          "input": {"node": "source", "name": "events"},
+          "keys": [["u", {"field": "u"}], ["t", {"call": "bin", "args": [{"field": "$time"}], "width": "1h"}]],
+          "missing_key": "drop",
+          "aggs": [{"name": "n", "agg": "count"}]
+        },
+        "keys": ["u"],
+        "axis": "t",
+        "from": {"const": "2026-01-01T10:00:00Z", "type": "time"},
+        "to": {"const": "2026-01-01T12:00:00Z", "type": "time"},
+        "step": "1h",
+        "set": [["n", {"const": 0}]]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:30:00Z", "fields": {"u": "x"}}]},
+  "expect": [
+    {
+      "rows": [
+        {"events": [], "columns": {"n": 0, "t": "2026-01-01T10:00:00Z", "u": "x"}},
+        {"events": ["a"], "columns": {"n": 1, "t": "2026-01-01T11:00:00Z", "u": "x"}}
+      ]
+    }
+  ]
+}

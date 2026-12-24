@@ -1,0 +1,33 @@
+{
+  "about": "functions of one value on a list, and functions of lists",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["none", {"call": "lower", "args": [{"field": "l"}], "case": "full"}],
+          ["each", {"call": "lower", "args": [{"field": "l"}], "case": "full", "lists": "each"}],
+          ["size", {"call": "size", "args": [{"field": "l"}]}],
+          [
+            "long",
+            {
+              "call": "list_filter",
+              "args": [{"field": "l"}],
+              "as": "x",
+              "where": {"test": {"element": "x"}, "op": "glob", "values": [{"const": "??*"}], "case": "exact", "missing": false}
+            }
+          ],
+          ["ones", {"call": "size", "args": [{"field": "s"}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"l": ["A", "BB"], "s": "q"}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"each": ["a", "bb"], "size": 2, "long": "BB", "ones": 1}}]}]
+}

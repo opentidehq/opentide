@@ -1,0 +1,34 @@
+{
+  "about": "KQL: search \"mimikatz\" reads every column, also inside a map or a list, and none of the module's own",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"row": "values"},
+          "op": "word",
+          "values": [{"const": "mimikatz"}],
+          "case": "simple",
+          "tokenizer": "letters_digits",
+          "part": "whole",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "c:\\Mimikatz.exe"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"m": {"args": ["-x", "run mimikatz"]}}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "mimikatz2"}},
+      {"id": "mimikatz", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "x"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}, {"events": ["b"]}]}]
+}

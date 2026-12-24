@@ -1,0 +1,48 @@
+{
+  "about": "a gap equal to the limit stays; rows without the key stand alone",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {
+          "node": "session",
+          "input": {"node": "source", "name": "events"},
+          "partition": [{"field": "u"}],
+          "missing_key": "alone",
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "time": {"field": "$time"},
+          "as": "s",
+          "max_gap": "5m",
+          "edge": "stays"
+        },
+        "keys": [["s", {"field": "s"}]],
+        "missing_key": "same",
+        "aggs": [{"name": "n", "agg": "count"}]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": 1, "k": "on"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:05:00Z", "fields": {"u": 1}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:10:00Z", "fields": {"u": 1, "k": "off"}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:11:00Z", "fields": {"u": 1}},
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "f", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a", "b", "c", "d"], "columns": {"n": 4, "s": 1}},
+        {"events": ["e"], "columns": {"n": 1, "s": 2}},
+        {"events": ["f"], "columns": {"n": 1, "s": 3}}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "about": "a tokenizer nobody defines",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "u"}, "op": "word", "values": [{"const": "x"}], "case": "exact", "tokenizer": "mine", "part": "whole", "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "says": "no tokenizer 'mine'"
+}
