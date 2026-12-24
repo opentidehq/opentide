@@ -1,0 +1,249 @@
+# The alphabets short.py writes queries from, by language. A construct is every sequence of 1 to
+# `length` of `tokens`, joined by `join` (a space when absent), put for `{}` in each of `frames`
+# (the sequence alone when absent). `refusals_only` leaves out the queries the vendor's parser
+# accepts and ours refuses, where that parser is not the vendor's last word.
+#
+# A new form of a language needs a token here, or a construct when its words mean something only
+# there. The count grows as tokens^length: keep a language's total under a million, which the
+# nightly compares in a few minutes.
+
+[[kql]]
+name = "operators"
+frames = ["T | {}"]
+tokens = [
+  "where", "a", "==", "1", "and", "not", "(", ")", "extend", "=", ",", "|", "take", "summarize",
+  "by", "\"s\"", "in", ".", "['a']", "T",
+]
+length = 4
+
+[[kql]]
+name = "conditions"
+frames = ["T | where {}"]
+tokens = [
+  "a", "not", "and", "or", "==", "=~", "has", "between", "1", "(", ")", "in", "!in", "..", ",",
+  "\"s\"", "-",
+]
+length = 4
+
+[[kql]]
+name = "sorting"
+frames = [
+  "T | sort {}",
+  "T | sort by {}",
+  "T | top 1 by {}",
+]
+tokens = [
+  "a", "1", "asc", "desc", "nulls", "first", "last", ",", "by", "(", ")", "-",
+]
+length = 4
+
+# Every word of the grammar in every place a name can stand (#4812), but for `declare pattern`
+# and `alias database`: the engine refuses both statements whatever they name.
+[[kql]]
+name = "words as names"
+frames = [
+  "T | where {}==1",
+  "T | extend {} = 1",
+  "T | summarize {} = count()",
+  "T | summarize count() by {} = a",
+  "let {} = 1; T",
+  "let {} = () { T }; T",
+  "T | project-away {}",
+  "T | project-away a, {}",
+  "T | project-rename {} = a",
+  "T | project-rename a = {}",
+  "T | union {}",
+  "union {}",
+  "union a, {}",
+  "T | union ({})",
+  "{} | take 1",
+  "({}) | take 1",
+  "let x = {} | take 1; x",
+  "T | join {} on a",
+  "T | join ({}) on a",
+  "T | join (U) on {}",
+  "T | join (U) on $left.{} == $right.a",
+  "T | join (U) on $left.a == $right.{}",
+  "T | lookup {} on a",
+  "T | mv-expand {} = a",
+  "T | mv-expand {}",
+  "T | mv-apply {} = a on (take 1)",
+  "T | mv-apply {} on (take 1)",
+  "T | mv-expand with_itemindex={} a",
+  "T | parse a with * 's' {}",
+  "T | parse a with * 's' {}:int",
+  "T | parse {} with * 's' b",
+  "T | parse-kv a as ({}: int)",
+  "T | extend f(a, {}=1)",
+  "T | extend (a,{}) = f()",
+  "T | project-keep {}",
+  "T | project-reorder {}",
+  "let f = ({}: int) { 1 }; T",
+  "let f = (x: ({}: int)) { 1 }; T",
+  "T | as {}",
+  "print {} = 1",
+  "range {} from 1 to 2 step 1",
+  "datatable({}: int)[1]",
+  "externaldata({}: int)['http://x']",
+  "T | make-series {} = count() on t from 1 to 2 step 1",
+  "T | make-series count() on {} from 1 to 2 step 1",
+  "T | make-series count() on t from 1 to 2 step 1 by {}",
+  "T | sort by {}",
+  "T | top 1 by {}",
+  "T | distinct {}",
+  "T | extend a.{}",
+  "T | extend a.{}(1)",
+  "database('d').{}",
+  "workspace('d').{} | take 1",
+  "union database('d').{}",
+  "find in ({}) where a==1",
+  "find in (T) where a==1 project {}",
+  "search in ({}) 'x'",
+  "T | top-nested 1 of {} by count()",
+  "T | top-nested 1 of {} = a by count()",
+  "T | top-nested 1 of a by {} = count()",
+  "T | fork {}=(take 1)",
+  "T | partition by {} (take 1)",
+  "T | scan declare ({}: int) with (step s: true;)",
+  "T | scan with (step {}: true;)",
+  "T | scan with (step s: true => {} = 1;)",
+  "T | evaluate {}(a)",
+  "T | invoke {}(a)",
+  "T | invoke {}()",
+  "T | render {}",
+  "declare query_parameters({}: int); T",
+  "T | serialize {} = 1",
+  "T | make-graph {} --> b",
+  "T | make-graph a --> b with U on {}",
+  "G | graph-match ({})-[e]->(b) where 1==1 project a",
+  "G | graph-match (a)-[{}]->(b) where 1==1 project a",
+  "G | graph-match (a)-[e]->(b) where 1==1 project {} = 1",
+  "T | sample-distinct 1 of {}",
+  "T | reduce by {}",
+  "print dynamic({{}: 1})",
+  "T | mv-expand a to typeof({})",
+  "T | where a in ({})",
+  "T | extend x = toscalar({})",
+  "T | where a in (({} | take 1))",
+  "T | facet by {}",
+  "union withsource={} T",
+  "T | partition hint.strategy=native by {} (take 1)",
+  "T | extend x = a[{}]",
+  "let x = materialize({}); x",
+]
+tokens = [
+  "FALSE", "False", "TRUE", "True", "__contextual_datatable", "__crossCluster", "__crossDB",
+  "__executeAndCache", "__id", "__isFuzzy", "__noWithSource", "__packedColumn", "__projectAway",
+  "__sourceColumnIndex", "accumulate", "all", "and", "anomalychart", "areachart", "as", "asc",
+  "bagexpansion", "barchart", "between", "bool", "boolean", "by", "byte", "cachingpolicy",
+  "callout", "cancel", "card", "char", "columnchart", "consume", "contains", "contains_cs",
+  "containscs", "count", "cycles", "dataexport", "datascope", "datatable", "date", "datetime",
+  "decimal", "declare", "decodeblocks", "default", "desc", "distinct", "double", "dynamic",
+  "earliest", "encodingpolicy", "endswith", "endswith_cs", "evaluate", "expandoutput", "extend",
+  "extent_tags_retention", "external_data", "externaldata", "facet", "false", "filter", "find",
+  "first", "flags", "float", "force_remote", "fork", "from", "getschema", "guid", "harddelete",
+  "hardretention", "has", "has_all", "has_any", "has_any_ipv4", "has_any_ipv4_prefix", "has_cs",
+  "has_ipv4", "has_ipv4_prefix", "hasprefix", "hasprefix_cs", "hassuffix", "hassuffix_cs",
+  "hotcache", "in", "int", "int16", "int32", "int64", "int8", "invoke", "isfuzzy", "join",
+  "journal", "kind", "ladderchart", "last", "latest", "let", "like", "likecs", "limit",
+  "linechart", "long", "lookup", "matches", "materialize", "mdm", "missing", "mvexpand", "none",
+  "nooptimization", "not", "notcontains", "notcontainscs", "notlike", "notlikecs", "null",
+  "nulls", "of", "on", "optional", "or", "order", "others", "output", "pack", "parse",
+  "partition", "pathformat", "piechart", "pivotchart", "plainname", "print", "project",
+  "queries", "query_results", "range", "real", "reduce", "regex", "relaxed", "render",
+  "restricted_view_access", "row_level_security", "rowstore", "rowstore_references",
+  "rowstore_sealinfo", "rowstorepolicy", "rowstores", "sample", "scan", "scatterchart", "seal",
+  "seals", "search", "serialize", "set", "shards", "simple", "softdelete", "softretention",
+  "sort", "sql", "stackedareachart", "startswith", "startswith_cs", "statistics", "step",
+  "storedqueryresultcontainers", "string", "summarize", "tablepurge", "take", "time",
+  "timechart", "timeline", "timepivot", "timespan", "title", "to", "top", "toscalar", "totable",
+  "treemap", "true", "typeof", "uint", "uint16", "uint32", "uint64", "uint8", "ulong", "union",
+  "uniqueid", "unrestrictedviewers", "verbose", "viewers", "views", "where", "with",
+  "with_itemindex", "with_match_id", "with_source", "with_step_name", "withsource",
+  "writeaheadlog",
+]
+length = 1
+
+[[kuery]]
+name = "words"
+tokens = [
+  "a", "not", "and", "or", ":", "\"b\"", "(", ")", "{", "}", "<", "*",
+]
+length = 5
+
+[[kuery]]
+name = "unspaced"
+tokens = [
+  "a", "not", "and", "or", ":", "\"b\"", "(", ")", "{", "}", "<", "*", " ",
+]
+length = 5
+join = ""
+
+[[lucene]]
+name = "words"
+tokens = [
+  "a", "AND", "NOT", "OR", ":", "\"b\"", "(", ")", "[", "TO", "]", "*", "~", "^2", "-", "/r/",
+  "\\", "!",
+]
+length = 4
+
+[[lucene]]
+name = "unspaced"
+tokens = [
+  "a", "AND", "NOT", "OR", ":", "\"b\"", "(", ")", "[", "TO", "]", "*", "~", "^2", "-", "/r/",
+  "\\", "!", " ",
+]
+length = 4
+join = ""
+
+[[esql]]
+name = "commands"
+frames = ["from i | {}"]
+tokens = [
+  "where", "a", "==", "1", "and", "not", "(", ")", "eval", "=", ",", "|", "limit", "stats",
+  "by", "\"s\"", "is", "null", "::",
+]
+length = 4
+
+[[eql]]
+name = "conditions"
+frames = ["any where {}"]
+tokens = [
+  "a", "==", "1", "and", "not", "(", ")", "in", ",", "\"s\"", "|", "head", "true", "?", ".",
+]
+length = 4
+
+[[esql]]
+name = "conditions"
+frames = ["from i | where {}"]
+tokens = ["a", "not", "and", "or", "==", ">", "like", "in", "is", "null", "(", ")", ",", "\"s\"", "-", "1"]
+length = 4
+
+[[esql]]
+name = "sorting and naming"
+frames = ["from i | {}"]
+tokens = [
+  "sort", "keep", "drop", "rename", "a", "b*", "as", "asc", "desc", "nulls first", "nulls last", ",",
+  "=", "|", "*", "`q`", "limit 1", "a.b",
+]
+length = 4
+
+[[eql]]
+name = "operators"
+frames = ["any where {}"]
+tokens = [
+  "a", "not", "and", "or", "==", "in", "in~", "like", "like~", "regex", ":", "(", ")", ",", "\"s\"",
+  "-", "+", "1", "null",
+]
+length = 4
+
+# EqlBase.g4 accepts every one of these shapes; the join keys, `maxspan` and the number of queries
+# are checked by Elasticsearch's LogicalPlanBuilder, and by ours.
+[[eql]]
+name = "sequences"
+refusals_only = true
+tokens = [
+  "sequence", "sample", "by a", "by a, b", "with maxspan=1m", "[any where true]", "![any where true]",
+  "with runs=2", "until", "| head 1", "| tail 1", "join",
+]
+length = 5

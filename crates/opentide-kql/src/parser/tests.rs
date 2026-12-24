@@ -73,7 +73,7 @@ snapshots! {
     op_summarize: "T | summarize hint.strategy = shuffle count(), c = dcount(a) by bin(t, 1h), k = b | summarize by x | summarize count()";
     op_join_lookup: "T | join kind = inner (U | project a) on $left.a == $right.a, b | join U on a | lookup kind=leftouter V on k";
     op_union_parse: "T | union withsource = S A, (B | take 1), f(\"a\") | parse Msg with \"id=\" id:long * \"x\" rest | parse-where Msg with * \"a\" b | parse-kv Msg";
-    op_take_top_sort: "T | take 5 | limit 3 | top 5 by a desc nulls last, b | count | sort by a asc nulls first, b | order a";
+    op_take_top_sort: "T | take 5 | limit 3 | top 5 by a desc nulls last | count | sort by a asc nulls first, b | order a";
     op_mv: "T | mv-expand kind = array a, b = c to typeof(int) limit 10 | mvexpand x | mv-apply e = a on (where e > 1 | take 2)";
     op_make_series: "T | make-series c = count() default = 0 on t from ago(1d) to now() step 1h by k | make-series s = sum(v) on t in range(a, b, 1h)";
     op_evaluate_distinct_render: "T | evaluate hint.distribution = single bag_unpack(x) | distinct a, b = c | distinct * | render timechart";
@@ -1137,6 +1137,29 @@ fn no_grammar_site_words_an_expected_error_itself() {
                 }
             }
         }
+    }
+}
+
+/// #4860: a set holds a value, and `top` takes one sort key. Every verdict here is Kusto 12.4.1's.
+#[test]
+fn an_empty_set_and_a_second_top_key_are_refused() {
+    for (query, accepted) in [
+        ("T | where a in (1)", true),
+        ("T | where a in ((U))", true),
+        ("T | where a in ()", false),
+        ("T | where a !in ()", false),
+        ("T | where a in~ ()", false),
+        ("T | where a has_any ()", false),
+        ("T | where a has_all ()", false),
+        ("T | where a in (1,)", false),
+        ("T | extend b = f()", true),
+        ("T | top 1 by a", true),
+        ("T | top 1 by a desc nulls last", true),
+        ("T | top 1 by a, b", false),
+        ("T | top 1 by a asc, b", false),
+        ("T | sort by a, b", true),
+    ] {
+        assert_eq!(errors(query).is_empty(), accepted, "{query}");
     }
 }
 
