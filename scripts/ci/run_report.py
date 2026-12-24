@@ -11,6 +11,8 @@ failed last time, or did not run last time. The new ones come first.
 - A run on another branch writes to its summary only, and exits 1 when a job failed.
 - With ``--partial-by-hand`` (a workflow whose inputs choose what runs), a pass started
   with Run workflow closes nothing: it may have run one target of fifty.
+- A schedule that runs other jobs (engine-fuzz.yml's Sunday) has a title of its own, or the
+  next night's pass would close its issue.
 
 An answer GitHub refuses to give is an error here (exit 2), never "nothing failed" or
 "no issue is open". The comparison alone is optional: without it the issue is still filed.

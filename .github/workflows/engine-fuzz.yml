@@ -492,7 +492,8 @@ jobs:
           retention-days: 90
 
   # A job that failed (a crash is `report`'s, and fails none): one issue, "Fuzzing CI
-  # failure". Run workflow may take one target of fifty, so its pass closes nothing.
+  # failure". Run workflow may take one target of fifty, so its pass closes nothing. Sunday's
+  # run has jobs no night has, so it has an issue of its own, which no night's pass closes.
   run-report:
     name: Report
     needs: [plan, engine, fuzz, merge, throughput, reach, report, history, history-report]
@@ -515,4 +516,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Open, update or close the workflow's issue
-        run: python3 scripts/ci/run_report.py --title "Fuzzing CI failure" --partial-by-hand
+        env:
+          TITLE: ${{ (inputs.mode == 'weekly' || github.event.schedule == '23 6 * * 0') && 'Weekly fuzzing CI failure' || 'Fuzzing CI failure' }}
+        run: python3 scripts/ci/run_report.py --title "${TITLE}" --partial-by-hand

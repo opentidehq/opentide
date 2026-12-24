@@ -588,7 +588,7 @@ def test_the_platform_e2e_tier_runs_three_platforms_in_containers_with_no_secret
 RUN_REPORTS = {
     "nightly.yml": ("report", "Nightly CI failure"),
     "mutants.yml": ("run-report", "Mutants CI failure"),
-    "engine-fuzz.yml": ("run-report", "Fuzzing CI failure"),
+    "engine-fuzz.yml": ("run-report", "${TITLE}"),
 }
 
 
@@ -610,6 +610,16 @@ def test_a_scheduled_workflow_ends_with_one_report_that_waits_for_every_job(name
         (triggers(load(WORKFLOWS / name))["workflow_dispatch"] or {}).get("inputs")
     )
     assert len({title for _, title in RUN_REPORTS.values()}) == len(RUN_REPORTS)
+
+
+def test_sundays_fuzzing_has_an_issue_no_nights_pass_closes() -> None:
+    workflow = load(WORKFLOWS / "engine-fuzz.yml")
+    sunday = triggers(workflow)["schedule"][1]["cron"]
+    [step] = [s for s in workflow["jobs"]["run-report"]["steps"] if "run" in s]
+    assert step["env"]["TITLE"] == (
+        f"${{{{ (inputs.mode == 'weekly' || github.event.schedule == '{sunday}') "
+        "&& 'Weekly fuzzing CI failure' || 'Fuzzing CI failure' }}"
+    )
 
 
 def test_the_nightlys_jobs_on_the_packages_run_whatever_else_failed() -> None:
