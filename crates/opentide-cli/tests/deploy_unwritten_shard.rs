@@ -534,7 +534,13 @@ impl Removal {
     fn write(self, ws: &Path, text: &dyn Fn(&str) -> String) {
         match self {
             Self::Status => write_rule(ws, &text("REMOVED")),
-            Self::Prune => std::fs::remove_file(ws.join("objects/rules/a.yaml")).unwrap(),
+            // Committed: a file the commit still holds is not retired (#4729).
+            // The target branch's tip stays where it is.
+            Self::Prune => {
+                std::fs::remove_file(ws.join("objects/rules/a.yaml")).unwrap();
+                git(ws, &["add", "-A"]);
+                git(ws, &["commit", "-q", "--allow-empty", "-m", "removed"]);
+            }
         }
     }
 }
