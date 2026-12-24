@@ -111,10 +111,10 @@ impl Stage {
     /// The names of the entries of folder `dir`, staged ones included,
     /// sorted.
     pub fn entries(&self, dir: &Path) -> Vec<String> {
-        let mut names: BTreeSet<String> = std::fs::read_dir(dir)
+        let mut names: BTreeSet<String> = opentide_workspace::fs::list(dir)
             .map(|entries| {
                 entries
-                    .filter_map(Result::ok)
+                    .into_iter()
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
                     .collect()
             })
@@ -329,7 +329,8 @@ impl Stage {
         for dir in std::mem::take(&mut self.rmdirs).into_iter().rev() {
             match std::fs::remove_dir(&dir) {
                 Ok(()) => {}
-                Err(_) if std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_some()) => {}
+                Err(_) if opentide_workspace::fs::list(&dir).is_ok_and(|held| !held.is_empty()) => {
+                }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(format!("{}: {error}", dir.display())),
             }
