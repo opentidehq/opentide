@@ -77,6 +77,6 @@ The nightly job writes the branch `opentide/exclusions-expired` again each run, 
 | `0` | `passed` | No target is stale, or every one was deployed again |
 | `1` | `stale` | Without `--rearm`: at least one target is stale (`exclusions_stale`) |
 | `1` | `rearm_failed` | At least one target is `failed` or `left` (`exclusions_rearm_failed`). The report is written |
-| `2` | `error` | Usage, configuration, or an unreadable record (`exclusions_record_unreadable`). Nothing is deployed |
+| `2` | `error` | Usage, configuration, or an unreadable record (`exclusion_state_unreadable`). Nothing is deployed |
 
 A rule deployed before opentide 1.6 has no record, so its exclusions are stale until its next deploy. The first `--rearm` deploys them all, and `max_changed_rules` may refuse it: run `opentide exclusions hygiene --rearm --allow-bulk` once by hand.

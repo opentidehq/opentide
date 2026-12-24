@@ -65,7 +65,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `verify_unreadable` | 1 | `deploy --strict`: a rule the run wrote could not be read back, and none was found different |
 | `exclusions_stale` | 1 | `exclusions hygiene` without `--rearm`: a tenant holds other exclusions than apply today ([exclusions](./exclusions.md#exit-codes)) |
 | `exclusions_rearm_failed` | 1 | `exclusions hygiene --rearm`: at least one target was not deployed again |
-| `exclusions_record_unreadable` | 2 | `exclusions hygiene`: a file of `.opentide/states/exclusions/` does not read, so nothing is judged |
+| `exclusion_state_unreadable` | 2 | `exclusions hygiene`, `exclusions list`: a file of `.opentide/states/exclusions/` does not read, so nothing is judged |
 | `drift_found` | 1 | `drift`: at least one object on a tenant differs from what the next deploy would send ([drift](./drift.md#exit-codes)); `--allow-drift` exits `0` |
 | `drift_incomplete` | 1 | `drift`: no drift was found, but some objects could not be read back; `drift fix`: some objects could not be read, so they were neither compared nor fixed |
 | `drift_unresolved` | 1 | `drift fix`: some findings had no direction, conflicted, held a value the repository cannot express, or are in a state 1.0 only reports ([drift fix](./drift.md#exit-codes)) |

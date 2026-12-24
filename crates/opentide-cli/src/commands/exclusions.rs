@@ -24,7 +24,7 @@ use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::Workspace;
 use opentide_workspace::state::exclusions::{Record, Source};
 
-use super::exclusions_hygiene::{self as hygiene_command, EXCLUSIONS_RECORD_UNREADABLE};
+use super::exclusions_hygiene as hygiene_command;
 use super::result::{ExitCode, Status};
 use super::{Block, ISSUES_FOUND, Report};
 use crate::env::Env;
@@ -839,8 +839,13 @@ fn listed(filters: &Filters, cx: &Context<'_>) -> Result<Report, Box<Report>> {
         )));
     }
     let (workspace, owned) = hygiene_command::open(LIST, cx.repo, cx.env, cx.cwd, cx.now)?;
-    let records = hygiene_command::records(workspace.root())
-        .map_err(|message| hygiene_command::refused(LIST, EXCLUSIONS_RECORD_UNREADABLE, message))?;
+    let records = hygiene_command::records(workspace.root()).map_err(|message| {
+        hygiene_command::refused(
+            LIST,
+            opentide_core::codes::EXCLUSION_STATE_UNREADABLE,
+            message,
+        )
+    })?;
     let mut warnings = Vec::new();
     let rows = entries(&workspace, &owned, &records, filters, &mut warnings);
     crate::app::release(workspace);

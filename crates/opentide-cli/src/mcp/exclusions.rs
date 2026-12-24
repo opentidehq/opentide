@@ -53,7 +53,12 @@ pub fn list(args: &Args, context: &Context<'_>) -> Result<Json, String> {
     };
     let records = match records(workspace.root()) {
         Ok(records) => records,
-        Err(message) => return Ok(failure("exclusions_record_unreadable", &message)),
+        Err(message) => {
+            return Ok(failure(
+                opentide_core::codes::EXCLUSION_STATE_UNREADABLE,
+                &message,
+            ));
+        }
     };
     let mut warnings = Vec::new();
     let rows = entries(&workspace, &owned, &records, &filters, &mut warnings);

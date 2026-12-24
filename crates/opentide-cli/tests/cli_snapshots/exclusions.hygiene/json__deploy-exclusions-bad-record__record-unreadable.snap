@@ -13,7 +13,7 @@ exit: 2
   "exit_code": 2,
   "failure": {
     "argument": null,
-    "code": "exclusions_record_unreadable",
+    "code": "exclusion_state_unreadable",
     "crash_log": null,
     "message": ".opentide/states/exclusions/00000000-0000-4000-8047-0000000000d1.json does not read: expected ident at line 1 column 2. Restore it from git, or delete it so that the next run re-arms its rule",
     "suggestion": null

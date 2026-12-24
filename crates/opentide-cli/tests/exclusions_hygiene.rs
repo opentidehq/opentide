@@ -425,7 +425,7 @@ fn a_record_that_does_not_read_is_an_error_and_nothing_is_rearmed() {
     assert_eq!(outcome(&report), status("error", ExitCode::Usage));
     assert_eq!(
         report.outcome.failure.as_ref().unwrap().code,
-        "exclusions_record_unreadable"
+        "exclusion_state_unreadable"
     );
     assert!(sent.lock().unwrap().is_empty());
 }

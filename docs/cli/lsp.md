@@ -69,7 +69,7 @@ A sync that changes a snapshot reaches open rules at once when the editor watche
 
 ### Exclusions
 
-The server checks each Sentinel and Defender query as it is deployed: once per distinct set of exclusions that apply to the block's tenants today, compiled as [`opentide deploy`](./deploy.md#exclusions) compiles them. A fault an exclusion causes is on that exclusion (on the block's query, linked to the entry, for one of `exclusions.toml`), an open `exclusions.toml` is checked against the rules it reaches, and the findings are the ones [`opentide validate`](./validate.md#exclusions) reports. An expired entry is greyed out. A code lens over the query counts the exclusions and variants, and `opentide/compiledExclusions` returns each variant.
+The server checks each query of a platform that compiles exclusions (the registry's `exclusions`) as it is deployed: once per distinct set of exclusions that apply to the block's tenants today, compiled as [`opentide deploy`](./deploy.md#exclusions) compiles them. A fault an exclusion causes is on that exclusion (on the block's query, linked to the entry, for one of `exclusions.toml`), an open `exclusions.toml` is checked against the rules it reaches, and the findings are the ones [`opentide validate`](./validate.md#exclusions) reports. An expired entry is greyed out. A code lens over the query counts the exclusions and variants, and `opentide/compiledExclusions` returns each variant.
 
 ### Splunk search macros
 

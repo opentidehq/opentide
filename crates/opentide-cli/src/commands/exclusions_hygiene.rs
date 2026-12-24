@@ -24,6 +24,7 @@ use opentide_compile::exclusions::{self as compiled, hygiene};
 use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Owned, dry_run, plan};
 use opentide_connectors::Registry;
+use opentide_core::codes::EXCLUSION_STATE_UNREADABLE;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
@@ -54,9 +55,6 @@ pub const ERROR: &str = "error";
 pub const EXCLUSIONS_STALE: &str = "exclusions_stale";
 /// `failure.code` of [`REARM_FAILED`].
 pub const EXCLUSIONS_REARM_FAILED: &str = "exclusions_rearm_failed";
-/// `failure.code` of a record that does not read.
-pub const EXCLUSIONS_RECORD_UNREADABLE: &str = "exclusions_record_unreadable";
-
 /// The first line of the Markdown report: the issue the pipeline keeps is found
 /// by it.
 pub const MARKER: &str = "<!-- opentide-exclusions -->";
@@ -790,7 +788,7 @@ fn judged(args: &Args, cx: &Context<'_>, registry: &Registry) -> Result<Report, 
     }
     let (workspace, owned) = open(COMMAND, cx.repo, cx.env, cx.cwd, cx.now)?;
     let records = records(workspace.root())
-        .map_err(|message| refused(COMMAND, EXCLUSIONS_RECORD_UNREADABLE, message))?;
+        .map_err(|message| refused(COMMAND, EXCLUSION_STATE_UNREADABLE, message))?;
     let mut warnings = Vec::new();
     let mut findings = Findings {
         targets: stale(&workspace, &owned, &records, &mut warnings),
