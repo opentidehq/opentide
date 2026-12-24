@@ -4,7 +4,9 @@ use crate::catalog::Catalog;
 use crate::catalog_model::{FunctionRow, ParamRow};
 use crate::syntax::SyntaxKind as K;
 use crate::{MAXSPAN_UNITS, cut, nav, parse_prepared};
-use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use opentide_core::{
+    CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
+};
 
 const SYNTAX_DOCS: &str = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax";
 
@@ -216,12 +218,12 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     if trimmed.is_empty() {
         let mut items: Vec<CompletionItem> = ["sequence", "sample"]
             .iter()
-            .map(|k| CompletionItem::new(*k, "keyword"))
+            .map(|k| CompletionItem::new(*k, CompletionKind::Keyword))
             .collect();
         items.extend(
             EVENT_CATEGORIES
                 .iter()
-                .map(|c| CompletionItem::new(*c, "type")),
+                .map(|c| CompletionItem::new(*c, CompletionKind::Type)),
         );
         return items;
     }
@@ -230,7 +232,7 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             .pipes
             .iter()
             .map(|p| {
-                CompletionItem::new(p.name.clone(), "command")
+                CompletionItem::new(p.name.clone(), CompletionKind::Command)
                     .with_detail(p.signature.clone())
                     .with_docs(p.docs.clone())
             })
@@ -239,20 +241,20 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
     if trimmed.ends_with('[') {
         return EVENT_CATEGORIES
             .iter()
-            .map(|c| CompletionItem::new(*c, "type"))
+            .map(|c| CompletionItem::new(*c, CompletionKind::Type))
             .collect();
     }
     if trimmed.ends_with("maxspan=") {
         return MAXSPAN_UNITS
             .iter()
-            .map(|(u, _)| CompletionItem::new(format!("1{u}"), "enum"))
+            .map(|(u, _)| CompletionItem::new(format!("1{u}"), CompletionKind::Enum))
             .collect();
     }
     let mut items: Vec<CompletionItem> = catalog
         .functions
         .iter()
         .map(|f| {
-            CompletionItem::new(f.name.clone(), "function")
+            CompletionItem::new(f.name.clone(), CompletionKind::Function)
                 .with_detail(f.signature.clone())
                 .with_docs(function_hover(f))
         })
@@ -261,12 +263,12 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
         "and", "or", "not", "in", "in~", "like", "like~", "regex", "regex~", "where", "by", "with",
         "until",
     ] {
-        items.push(CompletionItem::new(kw, "keyword"));
+        items.push(CompletionItem::new(kw, CompletionKind::Keyword));
     }
     items.extend(
         fields_in(source)
             .into_iter()
-            .map(|f| CompletionItem::new(f, "property")),
+            .map(|f| CompletionItem::new(f, CompletionKind::Property)),
     );
     items
 }

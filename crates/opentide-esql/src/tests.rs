@@ -71,7 +71,7 @@ use crate::embedded::InnerTokens;
 use crate::highlight::{self, highlight, highlight_leaves};
 use crate::syntax::SyntaxKind as K;
 use crate::{catalog, tree, version};
-use opentide_core::{ByteSpan, Diagnostic, Severity, codes, span_to_range};
+use opentide_core::{ByteSpan, CompletionKind, Diagnostic, Severity, codes, span_to_range};
 use opentide_highlight::HighlightSpec;
 use rowan::NodeOrToken;
 
@@ -1168,7 +1168,7 @@ fn highlight_hover_and_kinds_read_the_tree() {
     let q = "FROM docs\n| RERANK ON title | WHERE a.b == 1 | EVAL x = ";
     let columns: Vec<String> = completions(q, q.len())
         .into_iter()
-        .filter(|c| c.kind == "property")
+        .filter(|c| c.kind == CompletionKind::Property)
         .map(|c| c.label)
         .collect();
     assert_eq!(columns, ["a.b", "x"]);

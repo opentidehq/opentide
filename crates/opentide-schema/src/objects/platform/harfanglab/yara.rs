@@ -6,10 +6,10 @@
 //!   keywords (`opentide-analysis` tests them against the YARA catalog);
 //! - [`blank`], [`rule_headers`], [`signature_codes`]: the scan of a
 //!   signature;
-//! - [`derived_rule_name`], [`rule_name_problem`]: the rule name deploy
-//!   derives;
+//! - [`yara_name`], [`rule_name_problem`]: the rule name deploy writes, and
+//!   what libyara would refuse of the Tide rule `name`;
 //! - [`context_accepted`], [`file_context`], [`decomposed_context`], [`os_names`],
-//!   [`deployed_os`], [`deployed_signature`]:
+//!   [`deployed_signature`]:
 //!   what deploy sends;
 //! - [`block_codes`]: the named check `harfanglab_rule_shape`.
 
@@ -319,13 +319,66 @@ pub fn signature_codes(signature: Option<&str>) -> BTreeSet<&'static str> {
     found
 }
 
-/// The YARA rule name deploy derives from the Tide rule `name` (decomposed
-/// form): lowercased, spaces and `-` as `_`, any other character that is not
+/// The YARA rule name of a rule name: an identifier YARA accepts
+/// (`[a-z_][a-z0-9_]*`, never empty). ASCII letters are lowercased, every
+/// other character but an ASCII digit or `_` becomes an underscore, and
+/// `rule_` goes before a leading digit.
+///
+/// A name with a character outside ASCII (it would become an underscore, so
+/// `é` and `è` would be one identifier), with no letter or digit at all, or
+/// that is a YARA keyword (`rule`, `condition`), ends in `_` and the first eight hex digits of the rule's `uuid`, which is
+/// unique to the rule. An empty name is `rule_` and those digits.
+///
+/// Two ASCII names that differ only in punctuation or case (`a b`, `a-b`)
+/// still map to one identifier: a compile that holds both refuses them
+/// (`opentide-compile`'s `yara_name_clashes`, #3267), and no name is changed to avoid it.
+#[must_use]
+pub fn yara_name(name: &str, uuid: &str) -> String {
+    let mapped: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let plain = name.is_ascii()
+        && mapped.chars().any(|c| c.is_ascii_alphanumeric())
+        && !YARA_KEYWORDS.contains(&mapped.as_str());
+    let mut identifier = if mapped.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("rule_{mapped}")
+    } else {
+        mapped
+    };
+    if !plain {
+        let digits: String = uuid
+            .chars()
+            .filter(char::is_ascii_hexdigit)
+            .take(8)
+            .map(|digit| digit.to_ascii_lowercase())
+            .collect();
+        if !identifier.ends_with('_') && !identifier.is_empty() {
+            identifier.push('_');
+        }
+        identifier.push_str(&digits);
+        if identifier.starts_with(|c: char| c.is_ascii_digit()) {
+            identifier.insert_str(0, "rule_");
+        }
+        if identifier.is_empty() {
+            identifier.push_str("rule");
+        }
+    }
+    identifier
+}
+
+/// The characters of the Tide rule `name` the advice of [`rule_name_problem`] shows:
+/// lowercased, spaces and `-` as `_`, any other character that is not
 /// alphanumeric as `_`, and `rule_` before a leading digit. Non-ASCII
 /// letters count as alphanumeric and are kept, though libyara refuses them
 /// ([`rule_name_problem`]).
-#[must_use]
-pub fn derived_rule_name(name: &str) -> String {
+fn derived_rule_name(name: &str) -> String {
     let lowered = name.to_lowercase().replace([' ', '-'], "_");
     let mut derived: String = lowered
         .chars()
@@ -343,11 +396,13 @@ pub fn derived_rule_name(name: &str) -> String {
     derived
 }
 
-/// Why libyara refuses the rule name deploy derives from `name`, or `None`:
-/// a keyword, a character other than ASCII letters, digits and `_`, or more
-/// than 128 characters (`harfanglab_yara_rule_name`, harfanglab-1.0 1.3).
+/// Why libyara would refuse the rule name of `name`, or `None`: a keyword, or
+/// a character other than ASCII letters, digits and `_` (both of the name
+/// spelled with `_` for spaces and `-`), or a deployed name ([`yara_name`],
+/// with the rule's `uuid` digits where it takes them) over 128 characters
+/// (`harfanglab_yara_rule_name`, harfanglab-1.0 1.3).
 #[must_use]
-pub fn rule_name_problem(name: &str) -> Option<String> {
+pub fn rule_name_problem(name: &str, uuid: &str) -> Option<String> {
     let derived = derived_rule_name(name);
     if YARA_KEYWORDS.contains(&derived.as_str()) {
         return Some(format!(
@@ -373,7 +428,7 @@ pub fn rule_name_problem(name: &str) -> Option<String> {
             quote(&derived)
         ));
     }
-    let length = derived.chars().count();
+    let length = yara_name(name, uuid).chars().count();
     if length > MAX_IDENTIFIER {
         return Some(format!(
             "the YARA rule name derived from it is {length} characters long; libyara takes at \
@@ -484,12 +539,6 @@ pub fn os_names(os: Option<Node<'_>>) -> Vec<&str> {
         Some((_, Value::Seq(items))) => os_systems(items.iter().filter_map(|item| item.as_str())),
         _ => Vec::new(),
     }
-}
-
-/// The meta `os` line's value: the systems joined with commas (`Windows,Linux`).
-#[must_use]
-pub fn deployed_os(os: &[&str]) -> String {
-    os.join(",")
 }
 
 /// The lowest and highest numeric meta `score` (harfanglab-1.0 1.14).
@@ -951,8 +1000,6 @@ mod tests {
             decomposed_context(&contexts, &["Linux", "Windows"]),
             "memory,file.elf,file.pe"
         );
-        assert_eq!(deployed_os(&["Windows", "Linux"]), "Windows,Linux");
-        assert_eq!(deployed_os(&["MacOS"]), "MacOS");
         let names = |yaml: &str| {
             let document = crate::node::load(yaml).unwrap();
             os_names(document.root_node().unwrap().get("os"))
@@ -977,13 +1024,21 @@ mod tests {
         assert_eq!(derived_rule_name("2024 Loader"), "rule_2024_loader");
         assert_eq!(derived_rule_name("a/b"), "a_b");
         assert!(
-            rule_name_problem("Condition")
+            rule_name_problem("Condition", UUID)
                 .unwrap()
                 .contains("\"condition\"")
         );
-        assert!(rule_name_problem("Détection").unwrap().contains("\"é\""));
-        assert!(rule_name_problem(&"a".repeat(128)).is_none());
-        assert!(rule_name_problem(&"a".repeat(129)).unwrap().contains("129"));
+        assert!(
+            rule_name_problem("Détection", UUID)
+                .unwrap()
+                .contains("\"é\"")
+        );
+        assert!(rule_name_problem(&"a".repeat(128), UUID).is_none());
+        assert!(
+            rule_name_problem(&"a".repeat(129), UUID)
+                .unwrap()
+                .contains("129")
+        );
         assert_eq!(deployed_signature("a\r\nb\rc"), "a\nb\nc\n");
         assert_eq!(deployed_signature("a\n\n"), "a\n\n");
         assert!(context_accepted("file.pe,memory"));
@@ -1128,5 +1183,48 @@ mod tests {
             advisories("// é\nrule c { meta: context = \"\\é\" }").len(),
             1
         );
+    }
+
+    #[test]
+    fn yara_names_are_identifiers() {
+        assert_eq!(
+            yara_name("HarfangLab YARA-Loader", UUID),
+            "harfanglab_yara_loader"
+        );
+        assert_eq!(yara_name("3 Rule: x", UUID), "rule_3_rule__x");
+    }
+
+    const UUID: &str = "0a1b2c3d-0000-4000-8000-000000000001";
+
+    /// An identifier YARA accepts: `[a-z_][a-z0-9_]*`.
+    fn is_identifier(text: &str) -> bool {
+        text.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+            && text
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    }
+
+    /// #2952: a name with a character outside ASCII, an empty name, and a
+    /// name of punctuation alone give an identifier YARA accepts, and two
+    /// rules whose names differ in such a character do not share one.
+    #[test]
+    fn yara_names_are_ascii_never_empty_and_apart() {
+        for name in ["é", "", "!!!", "日本語", "Détection été", "_", "123", "1é"] {
+            let identifier = yara_name(name, UUID);
+            assert!(is_identifier(&identifier), "{name:?} gave {identifier:?}");
+        }
+        assert_eq!(yara_name("", UUID), "rule_0a1b2c3d");
+        assert_eq!(yara_name("é", UUID), "_0a1b2c3d");
+        assert_eq!(yara_name("Détection", UUID), "d_tection_0a1b2c3d");
+        let other = "0f0f0f0f-0000-4000-8000-000000000002";
+        assert_ne!(yara_name("é", UUID), yara_name("è", other));
+        // A keyword is no rule name; a malformed UUID gives no capital.
+        assert_eq!(yara_name("rule", UUID), "rule_0a1b2c3d");
+        assert_eq!(yara_name("Condition", UUID), "condition_0a1b2c3d");
+        assert_eq!(yara_name("rules", UUID), "rules");
+        assert_eq!(yara_name("é", "NOT-A-UUID"), "_ad");
+        // A rule without a UUID still gets an identifier.
+        assert_eq!(yara_name("", ""), "rule");
+        assert_eq!(yara_name("é", ""), "_");
     }
 }

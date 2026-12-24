@@ -144,6 +144,7 @@ Every artifact (the Release's assets, the wheels and sdist, the `.crate` files, 
 | `release_candidate: N` | a public candidate, `vX.Y.Z-rc.N`, from `development` (refused elsewhere) |
 | `release_candidate: N` with `dry_run: true` | a rehearsal of `vX.Y.Z-rc.N`, from any branch, publishing nothing |
 | `dry_run: true` | a rehearsal of the workspace version, from any branch |
+| `release_branch: release/X.Y.Z` | that patch, from its branch: cut from `vX.Y.(Z-1)`, with the fixes and their notes, while `development` holds the next version's work. Run on `development`. With `dry_run`, a rehearsal |
 | `checkout_ref: vX.Y.Z` | resume that release (or that `vX.Y.Z-rc.N` candidate) |
 
 ### The antivirus gate

@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::session::{path_key, workspace_path};
 
 /// The disk as the server reads it between two messages that may say it
-/// changed: what a folder lists and what a file holds, read once and kept
+/// changed: what a folder lists, what a file holds and where a path leads
+/// (its links resolved, a call a folder of the path), read once and kept
 /// until [`forget`](Self::forget), which the session calls at the start and
 /// the end of each batch and before each notification
 /// (`Session::forget_disk`). The server's walk of a root's object files
@@ -52,6 +53,8 @@ struct Seen {
     generation: u64,
     listings: HashMap<PathBuf, Vec<DirEntry>>,
     files: HashMap<PathBuf, Vec<u8>>,
+    /// Where each path leads, its links resolved.
+    resolved: HashMap<PathBuf, PathBuf>,
 }
 
 impl Disk {
@@ -69,6 +72,7 @@ impl Disk {
         seen.generation += 1;
         seen.listings.clear();
         seen.files.clear();
+        seen.resolved.clear();
     }
 
     fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
@@ -114,7 +118,12 @@ impl FileSystem for Disk {
     }
 
     fn resolve(&self, path: &Path) -> PathBuf {
-        self.os.resolve(path)
+        self.once(
+            |seen| &mut seen.resolved,
+            path,
+            || Ok(self.os.resolve(path)),
+        )
+        .unwrap_or_else(|_| path.to_path_buf())
     }
 }
 
@@ -1874,6 +1883,7 @@ mod tests {
         inner: MemoryFs,
         listings: std::sync::atomic::AtomicUsize,
         reads: std::sync::atomic::AtomicUsize,
+        resolves: std::sync::atomic::AtomicUsize,
         during_listing: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     }
 
@@ -1904,6 +1914,9 @@ mod tests {
         }
 
         fn resolve(&self, path: &Path) -> PathBuf {
+            self.0
+                .resolves
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.0.inner.resolve(path)
         }
     }
@@ -1915,9 +1928,10 @@ mod tests {
         )
     }
 
-    /// #1767: what a folder lists and a file holds is read from the disk once
-    /// until the session forgets it, and read again after: a file changed on
-    /// disk meanwhile is then seen as it is.
+    /// #1767, #4816: what a folder lists, what a file holds and where a path
+    /// leads is read from the disk once until the session forgets it, and
+    /// read again after: a file changed on disk meanwhile is then seen as it
+    /// is.
     #[test]
     fn the_disk_is_read_once_until_it_is_forgotten() {
         let counting = Arc::new(Counting::default());
@@ -1928,8 +1942,11 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(disk.read_dir(folder).unwrap().len(), 1);
             assert_eq!(disk.read(file).unwrap(), b"name: a\n");
+            assert_eq!(disk.resolve(file), file);
         }
+        let resolves = || counting.resolves.load(std::sync::atomic::Ordering::SeqCst);
         assert_eq!(counts(&counting), (1, 1));
+        assert_eq!(resolves(), 1);
         // What is not there is asked again each time: nothing is kept of it.
         assert!(disk.read(Path::new("/w/objects/rules/none.yaml")).is_err());
         assert!(disk.read(Path::new("/w/objects/rules/none.yaml")).is_err());
@@ -1943,6 +1960,8 @@ mod tests {
         assert_eq!(disk.read(file).unwrap(), b"name: a\n");
         assert_eq!(disk.read_dir(folder).unwrap().len(), 1);
         disk.forget();
+        assert_eq!(disk.resolve(file), file);
+        assert_eq!(resolves(), 2);
         assert_eq!(disk.read(file).unwrap(), b"name: b\n");
         assert_eq!(disk.read_dir(folder).unwrap().len(), 2);
         assert_eq!(counts(&counting), (2, 4));
@@ -3189,38 +3208,40 @@ mod tests {
             std::fs::write(file, "name: x\n").unwrap();
         }
         let mut kept = RootChecks::default();
+        // The session forgets the disk before each message that may say it changed.
+        let names_another = |kept: &RootChecks, path: &Path| {
+            kept.disk().forget();
+            kept.names_another_file(path)
+        };
         let open = |kept: &mut RootChecks| {
             kept.set_buffers([(path.clone(), "name: y\n".to_string())].into());
         };
         // Nothing is open: nothing stands in place of anything.
-        assert!(!kept.names_another_file(&path));
+        assert!(!names_another(&kept, &path));
         open(&mut kept);
-        assert!(!kept.names_another_file(&path), "a file, as it was");
+        assert!(!names_another(&kept, &path), "a file, as it was");
         std::fs::write(&path, "name: saved\n").unwrap();
-        assert!(!kept.names_another_file(&path), "saved");
+        assert!(!names_another(&kept, &path), "saved");
         let link = |to: &Path| {
             std::fs::remove_file(&path).unwrap();
             std::os::unix::fs::symlink(to, &path).unwrap();
         };
         link(&one);
-        assert!(kept.names_another_file(&path), "it became a link");
+        assert!(names_another(&kept, &path), "it became a link");
         open(&mut kept);
         kept.set_buffers([(path.clone(), "name: z\n".to_string())].into());
-        assert!(!kept.names_another_file(&path), "put in place of that file");
-        assert!(
-            !kept.names_another_file(&one),
-            "a link's target is the file"
-        );
+        assert!(!names_another(&kept, &path), "put in place of that file");
+        assert!(!names_another(&kept, &one), "a link's target is the file");
         link(&two);
         assert!(
-            kept.names_another_file(&path),
+            names_another(&kept, &path),
             "the link was pointed elsewhere"
         );
         kept.set_buffers([(path.clone(), "name: w\n".to_string())].into());
-        assert!(!kept.names_another_file(&path));
+        assert!(!names_another(&kept, &path));
         std::fs::remove_file(&path).unwrap();
         std::fs::write(&path, "name: again\n").unwrap();
-        assert!(kept.names_another_file(&path), "it is a file again");
+        assert!(names_another(&kept, &path), "it is a file again");
         let _ = std::fs::remove_dir_all(&root);
     }
 

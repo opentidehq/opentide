@@ -14,8 +14,8 @@
 //! The block is read from the text around the cursor, line by line, so
 //! completion works while the YAML being typed does not parse.
 
-use opentide_core::CompletionItem;
 use opentide_core::tree::Value;
+use opentide_core::{CompletionItem, CompletionKind};
 use opentide_schema::objects::platform::bitdefender::checks::{
     RELATIONS, SEVERITIES, action_allowed,
 };
@@ -409,7 +409,7 @@ fn key_items(keys: &[(&str, &str, &str)], existing: &dyn Fn(&str) -> bool) -> Ve
     keys.iter()
         .filter(|(key, _, _)| !existing(key))
         .map(|(key, detail, doc)| {
-            CompletionItem::new(*key, "property")
+            CompletionItem::new(*key, CompletionKind::Property)
                 .with_detail(*detail)
                 .with_docs(*doc)
         })
@@ -523,7 +523,7 @@ fn key_completions(
             .iter()
             .filter(|(action, _)| !existing(action) && action_allowed_here(action, source))
             .map(|(action, doc)| {
-                CompletionItem::new(*action, "property")
+                CompletionItem::new(*action, CompletionKind::Property)
                     .with_detail("automatic action")
                     .with_docs(*doc)
             })
@@ -531,7 +531,10 @@ fn key_completions(
         ["actions", "kill_process" | "quarantine"] => STEP_KEYS
             .iter()
             .filter(|key| !existing(key))
-            .map(|key| CompletionItem::new(*key, "property").with_detail("boolean · default false"))
+            .map(|key| {
+                CompletionItem::new(*key, CompletionKind::Property)
+                    .with_detail("boolean · default false")
+            })
             .collect(),
         _ => return None,
     };
@@ -558,7 +561,7 @@ fn value_completions(
             .iter()
             .filter(|target| target.detection)
             .map(|target| {
-                CompletionItem::new(target.name.clone(), "enum")
+                CompletionItem::new(target.name.clone(), CompletionKind::Enum)
                     .with_detail("GravityZone detection target")
                     .with_docs(target_markdown(catalogue, target))
             })
@@ -575,7 +578,7 @@ fn value_completions(
                     })
                 })
                 .map(|field| {
-                    CompletionItem::new(field.name.clone(), "field")
+                    CompletionItem::new(field.name.clone(), CompletionKind::Field)
                         .with_detail(format!(
                             "{} · {}",
                             field.label,
@@ -593,7 +596,7 @@ fn value_completions(
             row.values
                 .iter()
                 .map(|value| {
-                    CompletionItem::new(value.name.clone(), "enum")
+                    CompletionItem::new(value.name.clone(), CompletionKind::Enum)
                         .with_detail(format!(
                             "{} · {}",
                             row.name,
@@ -606,14 +609,17 @@ fn value_completions(
         ["severity"] => SEVERITIES
             .iter()
             .map(|severity| {
-                CompletionItem::new(*severity, "enum").with_detail("GravityZone severity")
+                CompletionItem::new(*severity, CompletionKind::Enum)
+                    .with_detail("GravityZone severity")
             })
             .collect(),
         ["actions", "antimalware_scan"] => SCAN_TYPES
             .iter()
-            .map(|scan| CompletionItem::new(*scan, "enum").with_detail("scan type"))
+            .map(|scan| CompletionItem::new(*scan, CompletionKind::Enum).with_detail("scan type"))
             .collect(),
-        ["actions", _] => vec![CompletionItem::new("true", "enum").with_detail("boolean")],
+        ["actions", _] => {
+            vec![CompletionItem::new("true", CompletionKind::Enum).with_detail("boolean")]
+        }
         _ => return None,
     };
     Some(
@@ -637,7 +643,7 @@ fn criterion_keys(
     let mut items = Vec::new();
     if !existing("field") {
         items.push(
-            CompletionItem::new("field", "property")
+            CompletionItem::new("field", CompletionKind::Property)
                 .with_detail("string · required")
                 .with_docs(
                     "The GravityZone field API name (`Process.CommandLine`), from the criteria \
@@ -656,7 +662,7 @@ fn criterion_keys(
             continue;
         }
         items.push(
-            CompletionItem::new(relation, "property")
+            CompletionItem::new(relation, CompletionKind::Property)
                 .with_detail("relation")
                 .with_docs(doc),
         );

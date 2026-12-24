@@ -19,7 +19,7 @@
 use crate::check::Cx;
 use crate::graylog::MESSAGE_FIELDS;
 use crate::tree::Node;
-use opentide_core::{ByteSpan, CompletionItem, Diagnostic, codes};
+use opentide_core::{ByteSpan, CompletionItem, CompletionKind, Diagnostic, codes};
 use serde::Deserialize;
 use std::sync::OnceLock;
 
@@ -350,7 +350,7 @@ pub fn completions() -> Vec<CompletionItem> {
     let mut items: Vec<CompletionItem> = declared
         .iter()
         .map(|f| {
-            CompletionItem::new(f.name.clone(), "property")
+            CompletionItem::new(f.name.clone(), CompletionKind::Property)
                 .with_detail(f.kind.as_ref().map_or_else(
                     || "visibility.toml".to_string(),
                     |kind| format!("{kind} (visibility.toml)"),
@@ -363,7 +363,7 @@ pub fn completions() -> Vec<CompletionItem> {
             .iter()
             .filter(|f| !declared.iter().any(|d| d.name == f.name))
             .map(|f| {
-                CompletionItem::new(f.name.clone(), "property")
+                CompletionItem::new(f.name.clone(), CompletionKind::Property)
                     .with_detail(format!("{} (Graylog Schema)", f.kind))
                     .with_docs(markdown(f))
             }),

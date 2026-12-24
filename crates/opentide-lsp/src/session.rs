@@ -12,7 +12,7 @@ use lsp_server::{Message, Notification, ReqQueue, Response};
 use opentide_analysis::{
     AnalyzeRequest, AnalyzeResponse, IndexedObject, SysdigPolicy, SysdigTenantPolicies,
     VISIBILITY_CONFIGURATION, WorkspaceHost, analyze, install_visibility, is_configuration_path,
-    place_configuration_issues,
+    place_configuration_issues, tide_diagnostics,
 };
 use opentide_core::LanguageId;
 use rayon::prelude::*;
@@ -615,6 +615,10 @@ pub(crate) struct AnsweredPull {
     pub result: Vec<u8>,
 }
 
+/// The workspace's parse of each object file, by [`path_key`]
+/// ([`RootChecks::parses_under`]).
+type Parses = HashMap<String, Arc<opentide_schema::node::Document>>;
+
 /// An object file on disk: its path and text, indexed on first use (the
 /// first request that reads the editor's index: a hover, a completion, the
 /// catalog, an Elastic rule's advisories), not when it is read.
@@ -690,14 +694,25 @@ impl DiskFile {
         parsed_here: &AtomicUsize,
     ) -> Option<&IndexedObject> {
         self.indexed
-            .get_or_init(|| match parsed.filter(|doc| doc.source() == self.text) {
+            .get_or_init(|| match self.parse_of(parsed, parsed_here) {
                 Some(document) => crate::index::index_document(&self.path, document),
-                None => {
-                    parsed_here.fetch_add(1, Ordering::Relaxed);
-                    crate::index::index_text(&self.path, &self.text)
-                }
+                None => crate::index::index_text(&self.path, &self.text),
             })
             .as_ref()
+    }
+
+    /// `parsed`, the workspace's parse of the file, when it is of this text;
+    /// else the caller parses the text itself, and `parsed_here` counts it.
+    fn parse_of<'d>(
+        &self,
+        parsed: Option<&'d Arc<opentide_schema::node::Document>>,
+        parsed_here: &AtomicUsize,
+    ) -> Option<&'d Arc<opentide_schema::node::Document>> {
+        let held = parsed.filter(|document| document.source() == self.text);
+        if held.is_none() {
+            parsed_here.fetch_add(1, Ordering::Relaxed);
+        }
+        held
     }
 
     /// Its index entry, once indexed.
@@ -814,10 +829,7 @@ impl DiskObjects {
     /// workspace's parse of each (`parses`, by [`path_key`], read only when
     /// a file needs it): every object file of the root, on the first
     /// request that reads the editor's index.
-    fn index_pending(
-        &self,
-        parses: &dyn Fn() -> HashMap<String, Arc<opentide_schema::node::Document>>,
-    ) -> &BTreeMap<String, DiskFile> {
+    fn index_pending(&self, parses: &dyn Fn() -> Arc<Parses>) -> &BTreeMap<String, DiskFile> {
         let pending = |file: &DiskFile| file.indexed.get().is_none();
         if !self.files.values().any(pending) {
             return &self.files;
@@ -1512,21 +1524,6 @@ impl WorkspaceHost for ClosedHost {
     }
 }
 
-/// What the engine's analysis finds in the object file at `path`, which `text`
-/// is the text of.
-fn closed_diagnostics(
-    host: &dyn WorkspaceHost,
-    path: &str,
-    text: &str,
-) -> Arc<Vec<opentide_core::Diagnostic>> {
-    let request = AnalyzeRequest {
-        uri: path.to_string(),
-        language: LanguageId::TideYaml,
-        text: text.to_string(),
-    };
-    Arc::new(analyze(host, request).diagnostics)
-}
-
 impl SessionHost<'_> {
     /// `f` of the text [`document`](WorkspaceHost::document) returns for
     /// `uri`, read where it is kept rather than copied (#1944): the open
@@ -1664,7 +1661,7 @@ impl SessionHost<'_> {
         let parses = || {
             root.checks
                 .try_borrow()
-                .map(|checks| checks.parses_under(&root.path))
+                .map(|checks| Arc::new(checks.parses_under(&root.path)))
                 .unwrap_or_default()
         };
         let digested = &session.digested_objects;
@@ -2606,11 +2603,15 @@ impl Session {
         // A client that does not watch files is not told what changed on
         // disk: nothing is kept for it.
         let keeps = self.caps.watch_files;
+        // Named once for the index and the analyses, when either needs them.
+        let held: std::cell::OnceCell<Arc<Parses>> = std::cell::OnceCell::new();
         let parses = || {
-            r.checks
-                .try_borrow()
-                .map(|checks| checks.parses_under(&r.path))
-                .unwrap_or_default()
+            Arc::clone(held.get_or_init(|| {
+                r.checks
+                    .try_borrow()
+                    .map(|checks| Arc::new(checks.parses_under(&r.path)))
+                    .unwrap_or_default()
+            }))
         };
         let disk = r.disk.borrow();
         let _span = crate::timing::Span::new("workspace/diagnostic: files");
@@ -2629,7 +2630,7 @@ impl Session {
         if only.is_none()
             && let Some(files) = files
         {
-            self.analyse_closed(files, epoch, open, host);
+            self.analyse_closed(&disk, files, epoch, open, host, &parses);
         }
         for file in files.into_iter().flat_map(BTreeMap::values) {
             self.files_visited.set(self.files_visited.get() + 1);
@@ -2701,26 +2702,29 @@ impl Session {
     }
 
     /// Makes and keeps the analysis of each closed file of `files` that has
-    /// none for `epoch`, on every core: after a start, or a change of the
+    /// none for `epoch`, on every core and from the workspace's parse of it
+    /// (`parses`): after a start, or a change of the
     /// configuration, most of what a workspace pull costs. It stops between
     /// two batches when the pull is to yield, and what it kept is not made
     /// again. A client that does not watch files has nothing kept for it:
     /// its files are analysed as the pull visits them.
     fn analyse_closed(
         &self,
+        disk: &DiskObjects,
         files: &BTreeMap<String, DiskFile>,
         epoch: u64,
         open: &BTreeSet<String>,
         host: &dyn WorkspaceHost,
+        parses: &dyn Fn() -> Arc<Parses>,
     ) {
         /// Files between two looks at the input: a few milliseconds' work.
         const BATCH: usize = 64;
         if !self.caps.watch_files {
             return;
         }
-        let pending: Vec<&DiskFile> = files
-            .values()
-            .filter(|file| {
+        let pending: Vec<(&String, &DiskFile)> = files
+            .iter()
+            .filter(|(_, file)| {
                 file.entry()
                     .is_some_and(|object| !open.contains(&path_key(&object.path)))
                     && file.cached_analysis(epoch).is_none()
@@ -2731,12 +2735,15 @@ impl Session {
         }
         let _span = crate::timing::Span::new("workspace/diagnostic: analyses");
         let shared = ClosedHost::of(host);
+        let parses = parses();
         for batch in pending.chunks(BATCH) {
             if self.should_yield() {
                 return;
             }
-            batch.par_iter().for_each(|file| {
-                file.keep_analysis(epoch, closed_diagnostics(&shared, &file.path, &file.text));
+            batch.par_iter().for_each(|(key, file)| {
+                let document = file.parse_of(parses.get(*key), &disk.parsed_here);
+                let found = tide_diagnostics(&shared, &file.text, document.map(Arc::as_ref));
+                file.keep_analysis(epoch, Arc::new(found));
             });
             let analysed = u64::try_from(batch.len()).unwrap_or(u64::MAX);
             self.closed_analyses
@@ -3219,7 +3226,7 @@ impl Session {
             return found;
         }
         self.closed_analyses.set(self.closed_analyses.get() + 1);
-        let found = closed_diagnostics(host, path, text);
+        let found = Arc::new(tide_diagnostics(host, text, None));
         if keeps
             && let Some(r) = self.roots.get(root)
             && let Some(file) = r.disk.borrow().files.get(&key).filter(|f| f.text == text)
@@ -4276,10 +4283,10 @@ mod tests {
         // The workspace parsed the rule: the index reads that parse, and
         // parses only the other file itself.
         let parses = || {
-            HashMap::from([(
+            Arc::new(HashMap::from([(
                 path_key(&path),
                 Arc::new(opentide_schema::node::load(rule).unwrap()),
-            )])
+            )]))
         };
         let indexed: Vec<_> = disk
             .index_pending(&parses)
@@ -4341,7 +4348,7 @@ mod tests {
                 .map(|file| file.text.clone())
         };
         let index_all = |disk: &DiskObjects| {
-            disk.index_pending(&HashMap::new);
+            disk.index_pending(&Arc::default);
         };
         let indexed = |disk: &DiskObjects, path: &std::path::Path| {
             disk.files[&path_key(&path.display().to_string())]

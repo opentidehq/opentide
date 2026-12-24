@@ -36,6 +36,9 @@ of them may depend on it.
   `IndexMap`, in the document's order.
 - A model that Python wraps, or a new type a field holds, is a row of `xtask/src/pymodels.rs`. Then
   run `cargo xtask codegen` and `cargo xtask stubs`.
+- `objects/platform/harfanglab/document` is the one builder of the Sigma and YARA documents
+  HarfangLab's deploy sends: `opentide-compile` writes it into a `String`, `opentide-analysis`
+  into a source map. A change to either document is made there, never in a host.
 - No Pydantic word in the engine (`xtask/tests/engine_vocabulary.rs`). An error is named by
   `ErrorKind::name()`. The Python SDK's names are mapped in one table,
   `bindings/python/src/models/error_types.rs`: a new code is a new arm there.

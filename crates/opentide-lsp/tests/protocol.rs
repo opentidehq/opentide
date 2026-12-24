@@ -1486,6 +1486,9 @@ fn a_workspace_pull_analyses_each_closed_file_once() {
     // The rule is the one closed file; the objective is open.
     assert_eq!(pull(&mut lsp), 1);
     assert_eq!(closed_analyses(&mut lsp), 1);
+    // Indexed and analysed from the workspace's parse: not parsed again (#4816).
+    let parsed = lsp.request("opentide/__stats", Value::Null)["result"]["editorParsed"].clone();
+    assert_eq!(parsed, 0, "the pull parsed a file the workspace had parsed");
     assert_eq!(pull(&mut lsp), 1);
     assert_eq!(
         closed_analyses(&mut lsp),

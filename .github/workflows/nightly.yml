@@ -66,7 +66,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
-          tools: cargo-nextest@0.9.148
+          tools: cargo-nextest@0.9.154
       # The cli_snapshots cases, and generate_goldens' inflight tests on the
       # `tide-corpus-folders` fixture, stop on macOS's default
       # (case-insensitive) volume. A small case-sensitive volume, at a short
@@ -477,7 +477,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
-          tools: cargo-nextest@0.9.148
+          tools: cargo-nextest@0.9.154
       - name: The anchor holds the workspace's features
         run: python3 scripts/ci/anchor_drift.py
       - name: opentide-analysis without its queries feature
