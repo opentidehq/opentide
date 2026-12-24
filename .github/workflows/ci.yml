@@ -486,7 +486,7 @@ jobs:
         id: sccache
         uses: ./.github/actions/rust-setup
         with:
-          tools: sccache@0.19.0,cargo-nextest@0.9.148
+          tools: sccache@0.19.0,cargo-nextest@0.9.154
           cache: build-v6
 
       - name: Install mold and strace
