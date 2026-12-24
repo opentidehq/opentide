@@ -38,6 +38,10 @@ pub struct RootOptions {
     pub ceilings: Vec<PathBuf>,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "reads for `RootOptions::from_env`"
+)]
 fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())
@@ -53,6 +57,10 @@ impl RootOptions {
     /// # Errors
     ///
     /// The working directory cannot be read.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the caller asks for the process's options"
+    )]
     pub fn from_env(repo: Option<PathBuf>) -> std::io::Result<Self> {
         let fs = crate::fs::OsFs;
         Ok(Self {

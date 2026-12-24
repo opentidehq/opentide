@@ -28,6 +28,7 @@
 //! `connectors` feature, and `plugins` for the plugin host).
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 use opentide_schema::platforms::PlatformId;
 
