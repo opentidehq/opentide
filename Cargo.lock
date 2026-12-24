@@ -3603,7 +3603,7 @@ dependencies = [
  "opentide-analysis",
  "opentide-core",
  "opentide-schema",
- "parking_lot 0.12.5",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "regex-automata",
  "rustix",

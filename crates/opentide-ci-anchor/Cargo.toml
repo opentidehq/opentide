@@ -50,7 +50,7 @@ libc = { version = "0.2", features = ["extra_traits"] }
 mio = "1"
 num-bigint = "0.4"
 num-integer = "0.1"
-parking_lot = "0.12"
+parking_lot = "0.13"
 percent-encoding.workspace = true
 regex-automata = "0.4"
 rustix = { workspace = true, features = ["process", "pty", "stdio", "termios", "time"] }
