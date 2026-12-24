@@ -2,6 +2,8 @@
 //!
 //! A finding underlines what is wrong, which is not always what a fix
 //! replaces.
+//!
+//! Verus: pending #4735
 
 use opentide_core::{Range, codes, offset_to_position, position_to_offset};
 
