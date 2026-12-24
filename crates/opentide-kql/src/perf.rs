@@ -478,7 +478,7 @@ fn reads_made_column(filter: ByteSpan, expr: ByteSpan, columns: &Columns<'_>) ->
     })
 }
 
-fn is_filter(kind: &str) -> bool {
+pub(crate) fn is_filter(kind: &str) -> bool {
     matches!(kind, "where_operator" | "filter_operator")
 }
 

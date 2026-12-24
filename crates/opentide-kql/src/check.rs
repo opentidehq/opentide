@@ -348,8 +348,6 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
             continue;
         };
         let mut ops = Vec::new();
-        let mut before_filter = Vec::new();
-        let mut late = None;
         for op in operators {
             let kind = op.syntax().kind();
             if ops.is_empty()
@@ -371,20 +369,23 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
                 span: at,
                 ordered: ordered.get(next).is_some_and(|call| call.start < at.end),
             });
-            if late.is_none() {
-                if matches!(kind, K::WHERE_OPERATOR | K::FILTER_OPERATOR) {
-                    late = Some(op);
-                } else {
-                    before_filter.push(op);
-                }
-            }
         }
         // Read only for a filter that is late: most queries have none.
-        let late = late
-            .filter(|_| place.of_source() && !before_filter.is_empty())
-            .map(|filter| perf::Late {
-                reads: perf::Reads::of(filter.syntax()),
-                passes: before_filter.iter().map(perf::Passes::of).collect(),
+        let late = ops
+            .iter()
+            .position(|op| perf::is_filter(op.kind))
+            .filter(|at| *at > 0 && place.of_source())
+            .and_then(|at| {
+                let mut again =
+                    opentide_parse::ast::support::children::<ast::TabularOperator>(node);
+                Some(perf::Late {
+                    passes: again
+                        .by_ref()
+                        .take(at)
+                        .map(|op| perf::Passes::of(&op))
+                        .collect(),
+                    reads: perf::Reads::of(again.next()?.syntax()),
+                })
             });
         out.push(perf::Pipeline {
             span: span(node),
