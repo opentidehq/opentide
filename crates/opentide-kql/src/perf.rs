@@ -223,9 +223,11 @@ fn warn_pipeline(
         && !is_filter(first.kind)
         && let Some(late) = ops
             .iter()
-            .take_while(|op| !picks_rows(op.kind))
+            // Past an operator that reads the rows' order (`extend n =
+            // row_number()`), a filter would change what it gives.
+            .take_while(|op| !picks_rows(op.kind) && !op.ordered)
             .find(|op| is_filter(op.kind))
-            .filter(|late| !late.ordered && !reads_made_column(late.span, expr, columns))
+            .filter(|late| !reads_made_column(late.span, expr, columns))
     {
         let keyword = if late.kind == "filter_operator" {
             "filter"

@@ -160,6 +160,8 @@ fn a_filter_on_the_rows_order_is_not_moved() {
         "sort by TimeGenerated asc | where EventID == 4625 and prev(EventID) == 4624",
         "sort by TimeGenerated asc | where next(EventID) == 4624",
         "sort by TimeGenerated asc | where row_number() == 1",
+        "sort by TimeGenerated asc | extend p = prev(EventID) | where EventID == 4625 | where p == 4624",
+        "serialize n = row_number() | where EventID == 4625",
         "sort by TimeGenerated asc | where row_cumsum(EventID) > 1",
         "sort by TimeGenerated asc | scan with (step s: EventID == 1;) | where EventID == 1",
     ] {
@@ -168,9 +170,9 @@ fn a_filter_on_the_rows_order_is_not_moved() {
             assert_eq!(found(&query), [], "{query}");
         }
     }
-    // The call has to be the filter's own.
+    // A call after the filter reads the rows it left.
     let query =
-        "SecurityEvent | extend n = row_number() | where EventID == 1 | extend m = prev(EventID)";
+        "SecurityEvent | sort by TimeGenerated asc | where EventID == 1 | extend m = prev(EventID)";
     assert_eq!(found(query).len(), 1);
 }
 

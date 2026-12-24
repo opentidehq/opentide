@@ -49,17 +49,29 @@ fn commands(query: &SyntaxNode) -> Vec<SyntaxNode> {
         .collect()
 }
 
+/// What a source command reads.
+struct Sources {
+    indices: Vec<(String, ByteSpan)>,
+    subquery: bool,
+}
+
 /// Every index name or pattern the source command of `query` (or of a
-/// subquery) reads, as written (`remote:logs-*::data`), with its span. `None`
-/// when it does not start with `FROM` or `TS`, or reads a subquery.
-fn sources(query: &SyntaxNode, source: &str) -> Option<Vec<(String, ByteSpan)>> {
+/// subquery) reads itself, as written (`remote:logs-*::data`), with its span,
+/// and whether it reads a subquery beside them. `None` when it does not start
+/// with `FROM` or `TS`, or reads neither.
+fn sources(query: &SyntaxNode, source: &str) -> Option<Sources> {
     let command = commands(query).into_iter().next()?;
     if !matches!(command.kind(), K::FROM_COMMAND | K::TS_COMMAND) {
         return None;
     }
     let mut out = Vec::new();
-    // Every node but the metadata is an index.
+    let mut subquery = false;
+    // Every node but the metadata is an index or a subquery.
     for (_, index) in nodes(&parts(&command)).filter(|(_, n)| n.kind() != K::METADATA) {
+        if index.kind() == K::SOURCE_SUBQUERY {
+            subquery = true;
+            continue;
+        }
         if index.kind() != K::INDEX_PATTERN {
             return None;
         }
@@ -79,7 +91,10 @@ fn sources(query: &SyntaxNode, source: &str) -> Option<Vec<(String, ByteSpan)>> 
             out.push((raw.to_string(), span));
         }
     }
-    (!out.is_empty()).then_some(out)
+    (subquery || !out.is_empty()).then_some(Sources {
+        indices: out,
+        subquery,
+    })
 }
 
 /// The indices an ES|QL query reads from its `FROM` or `TS` command, as
@@ -90,7 +105,9 @@ pub fn source_indices(source: &str) -> Option<Vec<String>> {
     if tree.has_error() {
         return None;
     }
-    sources(&query_node(&tree)?, source).map(|s| s.into_iter().map(|(n, _)| n).collect())
+    sources(&query_node(&tree)?, source)
+        .filter(|s| !s.subquery)
+        .map(|s| s.indices.into_iter().map(|(n, _)| n).collect())
 }
 
 /// The dataset and ECS diagnostics `analyze_with` adds, for the query and its
@@ -106,18 +123,19 @@ pub(crate) fn dataset_diagnostics(
     let mut out = Vec::new();
     let mut walker = Walker::new(source);
     for query in query_node(tree).iter().chain(subqueries) {
-        let Some(indices) = sources(query, source) else {
+        let Some(Sources { indices, subquery }) = sources(query, source) else {
             continue;
         };
         out.extend(indices.iter().filter_map(|(name, span)| {
             opentide_ecs::index_not_declared(name, range(source, *span))
         }));
         let names: Vec<&str> = indices.iter().map(|(n, _)| n.as_str()).collect();
-        if opentide_ecs::indices_are_ecs(&names) {
+        // A subquery beside the indices brings in columns of its own.
+        if !subquery && opentide_ecs::indices_are_ecs(&names) {
             opentide_ecs::with_declared_fields(&names, || walker.query(query));
         }
     }
-    out.extend(walker.finish());
+    out.extend(walker.out);
     out
 }
 
@@ -141,14 +159,11 @@ fn field_diagnostics(source: &str) -> Vec<Diagnostic> {
         .descendants()
         .filter(|n| n.kind() == K::SOURCE_SUBQUERY);
     for query in query_node(&tree).into_iter().chain(subqueries) {
-        let reads_subquery = commands(&query)
-            .first()
-            .is_some_and(|c| c.children().any(|n| n.kind() == K::SOURCE_SUBQUERY));
-        if !reads_subquery {
+        if sources(&query, source).is_some_and(|s| !s.subquery) {
             walker.query(&query);
         }
     }
-    walker.finish()
+    walker.out
 }
 
 /// A pipeline the walk is in, the query's or a `FORK` branch's: what is left
@@ -229,6 +244,9 @@ impl<'s> Walker<'s> {
                 self.leave(pipeline);
             }
         }
+        // The values of the whole query, its branches' too: they are of one
+        // index, and a subquery's say nothing of them.
+        self.out.extend(std::mem::take(&mut self.values).finish());
     }
 
     /// Starts `commands` from what is known here.
@@ -264,12 +282,6 @@ impl<'s> Walker<'s> {
         }
         self.pins.truncate(pipeline.pins);
         self.open = pipeline.open;
-    }
-
-    /// The findings, once every query is followed.
-    fn finish(mut self) -> Vec<Diagnostic> {
-        self.out.extend(self.values.finish());
-        self.out
     }
 
     fn define(&mut self, name: Option<String>) {
@@ -945,6 +957,12 @@ mod tests {
             assert_eq!(found.len(), 1, "{query}: {found:?}");
             assert_eq!(found[0].1, at, "{query}");
         }
+        // The other spelling in a subquery says nothing of the query's own.
+        let query = "FROM logs-* | WHERE event.outcome == \"Success\" AND host.name IN (FROM logs-* | WHERE event.outcome == \"success\" | KEEP host.name)";
+        assert_eq!(found(query).len(), 1, "{query}");
+        // A `ROW` has its own columns, not an index's.
+        let query = "FROM logs-* | WHERE host.name IN (ROW process.nmae = \"a\" | WHERE process.nmae == \"a\")";
+        assert_eq!(ecs_diagnostics(query), [], "{query}");
         let query = "FROM logs-* | EVAL process.nmae = 1 | FORK (EVAL process.nmae = 2) (WHERE process.nmae > 0)";
         assert_eq!(found(query), [], "{query}");
     }

@@ -128,6 +128,16 @@ system = "sentinel"
         )
     );
 
+    // Each index an ES|QL query reads, itself or in a subquery (#4809).
+    for query in [
+        "FROM filebeat-* | LIMIT 1",
+        "FROM filebeat-*, (FROM logs-*) | LIMIT 1",
+        "FROM logs-*, (FROM filebeat-*) | LIMIT 1",
+        "FROM logs-* | WHERE host.name IN (FROM filebeat-* | KEEP host.name)",
+    ] {
+        assert_eq!(codes_of(&esql(query), undeclared).len(), 1, "{query}");
+    }
+
     // Data views are not declarable: a `data_view_id` is never checked.
     let (_, found) =
         tide("    type: query\n    data_view_id: my-view\n    query: event.action:x\n");
