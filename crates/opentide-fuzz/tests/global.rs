@@ -99,7 +99,11 @@ fn every_exclusive_target_is_a_real_target() {
 /// each test has a process of its own.
 #[test]
 fn a_target_that_installs_a_transport_is_exclusive() {
-    for name in ["answers", "serve"] {
+    for name in [
+        #[cfg(feature = "paused-clock")]
+        "answers",
+        "serve",
+    ] {
         let target = find(name).expect("the target");
         assert!(matches!(global::hold(name), global::Held::Exclusive(_)));
         // As a target missing from `WRITERS` runs: its lock is shared.
@@ -130,4 +134,32 @@ fn a_thread_is_alone_only_while_it_holds_the_exclusive_lock() {
     assert!(!alone(), "let go");
     let _shared = global::hold("observer");
     assert!(!alone(), "a shared lock");
+}
+
+/// A target's time starts when it holds the lock: waiting for one that runs
+/// alone is not its own time (the replay's budget, the random run's deadline).
+#[test]
+fn the_start_of_a_call_is_after_the_wait_for_the_lock() {
+    fn nothing(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        Ok(())
+    }
+    let waits = Target {
+        name: "observer",
+        format: 1,
+        run: nothing,
+    };
+    let released = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let held = global::hold("serve");
+        scope.spawn(|| {
+            waits
+                .call_after(&mut Unstructured::new(&[]), || {
+                    assert!(released.load(Ordering::SeqCst), "started before the lock");
+                })
+                .expect("runs");
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        released.store(true, Ordering::SeqCst);
+        drop(held);
+    });
 }

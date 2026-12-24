@@ -649,6 +649,7 @@ mod tests {
 
     #[test]
     fn credentials_runs_the_arm_its_first_draw_names() {
+        let _held = crate::global::hold("credentials");
         for bytes in seeded_inputs().take(1200) {
             let arm = Unstructured::new(&bytes)
                 .int_in_range(0..=5)
@@ -665,6 +666,7 @@ mod tests {
 
     #[test]
     fn each_arm_of_credentials_draws_from_its_input() {
+        let _held = crate::global::hold("credentials");
         for (arm, run) in ARMS.iter().enumerate() {
             let mut most = 0;
             for bytes in seeded_inputs().take(300) {

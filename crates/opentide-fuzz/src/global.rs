@@ -12,7 +12,7 @@
 //! alone, and puts back what it installed before it lets go (the count only grows).
 //!
 //! The code that installs a transport says that it must run alone ([`assert_alone`]), so a target that
-//! is missing from [`WRITERS`] fails on its first input, in a process of its own too.
+//! is missing from [`WRITERS`] fails at the first input that gets there, in a process of its own too.
 
 use std::cell::Cell;
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -21,7 +21,13 @@ use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 pub static GLOBAL_STATE: RwLock<()> = RwLock::new(());
 
 /// The targets that change process-wide state.
-pub const WRITERS: &[&str] = &["answers", "catalogs", "serve", "toolkit"];
+pub const WRITERS: &[&str] = &[
+    #[cfg(feature = "paused-clock")]
+    "answers",
+    "catalogs",
+    "serve",
+    "toolkit",
+];
 
 thread_local! {
     /// Whether this thread holds [`GLOBAL_STATE`] exclusively.
