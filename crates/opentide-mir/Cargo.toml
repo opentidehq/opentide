@@ -14,12 +14,10 @@ readme = "../COMPONENT.md"
 workspace = true
 
 [dependencies]
-# Only Verus's library, the formal definition, and the two crates that hold
-# what the proofs take as given (specs/mir.md, "In full" and "What is trusted"):
-# the standard library's functions in opentide-spec, doubles in opentide-real.
+# Only Verus's library, the formal definition, and what the proofs take as
+# given about doubles (specs/mir.md, "In full" and "What is trusted").
 opentide-real.workspace = true
 opentide-semantics.workspace = true
-opentide-spec.workspace = true
 vstd.workspace = true
 
 [dev-dependencies]
