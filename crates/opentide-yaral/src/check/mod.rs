@@ -28,16 +28,20 @@ pub(crate) fn infer_profile(source: &str) -> Profile {
 /// The tokens decide, never the text: a comment before the `rule` changes nothing,
 /// and a search may start with a word such as `rule_name` (#4878).
 fn profile_of(root: &SyntaxNode) -> Profile {
-    let rule = root.children().any(|n| n.kind() == K::RULE_DECLARATION);
-    let first = root
-        .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .find(|token| !matches!(token.kind(), K::WHITESPACE | K::COMMENT));
-    if rule || first.is_some_and(|token| token.kind() == K::RULE_KW) {
+    let declared = root.children().any(|n| n.kind() == K::RULE_DECLARATION);
+    if declared || starts_a_rule(root) {
         Profile::Rule
     } else {
         Profile::Search
     }
+}
+
+/// Whether the first token that is no blank and no comment is `rule`.
+fn starts_a_rule(root: &SyntaxNode) -> bool {
+    let is_trivia = |token: &SyntaxToken| matches!(token.kind(), K::WHITESPACE | K::COMMENT);
+    std::iter::successors(root.first_token(), SyntaxToken::next_token)
+        .find(|token| !is_trivia(token))
+        .is_some_and(|token| token.kind() == K::RULE_KW)
 }
 
 /// Every diagnostic of a text, in source order.
