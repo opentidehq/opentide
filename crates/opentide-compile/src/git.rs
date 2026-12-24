@@ -1894,6 +1894,200 @@ pub fn target_tip_files(
     files_at(&repo, workspace, &os, &tip_name, tip, folder)
 }
 
+/// A file the checked-out commit holds and the work tree does not
+/// ([`left_out_files`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    /// Where it would be.
+    pub path: PathBuf,
+    /// What it holds, through a symbolic link too; `None` when that is not
+    /// known: a partial clone does not hold it, or it is a submodule that is
+    /// not checked out or a link to anything but a file of the commit.
+    pub bytes: Option<Vec<u8>>,
+}
+
+/// The files under *folders* (absolute, their links resolved) that the
+/// checked-out commit holds and the work tree does not, by path: a sparse
+/// checkout left them out, or nobody committed their deletion. The commit is
+/// that of the repository of *start*, and of each other one a folder is in (a
+/// submodule, or where a link leads). Of the files only those whose name is
+/// *wanted*; what may be a folder (a submodule, a link) whatever its name.
+/// None outside a checkout, or before its first commit.
+///
+/// # Errors
+///
+/// A repository, its HEAD or a tree of the commit does not read.
+pub fn left_out_files(
+    start: &Path,
+    env: Env<'_>,
+    folders: &[PathBuf],
+    wanted: &dyn Fn(&str) -> bool,
+) -> Result<Vec<LeftOut>, GitError> {
+    let os = os_env(env);
+    let mut files = std::collections::BTreeMap::new();
+    let mut read = std::collections::BTreeSet::new();
+    if let Some(top) = work_tree_top(start, &os)? {
+        left_out_of(start, &os, &top, folders, wanted, &mut files)?;
+        read.insert(top);
+    }
+    // The variables name the repository of *start* only.
+    let own = |name: &str| os(name).filter(|_| !matches!(name, "GIT_DIR" | "GIT_WORK_TREE"));
+    for folder in folders {
+        let Some(at) = folder.ancestors().find(|folder| folder.is_dir()) else {
+            continue;
+        };
+        if let Some(top) = work_tree_top(at, &own)?
+            && !read.contains(&top)
+        {
+            left_out_of(at, &own, &top, folders, wanted, &mut files)?;
+            read.insert(top);
+        }
+    }
+    let file = |(path, bytes)| LeftOut { path, bytes };
+    Ok(files.into_iter().map(file).collect())
+}
+
+/// The top level of the checkout *start* is in, its links resolved.
+///
+/// # Errors
+///
+/// A `.git` file there names a repository that is not there.
+fn work_tree_top(start: &Path, env: OsEnv<'_>) -> Result<Option<PathBuf>, GitError> {
+    if let Some((top, _)) = discover_with(start, env) {
+        return Ok(Some(dunce::canonicalize(&top).unwrap_or(top)));
+    }
+    let start = absolute(start);
+    let dangling = (start.ancestors().map(|folder| folder.join(".git"))).find(|git| git.is_file());
+    match dangling {
+        Some(git) => Err(failed(format!(
+            "{} names no git repository that can be read",
+            git.display()
+        ))),
+        None => Ok(None),
+    }
+}
+
+/// The commit HEAD names; `None` before the first one.
+///
+/// # Errors
+///
+/// HEAD, its branch or the commit does not read.
+fn head_or_unborn(repo: &Repo) -> Result<Option<ObjectId>, GitError> {
+    if let Some(head) = head_commit(repo) {
+        return Ok(Some(head));
+    }
+    let unreadable = || failed("HEAD names no commit that can be read");
+    let head = (repo.refs.try_find("HEAD").ok().flatten()).ok_or_else(unreadable)?;
+    let branch = head.target.try_name().ok_or_else(unreadable)?;
+    match repo.refs.try_find(branch) {
+        Ok(None) => Ok(None),
+        _ => Err(unreadable()),
+    }
+}
+
+/// [`left_out_files`] of the repository of *start*, whose top level is *top*,
+/// into *files*.
+fn left_out_of(
+    start: &Path,
+    env: OsEnv<'_>,
+    top: &Path,
+    folders: &[PathBuf],
+    wanted: &dyn Fn(&str) -> bool,
+    files: &mut std::collections::BTreeMap<PathBuf, Option<Vec<u8>>>,
+) -> Result<(), GitError> {
+    use gix_diff::tree::recorder::Change;
+    let repo = open_with(start, env)?;
+    let Some(head) = head_or_unborn(&repo)? else {
+        return Ok(());
+    };
+    let scopes: Vec<Vec<u8>> = (folders.iter())
+        .filter_map(|folder| gix_path::into_bstr(folder.strip_prefix(top).ok()?).ok())
+        .map(|below| {
+            let mut scope = gix_path::to_unix_separators_on_windows(below).to_vec();
+            if !scope.is_empty() {
+                scope.push(b'/');
+            }
+            scope
+        })
+        .collect();
+    let mut committed = std::collections::BTreeMap::new();
+    for change in tree_changes(&repo, None, head)? {
+        if let Change::Addition {
+            entry_mode,
+            path,
+            oid,
+            ..
+        } = change
+            && !entry_mode.is_tree()
+        {
+            committed.insert(path.to_vec(), (entry_mode, oid));
+        }
+    }
+    let bytes = |id: &ObjectId| {
+        let mut buf = Vec::new();
+        let blob = repo.odb.find_blob(id, &mut buf).ok()?;
+        Some(blob.data.to_vec())
+    };
+    for (path, (mode, id)) in &committed {
+        let below = |scope: &Vec<u8>| path.starts_with(scope);
+        // A folder may be in a submodule, or be one.
+        let around = |scope: &Vec<u8>| {
+            (scope.strip_prefix(path.as_slice())).is_some_and(|rest| rest.starts_with(b"/"))
+        };
+        let within = |scope: &Vec<u8>| below(scope) || (mode.is_commit() && around(scope));
+        if !scopes.iter().any(within) {
+            continue;
+        }
+        let Ok(relative) = gix_path::from_byte_slice(path) else {
+            continue;
+        };
+        let place = top.join(relative);
+        // A submodule that is not checked out is an empty folder.
+        let there = if mode.is_commit() {
+            place.join(".git")
+        } else {
+            place.clone()
+        };
+        if there.symlink_metadata().is_ok() {
+            continue;
+        }
+        let file = if mode.is_link() {
+            let target = bytes(id).and_then(|target| link_target(path, &target));
+            (target.and_then(|target| committed.get(&target)))
+                .filter(|(mode, _)| mode.is_blob())
+                .map(|(_, id)| id)
+        } else {
+            mode.is_blob().then_some(id)
+        };
+        let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or(path);
+        if file.is_some() && !wanted(&String::from_utf8_lossy(name)) {
+            continue;
+        }
+        files.insert(place, file.and_then(bytes));
+    }
+    Ok(())
+}
+
+/// The path from the top level that the symbolic link at *path* (from there
+/// too) names with *target*; `None` when it leads out of the repository.
+fn link_target(path: &[u8], target: &[u8]) -> Option<Vec<u8>> {
+    if target.starts_with(b"/") {
+        return None;
+    }
+    let mut parts: Vec<&[u8]> = path.split(|byte| *byte == b'/').collect();
+    parts.pop();
+    for part in target.split(|byte| *byte == b'/') {
+        match part {
+            b"" | b"." => {}
+            b".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join(&b'/'))
+}
+
 /// Every regular file under *folder* (relative to `workspace`) in the
 /// commit *tip* (named *tip_name* in errors): its path relative to
 /// `workspace` and its text, sorted by path.
@@ -2519,7 +2713,9 @@ pub fn split_rule_paths(changed: &[String], folder: &str) -> (Vec<String>, Vec<S
         let Some(rest) = rest else {
             continue;
         };
-        if rest.is_empty() {
+        // Scratch output (`x.debug.yaml`) is never an object (#4730).
+        let name = rest.rsplit('/').next().unwrap_or(rest);
+        if !opentide_workspace::discover::is_object_file_name(name) {
             continue;
         }
         if rest.contains('/') {

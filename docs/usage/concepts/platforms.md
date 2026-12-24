@@ -297,6 +297,10 @@ See [`validate`](../../cli/validate.md#query-validation).
 
 Where a platform spec marks `query` required, the value is a non-blank string. A Splunk block takes the [splunk-1.0](/docs/specifications/specs/platforms/splunk-1.0/) layout only: the `splunk::2.x` keys (`search`, `cron_schedule`, flat `throttling`, `notable`, `scheduling.frequency`, ...) are unknown keys, as every other unknown key is.
 
+`opentide validate` checks a Splunk rule's `scheduling.schedule.frequency`: more than 60 minutes, 24 hours or 30 days is an error, because Splunk refuses the schedule (`splunk_frequency`), and a frequency that does not divide its hour or day, such as `45m` or `5h`, is a warning, because its runs are not that far apart (`splunk_frequency_uneven`). Write any other schedule as `cron`. With a `cron_schedule` in the block's `advanced` table, which is deployed instead, only a frequency that is not a whole number of `m`, `h` or `d` is an error.
+
+A Splunk rule with `scheduling.type: Real Time` is a search that keeps running, and each matching event raises an alert. It holds one search slot for as long as it is enabled. `timerange.lookback` is the window it watches, and `schedule` only says when Splunk starts it (every minute without one). Leave `earliest` and `latest` out: with a time that is not a real-time one (`rt`, `rt-5m`), the rule never runs, and `opentide validate` warns (`splunk_real_time_bounds`).
+
 ### Splunk's `advanced` table
 
 A Splunk block's `advanced` table sets `savedsearches.conf` keys that no other field of the block sets, such as the parameters of a custom alert action:

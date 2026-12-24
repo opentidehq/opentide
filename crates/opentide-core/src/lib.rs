@@ -4930,6 +4930,16 @@ pub mod codes {
         SENTINEL_CUSTOM_DETAILS_LIMIT = "sentinel_custom_details_limit"
             => "`alert.custom_details` has more than 20 details.";
 
+        // --- Splunk rule blocks.
+        // The frequencies of splunk-1.0 (#4689).
+        SPLUNK_FREQUENCY = "splunk_frequency"
+            => "A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule.";
+        SPLUNK_FREQUENCY_UNEVEN = "splunk_frequency_uneven"
+            => "A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart.";
+        // Real-time rules (#4701).
+        SPLUNK_REAL_TIME_BOUNDS = "splunk_real_time_bounds"
+            => "A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs.";
+
         // --- Microsoft Defender rule blocks.
         DEFENDER_OUTPUT_COLUMNS = "defender_output_columns"
             => "A Defender custom detection must return the columns Defender requires.";
