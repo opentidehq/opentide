@@ -1,0 +1,54 @@
+{
+  "about": "a key of several values joins on each of them",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "sequence",
+          "steps": [
+            {
+              "name": "x",
+              "input": {
+                "node": "filter",
+                "input": {"node": "source", "name": "events"},
+                "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "a"}], "missing": false}
+              },
+              "by": [{"field": "u"}]
+            },
+            {
+              "name": "y",
+              "input": {
+                "node": "filter",
+                "input": {"node": "source", "name": "events"},
+                "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "b"}], "missing": false}
+              },
+              "by": [{"field": "u"}]
+            }
+          ],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "ties": "pick",
+          "within": null,
+          "missing_key": "drop",
+          "pick": "pending",
+          "list_key": "each"
+        },
+        "set": [],
+        "keep": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": ["1", "2"], "k": "a"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"u": "2", "k": "b"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"u": ["1", "3"], "k": "b"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a", "b"]}, {"events": ["a", "c"]}]}]
+}

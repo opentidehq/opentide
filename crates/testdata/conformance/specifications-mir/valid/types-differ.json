@@ -1,0 +1,29 @@
+{
+  "about": "a text is not equal to a number, and has no order with it",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "any": [
+            {"test": {"field": "n"}, "op": "eq", "values": [{"const": 1}], "missing": false},
+            {"test": {"field": "n"}, "op": "lt", "values": [{"const": 2}], "missing": false}
+          ]
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": "1"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["b"]}]}]
+}

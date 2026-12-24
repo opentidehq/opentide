@@ -1,0 +1,32 @@
+{
+  "about": "a span alone counts tied rows, both ways",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "window",
+          "input": {"node": "source", "name": "events"},
+          "partition": [],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "frame": {"span": ["-10s", "0s"], "of": {"field": "$time"}, "edges": "[]"},
+          "aggs": [{"name": "n", "agg": "count"}]
+        },
+        "set": [],
+        "keep": ["n"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"], "columns": {"n": 2}}, {"events": ["b"], "columns": {"n": 2}}]}]
+}

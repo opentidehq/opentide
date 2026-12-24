@@ -1,0 +1,31 @@
+{
+  "about": "a state machine that reads rows in order, over steps in any order",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [
+          {
+            "name": "x",
+            "input": {
+              "node": "filter",
+              "input": {"node": "source", "name": "events"},
+              "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "a"}], "missing": false}
+            },
+            "by": []
+          }
+        ],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": null,
+        "in_order": false,
+        "pick": "pending"
+      }
+    },
+    "alert": null
+  },
+  "says": "pending needs in_order"
+}

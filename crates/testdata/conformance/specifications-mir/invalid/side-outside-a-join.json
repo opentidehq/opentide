@@ -1,0 +1,24 @@
+{
+  "about": "a side of a join, read above it",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {
+          "node": "join",
+          "kind": "inner",
+          "left": {"node": "source", "name": "l"},
+          "right": {"node": "source", "name": "r"},
+          "on": [[{"field": "u"}, {"field": "u"}]],
+          "missing_key": "drop"
+        },
+        "where": {"test": {"field": "u", "of": "left"}, "op": "eq", "values": [{"const": "x"}], "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "says": "plans.main: nothing gives of 'left'"
+}

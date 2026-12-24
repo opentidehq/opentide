@@ -1,0 +1,11 @@
+{
+  "about": "a function that is not of the core table",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "map", "input": {"node": "source", "name": "events"}, "set": [["x", {"call": "kql.parse_path", "args": [{"field": "p"}]}]]}},
+    "alert": null
+  },
+  "says": "'kql.parse_path' is not one of"
+}

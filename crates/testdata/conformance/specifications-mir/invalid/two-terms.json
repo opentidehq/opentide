@@ -1,0 +1,11 @@
+{
+  "about": "a term that is two terms",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "map", "input": {"node": "source", "name": "events"}, "set": [["x", {"field": "a", "const": 1}]]}},
+    "alert": null
+  },
+  "says": "is valid under each of"
+}

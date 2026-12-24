@@ -1,0 +1,17 @@
+{
+  "about": "a text test that does not say whether letter case matters",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "a"}, "op": "contains", "values": [{"const": "x"}], "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "says": "'case' is a required property"
+}

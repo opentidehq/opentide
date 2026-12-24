@@ -1,0 +1,20 @@
+{
+  "about": "present is false without the field, and true for an empty string",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"present": {"field": "user"}}}},
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": ""}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": []}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": null}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}
