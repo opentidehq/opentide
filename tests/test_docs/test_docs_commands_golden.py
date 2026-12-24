@@ -126,9 +126,7 @@ def _is_executable(argv: tuple[str, ...], roots: frozenset[str] = EXECUTABLE_ROO
 #: The first place each command is documented: most diagnostic pages end on the same few.
 EXECUTABLE_COMMANDS = list(
     {
-        command.argv: command
-        for command in reversed(DOC_COMMANDS)
-        if _is_executable(command.argv)
+        command.argv: command for command in reversed(DOC_COMMANDS) if _is_executable(command.argv)
     }.values()
 )
 
