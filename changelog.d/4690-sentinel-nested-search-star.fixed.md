@@ -1,0 +1,1 @@
+- **`search *` and `union *` are found anywhere in a Sentinel rule** ([#4690](https://github.com/opentidehq/opentide/issues/4690)). `kql_rule_search_star` and `kql_rule_union_star` missed them in a `let`, a `join`, a `union` or a function, so `opentide validate` passed a rule Microsoft does not allow.

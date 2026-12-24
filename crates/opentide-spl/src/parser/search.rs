@@ -100,7 +100,7 @@ pub(super) fn starts_bare_head(p: &Parser<'_>) -> bool {
         return true;
     }
     if kind == K::IDENT.raw() {
-        if super::rest::is_known_command(p.current_text()) {
+        if super::rest::is_known_command(&super::folded(p.current_text())) {
             return false;
         }
         let next = p.nth(1);

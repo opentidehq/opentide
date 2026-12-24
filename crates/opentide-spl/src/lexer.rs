@@ -974,6 +974,10 @@ struct Frame {
     /// was a name a call could start with.
     prev: Option<(K, usize)>,
     prev_word: &'static str,
+    /// The last token is an `in` after an operand: the operator, whose
+    /// parenthesis opens a list. At the start of an operand it is the eval
+    /// function `in(field, values)`, a call.
+    infix_in: bool,
     /// A `TERM(` was opened: the next `)` closes it, and no paren is open.
     directive: bool,
     /// The last name followed a comparison operator (`a=TERM(`): then it is
@@ -982,6 +986,8 @@ struct Frame {
     /// The stage is a stats-family command: after `where`, `by` returns to
     /// aggregate lexing.
     agg: bool,
+    /// The stage is `tstats` or `mstats`.
+    tstats: bool,
     /// The `by` clause began: a later `where` is a name.
     after_by: bool,
     /// The token just before was the keyword `where` of a tstats.
@@ -1000,11 +1006,13 @@ impl Frame {
             parens: Vec::new(),
             name_after_operator: false,
             agg: false,
+            tstats: false,
             after_by: false,
             after_where: false,
             stage_tokens: 0,
             prev: None,
             prev_word: "",
+            infix_in: false,
             directive: false,
         }
     }
@@ -1045,7 +1053,8 @@ const NOT_CALLS: &[&str] = &[
 /// stage lexes.
 fn command_class(word: &str) -> (Class, Spelling) {
     let plain = Spelling::default();
-    match word {
+    // A command's name is read in any case, as the parser does (#4691).
+    match crate::parser::folded(word).as_ref() {
         "eval" | "where" => (Class::Expr, plain),
         "search" => (Class::Search, plain),
         "stats" | "eventstats" | "streamstats" | "sistats" | "chart" | "timechart" | "sichart"
@@ -1129,13 +1138,18 @@ fn prefix_field_len(s: &str) -> Option<usize> {
 }
 
 /// A `&'static str` for the keywords that matter to the lexer's decisions:
-/// the word itself when it is one of them, else `""`.
+/// the word itself when it is one of them, its lower case when that is
+/// (`And`, `As`), else `""`.
 fn remembered(text: &str) -> &'static str {
-    ["TERM", "CASE", "PREFIX"]
-        .iter()
-        .chain(NOT_CALLS)
-        .find(|w| **w == text)
-        .copied()
+    let known = |text: &str| {
+        ["TERM", "CASE", "PREFIX", "prefix", "xor", "like"]
+            .iter()
+            .chain(NOT_CALLS)
+            .find(|w| **w == text)
+            .copied()
+    };
+    known(text)
+        .or_else(|| known(&crate::parser::folded(text)))
         .unwrap_or("")
 }
 
@@ -1235,6 +1249,7 @@ impl Modes<'_> {
         f.name_after_operator = kind == K::IDENT
             && f.prev
                 .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
+        f.infix_in = kind == K::IDENT && text.eq_ignore_ascii_case("in") && f.after_operand();
         f.prev = Some((kind, end));
         f.prev_word = if kind == K::IDENT {
             remembered(text)
@@ -1308,6 +1323,30 @@ fn search_lexed(token: Search, slice: &str, len: usize, ctx: TokenContext) -> (K
 }
 
 impl Frame {
+    /// Whether the token before the one just counted in `stage_tokens` ends an
+    /// operand, so that one can be an operator.
+    fn after_operand(&self) -> bool {
+        self.prev.is_some_and(|(kind, _)| match kind {
+            // The first word of a stage is its command's name.
+            K::IDENT => {
+                self.stage_tokens > 2
+                    && !matches!(
+                        self.prev_word,
+                        "AND" | "OR" | "NOT" | "and" | "or" | "not" | "xor" | "like"
+                    )
+            }
+            K::NUMBER_TOKEN
+            | K::STRING_TOKEN
+            | K::TOKEN_NAME
+            | K::TEMPLATE_NAME
+            | K::DYNAMIC_NAME
+            | K::MACRO_TOKEN
+            | K::R_PAREN
+            | K::R_BRACKET => true,
+            _ => false,
+        })
+    }
+
     /// Starts a stage at its first token, or turns `by` or `where` into a
     /// clause. Returns true after a tstats `where`, which is the whole token.
     fn begin_stage_or_clause(&mut self, kind: K, text: &str, rest: &str, end: usize) -> bool {
@@ -1335,6 +1374,7 @@ impl Frame {
             };
             f.spelling = spelling;
             f.agg = class == Class::Agg;
+            f.tstats = f.agg && spelling.search_where;
             f.stage_tokens = 0;
             f.after_where = false;
         } else if kind == K::IDENT
@@ -1385,13 +1425,15 @@ impl Frame {
         let directive = match f.prev_word {
             "TERM" | "CASE" => searching,
             "PREFIX" => !searching,
+            // Only `tstats` reads it in another case, among its aggregates and fields.
+            "prefix" => f.tstats && f.class == Class::Agg,
             _ => false,
         };
         if name && directive && f.mode() != Paren::Expr && !f.name_after_operator {
             f.directive = true;
             return true;
         }
-        let paren = if f.prev_word == "IN" && f.mode() == Paren::Expr {
+        let paren = if f.infix_in && f.mode() == Paren::Expr {
             Paren::List
         } else if f.mode() == Paren::Expr {
             Paren::Expr
