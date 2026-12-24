@@ -48,7 +48,7 @@ hyper-util = { workspace = true, features = ["server"] }
 jiff = { version = "1", features = ["serde"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 mio = "1"
-num-bigint = "0.4"
+num-bigint = "0.5"
 num-integer = "0.1"
 parking_lot = "0.12"
 percent-encoding.workspace = true
