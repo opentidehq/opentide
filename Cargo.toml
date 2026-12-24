@@ -363,6 +363,7 @@ format_push_string = "allow" # an allocation per diagnostic message; not a hot p
 needless_raw_string_hashes = "allow" # fixtures keep `r#"` so they can gain a quote
 items_after_statements = "allow" # a OnceLock cache sits next to its one use
 single_match_else = "allow" # style, at 10 sites
+disallowed_methods = "allow" # clippy.toml's list is for the library crates that warn on it at their root
 assert_is_empty = "allow" # new in clippy 1.99: 196 test sites of `assert!(v.is_empty())`, whose rewrite `assert_eq!(v, [] as [T; 0])` names each element type
 
 [profile.release]
