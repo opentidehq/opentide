@@ -5,7 +5,9 @@
 //! cursor, so they work in a rule that does not parse yet.
 
 use crate::catalog::{Catalog, Kind, Member, leaf_name};
-use opentide_core::{CompletionItem, ParameterInformation, SignatureHelp, SignatureInformation};
+use opentide_core::{
+    CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
+};
 use std::collections::BTreeSet;
 use yara_x_parser::ast::{
     AST, Expr, Iterable, MatchAnchor, OfItems, PatternSet, Rule, RuleFlags, WithSpan,
@@ -907,7 +909,12 @@ fn module_hover(module: &str) -> String {
 
 // --- Completion ---
 
-fn item(label: &str, kind: &str, detail: Option<String>, doc: Option<String>) -> CompletionItem {
+fn item(
+    label: &str,
+    kind: CompletionKind,
+    detail: Option<String>,
+    doc: Option<String>,
+) -> CompletionItem {
     let mut i = CompletionItem::new(label, kind);
     i.detail = detail;
     i.documentation = doc;
@@ -1007,7 +1014,7 @@ pub fn completions_for(
             .map(|m| {
                 item(
                     m,
-                    "module",
+                    CompletionKind::Module,
                     Some("YARA module".into()),
                     Some(module_hover(m)),
                 )
@@ -1024,7 +1031,14 @@ pub fn completions_for(
         let s = sigil as char;
         return strings_in_rule(source, offset)
             .into_iter()
-            .map(|n| item(&format!("{s}{n}"), "reference", Some("string".into()), None))
+            .map(|n| {
+                item(
+                    &format!("{s}{n}"),
+                    CompletionKind::Reference,
+                    Some("string".into()),
+                    None,
+                )
+            })
             .collect();
     }
     // A member of a module chain.
@@ -1049,13 +1063,18 @@ pub fn completions_for(
         };
         return member_items(catalog, &module, &parent_path, dialect);
     }
-    // Anywhere else in a rule: keywords, readers, modules, rules.
+    rule_items(source, offset)
+}
+
+/// What completes anywhere else in a rule: keywords, readers, the imported
+/// modules and the rules above it.
+fn rule_items(source: &str, offset: usize) -> Vec<CompletionItem> {
     let mut out: Vec<CompletionItem> = KEYWORDS
         .iter()
         .map(|k| {
             item(
                 k,
-                "keyword",
+                CompletionKind::Keyword,
                 None,
                 BUILTINS
                     .iter()
@@ -1064,16 +1083,22 @@ pub fn completions_for(
             )
         })
         .collect();
-    out.extend(
-        INTEGER_READERS
-            .iter()
-            .map(|f| item(f, "function", Some("integer reader".into()), None)),
-    );
-    out.extend(
-        imported(source)
-            .into_iter()
-            .map(|m| item(&m, "module", Some("imported module".into()), None)),
-    );
+    out.extend(INTEGER_READERS.iter().map(|f| {
+        item(
+            f,
+            CompletionKind::Function,
+            Some("integer reader".into()),
+            None,
+        )
+    }));
+    out.extend(imported(source).into_iter().map(|m| {
+        item(
+            &m,
+            CompletionKind::Module,
+            Some("imported module".into()),
+            None,
+        )
+    }));
     let (rule_start, _) = rule_at(source, offset);
     // The rules above the one being edited: a rule cannot reference itself,
     // nor a later one. They are read from the tree `rule_at` read.
@@ -1081,7 +1106,14 @@ pub fn completions_for(
         rules_of(&crate::ast_of_tree(source))
             .into_iter()
             .filter(|r| r.name_span.0 < rule_start)
-            .map(|r| item(&r.name, "reference", Some(r.detail.clone()), None)),
+            .map(|r| {
+                item(
+                    &r.name,
+                    CompletionKind::Reference,
+                    Some(r.detail.clone()),
+                    None,
+                )
+            }),
     );
     out
 }
@@ -1164,9 +1196,9 @@ fn member_items(
         .map(|m| {
             let label = leaf_name(&m.path).to_string();
             let kind = if m.kind == Kind::Function {
-                "function"
+                CompletionKind::Function
             } else {
-                "property"
+                CompletionKind::Property
             };
             item(
                 &label,
@@ -1384,16 +1416,17 @@ mod tests {
         // A member's kind: a function is one, a field a property, under a
         // profile as without one.
         for dialect in [None, hl] {
-            let kinds: Vec<(String, String)> = completions_for(signature, signature.len(), dialect)
-                .into_iter()
-                .filter(|c| c.label == "valid_on" || c.label == "issuer")
-                .map(|c| (c.label, c.kind))
-                .collect();
+            let kinds: Vec<(String, CompletionKind)> =
+                completions_for(signature, signature.len(), dialect)
+                    .into_iter()
+                    .filter(|c| c.label == "valid_on" || c.label == "issuer")
+                    .map(|c| (c.label, c.kind))
+                    .collect();
             assert_eq!(
                 kinds,
                 [
-                    ("issuer".to_string(), "property".to_string()),
-                    ("valid_on".to_string(), "function".to_string()),
+                    ("issuer".to_string(), CompletionKind::Property),
+                    ("valid_on".to_string(), CompletionKind::Function),
                 ],
                 "{dialect:?}"
             );
@@ -1457,14 +1490,17 @@ mod tests {
             "  import\t\"|",
             "rule a { condition: true } import \"|",
         ] {
-            assert!(offered(text, "module").contains(&"dotnet".into()), "{text}");
+            assert!(
+                offered(text, CompletionKind::Module).contains(&"dotnet".into()),
+                "{text}"
+            );
         }
         for text in [
             "import \"pe\" rule a { condition: pe.| }",
             "import \"pe\" rule a { condition: pe.|",
             "import \"dotnet\" import \"pe\" rule a { condition: pe.| }",
         ] {
-            assert!(offered(text, "module").is_empty(), "{text}");
+            assert!(offered(text, CompletionKind::Module).is_empty(), "{text}");
             let labels: Vec<String> = {
                 let (head, tail) = text.split_once('|').unwrap();
                 completions(&format!("{head}{tail}"), head.len())
@@ -1489,7 +1525,7 @@ mod tests {
             ("import \"\" rule a { condition: | }", vec![]),
             ("import \"pe\"\n|", vec!["pe"]),
         ] {
-            assert_eq!(offered(text, "module"), modules, "{text}");
+            assert_eq!(offered(text, CompletionKind::Module), modules, "{text}");
         }
     }
 
@@ -1503,7 +1539,7 @@ mod tests {
     }
 
     /// The labels of `kind` completion offers at the `|` of `text`.
-    fn offered(text: &str, kind: &str) -> Vec<String> {
+    fn offered(text: &str, kind: CompletionKind) -> Vec<String> {
         let (head, tail) = text.split_once('|').unwrap();
         completions(&format!("{head}{tail}"), head.len())
             .into_iter()
@@ -1604,7 +1640,7 @@ mod tests {
             ("|", &[]),
         ];
         for (text, rules) in cases {
-            assert_eq!(offered(text, "reference"), *rules, "{text}");
+            assert_eq!(offered(text, CompletionKind::Reference), *rules, "{text}");
         }
     }
 
@@ -1639,11 +1675,18 @@ mod tests {
                 "rule a_rule {{ {strings} ( and $|\nrule n {{ strings:\n $n = \"n\"\n condition: $n }}"
             ),
         ] {
-            assert_eq!(offered(&text, "reference"), ["$x", "$y", "$z"], "{text}");
+            assert_eq!(
+                offered(&text, CompletionKind::Reference),
+                ["$x", "$y", "$z"],
+                "{text}"
+            );
         }
         // Before any rule there is no string to offer.
         let text = "$|\nrule n { strings:\n $n = \"n\"\n condition: $n }";
-        assert_eq!(offered(text, "reference"), Vec::<String>::new());
+        assert_eq!(
+            offered(text, CompletionKind::Reference),
+            Vec::<String>::new()
+        );
     }
 
     /// The rules completion reads from the tree are the parser's own.

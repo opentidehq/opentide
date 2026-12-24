@@ -230,12 +230,16 @@ revisions! {
 /// The rule fields the HarfangLab YARA rule-name check reads.
 trait NamedRule {
     fn name(&self) -> &str;
+    fn uuid(&self) -> &str;
     fn harfanglab(&self) -> Option<&HarfangLabConfig>;
 }
 
 impl NamedRule for RuleV1_0 {
     fn name(&self) -> &str {
         &self.name
+    }
+    fn uuid(&self) -> &str {
+        &self.metadata.uuid
     }
     fn harfanglab(&self) -> Option<&HarfangLabConfig> {
         self.configurations.as_ref()?.harfanglab.as_ref()
@@ -245,6 +249,9 @@ impl NamedRule for RuleV1_0 {
 impl NamedRule for RuleV1_1 {
     fn name(&self) -> &str {
         &self.name
+    }
+    fn uuid(&self) -> &str {
+        &self.metadata.uuid
     }
     fn harfanglab(&self) -> Option<&HarfangLabConfig> {
         self.configurations.as_ref()?.harfanglab.as_ref()
@@ -258,7 +265,11 @@ fn harfanglab_rule_problem<R: NamedRule>(
     node: crate::tree::Node<'_>,
     cx: &mut crate::from_node::Context,
 ) -> bool {
-    match crate::objects::platform::harfanglab::rule_problem(rule.name(), rule.harfanglab()) {
+    match crate::objects::platform::harfanglab::rule_problem(
+        rule.name(),
+        rule.uuid(),
+        rule.harfanglab(),
+    ) {
         Some(message) => {
             crate::objects::checks::Violation::value_error(message).report(node, cx);
             false
@@ -269,7 +280,11 @@ fn harfanglab_rule_problem<R: NamedRule>(
 
 /// garde: the HarfangLab rule-name checks on a rule built in memory.
 fn garde_harfanglab_rule_problem<R: NamedRule>(rule: &R, _pins: &Pins) -> garde::Result {
-    match crate::objects::platform::harfanglab::rule_problem(rule.name(), rule.harfanglab()) {
+    match crate::objects::platform::harfanglab::rule_problem(
+        rule.name(),
+        rule.uuid(),
+        rule.harfanglab(),
+    ) {
         Some(message) => Err(crate::objects::checks::Violation::value_error(message).into_garde()),
         None => Ok(()),
     }

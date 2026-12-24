@@ -108,7 +108,7 @@ jobs:
 
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.148
+          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.154
 
       # maturin as in ci.yml's `native` job: its published wheel, at the
       # version pyproject.toml's build-system pins (#2395); uv is set up above.

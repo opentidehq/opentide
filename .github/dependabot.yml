@@ -24,10 +24,13 @@ updates:
         dependency-type: "development"
         patterns: ["pytest*", "coverage", "syrupy", "pre-commit"]
 
-  # Actions in .github/workflows are pinned by commit SHA with a version
-  # comment; Dependabot updates both.
+  # Actions are pinned by commit SHA with a version comment; Dependabot updates
+  # both. "/" reads .github/workflows only: the composite actions need a line of
+  # their own.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     target-branch: "development"
     schedule:
       interval: "weekly"

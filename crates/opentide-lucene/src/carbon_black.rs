@@ -4,7 +4,7 @@
 
 use crate::check::Cx;
 use crate::tree::Node;
-use opentide_core::{CompletionItem, Diagnostic, codes};
+use opentide_core::{CompletionItem, CompletionKind, Diagnostic, codes};
 use serde::Deserialize;
 use std::sync::OnceLock;
 
@@ -124,7 +124,10 @@ pub fn completions(before: &str) -> Vec<CompletionItem> {
             .map(|f| {
                 f.values
                     .iter()
-                    .map(|v| CompletionItem::new(v.clone(), "enum").with_detail(f.name.clone()))
+                    .map(|v| {
+                        CompletionItem::new(v.clone(), CompletionKind::Enum)
+                            .with_detail(f.name.clone())
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -132,7 +135,7 @@ pub fn completions(before: &str) -> Vec<CompletionItem> {
     fields()
         .iter()
         .map(|f| {
-            CompletionItem::new(f.name.clone(), "property")
+            CompletionItem::new(f.name.clone(), CompletionKind::Property)
                 .with_detail(f.kind.clone())
                 .with_docs(markdown(f))
         })

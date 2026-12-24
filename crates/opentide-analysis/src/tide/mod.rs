@@ -42,7 +42,6 @@ mod yaml;
 mod yaml_keys;
 mod yaml_path;
 mod yaml_scalar;
-mod yaml_write;
 mod yara;
 
 use opentide_core::node::{repair, span_map};
@@ -1628,7 +1627,7 @@ fn engine_findings(
             let diagnostics = r
                 .diagnostics
                 .into_iter()
-                .filter_map(|d| yara::on_assembled(inj, &inner_lines, d))
+                .filter_map(|d| yara::on_assembled(inj, &inner_lines, configurations, d))
                 .collect();
             (diagnostics, r.tokens)
         }

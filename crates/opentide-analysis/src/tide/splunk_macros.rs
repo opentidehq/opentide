@@ -20,7 +20,7 @@ use opentide_core::splunk_macros::{
     Expanded, Found, Macro, MacroWorkspace, Scanned, Tenant, calls, expand, resolve,
 };
 use opentide_core::tree::Node;
-use opentide_core::{ByteSpan, Diagnostic, LineIndex, Severity, codes};
+use opentide_core::{ByteSpan, CompletionKind, Diagnostic, LineIndex, Severity, codes};
 
 use crate::tide::yaml::YamlNode;
 
@@ -379,7 +379,7 @@ pub fn completions(
         if items.iter().any(|item| item.label == label) {
             continue;
         }
-        let mut item = opentide_core::CompletionItem::new(label, "macro");
+        let mut item = opentide_core::CompletionItem::new(label, CompletionKind::Macro);
         item.detail = Some(format!("{} ({})", m.stanza(), m.sharing.as_str()));
         item.documentation = Some(m.definition.clone());
         item.insert_text = Some(m.name.clone());
