@@ -348,6 +348,7 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
             continue;
         };
         let mut ops = Vec::new();
+        let mut filtered = false;
         for op in operators {
             let kind = op.syntax().kind();
             if ops.is_empty()
@@ -364,11 +365,15 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
             }
             let at = span(op.syntax());
             let next = ordered.partition_point(|call| call.start < at.start);
+            let filter = (!filtered && matches!(kind, K::WHERE_OPERATOR | K::FILTER_OPERATOR))
+                .then(|| perf::Reads::of(op.syntax()));
+            filtered |= filter.is_some();
             ops.push(perf::Op {
                 kind: legacy_kind(kind),
                 span: at,
                 ordered: ordered.get(next).is_some_and(|call| call.start < at.end),
                 passes: perf::Passes::of(&op),
+                filter,
             });
         }
         out.push(perf::Pipeline {

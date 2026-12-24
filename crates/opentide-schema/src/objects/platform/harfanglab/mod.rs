@@ -620,8 +620,8 @@ pub const UNKNOWN_SETTING: &str = "harfanglab_unknown_setting";
 pub const ADVISORY_CODES: [&str; 2] = [UNKNOWN_SETTING, BLOCK_NOT_STABLE];
 
 /// A block setting with a fixed list of words. Deploy sends any other string
-/// as [`Self::fallback`] (`opentide-compile`'s `global_state`, `hl_status` and
-/// `confidence`).
+/// as [`Self::fallback`] (`opentide-compile`'s `global_state` and `hl_status`,
+/// and [`document::confidence`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting {
     /// The block's key.
@@ -724,7 +724,14 @@ pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
     };
     let mut found: Vec<super::Advisory> = SETTINGS
         .iter()
-        .filter_map(|setting| setting.unknown(super::text(super::field(block, setting.key))?))
+        .filter_map(|setting| {
+            let written = super::text(super::field(block, setting.key))?;
+            // Deploy reads an empty `confidence` as one left out.
+            if setting.key == "confidence" && written.is_empty() {
+                return None;
+            }
+            setting.unknown(written)
+        })
         .collect();
     found.extend(block_not_stable(block));
     found

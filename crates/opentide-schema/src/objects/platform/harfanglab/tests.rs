@@ -690,6 +690,8 @@ fn a_setting_deploy_knows_or_no_string_earns_no_unknown_setting() {
         }
     }
     assert!(every_advisory_of(&serde_json::json!({})).is_empty());
+    // Deploy sends no override for an empty `confidence`, as for none.
+    assert!(every_advisory_of(&serde_json::json!({"confidence": ""})).is_empty());
 }
 
 #[test]

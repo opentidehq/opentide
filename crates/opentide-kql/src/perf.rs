@@ -50,13 +50,18 @@ pub(crate) struct Op {
     pub(crate) ordered: bool,
     /// The filters after it that may move ahead of it.
     pub(crate) passes: Passes,
+    /// What it reads, when it is the first filter of its pipeline.
+    pub(crate) filter: Option<Reads>,
 }
 
 /// The filters after an operator that keep the same rows when they move ahead
-/// of it, as long as they read no column it makes ([`reads_made_column`]).
+/// of it.
 pub(crate) enum Passes {
-    /// Every one: the operator works on each row alone, or only orders them.
+    /// Every one: the operator only orders the rows, or drops rows or columns.
     Any,
+    /// One that reads no column the operator makes. The operator works on
+    /// each row alone.
+    Makes(Made),
     /// One that reads these columns alone. The operator makes a row of a
     /// group, or picks one, and each of these is one value for the whole
     /// group: `summarize arg_max(TimeGenerated, *) by Id | where Status ==
@@ -65,8 +70,114 @@ pub(crate) enum Passes {
     Keys(Vec<String>),
     /// None: the operator picks rows by their place or their number (`top 1
     /// by TimeGenerated | where EventID == 4625`: the last event is a
-    /// failure), or nothing here says what it does with the rows.
+    /// failure), brings in rows of its own (`union`), or nothing here says
+    /// what it does with the rows.
     Nothing,
+}
+
+/// The columns an operator adds to its rows.
+#[derive(Default)]
+pub(crate) struct Made {
+    /// The names it gives, or may give.
+    names: HashSet<String>,
+    /// It may add others, that its text does not name (a `join`'s right side,
+    /// the name Kusto gives `extend tostring(EventID)`): a filter passes only
+    /// on columns the pass knows the operator is given.
+    others: bool,
+}
+
+impl Made {
+    /// Whatever `node` names, in an operator whose columns are not read one
+    /// by one.
+    fn any_of(node: &SyntaxNode, others: bool) -> Self {
+        Self {
+            names: names_in(node).collect(),
+            others,
+        }
+    }
+
+    /// The columns of `extend`, `project`, `serialize` or `mv-expand` items.
+    /// `a = f(b)` makes `a`. A bare name is the column it was, or, where
+    /// `rewrites`, a new one. Kusto names what `f(b)` makes.
+    fn of_items(items: impl Iterator<Item = ast::ColumnItem>, rewrites: bool) -> Self {
+        let mut made = Self::default();
+        for item in items {
+            match &item {
+                ast::ColumnItem::Assignment(set) => {
+                    made.names
+                        .extend(set.name().and_then(|name| column_name(name.syntax())));
+                }
+                ast::ColumnItem::TupleAssignment(set) => {
+                    if let Some(tuple) = set.name_tuple() {
+                        made.names.extend(names_in(tuple.syntax()));
+                    }
+                }
+                ast::ColumnItem::Expr(value) => match column_name(value.syntax()) {
+                    Some(name) if rewrites => {
+                        made.names.insert(name);
+                    }
+                    Some(_) => {}
+                    None => {
+                        made.names.extend(names_in(value.syntax()));
+                        made.others = true;
+                    }
+                },
+            }
+        }
+        made
+    }
+}
+
+/// What a filter reads.
+pub(crate) struct Reads {
+    /// Each name in it, a column's or a `let`'s, and one that
+    /// `column_ifexists` is given.
+    names: HashSet<String>,
+    /// It reads every column (`* has 'x'`, `pack_all()`), or one it finds the
+    /// name of.
+    whole: bool,
+}
+
+impl Reads {
+    pub(crate) fn of(filter: &SyntaxNode) -> Self {
+        use crate::syntax::SyntaxKind as K;
+        let mut names: HashSet<String> = names_in(filter).collect();
+        let mut whole = false;
+        for node in filter.descendants() {
+            match node.kind() {
+                K::STAR_EXPR | K::STAR_ARG => whole = true,
+                K::FUNCTION_CALL => {
+                    let Some(call) = ast::FunctionCall::cast(node) else {
+                        continue;
+                    };
+                    match call.name().as_ref().map(|name| name.text()) {
+                        Some("pack_all") => whole = true,
+                        Some("column_ifexists" | "columnifexists") => {
+                            let name = call.arguments().next().and_then(|argument| {
+                                argument
+                                    .syntax()
+                                    .descendants()
+                                    .find(|n| n.kind() == K::LITERAL)
+                                    .and_then(|n| crate::syntax_util::string_value(&n))
+                            });
+                            whole |= name.is_none();
+                            names.extend(name);
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self { names, whole }
+    }
+}
+
+/// The names in `node`: not a function's, nor a member's after a dot.
+fn names_in(node: &SyntaxNode) -> impl Iterator<Item = String> {
+    node.descendants()
+        .filter(|n| n.kind() == crate::syntax::SyntaxKind::NAME_REF)
+        .filter_map(|n| column_name(&n))
 }
 
 impl Passes {
@@ -76,33 +187,64 @@ impl Passes {
         match op {
             O::WhereOperator(_)
             | O::FilterOperator(_)
-            | O::ProjectOperator(_)
             | O::ProjectAwayOperator(_)
-            | O::ProjectRenameOperator(_)
             | O::ProjectKeepOperator(_)
             | O::ProjectReorderOperator(_)
-            | O::ExtendOperator(_)
+            | O::SortOperator(_)
+            | O::SearchOperator(_) => Self::Any,
+            O::ProjectOperator(op) => Self::Makes(Made::of_items(op.column_items(), false)),
+            O::ExtendOperator(op) => Self::Makes(Made::of_items(op.column_items(), false)),
+            O::SerializeOperator(op) => Self::Makes(Made::of_items(op.column_items(), false)),
+            O::DistinctOperator(op) => Self::Makes(Made::of_items(op.column_items(), false)),
+            O::MvExpandOperator(op) => {
+                let mut made = Made::of_items(
+                    op.mv_expand_items().filter_map(|item| item.column_item()),
+                    true,
+                );
+                // `with_itemindex = i`.
+                made.names.extend(op.mv_options().filter_map(|option| {
+                    let value = option.value()?.syntax().text().to_string();
+                    Some(value.trim().to_owned())
+                }));
+                Self::Makes(made)
+            }
+            // `parse` and `parse-kv` declare each column they make with its
+            // type, which is no name of an expression.
+            O::ProjectRenameOperator(_)
             | O::ParseOperator(_)
             | O::ParseWhereOperator(_)
-            | O::ParseKvOperator(_)
-            | O::MvExpandOperator(_)
+            | O::ParseKvOperator(_) => {
+                let mut made = Made::any_of(op.syntax(), false);
+                made.names.extend(
+                    op.syntax()
+                        .descendants_with_tokens()
+                        .filter_map(rowan::NodeOrToken::into_token)
+                        .filter(|token| {
+                            !matches!(
+                                token.kind(),
+                                crate::syntax::SyntaxKind::WHITESPACE
+                                    | crate::syntax::SyntaxKind::COMMENT
+                            )
+                        })
+                        .map(|token| schema::unquote_name(token.text()).to_owned()),
+                );
+                Self::Makes(made)
+            }
             // Its subquery runs once for each row, over what the row holds.
-            | O::MvApplyOperator(_)
-            | O::SortOperator(_)
-            | O::SerializeOperator(_)
-            | O::DistinctOperator(_)
-            | O::UnionOperator(_)
-            // `kind` is `leftouter` or `inner`.
-            | O::LookupOperator(_)
-            | O::SearchOperator(_) => Self::Any,
+            O::MvApplyOperator(_) => Self::Makes(Made::any_of(op.syntax(), true)),
+            // `kind` is `leftouter` or `inner`. A column both sides have is
+            // the left one's.
+            O::LookupOperator(_) => Self::Makes(Made {
+                others: true,
+                ..Made::default()
+            }),
             O::SummarizeOperator(summarize) => Self::Keys(plain_keys(
                 summarize.by_token().as_ref(),
                 summarize.column_items(),
             )),
-            O::MakeSeriesOperator(series) => {
-                Self::Keys(plain_keys(series.by_token().as_ref(), series.column_items()))
-            }
             O::JoinOperator(join) => Self::of_join(join),
+            // `make-series` too: without `from` and `to` its series start and
+            // end where the rows it is given do.
             _ => Self::Nothing,
         }
     }
@@ -127,9 +269,14 @@ impl Passes {
                     .to_ascii_lowercase()
             });
         match kind.as_deref() {
-            Some("inner" | "leftouter" | "leftsemi" | "leftanti" | "leftantisemi" | "anti") => {
-                Self::Any
-            }
+            // The left rows, and no column of the right side.
+            Some("leftsemi" | "leftanti" | "leftantisemi" | "anti") => Self::Any,
+            // A column both sides have is the left one's; the right one's
+            // gets a new name.
+            Some("inner" | "leftouter") => Self::Makes(Made {
+                others: true,
+                ..Made::default()
+            }),
             // One left row for each value of the keys.
             None | Some("innerunique") => Self::Keys(
                 join.exprs()
@@ -140,12 +287,20 @@ impl Passes {
         }
     }
 
-    /// Whether the filter at `filter` may move ahead of the operator.
-    fn lets(&self, filter: ByteSpan, columns: &Columns<'_>) -> bool {
+    /// Whether a filter that reads `filter` may move ahead of the operator,
+    /// which is given the columns of `input`.
+    fn lets(&self, filter: &Reads, input: Option<&schema::Schema>) -> bool {
         match self {
             Self::Any => true,
+            Self::Makes(made) => {
+                filter.names.is_disjoint(&made.names)
+                    && (!made.others
+                        || input.is_some_and(|input| {
+                            filter.names.iter().all(|name| input.column(name).is_some())
+                        }))
+            }
             Self::Keys(keys) => {
-                !keys.is_empty() && columns.reads(filter).all(|read| keys.contains(&read.name))
+                !filter.names.is_empty() && filter.names.iter().all(|name| keys.contains(name))
             }
             Self::Nothing => false,
         }
@@ -237,6 +392,15 @@ impl<'a> Columns<'a> {
 
     fn pipeline(&self, span: ByteSpan) -> Option<&'a schema::Pipeline> {
         self.by_span.get(&span).copied()
+    }
+
+    /// The columns the operator at `op`, of the pipeline at `span`, is given.
+    fn input(&self, span: ByteSpan, op: ByteSpan) -> Option<&'a schema::Schema> {
+        let stages = &self.pipeline(span)?.stages;
+        stages
+            .iter()
+            .find(|stage| stage.span == op)
+            .map(|stage| &stage.input)
     }
 
     fn reads(&self, span: ByteSpan) -> impl Iterator<Item = &'a schema::Reference> {
@@ -342,12 +506,14 @@ fn warn_pipeline(
         && source_is_table(expr, columns)
         && let Some(at) = ops.iter().position(|op| is_filter(op.kind))
         && let (before @ [_, ..], late) = (&ops[..at], &ops[at])
+        && let Some(reads) = &late.filter
+        && !reads.whole
         // Past an operator that reads the rows' order (`extend n =
         // row_number()`), a filter would change what it gives.
         && !late.ordered
         && before
             .iter()
-            .all(|op| !op.ordered && op.passes.lets(late.span, columns))
+            .all(|op| !op.ordered && op.passes.lets(reads, columns.input(expr, op.span)))
         && !reads_made_column(late.span, expr, columns)
     {
         let keyword = if late.kind == "filter_operator" {
@@ -913,13 +1079,30 @@ mod tests {
             // What `T` names would change.
             "as T | where ResultType == 0 | join kind=inner (T) on AppId",
             "top-nested 2 of AppId by count() | where AppId == 'x'",
+            // The filter reads every column, or one only a string names.
+            "summarize arg_max(TimeGenerated, *) by AppId | where * has 'x'",
+            "summarize arg_max(TimeGenerated, *) by AppId | where pack_all() has 'x'",
+            "summarize arg_max(TimeGenerated, *) by AppId | where column_ifexists('ResultType', '') == 'x'",
+            "extend A = 1 | where column_ifexists('A', 0) == 1",
+            "join (AuditLogs) on CorrelationId | where * has 'x'",
+            // The other table's rows would all come through.
+            "union AADNonInteractiveUserSignInLogs | where ResultType == 0",
+            // Its series start and end where the rows do.
+            "make-series count() on TimeGenerated step 1h by AppId | where AppId == 'x'",
+            // The left side lost the column: the right one's is read.
+            "project CorrelationId | join kind=inner (AuditLogs) on CorrelationId | where Result == 'x'",
+            "project CorrelationId | join kind=inner (SigninLogs) on CorrelationId | where ResultType == 0",
+            // A column made from one of the source's, under its name.
+            "mv-expand todynamic(LocationDetails) | where LocationDetails.city == 'x'",
+            "parse-kv ResultDescription as (ResultType:string) | where ResultType == 'x'",
+            "parse ResultDescription with * 'x' ResultType:string | where ResultType == 'x'",
+            "mv-apply p = LocationDetails on (extend ResultType = toint(p.id)) | where ResultType == 0",
         ] {
             assert!(!late(ops), "{ops}");
         }
         for ops in [
             "summarize arg_max(TimeGenerated, *) by AppId | where AppId == 'x'",
             "summarize count() by AppId, ['ResultType'] | where ResultType == 0 and AppId == 'x'",
-            "make-series count() on TimeGenerated step 1h by AppId | where AppId == 'x'",
             "distinct AppId, ResultType | where ResultType == 0",
             "join (AuditLogs) on CorrelationId | where CorrelationId == 'x'",
             "join (AuditLogs) on $left.AppId == $right.Identity | where AppId == 'x'",
@@ -932,6 +1115,36 @@ mod tests {
             "extend A = 1 | summarize count() by AppId | where AppId == 'x'",
         ] {
             assert!(late(ops), "{ops}");
+        }
+        // A table no catalog lists, and names that are a table's or a
+        // `let`'s too.
+        let custom = |query: &str| has(query, codes::KQL_WHERE_NOT_FIRST);
+        for query in [
+            "A_CL | summarize arg_max(TimeGenerated, *) by Id | where Operation == 'x'",
+            "A_CL | summarize arg_max(TimeGenerated, *) by Id | where Usage == 'x'",
+            "let Status = 'x'; A_CL | summarize arg_max(TimeGenerated, *) by Id | where Status == 'x'",
+            "let Status = 'x'; A_CL | extend Status = 'y' | where Status == 'x'",
+            "A_CL | join kind=leftouter (B_CL) on Id | where isempty(Id1)",
+            "A_CL | join kind=inner (SigninLogs) on Id | where ResultType == 0",
+            "A_CL | lookup kind=leftouter (B_CL) on Id | where isnotempty(Tag)",
+            "A_CL | mv-expand Items | where Items.x == 1",
+            "A_CL | mv-expand with_itemindex=i Items | where i == 1",
+            "A_CL | parse-kv Raw as (user:string) | where user == 'x'",
+            "A_CL | parse Raw with * 'user=' user:string | where user == 'x'",
+            "A_CL | extend tostring(EventID) | where EventID == '4688'",
+            "A_CL | extend (a, b) = f(x) | where b == 1",
+            "A_CL | project-rename New = Old | where New == 1",
+        ] {
+            assert!(!custom(query), "{query}");
+        }
+        for query in [
+            "A_CL | summarize arg_max(TimeGenerated, *) by Id | where Id == 'x'",
+            "A_CL | extend A = 1 | where Status == 'x'",
+            "A_CL | sort by TimeGenerated | where Operation == 'x'",
+            "A_CL | mv-expand Items | where Status == 'x'",
+            "A_CL | join kind=leftanti (B_CL) on Id | where Status == 'x'",
+        ] {
+            assert!(custom(query), "{query}");
         }
     }
 
