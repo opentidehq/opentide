@@ -2588,7 +2588,6 @@ impl Session {
             .then(|| self.closed_memo_entries(r, &disk, epoch, open))
             .flatten();
         let reused = memo.is_some();
-        let mut all_stable = true;
         let mut entries = memo.unwrap_or_default();
         let files = if reused {
             None
@@ -2643,7 +2642,6 @@ impl Session {
             let Some(entry) = build(path, diagnostics) else {
                 continue;
             };
-            all_stable &= stable;
             if keeps && stable {
                 *file
                     .reported
@@ -2654,11 +2652,7 @@ impl Session {
             entries.push(entry);
         }
         if keeps && only.is_none() && !reused && !self.has_yielded() {
-            if all_stable {
-                Self::remember_closed(r, &disk, epoch, open, &entries);
-            } else {
-                *r.closed_memo.borrow_mut() = None;
-            }
+            Self::remember_closed(r, &disk, epoch, open, &entries);
         }
         drop(disk);
         if only.is_some() {
@@ -2723,7 +2717,9 @@ impl Session {
     }
 
     /// Keep `entries`, a complete pull's closed files, with what they were
-    /// made from ([`closed_memo_entries`](Self::closed_memo_entries)).
+    /// made from ([`closed_memo_entries`](Self::closed_memo_entries)). Not
+    /// ones with a duplicate, whose finding points at the other file's lines:
+    /// a key in that file, open, moves them.
     fn remember_closed(
         r: &Root,
         disk: &DiskObjects,
@@ -2731,7 +2727,13 @@ impl Session {
         open: &BTreeSet<String>,
         entries: &[ReportEntry],
     ) {
-        *r.closed_memo.borrow_mut() = Some(ClosedMemo {
+        let duplicate =
+            lsp_types::NumberOrString::String(opentide_analysis::codes::DUPLICATE_ID.to_owned());
+        let points_elsewhere = entries
+            .iter()
+            .flat_map(|entry| &entry.2)
+            .any(|found| found.code.as_ref() == Some(&duplicate));
+        *r.closed_memo.borrow_mut() = (!points_elsewhere).then(|| ClosedMemo {
             epoch,
             disk: disk.generation,
             open: open.clone(),
