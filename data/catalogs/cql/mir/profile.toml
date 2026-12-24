@@ -1,0 +1,198 @@
+# The profile of CrowdStrike Query Language (CQL), for lowering to the detection
+# MIR (specs/mir.md, "Profiles"). There is no CrowdStrike tenant to ask, so no
+# row is `measured`. A row is `documented` when a page of the LogScale
+# documentation says it, and `open` when none does.
+profile = "cql/1"
+language = "cql"
+
+[[answer]]
+to = "letter case"
+says = "`=`, `!=`, `like`, free text and patterns are case-sensitive; a regular expression is too unless it has the `i` flag. `in()` and `wildcard()` have `ignoreCase`. Keys of groups and joins compare exactly. A sort of texts ignores case. Function names are not case-sensitive."
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[answer]]
+to = "missing"
+says = "A comparison with a field the event lacks fails, except `!=`, which holds. `not` is two-valued: `not (f = *)` finds the events without `f`. In expressions a missing field gives no value, and assigning no value neither creates nor changes a field. groupBy() makes a group of the events that lack a field (kb/kb-empty-fields.html), top() leaves them out, and a left join keeps them."
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.html"
+
+[[answer]]
+to = "lists"
+says = "A field holds one string. An array is several fields named `a[0]`, `a[1]` and so on, so no field test reads a list."
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[answer]]
+to = "conversion"
+says = "Values have no types: they are strings, read as the context asks. `<`, `<=`, `>`, `>=` and arithmetic read numbers; a value that is none gives no result. The operators page says that `=` compares numbers as numbers, the grammar that it matches a text pattern, so a literal that reads as a number makes `=` and `!=` open."
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+
+[[answer]]
+to = "order"
+says = "`head` takes the oldest by timestamp, `tail` the newest, `sort` and `table` order by their fields. Rows tied on the order, and the rows of an aggregate that no `sort` follows, come as the engine picks."
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-head.html"
+
+[[answer]]
+to = "limits"
+says = "A search with no aggregate function shows its newest 200 events, as if `tail(200)` ended it. A filter alert raises each event all the same (logscale-gdo/automated-alerts.html), so this is of the way a query is run, and the module says it as a bound. `head`, `tail`, `sort` and `table` keep 200 rows unless told otherwise, `top` 10, `groupBy` 20000 groups (at most 1000000) and may then give part of each group, `collect` 2000 values, `join` 100000 rows of its subquery, `selfJoin` 20000 keys."
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/query-operation-limits-implied.html"
+
+[[answer]]
+to = "time"
+says = "The source is read for the window of the run. `@timestamp` is the event's time in milliseconds since the epoch, `@ingesttimestamp` when it arrived. `now()` is when the query was issued, `start()` and `end()` the ends of its window. `bucket()` gives the start of each bucket in milliseconds. The default time zone is the query's."
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/functions-now.html"
+
+[[answer]]
+to = "empty input"
+says = "An aggregate function gives zero or one row. Whether a count of no events gives a row with 0 or no row is not stated."
+status = "open"
+source = "https://library.humio.com/crowdstrike-query-language/functions-count.html"
+
+[[answer]]
+to = "words"
+says = "No operator cuts text into words: a free-text term is a substring of a value."
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-filters.html"
+
+[[answer]]
+to = "fields"
+says = "`@timestamp`, `@ingesttimestamp` and `@id` are the event's time, arrival and identity. A field starting with `#` is a tag. A free-text search reads the event as it was before the pipeline: every field but `@id`, `@timestamp`, `@ingesttimestamp` and the tags. A module cannot leave the tags out of a search of the row, so it reads them though the vendor does not. A pattern's `*` is any run of characters and cannot be escaped."
+status = "documented"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-filters.html"
+
+[[open]]
+name = "number_equality"
+reason = "The operators page says `=` compares numbers as numbers; the grammar says it matches a text pattern."
+
+[[open]]
+name = "expression_equality"
+reason = "Values are strings, and the documentation does not say whether `==` between two fields compares them as numbers or as text."
+
+[[open]]
+name = "unicode_case"
+reason = "No page says which Unicode case mapping lower() and upper() use."
+
+[[open]]
+name = "ignore_case"
+reason = "No page says whether ignoring case folds only A to Z or all of Unicode."
+
+[[open]]
+name = "regex_case"
+reason = "No page says whether the `i` flag folds only A to Z or all of Unicode."
+
+[[open]]
+name = "empty_aggregate"
+reason = "No page says whether an aggregate of no events gives a row or none."
+
+[[open]]
+name = "stdev_over"
+reason = "No page says whether stdDev() is of the population or of a sample."
+
+[[open]]
+name = "percentile_method"
+reason = "percentile() gives any value near the rank, and no page says which."
+
+[[open]]
+name = "round_half"
+reason = "No page says which way round() takes a number exactly half way."
+
+[[open]]
+name = "remainder_sign"
+reason = "No page says which sign `%` gives for a negative number."
+
+[[open]]
+name = "time_zone"
+reason = "The time zone is the query's, which the text does not state."
+
+[[open]]
+name = "sort_missing"
+reason = "No page says where sort() puts a row whose field is missing."
+
+[[open]]
+name = "parameter_value"
+reason = "A parameter's value is given when the query runs."
+
+[[open]]
+name = "parameter_default"
+reason = "A saved search uses the parameter's default, and a query in the UI ignores it and uses `*`."
+
+[[open]]
+name = "free_text_capture"
+reason = "A free-text expression with named groups takes them from @rawstring if it matches there; no page says from which field otherwise."
+
+[[open]]
+name = "bucket_span"
+reason = "Without `span` the engine picks the width from the search interval."
+
+[[open]]
+name = "false_positives"
+reason = "selfJoinFilter() uses a probabilistic filter that may pass events it should drop."
+
+[[open]]
+name = "relative_time"
+reason = "The documentation of this argument does not settle what its value means."
+
+[[open]]
+name = "format_missing"
+reason = "The page says that format() gives null for a value that is not of the type asked for. It does not say what that writes in the text, nor what `%s` writes for a field the event lacks."
+
+[[open]]
+name = "sort_text"
+reason = "A sort by number puts values that are no numbers in the order of their text. No page says whether before the numbers or after them."
+
+[[open]]
+name = "sort_case"
+reason = "sort() ignores case in texts. No page says whether that folds only A to Z or all of Unicode."
+
+[[open]]
+name = "sum_empty"
+reason = "The page of correlate() says that sum() of no events is 0. The page of sum() says nothing of events that all lack the field."
+
+[[open]]
+name = "stdev_one"
+reason = "No page says what stdDev() gives for one value."
+
+[[open]]
+name = "json_invalid"
+reason = "The page says that parseJson() gives no event or one for each, and not whether a text that is not JSON is what gives none."
+
+[[open]]
+name = "json_null"
+reason = "handleNull gives a text for a null, but a module does not tell a null from a key that is not there."
+
+[[open]]
+name = "json_text"
+reason = "No page says how parseJson() writes a number with a fraction or an exponent, or true and false."
+
+[[open]]
+name = "parse_int_range"
+reason = "No page says what parseInt() gives for digits of another base with a minus, for more of them than 63 bits hold, or for an odd number of them in pairs."
+
+[[open]]
+name = "parse_int_sign"
+reason = "The page says that the conversion is always unsigned, and not what a text with a minus gives."
+
+[[open]]
+name = "split_empty"
+reason = "Whether split() keeps an event that does not have the array is not said."
+
+[[open]]
+name = "bucket_origin"
+reason = "Where bucket() starts its spans depends on the time zone of the search, or on a rule for spans that do not divide a day, which no page gives."
+
+[[open]]
+name = "empty_bucket"
+reason = "Release notes speak of results for empty buckets, and no page says whether bucket() gives a row for a span without events."
+
+[[open]]
+name = "correlate_time"
+reason = "The samples show the time of the first event, which is there the root's. Which of the two correlate() gives where they differ is not said."
+
+[[open]]
+name = "correlate_event"
+reason = "correlate() gives an `@id` and an `@ingesttimestamp` of its own, and no page says of which event."

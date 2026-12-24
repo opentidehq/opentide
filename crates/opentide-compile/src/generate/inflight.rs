@@ -135,12 +135,12 @@ pub fn object_family(body: Node<'_>) -> Option<String> {
 /// skipped.
 pub fn load(dir: &Path) -> IndexMap<String, Shard> {
     let mut shards = IndexMap::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = opentide_workspace::fs::list(dir) else {
         return shards;
     };
     let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .into_iter()
+        .map(opentide_workspace::fs::Listed::into_path)
         .filter(|path| path.extension().is_some_and(|ext| ext == "json") && path.is_file())
         .collect();
     paths.sort();
@@ -902,12 +902,12 @@ pub fn shard(object: Node<'_>, written_at: &str, change: Json) -> Json {
 /// (in `index`)
 /// is at least the shard's. In file name order.
 pub fn superseded(dir: &Path, index: &Index) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = opentide_workspace::fs::list(dir) else {
         return Vec::new();
     };
     let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .into_iter()
+        .map(opentide_workspace::fs::Listed::into_path)
         .filter(|path| path.extension().is_some_and(|ext| ext == "json") && path.is_file())
         .collect();
     paths.sort();

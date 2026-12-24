@@ -229,6 +229,20 @@ fn replaced<'v>(bindings: impl Iterator<Item = (&'v String, &'v Value)>) -> BTre
         .collect()
 }
 
+/// The Sysdig entries of a record's lists, by tenant.
+fn sysdig_entries(record: &DeploymentRecord) -> impl Iterator<Item = (&String, &Value)> {
+    [&record.displaced, &record.duplicates]
+        .into_iter()
+        .filter_map(|section| section.get(sysdig::PLATFORM))
+        .flatten()
+        .flat_map(|(tenant, entries)| entries.iter().map(move |entry| (tenant, entry)))
+}
+
+/// Whether a Sysdig binding or listed entry of a record replaces the rule `id`.
+fn replaces(record: &DeploymentRecord, id: &Id) -> bool {
+    replaced(record.sysdig.iter().chain(sysdig_entries(record))).contains(id)
+}
+
 /// Every id a shard holds: bound, or replaced by a Sysdig binding.
 fn held_by_shard(shard: &Shard) -> BTreeSet<Id> {
     let mut out = replaced(shard.sysdig.iter());
@@ -692,8 +706,11 @@ pub(super) fn replay(draw: &mut Draw<'_, '_>) {
         ids.retain(|id| !delisted(&base, record, id));
         ids
     });
+    // The rule a listed entry replaces is named too: the cleanup deletes it
+    // with the entry (#4958).
     let mut left = held(&after);
     left.extend(replaced(after.sysdig.iter()));
+    left.extend(replaced(sysdig_entries(&after)));
     hold(
         "inflight_replay_ids",
         no_id_lost([&ids[0], &ids[1], &ids[2], &left]),
@@ -767,10 +784,16 @@ fn by_the_replay(
     for id in held(base) {
         let place = (id.0.as_str(), id.1.as_str(), id.2.as_str());
         let lists = |record, list| lists(record, list, place);
+        // One the run names only as the rule another replaces is listed again
+        // when the replay keeps no such word of it: else it is forgotten
+        // (#4958).
+        let unnamed = !held(ours).contains(&id) && replaces(ours, &id) && !replaces(after, &id);
         for list in [List::Displaced, List::Duplicates] {
             let removed = lists(base, list) && !lists(ours, list);
             // One the run lists elsewhere now, or binds, may be set aside.
-            let gone = removed && (matches!(list, List::Displaced) || delisted(base, ours, &id));
+            let gone = removed
+                && !unnamed
+                && (matches!(list, List::Displaced) || delisted(base, ours, &id));
             ensure(!(gone && lists(after, list)), || {
                 format!("{id:?} is listed again: {base:?}\n{ours:?}\n{tip:?}\n{after:?}")
             })?;
