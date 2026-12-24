@@ -713,6 +713,10 @@ fn a_left_out_file_of_unknown_content_stops_every_retirement() {
     for (file, bytes, link, stops) in [
         (top, pointer.as_bytes(), "", true),
         (top, &utf16[..], "", true),
+        ("objects/threats/a.yaml", pointer.as_bytes(), "", true),
+        ("objects/threats/a.yaml", b"- a", "", true),
+        ("objects/rules/team/a.yaml", &utf16[..], "", true),
+        ("objects/rules/a.YAML", pointer.as_bytes(), "", true),
         (top, b"", "../../elsewhere.yaml", true),
         ("objects/rules/shared", b"", "../../elsewhere", true),
         ("objects/rules/shared", b"", "../../objects", true),
@@ -771,6 +775,100 @@ fn a_partial_clone_that_lacks_a_left_out_file_retires_nothing() {
         assert_eq!(deletes, 0, "{warned:?}");
         assert!(warned.iter().any(|w| w.contains(said)), "{warned:?}");
     }
+}
+
+/// The rules folder may be in another repository than the workspace: a
+/// submodule, or where a link leads. That one's commit counts, and a submodule
+/// that is not checked out may hold any rule.
+#[test]
+fn a_rule_another_repositorys_commit_holds_is_not_retired() {
+    use std::os::unix::fs::symlink;
+    let block = "  sentinel_one:\n    status: PRODUCTION\n";
+    for case in [
+        "submodule",
+        "linked",
+        "not checked out",
+        "linked, not checked out",
+    ] {
+        let ws = s1_state();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let team = ws.path().join("objects/rules/team");
+        let repository = match case {
+            "linked" => elsewhere.path().to_path_buf(),
+            "linked, not checked out" => ws.path().join("shared"),
+            _ => team.clone(),
+        };
+        std::fs::create_dir_all(&repository).unwrap();
+        std::fs::write(repository.join("gone.yaml"), rule("Gone rule", GONE, block)).unwrap();
+        committed(&repository);
+        if case.starts_with("linked") {
+            symlink(&repository, &team).unwrap();
+        }
+        // The submodule's entry; git warns that no .gitmodules names it.
+        committed(ws.path());
+        assert_eq!(all_run(ws.path()).0, 0, "{case}");
+        left_out(&repository, "gone.yaml");
+        let said = if case.ends_with("not checked out") {
+            std::fs::remove_dir_all(repository.join(".git")).unwrap();
+            "1 object file could not be read ("
+        } else {
+            "the checked-out commit holds its file "
+        };
+        let (deletes, warned) = all_run(ws.path());
+        assert_eq!(deletes, 0, "{case}: {warned:?}");
+        assert!(
+            warned.iter().any(|w| w.contains(said)),
+            "{case}: {warned:?}"
+        );
+        if !case.ends_with("not checked out") {
+            git(
+                &repository,
+                &["update-index", "--no-skip-worktree", "gone.yaml"],
+            );
+            git(&repository, &["commit", "-q", "-a", "-m", "delete"]);
+            assert_eq!(all_run(ws.path()).0, 1, "{case}");
+        }
+    }
+}
+
+/// A checkout whose commit does not read says nothing about deleted rules.
+/// One without a commit yet holds none.
+#[test]
+fn a_checkout_whose_head_does_not_read_retires_nothing() {
+    for (file, text, deletes) in [
+        (".git/HEAD", "ref: refs/heads/.invalid\n", 0),
+        (".git/HEAD", "0123456789012345678901234567890123456789\n", 0),
+        (".git/refs/heads/main", "", 0),
+        (".git/HEAD", "ref: refs/heads/unborn\n", 1),
+        // A linked worktree whose repository is elsewhere.
+        (".git", "gitdir: /nowhere/.git/worktrees/w\n", 0),
+    ] {
+        let ws = s1_state();
+        committed(ws.path());
+        if file == ".git" {
+            std::fs::remove_dir_all(ws.path().join(file)).unwrap();
+        }
+        std::fs::write(ws.path().join(file), text).unwrap();
+        let (deleted, warned) = all_run(ws.path());
+        assert_eq!(deleted, deletes, "{file} {text}: {warned:?}");
+        let said = (warned.iter()).any(|w| w.contains("the checked-out commit could not be read"));
+        assert_eq!(said, deletes == 0, "{file} {text}: {warned:?}");
+    }
+}
+
+/// A name that is not UTF-8 is looked for as it is.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_not_utf8_is_not_left_out() {
+    use std::os::unix::ffi::OsStrExt;
+    let ws = s1_state();
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9");
+    let data = ws.path().join("objects/rules/data");
+    std::fs::create_dir_all(data.join("d")).unwrap();
+    std::os::unix::fs::symlink("d", data.join(name)).unwrap();
+    committed(ws.path());
+    let (deletes, warned) = all_run(ws.path());
+    assert_eq!(deletes, 1, "{warned:?}");
 }
 
 /// A file that is in the work tree speaks for itself, whatever the index says.

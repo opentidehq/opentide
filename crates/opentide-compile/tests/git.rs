@@ -3099,7 +3099,7 @@ fn the_files_only_the_commit_holds_are_listed() {
             std::slice::from_ref(&deep)
         );
         // The repository itself, and a folder outside it.
-        assert_eq!(left_out(&[""]), [shared, old, removed, deep]);
+        assert_eq!(left_out(&[""]), [shared, removed, deep, old]);
         assert_eq!(left_out(&["../elsewhere"]), []);
     }
 }
@@ -3161,6 +3161,19 @@ fn no_file_is_left_out_without_a_commit() {
     assert_eq!(list(), []);
     git_cmd(&root, &["init", "-q"]);
     assert_eq!(list(), []);
+}
+
+/// A repository of SHA-256 names is not read: its commit is unknown, which is
+/// not one that holds nothing.
+#[test]
+fn a_commit_that_does_not_read_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "--object-format=sha256"]);
+    write(&root, "rules/a.yaml", "a: 1\n");
+    commit(&root, "all");
+    let folders = [root.join("rules")];
+    assert!(git::left_out_files(&root, &|_| None, &folders, &|_| true).is_err());
 }
 
 /// Scratch output is no rule (#4730), at the top of the folder or below it.

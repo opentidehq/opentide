@@ -39,6 +39,9 @@ fn named_yaml(name: &str) -> bool {
     ends(OBJECT_SUFFIXES) && !ends(DEBUG_SUFFIXES)
 }
 
+/// How the pointer file of Git LFS starts.
+const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/";
+
 /// How many entries the walk under the rules folder lists: a link may lead to
 /// anywhere, and what is past the bound is not known.
 const MAX_ENTRIES: usize = 20_000;
@@ -142,12 +145,14 @@ pub(super) fn strays(workspace: &Workspace, env: &Env) -> Strays {
 /// does not.
 fn add_left_out(strays: &mut Strays, workspace: &Workspace, env: &Env, entered: HashSet<PathBuf>) {
     let fs = workspace.fs().as_ref();
-    let rules = fs.resolve(&opentide_compile::dry_run::rules_folder(workspace).0);
     let objects = workspace.configuration().object_folders.iter();
-    let folders: Vec<PathBuf> = (objects.filter_map(|folder| folder.path.as_deref()))
+    let objects: HashSet<PathBuf> = (objects.filter_map(|folder| folder.path.as_deref()))
+        .chain([opentide_compile::dry_run::rules_folder(workspace)
+            .0
+            .as_path()])
         .map(|folder| fs.resolve(folder))
-        .chain(entered)
         .collect();
+    let folders: Vec<PathBuf> = objects.iter().cloned().chain(entered).collect();
     let lookup = |name: &str| env.get(name).map(str::to_owned);
     let files =
         opentide_compile::git::left_out_files(workspace.root(), &lookup, &folders, &named_yaml);
@@ -161,11 +166,12 @@ fn add_left_out(strays: &mut Strays, workspace: &Workspace, env: &Env, entered: 
     let root = fs.resolve(workspace.root());
     for file in files {
         let name = file.path.file_name().unwrap_or_default().to_string_lossy();
-        // In the work tree it would be a rule file, so one that is no mapping
-        // (a Git LFS pointer) would be an error.
-        let rule = file.path.parent() == Some(rules.as_path()) && is_object_file_name(&name);
+        // In the work tree it would be an object file, and an error when it is
+        // no mapping.
+        let object = (file.path.parent()).is_some_and(|folder| objects.contains(folder))
+            && is_object_file_name(&name);
         let uuids = (file.bytes.as_deref())
-            .filter(|bytes| !rule || is_mapping(bytes))
+            .filter(|bytes| !object || is_mapping(bytes))
             .and_then(uuids_of);
         // As the workspace spells it, for the warnings.
         let path = match file.path.strip_prefix(&root) {
@@ -197,8 +203,14 @@ fn uuids(fs: &dyn FileSystem, path: &Path) -> Option<Vec<String>> {
 
 /// The UUIDs a file of *bytes* gives itself (`uuid` and `metadata.uuid`),
 /// canonical; `None` when it looks like a rule (`configurations`) and does
-/// not parse or mistypes its UUID.
+/// not parse or mistypes its UUID, when it is no UTF-8, and for the pointer Git
+/// LFS leaves in place of a file.
 fn uuids_of(bytes: &[u8]) -> Option<Vec<String>> {
+    // UTF-16 of ASCII is UTF-8 too, with a NUL in each character.
+    let text = std::str::from_utf8(bytes).is_ok_and(|text| !text.contains('\0'));
+    if !text || bytes.starts_with(LFS_POINTER) {
+        return None;
+    }
     let Ok(document) = opentide_schema::node::load_bytes(bytes) else {
         // A chart's template or a file of several documents is no rule.
         let rule = String::from_utf8_lossy(bytes).contains("configurations");
