@@ -1720,9 +1720,7 @@ async fn run(
         return gone(session, rule, rule_id, outcome, (listings, Some(&action))).await;
     }
     put_answered(&reply, rule, rule_id, outcome);
-    if !rule.disable && left_third_party(&rule.body, &stored) {
-        third_party_cases_left(&reply, rule_id, outcome);
-    }
+    third_party_cases_left(&reply, rule, (rule_id, &stored), outcome);
     Ok(())
 }
 
@@ -1742,7 +1740,15 @@ fn holds_third_party_cases(rule: &Object) -> bool {
 /// leaves out, and Datadog refuses one with both kinds of cases, so deploy
 /// knows no request that clears them. An answer that is no rule says nothing:
 /// verification reads the rule again.
-fn third_party_cases_left(reply: &Reply, rule_id: &str, outcome: &mut RuleOutcome) {
+fn third_party_cases_left(
+    reply: &Reply,
+    rule: &RuleDeploy,
+    (rule_id, stored): (&str, &Object),
+    outcome: &mut RuleOutcome,
+) {
+    if rule.disable || !left_third_party(&rule.body, stored) {
+        return;
+    }
     let what = match reply.answer.status {
         200..=299 => match reply.answer.json() {
             Some(Json::Object(answered)) if holds_third_party_cases(&answered) => {
