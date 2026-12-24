@@ -134,6 +134,8 @@ mod rows;
 mod rules;
 #[expect(dead_code, reason = "the plans, which come next, will use it")]
 mod scope;
+mod session;
+mod sessions;
 mod settled;
 mod shape;
 mod simple;

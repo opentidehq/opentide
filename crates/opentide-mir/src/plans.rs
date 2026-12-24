@@ -46,6 +46,7 @@ use crate::rows::{lemma_no_rows, rows_give, to_table};
 use crate::scope::{Bound, Here, Scope, Sides};
 #[cfg(verus_keep_ghost)]
 use crate::scope::{bound_of, scope_is, sides_of};
+use crate::session::session;
 #[cfg(verus_keep_ghost)]
 use crate::simple::{
     heads, hopping, laid, lemma_filter, lemma_flat, lemma_hop, lemma_map, lemma_written, mapped,
@@ -165,6 +166,7 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Write { .. } => written(w, p, at),
         Plan::Group { .. } => group(w, p, at),
         Plan::Window { .. } => window(w, p, at),
+        Plan::Session { .. } => session(w, p, at),
         _ => Err(Ended::Lacks(Lacks::Module)),
     }
 }

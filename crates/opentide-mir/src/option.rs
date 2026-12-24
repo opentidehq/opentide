@@ -207,6 +207,14 @@ pub open(crate) spec fn chosen_if<T: Worded>(c: Option<Choice<T>>) -> Option<mea
     }
 }
 
+/// A value that may be left out, to the definition.
+pub open(crate) spec fn amount_of_if(c: Option<Choice<Value>>) -> Option<means::Choice<Means>> {
+    match c {
+        Some(c) => Some(amount_of(c)),
+        None => None,
+    }
+}
+
 /// A limit that may be left out, to the definition.
 pub open(crate) spec fn limit_of_if(c: Option<Choice<u64>>) -> Option<means::Choice<nat>> {
     match c {
@@ -240,6 +248,21 @@ pub(crate) fn word_if<T: Worded>(
 pub(crate) fn limit_if(of: &Environment, c: &Option<Choice<u64>>) -> Result<Option<u64>, Ended> {
     match c {
         Some(c) => Ok(Some(limit(of, c)?)),
+        None => Ok(None),
+    }
+}
+
+/// A value, where it is not left out.
+#[verus_spec(r =>
+    ensures
+        is_if(*of, amount_of_if(*c), r, |v: Value| value_of(v)),
+)]
+pub(crate) fn amount_if(
+    of: &Environment,
+    c: &Option<Choice<Value>>,
+) -> Result<Option<Value>, Ended> {
+    match c {
+        Some(c) => Ok(Some(amount(of, c)?)),
         None => Ok(None),
     }
 }

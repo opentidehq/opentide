@@ -8,8 +8,10 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{self as formal, first_in, last_in};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::far as formal_far;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Value as Means, numbers};
-use opentide_semantics::words::Edges;
+use opentide_semantics::words::{Edge, Edges};
 
 use crate::big::Big;
 #[cfg(verus_keep_ghost)]
@@ -141,4 +143,28 @@ pub(crate) fn between(
         },
     };
     after && early
+}
+
+/// Whether a value is further from another than a limit that is there.
+#[verus_spec(r =>
+    ensures
+        r == formal_far(value_of(*from), value_of(*to), end_of(*limit), edge),
+)]
+pub(crate) fn far(from: &Value, to: &Value, limit: &Option<Value>, edge: Option<Edge>) -> bool {
+    let (Some(away), Some(limit)) = (distance(from, to), limit) else {
+        return false;
+    };
+    let away = Ratio {
+        top: if away.top.is_below() {
+            away.top.turned()
+        } else {
+            away.top
+        },
+        under: away.under,
+    };
+    match against(&away, limit) {
+        Ordering::Less => false,
+        Ordering::Equal => matches!(edge, Some(Edge::Splits)),
+        Ordering::Greater => true,
+    }
 }
