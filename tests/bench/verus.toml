@@ -40,6 +40,9 @@ opentide-highlight = 3.0
 opentide-kql = 14.5
 opentide-kuery = 36.4
 opentide-lsp = 9.7
+# Measured locally, on a shared 4-core machine (#4517): re-record it from a push run of
+# `development`.
+opentide-lower = 15.0
 opentide-lucene = 12.8
 opentide-parse = 32.2
 opentide-s1ql = 4.0

@@ -4037,6 +4037,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-lower"
+version = "1.4.1"
+dependencies = [
+ "arbtest",
+ "insta",
+ "opentide-core",
+ "opentide-mir",
+ "opentide-semantics",
+ "serde",
+ "serde_json",
+ "toml",
+ "vstd",
+]
+
+[[package]]
 name = "opentide-lsp"
 version = "1.4.1"
 dependencies = [

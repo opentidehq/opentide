@@ -20,6 +20,7 @@
     "opentide-highlight": 0.02,
     "opentide-kql": 0.59,
     "opentide-kuery": 0.08,
+    "opentide-lower": 0.02,
     "opentide-lsp": 0.54,
     "opentide-lucene": 0.49,
     "opentide-mir": 0.02,

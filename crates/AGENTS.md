@@ -38,7 +38,7 @@ One workspace (root `Cargo.toml`, one `Cargo.lock`). A crate depends only on cra
 | foundation 3 | [`opentide-lucene`](opentide-lucene/AGENTS.md) (above kuery: each tells the other's rules by the other's grammar) |
 | foundation 4 | [`opentide-esql`](opentide-esql/AGENTS.md), [`opentide-eql`](opentide-eql/AGENTS.md) |
 | foundation 5 | [`opentide-schema`](opentide-schema/AGENTS.md) |
-| domain 0, 1, 2 | [`opentide-workspace`](opentide-workspace/AGENTS.md) (loading and the index, UC-2.1), then [`opentide-analysis`](opentide-analysis/AGENTS.md) and [`opentide-compile`](opentide-compile/AGENTS.md) (deploy compile and plan, UC-3.1), then [`opentide-connectors`](opentide-connectors/AGENTS.md) (tenant HTTP, UC-4.1) |
+| domain 0, 1, 2 | [`opentide-workspace`](opentide-workspace/AGENTS.md) (loading and the index, UC-2.1) and [`opentide-lower`](opentide-lower/AGENTS.md) (queries lowered to the detection MIR, #4517), then [`opentide-analysis`](opentide-analysis/AGENTS.md) and [`opentide-compile`](opentide-compile/AGENTS.md) (deploy compile and plan, UC-3.1), then [`opentide-connectors`](opentide-connectors/AGENTS.md) (tenant HTTP, UC-4.1) |
 | application 0, 1 | [`opentide-lsp`](opentide-lsp/AGENTS.md), then [`opentide-cli`](opentide-cli/AGENTS.md) (the command line, UC-3.3, which hosts the language server: `lsp start`) |
 | facade | [`opentide`](opentide/AGENTS.md): the Rust SDK, the only crate with a stability promise (UC-5.1, #836) |
 | bindings | [`opentide-native`](../bindings/python/AGENTS.md) (`bindings/python/`), [`opentide-wasm`](opentide-wasm/AGENTS.md), [`opentide-node`](../bindings/node/AGENTS.md) (`bindings/node`, the npm package `@opentide/opentide`, UC-5.3) |
