@@ -401,7 +401,8 @@ jobs:
   # the time the engine takes to its first crash (30 minutes at most). A bug
   # per runner: the engine is built with the patch, so no two share a build.
   history:
-    name: History (#${{ matrix.issue }})
+    # GitHub adds the issue; an expression here would show as written on a night, which skips it.
+    name: History
     needs: plan
     if: needs.plan.outputs.mode == 'weekly'
     runs-on: ubuntu-latest
