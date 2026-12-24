@@ -40,6 +40,15 @@ pub(crate) struct Pipeline {
     pub(crate) span: ByteSpan,
     pub(crate) place: Place,
     pub(crate) ops: Vec<Op>,
+    /// The first filter, where operators come before it.
+    pub(crate) late: Option<Late>,
+}
+
+/// A filter that comes after other operators.
+pub(crate) struct Late {
+    pub(crate) reads: Reads,
+    /// What each operator before it lets pass, in order.
+    pub(crate) passes: Vec<Passes>,
 }
 
 /// An operator of a [`Pipeline`].
@@ -48,10 +57,6 @@ pub(crate) struct Op {
     pub(crate) span: ByteSpan,
     /// It calls a function of the rows' order ([`reads_row_order`]).
     pub(crate) ordered: bool,
-    /// The filters after it that may move ahead of it.
-    pub(crate) passes: Passes,
-    /// What it reads, when it is the first filter of its pipeline.
-    pub(crate) filter: Option<Reads>,
 }
 
 /// The filters after an operator that keep the same rows when they move ahead
@@ -289,13 +294,13 @@ impl Passes {
 
     /// Whether a filter that reads `filter` may move ahead of the operator,
     /// which is given the columns of `input`.
-    fn lets(&self, filter: &Reads, input: Option<&schema::Schema>) -> bool {
+    fn lets<'a>(&self, filter: &Reads, input: impl FnOnce() -> Option<&'a schema::Schema>) -> bool {
         match self {
             Self::Any => true,
             Self::Makes(made) => {
                 filter.names.is_disjoint(&made.names)
                     && (!made.others
-                        || input.is_some_and(|input| {
+                        || input().is_some_and(|input| {
                             filter.names.iter().all(|name| input.column(name).is_some())
                         }))
             }
@@ -506,14 +511,15 @@ fn warn_pipeline(
         && source_is_table(expr, columns)
         && let Some(at) = ops.iter().position(|op| is_filter(op.kind))
         && let (before @ [_, ..], late) = (&ops[..at], &ops[at])
-        && let Some(reads) = &late.filter
+        && let Some(Late { reads, passes }) = &pipeline.late
         && !reads.whole
         // Past an operator that reads the rows' order (`extend n =
         // row_number()`), a filter would change what it gives.
         && !late.ordered
         && before
             .iter()
-            .all(|op| !op.ordered && op.passes.lets(reads, columns.input(expr, op.span)))
+            .zip(passes)
+            .all(|(op, passes)| !op.ordered && passes.lets(reads, || columns.input(expr, op.span)))
         && !reads_made_column(late.span, expr, columns)
     {
         let keyword = if late.kind == "filter_operator" {

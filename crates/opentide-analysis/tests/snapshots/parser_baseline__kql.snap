@@ -4,7 +4,6 @@ expression: baseline(language)
 ---
 == conformance/columns/after-rename.kql
 kql_unknown_column error 2:8-2:25 'UserPrincipalName' is not a column after `project-rename`
-kql_where_not_first warning 2:2-2:32 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..10 type
 11..12 operator.pipe
 13..27 keyword
