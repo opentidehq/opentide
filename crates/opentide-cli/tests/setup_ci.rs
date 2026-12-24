@@ -356,6 +356,78 @@ fn the_tenants_own_variables_are_mapped() {
     assert!(!azure.contains(" PATH:"), "{azure}");
 }
 
+/// The pipeline holds a platform's credentials and live query step however
+/// TOML writes `enabled = true` (#4685): a comment after it left both out.
+#[test]
+fn a_platform_is_in_the_pipeline_however_its_file_enables_it() {
+    let (_scratch, ws) = tide_corpus();
+    let file = ws.join(".opentide/configurations/platforms/sentinel.toml");
+    let tenant = "[[tenants]]\nname = \"soc\"\n[tenants.setup]\nclient_secret = \"$SOC_SECRET\"\n";
+    let generate = |head: &str| {
+        std::fs::write(&file, format!("{head}\n{tenant}")).unwrap();
+        let (code, stdout, stderr) = opentide(
+            &ws,
+            &["setup", "ci", "github", "--default-branch", "main", "--yes"],
+        );
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        std::fs::read_to_string(ws.join(".github/workflows/opentide.yml")).unwrap()
+    };
+    let plain = generate("[platform]\nenabled = true");
+    assert!(
+        plain.contains("SOC_SECRET: ${{ secrets.SOC_SECRET }}"),
+        "{plain}"
+    );
+    for head in [
+        "[platform]\nenabled = true # production",
+        "[platform] # production\n  enabled = true",
+        "platform = { enabled = true }",
+    ] {
+        assert_eq!(generate(head), plain, "{head}");
+    }
+    assert!(!generate("[platform]\nenabled = false # true").contains("SOC_SECRET"));
+}
+
+/// A configuration file the pipeline is made from that cannot be read stops
+/// `setup ci` with the file and the line, and the pipeline there stays: one
+/// written without it would drop its credentials (#4685).
+#[test]
+fn a_configuration_file_that_cannot_be_read_stops_setup_ci() {
+    for (name, bytes, code, place) in [
+        (
+            "platforms/sentinel.toml",
+            &b"[platform]\nenabled = True\n"[..],
+            "config_parse",
+            ".opentide/configurations/platforms/sentinel.toml:2:",
+        ),
+        (
+            "platforms/sentinel.toml",
+            &b"[platform]\nenabled = true # \xff\n"[..],
+            "config_parse",
+            ".opentide/configurations/platforms/sentinel.toml: cannot be read: the file is not UTF-8",
+        ),
+        (
+            "sharing.toml",
+            &b"[[misp]\n"[..],
+            "config_parse",
+            ".opentide/configurations/sharing.toml:1:",
+        ),
+    ] {
+        let (_scratch, ws) = tide_corpus();
+        std::fs::write(ws.join(".opentide/configurations").join(name), bytes).unwrap();
+        let before = replay::files(&ws);
+        let (exit, stdout, stderr) = opentide(
+            &ws,
+            &["--json", "setup", "ci", "github", "--sharing", "--yes"],
+        );
+        assert_eq!(exit, 1, "{stdout}{stderr}");
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(report["failure"]["code"], code, "{stdout}");
+        let message = report["failure"]["message"].as_str().unwrap();
+        assert!(message.starts_with(place), "{message}");
+        assert_eq!(replay::files(&ws), before, "setup ci wrote a file");
+    }
+}
+
 /// A tenant that accepts both strategies (no `strategies`, or both) is
 /// written by the staging and the production deploy (#3680): GitLab's jobs
 /// share one resource group and `setup ci` says nothing; GitHub and Azure

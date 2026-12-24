@@ -392,7 +392,9 @@ def bump(version: str) -> None:
     text = WORKSPACE.read_text()
     text = re.sub(r'(\[workspace\.package\]\nversion = )"[^"]+"', rf'\1"{version}"', text, count=1)
     text = re.sub(
-        r'(opentide-[a-z-]+ = \{ path = "[^"]+", version = )"=[^"]+"', rf'\1"={version}"', text
+        r'(opentide(?:-[a-z0-9-]+)? = \{ path = "[^"]+", version = )"=[^"]+"',
+        rf'\1"={version}"',
+        text,
     )
     WORKSPACE.write_text(text)
     subprocess.run(["cargo", "update", "--workspace"], cwd=ROOT, check=True)
