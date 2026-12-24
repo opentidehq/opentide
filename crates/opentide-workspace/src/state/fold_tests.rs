@@ -519,6 +519,51 @@ fn a_sysdig_rule_production_took_back_is_not_displaced_by_a_stale_binding() {
     }
 }
 
+/// A rule the shard binds and the record lists as displaced, as a fold whose
+/// shard did not save leaves it (or production, once it took the rule back):
+/// a merged binding of the name production deploys still displaces it, and
+/// any other is set aside, the shard's rule leaving the list.
+#[test]
+fn a_sysdig_rule_displaced_and_still_bound_is_displaced_again_or_released() {
+    let of = |id: &str| SysdigBinding::new(id, Recorded::new(id, [7]));
+    let entry = |id: &str| json!({"id": id, "name": id, "policies": [7]});
+    for (production, shards, displaced, duplicates) in [
+        ("43", "43", Some("42"), None),
+        ("42", "42", None, Some("43")),
+    ] {
+        let mut record = record();
+        record.bind_sysdig(T, &of("43"), change(1, 2)).unwrap();
+        record
+            .set_displaced(sysdig::PLATFORM, T, vec![entry("42")])
+            .unwrap();
+        let mut shard = shard();
+        shard.set_sysdig(T, &of("42")).unwrap();
+        fold(
+            &mut record,
+            &mut shard,
+            &|_| Merged::MergedIntoDefault,
+            &|_, _| true,
+            None,
+            &|_, _, copy| {
+                Some(matches!(copy, ProductionCopy::SysdigRule { name, .. } if name == production))
+            },
+        )
+        .unwrap();
+        assert_eq!(shard.get(sysdig::PLATFORM, T), Some(shards));
+        for (list, held) in [
+            (&record.displaced, displaced),
+            (&record.duplicates, duplicates),
+        ] {
+            let list = list.get(sysdig::PLATFORM).map(|tenants| &tenants[T]);
+            assert_eq!(
+                list,
+                held.map(|id| vec![entry(id)]).as_ref(),
+                "{production}"
+            );
+        }
+    }
+}
+
 /// A pending replacement the record holds (a kept rename) reaches an empty
 /// shard whole, for the production run to finish.
 #[test]

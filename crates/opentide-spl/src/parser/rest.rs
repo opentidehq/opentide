@@ -273,8 +273,8 @@ fn tojson(p: &mut Parser<'_>) {
 }
 
 /// The commands with a rule of their own here.
-pub(super) fn command(p: &mut Parser<'_>, first: bool) {
-    match p.current_text() {
+pub(super) fn command(p: &mut Parser<'_>, name: &str, first: bool) {
+    match name {
         "join" => join(p),
         "lookup" => lookup(p),
         "inputlookup" => inputlookup(p, first),
@@ -330,7 +330,10 @@ fn argument_list(p: &mut Parser<'_>, filters: bool, conversions: bool) -> bool {
             search::macro_call(p);
         } else if kind == K::COMMA.raw() {
             p.bump();
-        } else if filters && at_option(p) && matches!(p.current_text(), "startswith" | "endswith") {
+        } else if filters
+            && at_option(p)
+            && (super::at_word(p, "startswith") || super::at_word(p, "endswith"))
+        {
             filter_option(p);
         } else if at_option(p) {
             command_option(p);
@@ -443,8 +446,7 @@ fn comparison(p: &mut Parser<'_>) {
 
 /// A command the catalog knows, or none it knows: the name and loose
 /// arguments. The commands that need arguments say so when there are none.
-pub(super) fn catalog_or_unknown(p: &mut Parser<'_>) {
-    let name = p.current_text();
+pub(super) fn catalog_or_unknown(p: &mut Parser<'_>, name: &str) {
     let known = CATALOG.contains(&name);
     let needs_arguments = CATALOG_WITH_ARGUMENTS.contains(&name);
     let m = p.start();

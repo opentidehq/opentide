@@ -249,6 +249,26 @@ python3 scripts/perf/check_cold_start.py tests/bench/lsp-cold-start.toml /tmp/co
 Numbers from a machine other than CI's runner class (`ubuntu-24.04`, 4 vCPU) are for comparing two
 builds on that machine, not for the budgets.
 
+## The language server's messages
+
+What one message costs the server itself, with no pipe, client or process start around it, is
+measured by `crates/opentide-lsp/benches/intrinsics.rs`. The server runs in the benchmark's process
+over a workspace on disk with one rule open. A round is a keystroke and every request an editor
+sends after it, each timed alone, in three kinds: no edit, a key in the query, a key in the rule's
+`name`.
+
+```bash
+cargo xtask corpus generate --help   # a workspace of any size
+cargo bench -p opentide-lsp --bench intrinsics -- /path/to/workspace 10
+```
+
+`--count EDIT MESSAGE` runs one message inside `counted`, for callgrind
+(`--toggle-collect='*intrinsics::counted*'`): instructions do not move with the machine's load, so
+compare two builds by them when the times are close. No budget holds these numbers. What keeps a key
+from checking every object is a test of the work done
+(`a_keystroke_checks_the_file_it_changed_not_every_object` in `crates/opentide-lsp/tests/protocol.rs`),
+and what keeps the narrowed findings right is the comparison with a full run in `checks.rs`.
+
 ## Adding a language
 
 A language joins the bench and the gate with one row in the bench's `LANGUAGES` table: its id,

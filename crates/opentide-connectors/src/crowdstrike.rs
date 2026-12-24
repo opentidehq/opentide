@@ -1808,12 +1808,12 @@ impl Deployer for Crowdstrike {
                             lookup.created(id);
                         }
                     }
-                    // A rule the run deleted, or found gone, is never found
-                    // again in the run (a delete then a create of the same
-                    // rule on one SDK connection).
+                    // A rule the run deleted is never found again in the run
+                    // (a delete then a create of the same rule on one SDK
+                    // connection); one answered not found is listed again.
                     (Some(id), Ok(Sent::Gone(_))) => {
                         if lookup.is_none() || !adopt::looks_up_gone(request, id) {
-                            forget(id);
+                            self.marked.doubt(tenant, id);
                         }
                     }
                     // A rule recreated (a stop bound the block no longer sets,
@@ -1900,7 +1900,7 @@ impl Crowdstrike {
         let session = self.session(cx)?;
         if request.marker_required() {
             let Some(rule) = read_staged(&session, id).await? else {
-                self.marked.forget(tenant, id);
+                self.marked.doubt(tenant, id);
                 return Ok(Retired::Gone);
             };
             let description = rule.get("description").and_then(Json::as_str);
@@ -1929,7 +1929,11 @@ impl Crowdstrike {
             }
             failed
         })?;
-        self.marked.forget(tenant, id);
+        if gone {
+            self.marked.doubt(tenant, id);
+        } else {
+            self.marked.forget(tenant, id);
+        }
         Ok(if gone {
             Retired::Gone
         } else {

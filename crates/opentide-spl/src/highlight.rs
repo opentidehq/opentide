@@ -44,7 +44,7 @@ pub(crate) fn capture(token: &SyntaxToken) -> Option<&'static str> {
                         .and_then(SyntaxNode::parent)
                         .map(|n| n.kind())
                         == Some(K::REX_COMMAND)
-                        && token.text() == "field" =>
+                        && token.text().eq_ignore_ascii_case("field") =>
                 {
                     return None;
                 }
@@ -89,6 +89,7 @@ pub(crate) fn capture(token: &SyntaxToken) -> Option<&'static str> {
         | K::IN_KW
         | K::LIKE_KW
         | K::LIKE_LOWER_KW
+        | K::XOR_KW
         | K::LT
         | K::GT
         | K::LE

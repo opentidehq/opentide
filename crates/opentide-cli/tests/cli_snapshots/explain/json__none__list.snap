@@ -2269,6 +2269,14 @@ exit: 0
       "meaning": "An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries."
     },
     {
+      "code": "sentinel_custom_details_limit",
+      "meaning": "A Microsoft Sentinel block's `alert.custom_details` has more than 20 details."
+    },
+    {
+      "code": "sentinel_entity_mapping_limit",
+      "meaning": "A Microsoft Sentinel block has more than 10 entity mappings, or an entity mapping has more than 3 identifiers."
+    },
+    {
       "code": "sentinel_frequency",
       "meaning": "A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days."
     },
@@ -2441,6 +2449,14 @@ exit: 0
       "meaning": "A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event."
     },
     {
+      "code": "splunk_frequency",
+      "meaning": "A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule."
+    },
+    {
+      "code": "splunk_frequency_uneven",
+      "meaning": "A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart."
+    },
+    {
       "code": "splunk_macro_adopted",
       "meaning": "A pull-request run bound a Splunk search macro the tenant's inflight record lists."
     },
@@ -2547,6 +2563,10 @@ exit: 0
     {
       "code": "splunk_macro_unverified",
       "meaning": "A Splunk search macro to retire is on a tenant with no committed snapshot."
+    },
+    {
+      "code": "splunk_real_time_bounds",
+      "meaning": "A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs."
     },
     {
       "code": "splunk_snapshot_drift",
@@ -2791,6 +2811,14 @@ exit: 0
     {
       "code": "templates_fresh",
       "meaning": "Every template this opentide version generates exists and matches what it would write."
+    },
+    {
+      "code": "tenant_duplicate_name",
+      "meaning": "Two `[[tenants]]` of one platform file have the same `name`."
+    },
+    {
+      "code": "tenant_name_padded",
+      "meaning": "A tenant `name` has white space at the start or the end."
     },
     {
       "code": "tenant_unreachable",
@@ -3117,13 +3145,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "776 diagnostic codes",
+  "message": "783 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 776
+    "codes": 783
   }
 }
 

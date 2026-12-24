@@ -605,12 +605,20 @@ fn expectation(
     };
     match found {
         Ok(rule) => {
+            // The ids the run went by, as its reads do ([`Tenants::read`]).
+            let records = super::records_inflight(
+                v.workspace.root(),
+                v.runs,
+                v.args.persist_state_externally,
+                v.cx.env,
+            );
             row.expected = Some(drift::with_compiled(
                 rule,
                 v.workspace,
                 v.owned,
                 tenants.registry,
                 &tenants.versions,
+                records,
             ));
         }
         Err(reason) => row.verdict = Some(Verdict::Unreadable(reason)),
@@ -620,7 +628,8 @@ fn expectation(
 
 /// What a delete is held to: nothing. A HarfangLab rule is read back by its
 /// kind: a YARA file where the run addressed one or the rule's block is one,
-/// else a Sigma rule (a retired rule's file names no block). A Splunk rule's
+/// else a Sigma rule (a retired rule's file is gone, or its block is not the
+/// one deleted). A Splunk rule's
 /// earlier names the run kept on purpose are listed under `kept`: they are
 /// not the deleted rule (#4594, deployment 1.22).
 fn absent_body(v: &Verifying<'_>, result: &RuleResult) -> Json {
@@ -642,11 +651,12 @@ fn absent_body(v: &Verifying<'_>, result: &RuleResult) -> Json {
         let block = rule.block(PLATFORM)?;
         Some(!opentide_compile::plan::keeps_no_id(PLATFORM, Some(block)))
     };
-    let kind = if result.addressed.is_some() || yara_block() == Some(true) {
-        Kind::Yara
-    } else {
-        Kind::Sigma
-    };
+    let kind =
+        if result.addressed.is_some() || (result.retired.is_none() && yara_block() == Some(true)) {
+            Kind::Yara
+        } else {
+            Kind::Sigma
+        };
     request_body(kind, None)
 }
 

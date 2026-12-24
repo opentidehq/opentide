@@ -175,13 +175,13 @@ fn ledger_file(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     if std::fs::create_dir_all(parent).is_err() || std::fs::write(&path, bytes).is_err() {
         return Ok(());
     }
-    let mut once = Ledger::load(&path);
+    let mut once = load(&path);
     let records: Vec<Object> = once.records().into_iter().cloned().collect();
     // A ledger that was just loaded from a writable folder saves.
     once.save()
         .unwrap_or_else(|error| panic!("a loaded ledger does not save: {error}"));
     let written = read_back(&path);
-    let mut twice = Ledger::load(&path);
+    let mut twice = load(&path);
     let again: Vec<Object> = twice.records().into_iter().cloned().collect();
     assert_eq!(
         records, again,
@@ -208,6 +208,11 @@ fn ledger_file(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     Ok(())
 }
 
+/// The ledger at `path`: a file that is there, or none, always loads.
+fn load(path: &std::path::Path) -> Ledger {
+    Ledger::load(path).unwrap_or_else(|error| panic!("the ledger cannot be read: {error}"))
+}
+
 /// The bytes of the file the ledger just wrote; it is there.
 fn read_back(path: &std::path::Path) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|error| panic!("the saved ledger cannot be read: {error}"))
@@ -219,7 +224,7 @@ fn ledger_records(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         return Ok(());
     };
     let path = ledger::path(dir.path());
-    let mut ledger = Ledger::load(&path);
+    let mut ledger = load(&path);
     let records = list(u, 6, |u| {
         let mut record = object(u, 2, KEYS)?;
         for key in IDENTITY {
@@ -249,7 +254,7 @@ fn ledger_records(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     ledger
         .save()
         .unwrap_or_else(|error| panic!("a ledger of put records does not save: {error}"));
-    let loaded = Ledger::load(&path);
+    let loaded = load(&path);
     for (identity, record) in &last {
         assert_eq!(
             loaded

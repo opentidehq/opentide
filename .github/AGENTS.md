@@ -250,7 +250,8 @@ pull request runs its release check before it is queued.
 - **One issue each for a red run**, from the last job, **Report**
   ([`run_report.py`](../scripts/ci/run_report.py)). It is found by its exact title: retitle one to keep
   it for something else. A green run on `development` closes it; the fuzzing's, on its schedule only.
-  engine-fuzz-weekly.yml has no such job.
+  engine-fuzz-weekly.yml has no such job. It also books the issues that jobs filed without a milestone
+  on the next release's.
 - **A finding is an issue, not a failure.** A surviving mutant, a crash or a disagreement with another
   parser is filed once, found again by a hidden key. A red run means the machinery broke or a floor
   fell.

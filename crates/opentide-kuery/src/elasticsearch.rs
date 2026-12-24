@@ -206,15 +206,8 @@ pub(crate) fn quoted_string(
     let text = token.text();
     let start = usize::from(token.text_range().start());
     let bytes = text.as_bytes();
-    let mut i = 1;
-    // Escapes are read as pairs from the start. Every offset is a `\` or the ASCII byte
-    // after it, so the spans are on char boundaries.
-    while i + 1 < bytes.len() {
-        if bytes[i] != b'\\' {
-            i += 1;
-            continue;
-        }
-        let next = bytes[i + 1];
+    // Every offset is a `\` or the ASCII byte after it, so the spans are on char boundaries.
+    for (i, next) in escapes(text) {
         // `"C:\\"` with a later quote: the pair is a backslash, and the `"` after it would
         // close the string for Kibana.
         if next == b'\\' && bytes.get(i + 2) == Some(&b'"') && i + 3 < bytes.len() {
@@ -232,30 +225,27 @@ pub(crate) fn quoted_string(
             d.severity = severity;
             return Some((d, !parses));
         }
-        // The string's own `"` is no escaped character's.
-        if next == b'u' && i + 2 < bytes.len() {
+        if next == b'u' {
             let code = text
                 .get(i + 2..i + 6)
                 .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
                 .and_then(|hex| u32::from_str_radix(hex, 16).ok());
-            let at = ByteSpan::new(start + i, start + i + 2);
             match code {
                 None => {
                     return Some((
                         Diagnostic::error(
                             codes::KUERY_PARSE_ERROR,
                             "Elasticsearch rejects `\\u` without four hex digits after it; write `\\\\u` for a backslash and a `u`",
-                            range(lines, at),
+                            range(lines, ByteSpan::new(start + i, start + i + 2)),
                         )
                         .with_suggestion("\\\\u"),
                         false,
                     ));
                 }
-                Some(0xD800..=0xDFFF) => return Some((surrogate(lines, at), false)),
+                Some(0xD800..=0xDFFF) => return Some((surrogate(lines, start + i), false)),
                 Some(_) => {}
             }
         }
-        i += 2;
     }
     None
 }
@@ -266,33 +256,34 @@ pub(crate) fn unquoted_surrogate(
     start: usize,
     lines: &LineIndex<'_>,
 ) -> Option<Diagnostic> {
-    let bytes = value.as_bytes();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] != b'\\' {
-            i += 1;
-            continue;
-        }
-        // The lexer takes `\u` only with its four hex digits.
-        if bytes[i + 1] == b'u'
+    // The lexer takes `\u` only with its four hex digits.
+    let (i, _) = escapes(value).find(|&(i, next)| {
+        next == b'u'
             && value
                 .get(i + 2..i + 6)
                 .and_then(|hex| u32::from_str_radix(hex, 16).ok())
                 .is_some_and(|code| (0xD800..=0xDFFF).contains(&code))
-        {
-            let at = start + i;
-            return Some(surrogate(lines, ByteSpan::new(at, at + 6)));
-        }
-        i += 2;
-    }
-    None
+    })?;
+    Some(surrogate(lines, start + i))
 }
 
-fn surrogate(lines: &LineIndex<'_>, at: ByteSpan) -> Diagnostic {
+/// The escapes of `text`, read as pairs from the start (`\\u` is a backslash and then a `u`):
+/// the offset of each one's `\`, and the byte after it.
+fn escapes(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
+    let mut bytes = text.bytes().enumerate();
+    std::iter::from_fn(move || {
+        let (at, _) = bytes.find(|&(_, b)| b == b'\\')?;
+        let (_, next) = bytes.next()?;
+        Some((at, next))
+    })
+}
+
+/// The finding for the surrogate of the `\uXXXX` whose `\` is at byte `at`.
+fn surrogate(lines: &LineIndex<'_>, at: usize) -> Diagnostic {
     Diagnostic::error(
         codes::KUERY_PARSE_ERROR,
         "Elasticsearch rejects a surrogate in a `\\uXXXX` escape; write the character itself",
-        range(lines, at),
+        range(lines, ByteSpan::new(at, at + 6)),
     )
 }
 
@@ -414,7 +405,9 @@ fn escape_len(after: &str) -> usize {
             .get(..word.len())
             .is_some_and(|w| w.eq_ignore_ascii_case(word))
         {
-            return 1 + word.len();
+            // The `\` alone: the keyword's letters are ordinary characters, which `word_len`
+            // reads next.
+            return 1;
         }
     }
     // The grammar ignores case: `\N`, `\R` and `\T` are escapes to it as well.

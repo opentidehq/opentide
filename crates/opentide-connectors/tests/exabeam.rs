@@ -2554,6 +2554,25 @@ async fn a_recorded_rule_answered_404_that_is_still_listed_fails_the_lookup() {
 }
 
 #[tokio::test]
+async fn a_recorded_rule_listed_in_another_case_is_still_listed() {
+    let stand = Stand::start().await;
+    let id = "7a1e2b3c-0000-4000-8000-00000000000f";
+    stand
+        .listing(serde_json::json!([plain(&id.to_uppercase(), "by hand")]))
+        .await;
+    stand.gone(id).await;
+    stand.on("POST", RULES, created()).await;
+    let mut request = recorded_update();
+    request.rule_id = id.to_owned();
+    let answer = stand.platform().deploy(stand.cx(), &request).await;
+    assert_eq!(
+        stand.writes().await,
+        [format!("PUT {RULES}/{id}")],
+        "{answer:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_recorded_rule_that_is_gone_and_unmarked_elsewhere_is_created_again() {
     let stand = Stand::start().await;
     stand.listing(serde_json::json!([plain("a", "x")])).await;

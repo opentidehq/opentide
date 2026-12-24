@@ -577,6 +577,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`scope_no_match`](#scope_no_match) | A `--file`, `--uuid` or `--type` selection matched no object, so nothing was validated. |
 | [`search_language`](#search_language) | A search under `response.procedure.searches` sets `language` with a `system` other than `elastic`, or to a value that is not one of Elastic's languages. |
 | [`self_signal`](#self_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that the same objective defines: the UUID is the `uuid` of one of its own definition entries. |
+| [`sentinel_custom_details_limit`](#sentinel_custom_details_limit) | A Microsoft Sentinel block's `alert.custom_details` has more than 20 details. |
+| [`sentinel_entity_mapping_limit`](#sentinel_entity_mapping_limit) | A Microsoft Sentinel block has more than 10 entity mappings, or an entity mapping has more than 3 identifiers. |
 | [`sentinel_frequency`](#sentinel_frequency) | A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days. |
 | [`sentinel_lookback`](#sentinel_lookback) | A Microsoft Sentinel block's `scheduling.lookback` is shorter than 5 minutes, longer than 14 days, or shorter than its frequency. |
 | [`sentinel_one_rule_adopted`](#sentinel_one_rule_adopted) | A SentinelOne STAR rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
@@ -620,6 +622,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
 | [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
 | [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
+| [`splunk_frequency`](#splunk_frequency) | A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule. |
+| [`splunk_frequency_uneven`](#splunk_frequency_uneven) | A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart. |
 | [`splunk_macro_adopted`](#splunk_macro_adopted) | A pull-request run bound a Splunk search macro the tenant's inflight record lists. |
 | [`splunk_macro_args`](#splunk_macro_args) | An argument name of a `[[macros]]` entry is not valid, or is given twice. |
 | [`splunk_macro_arity`](#splunk_macro_arity) | A Splunk rule calls a macro with an argument count that no macro of that name has. |
@@ -647,6 +651,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`splunk_macro_unconfirmed`](#splunk_macro_unconfirmed) | A Splunk macro create got no answer, or a server error, and a read did not show it landed. |
 | [`splunk_macro_unknown`](#splunk_macro_unknown) | A Splunk rule calls a macro that no step of the resolution holds. |
 | [`splunk_macro_unverified`](#splunk_macro_unverified) | A Splunk search macro to retire is on a tenant with no committed snapshot. |
+| [`splunk_real_time_bounds`](#splunk_real_time_bounds) | A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs. |
 | [`splunk_snapshot_drift`](#splunk_snapshot_drift) | A Splunk tenant's snapshot in the workspace differs from the tenant. |
 | [`splunk_sync_failed`](#splunk_sync_failed) | A Splunk tenant's snapshot could not be read from the tenant, or written into the workspace. |
 | [`sysdig_create_unconfirmed`](#sysdig_create_unconfirmed) | A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown. |
@@ -708,6 +713,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
 | [`template_missing`](#template_missing) | `opentide new` found no generated template or schema for the object type it was asked for. |
 | [`templates_fresh`](#templates_fresh) | Every template this opentide version generates exists and matches what it would write. |
+| [`tenant_duplicate_name`](#tenant_duplicate_name) | Two `[[tenants]]` of one platform file have the same `name`. |
+| [`tenant_name_padded`](#tenant_name_padded) | A tenant `name` has white space at the start or the end. |
 | [`tenant_unreachable`](#tenant_unreachable) | A tenant did not answer, so nothing was checked on it. |
 | [`threshold_lookback`](#threshold_lookback) | A threshold rule's lookback exceeds its interval, so windows overlap and alerts repeat. |
 | [`unknown_connector`](#unknown_connector) | `sharing.toml` has a top-level array that names a sharing connector opentide does not have; it was skipped. |
@@ -9491,7 +9498,7 @@ Nothing to fix: no command reports this code any more. A suppression list or SAR
 
 An object file has no UUID, so it cannot be indexed.
 
-Severity: error. Reported by `opentide validate` (schema check).
+Severity: error. Reported by `opentide validate` (schema and queries checks).
 
 ### Example
 
@@ -11011,6 +11018,52 @@ objective:
 
 An objective lists a signal once. Remove the binding: the definition above it already counts. UUIDs compare without regard to case, so a `reuse` that differs from the definition's `uuid` only in case is the same signal.
 
+## sentinel_custom_details_limit
+
+A Microsoft Sentinel block's `alert.custom_details` has more than 20 details.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0), on `alert.custom_details`. A repeated `key` counts once, as deploy sends it. Microsoft's [custom details docs](https://learn.microsoft.com/en-us/azure/sentinel/surface-custom-details-in-alerts) (read 2026-12-24) say: "You can define up to 20 custom details in a single analytics rule", as do its [service limits](https://learn.microsoft.com/en-us/azure/sentinel/sentinel-service-limits). The check rests on these pages: the answer a workspace gives a rule past them was not observed. Microsoft also drops the values past 2 KB per alert, which opentide cannot check: they are known only when the rule runs.
+
+### Example
+
+```yaml
+configurations:
+  sentinel:
+    alert:
+      custom_details:
+        - {key: Detail1, column: Column1}
+        # Detail2 to Detail20
+        - {key: Detail21, column: Column21}
+```
+
+### How to fix
+
+Keep the details an analyst needs first, at most 20. Several columns can share one detail: join them in the query (`extend Process = strcat(FileName, " ", CommandLine)`) and map the new column.
+
+## sentinel_entity_mapping_limit
+
+A Microsoft Sentinel block has more than 10 entity mappings, or an entity mapping has more than 3 identifiers.
+
+Severity: error. Reported by `opentide validate` (its `schema` check) on a `sentinel` block (sentinel-1.0): on `entities` for more than 10 mappings, on `entities.<n>.mappings` for more than 3 identifiers. Microsoft's [entity mapping docs](https://learn.microsoft.com/en-us/azure/sentinel/map-data-fields-to-entities) (read 2026-12-24) say: "You can define up to 10 entity mappings in a single analytics rule", and "You can define up to three identifiers for a given entity mapping." Its [service limits](https://learn.microsoft.com/en-us/azure/sentinel/sentinel-service-limits) list the first too. The check rests on these pages: the answer a workspace gives a rule past them was not observed.
+
+### Example
+
+```yaml
+configurations:
+  sentinel:
+    entities:
+      - entity: Host
+        mappings:
+          - {identifier: FullName, column: Computer}
+          - {identifier: HostName, column: HostName}
+          - {identifier: DnsDomain, column: DnsDomain}
+          - {identifier: AzureID, column: _ResourceId}
+```
+
+### How to fix
+
+Keep the strongest identifiers of each entity, at most 3 (for a host, `FullName`, or `HostName` with `DnsDomain`), and at most 10 mappings: those an analyst would pivot on first. A column that identifies no entity can go in `alert.custom_details`.
+
 ## sentinel_frequency
 
 A Microsoft Sentinel block's `scheduling.frequency` is shorter than 5 minutes or longer than 14 days.
@@ -11772,6 +11825,38 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
+## splunk_frequency
+
+A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
+## splunk_frequency_uneven
+
+A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
+
 ## splunk_macro_adopted
 
 A pull-request run bound a Splunk search macro the tenant's inflight record lists.
@@ -12206,6 +12291,22 @@ splunk_macro_unverified: tenant prod has no committed snapshot, so deploy cannot
 ### How to fix
 
 Run `opentide sync splunk --tenant <tenant>`, commit the snapshot, and deploy again.
+
+## splunk_real_time_bounds
+
+A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs.
+
+Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
+
+### Example
+
+```text
+opentide validate
+```
+
+### How to fix
+
+Change the file where the frame points, then run `opentide validate` again.
 
 ## splunk_snapshot_drift
 
@@ -13260,6 +13361,49 @@ Reported by `opentide doctor`. Warns when a template is missing or differs, usua
 ### How to fix
 
 Run `opentide generate templates`. When the warning names a `lint.toml` key, fix that key first: `generate` fails on the same file, so regenerating does not clear it. A `lint.toml` that is not valid TOML is reported by the `configuration` check instead, and this check is skipped.
+
+## tenant_duplicate_name
+
+Two `[[tenants]]` of one platform file have the same `name`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the second table's `name`. Every command that reads the platform files refuses the configuration with this code before it sends a request, also when the platform is disabled: a name is how a run, a rule's `tenants` list and deployment state pick a tenant, so it must name one.
+
+Names are compared exactly, white space at either end aside (see [`tenant_name_padded`](#tenant_name_padded)). One name on two platforms is two tenants.
+
+### Example
+
+```toml
+[[tenants]]
+name = "lab"
+[tenants.setup]
+url = "$SPLUNK_EU_URL"
+
+[[tenants]]
+name = "lab"
+[tenants.setup]
+url = "$SPLUNK_US_URL"
+```
+
+### How to fix
+
+Give each tenant its own `name`, and name the renamed one wherever it is meant: rules' `tenants` lists and `[[modifiers]]` conditions.
+
+## tenant_name_padded
+
+A tenant `name` has white space at the start or the end.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check) and in an editor running `opentide lsp start`, at the table's `name`. Every command that reads the platform files refuses the configuration with this code before it sends a request, also when the platform is disabled: deployment state is kept under the name without that white space, while a tenant is looked up by the name as written.
+
+### Example
+
+```toml
+[[tenants]]
+name = "lab "
+```
+
+### How to fix
+
+Remove the white space, here and wherever the tenant is named: rules' `tenants` lists and `[[modifiers]]` conditions. What opentide recorded of the tenant is already under the name without it.
 
 ## tenant_unreachable
 

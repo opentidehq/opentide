@@ -39,15 +39,22 @@ class FakeGh:
         scheduled: tuple[int, ...] = (),
         issues: tuple[tuple[int, str], ...] = (),
         refuses: str = "",
+        milestones: tuple[str, ...] = (),
     ) -> None:
         self.runs, self.scheduled, self.issues, self.refuses = runs, scheduled, issues, refuses
+        self.milestones = [{"number": n, "title": t} for n, t in enumerate(milestones, 1)]
         self.writes: list[tuple[str, ...]] = []
 
     def __call__(self, *args: str) -> str:
         line = " ".join(args)
         if self.refuses and self.refuses in line:
             raise run_report.GhError("HTTP 502")
-        if args[0] == "api":
+        if args[0] == "api" and "PATCH" not in args:
+            if "/milestones?state=open" in line:
+                return json.dumps(self.milestones)
+            if "milestone=none" in line:
+                assert "state=open" in line and "creator=github-actions%5Bbot%5D" in line
+                return json.dumps([{"number": 7}, {"number": 8, "pull_request": {}}, {"number": 9}])
             if "/jobs" in line:
                 run = int(line.split("/runs/")[1].split("/")[0])
                 return "\n".join(json.dumps(j) for j in self.runs[run])
@@ -220,6 +227,42 @@ def test_a_comparison_that_cannot_be_read_leaves_the_marks_out(
     assert "::warning::no comparison with the last scheduled run" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("titles", "booked_on"),
+    [
+        # By version, not as text, and never a milestone that is no release.
+        (("2.0.0", "1.10.0", "setup-cli-v1", "1.9.0"), 4),
+        (("setup-cli-v1",), None),
+        ((), None),
+    ],
+)
+def test_the_jobs_issues_are_booked_on_the_next_release(
+    report: Any, titles: tuple[str, ...], booked_on: int | None
+) -> None:
+    """Every open issue is on a release's milestone; a job that files one does not know which."""
+    fake = FakeGh({9: [job("Oracle")]}, milestones=titles)
+    assert report(fake) == 0
+    assert fake.writes == [
+        ("api", "-X", "PATCH", f"repos/o/r/issues/{n}", "-F", f"milestone={booked_on}", "--silent")
+        for n in (7, 9)
+        if booked_on is not None
+    ]
+    elsewhere = FakeGh({9: [job("Oracle")]}, milestones=titles)
+    assert report(elsewhere, branch="feat/x", event="workflow_dispatch") == 0
+    assert elsewhere.writes == []
+
+
+def test_issues_are_booked_when_the_report_fails_and_a_refused_booking_is_an_error(
+    report: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    unread = FakeGh({9: [job("Oracle")]}, milestones=("1.5.0",), refuses="/jobs")
+    assert report(unread) == 2
+    assert [write[3] for write in unread.writes] == ["repos/o/r/issues/7", "repos/o/r/issues/9"]
+    refused = FakeGh({9: [job("Oracle")]}, milestones=("1.5.0",), refuses="milestone=none")
+    assert report(refused) == 2
+    assert "::error::the jobs' issues were not booked on a milestone" in capsys.readouterr().out
+
+
 def test_a_read_is_tried_again_and_a_write_is_not(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -238,6 +281,10 @@ def test_a_read_is_tried_again_and_a_write_is_not(
     calls.unlink()
     with pytest.raises(run_report.GhError, match="gh issue comment 41: HTTP 502"):
         run_report.gh("issue", "comment", "41")
+    assert calls.read_text(encoding="utf-8").count("x") == 1
+    calls.unlink()
+    with pytest.raises(run_report.GhError, match="HTTP 502"):
+        run_report.gh("api", "-X", "PATCH", "repos/o/r/issues/7")
     assert calls.read_text(encoding="utf-8").count("x") == 1
     calls.unlink()
     monkeypatch.setattr(run_report, "RETRY_DELAYS", (0,))

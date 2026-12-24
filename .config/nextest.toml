@@ -67,7 +67,6 @@ not (
     | binary_id(/::external_/)
     | binary_id(opentide-analysis::live_elasticsearch_probes)
     | binary_id(opentide-analysis::elastic_detection_rules)
-    | binary_id(opentide-lucene::sigma_sweep)
     | binary_id(opentide-cli::workspace_e2e)
 )
 """

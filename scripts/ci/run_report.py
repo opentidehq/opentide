@@ -14,6 +14,10 @@ failed last time, or did not run last time. The new ones come first.
 - A schedule that runs other jobs (engine-fuzz.yml's Sunday) has a title of its own, or the
   next night's pass would close its issue.
 
+Then, on the base branch, it books the open issues that jobs filed without a milestone on the
+next release's (every open issue is on one: the orchestration skill, section 9). The jobs that
+file issues do not know the next release.
+
 An answer GitHub refuses to give is an error here (exit 2), never "nothing failed" or
 "no issue is open". The comparison alone is optional: without it the issue is still filed.
 
@@ -47,6 +51,8 @@ LABEL = "nightly-failure"
 FAILED = frozenset({"failure", "timed_out", "cancelled"})
 #: The failed jobs linked per family: past that, the run's page lists them.
 LINKS = 10
+#: The title of a release's milestone.
+RELEASE = re.compile(r"\d+\.\d+\.\d+")
 #: The jobs per page: GitHub answers a page of 100 of a long night's with a 502, every time.
 PAGE = 50
 #: The seconds to wait before each new try of a read.
@@ -72,7 +78,8 @@ def gh(*args: str) -> str:
     A read is asked again when it fails (GitHub answers some job lists with a 502); a write
     is not, because the first one may have gone through.
     """
-    delays = RETRY_DELAYS if args[0] == "api" or args[1] == "list" else ()
+    read = args[1] == "list" or (args[0] == "api" and "PATCH" not in args)
+    delays = RETRY_DELAYS if read else ()
     for delay in (*delays, None):
         result = subprocess.run(["gh", *args], check=False, capture_output=True, text=True)
         if result.returncode == 0:
@@ -206,11 +213,44 @@ def close_on_pass(run_gh: Gh, repo: str, title: str, comment: str) -> None:
         )  # fmt: skip
 
 
+def on_base(env: Mapping[str, str]) -> bool:
+    return env["GITHUB_REF"] == f"refs/heads/{BASE_BRANCH}"
+
+
+def next_release(milestones: Iterable[Mapping[str, Any]]) -> int | None:
+    """The number of the open milestone of the lowest version: `1.9.0` before `1.10.0`, and
+    never one that is no release (`setup-cli-v1`)."""
+    releases = [
+        (tuple(map(int, milestone["title"].split("."))), milestone["number"])
+        for milestone in milestones
+        if RELEASE.fullmatch(milestone["title"])
+    ]
+    return min(releases)[1] if releases else None
+
+
+def book_issues(run_gh: Gh, repo: str) -> None:
+    """Put the open issues the jobs filed without a milestone on the next release's."""
+    milestone = next_release(
+        json.loads(run_gh("api", f"repos/{repo}/milestones?state=open&per_page=100"))
+    )
+    if milestone is None:
+        print("::warning::no open release milestone: the jobs' issues are not booked on one")
+        return
+    listed = run_gh(
+        "api",
+        f"repos/{repo}/issues?state=open&milestone=none&creator=github-actions%5Bbot%5D&per_page=100",
+    )
+    for issue in json.loads(listed):
+        if "pull_request" not in issue:
+            path = f"repos/{repo}/issues/{issue['number']}"
+            run_gh("api", "-X", "PATCH", path, "-F", f"milestone={milestone}", "--silent")
+
+
 def report(args: argparse.Namespace, run_gh: Gh, env: Mapping[str, str]) -> int:
     repo, run, branch = env["GITHUB_REPOSITORY"], int(env["GITHUB_RUN_ID"]), env["GITHUB_REF_NAME"]
     url = f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{run}"
     subject = f"{env['GITHUB_WORKFLOW']} on {branch} ({env['GITHUB_SHA'][:12]})"
-    base = env["GITHUB_REF"] == f"refs/heads/{BASE_BRANCH}"
+    base = on_base(env)
 
     jobs = jobs_of(run_gh, repo, run)
     failing = any(job["conclusion"] in FAILED for job in jobs)
@@ -241,10 +281,17 @@ def main(argv: Sequence[str] | None = None, run_gh: Gh = gh) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        return report(args, run_gh, os.environ)
+        code = report(args, run_gh, os.environ)
     except GhError as error:
         print(f"::error::the run's report was not filed: {error}")
-        return 2
+        code = 2
+    if on_base(os.environ):
+        try:
+            book_issues(run_gh, os.environ["GITHUB_REPOSITORY"])
+        except GhError as error:
+            print(f"::error::the jobs' issues were not booked on a milestone: {error}")
+            code = 2
+    return code
 
 
 if __name__ == "__main__":

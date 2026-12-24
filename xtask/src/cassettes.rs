@@ -6,8 +6,9 @@
 //! proxy of `opentide-cassette`). `check` reads every cassette and
 //! fails on a digest that does not match (a hand edit), on a request or
 //! answer that redaction would still change (a secret, a transport header),
-//! on a value of a scenario's secret, and on a scenario without its cassette
-//! or a cassette without its scenario.
+//! on a value of a scenario's secret, on a scenario without its cassette or a
+//! cassette without its scenario, and on a scenario that no test reads: a
+//! recording nothing replays looks like coverage and checks nothing.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -100,19 +101,21 @@ impl Scenarios {
 
 /// Runs `cargo xtask cassettes <command>`.
 pub fn run(command: &Cmd) -> Result<u8> {
-    let dir = crate::corpus::cli::repo_root().join("tests/cassettes");
+    let root = crate::corpus::cli::repo_root();
+    let dir = root.join("tests/cassettes");
     let scenarios = Scenarios::parse(
         &std::fs::read_to_string(dir.join("scenarios.toml")).context("read scenarios.toml")?,
     )?;
     match command {
         Cmd::Check => {
-            let problems = check(&dir, &scenarios)?;
+            let mut problems = check(&dir, &scenarios)?;
+            problems.extend(unread(&root, &scenarios)?);
             for problem in &problems {
                 eprintln!("cassettes check: {problem}");
             }
             if problems.is_empty() {
                 println!(
-                    "cassettes check: {} cassettes, each recorded and redacted",
+                    "cassettes check: {} cassettes, each recorded, redacted and read",
                     scenarios.scenario.len()
                 );
                 Ok(0)
@@ -133,7 +136,7 @@ pub fn run(command: &Cmd) -> Result<u8> {
 pub fn check(dir: &Path, scenarios: &Scenarios) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     let mut found: Vec<PathBuf> = Vec::new();
-    collect(dir, &mut found)?;
+    collect(dir, "json", &mut found)?;
     let expected: BTreeMap<PathBuf, &Scenario> = scenarios
         .scenario
         .iter()
@@ -163,6 +166,49 @@ pub fn check(dir: &Path, scenarios: &Scenarios) -> Result<Vec<String>> {
         );
     }
     Ok(problems)
+}
+
+/// The scenarios of *scenarios* that no test under *root* reads. A test reads
+/// one by naming it: a Rust test of a crate (`crates/*/tests`) by the string
+/// `"<name>"` or a path ending `cassettes/<name>.json"`, a snapshot case
+/// (`tests/golden/cases.toml`) by `cassette = "<name>"`. A comment reads
+/// nothing.
+pub fn unread(root: &Path, scenarios: &Scenarios) -> Result<Vec<String>> {
+    let mut files = vec![root.join("tests/golden/cases.toml")];
+    let crates = root.join("crates");
+    for entry in std::fs::read_dir(&crates).with_context(|| format!("read {}", crates.display()))? {
+        let tests = entry?.path().join("tests");
+        if tests.is_dir() {
+            collect(&tests, "rs", &mut files)?;
+        }
+    }
+    let mut code = String::new();
+    for path in files {
+        let text =
+            std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        for line in text.lines() {
+            let start = line.trim_start();
+            if !start.starts_with("//") && !start.starts_with('#') {
+                code.push_str(line);
+                code.push('\n');
+            }
+        }
+    }
+    Ok(scenarios
+        .scenario
+        .iter()
+        .map(|scenario| &scenario.name)
+        .filter(|name| {
+            !code.contains(&format!("\"{name}\""))
+                && !code.contains(&format!("cassettes/{name}.json\""))
+        })
+        .map(|name| {
+            format!(
+                "{name} is read by no test: replay it in a crate's tests or a snapshot case, \
+                 or remove the scenario and its cassette"
+            )
+        })
+        .collect())
 }
 
 /// Every problem with one cassette's text.
@@ -221,12 +267,12 @@ pub fn check_text(text: &str, scenario: &str) -> Vec<String> {
     problems
 }
 
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+fn collect(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
         let path = entry?.path();
         if path.is_dir() {
-            collect(&path, out)?;
-        } else if path.extension().is_some_and(|ext| ext == "json") {
+            collect(&path, extension, out)?;
+        } else if path.extension().is_some_and(|ext| ext == extension) {
             out.push(path);
         }
     }
@@ -409,6 +455,62 @@ mod tests {
         // A folder that is not there cannot be checked.
         let error = check(&dir.join("absent"), &scenarios).unwrap_err();
         assert!(format!("{error:#}").contains("read "), "{error:#}");
+    }
+
+    #[test]
+    fn a_scenario_no_test_reads_is_reported() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let write = |file: &str, text: &str| {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "tests/golden/cases.toml",
+            "[[case]]\ncassette = \"golden/case\"\n# cassette = \"golden/comment\"\n",
+        );
+        write(
+            "crates/a/tests/nested/t.rs",
+            "replay(\"p/literal\");\n\
+             join(\"../../tests/cassettes/p/path.json\");\n\
+             //! `tests/cassettes/p/comment.json\"\n    // replay(\"p/comment\")\n\
+             replay(\"p/longer-name\");\n",
+        );
+        // Neither a crate's sources nor a file that is not Rust reads one.
+        write("crates/a/src/lib.rs", "replay(\"p/source\");\n");
+        write("crates/a/tests/notes.md", "\"p/notes\"\n");
+        std::fs::create_dir_all(root.join("crates/b")).unwrap();
+
+        let names = [
+            "golden/case",
+            "golden/comment",
+            "p/literal",
+            "p/path",
+            "p/comment",
+            "p/longer",
+            "p/source",
+            "p/notes",
+        ];
+        let listed: String = names
+            .iter()
+            .map(|name| scenario_toml(name, "[\"x\"]", "tmp"))
+            .collect();
+        let found = unread(root, &Scenarios::parse(&listed).unwrap()).unwrap();
+        let found: Vec<&str> = found
+            .iter()
+            .map(|problem| problem.split_once(' ').unwrap().0)
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "golden/comment",
+                "p/comment",
+                "p/longer",
+                "p/source",
+                "p/notes"
+            ]
+        );
     }
 
     /// The exit status of `cassettes <args>`: clap's 2 for a usage error.

@@ -3,7 +3,7 @@
 //! build gives no verdict (the body passes), so a node built wrongly or not at all shows only
 //! where the body around it is too complex. Found by mutation testing (#2703, #2700).
 
-use opentide_lucene::regexp::{Stack, Verdict, check};
+use opentide_lucene::regexp::{Stack, Verdict, check, check_counted};
 
 /// Too complex on both stacks: its determinization needs more than Lucene's 10,000-state limit.
 const COPY: &str =
@@ -50,6 +50,86 @@ fn a_numeric_interval_needs_a_number_on_each_side() {
     }
     assert_eq!(check("<1-10>", Stack::Es9), Verdict::Ok);
     assert_eq!(check("<+1-+10>", Stack::Es9), Verdict::Ok);
+}
+
+/// The first count of each repetition that both Lucenes refuse (RegexpOracle.java on 10.5.2 and
+/// 9.12.0): the interval's automaton has Lucene's states, or these move (#4714).
+#[test]
+fn a_repeated_numeric_interval_is_too_complex_where_lucene_says() {
+    for stack in [Stack::Es8, Stack::Es9] {
+        for (interval, refused) in [
+            ("<1-100>", 35),
+            ("<4-92>", 30),
+            ("<17-271>", 13),
+            ("<271-17>", 13),
+            ("<5-1234>", 8),
+            ("<0-2147483647>", 2),
+        ] {
+            let body = |n: u32| format!("({interval}){{1,{n}}}");
+            assert_eq!(check(&body(refused - 1), stack), Verdict::Ok, "{interval}");
+            assert_eq!(
+                check(&body(refused), stack),
+                Verdict::TooComplex,
+                "{stack:?}: {}",
+                body(refused)
+            );
+        }
+        // As many digits on each side: no zeros may lead, and the count is another.
+        for (interval, refused) in [("<017-271>", 8), ("<01-10>", 12)] {
+            let body = |n: u32| format!(".*{interval}.{{{n}}}");
+            assert_eq!(check(&body(refused - 1), stack), Verdict::Ok, "{interval}");
+            assert_eq!(
+                check(&body(refused), stack),
+                Verdict::TooComplex,
+                "{stack:?}: {}",
+                body(refused)
+            );
+        }
+    }
+}
+
+#[test]
+fn java_reads_the_decimal_digits_of_the_basic_plane_and_no_other_number() {
+    // Arabic-Indic one to nine, a fullwidth nine, and the first and last script's zero.
+    for body in ["<\u{0661}-\u{0669}>", "<1-\u{ff19}>", "<\u{0660}-\u{ff10}>"] {
+        assert_eq!(check(body, Stack::Es9), Verdict::Ok, "{body}");
+    }
+    // Their values count: `<0-3>` twelve characters from the end.
+    assert_eq!(check(".*<0-\u{0663}>.{11}", Stack::Es9), Verdict::Ok);
+    assert_eq!(
+        check(".*<0-\u{0663}>.{12}", Stack::Es9),
+        Verdict::TooComplex
+    );
+    for body in [
+        "<\u{e9} -1>",
+        "<1-\u{e9}>",
+        "<\u{1d7ce}-10>",
+        "<0-\u{b2}>",
+        "<\u{bd}-1>",
+        "<\u{065f}-1>",
+        "<\u{066a}-1>",
+        "<+-1>",
+        "<1-2147483648>",
+        "<1-4294967296>",
+    ] {
+        assert!(
+            matches!(check(body, Stack::Es9), Verdict::Invalid { .. }),
+            "{body}"
+        );
+    }
+}
+
+/// Leading zeros cost states, one each: Lucene 9's 1,000-level limit falls where it does there.
+#[test]
+fn an_interval_with_many_leading_zeros_has_a_verdict_at_a_cost_that_grows_with_them() {
+    let body = |zeros: usize| {
+        let zeros = "0".repeat(zeros);
+        format!("(<{zeros}0000000000-{zeros}2147483647>){{1,8}}")
+    };
+    assert_eq!(check(&body(310), Stack::Es8), Verdict::TooLarge);
+    let work = |zeros| check_counted(&body(zeros), Stack::Es9).1;
+    let (one, two) = (work(200), work(400));
+    assert!(two < one * 3, "{one} then {two}");
 }
 
 /// Lucene 9 minimizes after each operator, so `COPY` is refused at its own concatenations before

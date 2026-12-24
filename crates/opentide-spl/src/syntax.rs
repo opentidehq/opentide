@@ -122,6 +122,8 @@ opentide_parse::kinds! {
         LIKE_KW,
         /// `like`
         LIKE_LOWER_KW,
+        /// `xor`, in any case.
+        XOR_KW,
         /// `true`, `false`, `TRUE`, `FALSE`
         BOOL_KW,
         /// `TERM`
@@ -364,6 +366,7 @@ macro_rules! T {
     [IN] => { $crate::syntax::SyntaxKind::IN_KW };
     [LIKE] => { $crate::syntax::SyntaxKind::LIKE_KW };
     [like] => { $crate::syntax::SyntaxKind::LIKE_LOWER_KW };
+    [xor] => { $crate::syntax::SyntaxKind::XOR_KW };
     [not] => { $crate::syntax::SyntaxKind::NOT_LOWER_KW };
     [NOT] => { $crate::syntax::SyntaxKind::NOT_KW };
     [OR] => { $crate::syntax::SyntaxKind::OR_KW };

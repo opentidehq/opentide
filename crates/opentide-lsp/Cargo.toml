@@ -34,6 +34,11 @@ path = "src/lib.rs"
 name = "opentide-lsp"
 path = "src/main.rs"
 
+# What each message costs the server itself (docs/engine/THROUGHPUT.md).
+[[bench]]
+name = "intrinsics"
+harness = false
+
 [dependencies]
 opentide-core = { workspace = true, features = ["markdown"] }
 opentide-analysis = { workspace = true, features = ["sysdig-falco", "splunk-macros"] }

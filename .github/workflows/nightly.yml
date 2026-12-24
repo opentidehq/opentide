@@ -253,7 +253,7 @@ jobs:
       - name: detection-rules sweep
         env:
           OPENTIDE_DETECTION_RULES: ${{ github.workspace }}/detection-rules
-        run: cargo test --locked -p opentide-analysis --test elastic_detection_rules -- --nocapture
+        run: cargo test --locked -p opentide-analysis --test elastic_detection_rules -- --ignored --nocapture
 
   # The editor's diagnostics are validate's (#678): every fault kind of the
   # generated corpus through `opentide validate` and through the language

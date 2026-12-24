@@ -576,6 +576,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      # No Rust test passes because a variable is unset. Here, since a Rust change does not run
+      # tests/test_ci. It reads the sources only.
+      - name: No silent skip
+        if: env.FILTER != ''
+        run: uvx pytest@9.2.0 --noconftest -q -o addopts= tests/test_ci/test_rust_env_skips.py
+
       # The tests write under a temporary folder, never in the checkout: compared after them.
       - name: Note the checkout's state
         if: env.FILTER != ''

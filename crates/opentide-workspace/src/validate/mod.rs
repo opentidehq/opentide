@@ -7,7 +7,7 @@
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
 //! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `carbon_black_tenant_watchlist_shared`, `bitdefender_name_duplicate`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
-//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
+//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `tenant_duplicate_name`, `tenant_name_padded`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
 //! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
@@ -118,6 +118,8 @@ impl Check {
                 "schema_missing",
                 "yaml_parse",
                 "missing_uuid",
+                "yara_signature_alias",
+                "yaral_section_alias",
                 "invalid_ref",
                 "vocab_unknown",
                 "config_enum_unknown",
@@ -150,7 +152,9 @@ impl Check {
             Self::Cve => &["invalid_cve"],
             Self::Queries => &[
                 "engine_unavailable",
+                // A file that does not load: its queries are not checked.
                 "yaml_parse",
+                "missing_uuid",
                 "scope_no_match",
                 "file_not_found",
             ],
@@ -286,6 +290,8 @@ pub const VALIDATION_CODES: &[&str] = &[
     "url_invalid",
     "vocab_unknown",
     "yaml_parse",
+    "yara_signature_alias",
+    "yaral_section_alias",
 ];
 
 /// `--queries`: how the queries check reports a query the engine rejects.
@@ -1157,7 +1163,7 @@ fn exabeam_names(
 /// `from: signals` query names, under `rules`, a UUID that is no rule of the
 /// workspace, a rule with no `datadog` block, or the rule itself.
 fn datadog_rule_references(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
-    use opentide_schema::objects::platform::datadog::{RULE_REFERENCE, rule_references};
+    use opentide_schema::objects::platform::datadog::{RULE_REFERENCE, has_block, rule_references};
     let mut out = Vec::new();
     for subject in work.iter().filter(|subject| subject.family == "rule") {
         let Some(root) = subject.document.root_node() else {
@@ -1170,12 +1176,7 @@ fn datadog_rule_references(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnosti
                 match index.get("rule", &uuid) {
                     None => format!("{uuid} names no rule of the workspace"),
                     Some(named) => {
-                        let has_block = named
-                            .root()
-                            .and_then(|root| root.get("configurations"))
-                            .and_then(|configurations| configurations.get("datadog"))
-                            .is_some();
-                        if has_block {
+                        if named.root().is_some_and(has_block) {
                             continue;
                         }
                         format!(
@@ -1286,6 +1287,22 @@ fn folded(uuid: &str) -> std::borrow::Cow<'_, str> {
     } else {
         std::borrow::Cow::Borrowed(uuid)
     }
+}
+
+/// Whether a UUID one of `files` writes, an object's or a signal's, is written
+/// twice, there or in another file.
+pub(crate) fn share_an_id(index: &Index, files: &HashSet<PathBuf>) -> bool {
+    let rows = id_rows(index);
+    let files = crate::paths::needles(files);
+    let mut theirs: HashSet<std::borrow::Cow<'_, str>> = HashSet::new();
+    let (own, others): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .partition(|row| crate::paths::any_is(&files, row.path));
+    own.iter()
+        .any(|row| !theirs.insert(folded(row.uuid.as_ref())))
+        || others
+            .iter()
+            .any(|row| theirs.contains(&folded(row.uuid.as_ref())))
 }
 
 /// Whether any UUID is written twice, in any case: some row of [`id_rows`] has the UUID of
@@ -3147,16 +3164,25 @@ fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
         configuration::bundled::text("sharing.toml").map(str::to_owned),
         false,
     )];
+    let mut unread = Vec::new();
     for folder in &ws.configuration().folders {
         if !fs.is_dir(folder) {
             continue;
         }
         let file = folder.join("sharing.toml");
-        let text = fs
-            .is_file(&file)
-            .then(|| fs.read(&file).ok())
-            .flatten()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let text = match fs.read_if_present(&file) {
+            Ok(bytes) => bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) => {
+                unread.push(Finding::new(
+                    configuration::codes::CONFIG_PARSE,
+                    configuration::Severity::Error,
+                    Vec::new(),
+                    format!("Could not read sharing.toml: {error}"),
+                    Some(&file.to_string_lossy()),
+                ));
+                None
+            }
+        };
         layers.push((
             folder.to_string_lossy().into_owned(),
             text,
@@ -3169,7 +3195,10 @@ fn sharing_findings(ws: &Workspace) -> Vec<Finding> {
         .get("deployment")
         .map(configuration::checks::status_names)
         .unwrap_or_else(configuration::checks::bundled_status_names);
-    configuration::checks::sharing_config_issues(&layers, &statuses)
+    unread.extend(configuration::checks::sharing_config_issues(
+        &layers, &statuses,
+    ));
+    unread
 }
 
 /// The findings of `backtest.toml` across the configuration folders (the
@@ -3185,19 +3214,32 @@ fn backtest_findings(
         "<bundled>/backtest.toml".to_owned(),
         configuration::bundled::text("backtest.toml").map(str::to_owned),
     )];
+    let mut unread = Vec::new();
     for folder in &ws.configuration().folders {
         if !fs.is_dir(folder) {
             continue;
         }
         let file = folder.join("backtest.toml");
-        let text = fs
-            .is_file(&file)
-            .then(|| fs.read(&file).ok())
-            .flatten()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let text = match fs.read_if_present(&file) {
+            Ok(bytes) => bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) => {
+                unread.push(
+                    Finding::new(
+                        configuration::codes::BACKTEST_INVALID_VALUE,
+                        configuration::Severity::Error,
+                        Vec::new(),
+                        format!("Could not read backtest.toml: {error}."),
+                        Some(&file.to_string_lossy()),
+                    )
+                    .with("file", "backtest.toml"),
+                );
+                None
+            }
+        };
         layers.push((file.to_string_lossy().into_owned(), text));
     }
     let mut found = configuration::checks::backtest_config_issues(&layers, today);
+    found.extend(unread);
     // The checks that need the catalogue run on a file that holds no error,
     // which is the one `opentide backtest` would read.
     let Some(host) = host else {
@@ -3250,10 +3292,9 @@ fn file_not_found(target: &str) -> Diagnostic {
 /// Whether a check's own findings fail it (`_status_for_check`).
 fn status(report: &Report, check: Check) -> &'static str {
     let failed = match check {
-        Check::Configuration => report
-            .issues
-            .iter()
-            .any(|issue| issue.object_type == "configuration"),
+        Check::Configuration => report.issues.iter().any(|issue| {
+            issue.object_type == "configuration" || issue.code == DRIFT_POLICY_INVALID
+        }),
         Check::Queries => report.issues.iter().any(|issue| {
             issue.context.get("source").and_then(ContextValue::as_str) == Some("engine")
                 || check.issue_codes().contains(&issue.code.as_str())
@@ -3368,6 +3409,8 @@ impl Workspace {
             .iter()
             .flat_map(|file| [file.clone(), fs.resolve(file)])
             .collect();
+        let wanted = crate::paths::needles(&wanted);
+        let links = self.links();
         let mut issues: Vec<Diagnostic> = self
             .index()
             .objects
@@ -3378,11 +3421,11 @@ impl Workspace {
             // `wanted`: the rule of a UUID two paths name stands in the
             // index at the later path (#2315).
             .filter(|object| {
-                wanted.contains(&object.path)
-                    || self
-                        .links()
-                        .get(&object.path)
-                        .is_some_and(|target| wanted.contains(target))
+                crate::paths::any_is(&wanted, &object.path)
+                    || (!links.is_empty()
+                        && links
+                            .get(&object.path)
+                            .is_some_and(|target| crate::paths::any_is(&wanted, target)))
             })
             .filter_map(|object| {
                 let subject = Subject {
@@ -3811,7 +3854,10 @@ mod tests {
             let (writes, changes) = key_write(1, key_rule(1).replace("typed", "typed é"));
             let (done, _, steps) = k.edit("a keystroke in another rule", &writes, &changes);
             assert_eq!(steps, 6, "a keystroke in another rule");
-            assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
+            assert!(
+                !done.identity_changed && done.crossed == crate::Crossed::Nothing,
+                "{done:?}"
+            );
         }
 
         fn renames(k: &mut Keystroke) {
@@ -3843,7 +3889,10 @@ mod tests {
             );
             let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &exabeam));
             let (done, found, _) = k.edit("an Exabeam name", &writes, &changes);
-            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert!(
+                !done.identity_changed && done.crossed != crate::Crossed::Nothing,
+                "{done:?}"
+            );
             assert_eq!(key_codes(&found), key_set(&["exabeam_name_duplicate"]));
             let google = KEY_BLOCKS.replace(
                 "  google_secops:\n    enabled: true\n",
@@ -3896,7 +3945,10 @@ mod tests {
             );
             let (writes, changes) = key_write(1, key_rule_with(1, "Règle é😀 0", KEY_BLOCKS));
             let (done, _, _) = k.edit("a HarfangLab block of another kind", &writes, &changes);
-            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert!(
+                !done.identity_changed && done.crossed != crate::Crossed::Nothing,
+                "{done:?}"
+            );
             assert_eq!(
                 k.ws.name_groups()
                     .harfanglab
@@ -3911,10 +3963,14 @@ mod tests {
         fn text_names(k: &mut Keystroke) {
             // Rule 3's name, the number 7, becomes the text "7": it is the
             // fallback of its Graylog title, which is now the open rule's. Its
-            // name is written `7` either way, and its blocks are the same.
+            // name is written `7` either way, and its blocks are the same; the
+            // file name lint expects is made of the text alone.
             let (writes, changes) = key_write(3, key_rule_with(3, "\"7\"", KEY_BLOCKS));
             let (done, found, _) = k.edit("a name that becomes text", &writes, &changes);
-            assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+            assert!(
+                done.identity_changed && done.crossed != crate::Crossed::Nothing,
+                "{done:?}"
+            );
             assert_eq!(key_codes(&found), key_set(&["graylog_title_duplicate"]));
             let (writes, changes) = key_write(3, key_rule(3));
             k.edit("the name a number again", &writes, &changes);
@@ -4328,6 +4384,7 @@ mod tests {
             .chain(models::datadog::ADVISORY_CODES)
             .chain(models::harfanglab::yara::ADVISORY_CODES)
             .chain(models::harfanglab::ADVISORY_CODES)
+            .chain(models::splunk::ADVISORY_CODES)
             .collect();
         let elsewhere: BTreeSet<&str> = ELSEWHERE.iter().map(|(code, _)| *code).collect();
         let mut unplaced = Vec::new();

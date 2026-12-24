@@ -12,7 +12,7 @@ mod loading {
 
     use opentide_workspace::index::{MISSING_UUID, ReferenceKind, YAML_PARSE};
     use opentide_workspace::{
-        Change, ConfigError, FileSystem, MemoryFs, Options, RootOptions, Workspace,
+        Change, ConfigError, Crossed, FileSystem, MemoryFs, Options, RootOptions, Workspace,
     };
 
     const ROOT: &str = "/ws";
@@ -741,7 +741,10 @@ mod loading {
             "name: n\nmetadata:\n  uuid: r-2\n# typed\n",
         );
         assert_eq!(done.changed, std::slice::from_ref(&r2));
-        assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
+        assert!(
+            !done.identity_changed && done.crossed == Crossed::Nothing,
+            "{done:?}"
+        );
 
         // A name is read by the others' suggestions and file names.
         let done = on(
@@ -750,7 +753,10 @@ mod loading {
             "/ws/objects/rules/r2.yml",
             "name: other\nmetadata:\n  uuid: r-2\n",
         );
-        assert!(done.identity_changed && !done.cross_changed, "{done:?}");
+        assert!(
+            done.identity_changed && done.crossed == Crossed::Nothing,
+            "{done:?}"
+        );
 
         // A UUID too, and a file that stops loading takes its object with it.
         let done = on(
@@ -768,11 +774,11 @@ mod loading {
         );
         assert!(done.identity_changed, "{done:?}");
 
-        // A platform block the cross-rule checks compare is read by the
+        // The name a platform's enabled block gives the rule is read by the
         // other rules' findings.
         let block = |name: &str| {
             format!(
-                "name: n\nmetadata:\n  uuid: r-2\nconfigurations:\n  google_secops:\n    name: {name}\n"
+                "name: n\nmetadata:\n  uuid: r-2\nconfigurations:\n  google_secops:\n    enabled: true\n    name: {name}\n"
             )
         };
         let done = on(&fs, &mut workspace, "/ws/objects/rules/r2.yml", &block("a"));
@@ -783,9 +789,15 @@ mod loading {
             "/ws/objects/rules/r2.yml",
             &block("a\n"),
         );
-        assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
+        assert!(
+            !done.identity_changed && done.crossed == Crossed::Nothing,
+            "{done:?}"
+        );
         let done = on(&fs, &mut workspace, "/ws/objects/rules/r2.yml", &block("b"));
-        assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+        assert!(
+            !done.identity_changed && done.crossed != Crossed::Nothing,
+            "{done:?}"
+        );
 
         // A file that came or went changes what the others see; the
         // configuration and a path outside the workspace change everything.
@@ -802,7 +814,10 @@ mod loading {
         let done = workspace
             .invalidate(&[Change::changed("/ws/.opentide/configurations/lint.toml")])
             .unwrap();
-        assert!(done.identity_changed && done.cross_changed, "{done:?}");
+        assert!(
+            done.identity_changed && done.crossed != Crossed::Nothing,
+            "{done:?}"
+        );
     }
 
     /// #1777: a file below a family's folder that comes, goes or is reported

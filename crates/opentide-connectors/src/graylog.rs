@@ -1026,13 +1026,14 @@ fn unsupported(
 /// deploying *target* did: a definition recorded under *state* that is not
 /// *target* (a create, or a definition gone created again) is added from
 /// *compiled*, so a later lookup of its marker finds it rather than create a
-/// second; *target* deleted or found gone (*forgotten*) is taken out, so a
-/// later lookup does not adopt a definition that is no longer there.
+/// second; *target* deleted is taken out, so a later lookup does not adopt a
+/// definition that is no longer there; *target* answered not found (*gone*)
+/// has the tenant listed again.
 fn noted(
     listings: &Listings<Vec<Listed>>,
     tenant: &str,
     target: &str,
-    (state, forgotten): (&IdChange, bool),
+    (state, gone): (&IdChange, bool),
     compiled: &CompiledDefinition,
 ) {
     match state {
@@ -1045,7 +1046,8 @@ fn noted(
                 listings.record(tenant, id, listed);
             }
         }
-        _ if forgotten || matches!(state, IdChange::Forget) => listings.forget(tenant, target),
+        _ if gone => listings.doubt(tenant, target),
+        IdChange::Forget => listings.forget(tenant, target),
         _ => {}
     }
 }
@@ -2373,7 +2375,7 @@ impl Graylog {
         let held = match client.get(id).await.map_err(tenant_failure)? {
             Ok(held) => held,
             Err(error) if error.definition_missing(id) => {
-                self.listings.forget(tenant, id);
+                self.listings.doubt(tenant, id);
                 return Ok(Retired::Gone);
             }
             Err(error) => return Err(failed(&error)),
@@ -2408,7 +2410,11 @@ impl Graylog {
             Err(error) if error.definition_missing(id) => Retired::Gone,
             Err(error) => return Err(failed(&error)),
         };
-        self.listings.forget(tenant, id);
+        if matches!(retired, Retired::Gone) {
+            self.listings.doubt(tenant, id);
+        } else {
+            self.listings.forget(tenant, id);
+        }
         Ok(retired)
     }
 }

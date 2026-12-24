@@ -1071,3 +1071,48 @@ fn a_record_the_dry_run_cannot_fold_fails_it_as_it_fails_the_deploy() {
     assert_eq!(files_of(&ws), before);
     let _ = std::fs::remove_dir_all(&ws);
 }
+
+/// Two `[[tenants]]` of one name stop a deploy before any request: it sent
+/// everything to the first and reported one tenant (#4684).
+#[test]
+fn a_deploy_with_two_tenants_of_one_name_sends_nothing() {
+    for (first, second, code) in [
+        ("lab", "lab", "tenant_duplicate_name"),
+        ("prod", "lab ", "tenant_name_padded"),
+    ] {
+        let ws = workspace();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let tenant = |name: &str| {
+            format!(
+                "[[tenants]]\nname = \"{name}\"\n[tenants.setup]\nssl = false\nurl = \"{url}\"\n\
+                 api_token = \"$SYSDIG_TOKEN\"\npolicies = [{{ id = 7 }}]\n"
+            )
+        };
+        std::fs::write(
+            ws.join(".opentide/configurations/platforms/sysdig.toml"),
+            format!(
+                "[platform]\nenabled = true\n{}{}",
+                tenant(first),
+                tenant(second)
+            ),
+        )
+        .unwrap();
+        std::fs::remove_file(ws.join("objects/rules/bad.yaml")).unwrap();
+        let ran = deploy(
+            &ws,
+            &["--json", "deploy", "--strategy", "PREVIEW", "--all"],
+            &[("SYSDIG_TOKEN", "t".to_owned())],
+        );
+        assert_ne!(ran.exit_code, 0, "{}{}", ran.stdout, ran.stderr);
+        assert!(ran.stdout.contains(code), "{}{}", ran.stdout, ran.stderr);
+        assert_eq!(
+            listener.accept().map(|_| ()).map_err(|error| error.kind()),
+            Err(std::io::ErrorKind::WouldBlock),
+            "a request was sent: {}{}",
+            ran.stdout,
+            ran.stderr
+        );
+    }
+}

@@ -65,9 +65,10 @@ architecture is in [`docs/internal/unified-core.md`](docs/internal/unified-core.
 ## Ground rules
 
 - **One concern per change**, one branch per change, cut from `origin/development`.
-- **An assigned issue is taken**, unless the user or your orchestrator gave it to you. Before the first
-  edit, claim yours: assign it and comment with the owner
+- **Every issue is on the milestone** of the release that ships it, from the moment it is filed
   ([`orchestration`](.agents/skills/orchestration/SKILL.md) section 9).
+- **An assigned issue is taken**, unless the user or your orchestrator gave it to you. Before the first
+  edit, claim yours: assign it and comment with the owner (the same section).
 - **Branches** are `<type>/<short-slug>`: `feat/sentinel-query-cache`.
 - **Commits** are Conventional Commits: `feat`, `fix`, `refactor`, `docs`, `chore`, `test`, `ci`.
 - **Pull requests** target `development`; a stacked one targets the branch below it.
@@ -208,11 +209,13 @@ A check a platform does not have is `supported: false`, never a fake pass.
    removed; its capabilities, rule types or query languages changed; a command, flag or MCP name that
    skills use renamed ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 7).
 6. **Specification first.** A platform added, or its block or query language changed, starts in
-   [opentidehq/specifications](https://github.com/opentidehq/specifications): a platform RFC,
+   [opentidehq/specifications](https://github.com/opentidehq/specifications):
    `specs/platforms/<id>-1.0.md` (and `specs/languages/` for a new language), the fixtures and the
    request goldens. They merge before the platform ships
    ([review-checklist](.agents/skills/review-checklist/SKILL.md) item 8). `cargo xtask spec-fields`
-   fails while a platform has no spec there.
+   fails while a platform has no spec there. A new platform, or a new major revision of its block,
+   also takes an RFC. A correction never does, even a breaking one: it is a spec update
+   ([the test](https://github.com/opentidehq/specifications/blob/main/GOVERNANCE.md#when-a-change-needs-an-rfc)).
 7. **Pull-request staging creates, adopts by marker and retires**
    ([#4229](https://github.com/opentidehq/opentide/issues/4229)). For a platform added, or its deploy
    changed:

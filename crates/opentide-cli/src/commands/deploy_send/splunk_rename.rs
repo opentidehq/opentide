@@ -202,7 +202,7 @@ impl Sender<'_, '_> {
         if platform != PLATFORM {
             return request;
         }
-        let request = if retirement.promoted {
+        let request = if retirement.unproven {
             request.only_marked()
         } else {
             request

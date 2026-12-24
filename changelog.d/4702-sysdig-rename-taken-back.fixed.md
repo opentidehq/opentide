@@ -1,0 +1,1 @@
+- **A Sysdig rename taken back after its merge deploys at once** ([#4702](https://github.com/opentidehq/opentide/issues/4702)). When a merged pull request had replaced production's rule, a push that gave the rule its former name back failed with `sysdig_rule_name_taken` until the next `opentide deploy retire-staging`. Production now takes its former rule back, a tuning too.

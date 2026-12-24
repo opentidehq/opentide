@@ -464,6 +464,18 @@ fn the_peers_are_the_other_release_tenants_the_certain_first() {
         [peer("silent", true), peer("unknown", false)]
     );
     assert_eq!(names("missing"), []);
+    // Whatever strategies they accept, for a delete.
+    let every: Vec<(String, bool)> = backend_peers(&all, "graylog", "both", &env)
+        .into_iter()
+        .map(|peer| (peer.tenant, peer.certain))
+        .collect();
+    let expected = [
+        peer("staging", true),
+        peer("preview", true),
+        peer("silent", true),
+        peer("unknown", false),
+    ];
+    assert_eq!(every, expected);
     let plugin = config(
         "acme",
         &[("a", "\"PREVIEW\"", one), ("b", "\"RELEASE\"", one)],

@@ -603,19 +603,12 @@ fn decomposed_errors_in_generated_text_are_kept() {
     );
 }
 
-/// What deploy writes unescaped breaks the rule on the tenant: a `"` in a
-/// tag is the parse error, on that tag.
+/// A `"` in a tag is no error, since deploy escapes it (#4721). What a `meta`
+/// value says is still checked, on the item that says it.
 #[test]
-fn decomposed_unescaped_meta_is_checked_where_it_is_written() {
+fn decomposed_meta_is_checked_where_it_is_written() {
     let source = DEPLOYED_RULE.replace("      - cmd\n", "      - cm\"d\n");
-    let found = yara(&source);
-    assert!(
-        found
-            .iter()
-            .any(|(code, path, _)| code == "yara_parse_error"
-                && path == "configurations.harfanglab.tags.1"),
-        "{found:?}"
-    );
+    assert_eq!(yara(&source), []);
     // A context HarfangLab does not know, on that context.
     let source = DEPLOYED_RULE.replace("          - memory\n", "          - disk\n");
     assert_eq!(
@@ -679,19 +672,19 @@ const DEPLOY_VARIANTS: &[(&str, &str, &str, &str)] = &[
         "tags_escaped_quote",
         "    tags:\n      - attack.t1059\n      - cmd\n",
         "    tags: [\"a\\\"b\", cmd]\n",
-        "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"a\"b;cmd\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}",
+        "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"a\\\"b;cmd\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}",
     ),
     (
         "tags_backslash",
         "    tags:\n      - attack.t1059\n      - cmd\n",
         "    tags: [\"c\\\\d\"]\n",
-        "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"c\\d\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}",
+        "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"c\\\\d\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}",
     ),
     (
         "tags_comma_in_quotes",
         "    tags:\n      - attack.t1059\n      - cmd\n",
         "    tags: ['a,\"b']\n",
-        "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"a,\"b\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}",
+        "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"a,\\\"b\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}",
     ),
     (
         "tags_doubled_quote",
@@ -763,7 +756,7 @@ const DEPLOY_VARIANTS: &[(&str, &str, &str, &str)] = &[
         "tags_block_scalar",
         "    tags:\n      - attack.t1059\n      - cmd\n",
         "    tags:\n      - |\n        ab\n      - cmd\n",
-        "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"ab\n;cmd\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}",
+        "import \"pe\"\n\nrule cmd_string {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"Cmd String\"\n        description = \"Finds \\\"cmd.exe\\\".\\n\"\n        author = \"Jane \\\"J\\\" Doe\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://example.com/a\\nhttps://example.com/b\"\n        tags = \"ab\\n;cmd\"\n        context = \"file.pe,memory\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"strong\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a and pe.is_dll()\n}",
     ),
     (
         "context_multiline",
@@ -814,16 +807,11 @@ fn decomposed_assembly_decodes_yaml_as_deploy_does() {
             .expect("a YARA injection");
         assert_eq!(&injected.inner, expected, "{name}");
     }
-    // What the deployer writes unescaped is checked as the tenant reads it:
-    // `"a\"b"` deploys `tags = "a"b;cmd"`, refused, in `tags` (the parser
-    // fails after the `"` that closed the string early).
+    // `"a\"b"` is escaped as deploy escapes it (#4721), so the rule parses.
     let source = DEPLOYED_RULE.replace(DEPLOY_VARIANTS[0].1, DEPLOY_VARIANTS[0].2);
     let found = yara(&source);
     assert!(
-        found
-            .iter()
-            .any(|(code, path, _)| code == "yara_parse_error"
-                && path.starts_with("configurations.harfanglab.tags.")),
+        !found.iter().any(|(code, _, _)| code == "yara_parse_error"),
         "{found:?}"
     );
 }
@@ -832,52 +820,46 @@ fn decomposed_assembly_decodes_yaml_as_deploy_does() {
 const SPEC_FIXTURE: &str =
     include_str!("../../testdata/conformance/specifications-yara/harfanglab-yara.yaml");
 
-/// `(name, old, new, field, what compile_yara_deployment writes)`: a `"` in
-/// a value deploy writes unescaped. libyara refuses each assembled rule.
-const RAW_QUOTE_VARIANTS: &[(&str, &str, &str, &str, &str)] = &[
+/// `(name, old, new, what deploy writes)`: a `"` in each value the assembled
+/// rule copies into its `meta` from the bytes the author wrote.
+const QUOTE_VARIANTS: &[(&str, &str, &str, &str)] = &[
     (
         "references_quote",
         "status: STAGING\nseverity",
         "references:\n  public:\n    1: 'https://x.test/a\"b'\nstatus: STAGING\nseverity",
-        "references.public.1",
-        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://x.test/a\"b\"\n        context = \"file.pe\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
+        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        references = \"https://x.test/a\\\"b\"\n        context = \"file.pe\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
     ),
     (
         "tags_quote",
         "    action: \"Alert & Block\"\n",
         "    action: \"Alert & Block\"\n    tags: ['a\"b']\n",
-        "configurations.harfanglab.tags.0",
-        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        tags = \"a\"b\"\n        context = \"file.pe\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
+        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        tags = \"a\\\"b\"\n        context = \"file.pe\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
     ),
     (
         "arch_quote",
         "        arch:\n          - x86\n          - x64\n",
         "        arch: ['x\"64']\n",
-        "configurations.harfanglab.yara.meta.arch.0",
-        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file.pe\"\n        os = \"Windows\"\n        arch = \"x\"64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
+        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file.pe\"\n        os = \"Windows\"\n        arch = \"x\\\"64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
     ),
     (
         "context_quote",
         "        context:\n          - file\n",
         "        context: ['fi\"le']\n",
-        "configurations.harfanglab.yara.meta.context.0",
-        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"fi\"le\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
+        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"fi\\\"le\"\n        os = \"Windows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
     ),
     (
         "os_quote",
         "        os: Windows\n",
         "        os: 'Win\"dows'\n",
-        "configurations.harfanglab.yara.meta.os",
-        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file\"\n        os = \"Win\"dows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
+        "import \"pe\"\n\nrule harfanglab_yara_platform_block {\n    meta:\n        id = \"00000000-0000-4000-8003-000000000018\"\n        title = \"HarfangLab YARA platform block\"\n        description = \"HarfangLab YARA scan rule.\\n\"\n        author = \"\"\n        date = \"2026-01-01\"\n        modified = \"2026-01-02\"\n        context = \"file\"\n        os = \"Win\\\"dows\"\n        arch = \"x86,x64\"\n        classification = \"trojan\"\n        score = 70\n        confidence = \"moderate\"\n    strings:\n        $a = \"cmd.exe\" ascii\n    condition:\n        $a\n}",
     ),
 ];
 
-/// #165: a `"` in a meta value deploy writes raw (`references`, `tags`,
-/// `arch`, `context`, `os`) is the parse error libyara gives the deployed
-/// rule, in the field it was written in, not dropped as generated text.
+/// #4721: a `"` in a meta value (`references`, `tags`, `arch`, `context`,
+/// `os`) is escaped as deploy escapes it, so the rule parses.
 #[test]
-fn decomposed_raw_quotes_are_parse_errors_in_their_field() {
-    for (name, old, new, field, expected) in RAW_QUOTE_VARIANTS {
+fn a_quote_in_a_meta_value_is_escaped() {
+    for (name, old, new, expected) in QUOTE_VARIANTS {
         assert_eq!(SPEC_FIXTURE.matches(old).count(), 1, "{name}");
         let source = SPEC_FIXTURE.replace(old, new);
         let injected = opentide_analysis::tide::extract_injections(&source)
@@ -885,13 +867,14 @@ fn decomposed_raw_quotes_are_parse_errors_in_their_field() {
             .find(|q| q.language == opentide_core::LanguageId::Yara)
             .expect("a YARA injection");
         assert_eq!(&injected.inner, expected, "{name}");
-        let found = yara(&source);
-        assert_eq!(
-            found
+        // The quote's escape is on the byte the author wrote.
+        let quote = source.find(new).unwrap() + new.find("\"b").or(new.find('"')).unwrap();
+        let escape = injected.inner.find("\\\"").unwrap();
+        assert_eq!(injected.host_map[escape..escape + 2], [quote; 2], "{name}");
+        assert!(
+            !yara(&source)
                 .iter()
-                .map(|(code, path, _)| (code.as_str(), path.as_str()))
-                .collect::<Vec<_>>(),
-            [("yara_parse_error", *field)],
+                .any(|(code, _, _)| code == "yara_parse_error"),
             "{name}"
         );
     }

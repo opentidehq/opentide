@@ -143,7 +143,36 @@ fn an_unclosed_string_says_what_kind_it_is() {
         assert!(!text.contains("backslash escapes"), "{source:?}: {text}");
     }
     let text = message("a = $\"x");
-    assert!(text.contains("regex shorthand"), "{text}");
+    assert!(
+        text.contains("shorthand `$\"…\"` is never closed"),
+        "{text}"
+    );
+    // A `$` with no quote opens no shorthand: the field name of a hunt, in a rule body, or a `$`
+    // that stands apart from its name.
+    for source in ["$name = 'x'", "a = $ x"] {
+        let text = message(source);
+        assert!(text.contains("a `$` stands only"), "{source:?}: {text}");
+        assert!(!text.contains("never closed"), "{source:?}: {text}");
+    }
+}
+
+/// A backslash outside a string escapes nothing when the text ends: there is no string to close.
+#[test]
+fn a_backslash_with_nothing_after_it_is_no_unclosed_string() {
+    for source in ["\\", "a = x\\", "a = 'x' \\"] {
+        let text = &analyze(source).diagnostics[0].message;
+        assert!(text.contains("this one has none"), "{source:?}: {text}");
+    }
+}
+
+/// An operator with a modifier it does not take, where no operand is before it, is still named.
+#[test]
+fn a_bad_modifier_with_no_left_side_is_named() {
+    let text = &analyze("matches:anycase 'x'").diagnostics[0].message;
+    assert!(
+        text.contains("this operator does not take that modifier"),
+        "{text}"
+    );
 }
 
 /// A `->` says it is a lambda, which a rule body does not take.
@@ -917,6 +946,17 @@ fn the_same_literal_twice_or_an_or_is_no_contradiction() {
     assert_clean("x = 'a' and X = 'b'");
 }
 
+/// The specification judges a rule body with no `or` anywhere, one in a group included.
+#[test]
+fn an_or_in_a_group_leaves_the_chain_of_a_rule_body_unjudged() {
+    assert_clean("x = 'a' and x = 'b' and (y = 1 or z = 2)");
+    assert_clean("x = 'a' and x = 'b' and (y = 1 || z = 2)");
+    assert_error(
+        "x = 'a' and x = 'b' and (y = 1 and z = 2)",
+        codes::S1QL_CONTRADICTION,
+    );
+}
+
 // ---- s1ql_hyphen_field ---------------------------------------------------------------------
 
 #[test]
@@ -1321,6 +1361,35 @@ fn within_is_the_distance_at_most_the_limit() {
     assert!(check::within("abcd", "badc", 2));
     assert!(!check::within("abcdef", "badcfe", 2));
     assert!(check::within("ab", "ab", 1));
+}
+
+/// Every pair of short texts over three characters: each way a swap, an insertion, a deletion and
+/// a substitution can follow one another, where a row of the table is past the limit included.
+#[test]
+fn within_agrees_with_the_distance_on_every_short_pair() {
+    let mut texts = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..5 {
+        let to = texts.len();
+        for at in from..to {
+            for c in ['a', 'b', 'c'] {
+                texts.push(format!("{}{c}", texts[at]));
+            }
+        }
+        from = to;
+    }
+    for one in &texts {
+        for other in &texts {
+            let distance = strsim::osa_distance(one, other);
+            for limit in [1, 2] {
+                assert_eq!(
+                    check::within(one, other, limit),
+                    distance <= limit,
+                    "{one:?} {other:?} {limit}"
+                );
+            }
+        }
+    }
 }
 
 // ---- Tide-only checks ----------------------------------------------------------------------

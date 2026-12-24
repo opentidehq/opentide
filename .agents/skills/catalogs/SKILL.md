@@ -177,7 +177,7 @@ Injection, from `language_for_field_path`:
 | hunts with `system: google_secops` | YARA-L, `search` profile |
 | markdown fields | HighlightSpec `markdown.*`, not a query engine |
 
-Injections come from the YAML structure (`injection.rs` over `yaml_scalar.rs`), not from line prefixes, and carry their real path and their platform. The analysed text is the scalar's value (folded, unquoted, escapes decoded, block indent stripped). Tokens are remapped onto the original YAML coordinates through the byte map. Do not highlight the dedented buffer's offsets. `scripts/engine/oracles/oracle.py` extracts the same paths with PyYAML, and `crates/opentide-analysis/tests/query_extraction.rs` holds every `crates/testdata/` object to it.
+Injections come from the loaded YAML (`injection.rs` over `yaml_keys.rs`, which places each value with `yaml_scalar.rs`), not from line prefixes, and carry their real path and their platform. The analysed text is the scalar's value (folded, unquoted, escapes decoded, block indent stripped). Tokens are remapped onto the original YAML coordinates through the byte map. Do not highlight the dedented buffer's offsets. `scripts/engine/oracles/oracle.py` extracts the same paths with PyYAML, and `crates/opentide-analysis/tests/query_extraction.rs` holds every `crates/testdata/` object to it.
 
 ## Conformance
 

@@ -1532,8 +1532,9 @@ const BOUNDED_MAX: usize = 48;
 
 /// `strsim::osa_distance(left, right) <= limit` for ASCII text of at most [`BOUNDED_MAX`] bytes
 /// each, without an allocation: only the cells of the table within `limit` of its diagonal can be
-/// within the limit, values past it are all "over", and the walk stops once two rows in a row are
-/// over (a swapped pair reaches back two rows).
+/// within the limit, values past it are all "over", and the walk stops at the first row that is
+/// all over: no later row has a smaller value (a swapped pair reaches back two rows, to a cell
+/// that is one edit at most below one of the row between).
 fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
     let (rows, cols) = (left.len(), right.len());
     if rows.abs_diff(cols) > limit {
@@ -1549,7 +1550,6 @@ fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
     for (col, cell) in one_back.iter_mut().enumerate().take(cols + 1) {
         *cell = at(col);
     }
-    let mut previous_over = false;
     for row in 1..=rows {
         current[..=cols].fill(over);
         current[0] = at(row);
@@ -1567,11 +1567,9 @@ fn bounded_osa(left: &[u8], right: &[u8], limit: usize) -> bool {
             current[col] = value.min(over);
             least = least.min(current[col]);
         }
-        let row_over = usize::from(least) > limit;
-        if row_over && previous_over {
+        if usize::from(least) > limit {
             return false;
         }
-        previous_over = row_over;
         two_back = one_back;
         one_back = current;
     }
