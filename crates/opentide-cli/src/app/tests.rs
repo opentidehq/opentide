@@ -2188,6 +2188,46 @@ fn an_agent_at_a_terminal_keeps_each_line_whole() {
     );
 }
 
+/// #4649: each command failed with `command_failed`.
+#[test]
+fn a_retired_configuration_file_is_its_own_code_on_every_command() {
+    for retired in ["global.toml", "schema.toml", "systems/splunk.toml"] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".opentide/configurations").join(retired);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x = 1\n").unwrap();
+        let repo = dir.path().display().to_string();
+        for command in [
+            "validate",
+            "lint",
+            "validate query",
+            "validate query --live --platform sentinel",
+            "info",
+            "new rule --name Probe --platform sentinel",
+            "share status",
+            "deploy --dry-run --all",
+            "deploy --all",
+            "generate",
+            "generate docs",
+            "query --platform sentinel StormEvents",
+            "generate extract sentinel",
+            "generate inflight prune",
+            "sync sysdig",
+            "sync splunk",
+        ] {
+            let ran = dispatched(&format!("--repo {repo} --json {command}"), &[], false);
+            let said = format!("{retired}, {command}: {}{}", ran.stdout, ran.stderr);
+            assert_eq!(ran.code, 1, "{said}");
+            assert!(
+                ran.stdout
+                    .contains("\"failure\":{\"code\":\"retired_configuration_file\""),
+                "{said}"
+            );
+            assert!(ran.stdout.contains("is not read by opentide"), "{said}");
+        }
+    }
+}
+
 #[test]
 fn a_configuration_file_that_does_not_parse_is_config_parse_on_every_command() {
     // D9, B10 (smoke test): `[platform` in a platform TOML failed each

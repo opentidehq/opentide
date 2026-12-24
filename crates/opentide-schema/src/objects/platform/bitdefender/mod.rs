@@ -9,11 +9,13 @@
 //!   `data/catalogs/bitdefender/criteria.toml`;
 //! - [`checks`]: the constraint findings of a block;
 //! - [`advisories`]: the warnings;
-//! - [`normalise`], [`gravityzone_name`]: the GravityZone name deploy sends.
+//! - [`normalise`], [`gravityzone_name`]: the GravityZone name deploy sends;
+//! - [`names`]: the rules of a workspace that share one.
 
 pub mod advisories;
 pub mod checks;
 pub mod criteria;
+pub mod names;
 
 use garde::Validate;
 use vstd::prelude::*;

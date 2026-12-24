@@ -1,0 +1,1 @@
+- **`lint` reads the object folders `paths.toml` sets** ([#4650](https://github.com/opentidehq/opentide/issues/4650)). It read only `objects/threats`, `objects/objectives` and `objects/rules`, so a workspace with its objects elsewhere passed with 0 files checked. `--file`, `--changed`, `--fix` and the lint findings in the editor follow the setting too.

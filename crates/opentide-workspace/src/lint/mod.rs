@@ -52,8 +52,84 @@ pub use stems::{
     with_object_stem,
 };
 
-/// The object folders lint reads, under `objects/`, in its order.
-pub const OBJECT_FAMILIES: [&str; 3] = ["threats", "objectives", "rules"];
+/// The kinds of object lint reads, in its order, as `lint.toml` names them
+/// (`[filenames.rules]`), each with the family `paths.toml` places its folder
+/// under (`[paths.objects] rule`). The kind is the folder's name under
+/// `objects/` too, where `paths.toml` moves none.
+const OBJECT_KINDS: [(&str, &str); 3] = [
+    ("threats", "threat"),
+    ("objectives", "objective"),
+    ("rules", "rule"),
+];
+
+/// A folder lint reads objects from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ObjectFolder {
+    /// The kind of its objects (`rules`).
+    kind: &'static str,
+    /// The folder, resolved.
+    path: PathBuf,
+}
+
+/// What a run lints: a workspace's root and its object folders.
+struct Tree<'a> {
+    root: &'a Path,
+    folders: Vec<ObjectFolder>,
+}
+
+impl<'a> Tree<'a> {
+    /// The tree at `root` with the folders under `objects/`, for a run that
+    /// has no configuration to read others from.
+    fn unconfigured(fs: &dyn FileSystem, root: &'a Path) -> Self {
+        let objects = fs.resolve(root).join("objects");
+        Self {
+            root,
+            folders: OBJECT_KINDS
+                .iter()
+                .map(|&(kind, _)| ObjectFolder {
+                    kind,
+                    path: objects.join(kind),
+                })
+                .collect(),
+        }
+    }
+
+    /// `workspace`'s root and the folders its `paths.toml` sets. A folder two
+    /// kinds share is read once, as the first kind's.
+    fn of(workspace: &'a crate::Workspace) -> Self {
+        let configuration = workspace.configuration();
+        let mut folders: Vec<ObjectFolder> = Vec::with_capacity(OBJECT_KINDS.len());
+        for (kind, family) in OBJECT_KINDS {
+            if let Some(path) = configuration.folder(family)
+                && !folders.iter().any(|folder| folder.path == path)
+            {
+                folders.push(ObjectFolder {
+                    kind,
+                    path: path.to_path_buf(),
+                });
+            }
+        }
+        Self {
+            root: workspace.root(),
+            folders,
+        }
+    }
+}
+
+/// The folder `file` is directly in.
+fn folder_of<'f>(folders: &'f [ObjectFolder], file: &Path) -> Option<&'f ObjectFolder> {
+    let parent = file.parent()?;
+    folders.iter().find(|folder| folder.path == parent)
+}
+
+/// The folders as a refusal names them: `objects/threats, objects/rules`.
+fn shown_folders(root: &Path, folders: &[ObjectFolder]) -> String {
+    folders
+        .iter()
+        .map(|folder| relative(root, &folder.path))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// `LINT_CODES`: the code of each rule.
 pub mod codes {
@@ -252,19 +328,6 @@ pub trait LintQueryCheck: Sync {
             "The queries check cannot read the query file {relative}"
         )))
     }
-}
-
-/// Whether `file` is one `lint` reads for the workspace at `root`: a file
-/// directly in the folder of a family under `objects/`.
-pub fn is_lint_candidate(root: &Path, file: &Path) -> bool {
-    let Some(folder) = file.parent() else {
-        return false;
-    };
-    folder.parent() == Some(root.join("objects").as_path())
-        && folder
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| OBJECT_FAMILIES.contains(&name))
 }
 
 /// `lint`'s options.
@@ -584,7 +647,7 @@ struct Record {
     path: PathBuf,
     relative: String,
     /// `threats`, `objectives` or `rules`: which `[filenames.<kind>]` applies.
-    kind: Option<String>,
+    kind: Option<&'static str>,
     name: Option<String>,
     uuid: Option<String>,
     metadata: Option<NodeRef>,
@@ -605,7 +668,9 @@ struct Record {
     document: Option<std::sync::Arc<node::Document>>,
 }
 
-/// Runs `lint` on the workspace at `root` with its resolved `config`.
+/// Runs `lint` on the workspace at `root` with its resolved `config`, over the
+/// folders under `objects/` ([`crate::Workspace::lint`] reads the ones its
+/// `paths.toml` sets).
 /// Renames go through `writer` (`--fix`); without one, `--fix` renames
 /// nothing.
 pub fn lint(
@@ -615,7 +680,8 @@ pub fn lint(
     config: &LintConfig,
     options: &LintOptions<'_>,
 ) -> LintReport {
-    lint_with(fs, writer, root, config, options, &Parses::new(), None)
+    let tree = Tree::unconfigured(fs, root);
+    lint_with(fs, writer, &tree, config, options, &Parses::new(), None)
 }
 
 /// Object files already parsed, by path: what a [`crate::Workspace`]'s
@@ -800,22 +866,20 @@ const LOAD_CHUNK: usize = 64;
 fn lint_with(
     fs: &dyn FileSystem,
     writer: Option<&dyn WriteFs>,
-    root: &Path,
+    tree: &Tree<'_>,
     config: &LintConfig,
     options: &LintOptions<'_>,
     parses: &Parses<'_>,
     cache: Option<&RecordCache>,
 ) -> LintReport {
-    let target = fs.resolve(root);
+    let folders = tree.folders.as_slice();
+    let target = fs.resolve(tree.root);
     let selected = selected_checks(config, options);
-    let listed = match cache {
-        Some(cache) => cache.listing(|| object_files(fs, &target)),
-        None => std::sync::Arc::new(object_files(fs, &target)),
-    };
+    let listed = listed(fs, folders, cache);
     let (object_files, nested) = (&listed.0, listed.1.clone());
     let candidates: Vec<PathBuf> = object_files.iter().chain(&nested).cloned().collect();
-    let scope = match narrow_selected(&target, &candidates, options)
-        .unwrap_or_else(|| narrow(fs, &target, &candidates, options))
+    let scope = match narrow_selected(&target, folders, &candidates, options)
+        .unwrap_or_else(|| narrow(fs, &target, folders, &candidates, options))
     {
         Ok(scope) => scope,
         Err(refused) => return refused_with_warnings(*refused, selected, config),
@@ -845,6 +909,7 @@ fn lint_with(
     let loading = Loading {
         fs,
         target: &target,
+        folders,
         parses,
         cache,
         query_check,
@@ -900,17 +965,39 @@ fn lint_with(
             cache.keep_stems(&records);
         }
         rewrite_renamed_paths(&mut findings);
-        findings.extend(nested.iter().map(|path| nested_finding(&target, path)));
+        findings.extend(
+            nested
+                .iter()
+                .map(|path| nested_finding(&target, folders, path)),
+        );
     }
     let engine_at = apply_severities(config, &mut findings, &mut engine, engine_at);
     let all = finish_findings(fs, &target, findings, engine, engine_at);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
-    // What lint.toml asks without refusing it comes first, before the scope's.
+    warn_first(&mut result, config);
     result
+}
+
+/// The object files of `folders`: the listing `cache` keeps, where there is
+/// one.
+fn listed(
+    fs: &dyn FileSystem,
+    folders: &[ObjectFolder],
+    cache: Option<&RecordCache>,
+) -> std::sync::Arc<Listing> {
+    match cache {
+        Some(cache) => cache.listing(|| object_files(fs, folders)),
+        None => std::sync::Arc::new(object_files(fs, folders)),
+    }
+}
+
+/// Puts what `lint.toml` asks without refusing it before the scope's
+/// warnings.
+fn warn_first(report: &mut LintReport, config: &LintConfig) {
+    report
         .warnings
         .splice(0..0, config.warnings.iter().cloned());
-    result
 }
 
 /// The checks `--check` names, or those `lint.toml` enables without one.
@@ -1011,9 +1098,7 @@ fn refused_with_warnings(
 ) -> LintReport {
     refused.checks = selected;
     // What lint.toml asks without refusing it is said on a refusal too.
-    refused
-        .warnings
-        .splice(0..0, config.warnings.iter().cloned());
+    warn_first(&mut refused, config);
     refused
 }
 
@@ -1036,6 +1121,7 @@ fn usable_stems(
 struct Loading<'a, 'p, F> {
     fs: &'a dyn FileSystem,
     target: &'a Path,
+    folders: &'a [ObjectFolder],
     parses: &'a Parses<'p>,
     cache: Option<&'a RecordCache>,
     query_check: Option<&'a dyn LintQueryCheck>,
@@ -1077,12 +1163,16 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
                 .par_iter()
                 .map(|path| {
                     let light = !in_scope(path);
-                    match (cache.filter(|_| light), parses.get(path)) {
+                    let mut record = match (cache.filter(|_| light), parses.get(path)) {
                         (Some(cache), Some(document)) => cache.record(path, document, || {
                             load_record(fs, target, path, Some(document), true)
                         }),
                         (_, tree) => load_record(fs, target, path, tree, light),
-                    }
+                    };
+                    // Not kept with the record: `paths.toml` may give the
+                    // folder to another kind while the file stays the same.
+                    record.kind = folder_of(self.folders, path).map(|folder| folder.kind);
+                    record
                 })
                 .collect();
             let first = records.len();
@@ -1241,7 +1331,7 @@ pub fn lint_file(
 ) -> Vec<LintFinding> {
     editor_findings(
         fs,
-        root,
+        &Tree::unconfigured(fs, root),
         config,
         Some(vec![file.to_path_buf()]),
         false,
@@ -1256,7 +1346,7 @@ pub fn lint_file(
 /// to resolve.
 fn editor_findings(
     fs: &dyn FileSystem,
-    root: &Path,
+    tree: &Tree<'_>,
     config: &LintConfig,
     files: Option<Vec<PathBuf>>,
     named: bool,
@@ -1284,10 +1374,10 @@ fn editor_findings(
             .map(|file| file.to_string_lossy().into_owned())
             .collect(),
         selected: files.filter(|_| named),
-        cwd: root.to_path_buf(),
+        cwd: tree.root.to_path_buf(),
         ..LintOptions::default()
     };
-    let report = lint_with(fs, None, root, config, &options, parses, cache);
+    let report = lint_with(fs, None, tree, config, &options, parses, cache);
     report
         .findings
         .into_iter()
@@ -1334,23 +1424,24 @@ pub fn enabled_checks(config: &LintConfig) -> Vec<LintCheck> {
         .collect()
 }
 
-/// The object files of each family folder under `objects/` (debug output
-/// included, which the filenames check names), and the YAML files in their
-/// subfolders.
-fn object_files(fs: &dyn FileSystem, root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let objects = root.join("objects");
-    if !fs.is_dir(&objects) {
-        return (Vec::new(), Vec::new());
-    }
+/// The object files of each of `folders` (debug output included, which the
+/// filenames check names), and the YAML files in their subfolders. A file of a
+/// folder that lies in another (`paths.toml` may put `rule` under `threat`) is
+/// an object of its own folder, not a nested file of the outer one.
+fn object_files(fs: &dyn FileSystem, folders: &[ObjectFolder]) -> Listing {
     let mut files = Vec::new();
-    let mut nested = Vec::new();
-    for family in OBJECT_FAMILIES {
-        if let Ok(scan) = discover::scan_including_debug(fs, &objects.join(family)) {
+    let mut nested: indexmap::IndexSet<PathBuf> = indexmap::IndexSet::new();
+    for folder in folders {
+        if let Ok(scan) = discover::scan_including_debug(fs, &folder.path) {
             files.extend(scan.files);
-            nested.extend(scan.nested);
+            nested.extend(
+                scan.nested
+                    .into_iter()
+                    .filter(|path| folder_of(folders, path).is_none()),
+            );
         }
     }
-    (files, nested)
+    (files, nested.into_iter().collect())
 }
 
 /// The files a narrowed run reports on.
@@ -1367,6 +1458,7 @@ struct Narrowed {
 /// when the host named none.
 fn narrow_selected(
     target: &Path,
+    folders: &[ObjectFolder],
     candidates: &[PathBuf],
     options: &LintOptions<'_>,
 ) -> Option<Result<Option<Narrowed>, Box<LintReport>>> {
@@ -1385,11 +1477,7 @@ fn narrow_selected(
         .map(|path| relative(target, path))
         .collect();
     if !unmatched.is_empty() {
-        let folders = OBJECT_FAMILIES
-            .iter()
-            .map(|family| format!("objects/{family}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let folders = shown_folders(target, folders);
         let mut refused = LintReport::refused(
             target,
             Vec::new(),
@@ -1413,6 +1501,7 @@ fn narrow_selected(
 fn narrow(
     fs: &dyn FileSystem,
     target: &Path,
+    folders: &[ObjectFolder],
     candidates: &[PathBuf],
     options: &LintOptions<'_>,
 ) -> Result<Option<Narrowed>, Box<LintReport>> {
@@ -1453,19 +1542,14 @@ fn narrow(
             ..Selection::default()
         };
         let scope = Scope::narrow(fs, &selection, &roots);
-        let objects_dir = target.join("objects");
         let objects: Vec<&Path> = candidates
             .iter()
-            .filter(|path| path.parent().and_then(Path::parent) == Some(objects_dir.as_path()))
+            .filter(|path| folder_of(folders, path).is_some())
             .map(PathBuf::as_path)
             .collect();
         let unmatched = scope.unmatched_file_targets(fs, &objects);
         if !unmatched.is_empty() {
-            let folders = OBJECT_FAMILIES
-                .iter()
-                .map(|family| format!("objects/{family}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let folders = shown_folders(target, folders);
             let mut refused = LintReport::refused(
                 target,
                 Vec::new(),
@@ -1540,12 +1624,9 @@ fn load_record(
     light: bool,
 ) -> Record {
     let relative = path.strip_prefix(root).map_or_else(|_| posix(path), posix);
-    let parts: Vec<&str> = relative.split('/').collect();
-    let kind = (parts.len() == 3 && parts[0] == "objects").then(|| parts[1].to_owned());
     let mut record = Record {
         path: path.to_path_buf(),
         relative,
-        kind,
         ..Record::default()
     };
     if let Some(document) = parsed {
@@ -2185,7 +2266,7 @@ fn assign_expected_stems(records: &mut [Record], filenames: &FilenameConfig) {
     }
     for group in groups.values() {
         let mut taken: std::collections::HashSet<(bool, String)> = std::collections::HashSet::new();
-        let config = stems::for_kind(filenames, records[group[0]].kind.as_deref());
+        let config = stems::for_kind(filenames, records[group[0]].kind);
         for &index in group {
             let record = &mut records[index];
             let stem = object_stem(&record.path);
@@ -2278,7 +2359,7 @@ fn filename_findings(
         {
             continue;
         }
-        let config = stems::for_kind(filenames, record.kind.as_deref());
+        let config = stems::for_kind(filenames, record.kind);
         if let Some(error) = &record.parse_error {
             findings.push(parse_error_draft(record, error));
             continue;
@@ -2428,9 +2509,16 @@ fn rewrite_renamed_paths(findings: &mut [Draft]) {
 }
 
 /// One YAML file in a subfolder of an object folder.
-fn nested_finding(root: &Path, path: &Path) -> Draft {
+fn nested_finding(root: &Path, folders: &[ObjectFolder], path: &Path) -> Draft {
+    // The innermost, where one object folder lies in another.
+    let folder = folders
+        .iter()
+        .map(|folder| folder.path.as_path())
+        .filter(|folder| path.starts_with(folder))
+        .max_by_key(|folder| folder.components().count())
+        .map(|folder| relative(root, folder))
+        .unwrap_or_default();
     let relative = relative(root, path);
-    let folder = relative.split('/').take(2).collect::<Vec<_>>().join("/");
     let message = format!(
         "{relative} is in a subfolder of {folder} and is not an object instance: it is not \
          indexed, validated, shared, documented or deployed (opentide reads only files \
@@ -2665,7 +2753,7 @@ impl crate::Workspace {
         };
         let mut findings = editor_findings(
             self.fs().as_ref(),
-            self.root(),
+            &Tree::of(self),
             &config,
             selected.clone(),
             true,
@@ -2687,6 +2775,12 @@ impl crate::Workspace {
         findings
     }
 
+    /// Whether `file` is one `lint` reads: a file directly in one of the
+    /// object folders `paths.toml` sets.
+    pub fn is_lint_candidate(&self, file: &Path) -> bool {
+        folder_of(&Tree::of(self).folders, file).is_some()
+    }
+
     /// `lint` on this workspace, with its resolved `lint.toml`. A `lint.toml`
     /// opentide cannot use refuses the run (exit 2) with the key it names.
     pub fn lint(&self, writer: Option<&dyn WriteFs>, options: &LintOptions<'_>) -> LintReport {
@@ -2694,7 +2788,15 @@ impl crate::Workspace {
         match opentide_schema::configuration::lint::parse_lint_config(
             self.configuration().resolved.get("lint"),
         ) {
-            Ok(config) => lint(self.fs().as_ref(), writer, &root, &config, options),
+            Ok(config) => lint_with(
+                self.fs().as_ref(),
+                writer,
+                &Tree::of(self),
+                &config,
+                options,
+                &Parses::new(),
+                None,
+            ),
             Err(error) => {
                 let mut report = LintReport::refused(
                     &self.fs().resolve(&root),

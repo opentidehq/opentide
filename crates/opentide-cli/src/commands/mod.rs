@@ -480,8 +480,9 @@ pub(crate) fn no_workspace(
 /// line and column, as `docs/cli/json-output.md` documents. A file that
 /// cannot be read (permissions, not UTF-8) keeps that code, the only one
 /// for a configuration file that stops the run, with its own message and
-/// help: it has no syntax to fix. Any other problem is `command_failed`, as
-/// before.
+/// help: it has no syntax to fix. A file or folder opentide no longer reads
+/// (`global.toml`, `schema.toml`, `systems/`) is `retired_configuration_file`.
+/// Any other problem is `command_failed`, as before.
 pub(crate) fn open_for(command: &str, options: RootOptions) -> Result<Workspace, Box<Report>> {
     open_for_fs(command, options, Arc::new(OsFs))
 }
@@ -513,6 +514,16 @@ pub(crate) fn open_for_fs(
         }) => (path.clone(), message.clone(), *line, *column, false),
         ConfigError::Unreadable { path, message } => {
             (path.clone(), message.clone(), None, None, true)
+        }
+        ConfigError::Resolve(retired @ ResolveError::Retired { .. }) => {
+            return Err(Box::new(Report::failed(
+                command,
+                ExitCode::Failure,
+                Failure::new(
+                    retired.code().unwrap_or(COMMAND_FAILED),
+                    retired.message().to_owned(),
+                ),
+            )));
         }
         _ => return Err(Box::new(Report::error(command, error.to_string()))),
     };

@@ -1,6 +1,7 @@
 //! The tables the cross-rule checks group every rule of the workspace into
 //! (`graylog_title_duplicate`, `exabeam_name_duplicate`,
 //! `exabeam_name_length`, `google_secops_name_duplicate`,
+//! `bitdefender_name_duplicate`,
 //! `carbon_black_report_collision`, `harfanglab_rule_name_duplicate`), which the
 //! [`crate::Workspace`] keeps between runs. A keystroke's run narrowed to one
 //! rule made all three again from every rule, about a third of its time at
@@ -10,14 +11,13 @@
 //! same objects and sources.
 
 use opentide_schema::objects::platform::google_secops::advisories;
-use opentide_schema::objects::platform::{carbon_black, exabeam, graylog, harfanglab};
+use opentide_schema::objects::platform::{bitdefender, carbon_black, exabeam, graylog, harfanglab};
 use opentide_schema::tree::{Node, Value};
 
 use crate::index::{Index, Source};
 use crate::load::Parsed;
 
-/// The rules of the workspace grouped by Graylog title, Exabeam name and
-/// Google SecOps rule name.
+/// The rules of the workspace grouped by the name each platform gives them.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct NameGroups {
     /// The rule objects by their event definition title.
@@ -29,6 +29,8 @@ pub(crate) struct NameGroups {
     exabeam_sources: Vec<usize>,
     /// The rule objects by their Google SecOps rule name.
     pub(crate) google: advisories::NameTable,
+    /// The rule objects by their GravityZone name.
+    pub(crate) bitdefender: bitdefender::names::NameTable,
     /// The rule objects by their Carbon Black Cloud report's title.
     pub(crate) carbon_black: carbon_black::Reports,
     /// The rule objects by their HarfangLab kind and name.
@@ -62,7 +64,7 @@ impl NameGroups {
             sources.push((uuid.to_string(), root));
             exabeam_sources.push(position);
         }
-        super::cross_rule_steps(objects.len() * 4 + sources.len());
+        super::cross_rule_steps(objects.len() * 5 + sources.len());
         let pairs: Vec<(&str, Node<'_>)> = sources
             .iter()
             .map(|(uuid, root)| (uuid.as_str(), *root))
@@ -72,6 +74,7 @@ impl NameGroups {
             exabeam: exabeam::NameTable::new(&pairs),
             exabeam_sources,
             google: advisories::NameTable::new(objects.iter().copied()),
+            bitdefender: bitdefender::names::NameTable::new(objects.iter().copied()),
             carbon_black: carbon_black::Reports::new(objects.iter().copied()),
             harfanglab: harfanglab::NameTable::new(objects.iter().copied()),
         }
@@ -102,7 +105,8 @@ pub(crate) fn exabeam_key(document: &opentide_schema::node::Document) -> Option<
 }
 
 /// What [`NameGroups`] reads of one file's document: its Exabeam UUID, its
-/// Graylog title, its enabled Exabeam name, its Google SecOps rule name and
+/// Graylog title, its enabled Exabeam name, its Google SecOps rule name, its
+/// GravityZone name,
 /// where its Carbon Black Cloud report lands, its HarfangLab kind and name,
 /// each as the check resolves it. Which files are rule objects and sources,
 /// and under which UUID the index holds them, is what
@@ -113,6 +117,7 @@ pub(crate) struct Facts {
     title: Option<String>,
     exabeam: Option<String>,
     google: Option<String>,
+    bitdefender: Option<String>,
     carbon_black: Option<carbon_black::ReportTarget>,
     harfanglab: Option<(harfanglab::Kind, String)>,
 }
@@ -128,6 +133,7 @@ pub(crate) fn facts(parsed: &Parsed) -> Option<Facts> {
         title: graylog::definition_title(root).map(str::to_owned),
         exabeam: exabeam::rule_exabeam_name(root, true),
         google: advisories::enabled_rule_name(root),
+        bitdefender: bitdefender::names::enabled_name(root),
         carbon_black: carbon_black::report_target(root),
         harfanglab: harfanglab::sent_name(root).map(|(kind, name)| (kind, name.to_owned())),
     })
