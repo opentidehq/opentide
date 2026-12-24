@@ -77,6 +77,18 @@ pub struct Driven {
     pub effect: Option<StateEffect>,
 }
 
+impl Driven {
+    /// Whether the rule's deployment state is not what its deploy made it: a
+    /// write refused, or an id the state cannot keep.
+    #[must_use]
+    pub const fn unwritten(&self) -> bool {
+        match &self.effect {
+            Some(StateEffect::Refused(_) | StateEffect::NoId | StateEffect::NotANumber(_)) => true,
+            None | Some(StateEffect::Recorded(_) | StateEffect::Forgotten) => false,
+        }
+    }
+}
+
 /// Applies *change* to deployment state: the only place an id is recorded or
 /// forgotten. `None` when the change leaves the state as it is.
 #[must_use]
@@ -379,6 +391,12 @@ pub trait TenantHost {
     ///
     /// The run stops.
     fn ended(&mut self, rule: &Self::Rule, driven: Driven) -> Result<Flow, Self::Error>;
+    /// The turn of a rule of the window that is not rendered, as the tenant
+    /// failed or the host raised on a rule before it: one that was sent, with
+    /// how it ended (*driven*), or one to report ([`Prepare::Report`]). The
+    /// host drops what it kept for the rule, and reports a state change that
+    /// was not written ([`Driven::unwritten`]): nothing else says so.
+    fn left_out(&mut self, rule: &Self::Rule, driven: Option<Driven>);
 }
 
 /// A tenant's rules, in order: each begun, prepared, sent, settled, its
@@ -411,9 +429,9 @@ pub fn drive_tenant<H: TenantHost>(
 /// window end: one that keeps plan order answers [`Prepare::Report`]. When a
 /// rule fails the tenant ([`Flow::Stop`]), the rules sent at once with it
 /// still have their state written, so an id a tenant gave is never lost,
-/// and those the tenant took are rendered; the others are left to the host,
-/// as rules not attempted. A host that raises stops the rendering, never the
-/// state.
+/// and those the tenant took are rendered; the others are left to the host
+/// ([`TenantHost::left_out`]), as rules not attempted. A host that raises stops
+/// the rendering, never the state.
 ///
 /// # Errors
 ///
@@ -478,6 +496,8 @@ pub fn drive_tenant_at_once<H: TenantHost>(
                         host.begin(&rule);
                     }
                     flow = host.report(&rule);
+                } else {
+                    host.left_out(&rule, None);
                 }
                 continue;
             };
@@ -496,9 +516,12 @@ pub fn drive_tenant_at_once<H: TenantHost>(
                 flow = host.ended(&rule, driven);
             } else if matches!(flow, Ok(Flow::Stop))
                 && matches!(driven.outcome, RuleOutcome::Done { .. })
-                && let Err(raised) = host.ended(&rule, driven)
             {
-                flow = Err(raised);
+                if let Err(raised) = host.ended(&rule, driven) {
+                    flow = Err(raised);
+                }
+            } else {
+                host.left_out(&rule, Some(driven));
             }
         }
         if flow? == Flow::Stop || last {
@@ -826,6 +849,10 @@ mod tests {
             self.calls.push(format!("report {rule}"));
             Ok(Flow::Continue)
         }
+        fn left_out(&mut self, rule: &usize, driven: Option<Driven>) {
+            let unwritten = driven.map(|driven| driven.unwritten());
+            self.calls.push(format!("left out {rule} {unwritten:?}"));
+        }
     }
 
     fn script(stop_on: Option<usize>) -> Script {
@@ -959,6 +986,9 @@ mod tests {
             fn ended(&mut self, rule: &usize, driven: Driven) -> Result<Flow, String> {
                 self.0.ended(rule, driven)
             }
+            fn left_out(&mut self, rule: &usize, driven: Option<Driven>) {
+                self.0.left_out(rule, driven);
+            }
         }
         let mut host = OneByOne(script(None));
         let root = host.0.root.clone();
@@ -1039,6 +1069,8 @@ mod tests {
                 "prepare 3",
                 "send 3",
                 "ended 1 true",
+                "left out 2 Some(false)",
+                "left out 5 None",
                 "ended 3 true",
             ]
         );
@@ -1078,9 +1110,33 @@ mod tests {
                 "begin 2",
                 "prepare 2",
                 "send 2",
-                "ended 1 true"
+                "ended 1 true",
+                "left out 2 Some(false)"
             ]
         );
+    }
+
+    /// A rule whose id could not be recorded, sent with one that stopped the
+    /// tenant or raised: the host is told, though the rule is not rendered.
+    #[test]
+    fn a_state_change_not_written_reaches_the_host_after_a_stop_and_a_raise() {
+        let partial = || {
+            // Graylog keeps an id of its own shape.
+            Err(DeployError::rule(DeployFailure::new("c", "m"))
+                .with_partial(DeployOutcome::new(Some("no id".into()), Operation::Create)))
+        };
+        for raises in [false, true] {
+            let mut host = script((!raises).then_some(1));
+            host.raise_on = raises.then_some(1);
+            host.answers = vec![deleted(), partial()];
+            let root = host.root.clone();
+            let run = drive_tenant_at_once([1, 2], &mut host, &OsFs, &root, 2);
+            assert_eq!(run.is_err(), raises);
+            assert_eq!(
+                host.calls.last().map(String::as_str),
+                Some("left out 2 Some(true)")
+            );
+        }
     }
 
     /// A host that answers fewer requests than it was sent: the rule without

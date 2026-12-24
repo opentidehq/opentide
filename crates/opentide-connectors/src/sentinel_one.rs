@@ -270,7 +270,10 @@ impl Lookup<'_> {
     fn created(&self, id: &str) {
         let marked = Marked {
             id: id.to_owned(),
-            uuids: vec![self.uuid.to_owned()],
+            uuids: marker::is_uuid(self.uuid)
+                .then(|| self.uuid.to_owned())
+                .into_iter()
+                .collect(),
         };
         self.marked.record(self.tenant, id, marked);
     }
@@ -1905,18 +1908,23 @@ impl Deployer for SentinelOne {
             };
             let tenant = cx.tenant.label.tenant.as_str();
             let forget = |id: &str| self.marked.forget(tenant, id);
-            let lookup = marker::is_uuid(&uuid).then(|| Lookup {
-                marked: &self.marked,
-                tenant,
-                uuid: &uuid,
-                bound: &request.bound_elsewhere,
-            });
+            // A recorded rule's marker that is not a UUID names no rule, but the
+            // listing still says whether the recorded id is gone.
+            let lookup =
+                (marker::is_uuid(&uuid) || !request.adopt && request.uuid.is_some()).then(|| {
+                    Lookup {
+                        marked: &self.marked,
+                        tenant,
+                        uuid: &uuid,
+                        bound: &request.bound_elsewhere,
+                    }
+                });
             let find = |gone: Option<String>| {
                 let lookup = &lookup;
                 async move {
                     match lookup {
                         Some(lookup) => lookup.listing(self, cx, gone.as_deref()).await,
-                        None => unmarked(request, tenant),
+                        None => Err(unmarked(request, tenant)),
                     }
                 }
             };
@@ -2105,24 +2113,22 @@ fn retire_error(error: SentinelOneError, tenant: &str) -> DeployError {
     .into_deploy(tenant)
 }
 
-/// The listing of a request whose UUID names no marker: an adoption must be
-/// looked up, so it fails [`RULE_LOOKUP_FAILED`] and nothing is written; any
-/// other request has nothing to find.
-fn unmarked(request: &DeployRequest, tenant: &str) -> Result<Listing, DeployError> {
-    if request.adopt {
-        return Err(DeployError::rule(
-            DeployFailure::new(
-                RULE_LOOKUP_FAILED,
-                format!(
-                    "{:?} is not a UUID, so no marker can name it",
-                    request.rule_id
-                ),
-            )
-            .with_field("platform", PLATFORM)
-            .with_field("tenant", tenant),
-        ));
-    }
-    Ok(Listing::Complete(Vec::new()))
+/// Why a request whose UUID names no marker is not looked up: an adoption is
+/// decided by its marker alone, so it fails [`RULE_LOOKUP_FAILED`] and
+/// nothing is written. Never an empty listing, which would say the tenant was
+/// read (a recorded rule answered not found is looked for by its id instead).
+fn unmarked(request: &DeployRequest, tenant: &str) -> DeployError {
+    DeployError::rule(
+        DeployFailure::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "{:?} is not a UUID, so no marker can name it",
+                request.rule_id
+            ),
+        )
+        .with_field("platform", PLATFORM)
+        .with_field("tenant", tenant),
+    )
 }
 
 impl SentinelOne {

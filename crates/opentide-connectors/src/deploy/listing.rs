@@ -27,8 +27,12 @@
 //!   created, [`Listings::forget`] drops one it deleted, or
 //!   made again under a new id. A note
 //!   made while a load runs is applied to its answer too, which may have been
-//!   read before the write. With no listing kept and none running there is
-//!   nothing to note: the next load reads the tenant after the write.
+//!   read before the write.
+//! - **A rule the run created outlives a listing that lacks it** (#4799): a
+//!   tenant may list a rule late, and a later lookup that did not find it
+//!   would create a second. It leaves when the run deletes it, or when the
+//!   tenant answers not found for it: a listing begun after that answer says
+//!   whether it is there.
 //! - **A rule answered not found is not dropped** ([`Listings::doubt`],
 //!   #4724): the answer alone does not say it is gone (a scope, a delay on the
 //!   vendor's side), and a later lookup that no longer found it would create
@@ -71,6 +75,15 @@ pub struct Moment(u64);
 /// answer of a load it was made during.
 type Note<T> = Box<dyn Fn(&mut T) + Send>;
 
+/// A rule the run created, until a listing says what became of it.
+struct Created<T> {
+    id: String,
+    /// Adds the rule to a listing that lacks it.
+    keep: Box<dyn Fn(&mut T) + Send>,
+    /// How many loads had begun when the tenant answered not found for it.
+    gone: Option<u64>,
+}
+
 /// One tenant's listing for the run.
 struct Slot<T> {
     /// Held by the caller that loads.
@@ -86,9 +99,11 @@ struct State<T> {
     loading: bool,
     /// What was noted since the load now running began.
     notes: Vec<Note<T>>,
+    /// The rules the run created, in the order it created them.
+    created: Vec<Created<T>>,
     failure: Option<String>,
-    /// How many loads had begun when the tenant answered not found for a rule
-    /// the kept listing holds ([`Listings::doubt`]): callers load again until
+    /// How many loads had begun when the tenant last answered not found for a
+    /// rule the kept listing holds ([`Listings::doubt`]): callers load again until
     /// a listing begun after it is kept.
     stale: Option<u64>,
     /// The ids so answered this run, each with how many loads had begun.
@@ -142,6 +157,7 @@ impl<T: Clone> Listings<T> {
                     kept: None,
                     loading: false,
                     notes: Vec::new(),
+                    created: Vec::new(),
                     failure: None,
                     stale: None,
                     doubted: Vec::new(),
@@ -215,6 +231,14 @@ impl<T: Clone> Listings<T> {
         let mut listing = answer?;
         for note in state.notes.drain(..) {
             note(&mut listing);
+        }
+        // A listing begun after the tenant answered not found for one says
+        // itself whether the rule is there.
+        state
+            .created
+            .retain(|rule| rule.gone.is_none_or(|answered| begun <= answered));
+        for rule in &state.created {
+            (rule.keep)(&mut listing);
         }
         let listing = Arc::new(listing);
         state.kept = Some((begun, Arc::clone(&listing)));
@@ -301,6 +325,9 @@ impl<R: ListedRule> Listings<Vec<R>> {
     {
         let holds = |listing: &[R]| gone.is_some_and(|id| listing.iter().any(|rule| rule.is(id)));
         let answered = self.now();
+        if let Some(id) = gone {
+            self.answered_gone(tenant, id, answered);
+        }
         let listing = self.get(tenant, &load).await?;
         if !holds(&listing) {
             return Ok(Some(listing));
@@ -314,6 +341,38 @@ impl<R: ListedRule> Listings<Vec<R>> {
         }
         self.contradicted(tenant);
         Ok(None)
+    }
+
+    /// Whether *tenant*'s listing lacks the rule *id*, which it just answered
+    /// not found: a listing begun after that answer.
+    ///
+    /// # Errors
+    ///
+    /// *load*'s, which is not kept.
+    pub async fn gone<E, Loaded>(
+        &self,
+        tenant: &str,
+        id: &str,
+        load: impl FnOnce() -> Loaded,
+    ) -> Result<bool, E>
+    where
+        Loaded: Future<Output = Result<Vec<R>, E>>,
+    {
+        let answered = self.now();
+        self.answered_gone(tenant, id, answered);
+        let listing = self.after(tenant, answered, load).await?;
+        Ok(!listing.iter().any(|rule| rule.is(id)))
+    }
+
+    /// *tenant* answered not found for the rule *id* at *answered*: when the
+    /// run created it, a listing begun after that decides whether it is there.
+    fn answered_gone(&self, tenant: &str, id: &str, Moment(answered): Moment) {
+        if let Some(slot) = self.known(tenant) {
+            let mut state = locked(&slot.state);
+            for rule in state.created.iter_mut().filter(|rule| rule.id == id) {
+                rule.gone = Some(answered);
+            }
+        }
     }
 
     /// Whether *tenant*'s kept listing contradicted a not-found answer.
@@ -334,9 +393,25 @@ impl<R: ListedRule> Listings<Vec<R>> {
     }
 
     /// *rule*, created on *tenant* by this run under *id*: a later lookup of
-    /// its marker finds it, once, rather than create a second.
+    /// its marker finds it, once, rather than create a second, whether or not
+    /// the tenant lists it yet.
     pub fn record(&self, tenant: &str, id: &str, rule: R) {
         let id = id.to_owned();
+        {
+            let slot = self.slot(tenant);
+            let mut state = locked(&slot.state);
+            state.created.retain(|created| created.id != id);
+            let (new, created) = (id.clone(), rule.clone());
+            state.created.push(Created {
+                id: id.clone(),
+                keep: Box::new(move |rules: &mut Vec<R>| {
+                    if !rules.iter().any(|listed| listed.is(&new)) {
+                        rules.push(created.clone());
+                    }
+                }),
+                gone: None,
+            });
+        }
         self.note(tenant, move |rules| {
             rules.retain(|listed| !listed.is(&id));
             rules.push(rule.clone());
@@ -349,6 +424,9 @@ impl<R: ListedRule> Listings<Vec<R>> {
     /// found is [`Listings::doubt`]'s.
     pub fn forget(&self, tenant: &str, id: &str) {
         let id = id.to_owned();
+        if let Some(slot) = self.known(tenant) {
+            locked(&slot.state).created.retain(|rule| rule.id != id);
+        }
         self.note(tenant, move |rules| rules.retain(|listed| !listed.is(&id)));
     }
 
@@ -364,7 +442,9 @@ impl<R: ListedRule> Listings<Vec<R>> {
         let Some(slot) = self.known(tenant) else {
             return;
         };
-        let Moment(now) = self.now();
+        let answered = self.now();
+        self.answered_gone(tenant, id, answered);
+        let Moment(now) = answered;
         let mut state = locked(&slot.state);
         let state = &mut *state;
         let Some((begun, listing)) = &state.kept else {
@@ -372,6 +452,8 @@ impl<R: ListedRule> Listings<Vec<R>> {
         };
         let holds = |id: &str| listing.iter().any(|rule| rule.is(id));
         if state.stale.is_some() {
+            // A load now running began before this answer: not settled by it.
+            state.stale = Some(now);
             state.doubted.push((id.to_owned(), now));
         } else if state
             .doubted

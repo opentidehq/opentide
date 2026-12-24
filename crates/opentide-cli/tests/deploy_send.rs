@@ -5092,6 +5092,81 @@ fn a_datadog_rule_that_fails_before_it_is_sent_is_reported_in_its_turn() {
     );
 }
 
+/// #4597: four Datadog rules sent at once, of which the first fails the tenant
+/// (its key is refused), the second is refused and the third fails before it is
+/// sent. The fourth, which the tenant took, is the row that says deployed, with
+/// its own id: none of the rules left out takes its place.
+#[test]
+fn a_datadog_rule_taken_beside_a_tenant_failure_is_reported_under_its_own_name() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = datadog_stand(&server);
+    let broken = DATADOG_BLOCK.replace("notify: [soc]", "notify: [nobody]");
+    let uuid = |at: usize| format!("00000000-0000-4000-8099-0000000000d{at}");
+    let file = |at: usize, name: &str, block: &str| rule(name, &uuid(at), "D.", block);
+    let ws = workspace(
+        "datadog",
+        "eu",
+        &setup,
+        &[
+            ("a.yaml", file(1, "Unauthorized", DATADOG_BLOCK)),
+            ("b.yaml", file(2, "Refused", DATADOG_BLOCK)),
+            ("c.yaml", file(3, "Broken", &broken)),
+            ("d.yaml", file(4, "Taken", DATADOG_BLOCK)),
+        ],
+    );
+    rt.block_on(async {
+        datadog_listing(&server, serde_json::json!([]), 1).await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules"))
+            .respond_with(|request: &wiremock::Request| {
+                let mut stored: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let status = match stored["name"].as_str().unwrap() {
+                    "Unauthorized" => 401,
+                    "Refused" => 400,
+                    _ => 200,
+                };
+                stored["id"] = "id-taken".into();
+                stored["version"] = 1.into();
+                wiremock::ResponseTemplate::new(status).set_body_json(if status == 200 {
+                    stored
+                } else {
+                    serde_json::json!({"errors": ["no"]})
+                })
+            })
+            .expect(3)
+            .mount(&server)
+            .await;
+    });
+    let registry = opentide_connectors::builtin();
+    let (sent, _) = deploy(ws.path(), "datadog", &env, &registry, 0);
+    rt.block_on(server.verify());
+    let Json::Array(results) = value(&sent, "results") else {
+        panic!("no results")
+    };
+    let text = |row: &Json, key: &str| row.get(key).and_then(Json::as_str).map(str::to_owned);
+    let deployed: Vec<_> = results
+        .iter()
+        .filter(|row| text(row, "status").as_deref() == Some("deployed"))
+        .map(|row| (text(row, "name"), text(row, "external_id")))
+        .collect();
+    assert_eq!(
+        deployed,
+        [(Some("Taken".to_owned()), Some("id-taken".to_owned()))],
+        "{results:?}"
+    );
+    assert_eq!(
+        datadog_recorded(ws.path(), &uuid(4)).as_deref(),
+        Some("id-taken")
+    );
+}
+
 /// The id the deployment state records for *uuid* on the Datadog tenant
 /// `eu`, if any.
 fn datadog_recorded(ws: &Path, uuid: &str) -> Option<String> {
