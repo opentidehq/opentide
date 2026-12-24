@@ -11,8 +11,9 @@
 # The proof is `cargo run -p xtask-verus` (the driver apart from xtask, #2716) on the mutant's
 # `--package`s: Verus compiles the mutated tree under its own Rust and proves those crates only.
 #
-# A proof that could not run is neither: xtask-verus exits 1 when a proof does not hold, and with
-# another status when Verus did not start (2) or cargo did not build the driver (101).
+# A proof that could not run is neither: xtask-verus exits 1 when Verus refuses the crate, and with
+# another status when Verus did not start or did not finish (2: not installed, the solver or the
+# compiler died, a full disk) or cargo did not build the driver (101).
 # cargo-mutants reads any failure of this phase as a caught mutant, so the wrapper also writes
 # the status to MUTANTS_PROOF_ERRORS, and the shard fails on it (mutants-shard.sh).
 #
@@ -56,8 +57,9 @@ if [ "${phase}" = test ]; then
       ;;
     *)
       echo "mutants-spec-cargo: the proof of ${packages[*]} could not run (exit ${proof})" >&2
-      # Above 128 a signal ended it: the time box, or the mutant's own time limit.
-      if [ "${proof}" -lt 128 ] && [ -n "${MUTANTS_PROOF_ERRORS-}" ]; then
+      # 130 and 143: the time box, or the mutant's own time limit, ended it. Any other signal
+      # (137, out of memory) is a proof that could not run.
+      if [ "${proof}" -ne 130 ] && [ "${proof}" -ne 143 ] && [ -n "${MUTANTS_PROOF_ERRORS-}" ]; then
         echo "the proof of ${packages[*]} could not run (exit ${proof})" >> "${MUTANTS_PROOF_ERRORS}"
       fi
       exit "${proof}"

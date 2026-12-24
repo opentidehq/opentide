@@ -374,6 +374,7 @@ exit 0
         (1, "does not hold: the mutant is caught", False),
         (2, "could not run (exit 2)", True),
         (101, "could not run (exit 101)", True),
+        (137, "could not run (exit 137)", True),
         (143, "could not run (exit 143)", False),
     ],
 )
@@ -433,3 +434,23 @@ def test_a_shard_whose_proof_could_not_run_is_red_and_does_not_report(
     done, files = run_shard(sandbox, 0, MUTANTS_KIND="spec")
     assert done.returncode == 0, done.stdout + done.stderr
     assert files["status"].read_text(encoding="utf-8").strip() == "0"
+
+
+def test_a_proof_that_could_not_run_once_does_not_redden_a_second_baseline_that_passes(
+    sandbox: dict[str, Path],
+) -> None:
+    """The first baseline's failure to prove is retried like a test's, with its record gone."""
+    prove_one_function(sandbox["work"])
+    fake = sandbox["bin"] / "cargo-mutants"
+    fake.write_text(
+        FAKE_MUTANTS.replace(
+            "exit ",
+            '[ -f "$FAKE_SEEN.ran" ] && exit 2\ntouch "$FAKE_SEEN.ran"\n'
+            'echo "the proof could not run" >> "$MUTANTS_PROOF_ERRORS"\nexit ',
+        ),
+        encoding="utf-8",
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    done, files = run_shard(sandbox, 4, MUTANTS_KIND="spec", MUTANTS_MINUTES="100")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert files["status"].read_text(encoding="utf-8").strip() == "2"

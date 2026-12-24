@@ -111,6 +111,8 @@ if [ "${status}" -eq 4 ]; then
   left=$((MUTANTS_MINUTES - SECONDS / 60))
   if [ "${left}" -gt 10 ]; then
     status=0
+    # What the first baseline could not prove says nothing of the second.
+    : > "${MUTANTS_PROOF_ERRORS}"
     mutants "${left}m" || status=$?
     # Passed the second time: a flake. `flaky` is in the artifact, and the
     # report files it as an issue (a warning alone is read by no one).

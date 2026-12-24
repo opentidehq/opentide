@@ -486,7 +486,8 @@ and packing, and nothing else shared (`nightly_mutants.py plan --kind spec`, `re
   A mutant that fails to verify is *caught* (by the proof); one that verifies runs the tests, and
   one the tests also pass is *missed*, a spec gap. The baseline is the same two steps on the
   unmutated tree, so a crate that does not verify fails the shard, as any failing baseline does.
-  A proof that *could not run* (Verus did not start, a crate with no proof) catches nothing: the
+  A proof that *could not run* (Verus did not start or did not finish, a crate with no proof)
+  catches nothing: `xtask-verus` exits 1 only when cargo counts errors in the crate's own code, the
   shard is red with status 70 and its window is tested again the next night.
 - **What a night costs.** A mutant's seconds are its crate's proof (`tests/bench/verus.toml`'s
   budget) plus the crate's tests (the seeds above), so a spec-gap shard holds fewer mutants than a

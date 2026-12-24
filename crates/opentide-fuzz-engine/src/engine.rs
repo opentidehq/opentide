@@ -747,6 +747,8 @@ pub fn fuzz(options: &Options) -> Result<Report> {
     .context("start the monitor")?;
     hooks::set_per_site(options.cmp_per_site);
     hooks::set_cmplog(options.cmplog);
+    // Off until the tracing stage's first run, whatever ran in this process before.
+    hooks::stop_log();
     for dir in [
         options.out.clone(),
         options.out.join("corpus"),
