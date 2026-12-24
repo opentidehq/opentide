@@ -191,12 +191,19 @@ mod yaral {
             shapes.push(rule(one, &chained.replace("$c +", "$c1 +")));
             let not = format!("{}$e0.principal.ip = \"a\"", "not ".repeat(n));
             shapes.push(rule(&format!("{one}\n{not}"), count));
-            let both = "($e0.target.ip = \"a\" and ($e0.src.ip = \"b\" or ";
-            let both = around(n.min(30), both, "$e0.principal.ip = \"c\"", "))");
+            let both_open = "($e0.target.ip = \"a\" and ($e0.src.ip = \"b\" or not ";
+            let both = around(n.min(30), both_open, "$e0.principal.ip = \"c\"", "))");
             let calls = around(n.min(30), "math.abs(", "$e0.network.sent_bytes", ")");
             shapes.push(rule(
                 &format!("{joins}\n{both}"),
                 &format!("$m = max({calls})"),
+            ));
+            let sum = vec!["1"; n.min(40)].join(" + ");
+            let compared = format!("$e0.principal.port = {sum}");
+            let around_sum = around(n.min(3), both_open, &compared, "))");
+            shapes.push(rule(
+                &format!("{one}\n{around_sum}"),
+                &format!("$m = max({sum})"),
             ));
         }
         std::thread::Builder::new()

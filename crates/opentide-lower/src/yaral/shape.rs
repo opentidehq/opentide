@@ -6,48 +6,44 @@
 
 use opentide_core::ByteSpan;
 
-use crate::form::{Argument, Boxed, Plan, Predicate, Term, Why};
+use crate::form::{Argument, Boxed, Json, Plan, Predicate, Term, Why};
 use crate::words::BoxRows;
 
 /// The most filters or columns in a row before they are written as one, so
 /// that a long section does not nest a plan past what a module may.
 pub(super) const APART: usize = 8;
 
-/// The deepest a plan is written, counted in nodes above one another. A join,
-/// an unnest and a value that reads the one before it each add one. A module
-/// that nests much further does not fit a small stack.
-pub(super) const TALL: usize = 24;
+/// The most objects above one another in a plan: its nodes, predicates and
+/// terms together. The check of a module takes stack for each, and on a stack
+/// of 1 MB a debug build fails a little above this. A module that nests past it
+/// is written as a box.
+pub(super) const TALL: usize = 30;
+
+/// The most inputs whose joins are written. Each takes at least one level.
+pub(super) const INPUTS: usize = TALL;
 
 /// The whole query as a box, where its plan would nest too far.
 pub(super) fn too_tall(at: ByteSpan) -> Plan {
     let of = Boxed::new(
         "yaral.nesting",
         Why::Unsupported,
-        vec![Argument::Of(Term::text(
-            "a plan of this many nodes above one another",
-        ))],
+        vec![Argument::Of(Term::text("a plan that nests this deeply"))],
     );
     Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[])
 }
 
-/// How many nodes of a plan are above one another, counted without recursion.
-pub(super) fn height(plan: &Plan) -> usize {
-    let mut todo = vec![(plan.draft(), 1)];
+/// How many objects of a draft are above one another, counted without
+/// recursion.
+pub(super) fn height(draft: &Json) -> usize {
+    let mut todo = vec![(draft, 1)];
     let mut most = 0;
-    while let Some((one, tall)) = todo.pop() {
+    while let Some((one, high)) = todo.pop() {
         match &one.kind {
             opentide_mir::Kind::Object(members) => {
-                for (key, value) in members {
-                    let below = matches!(key.as_str(), "input" | "left" | "right" | "inputs");
-                    most = most.max(tall);
-                    if below {
-                        todo.push((value, tall + 1));
-                    }
-                }
+                most = most.max(high);
+                todo.extend(members.iter().map(|(_, value)| (value, high + 1)));
             }
-            opentide_mir::Kind::List(items) => {
-                todo.extend(items.iter().map(|item| (item, tall)));
-            }
+            opentide_mir::Kind::List(items) => todo.extend(items.iter().map(|item| (item, high))),
             _ => {}
         }
     }
@@ -92,7 +88,7 @@ pub(super) fn mapped(mut plan: Plan, columns: Vec<(String, Term, ByteSpan)>) -> 
 }
 
 /// Whether a term reads a column of this name.
-fn reads(of: &crate::form::Json, name: &str) -> bool {
+fn reads(of: &Json, name: &str) -> bool {
     let mut todo = vec![of];
     while let Some(one) = todo.pop() {
         match &one.kind {
@@ -112,3 +108,8 @@ fn reads(of: &crate::form::Json, name: &str) -> bool {
     }
     false
 }
+
+/// The most terms above one another in arithmetic. A chain of operators nests
+/// one term for each, so a long one is a box of its own, and the rest of the
+/// query is lowered.
+pub(super) const HIGH: usize = 22;

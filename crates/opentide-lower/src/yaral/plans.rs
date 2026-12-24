@@ -15,7 +15,7 @@ use super::expr::unparen;
 use super::fields::{self, Raw, Source};
 use super::funcs::duration;
 use super::query::{Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind};
-use super::shape::{TALL, filtered, height, mapped, too_tall};
+use super::shape::{INPUTS, TALL, filtered, height, mapped, too_tall};
 use super::{Ctx, Lowering, Placeholder, span};
 use crate::form::{
     Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan,
@@ -607,7 +607,7 @@ impl Lowering<'_, '_> {
             );
             return Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[]);
         }
-        if self.inputs.len() > TALL {
+        if self.inputs.len() > INPUTS {
             return too_tall(at);
         }
         self.zero_filters(parts, &mut events);
@@ -696,7 +696,7 @@ impl Lowering<'_, '_> {
                 .at(at, &[]);
         }
         let plan = self.tail(parts, plan, grouped);
-        if height(&plan) > TALL {
+        if height(plan.draft()) > TALL {
             return too_tall(at);
         }
         plan

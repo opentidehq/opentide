@@ -11,6 +11,7 @@ use opentide_yaral::{SyntaxKind as K, SyntaxNode};
 
 use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
+use super::shape::{HIGH, height};
 use super::{Ctx, Lowering, NEST, decode, span};
 use crate::form::{Argument, Boxed, Constant, Duration, Op, Predicate, Term, Why};
 use crate::seal::Connective;
@@ -544,6 +545,9 @@ impl Lowering<'_, '_> {
                 _ => all,
             };
             all = all.at(self.session.place(at), self.session.via());
+        }
+        if height(all.draft()) > HIGH {
+            return self.boxed_term(expr, "yaral.nesting", Why::Unsupported, ctx);
         }
         all
     }
