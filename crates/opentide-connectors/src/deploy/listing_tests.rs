@@ -519,3 +519,20 @@ async fn a_listing_read_again_that_holds_a_doubted_rule_serves_the_run() {
     listings.doubt("t", "a");
     assert_eq!(load(&listings, "t", &[]).await, [""; 0]);
 }
+
+/// A listing begun before the not-found answer cannot settle it: the next
+/// lookup lists the tenant again.
+#[tokio::test]
+async fn a_listing_begun_before_the_answer_does_not_settle_it() {
+    let listings = Rules::default();
+    load(&listings, "t", &["a", "b"]).await;
+    let begun_before = listings
+        .after("t", listings.now(), || async {
+            listings.doubt("t", "a");
+            Ok::<_, String>(listed(&["a", "b"]))
+        })
+        .await;
+    assert!(begun_before.is_ok());
+    assert_eq!(load(&listings, "t", &["b"]).await, ["b"]);
+    assert_eq!(kept(&listings, "t").await, ["b"]);
+}

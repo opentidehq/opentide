@@ -6,6 +6,7 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
+use opentide_connectors::deploy::outcome::{Applied, Plan, StateChange, keeps};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +17,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sysdig::{self, PolicyIndex};
+use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -1283,6 +1285,14 @@ fn a_kept_tuning_to_disable_and_a_kept_delete_write_nothing() {
         assert_eq!(ran.events(), [sysdig::RULE_KEPT], "{:?}", ran.calls);
         assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
         assert_eq!(ran.done().remote_id.as_deref(), Some("42"));
+        assert_eq!(Applied::of(ran.done()), Applied::Unchanged);
+        let plan = Plan {
+            stored: Some("42"),
+            keeps: keeps(PlatformId::Sysdig),
+            refusal: None,
+            absent_on_not_found: false,
+        };
+        assert_eq!(StateChange::of(ran.done(), &plan), StateChange::Keep);
         assert!(stand.rule(42).is_some());
     }
 }

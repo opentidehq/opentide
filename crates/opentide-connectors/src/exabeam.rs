@@ -1182,9 +1182,9 @@ impl ListedRule for Object {
 /// Keeps the tenant's listing in step with what deploying *target* did: a
 /// rule recorded under *state* that is not *target* (a create, the first or a
 /// retried one, or a rule gone created again) is recorded from *body*;
-/// *target* deleted is forgotten, so a later lookup of its marker does not
-/// adopt a rule that is no longer there; *target* answered not found (*gone*)
-/// has the tenant listed again.
+/// *target* deleted or confirmed gone is forgotten, so a later lookup of its marker does not
+/// adopt a rule that is no longer there; *target* only answered not
+/// found (*gone*) has the tenant listed again.
 fn noted(
     listings: &Listings,
     session: &Session<'_>,
@@ -1199,8 +1199,10 @@ fn noted(
             listings.forget(&tenant, target);
             listings.record(&tenant, id, listed(id, body));
         }
-        _ if gone => listings.doubt(&tenant, target),
+        // Deleted, or answered not found and confirmed gone by the tenant's
+        // rule list ([`unconfirmed_gone`]).
         IdChange::Forget => listings.forget(&tenant, target),
+        _ if gone => listings.doubt(&tenant, target),
         _ => {}
     }
 }

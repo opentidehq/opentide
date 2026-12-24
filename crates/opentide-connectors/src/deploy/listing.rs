@@ -87,11 +87,12 @@ struct State<T> {
     /// What was noted since the load now running began.
     notes: Vec<Note<T>>,
     failure: Option<String>,
-    /// Whether the kept listing holds a rule the tenant has since answered
-    /// not found ([`Listings::doubt`]): the next caller loads again.
-    stale: bool,
-    /// The ids so answered this run.
-    doubted: Vec<String>,
+    /// How many loads had begun when the tenant answered not found for a rule
+    /// the kept listing holds ([`Listings::doubt`]): callers load again until
+    /// a listing begun after it is kept.
+    stale: Option<u64>,
+    /// The ids so answered this run, each with how many loads had begun.
+    doubted: Vec<(String, u64)>,
     /// The load whose listing held a rule the tenant had answered not found
     /// ([`Listings::proving`]).
     contradicted: Option<u64>,
@@ -142,7 +143,7 @@ impl<T: Clone> Listings<T> {
                     loading: false,
                     notes: Vec::new(),
                     failure: None,
-                    stale: false,
+                    stale: None,
                     doubted: Vec::new(),
                     contradicted: None,
                 }),
@@ -197,7 +198,7 @@ impl<T: Clone> Listings<T> {
         let begun = {
             let mut state = locked(&slot.state);
             if let Some((begun, listing)) = &state.kept
-                && !state.stale
+                && state.stale.is_none()
                 && *begun > moment.0
             {
                 return Ok(Arc::clone(listing));
@@ -217,7 +218,10 @@ impl<T: Clone> Listings<T> {
         }
         let listing = Arc::new(listing);
         state.kept = Some((begun, Arc::clone(&listing)));
-        state.stale = false;
+        // One begun before the answer it is to settle does not settle it.
+        if state.stale.is_some_and(|doubted| begun > doubted) {
+            state.stale = None;
+        }
         Ok(listing)
     }
 
@@ -353,26 +357,31 @@ impl<R: ListedRule> Listings<Vec<R>> {
     /// the tenant again, and finds the rule or not as the tenant then lists
     /// it (#4724).
     ///
-    /// A listing read again that still holds a rule so answered serves the
-    /// rest of the run, as [`Listings::proving`]'s does: credentials that
+    /// A listing begun after such an answer that still holds the rule serves
+    /// the rest of the run, as [`Listings::proving`]'s does: credentials that
     /// reach none of a tenant's rules must not list it again for each.
     pub fn doubt(&self, tenant: &str, id: &str) {
         let Some(slot) = self.known(tenant) else {
             return;
         };
+        let Moment(now) = self.now();
         let mut state = locked(&slot.state);
         let state = &mut *state;
         let Some((begun, listing)) = &state.kept else {
             return;
         };
         let holds = |id: &str| listing.iter().any(|rule| rule.is(id));
-        if state.stale {
-            state.doubted.push(id.to_owned());
-        } else if state.doubted.iter().any(|doubted| holds(doubted)) {
+        if state.stale.is_some() {
+            state.doubted.push((id.to_owned(), now));
+        } else if state
+            .doubted
+            .iter()
+            .any(|(doubted, at)| begun > at && holds(doubted))
+        {
             state.contradicted = Some(*begun);
         } else if holds(id) && state.contradicted != Some(*begun) {
-            state.doubted.push(id.to_owned());
-            state.stale = true;
+            state.doubted.push((id.to_owned(), now));
+            state.stale = Some(now);
         }
     }
 }

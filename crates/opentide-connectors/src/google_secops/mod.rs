@@ -893,11 +893,18 @@ async fn noted(
 ) -> Result<Sent, DeployError> {
     let sent = sent.await;
     if let Some(id) = &addressed {
-        if matches!(&sent, Ok(Sent::Gone(_))) && (lookup.is_none() || !looks_up_gone(request, id)) {
+        // A delete that forgets the rule had it confirmed gone by the
+        // instance's rule list (`deploy::confirm_gone`).
+        let confirmed = matches!(&sent, Ok(Sent::Gone(done))
+            if request.operation == Operation::Delete && done.id_change == Some(crate::deploy::outcome::IdChange::Forget));
+        if !confirmed
+            && matches!(&sent, Ok(Sent::Gone(_)))
+            && (lookup.is_none() || !looks_up_gone(request, id))
+        {
             marked.doubt(tenant, id);
         }
         let removed = match &sent {
-            Ok(Sent::Gone(_)) => false,
+            Ok(Sent::Gone(_)) => confirmed && (lookup.is_none() || !looks_up_gone(request, id)),
             Ok(Sent::Done(done)) => {
                 // Gone, and created again under a new id by a request the
                 // seam does not look up.

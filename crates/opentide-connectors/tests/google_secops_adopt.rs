@@ -669,7 +669,7 @@ fn a_rule_deleted_in_the_run_is_not_found_by_its_marker_after() {
     });
 }
 
-/// A rule the run finds gone has the instance listed again (#4724): create X, then a
+/// A rule the run finds gone leaves the run's listing too: create X, then a
 /// delete of it by its id (as the SDK does) finds it gone, then adopt X
 /// again on the same connector. The adoption creates it again; it never
 /// addresses the gone id.
@@ -677,7 +677,7 @@ fn a_rule_deleted_in_the_run_is_not_found_by_its_marker_after() {
 fn a_rule_found_gone_in_the_run_is_not_found_by_its_marker_after() {
     runtime().block_on(async {
         let api = server().await;
-        serve(&api, listing(), page(&[]), 2).await;
+        serve(&api, listing(), page(&[]), 1).await;
         creates(&api, 2).await;
         serve(&api, on("DELETE", &format!("/rules/{NEW}")), not_found(), 1).await;
         // The listing that confirms it gone (no view).
