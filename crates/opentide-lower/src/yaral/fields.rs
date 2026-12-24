@@ -142,6 +142,13 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                     steps.push(Step::Key(key.clone()));
                     current = None;
                 }
+                // A map access gives the first value of its key in all the
+                // entries, so no list above it is unnested.
+                for step in &mut steps {
+                    if let Step::Field { repeated, .. } = step {
+                        *repeated = false;
+                    }
+                }
                 mapped = true;
             }
             Raw::Number(n) => {

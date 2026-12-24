@@ -20,6 +20,6 @@ source: crates/opentide-lower/tests/common/mod.rs
      1  box metrics.auth_attempts_success (closed)
      1  box options.suppression_window (unsupported)
      1  box yaral.count (unsupported)
-     1  open yaral:median_method
+     1  open yaral:median_pick
      1  open yaral:round_half
-     1  open yaral:stdev_over
+     1  open yaral:stdev_one

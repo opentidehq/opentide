@@ -126,11 +126,15 @@ reason = "`cast.as_float` keeps up to seven decimal digits, and no page says how
 
 [[open]]
 name = "stdev_over"
-reason = "No page says whether the deviation is of a sample or of the whole population."
+reason = "The examples of `window.stddev` are a sample's; no page says what `stddev` computes."
 
 [[open]]
-name = "median_method"
-reason = "No page says which value `window.median` gives for an even number of values."
+name = "stdev_one"
+reason = "No page says what the deviation of a single value is."
+
+[[open]]
+name = "median_pick"
+reason = "Of two middle values `window.median` picks one, and the engine chooses which."
 
 [[open]]
 name = "round_half"
@@ -358,7 +362,7 @@ of = "section"
 names = ["setup", "stage", "cross join"]
 code = "Stages are named plans that later variables read; a cross join is a join with no keys; `setup` options that only tune the graph change no rows."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/multi-stage-yaral"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral"
 
 # Options.
 

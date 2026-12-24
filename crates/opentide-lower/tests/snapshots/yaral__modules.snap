@@ -1,4 +1,1360 @@
 ---
 source: crates/opentide-lower/tests/common/mod.rs
 ---
+## an absent text is empty
+rule r {
+  events:
+    $e.principal.hostname = ""
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,49],"input":{"at":[0,71],"input":{"at":[0,71],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,49],"missing":false,"op":"eq","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[47,49],"const":""}]}}},"profile":"yaral/1"}
 
+## equality keeps the case
+rule r {
+  events:
+    $e.principal.hostname = "Web"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,52],"input":{"at":[0,74],"input":{"at":[0,74],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,52],"missing":false,"op":"eq","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[47,52],"const":"Web"}]}}},"profile":"yaral/1"}
+
+## not equal holds of an absent field
+rule r {
+  events:
+    $e.principal.hostname != "web"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,53],"input":{"at":[0,75],"input":{"at":[0,75],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,53],"missing":false,"negated":true,"op":"eq","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[48,53],"const":"web"}]}}},"profile":"yaral/1"}
+
+## not holds of an absent field
+rule r {
+  events:
+    not $e.principal.hostname = "web"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,56],"input":{"at":[0,78],"input":{"at":[0,78],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[27,48],"field":"principal.hostname"},{"const":""}],"at":[27,48],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,56],"not":{"at":[23,56],"settle":{"at":[27,56],"missing":false,"op":"eq","test":{"at":[27,48],"field":"principal.hostname"},"values":[{"at":[51,56],"const":"web"}]}}}}},"profile":"yaral/1"}
+
+## nocase ignores the case
+rule r {
+  events:
+    $e.principal.hostname = "web" nocase
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,59],"input":{"at":[0,81],"input":{"at":[0,81],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,59],"case":{"id":"yaral:case_folding","open":["ascii","simple"],"reason":"No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."},"missing":false,"op":"eq","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[47,52],"const":"web"}]}}},"profile":"yaral/1"}
+
+## an absent number is zero
+rule r {
+  events:
+    $e.network.sent_bytes < 10
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,49],"input":{"at":[0,71],"input":{"at":[0,71],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[23,44],"field":"network.sent_bytes"},{"const":0}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,49],"missing":false,"op":"lt","test":{"at":[23,44],"field":"network.sent_bytes"},"values":[{"at":[47,49],"const":10}]}}},"profile":"yaral/1"}
+
+## at least, at the edge
+rule r {
+  events:
+    $e.network.sent_bytes >= 100
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,51],"input":{"at":[0,73],"input":{"at":[0,73],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[23,44],"field":"network.sent_bytes"},{"const":0}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"ge","test":{"at":[23,44],"field":"network.sent_bytes"},"values":[{"at":[48,51],"const":100}]}}},"profile":"yaral/1"}
+
+## at most zero
+rule r {
+  events:
+    $e.network.sent_bytes <= 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,49],"input":{"at":[0,71],"input":{"at":[0,71],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[23,44],"field":"network.sent_bytes"},{"const":0}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,49],"missing":false,"op":"le","test":{"at":[23,44],"field":"network.sent_bytes"},"values":[{"at":[48,49],"const":0}]}}},"profile":"yaral/1"}
+
+## more than zero
+rule r {
+  events:
+    $e.network.sent_bytes > 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,48],"input":{"at":[0,70],"input":{"at":[0,70],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[23,44],"field":"network.sent_bytes"},{"const":0}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,48],"missing":false,"op":"gt","test":{"at":[23,44],"field":"network.sent_bytes"},"values":[{"at":[47,48],"const":0}]}}},"profile":"yaral/1"}
+
+## a regex matches a part and keeps the case
+rule r {
+  events:
+    $e.principal.hostname = /eb1/
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,52],"input":{"at":[0,74],"input":{"at":[0,74],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,52],"case":"exact","dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[23,52],"const":"eb1"}]}}},"profile":"yaral/1"}
+
+## a regex with nocase
+rule r {
+  events:
+    $e.principal.hostname = /eb/ nocase
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,58],"input":{"at":[0,80],"input":{"at":[0,80],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,58],"case":{"id":"yaral:case_folding","open":["ascii","simple"],"reason":"No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."},"dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[23,58],"const":"eb"}]}}},"profile":"yaral/1"}
+
+## a negated regex holds of an absent field
+rule r {
+  events:
+    $e.principal.hostname != /eb/
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,52],"input":{"at":[0,74],"input":{"at":[0,74],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,52],"case":"exact","dialect":"re2","missing":false,"negated":true,"op":"regex","span":"part","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[23,52],"const":"eb"}]}}},"profile":"yaral/1"}
+
+## or inside one line, and between lines
+rule r {
+  events:
+    ($e.principal.hostname = "a" or $e.target.hostname = "b")
+    $e.metadata.event_type = "USER_LOGIN"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[85,122],"input":{"at":[24,79],"input":{"at":[0,144],"input":{"at":[0,144],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[24,45],"field":"principal.hostname"},{"const":""}],"at":[24,45],"call":"coalesce"}],["target.hostname",{"args":[{"at":[55,73],"field":"target.hostname"},{"const":""}],"at":[55,73],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[85,107],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[85,107],"call":"coalesce"}]]},"node":"filter","where":{"any":[{"at":[24,51],"missing":false,"op":"eq","test":{"at":[24,45],"field":"principal.hostname"},"values":[{"at":[48,51],"const":"a"}]},{"at":[55,79],"missing":false,"op":"eq","test":{"at":[55,73],"field":"target.hostname"},"values":[{"at":[76,79],"const":"b"}]}],"at":[24,79]}},"node":"filter","where":{"at":[85,122],"missing":false,"op":"eq","test":{"at":[85,107],"field":"metadata.event_type"},"values":[{"at":[110,122],"const":"USER_LOGIN"}]}}},"profile":"yaral/1"}
+
+## two tests of a repeated field need one element
+rule r {
+  events:
+    $e.principal.ip = "192.0.2.1"
+    $e.principal.ip = "192.0.2.2"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,108],"input":{"at":[57,86],"input":{"at":[23,52],"input":{"at":[0,108],"input":{"at":[0,108],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,108],"input":{"at":[0,108],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,38],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,38],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[23,38],"field":"$element.principal.ip"},{"const":""}],"at":[23,38],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,52],"missing":false,"op":"eq","test":{"at":[23,38],"field":"$element.principal.ip"},"values":[{"at":[41,52],"const":"192.0.2.1"}]}},"node":"filter","where":{"at":[57,86],"missing":false,"op":"eq","test":{"at":[57,72],"field":"$element.principal.ip"},"values":[{"at":[75,86],"const":"192.0.2.2"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,108],"field":"$id"}]}},"profile":"yaral/1"}
+
+## one element meets both tests
+rule r {
+  events:
+    net.ip_in_range_cidr($e.principal.ip, "192.0.2.0/8")
+    $e.principal.ip = "192.0.2.1"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,131],"input":{"at":[80,109],"input":{"at":[23,75],"input":{"at":[0,131],"input":{"at":[0,131],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,131],"input":{"at":[0,131],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[44,59],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[44,59],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[44,59],"field":"$element.principal.ip"},{"const":""}],"at":[44,59],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,75],"missing":false,"op":"cidr","test":{"at":[44,59],"field":"$element.principal.ip"},"values":[{"at":[61,74],"const":"192.0.2.0/8"}]}},"node":"filter","where":{"at":[80,109],"missing":false,"op":"eq","test":{"at":[80,95],"field":"$element.principal.ip"},"values":[{"at":[98,109],"const":"192.0.2.1"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,131],"field":"$id"}]}},"profile":"yaral/1"}
+
+## a plain test holds if some element does
+rule r {
+  events:
+    $e.principal.ip != "1.1.1.1"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,73],"input":{"at":[23,51],"input":{"at":[0,73],"input":{"at":[0,73],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,73],"input":{"at":[0,73],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,38],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,38],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[23,38],"field":"$element.principal.ip"},{"const":""}],"at":[23,38],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"negated":true,"op":"eq","test":{"at":[23,38],"field":"$element.principal.ip"},"values":[{"at":[42,51],"const":"1.1.1.1"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,73],"field":"$id"}]}},"profile":"yaral/1"}
+
+## all looks at every element
+rule r {
+  events:
+    all $e.principal.ip != "1.1.1.1"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,55],"input":{"at":[0,77],"input":{"at":[0,77],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,55],"id":"yaral:empty_list","open":[{"as":"$m1","at":[23,42],"every":{"at":[23,42],"field":"principal.ip"},"where":{"missing":false,"negated":true,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[46,55],"const":"1.1.1.1"}]}},{"as":"$m1","at":[23,42],"every":{"at":[23,42],"choose":[[{"at":[23,42],"missing":false,"op":"eq","test":{"args":[{"at":[23,42],"field":"principal.ip"}],"at":[23,42],"call":"size"},"values":[{"at":[23,42],"const":0}]},{"args":[{"at":[23,42],"const":""}],"at":[23,42],"call":"list"}]],"else":{"at":[23,42],"field":"principal.ip"}},"where":{"missing":false,"negated":true,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[46,55],"const":"1.1.1.1"}]}}],"reason":"No page says what `any` and `all` give on a repeated field with no element."}}},"profile":"yaral/1"}
+
+## any looks for one element
+rule r {
+  events:
+    any $e.principal.ip = "1.1.1.1"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,54],"input":{"at":[0,76],"input":{"at":[0,76],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,54],"id":"yaral:empty_list","open":[{"as":"$m1","at":[23,42],"some":{"at":[23,42],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,54],"const":"1.1.1.1"}]}},{"as":"$m1","at":[23,42],"some":{"at":[23,42],"choose":[[{"at":[23,42],"missing":false,"op":"eq","test":{"args":[{"at":[23,42],"field":"principal.ip"}],"at":[23,42],"call":"size"},"values":[{"at":[23,42],"const":0}]},{"args":[{"at":[23,42],"const":""}],"at":[23,42],"call":"list"}]],"else":{"at":[23,42],"field":"principal.ip"}},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,54],"const":"1.1.1.1"}]}}],"reason":"No page says what `any` and `all` give on a repeated field with no element."}}},"profile":"yaral/1"}
+
+## not all is not the negated test
+rule r {
+  events:
+    not all $e.principal.ip = "1.1.1.1"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,58],"input":{"at":[0,80],"input":{"at":[0,80],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[27,46],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[27,46],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,58],"not":{"at":[23,58],"settle":{"at":[27,58],"id":"yaral:empty_list","open":[{"as":"$m1","at":[27,46],"every":{"at":[27,46],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[27,46],"element":"$m1"},"values":[{"at":[49,58],"const":"1.1.1.1"}]}},{"as":"$m1","at":[27,46],"every":{"at":[27,46],"choose":[[{"at":[27,46],"missing":false,"op":"eq","test":{"args":[{"at":[27,46],"field":"principal.ip"}],"at":[27,46],"call":"size"},"values":[{"at":[27,46],"const":0}]},{"args":[{"at":[27,46],"const":""}],"at":[27,46],"call":"list"}]],"else":{"at":[27,46],"field":"principal.ip"}},"where":{"missing":false,"op":"eq","test":{"at":[27,46],"element":"$m1"},"values":[{"at":[49,58],"const":"1.1.1.1"}]}}],"reason":"No page says what `any` and `all` give on a repeated field with no element."}}}}},"profile":"yaral/1"}
+
+## any is of the whole list, beside a plain test
+rule r {
+  events:
+    any $e.principal.ip = "192.0.2.1"
+    $e.principal.ip = "192.0.2.3"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,112],"input":{"at":[61,90],"input":{"at":[23,56],"input":{"at":[0,112],"input":{"at":[0,112],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,112],"input":{"at":[0,112],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[61,76],"field":"$element.principal.ip"},{"const":""}],"at":[61,76],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,56],"id":"yaral:empty_list","open":[{"as":"$m1","at":[23,42],"some":{"at":[23,42],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,56],"const":"192.0.2.1"}]}},{"as":"$m1","at":[23,42],"some":{"at":[23,42],"choose":[[{"at":[23,42],"missing":false,"op":"eq","test":{"args":[{"at":[23,42],"field":"principal.ip"}],"at":[23,42],"call":"size"},"values":[{"at":[23,42],"const":0}]},{"args":[{"at":[23,42],"const":""}],"at":[23,42],"call":"list"}]],"else":{"at":[23,42],"field":"principal.ip"}},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,56],"const":"192.0.2.1"}]}}],"reason":"No page says what `any` and `all` give on a repeated field with no element."}},"node":"filter","where":{"at":[61,90],"missing":false,"op":"eq","test":{"at":[61,76],"field":"$element.principal.ip"},"values":[{"at":[79,90],"const":"192.0.2.3"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,112],"field":"$id"}]}},"profile":"yaral/1"}
+
+## an element out of bounds is empty
+rule r {
+  events:
+    $e.principal.ip[0] = ""
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,46],"input":{"at":[0,68],"input":{"at":[0,68],"name":"events","node":"source"},"node":"map","set":[["principal.ip[0]",{"args":[{"args":[{"at":[23,41],"field":"principal.ip"},{"const":0}],"at":[23,41],"call":"get"},{"const":""}],"at":[23,41],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,46],"missing":false,"op":"eq","test":{"at":[23,41],"field":"principal.ip[0]"},"values":[{"at":[44,46],"const":""}]}}},"profile":"yaral/1"}
+
+## an element by its place
+rule r {
+  events:
+    $e.principal.ip[1] = "b"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,47],"input":{"at":[0,69],"input":{"at":[0,69],"name":"events","node":"source"},"node":"map","set":[["principal.ip[1]",{"args":[{"args":[{"at":[23,41],"field":"principal.ip"},{"const":1}],"at":[23,41],"call":"get"},{"const":""}],"at":[23,41],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,47],"missing":false,"op":"eq","test":{"at":[23,41],"field":"principal.ip[1]"},"values":[{"at":[44,47],"const":"b"}]}}},"profile":"yaral/1"}
+
+## a key with two values gives the first
+rule r {
+  events:
+    $e.metadata.ingestion_labels["dupe-key"] = "val1"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"dupe-key\"]",{"args":[{"args":[{"args":[{"args":[{"at":[23,63],"field":"metadata.ingestion_labels"}],"as":"$label","at":[23,63],"call":"list_filter","where":{"at":[23,63],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[23,63],"call":"get"},"values":[{"const":"dupe-key"}]}},{"const":"value"}],"at":[23,63],"call":"get"},{"const":0}],"at":[23,63],"call":"get"},{"const":""}],"at":[23,63],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"at":[23,63],"field":"metadata.ingestion_labels[\"dupe-key\"]"},"values":[{"at":[66,72],"const":"val1"}]}}},"profile":"yaral/1"}
+
+## a key with two values does not give the second
+rule r {
+  events:
+    $e.metadata.ingestion_labels["dupe-key"] = "val2"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"dupe-key\"]",{"args":[{"args":[{"args":[{"args":[{"at":[23,63],"field":"metadata.ingestion_labels"}],"as":"$label","at":[23,63],"call":"list_filter","where":{"at":[23,63],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[23,63],"call":"get"},"values":[{"const":"dupe-key"}]}},{"const":"value"}],"at":[23,63],"call":"get"},{"const":0}],"at":[23,63],"call":"get"},{"const":""}],"at":[23,63],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"at":[23,63],"field":"metadata.ingestion_labels[\"dupe-key\"]"},"values":[{"at":[66,72],"const":"val2"}]}}},"profile":"yaral/1"}
+
+## an absent key is empty
+rule r {
+  events:
+    $e.metadata.ingestion_labels["k"] = ""
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,61],"input":{"at":[0,83],"input":{"at":[0,83],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"k\"]",{"args":[{"args":[{"args":[{"args":[{"at":[23,56],"field":"metadata.ingestion_labels"}],"as":"$label","at":[23,56],"call":"list_filter","where":{"at":[23,56],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[23,56],"call":"get"},"values":[{"const":"k"}]}},{"const":"value"}],"at":[23,56],"call":"get"},{"const":0}],"at":[23,56],"call":"get"},{"const":""}],"at":[23,56],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,61],"missing":false,"op":"eq","test":{"at":[23,56],"field":"metadata.ingestion_labels[\"k\"]"},"values":[{"at":[59,61],"const":""}]}}},"profile":"yaral/1"}
+
+## a key below a repeated field gives the first of all
+rule r {
+  events:
+    $e.security_result.rule_labels["key"] = "val3"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,69],"input":{"at":[0,91],"input":{"at":[0,91],"name":"events","node":"source"},"node":"map","set":[["security_result.rule_labels[\"key\"]",{"args":[{"args":[{"args":[{"args":[{"at":[23,60],"field":"security_result.rule_labels"}],"as":"$label","at":[23,60],"call":"list_filter","where":{"at":[23,60],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[23,60],"call":"get"},"values":[{"const":"key"}]}},{"const":"value"}],"at":[23,60],"call":"get"},{"const":0}],"at":[23,60],"call":"get"},{"const":""}],"at":[23,60],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,69],"missing":false,"op":"eq","test":{"at":[23,60],"field":"security_result.rule_labels[\"key\"]"},"values":[{"at":[63,69],"const":"val3"}]}}},"profile":"yaral/1"}
+
+## a key below a repeated field does not give a later one
+rule r {
+  events:
+    $e.security_result.rule_labels["key"] = "val4"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,69],"input":{"at":[0,91],"input":{"at":[0,91],"name":"events","node":"source"},"node":"map","set":[["security_result.rule_labels[\"key\"]",{"args":[{"args":[{"args":[{"args":[{"at":[23,60],"field":"security_result.rule_labels"}],"as":"$label","at":[23,60],"call":"list_filter","where":{"at":[23,60],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[23,60],"call":"get"},"values":[{"const":"key"}]}},{"const":"value"}],"at":[23,60],"call":"get"},{"const":0}],"at":[23,60],"call":"get"},{"const":""}],"at":[23,60],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,69],"missing":false,"op":"eq","test":{"at":[23,60],"field":"security_result.rule_labels[\"key\"]"},"values":[{"at":[63,69],"const":"val4"}]}}},"profile":"yaral/1"}
+
+## a key of a struct
+rule r {
+  events:
+    $e.additional.fields["pod_name"] = "kube-scheduler"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,74],"input":{"at":[0,96],"input":{"at":[0,96],"name":"events","node":"source"},"node":"map","set":[["additional.fields[\"pod_name\"]",{"args":[{"args":[{"at":[23,55],"field":"additional.fields"},{"const":"pod_name"}],"at":[23,55],"call":"get"},{"const":""}],"at":[23,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,74],"missing":false,"op":"eq","test":{"at":[23,55],"field":"additional.fields[\"pod_name\"]"},"values":[{"at":[58,74],"const":"kube-scheduler"}]}}},"profile":"yaral/1"}
+
+## an address in a network
+rule r {
+  events:
+    net.ip_in_range_cidr($e.principal.ip, "192.0.0.0/8")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,97],"input":{"at":[23,75],"input":{"at":[0,97],"input":{"at":[0,97],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,97],"input":{"at":[0,97],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[44,59],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[44,59],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[44,59],"field":"$element.principal.ip"},{"const":""}],"at":[44,59],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,75],"missing":false,"op":"cidr","test":{"at":[44,59],"field":"$element.principal.ip"},"values":[{"at":[61,74],"const":"192.0.0.0/8"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,97],"field":"$id"}]}},"profile":"yaral/1"}
+
+## in a list, with the case
+rule r {
+  events:
+    $e.principal.hostname in %hosts
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,54],"input":{"at":[0,76],"input":{"at":[0,76],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,54],"missing":false,"op":"gt","test":{"at":[23,54],"column":"n","params":[["v",{"at":[23,44],"field":"principal.hostname"}]],"scalar":{"aggs":[{"agg":"count","at":[23,54],"name":"n"}],"at":[23,54],"input":{"at":[23,54],"input":{"at":[23,54],"columns":["value"],"name":"hosts","node":"reference"},"node":"filter","where":{"at":[23,54],"missing":false,"op":"eq","test":{"at":[23,54],"param":"v"},"values":[{"at":[23,54],"field":"value"}]}},"keys":[],"node":"group","on_empty":"row"}},"values":[{"at":[23,54],"const":0}]}}},"profile":"yaral/1"}
+
+## not in a list holds of an absent field
+rule r {
+  events:
+    not $e.principal.hostname in %hosts
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,58],"input":{"at":[0,80],"input":{"at":[0,80],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[27,48],"field":"principal.hostname"},{"const":""}],"at":[27,48],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,58],"not":{"at":[23,58],"settle":{"at":[27,58],"missing":false,"op":"gt","test":{"at":[27,58],"column":"n","params":[["v",{"at":[27,48],"field":"principal.hostname"}]],"scalar":{"aggs":[{"agg":"count","at":[27,58],"name":"n"}],"at":[27,58],"input":{"at":[27,58],"input":{"at":[27,58],"columns":["value"],"name":"hosts","node":"reference"},"node":"filter","where":{"at":[27,58],"missing":false,"op":"eq","test":{"at":[27,58],"param":"v"},"values":[{"at":[27,58],"field":"value"}]}},"keys":[],"node":"group","on_empty":"row"}},"values":[{"at":[27,58],"const":0}]}}}}},"profile":"yaral/1"}
+
+## in a list of patterns
+rule r {
+  events:
+    $e.principal.hostname in regex %pats
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,59],"input":{"at":[0,81],"input":{"at":[0,81],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,59],"missing":false,"op":"gt","test":{"at":[23,59],"column":"n","params":[["v",{"at":[23,44],"field":"principal.hostname"}]],"scalar":{"aggs":[{"agg":"count","at":[23,59],"name":"n"}],"at":[23,59],"input":{"at":[23,59],"input":{"at":[23,59],"columns":["value"],"name":"pats","node":"reference"},"node":"filter","where":{"at":[23,59],"case":"exact","dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[23,59],"param":"v"},"values":[{"at":[23,59],"field":"value"}]}},"keys":[],"node":"group","on_empty":"row"}},"values":[{"at":[23,59],"const":0}]}}},"profile":"yaral/1"}
+
+## in a list of networks
+rule r {
+  events:
+    $e.principal.ip in cidr %nets
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,74],"input":{"at":[23,52],"input":{"at":[0,74],"input":{"at":[0,74],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,74],"input":{"at":[0,74],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,38],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,38],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[23,38],"field":"$element.principal.ip"},{"const":""}],"at":[23,38],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,52],"missing":false,"op":"gt","test":{"at":[23,52],"column":"n","params":[["v",{"at":[23,38],"field":"$element.principal.ip"}]],"scalar":{"aggs":[{"agg":"count","at":[23,52],"name":"n"}],"at":[23,52],"input":{"at":[23,52],"input":{"at":[23,52],"columns":["value"],"name":"nets","node":"reference"},"node":"filter","where":{"at":[23,52],"missing":false,"op":"cidr","test":{"at":[23,52],"param":"v"},"values":[{"at":[23,52],"field":"value"}]}},"keys":[],"node":"group","on_empty":"row"}},"values":[{"at":[23,52],"const":0}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,74],"field":"$id"}]}},"profile":"yaral/1"}
+
+## contains keeps the case
+rule r {
+  events:
+    strings.contains($e.principal.hostname, "eb")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,68],"input":{"at":[0,90],"input":{"at":[0,90],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[40,61],"field":"principal.hostname"},{"const":""}],"at":[40,61],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,68],"case":"exact","missing":false,"op":"contains","test":{"at":[40,61],"field":"principal.hostname"},"values":[{"at":[63,67],"const":"eb"}]}}},"profile":"yaral/1"}
+
+## not contains holds of an absent field
+rule r {
+  events:
+    not strings.contains($e.principal.hostname, "eb")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[44,65],"field":"principal.hostname"},{"const":""}],"at":[44,65],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"not":{"at":[23,72],"settle":{"at":[27,72],"case":"exact","missing":false,"op":"contains","test":{"at":[44,65],"field":"principal.hostname"},"values":[{"at":[67,71],"const":"eb"}]}}}}},"profile":"yaral/1"}
+
+## starts with
+rule r {
+  events:
+    strings.starts_with($e.principal.hostname, "www")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[43,64],"field":"principal.hostname"},{"const":""}],"at":[43,64],"call":"coalesce"}]]},"node":"filter","where":{"all":[{"not":{"missing":false,"op":"eq","test":{"at":[43,64],"field":"principal.hostname"},"values":[{"const":""}]}},{"not":{"missing":false,"op":"eq","test":{"at":[66,71],"const":"www"},"values":[{"const":""}]}},{"case":"exact","missing":false,"op":"prefix","test":{"at":[43,64],"field":"principal.hostname"},"values":[{"at":[66,71],"const":"www"}]}],"at":[23,72]}}},"profile":"yaral/1"}
+
+## nothing starts with the empty text
+rule r {
+  events:
+    strings.starts_with($e.principal.hostname, "")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,69],"input":{"at":[0,91],"input":{"at":[0,91],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[43,64],"field":"principal.hostname"},{"const":""}],"at":[43,64],"call":"coalesce"}]]},"node":"filter","where":{"all":[{"not":{"missing":false,"op":"eq","test":{"at":[43,64],"field":"principal.hostname"},"values":[{"const":""}]}},{"not":{"missing":false,"op":"eq","test":{"at":[66,68],"const":""},"values":[{"const":""}]}},{"case":"exact","missing":false,"op":"prefix","test":{"at":[43,64],"field":"principal.hostname"},"values":[{"at":[66,68],"const":""}]}],"at":[23,69]}}},"profile":"yaral/1"}
+
+## ends with
+rule r {
+  events:
+    strings.ends_with($e.principal.hostname, "com")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[41,62],"field":"principal.hostname"},{"const":""}],"at":[41,62],"call":"coalesce"}]]},"node":"filter","where":{"all":[{"not":{"missing":false,"op":"eq","test":{"at":[41,62],"field":"principal.hostname"},"values":[{"const":""}]}},{"not":{"missing":false,"op":"eq","test":{"at":[64,69],"const":"com"},"values":[{"const":""}]}},{"case":"exact","missing":false,"op":"suffix","test":{"at":[41,62],"field":"principal.hostname"},"values":[{"at":[64,69],"const":"com"}]}],"at":[23,70]}}},"profile":"yaral/1"}
+
+## nothing ends with the empty text
+rule r {
+  events:
+    strings.ends_with($e.principal.hostname, "")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,67],"input":{"at":[0,89],"input":{"at":[0,89],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[41,62],"field":"principal.hostname"},{"const":""}],"at":[41,62],"call":"coalesce"}]]},"node":"filter","where":{"all":[{"not":{"missing":false,"op":"eq","test":{"at":[41,62],"field":"principal.hostname"},"values":[{"const":""}]}},{"not":{"missing":false,"op":"eq","test":{"at":[64,66],"const":""},"values":[{"const":""}]}},{"case":"exact","missing":false,"op":"suffix","test":{"at":[41,62],"field":"principal.hostname"},"values":[{"at":[64,66],"const":""}]}],"at":[23,67]}}},"profile":"yaral/1"}
+
+## to lower
+rule r {
+  events:
+    strings.to_lower($e.principal.hostname) = "web"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[40,61],"field":"principal.hostname"},{"const":""}],"at":[40,61],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,70],"missing":false,"op":"eq","test":{"args":[{"at":[40,61],"field":"principal.hostname"}],"at":[23,62],"call":"lower","case":{"id":"yaral:case_folding","open":["ascii","simple"],"reason":"No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."}},"values":[{"at":[65,70],"const":"web"}]}}},"profile":"yaral/1"}
+
+## to upper
+rule r {
+  events:
+    strings.to_upper($e.principal.hostname) = "WEB"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[40,61],"field":"principal.hostname"},{"const":""}],"at":[40,61],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,70],"missing":false,"op":"eq","test":{"args":[{"at":[40,61],"field":"principal.hostname"}],"at":[23,62],"call":"upper","case":{"id":"yaral:case_folding","open":["ascii","simple"],"reason":"No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."}},"values":[{"at":[65,70],"const":"WEB"}]}}},"profile":"yaral/1"}
+
+## concat writes a number, and zero for an absent one
+rule r {
+  events:
+    strings.concat($e.principal.hostname, ":", $e.principal.port) = "google:0"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,97],"input":{"at":[0,119],"input":{"at":[0,119],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[38,59],"field":"principal.hostname"},{"const":""}],"at":[38,59],"call":"coalesce"}],["principal.port",{"args":[{"at":[66,83],"field":"principal.port"},{"const":0}],"at":[66,83],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,97],"missing":false,"op":"eq","test":{"args":[{"at":[38,59],"field":"principal.hostname"},{"at":[61,64],"const":":"},{"args":[{"at":[66,83],"field":"principal.port"}],"at":[23,84],"call":"cast","to":"string"}],"at":[23,84],"call":"concat"},"values":[{"at":[87,97],"const":"google:0"}]}}},"profile":"yaral/1"}
+
+## concat of a number that is there
+rule r {
+  events:
+    strings.concat($e.principal.hostname, ":", $e.principal.port) = "google:80"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,98],"input":{"at":[0,120],"input":{"at":[0,120],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[38,59],"field":"principal.hostname"},{"const":""}],"at":[38,59],"call":"coalesce"}],["principal.port",{"args":[{"at":[66,83],"field":"principal.port"},{"const":0}],"at":[66,83],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,98],"missing":false,"op":"eq","test":{"args":[{"at":[38,59],"field":"principal.hostname"},{"at":[61,64],"const":":"},{"args":[{"at":[66,83],"field":"principal.port"}],"at":[23,84],"call":"cast","to":"string"}],"at":[23,84],"call":"concat"},"values":[{"at":[87,98],"const":"google:80"}]}}},"profile":"yaral/1"}
+
+## coalesce takes the first text that is not empty
+rule r {
+  events:
+    "s@x" = strings.coalesce($e.network.email.from, $e.network.email.to)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,113],"input":{"at":[23,91],"input":{"at":[0,113],"input":{"at":[0,113],"columns":[["network.email.to","$element.network.email.to"]],"empty":"keep","input":{"at":[0,113],"input":{"at":[0,113],"name":"events","node":"source"},"node":"map","set":[["network.email.from",{"args":[{"at":[48,69],"field":"network.email.from"},{"const":""}],"at":[48,69],"call":"coalesce"}],["network.email.to",{"args":[{"at":[71,90],"field":"network.email.to"},{"args":[],"call":"list"}],"at":[71,90],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.network.email.to",{"args":[{"at":[71,90],"field":"$element.network.email.to"},{"const":""}],"at":[71,90],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,91],"missing":false,"op":"eq","test":{"at":[31,91],"choose":[[{"at":[31,91],"missing":false,"negated":true,"op":"eq","test":{"at":[48,69],"field":"network.email.from"},"values":[{"at":[31,91],"const":""}]},{"at":[48,69],"field":"network.email.from"}],[{"at":[31,91],"missing":false,"negated":true,"op":"eq","test":{"at":[71,90],"field":"$element.network.email.to"},"values":[{"at":[31,91],"const":""}]},{"at":[71,90],"field":"$element.network.email.to"}]],"else":{"at":[31,91],"const":""}},"values":[{"at":[23,28],"const":"s@x"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,113],"field":"$id"}]}},"profile":"yaral/1"}
+
+## split and join
+rule r {
+  events:
+    arrays.join_string(strings.split($e.principal.hostname, ":"), "-") = "a-b-c"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,99],"input":{"at":[0,121],"input":{"at":[0,121],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[56,77],"field":"principal.hostname"},{"const":""}],"at":[56,77],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,99],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[56,77],"field":"principal.hostname"},{"at":[42,83],"const":":"}],"at":[42,83],"call":"split"},{"at":[85,88],"const":"-"}],"at":[23,89],"call":"join"},"values":[{"at":[92,99],"const":"a-b-c"}]}}},"profile":"yaral/1"}
+
+## split by a comma when no delimiter is given
+rule r {
+  events:
+    arrays.length(strings.split($e.principal.hostname)) = 4
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,78],"input":{"at":[0,100],"input":{"at":[0,100],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[51,72],"field":"principal.hostname"},{"const":""}],"at":[51,72],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,78],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[51,72],"field":"principal.hostname"},{"at":[37,73],"const":","}],"at":[37,73],"call":"split"}],"call":"size"},{"const":0}],"at":[23,74],"call":"coalesce"},"values":[{"at":[77,78],"const":4}]}}},"profile":"yaral/1"}
+
+## capture takes the first match
+rule r {
+  events:
+    "aaa1" = re.capture($e.principal.hostname, "a+[1-9]")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,76],"input":{"at":[0,98],"input":{"at":[0,98],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[43,64],"field":"principal.hostname"},{"const":""}],"at":[43,64],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,76],"missing":false,"op":"eq","test":{"args":[{"at":[43,64],"field":"principal.hostname"}],"at":[32,76],"call":"capture","case":"exact","dialect":"re2","group":0,"no_match":"empty","pattern":"a+[1-9]"},"values":[{"at":[23,29],"const":"aaa1"}]}}},"profile":"yaral/1"}
+
+## capture takes the group
+rule r {
+  events:
+    "google.com" = re.capture($e.network.email.from, "@(.*)")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,80],"input":{"at":[0,102],"input":{"at":[0,102],"name":"events","node":"source"},"node":"map","set":[["network.email.from",{"args":[{"at":[49,70],"field":"network.email.from"},{"const":""}],"at":[49,70],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,80],"missing":false,"op":"eq","test":{"args":[{"at":[49,70],"field":"network.email.from"}],"at":[38,80],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"@(.*)"},"values":[{"at":[23,35],"const":"google.com"}]}}},"profile":"yaral/1"}
+
+## capture without a match is empty
+rule r {
+  events:
+    re.capture($e.principal.hostname, "@(.*)") = ""
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,70],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"}],"at":[23,65],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"@(.*)"},"values":[{"at":[68,70],"const":""}]}}},"profile":"yaral/1"}
+
+## replace with the groups in another order
+rule r {
+  events:
+    re.replace($e.principal.hostname, "test2\\.([a-z]*)\\.([a-z]*)", "\\2.\\1") = "test1.com.google"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,119],"input":{"at":[0,141],"input":{"at":[0,141],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,119],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[23,98],"const":"test2\\.([a-z]*)\\.([a-z]*)"},{"at":[23,98],"const":"${2}.${1}"}],"at":[23,98],"call":"replace","dialect":"re2"},"values":[{"at":[101,119],"const":"test1.com.google"}]}}},"profile":"yaral/1"}
+
+## replace takes matches from the left
+rule r {
+  events:
+    re.replace($e.principal.hostname, "ana", "111") = "b111na"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[23,70],"const":"ana"},{"at":[23,70],"const":"111"}],"at":[23,70],"call":"replace","dialect":"re2"},"values":[{"at":[73,81],"const":"b111na"}]}}},"profile":"yaral/1"}
+
+## replace the empty value
+rule r {
+  events:
+    re.replace($e.principal.hostname, "^$", "none") = "none"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,79],"input":{"at":[0,101],"input":{"at":[0,101],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,79],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[23,70],"const":"^$"},{"at":[23,70],"const":"none"}],"at":[23,70],"call":"replace","dialect":"re2"},"values":[{"at":[73,79],"const":"none"}]}}},"profile":"yaral/1"}
+
+## a regex function matches a part
+rule r {
+  events:
+    re.regex($e.principal.hostname, `server-[0-9]+`)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,71],"input":{"at":[0,93],"input":{"at":[0,93],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[32,53],"field":"principal.hostname"},{"const":""}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,71],"case":"exact","dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[32,53],"field":"principal.hostname"},"values":[{"at":[55,70],"const":"server-[0-9]+"}]}}},"profile":"yaral/1"}
+
+## a regex function with nocase
+rule r {
+  events:
+    re.regex($e.principal.hostname, `server-[0-9]+`) nocase
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,78],"input":{"at":[0,100],"input":{"at":[0,100],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[32,53],"field":"principal.hostname"},{"const":""}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,78],"case":{"id":"yaral:case_folding","open":["ascii","simple"],"reason":"No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."},"dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[32,53],"field":"principal.hostname"},"values":[{"at":[55,70],"const":"server-[0-9]+"}]}}},"profile":"yaral/1"}
+
+## length counts characters
+rule r {
+  events:
+    strings.length($e.principal.hostname) = 3
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,64],"input":{"at":[0,86],"input":{"at":[0,86],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[38,59],"field":"principal.hostname"},{"const":""}],"at":[38,59],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,64],"missing":false,"op":"eq","test":{"args":[{"at":[38,59],"field":"principal.hostname"}],"at":[23,60],"call":"length","unit":"char"},"values":[{"at":[63,64],"const":3}]}}},"profile":"yaral/1"}
+
+## the length of an absent text
+rule r {
+  events:
+    strings.length($e.principal.hostname) = 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,64],"input":{"at":[0,86],"input":{"at":[0,86],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[38,59],"field":"principal.hostname"},{"const":""}],"at":[38,59],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,64],"missing":false,"op":"eq","test":{"args":[{"at":[38,59],"field":"principal.hostname"}],"at":[23,60],"call":"length","unit":"char"},"values":[{"at":[63,64],"const":0}]}}},"profile":"yaral/1"}
+
+## reverse
+rule r {
+  events:
+    strings.reverse($e.principal.hostname) = "cba"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,69],"input":{"at":[0,91],"input":{"at":[0,91],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[39,60],"field":"principal.hostname"},{"const":""}],"at":[39,60],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,69],"missing":false,"op":"eq","test":{"args":[{"at":[39,60],"field":"principal.hostname"}],"at":[23,61],"call":"reverse"},"values":[{"at":[64,69],"const":"cba"}]}}},"profile":"yaral/1"}
+
+## trim takes the characters from both ends
+rule r {
+  events:
+    strings.trim($e.principal.hostname, " a") = "str"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[36,57],"field":"principal.hostname"},{"const":""}],"at":[36,57],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"args":[{"at":[36,57],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":" a","side":"both"},"values":[{"at":[67,72],"const":"str"}]}}},"profile":"yaral/1"}
+
+## ltrim takes them from the start
+rule r {
+  events:
+    strings.ltrim($e.principal.hostname, "a") = "bca"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[37,58],"field":"principal.hostname"},{"const":""}],"at":[37,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"args":[{"at":[37,58],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":"a","side":"start"},"values":[{"at":[67,72],"const":"bca"}]}}},"profile":"yaral/1"}
+
+## rtrim takes them from the end
+rule r {
+  events:
+    strings.rtrim($e.principal.hostname, "a") = "abc"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[37,58],"field":"principal.hostname"},{"const":""}],"at":[37,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"args":[{"at":[37,58],"field":"principal.hostname"}],"at":[23,64],"call":"trim","chars":"a","side":"end"},"values":[{"at":[67,72],"const":"abc"}]}}},"profile":"yaral/1"}
+
+## count substrings without overlap
+rule r {
+  events:
+    strings.count_substrings($e.principal.hostname, "ABA") = 2
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[48,69],"field":"principal.hostname"},{"const":""}],"at":[48,69],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"at":[23,77],"choose":[[{"missing":false,"op":"eq","test":{"at":[71,76],"const":"ABA"},"values":[{"const":""}]},{"const":0}]],"else":{"args":[{"args":[{"args":[{"at":[48,69],"field":"principal.hostname"},{"at":[71,76],"const":"ABA"}],"call":"split"}],"call":"size"},{"const":1}],"call":"subtract"}},"values":[{"at":[80,81],"const":2}]}}},"profile":"yaral/1"}
+
+## no empty substring is counted
+rule r {
+  events:
+    strings.count_substrings($e.principal.hostname, "") = 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,78],"input":{"at":[0,100],"input":{"at":[0,100],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[48,69],"field":"principal.hostname"},{"const":""}],"at":[48,69],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,78],"missing":false,"op":"eq","test":{"at":[23,74],"choose":[[{"missing":false,"op":"eq","test":{"at":[71,73],"const":""},"values":[{"const":""}]},{"const":0}]],"else":{"args":[{"args":[{"args":[{"at":[48,69],"field":"principal.hostname"},{"at":[71,73],"const":""}],"call":"split"}],"call":"size"},{"const":1}],"call":"subtract"}},"values":[{"at":[77,78],"const":0}]}}},"profile":"yaral/1"}
+
+## url decode
+rule r {
+  events:
+    strings.url_decode($e.principal.hostname) = "a b"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[42,63],"field":"principal.hostname"},{"const":""}],"at":[42,63],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[42,63],"field":"principal.hostname"}],"call":"url_decode","plus":"keep"},{"const":""}],"at":[23,64],"call":"coalesce"},"values":[{"at":[67,72],"const":"a b"}]}}},"profile":"yaral/1"}
+
+## base64 decode, and the text as it is when it cannot
+rule r {
+  events:
+    strings.base64_decode($e.principal.hostname) = "test"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,76],"input":{"at":[0,98],"input":{"at":[0,98],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[45,66],"field":"principal.hostname"},{"const":""}],"at":[45,66],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,76],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[45,66],"field":"principal.hostname"}],"call":"base64_decode"},{"at":[45,66],"field":"principal.hostname"}],"at":[23,67],"call":"coalesce"},"values":[{"at":[70,76],"const":"test"}]}}},"profile":"yaral/1"}
+
+## as int drops the fraction of a small one
+rule r {
+  events:
+    cast.as_int($e.principal.hostname) = 2
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,61],"input":{"at":[0,83],"input":{"at":[0,83],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[35,56],"field":"principal.hostname"},{"const":""}],"at":[35,56],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,61],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[35,56],"field":"principal.hostname"}],"call":"cast","fraction":{"id":"yaral:int_fraction","open":["cut","round"],"reason":"`cast.as_int` gives 2 for 2.012, and no page says whether it cuts or rounds."},"to":"int"},{"const":0}],"at":[23,57],"call":"coalesce"},"values":[{"at":[60,61],"const":2}]}}},"profile":"yaral/1"}
+
+## as int of what is no number is zero
+rule r {
+  events:
+    cast.as_int($e.principal.hostname) = 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,61],"input":{"at":[0,83],"input":{"at":[0,83],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[35,56],"field":"principal.hostname"},{"const":""}],"at":[35,56],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,61],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[35,56],"field":"principal.hostname"}],"call":"cast","fraction":{"id":"yaral:int_fraction","open":["cut","round"],"reason":"`cast.as_int` gives 2 for 2.012, and no page says whether it cuts or rounds."},"to":"int"},{"const":0}],"at":[23,57],"call":"coalesce"},"values":[{"at":[60,61],"const":0}]}}},"profile":"yaral/1"}
+
+## as float of what is no number is zero
+rule r {
+  events:
+    cast.as_float($e.principal.hostname) = 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,63],"input":{"at":[0,85],"input":{"at":[0,85],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[37,58],"field":"principal.hostname"},{"const":""}],"at":[37,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,63],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[37,58],"field":"principal.hostname"}],"call":"cast","to":"real"},{"const":0}],"at":[23,59],"call":"coalesce"},"values":[{"at":[62,63],"const":0}]}}},"profile":"yaral/1"}
+
+## as bool of a text
+rule r {
+  events:
+    cast.as_bool($e.metadata.ingestion_labels["v"])
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"v\"]",{"args":[{"args":[{"args":[{"args":[{"at":[36,69],"field":"metadata.ingestion_labels"}],"as":"$label","at":[36,69],"call":"list_filter","where":{"at":[36,69],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[36,69],"call":"get"},"values":[{"const":"v"}]}},{"const":"value"}],"at":[36,69],"call":"get"},{"const":0}],"at":[36,69],"call":"get"},{"const":""}],"at":[36,69],"call":"coalesce"}]]},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[36,69],"field":"metadata.ingestion_labels[\"v\"]"},"values":[{"const":1}]},{"case":"ascii","missing":false,"op":"eq","test":{"at":[36,69],"field":"metadata.ingestion_labels[\"v\"]"},"values":[{"const":"true"}]}],"at":[23,70]}}},"profile":"yaral/1"}
+
+## as bool of a number
+rule r {
+  events:
+    cast.as_bool($e.principal.port)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,54],"input":{"at":[0,76],"input":{"at":[0,76],"name":"events","node":"source"},"node":"map","set":[["principal.port",{"args":[{"at":[36,53],"field":"principal.port"},{"const":0}],"at":[36,53],"call":"coalesce"}]]},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[36,53],"field":"principal.port"},"values":[{"const":1}]},{"case":"ascii","missing":false,"op":"eq","test":{"at":[36,53],"field":"principal.port"},"values":[{"const":"true"}]}],"at":[23,54]}}},"profile":"yaral/1"}
+
+## as string of a number
+rule r {
+  events:
+    cast.as_string($e.principal.port) = "80"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,63],"input":{"at":[0,85],"input":{"at":[0,85],"name":"events","node":"source"},"node":"map","set":[["principal.port",{"args":[{"at":[38,55],"field":"principal.port"},{"const":0}],"at":[38,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,63],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[38,55],"field":"principal.port"}],"at":[23,56],"call":"cast","to":"string"},{"at":[23,56],"const":""}],"at":[23,56],"call":"coalesce"},"values":[{"at":[59,63],"const":"80"}]}}},"profile":"yaral/1"}
+
+## sha256
+rule r {
+  events:
+    hash.sha256($e.principal.hostname) = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,126],"input":{"at":[0,148],"input":{"at":[0,148],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[35,56],"field":"principal.hostname"},{"const":""}],"at":[35,56],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,126],"missing":false,"op":"eq","test":{"algorithm":"sha256","args":[{"at":[35,56],"field":"principal.hostname"}],"at":[23,57],"call":"hash"},"values":[{"at":[60,126],"const":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]}}},"profile":"yaral/1"}
+
+## abs
+rule r {
+  events:
+    math.abs($e.network.sent_bytes - 10) = 5
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,63],"input":{"at":[0,85],"input":{"at":[0,85],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"const":0}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,63],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"at":[56,58],"const":10}],"at":[32,58],"call":"subtract"}],"call":"abs"},{"const":0}],"at":[23,59],"call":"coalesce"},"values":[{"at":[62,63],"const":5}]}}},"profile":"yaral/1"}
+
+## ceil
+rule r {
+  events:
+    math.ceil($e.network.sent_bytes) = 3
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,59],"input":{"at":[0,81],"input":{"at":[0,81],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[33,54],"field":"network.sent_bytes"},{"const":0}],"at":[33,54],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,59],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[33,54],"field":"network.sent_bytes"}],"call":"ceil"},{"const":0}],"at":[23,55],"call":"coalesce"},"values":[{"at":[58,59],"const":3}]}}},"profile":"yaral/1"}
+
+## floor
+rule r {
+  events:
+    math.floor($e.network.sent_bytes) = 2
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,60],"input":{"at":[0,82],"input":{"at":[0,82],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[34,55],"field":"network.sent_bytes"},{"const":0}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,60],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"network.sent_bytes"}],"call":"floor"},{"const":0}],"at":[23,56],"call":"coalesce"},"values":[{"at":[59,60],"const":2}]}}},"profile":"yaral/1"}
+
+## sqrt
+rule r {
+  events:
+    math.sqrt($e.network.sent_bytes) = 4
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,59],"input":{"at":[0,81],"input":{"at":[0,81],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[33,54],"field":"network.sent_bytes"},{"const":0}],"at":[33,54],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,59],"missing":false,"op":"eq","test":{"at":[23,55],"choose":[[{"missing":false,"op":"lt","test":{"at":[33,54],"field":"network.sent_bytes"},"values":[{"const":0}]},{"const":0}]],"else":{"args":[{"args":[{"at":[33,54],"field":"network.sent_bytes"}],"call":"sqrt"},{"const":0}],"call":"coalesce"}},"values":[{"at":[58,59],"const":4}]}}},"profile":"yaral/1"}
+
+## pow
+rule r {
+  events:
+    math.pow($e.network.sent_bytes, 2) = 4
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,61],"input":{"at":[0,83],"input":{"at":[0,83],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"const":0}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,61],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"at":[55,56],"const":2}],"call":"pow"},{"const":0}],"at":[23,57],"call":"coalesce"},"values":[{"at":[60,61],"const":4}]}}},"profile":"yaral/1"}
+
+## log
+rule r {
+  events:
+    math.log($e.network.sent_bytes) = 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,58],"input":{"at":[0,80],"input":{"at":[0,80],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"const":0}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,58],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[32,53],"field":"network.sent_bytes"}],"call":"log"},{"id":"yaral:log_domain","open":"any","reason":"No page says what `math.log` gives for zero or a negative number."}],"at":[23,54],"call":"coalesce"},"values":[{"at":[57,58],"const":0}]}}},"profile":"yaral/1"}
+
+## round to a whole number
+rule r {
+  events:
+    math.round($e.network.sent_bytes) = 3
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,60],"input":{"at":[0,82],"input":{"at":[0,82],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[34,55],"field":"network.sent_bytes"},{"const":0}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,60],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"network.sent_bytes"}],"at":[23,56],"call":"round","half":{"id":"yaral:round_half","open":["away","even"],"reason":"No page says which way `math.round` takes a half."}},{"at":[23,56],"const":0}],"at":[23,56],"call":"coalesce"},"values":[{"at":[59,60],"const":3}]}}},"profile":"yaral/1"}
+
+## round to two digits
+rule r {
+  events:
+    math.round($e.network.sent_bytes, 2) = 1.23
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,66],"input":{"at":[0,88],"input":{"at":[0,88],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[34,55],"field":"network.sent_bytes"},{"const":0}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,66],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"network.sent_bytes"}],"at":[23,59],"call":"round","digits":2,"half":{"id":"yaral:round_half","open":["away","even"],"reason":"No page says which way `math.round` takes a half."}},{"at":[23,59],"const":0}],"at":[23,59],"call":"coalesce"},"values":[{"at":[62,66],"const":1.23,"type":"real"}]}}},"profile":"yaral/1"}
+
+## is increasing
+rule r {
+  events:
+    math.is_increasing(0-1, 0, $e.network.sent_bytes)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[50,71],"field":"network.sent_bytes"},{"const":0}],"at":[50,71],"call":"coalesce"}]]},"node":"filter","where":{"all":[{"missing":false,"op":"lt","test":{"args":[{"at":[42,43],"const":0},{"at":[44,45],"const":1}],"at":[42,45],"call":"subtract"},"values":[{"at":[47,48],"const":0}]},{"missing":false,"op":"lt","test":{"at":[47,48],"const":0},"values":[{"at":[50,71],"field":"network.sent_bytes"}]}],"at":[23,72]}}},"profile":"yaral/1"}
+
+## arrays length of a list
+rule r {
+  events:
+    arrays.length($e.principal.ip) = 2
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,57],"input":{"at":[0,79],"input":{"at":[0,79],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[37,52],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[37,52],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,57],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[37,52],"field":"principal.ip"}],"call":"size"},{"const":0}],"at":[23,53],"call":"coalesce"},"values":[{"at":[56,57],"const":2}]}}},"profile":"yaral/1"}
+
+## the size of no list is zero
+rule r {
+  events:
+    arrays.size($e.principal.ip) = 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,55],"input":{"at":[0,77],"input":{"at":[0,77],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[35,50],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[35,50],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,55],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[35,50],"field":"principal.ip"}],"call":"size"},{"const":0}],"at":[23,51],"call":"coalesce"},"values":[{"at":[54,55],"const":0}]}}},"profile":"yaral/1"}
+
+## arrays contains
+rule r {
+  events:
+    arrays.contains($e.principal.ip, "b")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,60],"input":{"at":[0,82],"input":{"at":[0,82],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[39,54],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[39,54],"call":"coalesce"}]]},"node":"filter","where":{"as":"$item","at":[23,60],"some":{"at":[39,54],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"element":"$item"},"values":[{"at":[56,59],"const":"b"}]}}}},"profile":"yaral/1"}
+
+## the last element
+rule r {
+  events:
+    arrays.index_to_str($e.principal.ip, 0-1) = "b"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[43,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,70],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[{"at":[60,61],"const":0},{"at":[62,63],"const":1}],"at":[60,63],"call":"subtract"}],"call":"get"},{"const":""}],"at":[23,64],"call":"coalesce"},"values":[{"at":[67,70],"const":"b"}]}}},"profile":"yaral/1"}
+
+## an element past the end is empty
+rule r {
+  events:
+    arrays.index_to_str($e.principal.ip, 6) = ""
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,67],"input":{"at":[0,89],"input":{"at":[0,89],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[43,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,67],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[43,58],"field":"principal.ip"},{"at":[60,61],"const":6}],"call":"get"},{"const":""}],"at":[23,62],"call":"coalesce"},"values":[{"at":[65,67],"const":""}]}}},"profile":"yaral/1"}
+
+## an element as a number
+rule r {
+  events:
+    arrays.index_to_int($e.principal.ip, 1) = 3
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,66],"input":{"at":[0,88],"input":{"at":[0,88],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[43,58],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[43,58],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,66],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[43,58],"field":"principal.ip"},{"at":[60,61],"const":1}],"call":"get"}],"call":"cast","to":"int"},{"const":0}],"at":[23,62],"call":"coalesce"},"values":[{"at":[65,66],"const":3}]}}},"profile":"yaral/1"}
+
+## an element as a float
+rule r {
+  events:
+    arrays.index_to_float($e.principal.ip, 1) = 3.5
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[45,60],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[45,60],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,70],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[45,60],"field":"principal.ip"},{"at":[62,63],"const":1}],"call":"get"}],"call":"cast","to":"real"},{"const":0}],"at":[23,64],"call":"coalesce"},"values":[{"at":[67,70],"const":3.5,"type":"real"}]}}},"profile":"yaral/1"}
+
+## two lists as one
+rule r {
+  events:
+    arrays.length(arrays.concat($e.principal.ip, $e.target.ip)) = 3
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,86],"input":{"at":[0,108],"input":{"at":[0,108],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[51,66],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[51,66],"call":"coalesce"}],["target.ip",{"args":[{"at":[68,80],"field":"target.ip"},{"args":[],"call":"list"}],"at":[68,80],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,86],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[51,66],"field":"principal.ip"},{"at":[68,80],"field":"target.ip"}],"at":[37,81],"call":"list_concat"}],"call":"size"},{"const":0}],"at":[23,82],"call":"coalesce"},"values":[{"at":[85,86],"const":3}]}}},"profile":"yaral/1"}
+
+## the hour
+rule r {
+  events:
+    timestamp.get_hour($e.metadata.event_timestamp.seconds) = 13
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,83],"input":{"at":[0,105],"name":"events","node":"source"},"node":"filter","where":{"at":[23,83],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[42,77],"field":"$time"}],"at":[42,77],"call":"cast","to":"int","unit":"1s"}],"at":[23,78],"call":"cast","to":"time","unit":"1s"}],"at":[23,78],"call":"date_part","part":"hour","zone":"UTC"},"values":[{"at":[81,83],"const":13}]}}},"profile":"yaral/1"}
+
+## the hour in a zone
+rule r {
+  events:
+    timestamp.get_hour($e.metadata.event_timestamp.seconds, "America/Los_Angeles") = 5
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,105],"input":{"at":[0,127],"name":"events","node":"source"},"node":"filter","where":{"at":[23,105],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[42,77],"field":"$time"}],"at":[42,77],"call":"cast","to":"int","unit":"1s"}],"at":[23,101],"call":"cast","to":"time","unit":"1s"}],"at":[23,101],"call":"date_part","part":"hour","zone":"America/Los_Angeles"},"values":[{"at":[104,105],"const":5}]}}},"profile":"yaral/1"}
+
+## the minute
+rule r {
+  events:
+    timestamp.get_minute($e.metadata.event_timestamp.seconds) = 45
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,85],"input":{"at":[0,107],"name":"events","node":"source"},"node":"filter","where":{"at":[23,85],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[44,79],"field":"$time"}],"at":[44,79],"call":"cast","to":"int","unit":"1s"}],"at":[23,80],"call":"cast","to":"time","unit":"1s"}],"at":[23,80],"call":"date_part","part":"minute","zone":"UTC"},"values":[{"at":[83,85],"const":45}]}}},"profile":"yaral/1"}
+
+## Sunday is day one
+rule r {
+  events:
+    timestamp.get_day_of_week($e.metadata.event_timestamp.seconds) = 1
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,89],"input":{"at":[0,111],"name":"events","node":"source"},"node":"filter","where":{"at":[23,89],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"args":[{"at":[49,84],"field":"$time"}],"at":[49,84],"call":"cast","to":"int","unit":"1s"}],"at":[23,85],"call":"cast","to":"time","unit":"1s"}],"at":[23,85],"call":"date_part","part":"weekday","zone":"UTC"},{"at":[23,85],"const":7}],"at":[23,85],"call":"modulo","result":"truncate"},{"at":[23,85],"const":1}],"at":[23,85],"call":"add"},"values":[{"at":[88,89],"const":1}]}}},"profile":"yaral/1"}
+
+## Thursday is day five
+rule r {
+  events:
+    timestamp.get_day_of_week($e.metadata.event_timestamp.seconds) = 5
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,89],"input":{"at":[0,111],"name":"events","node":"source"},"node":"filter","where":{"at":[23,89],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"args":[{"at":[49,84],"field":"$time"}],"at":[49,84],"call":"cast","to":"int","unit":"1s"}],"at":[23,85],"call":"cast","to":"time","unit":"1s"}],"at":[23,85],"call":"date_part","part":"weekday","zone":"UTC"},{"at":[23,85],"const":7}],"at":[23,85],"call":"modulo","result":"truncate"},{"at":[23,85],"const":1}],"at":[23,85],"call":"add"},"values":[{"at":[88,89],"const":5}]}}},"profile":"yaral/1"}
+
+## the date
+rule r {
+  events:
+    timestamp.get_date($e.metadata.event_timestamp.seconds) = "2025-12-28"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,93],"input":{"at":[0,115],"name":"events","node":"source"},"node":"filter","where":{"at":[23,93],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[42,77],"field":"$time"}],"at":[42,77],"call":"cast","to":"int","unit":"1s"}],"at":[23,78],"call":"cast","to":"time","unit":"1s"}],"at":[23,78],"call":"format_time","format":"%Y-%m-%d","zone":"UTC"},"values":[{"at":[81,93],"const":"2025-12-28"}]}}},"profile":"yaral/1"}
+
+## before the first Sunday is week zero
+rule r {
+  events:
+    timestamp.get_week($e.metadata.event_timestamp.seconds) = 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,82],"input":{"at":[0,104],"name":"events","node":"source"},"node":"filter","where":{"at":[23,82],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"at":[42,77],"field":"$time"}],"at":[42,77],"call":"cast","to":"int","unit":"1s"}],"at":[23,78],"call":"cast","to":"time","unit":"1s"}],"at":[23,78],"call":"format_time","format":"%U","zone":"UTC"}],"at":[23,78],"call":"cast","to":"int"},"values":[{"at":[81,82],"const":0}]}}},"profile":"yaral/1"}
+
+## a Sunday late in the year
+rule r {
+  events:
+    timestamp.get_week($e.metadata.event_timestamp.seconds) = 52
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,83],"input":{"at":[0,105],"name":"events","node":"source"},"node":"filter","where":{"at":[23,83],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"at":[42,77],"field":"$time"}],"at":[42,77],"call":"cast","to":"int","unit":"1s"}],"at":[23,78],"call":"cast","to":"time","unit":"1s"}],"at":[23,78],"call":"format_time","format":"%U","zone":"UTC"}],"at":[23,78],"call":"cast","to":"int"},"values":[{"at":[81,83],"const":52}]}}},"profile":"yaral/1"}
+
+## a timestamp as text
+rule r {
+  events:
+    timestamp.get_timestamp($e.metadata.event_timestamp.seconds) = "2025-12-28 13:45:00"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,107],"input":{"at":[0,129],"name":"events","node":"source"},"node":"filter","where":{"at":[23,107],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[47,82],"field":"$time"}],"at":[47,82],"call":"cast","to":"int","unit":"1s"}],"at":[23,83],"call":"cast","to":"time","unit":"1s"}],"at":[23,83],"call":"format_time","format":"%F %T","zone":"UTC"},"values":[{"at":[86,107],"const":"2025-12-28 13:45:00"}]}}},"profile":"yaral/1"}
+
+## seconds of a text
+rule r {
+  events:
+    timestamp.as_unix_seconds($e.metadata.ingestion_labels["v"]) = 1708598580
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,96],"input":{"at":[0,118],"input":{"at":[0,118],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"v\"]",{"args":[{"args":[{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels"}],"as":"$label","at":[49,82],"call":"list_filter","where":{"at":[49,82],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[49,82],"call":"get"},"values":[{"const":"v"}]}},{"const":"value"}],"at":[49,82],"call":"get"},{"const":0}],"at":[49,82],"call":"get"},{"const":""}],"at":[49,82],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,96],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels[\"v\"]"}],"at":[23,83],"call":"parse_time","format":"%Y-%m-%d %H:%M:%S","zone":"UTC"}],"at":[23,83],"call":"cast","to":"int","unit":"1s"},"values":[{"at":[86,96],"const":1708598580}]}}},"profile":"yaral/1"}
+
+## seconds of a text in a zone
+rule r {
+  events:
+    timestamp.as_unix_seconds($e.metadata.ingestion_labels["v"], "America/New_York") = 1708616580
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,116],"input":{"at":[0,138],"input":{"at":[0,138],"name":"events","node":"source"},"node":"map","set":[["metadata.ingestion_labels[\"v\"]",{"args":[{"args":[{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels"}],"as":"$label","at":[49,82],"call":"list_filter","where":{"at":[49,82],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[49,82],"call":"get"},"values":[{"const":"v"}]}},{"const":"value"}],"at":[49,82],"call":"get"},{"const":0}],"at":[49,82],"call":"get"},{"const":""}],"at":[49,82],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,116],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[49,82],"field":"metadata.ingestion_labels[\"v\"]"}],"at":[23,103],"call":"parse_time","format":"%Y-%m-%d %H:%M:%S","zone":"America/New_York"}],"at":[23,103],"call":"cast","to":"int","unit":"1s"},"values":[{"at":[106,116],"const":1708616580}]}}},"profile":"yaral/1"}
+
+## now is after the event
+rule r {
+  events:
+    timestamp.current_seconds() - $e.metadata.event_timestamp.seconds > 3600
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,95],"input":{"at":[0,117],"name":"events","node":"source"},"node":"filter","where":{"at":[23,95],"missing":false,"op":"gt","test":{"args":[{"args":[{"run":"now"}],"at":[23,50],"call":"cast","to":"int","unit":"1s"},{"args":[{"at":[53,88],"field":"$time"}],"at":[53,88],"call":"cast","to":"int","unit":"1s"}],"at":[23,88],"call":"subtract"},"values":[{"at":[91,95],"const":3600}]}}},"profile":"yaral/1"}
+
+## now is not before the event
+rule r {
+  events:
+    timestamp.now() < $e.metadata.event_timestamp.seconds
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,76],"input":{"at":[0,98],"name":"events","node":"source"},"node":"filter","where":{"at":[23,76],"missing":false,"op":"lt","test":{"args":[{"run":"now"}],"at":[23,38],"call":"cast","to":"int","unit":"1s"},"values":[{"args":[{"at":[41,76],"field":"$time"}],"at":[41,76],"call":"cast","to":"int","unit":"1s"}]}}},"profile":"yaral/1"}
+
+## events that share a variable are joined
+rule r {
+  events:
+    $a.metadata.event_type = "A"
+    $b.metadata.event_type = "B"
+    $a.principal.hostname = $h
+    $b.principal.hostname = $h
+  match:
+    $h by 1h
+  condition:
+    $a and $b
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[149,168],"input":{"at":[0,197],"kind":"inner","left":{"at":[0,197],"input":{"at":[163,168],"input":{"at":[149,168],"input":{"at":[23,51],"input":{"at":[89,115],"input":{"at":[0,197],"input":{"at":[0,197],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[89,110],"field":"principal.hostname"},{"const":""}],"at":[89,110],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[89,110],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[149,168],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[149,168],"field":"$ph.h"},"values":[{"at":[149,168],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[163,168],"field":"$time"}],"at":[163,168],"call":"bin","origin":{"at":[163,168],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keep":[],"node":"map","set":[["a.$id",{"at":[0,197],"field":"$id"}],["a.$time",{"at":[0,197],"field":"$time"}],["a.$we",{"at":[0,197],"field":"$we"}],["a.$ws",{"at":[0,197],"field":"$ws"}],["a.metadata.event_type",{"at":[0,197],"field":"metadata.event_type"}],["a.principal.hostname",{"at":[0,197],"field":"principal.hostname"}],["$ph.h",{"at":[0,197],"field":"$ph.h"}]]},"missing_key":"same","node":"join","on":[[{"at":[0,197],"field":"$ph.h"},{"at":[0,197],"field":"$ph.h"}],[{"at":[0,197],"field":"a.$ws"},{"at":[0,197],"field":"b.$ws"}]],"right":{"at":[0,197],"input":{"at":[163,168],"input":{"at":[56,84],"input":{"at":[120,146],"input":{"at":[0,197],"input":{"at":[0,197],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[120,141],"field":"principal.hostname"},{"const":""}],"at":[120,141],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[56,78],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[56,78],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[120,141],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[56,84],"missing":false,"op":"eq","test":{"at":[56,78],"field":"metadata.event_type"},"values":[{"at":[81,84],"const":"B"}]}},"node":"map","set":[["$ws",{"args":[{"at":[163,168],"field":"$time"}],"at":[163,168],"call":"bin","origin":{"at":[163,168],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keep":[],"node":"map","set":[["b.$id",{"at":[0,197],"field":"$id"}],["b.$time",{"at":[0,197],"field":"$time"}],["b.$we",{"at":[0,197],"field":"$we"}],["b.$ws",{"at":[0,197],"field":"$ws"}],["b.metadata.event_type",{"at":[0,197],"field":"metadata.event_type"}],["b.principal.hostname",{"at":[0,197],"field":"principal.hostname"}],["$ph.h",{"at":[0,197],"field":"$ph.h"}]]}},"keys":[["h",{"at":[149,168],"field":"$ph.h"}],["window_start",{"at":[163,168],"field":"a.$ws"}],["window_end",{"args":[{"at":[163,168],"field":"a.$ws"},{"at":[163,168],"const":"1h","type":"duration"}],"at":[163,168],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## a join keeps the case
+rule r {
+  events:
+    $a.metadata.event_type = "A"
+    $b.metadata.event_type = "B"
+    $a.principal.hostname = $h
+    $b.principal.hostname = $h
+  match:
+    $h by 1h
+  condition:
+    $a and $b
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[149,168],"input":{"at":[0,197],"kind":"inner","left":{"at":[0,197],"input":{"at":[163,168],"input":{"at":[149,168],"input":{"at":[23,51],"input":{"at":[89,115],"input":{"at":[0,197],"input":{"at":[0,197],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[89,110],"field":"principal.hostname"},{"const":""}],"at":[89,110],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[89,110],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[149,168],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[149,168],"field":"$ph.h"},"values":[{"at":[149,168],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[163,168],"field":"$time"}],"at":[163,168],"call":"bin","origin":{"at":[163,168],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keep":[],"node":"map","set":[["a.$id",{"at":[0,197],"field":"$id"}],["a.$time",{"at":[0,197],"field":"$time"}],["a.$we",{"at":[0,197],"field":"$we"}],["a.$ws",{"at":[0,197],"field":"$ws"}],["a.metadata.event_type",{"at":[0,197],"field":"metadata.event_type"}],["a.principal.hostname",{"at":[0,197],"field":"principal.hostname"}],["$ph.h",{"at":[0,197],"field":"$ph.h"}]]},"missing_key":"same","node":"join","on":[[{"at":[0,197],"field":"$ph.h"},{"at":[0,197],"field":"$ph.h"}],[{"at":[0,197],"field":"a.$ws"},{"at":[0,197],"field":"b.$ws"}]],"right":{"at":[0,197],"input":{"at":[163,168],"input":{"at":[56,84],"input":{"at":[120,146],"input":{"at":[0,197],"input":{"at":[0,197],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[120,141],"field":"principal.hostname"},{"const":""}],"at":[120,141],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[56,78],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[56,78],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[120,141],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[56,84],"missing":false,"op":"eq","test":{"at":[56,78],"field":"metadata.event_type"},"values":[{"at":[81,84],"const":"B"}]}},"node":"map","set":[["$ws",{"args":[{"at":[163,168],"field":"$time"}],"at":[163,168],"call":"bin","origin":{"at":[163,168],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keep":[],"node":"map","set":[["b.$id",{"at":[0,197],"field":"$id"}],["b.$time",{"at":[0,197],"field":"$time"}],["b.$we",{"at":[0,197],"field":"$we"}],["b.$ws",{"at":[0,197],"field":"$ws"}],["b.metadata.event_type",{"at":[0,197],"field":"metadata.event_type"}],["b.principal.hostname",{"at":[0,197],"field":"principal.hostname"}],["$ph.h",{"at":[0,197],"field":"$ph.h"}]]}},"keys":[["h",{"at":[149,168],"field":"$ph.h"}],["window_start",{"at":[163,168],"field":"a.$ws"}],["window_end",{"args":[{"at":[163,168],"field":"a.$ws"},{"at":[163,168],"const":"1h","type":"duration"}],"at":[163,168],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## an empty join variable gives nothing
+rule r {
+  events:
+    $a.metadata.event_type = "A"
+    $b.metadata.event_type = "B"
+    $a.principal.hostname = $h
+    $b.principal.hostname = $h
+  match:
+    $h by 1h
+  condition:
+    $a and $b
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[149,168],"input":{"at":[0,197],"kind":"inner","left":{"at":[0,197],"input":{"at":[163,168],"input":{"at":[149,168],"input":{"at":[23,51],"input":{"at":[89,115],"input":{"at":[0,197],"input":{"at":[0,197],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[89,110],"field":"principal.hostname"},{"const":""}],"at":[89,110],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[89,110],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[149,168],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[149,168],"field":"$ph.h"},"values":[{"at":[149,168],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[163,168],"field":"$time"}],"at":[163,168],"call":"bin","origin":{"at":[163,168],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keep":[],"node":"map","set":[["a.$id",{"at":[0,197],"field":"$id"}],["a.$time",{"at":[0,197],"field":"$time"}],["a.$we",{"at":[0,197],"field":"$we"}],["a.$ws",{"at":[0,197],"field":"$ws"}],["a.metadata.event_type",{"at":[0,197],"field":"metadata.event_type"}],["a.principal.hostname",{"at":[0,197],"field":"principal.hostname"}],["$ph.h",{"at":[0,197],"field":"$ph.h"}]]},"missing_key":"same","node":"join","on":[[{"at":[0,197],"field":"$ph.h"},{"at":[0,197],"field":"$ph.h"}],[{"at":[0,197],"field":"a.$ws"},{"at":[0,197],"field":"b.$ws"}]],"right":{"at":[0,197],"input":{"at":[163,168],"input":{"at":[56,84],"input":{"at":[120,146],"input":{"at":[0,197],"input":{"at":[0,197],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[120,141],"field":"principal.hostname"},{"const":""}],"at":[120,141],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[56,78],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[56,78],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[120,141],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[56,84],"missing":false,"op":"eq","test":{"at":[56,78],"field":"metadata.event_type"},"values":[{"at":[81,84],"const":"B"}]}},"node":"map","set":[["$ws",{"args":[{"at":[163,168],"field":"$time"}],"at":[163,168],"call":"bin","origin":{"at":[163,168],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keep":[],"node":"map","set":[["b.$id",{"at":[0,197],"field":"$id"}],["b.$time",{"at":[0,197],"field":"$time"}],["b.$we",{"at":[0,197],"field":"$we"}],["b.$ws",{"at":[0,197],"field":"$ws"}],["b.metadata.event_type",{"at":[0,197],"field":"metadata.event_type"}],["b.principal.hostname",{"at":[0,197],"field":"principal.hostname"}],["$ph.h",{"at":[0,197],"field":"$ph.h"}]]}},"keys":[["h",{"at":[149,168],"field":"$ph.h"}],["window_start",{"at":[163,168],"field":"a.$ws"}],["window_end",{"args":[{"at":[163,168],"field":"a.$ws"},{"at":[163,168],"const":"1h","type":"duration"}],"at":[163,168],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## an event that must be absent
+rule r {
+  events:
+    $a.metadata.event_type = "A"
+    $b.metadata.event_type = "B"
+    $a.principal.hostname = $h
+    $b.principal.hostname = $h
+  match:
+    $h by 1h
+  condition:
+    $a and !$b
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,198],"drop":["$count.b"],"input":{"at":[186,196],"input":{"aggs":[{"agg":"distinct","at":[194,196],"name":"$count.b","of":{"at":[194,196],"field":"b.$id"}}],"at":[149,168],"input":{"at":[0,198],"input":{"at":[0,198],"kind":"left","left":{"at":[0,198],"input":{"at":[163,168],"input":{"at":[149,168],"input":{"at":[23,51],"input":{"at":[89,115],"input":{"at":[0,198],"input":{"at":[0,198],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[89,110],"field":"principal.hostname"},{"const":""}],"at":[89,110],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[89,110],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[149,168],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[149,168],"field":"$ph.h"},"values":[{"at":[149,168],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[163,168],"field":"$time"}],"at":[163,168],"call":"bin","origin":{"at":[163,168],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keep":[],"node":"map","set":[["a.$id",{"at":[0,198],"field":"$id"}],["a.$time",{"at":[0,198],"field":"$time"}],["a.$we",{"at":[0,198],"field":"$we"}],["a.$ws",{"at":[0,198],"field":"$ws"}],["a.metadata.event_type",{"at":[0,198],"field":"metadata.event_type"}],["a.principal.hostname",{"at":[0,198],"field":"principal.hostname"}],["$ph.h",{"at":[0,198],"field":"$ph.h"}]]},"missing_key":"same","node":"join","on":[[{"at":[0,198],"field":"$ph.h"},{"at":[0,198],"field":"$ph.h"}],[{"at":[0,198],"field":"a.$ws"},{"at":[0,198],"field":"b.$ws"}]],"right":{"at":[0,198],"input":{"at":[163,168],"input":{"at":[56,84],"input":{"at":[120,146],"input":{"at":[0,198],"input":{"at":[0,198],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[120,141],"field":"principal.hostname"},{"const":""}],"at":[120,141],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[56,78],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[56,78],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[120,141],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[56,84],"missing":false,"op":"eq","test":{"at":[56,78],"field":"metadata.event_type"},"values":[{"at":[81,84],"const":"B"}]}},"node":"map","set":[["$ws",{"args":[{"at":[163,168],"field":"$time"}],"at":[163,168],"call":"bin","origin":{"at":[163,168],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keep":[],"node":"map","set":[["b.$id",{"at":[0,198],"field":"$id"}],["b.$time",{"at":[0,198],"field":"$time"}],["b.$we",{"at":[0,198],"field":"$we"}],["b.$ws",{"at":[0,198],"field":"$ws"}],["b.metadata.event_type",{"at":[0,198],"field":"metadata.event_type"}],["b.principal.hostname",{"at":[0,198],"field":"principal.hostname"}],["$ph.h",{"at":[0,198],"field":"$ph.h"}]]}},"node":"map","set":[["b.principal.hostname",{"args":[{"at":[0,198],"field":"b.principal.hostname"},{"at":[0,198],"const":""}],"at":[0,198],"call":"coalesce"}],["b.metadata.event_type",{"args":[{"at":[0,198],"field":"b.metadata.event_type"},{"at":[0,198],"const":"EVENTTYPE_UNSPECIFIED"}],"at":[0,198],"call":"coalesce"}]]},"keys":[["h",{"at":[149,168],"field":"$ph.h"}],["window_start",{"at":[163,168],"field":"a.$ws"}],["window_end",{"args":[{"at":[163,168],"field":"a.$ws"},{"at":[163,168],"const":"1h","type":"duration"}],"at":[163,168],"call":"add"}]],"missing_key":"same","node":"group"},"node":"filter","where":{"all":[{"at":[186,188],"lit":true},{"at":[193,196],"missing":false,"op":"eq","test":{"at":[194,196],"field":"$count.b"},"values":[{"at":[193,196],"const":0}]}],"at":[186,196]}},"node":"map","set":[]}},"profile":"yaral/1"}
+
+## one event of two copies counts once
+rule r {
+  events:
+    $e.principal.hostname = $h
+    $e.principal.ip != ""
+  match:
+    $h by 1h
+  condition:
+    #e > 1
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,123],"drop":["$count.e"],"input":{"at":[115,121],"input":{"aggs":[{"agg":"distinct","at":[115,117],"name":"$count.e","of":{"at":[115,117],"field":"$id"}}],"at":[78,97],"input":{"at":[92,97],"input":{"at":[78,97],"input":{"at":[54,75],"input":{"at":[23,49],"input":{"at":[0,123],"input":{"at":[0,123],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,123],"input":{"at":[0,123],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}],["principal.ip",{"args":[{"at":[54,69],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[54,69],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[54,69],"field":"$element.principal.ip"},{"const":""}],"at":[54,69],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[23,44],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[54,75],"missing":false,"negated":true,"op":"eq","test":{"at":[54,69],"field":"$element.principal.ip"},"values":[{"at":[73,75],"const":""}]}},"node":"filter","where":{"at":[78,97],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[78,97],"field":"$ph.h"},"values":[{"at":[78,97],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[92,97],"field":"$time"}],"at":[92,97],"call":"bin","origin":{"at":[92,97],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["h",{"at":[78,97],"field":"$ph.h"}],["window_start",{"at":[92,97],"field":"$ws"}],["window_end",{"args":[{"at":[92,97],"field":"$ws"},{"at":[92,97],"const":"1h","type":"duration"}],"at":[92,97],"call":"add"}]],"missing_key":"same","node":"group"},"node":"filter","where":{"at":[115,121],"missing":false,"op":"gt","test":{"at":[115,117],"field":"$count.e"},"values":[{"at":[120,121],"const":1}]}},"node":"map","set":[]}},"profile":"yaral/1"}
+
+## a zero match value is dropped
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $host = $e.principal.hostname
+  match:
+    $host by 1h
+  outcome:
+    $n = count($e.metadata.id)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[131,152],"name":"n","of":{"at":[137,151],"field":"$id"}}],"at":[88,110],"input":{"at":[105,110],"input":{"at":[88,110],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,174],"input":{"at":[0,174],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[64,85],"field":"principal.hostname"},{"const":""}],"at":[64,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.host",{"at":[64,85],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,110],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,110],"field":"$ph.host"},"values":[{"at":[88,110],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[105,110],"field":"$time"}],"at":[105,110],"call":"bin","origin":{"at":[105,110],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["host",{"at":[88,110],"field":"$ph.host"}],["window_start",{"at":[105,110],"field":"$ws"}],["window_end",{"args":[{"at":[105,110],"field":"$ws"},{"at":[105,110],"const":"1h","type":"duration"}],"at":[105,110],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## allow_zero_values keeps it
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $host = $e.principal.hostname
+  match:
+    $host by 1h
+  outcome:
+    $n = count($e.metadata.id)
+  condition:
+    $e
+  options:
+    allow_zero_values = true
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[131,152],"name":"n","of":{"at":[137,151],"field":"$id"}}],"at":[88,110],"input":{"at":[105,110],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,214],"input":{"at":[0,214],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[64,85],"field":"principal.hostname"},{"const":""}],"at":[64,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.host",{"at":[64,85],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"map","set":[["$ws",{"args":[{"at":[105,110],"field":"$time"}],"at":[105,110],"call":"bin","origin":{"at":[105,110],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["host",{"at":[88,110],"field":"$ph.host"}],["window_start",{"at":[105,110],"field":"$ws"}],["window_end",{"args":[{"at":[105,110],"field":"$ws"},{"at":[105,110],"const":"1h","type":"duration"}],"at":[105,110],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## a value a function made is not dropped
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $host = strings.to_lower($e.principal.hostname)
+  match:
+    $host by 1h
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[106,128],"input":{"at":[123,128],"input":{"at":[23,51],"input":{"at":[56,103],"input":{"at":[0,150],"input":{"at":[0,150],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[81,102],"field":"principal.hostname"},{"const":""}],"at":[81,102],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.host",{"args":[{"at":[81,102],"field":"principal.hostname"}],"at":[64,103],"call":"lower","case":{"id":"yaral:case_folding","open":["ascii","simple"],"reason":"No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."}}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"map","set":[["$ws",{"args":[{"at":[123,128],"field":"$time"}],"at":[123,128],"call":"bin","origin":{"at":[123,128],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["host",{"at":[106,128],"field":"$ph.host"}],["window_start",{"at":[123,128],"field":"$ws"}],["window_end",{"args":[{"at":[123,128],"field":"$ws"},{"at":[123,128],"const":"1h","type":"duration"}],"at":[123,128],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## a tumbling window starts where the last ends
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $host = $e.principal.hostname
+  match:
+    $host by 1h
+  outcome:
+    $n = count($e.metadata.id)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[131,152],"name":"n","of":{"at":[137,151],"field":"$id"}}],"at":[88,110],"input":{"at":[105,110],"input":{"at":[88,110],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,174],"input":{"at":[0,174],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[64,85],"field":"principal.hostname"},{"const":""}],"at":[64,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.host",{"at":[64,85],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,110],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,110],"field":"$ph.host"},"values":[{"at":[88,110],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[105,110],"field":"$time"}],"at":[105,110],"call":"bin","origin":{"at":[105,110],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["host",{"at":[88,110],"field":"$ph.host"}],["window_start",{"at":[105,110],"field":"$ws"}],["window_end",{"args":[{"at":[105,110],"field":"$ws"},{"at":[105,110],"const":"1h","type":"duration"}],"at":[105,110],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## each element of a repeated field is a group
+rule r {
+  events:
+    $ip = $e.principal.ip
+    net.ip_in_range_cidr($ip, "192.0.0.0/8")
+  match:
+    $ip by 1h
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[92,112],"input":{"at":[107,112],"input":{"at":[92,112],"input":{"at":[49,89],"input":{"at":[23,44],"input":{"at":[0,134],"input":{"at":[0,134],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,134],"input":{"at":[0,134],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[29,44],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[29,44],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[29,44],"field":"$element.principal.ip"},{"const":""}],"at":[29,44],"call":"coalesce"}]]},"node":"map","set":[["$ph.ip",{"at":[29,44],"field":"$element.principal.ip"}]]},"node":"filter","where":{"at":[49,89],"missing":false,"op":"cidr","test":{"at":[70,73],"field":"$ph.ip"},"values":[{"at":[75,88],"const":"192.0.0.0/8"}]}},"node":"filter","where":{"at":[92,112],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[92,112],"field":"$ph.ip"},"values":[{"at":[92,112],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[107,112],"field":"$time"}],"at":[107,112],"call":"bin","origin":{"at":[107,112],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["ip",{"at":[92,112],"field":"$ph.ip"}],["window_start",{"at":[107,112],"field":"$ws"}],["window_end",{"args":[{"at":[107,112],"field":"$ws"},{"at":[107,112],"const":"1h","type":"duration"}],"at":[107,112],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## sum, min, max and avg count an absent number as zero
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $s = sum($e.network.sent_bytes)
+    $lo = min($e.network.sent_bytes)
+    $hi = max($e.network.sent_bytes)
+    $mean = avg($e.network.sent_bytes)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"sum","at":[128,154],"name":"s","of":{"at":[132,153],"field":"network.sent_bytes"}},{"agg":"min","at":[165,191],"name":"lo","of":{"at":[169,190],"field":"network.sent_bytes"}},{"agg":"max","at":[202,228],"name":"hi","of":{"at":[206,227],"field":"network.sent_bytes"}},{"agg":"avg","at":[241,267],"name":"mean","of":{"at":[245,266],"field":"network.sent_bytes"}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,289],"input":{"at":[0,289],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[132,153],"field":"network.sent_bytes"},{"const":0}],"at":[132,153],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## count counts repeats and the distinct ones do not
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $n = count($e.principal.hostname)
+    $d = count_distinct($e.principal.hostname)
+    $set = array_distinct($e.principal.asset_id)
+    $all = array($e.principal.hostname)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[128,156],"name":"n","of":{"at":[134,155],"field":"principal.hostname"}},{"agg":"distinct","at":[166,203],"name":"d","of":{"at":[181,202],"field":"principal.hostname"}},{"agg":"set","at":[215,252],"max":{"from":"engine","value":25},"name":"set","of":{"at":[230,251],"field":"principal.asset_id"}},{"agg":"list","at":[264,292],"max":{"from":"engine","value":25},"name":"all","of":{"at":[270,291],"field":"principal.hostname"}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,314],"input":{"at":[0,314],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["principal.hostname",{"args":[{"at":[134,155],"field":"principal.hostname"},{"const":""}],"at":[134,155],"call":"coalesce"}],["principal.asset_id",{"args":[{"at":[230,251],"field":"principal.asset_id"},{"const":""}],"at":[230,251],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## if gives zero without an else
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $r = max(if($e.principal.hostname = "x", 10))
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"max","at":[128,168],"name":"r","of":{"at":[132,167],"choose":[[{"at":[135,162],"missing":false,"op":"eq","test":{"at":[135,156],"field":"principal.hostname"},"values":[{"at":[159,162],"const":"x"}]},{"at":[164,166],"const":10}]],"else":{"at":[132,167],"const":0}}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,190],"input":{"at":[0,190],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["principal.hostname",{"args":[{"at":[135,156],"field":"principal.hostname"},{"const":""}],"at":[135,156],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## if takes the branch that holds
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $r = max(if($e.principal.hostname = "x", 10, 5))
+    $q = sum(if($e.principal.hostname = "x", 10, 5))
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"max","at":[128,171],"name":"r","of":{"at":[132,170],"choose":[[{"at":[135,162],"missing":false,"op":"eq","test":{"at":[135,156],"field":"principal.hostname"},"values":[{"at":[159,162],"const":"x"}]},{"at":[164,166],"const":10}]],"else":{"at":[168,169],"const":5}}},{"agg":"sum","at":[181,224],"name":"q","of":{"at":[185,223],"choose":[[{"at":[188,215],"missing":false,"op":"eq","test":{"at":[188,209],"field":"principal.hostname"},"values":[{"at":[212,215],"const":"x"}]},{"at":[217,219],"const":10}]],"else":{"at":[221,222],"const":5}}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,246],"input":{"at":[0,246],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["principal.hostname",{"args":[{"at":[135,156],"field":"principal.hostname"},{"const":""}],"at":[135,156],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## arithmetic on an aggregate
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $r = max($e.network.sent_bytes + 1)
+    $half = sum($e.network.sent_bytes) / 2
+    $rest = max($e.network.sent_bytes) % 4
+    $twice = sum($e.network.sent_bytes) * 2 - 1
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[249,292],"input":{"at":[206,244],"input":{"at":[163,201],"input":{"aggs":[{"agg":"max","at":[128,158],"name":"r","of":{"args":[{"at":[132,153],"field":"network.sent_bytes"},{"at":[156,157],"const":1}],"at":[132,157],"call":"add"}},{"agg":"sum","at":[171,197],"name":"$agg.1","of":{"at":[175,196],"field":"network.sent_bytes"}},{"agg":"max","at":[214,240],"name":"$agg.2","of":{"at":[218,239],"field":"network.sent_bytes"}},{"agg":"sum","at":[258,284],"name":"$agg.3","of":{"at":[262,283],"field":"network.sent_bytes"}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,314],"input":{"at":[0,314],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[132,153],"field":"network.sent_bytes"},{"const":0}],"at":[132,153],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"},"node":"map","set":[["half",{"args":[{"at":[171,197],"field":"$agg.1"},{"at":[200,201],"const":2}],"at":[171,201],"call":"divide","result":"real"}]]},"node":"map","set":[["rest",{"args":[{"at":[214,240],"field":"$agg.2"},{"at":[243,244],"const":4}],"at":[214,244],"call":"modulo","result":"truncate"}]]},"node":"map","set":[["twice",{"args":[{"args":[{"at":[258,284],"field":"$agg.3"},{"at":[287,288],"const":2}],"at":[258,288],"call":"multiply"},{"at":[291,292],"const":1}],"at":[258,292],"call":"subtract"}]]}},"profile":"yaral/1"}
+
+## first and last by another value
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $first = window.first($e.metadata.event_timestamp.seconds, $e.network.sent_bytes)
+    $last = window.last($e.metadata.event_timestamp.seconds, $e.network.sent_bytes)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"first","at":[132,204],"name":"first","of":{"at":[182,203],"field":"network.sent_bytes"},"order":[{"by":{"args":[{"at":[145,180],"field":"$time"}],"at":[145,180],"call":"cast","to":"int","unit":"1s"},"dir":"asc","missing":"last"}]},{"agg":"last","at":[217,288],"name":"last","of":{"at":[266,287],"field":"network.sent_bytes"},"order":[{"by":{"args":[{"at":[229,264],"field":"$time"}],"at":[229,264],"call":"cast","to":"int","unit":"1s"},"dir":"asc","missing":"last"}]}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,310],"input":{"at":[0,310],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[182,203],"field":"network.sent_bytes"},{"const":0}],"at":[182,203],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## the earliest and latest times
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $lo = earliest($e.metadata.event_timestamp)
+    $hi = latest($e.metadata.event_timestamp)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"min","at":[129,166],"name":"lo","of":{"at":[138,165],"field":"$time"}},{"agg":"max","at":[177,212],"name":"hi","of":{"at":[184,211],"field":"$time"}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,234],"input":{"at":[0,234],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## deviation and variance of a sample
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $d = window.stddev($e.network.sent_bytes)
+    $v = window.variance($e.network.sent_bytes)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"stdev","at":[128,164],"name":"d","of":{"at":[142,163],"field":"network.sent_bytes"},"one":{"id":"yaral:stdev_one","open":["missing",0],"reason":"No page says what the deviation of a single value is."},"over":"sample"},{"agg":"variance","at":[174,212],"name":"v","of":{"at":[190,211],"field":"network.sent_bytes"},"one":{"id":"yaral:stdev_one","open":["missing",0],"reason":"No page says what the deviation of a single value is."},"over":"sample"}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,234],"input":{"at":[0,234],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[142,163],"field":"network.sent_bytes"},{"const":0}],"at":[142,163],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## stddev
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $d = stddev($e.network.sent_bytes)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"stdev","at":[128,157],"name":"d","of":{"at":[135,156],"field":"network.sent_bytes"},"one":{"id":"yaral:stdev_one","open":["missing",0],"reason":"No page says what the deviation of a single value is."},"over":{"id":"yaral:stdev_over","open":["sample","population"],"reason":"The examples of `window.stddev` are a sample's; no page says what `stddev` computes."}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,179],"input":{"at":[0,179],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[135,156],"field":"network.sent_bytes"},{"const":0}],"at":[135,156],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## the median counts zeros
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $m = window.median($e.network.sent_bytes)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[123,164],"input":{"aggs":[{"agg":"percentile","at":[128,164],"method":"nearest","name":"$agg.0","of":{"at":[142,163],"field":"network.sent_bytes"},"p":50},{"agg":"percentile","at":[128,164],"method":"nearest","name":"$agg.1","of":{"at":[142,163],"field":"network.sent_bytes"},"p":50.000001}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,186],"input":{"at":[0,186],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[142,163],"field":"network.sent_bytes"},{"const":0}],"at":[142,163],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"},"node":"map","set":[["m",{"at":[128,164],"id":"yaral:median_pick","open":[{"at":[128,164],"field":"$agg.0"},{"at":[128,164],"field":"$agg.1"}],"reason":"Of two middle values `window.median` picks one, and the engine chooses which."}]]}},"profile":"yaral/1"}
+
+## the median without zeros
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $m = window.median($e.network.sent_bytes, true)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[123,170],"input":{"aggs":[{"agg":"percentile","at":[128,170],"method":"nearest","name":"$agg.0","of":{"at":[142,163],"field":"network.sent_bytes"},"p":50,"where":{"at":[128,170],"missing":false,"negated":true,"op":"eq","test":{"at":[142,163],"field":"network.sent_bytes"},"values":[{"at":[128,170],"const":0}]}},{"agg":"percentile","at":[128,170],"method":"nearest","name":"$agg.1","of":{"at":[142,163],"field":"network.sent_bytes"},"p":50.000001,"where":{"at":[128,170],"missing":false,"negated":true,"op":"eq","test":{"at":[142,163],"field":"network.sent_bytes"},"values":[{"at":[128,170],"const":0}]}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,192],"input":{"at":[0,192],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[142,163],"field":"network.sent_bytes"},{"const":0}],"at":[142,163],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"},"node":"map","set":[["m",{"args":[{"at":[128,170],"id":"yaral:median_pick","open":[{"at":[128,170],"field":"$agg.0"},{"at":[128,170],"field":"$agg.1"}],"reason":"Of two middle values `window.median` picks one, and the engine chooses which."},{"at":[128,170],"const":0}],"at":[128,170],"call":"coalesce"}]]}},"profile":"yaral/1"}
+
+## the median of zeros alone
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $m = window.median($e.network.sent_bytes, true)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[123,170],"input":{"aggs":[{"agg":"percentile","at":[128,170],"method":"nearest","name":"$agg.0","of":{"at":[142,163],"field":"network.sent_bytes"},"p":50,"where":{"at":[128,170],"missing":false,"negated":true,"op":"eq","test":{"at":[142,163],"field":"network.sent_bytes"},"values":[{"at":[128,170],"const":0}]}},{"agg":"percentile","at":[128,170],"method":"nearest","name":"$agg.1","of":{"at":[142,163],"field":"network.sent_bytes"},"p":50.000001,"where":{"at":[128,170],"missing":false,"negated":true,"op":"eq","test":{"at":[142,163],"field":"network.sent_bytes"},"values":[{"at":[128,170],"const":0}]}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,192],"input":{"at":[0,192],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[142,163],"field":"network.sent_bytes"},{"const":0}],"at":[142,163],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"},"node":"map","set":[["m",{"args":[{"at":[128,170],"id":"yaral:median_pick","open":[{"at":[128,170],"field":"$agg.0"},{"at":[128,170],"field":"$agg.1"}],"reason":"Of two middle values `window.median` picks one, and the engine chooses which."},{"at":[128,170],"const":0}],"at":[128,170],"call":"coalesce"}]]}},"profile":"yaral/1"}
+
+## the average
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $m = window.avg($e.network.sent_bytes)
+    $z = window.avg($e.network.sent_bytes, true)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"avg","at":[128,161],"name":"m","of":{"at":[139,160],"field":"network.sent_bytes"}},{"agg":"avg","at":[171,210],"name":"z","of":{"at":[182,203],"field":"network.sent_bytes"},"where":{"at":[171,210],"missing":false,"negated":true,"op":"eq","test":{"at":[182,203],"field":"network.sent_bytes"},"values":[{"at":[171,210],"const":0}]}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,232],"input":{"at":[0,232],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[139,160],"field":"network.sent_bytes"},{"const":0}],"at":[139,160],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## the greatest of the values
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $m = arrays.max(array($e.network.sent_bytes))
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[123,168],"input":{"aggs":[{"agg":"list","at":[139,167],"max":{"from":"engine","value":25},"name":"$agg.0","of":{"at":[145,166],"field":"network.sent_bytes"}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,190],"input":{"at":[0,190],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[145,166],"field":"network.sent_bytes"},{"const":0}],"at":[145,166],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"},"node":"map","set":[["m",{"args":[{"args":[{"args":[{"at":[139,167],"field":"$agg.0"}],"call":"list_sort"},{"const":-1}],"call":"get"},{"const":0}],"at":[128,168],"call":"coalesce"}]]}},"profile":"yaral/1"}
+
+## the smallest of the values
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $u = $e.principal.user.userid
+  match:
+    $u by 1h
+  outcome:
+    $m = arrays.min(array($e.network.sent_bytes))
+    $z = arrays.min(array($e.network.sent_bytes), true)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[173,224],"input":{"at":[123,168],"input":{"aggs":[{"agg":"list","at":[139,167],"max":{"from":"engine","value":25},"name":"$agg.0","of":{"at":[145,166],"field":"network.sent_bytes"}},{"agg":"list","at":[189,217],"max":{"from":"engine","value":25},"name":"$agg.1","of":{"at":[195,216],"field":"network.sent_bytes"}}],"at":[88,107],"input":{"at":[102,107],"input":{"at":[88,107],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,246],"input":{"at":[0,246],"name":"events","node":"source"},"node":"map","set":[["principal.user.userid",{"args":[{"at":[61,85],"field":"principal.user.userid"},{"const":""}],"at":[61,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[145,166],"field":"network.sent_bytes"},{"const":0}],"at":[145,166],"call":"coalesce"}]]},"node":"map","set":[["$ph.u",{"at":[61,85],"field":"principal.user.userid"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,107],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,107],"field":"$ph.u"},"values":[{"at":[88,107],"const":""}]}},"node":"map","set":[["$ws",{"args":[{"at":[102,107],"field":"$time"}],"at":[102,107],"call":"bin","origin":{"at":[102,107],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:tumbling_origin","open":"any","reason":"No page says where the grid of tumbling windows starts."},"width":"1h"}]]},"keys":[["u",{"at":[88,107],"field":"$ph.u"}],["window_start",{"at":[102,107],"field":"$ws"}],["window_end",{"args":[{"at":[102,107],"field":"$ws"},{"at":[102,107],"const":"1h","type":"duration"}],"at":[102,107],"call":"add"}]],"missing_key":"same","node":"group"},"node":"map","set":[["m",{"args":[{"args":[{"args":[{"at":[139,167],"field":"$agg.0"}],"at":[128,168],"call":"list_sort"},{"at":[128,168],"const":0}],"at":[128,168],"call":"get"},{"at":[128,168],"const":0}],"at":[128,168],"call":"coalesce"}]]},"node":"map","set":[["z",{"args":[{"args":[{"args":[{"args":[{"at":[189,217],"field":"$agg.1"}],"as":"$x","at":[178,224],"call":"list_filter","where":{"at":[178,224],"missing":false,"negated":true,"op":"eq","test":{"at":[178,224],"element":"$x"},"values":[{"at":[178,224],"const":0}]}}],"at":[178,224],"call":"list_sort"},{"at":[178,224],"const":0}],"at":[178,224],"call":"get"},{"at":[178,224],"const":0}],"at":[178,224],"call":"coalesce"}]]}},"profile":"yaral/1"}
+
+## after the pivot
+rule r {
+  events:
+    $a.metadata.event_type = "A"
+    $b.metadata.event_type = "B"
+    $a.principal.hostname = $h
+    $b.principal.hostname = $h
+  match:
+    $h over 10m after $a
+  condition:
+    $a and $b
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[149,180],"input":{"at":[0,209],"kind":"inner","left":{"at":[0,209],"input":{"at":[149,180],"input":{"at":[23,51],"input":{"at":[89,115],"input":{"at":[0,209],"input":{"at":[0,209],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[89,110],"field":"principal.hostname"},{"const":""}],"at":[89,110],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[89,110],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[149,180],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[149,180],"field":"$ph.h"},"values":[{"at":[149,180],"const":""}]}},"keep":[],"node":"map","set":[["a.$id",{"at":[0,209],"field":"$id"}],["a.$time",{"at":[0,209],"field":"$time"}],["a.$we",{"at":[0,209],"field":"$we"}],["a.$ws",{"at":[0,209],"field":"$ws"}],["a.metadata.event_type",{"at":[0,209],"field":"metadata.event_type"}],["a.principal.hostname",{"at":[0,209],"field":"principal.hostname"}],["$ph.h",{"at":[0,209],"field":"$ph.h"}]]},"missing_key":"same","node":"join","on":[[{"at":[0,209],"field":"$ph.h"},{"at":[0,209],"field":"$ph.h"}]],"right":{"at":[0,209],"input":{"at":[56,84],"input":{"at":[120,146],"input":{"at":[0,209],"input":{"at":[0,209],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[120,141],"field":"principal.hostname"},{"const":""}],"at":[120,141],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[56,78],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[56,78],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[120,141],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[56,84],"missing":false,"op":"eq","test":{"at":[56,78],"field":"metadata.event_type"},"values":[{"at":[81,84],"const":"B"}]}},"keep":[],"node":"map","set":[["b.$id",{"at":[0,209],"field":"$id"}],["b.$time",{"at":[0,209],"field":"$time"}],["b.$we",{"at":[0,209],"field":"$we"}],["b.$ws",{"at":[0,209],"field":"$ws"}],["b.metadata.event_type",{"at":[0,209],"field":"metadata.event_type"}],["b.principal.hostname",{"at":[0,209],"field":"principal.hostname"}],["$ph.h",{"at":[0,209],"field":"$ph.h"}]]},"where":{"at":[163,180],"id":"yaral:window_edges","open":[{"all":[{"at":[163,180],"missing":false,"op":"ge","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"at":[163,180],"field":"a.$time","of":"left"}]},{"at":[163,180],"missing":false,"op":"le","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,180],"field":"a.$time","of":"left"},{"at":[163,180],"const":"10m","type":"duration"}],"at":[163,180],"call":"add"}]}],"at":[163,180]},{"all":[{"at":[163,180],"missing":false,"op":"ge","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"at":[163,180],"field":"a.$time","of":"left"}]},{"at":[163,180],"missing":false,"op":"lt","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,180],"field":"a.$time","of":"left"},{"at":[163,180],"const":"10m","type":"duration"}],"at":[163,180],"call":"add"}]}],"at":[163,180]}],"reason":"No page says whether an event exactly at the end of a sliding window is inside it."}},"keys":[["h",{"at":[149,180],"field":"$ph.h"}],["$pivot",{"at":[163,180],"field":"a.$id"}],["window_start",{"at":[163,180],"field":"a.$time"}],["window_end",{"args":[{"at":[163,180],"field":"a.$time"},{"at":[163,180],"const":"10m","type":"duration"}],"at":[163,180],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## not before an after pivot
+rule r {
+  events:
+    $a.metadata.event_type = "A"
+    $b.metadata.event_type = "B"
+    $a.principal.hostname = $h
+    $b.principal.hostname = $h
+  match:
+    $h over 10m after $a
+  condition:
+    $a and $b
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[149,180],"input":{"at":[0,209],"kind":"inner","left":{"at":[0,209],"input":{"at":[149,180],"input":{"at":[23,51],"input":{"at":[89,115],"input":{"at":[0,209],"input":{"at":[0,209],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[89,110],"field":"principal.hostname"},{"const":""}],"at":[89,110],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[89,110],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[149,180],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[149,180],"field":"$ph.h"},"values":[{"at":[149,180],"const":""}]}},"keep":[],"node":"map","set":[["a.$id",{"at":[0,209],"field":"$id"}],["a.$time",{"at":[0,209],"field":"$time"}],["a.$we",{"at":[0,209],"field":"$we"}],["a.$ws",{"at":[0,209],"field":"$ws"}],["a.metadata.event_type",{"at":[0,209],"field":"metadata.event_type"}],["a.principal.hostname",{"at":[0,209],"field":"principal.hostname"}],["$ph.h",{"at":[0,209],"field":"$ph.h"}]]},"missing_key":"same","node":"join","on":[[{"at":[0,209],"field":"$ph.h"},{"at":[0,209],"field":"$ph.h"}]],"right":{"at":[0,209],"input":{"at":[56,84],"input":{"at":[120,146],"input":{"at":[0,209],"input":{"at":[0,209],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[120,141],"field":"principal.hostname"},{"const":""}],"at":[120,141],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[56,78],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[56,78],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[120,141],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[56,84],"missing":false,"op":"eq","test":{"at":[56,78],"field":"metadata.event_type"},"values":[{"at":[81,84],"const":"B"}]}},"keep":[],"node":"map","set":[["b.$id",{"at":[0,209],"field":"$id"}],["b.$time",{"at":[0,209],"field":"$time"}],["b.$we",{"at":[0,209],"field":"$we"}],["b.$ws",{"at":[0,209],"field":"$ws"}],["b.metadata.event_type",{"at":[0,209],"field":"metadata.event_type"}],["b.principal.hostname",{"at":[0,209],"field":"principal.hostname"}],["$ph.h",{"at":[0,209],"field":"$ph.h"}]]},"where":{"at":[163,180],"id":"yaral:window_edges","open":[{"all":[{"at":[163,180],"missing":false,"op":"ge","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"at":[163,180],"field":"a.$time","of":"left"}]},{"at":[163,180],"missing":false,"op":"le","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,180],"field":"a.$time","of":"left"},{"at":[163,180],"const":"10m","type":"duration"}],"at":[163,180],"call":"add"}]}],"at":[163,180]},{"all":[{"at":[163,180],"missing":false,"op":"ge","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"at":[163,180],"field":"a.$time","of":"left"}]},{"at":[163,180],"missing":false,"op":"lt","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,180],"field":"a.$time","of":"left"},{"at":[163,180],"const":"10m","type":"duration"}],"at":[163,180],"call":"add"}]}],"at":[163,180]}],"reason":"No page says whether an event exactly at the end of a sliding window is inside it."}},"keys":[["h",{"at":[149,180],"field":"$ph.h"}],["$pivot",{"at":[163,180],"field":"a.$id"}],["window_start",{"at":[163,180],"field":"a.$time"}],["window_end",{"args":[{"at":[163,180],"field":"a.$time"},{"at":[163,180],"const":"10m","type":"duration"}],"at":[163,180],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## too late after the pivot
+rule r {
+  events:
+    $a.metadata.event_type = "A"
+    $b.metadata.event_type = "B"
+    $a.principal.hostname = $h
+    $b.principal.hostname = $h
+  match:
+    $h over 10m after $a
+  condition:
+    $a and $b
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[149,180],"input":{"at":[0,209],"kind":"inner","left":{"at":[0,209],"input":{"at":[149,180],"input":{"at":[23,51],"input":{"at":[89,115],"input":{"at":[0,209],"input":{"at":[0,209],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[89,110],"field":"principal.hostname"},{"const":""}],"at":[89,110],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[89,110],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[149,180],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[149,180],"field":"$ph.h"},"values":[{"at":[149,180],"const":""}]}},"keep":[],"node":"map","set":[["a.$id",{"at":[0,209],"field":"$id"}],["a.$time",{"at":[0,209],"field":"$time"}],["a.$we",{"at":[0,209],"field":"$we"}],["a.$ws",{"at":[0,209],"field":"$ws"}],["a.metadata.event_type",{"at":[0,209],"field":"metadata.event_type"}],["a.principal.hostname",{"at":[0,209],"field":"principal.hostname"}],["$ph.h",{"at":[0,209],"field":"$ph.h"}]]},"missing_key":"same","node":"join","on":[[{"at":[0,209],"field":"$ph.h"},{"at":[0,209],"field":"$ph.h"}]],"right":{"at":[0,209],"input":{"at":[56,84],"input":{"at":[120,146],"input":{"at":[0,209],"input":{"at":[0,209],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[120,141],"field":"principal.hostname"},{"const":""}],"at":[120,141],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[56,78],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[56,78],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[120,141],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[56,84],"missing":false,"op":"eq","test":{"at":[56,78],"field":"metadata.event_type"},"values":[{"at":[81,84],"const":"B"}]}},"keep":[],"node":"map","set":[["b.$id",{"at":[0,209],"field":"$id"}],["b.$time",{"at":[0,209],"field":"$time"}],["b.$we",{"at":[0,209],"field":"$we"}],["b.$ws",{"at":[0,209],"field":"$ws"}],["b.metadata.event_type",{"at":[0,209],"field":"metadata.event_type"}],["b.principal.hostname",{"at":[0,209],"field":"principal.hostname"}],["$ph.h",{"at":[0,209],"field":"$ph.h"}]]},"where":{"at":[163,180],"id":"yaral:window_edges","open":[{"all":[{"at":[163,180],"missing":false,"op":"ge","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"at":[163,180],"field":"a.$time","of":"left"}]},{"at":[163,180],"missing":false,"op":"le","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,180],"field":"a.$time","of":"left"},{"at":[163,180],"const":"10m","type":"duration"}],"at":[163,180],"call":"add"}]}],"at":[163,180]},{"all":[{"at":[163,180],"missing":false,"op":"ge","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"at":[163,180],"field":"a.$time","of":"left"}]},{"at":[163,180],"missing":false,"op":"lt","test":{"at":[163,180],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,180],"field":"a.$time","of":"left"},{"at":[163,180],"const":"10m","type":"duration"}],"at":[163,180],"call":"add"}]}],"at":[163,180]}],"reason":"No page says whether an event exactly at the end of a sliding window is inside it."}},"keys":[["h",{"at":[149,180],"field":"$ph.h"}],["$pivot",{"at":[163,180],"field":"a.$id"}],["window_start",{"at":[163,180],"field":"a.$time"}],["window_end",{"args":[{"at":[163,180],"field":"a.$time"},{"at":[163,180],"const":"10m","type":"duration"}],"at":[163,180],"call":"add"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## before the pivot
+rule r {
+  events:
+    $a.metadata.event_type = "A"
+    $b.metadata.event_type = "B"
+    $a.principal.hostname = $h
+    $b.principal.hostname = $h
+  match:
+    $h over 10m before $a
+  condition:
+    $a and $b
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[149,181],"input":{"at":[0,210],"kind":"inner","left":{"at":[0,210],"input":{"at":[149,181],"input":{"at":[23,51],"input":{"at":[89,115],"input":{"at":[0,210],"input":{"at":[0,210],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[89,110],"field":"principal.hostname"},{"const":""}],"at":[89,110],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[89,110],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[149,181],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[149,181],"field":"$ph.h"},"values":[{"at":[149,181],"const":""}]}},"keep":[],"node":"map","set":[["a.$id",{"at":[0,210],"field":"$id"}],["a.$time",{"at":[0,210],"field":"$time"}],["a.$we",{"at":[0,210],"field":"$we"}],["a.$ws",{"at":[0,210],"field":"$ws"}],["a.metadata.event_type",{"at":[0,210],"field":"metadata.event_type"}],["a.principal.hostname",{"at":[0,210],"field":"principal.hostname"}],["$ph.h",{"at":[0,210],"field":"$ph.h"}]]},"missing_key":"same","node":"join","on":[[{"at":[0,210],"field":"$ph.h"},{"at":[0,210],"field":"$ph.h"}]],"right":{"at":[0,210],"input":{"at":[56,84],"input":{"at":[120,146],"input":{"at":[0,210],"input":{"at":[0,210],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[120,141],"field":"principal.hostname"},{"const":""}],"at":[120,141],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[56,78],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[56,78],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[120,141],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[56,84],"missing":false,"op":"eq","test":{"at":[56,78],"field":"metadata.event_type"},"values":[{"at":[81,84],"const":"B"}]}},"keep":[],"node":"map","set":[["b.$id",{"at":[0,210],"field":"$id"}],["b.$time",{"at":[0,210],"field":"$time"}],["b.$we",{"at":[0,210],"field":"$we"}],["b.$ws",{"at":[0,210],"field":"$ws"}],["b.metadata.event_type",{"at":[0,210],"field":"metadata.event_type"}],["b.principal.hostname",{"at":[0,210],"field":"principal.hostname"}],["$ph.h",{"at":[0,210],"field":"$ph.h"}]]},"where":{"at":[163,181],"id":"yaral:window_edges","open":[{"all":[{"at":[163,181],"missing":false,"op":"ge","test":{"at":[163,181],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,181],"field":"a.$time","of":"left"},{"at":[163,181],"const":"10m","type":"duration"}],"at":[163,181],"call":"subtract"}]},{"at":[163,181],"missing":false,"op":"le","test":{"at":[163,181],"field":"b.$time","of":"right"},"values":[{"at":[163,181],"field":"a.$time","of":"left"}]}],"at":[163,181]},{"all":[{"at":[163,181],"missing":false,"op":"ge","test":{"at":[163,181],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,181],"field":"a.$time","of":"left"},{"at":[163,181],"const":"10m","type":"duration"}],"at":[163,181],"call":"subtract"}]},{"at":[163,181],"missing":false,"op":"lt","test":{"at":[163,181],"field":"b.$time","of":"right"},"values":[{"at":[163,181],"field":"a.$time","of":"left"}]}],"at":[163,181]}],"reason":"No page says whether an event exactly at the end of a sliding window is inside it."}},"keys":[["h",{"at":[149,181],"field":"$ph.h"}],["$pivot",{"at":[163,181],"field":"a.$id"}],["window_start",{"args":[{"at":[163,181],"field":"a.$time"},{"at":[163,181],"const":"10m","type":"duration"}],"at":[163,181],"call":"subtract"}],["window_end",{"at":[163,181],"field":"a.$time"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## not after a before pivot
+rule r {
+  events:
+    $a.metadata.event_type = "A"
+    $b.metadata.event_type = "B"
+    $a.principal.hostname = $h
+    $b.principal.hostname = $h
+  match:
+    $h over 10m before $a
+  condition:
+    $a and $b
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[],"at":[149,181],"input":{"at":[0,210],"kind":"inner","left":{"at":[0,210],"input":{"at":[149,181],"input":{"at":[23,51],"input":{"at":[89,115],"input":{"at":[0,210],"input":{"at":[0,210],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[89,110],"field":"principal.hostname"},{"const":""}],"at":[89,110],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[89,110],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[149,181],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[149,181],"field":"$ph.h"},"values":[{"at":[149,181],"const":""}]}},"keep":[],"node":"map","set":[["a.$id",{"at":[0,210],"field":"$id"}],["a.$time",{"at":[0,210],"field":"$time"}],["a.$we",{"at":[0,210],"field":"$we"}],["a.$ws",{"at":[0,210],"field":"$ws"}],["a.metadata.event_type",{"at":[0,210],"field":"metadata.event_type"}],["a.principal.hostname",{"at":[0,210],"field":"principal.hostname"}],["$ph.h",{"at":[0,210],"field":"$ph.h"}]]},"missing_key":"same","node":"join","on":[[{"at":[0,210],"field":"$ph.h"},{"at":[0,210],"field":"$ph.h"}]],"right":{"at":[0,210],"input":{"at":[56,84],"input":{"at":[120,146],"input":{"at":[0,210],"input":{"at":[0,210],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[120,141],"field":"principal.hostname"},{"const":""}],"at":[120,141],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[56,78],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[56,78],"call":"coalesce"}]]},"node":"map","set":[["$ph.h",{"at":[120,141],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[56,84],"missing":false,"op":"eq","test":{"at":[56,78],"field":"metadata.event_type"},"values":[{"at":[81,84],"const":"B"}]}},"keep":[],"node":"map","set":[["b.$id",{"at":[0,210],"field":"$id"}],["b.$time",{"at":[0,210],"field":"$time"}],["b.$we",{"at":[0,210],"field":"$we"}],["b.$ws",{"at":[0,210],"field":"$ws"}],["b.metadata.event_type",{"at":[0,210],"field":"metadata.event_type"}],["b.principal.hostname",{"at":[0,210],"field":"principal.hostname"}],["$ph.h",{"at":[0,210],"field":"$ph.h"}]]},"where":{"at":[163,181],"id":"yaral:window_edges","open":[{"all":[{"at":[163,181],"missing":false,"op":"ge","test":{"at":[163,181],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,181],"field":"a.$time","of":"left"},{"at":[163,181],"const":"10m","type":"duration"}],"at":[163,181],"call":"subtract"}]},{"at":[163,181],"missing":false,"op":"le","test":{"at":[163,181],"field":"b.$time","of":"right"},"values":[{"at":[163,181],"field":"a.$time","of":"left"}]}],"at":[163,181]},{"all":[{"at":[163,181],"missing":false,"op":"ge","test":{"at":[163,181],"field":"b.$time","of":"right"},"values":[{"args":[{"at":[163,181],"field":"a.$time","of":"left"},{"at":[163,181],"const":"10m","type":"duration"}],"at":[163,181],"call":"subtract"}]},{"at":[163,181],"missing":false,"op":"lt","test":{"at":[163,181],"field":"b.$time","of":"right"},"values":[{"at":[163,181],"field":"a.$time","of":"left"}]}],"at":[163,181]}],"reason":"No page says whether an event exactly at the end of a sliding window is inside it."}},"keys":[["h",{"at":[149,181],"field":"$ph.h"}],["$pivot",{"at":[163,181],"field":"a.$id"}],["window_start",{"args":[{"at":[163,181],"field":"a.$time"},{"at":[163,181],"const":"10m","type":"duration"}],"at":[163,181],"call":"subtract"}],["window_end",{"at":[163,181],"field":"a.$time"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## a hop window as long as its step
+rule r {
+  events:
+    $e.metadata.event_type = "A"
+    $host = $e.principal.hostname
+  match:
+    $host over 1h
+  outcome:
+    $n = count($e.metadata.id)
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[133,154],"name":"n","of":{"at":[139,153],"field":"$id"}}],"at":[88,112],"input":{"as":["$ws","$we"],"at":[105,112],"input":{"at":[88,112],"input":{"at":[23,51],"input":{"at":[56,85],"input":{"at":[0,176],"input":{"at":[0,176],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[64,85],"field":"principal.hostname"},{"const":""}],"at":[64,85],"call":"coalesce"}],["metadata.event_type",{"args":[{"at":[23,45],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[23,45],"call":"coalesce"}]]},"node":"map","set":[["$ph.host",{"at":[64,85],"field":"principal.hostname"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,45],"field":"metadata.event_type"},"values":[{"at":[48,51],"const":"A"}]}},"node":"filter","where":{"at":[88,112],"from":"engine","missing":false,"negated":true,"op":"eq","test":{"at":[88,112],"field":"$ph.host"},"values":[{"at":[88,112],"const":""}]}},"node":"hop","origin":{"at":[105,112],"example":{"type":"time","value":"1970-01-01T00:00:00Z"},"id":"yaral:hop_origin","open":"any","reason":"No page says where the grid of hop windows starts."},"size":"1h","step":{"example":"6m","id":"yaral:hop_step","open":"any","reason":"The system defines how far apart hop windows start; no page gives the number."},"time":{"at":[105,112],"field":"$time"}},"keys":[["host",{"at":[88,112],"field":"$ph.host"}],["window_start",{"at":[105,112],"field":"$ws"}],["window_end",{"at":[105,112],"field":"$we"}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}

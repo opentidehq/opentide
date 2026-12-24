@@ -186,9 +186,12 @@ impl Lowering<'_, '_> {
 
     /// An open origin of which the pages show one example.
     pub(super) fn epoch(&self, name: &str, at: ByteSpan) -> Term {
-        let example = Term::constant(Constant::Time(0)).at(at, &[]);
+        let example = crate::form::object(vec![
+            ("type", crate::form::text("time")),
+            ("value", crate::form::text("1970-01-01T00:00:00Z")),
+        ]);
         Term::any(&self.profile.unknown(name))
-            .with("example", crate::form::Value::json(example))
+            .with("example", example)
             .at(at, &[])
     }
 
@@ -597,10 +600,10 @@ impl Lowering<'_, '_> {
         };
         plan = self.session.eased(plan);
         let grouped = !rest.keys.is_empty() || !outcomes.aggregates.is_empty();
-        let mut counts: Vec<Aggregate> = Vec::new();
-        for (_, one) in std::mem::take(&mut self.counts) {
-            counts.push(one);
-        }
+        let (counted, mut counts): (Vec<String>, Vec<Aggregate>) = std::mem::take(&mut self.counts)
+            .into_iter()
+            .map(|(name, one)| (format!("$count.{name}"), one))
+            .unzip();
         let group_at = self.session.place(rest.at.unwrap_or(parts.at));
         if grouped {
             let mut keys = rest.keys;
@@ -648,6 +651,10 @@ impl Lowering<'_, '_> {
             self.session.stage(span);
             let span = self.session.place(span);
             plan = plan.filter(filter).at(span, &[]);
+        }
+        // What only `condition` counted is not a column of the result.
+        if grouped && !counted.is_empty() {
+            plan = plan.without(counted).at(at, &[]);
         }
         if !grouped && !self.search && self.inputs.iter().any(fields::Input::unnests) {
             let ids = (0..self.inputs.len())

@@ -12,8 +12,8 @@ use opentide_yaral::ast::{self, Expr};
 use super::expr::{regex_literal, unparen};
 use super::{Ctx, Lowering, NEST, decode, span};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Limit, Order, Predicate,
-    Term, Why,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
+    Predicate, Term, Why,
 };
 use crate::profile::{Given, Lowers, asks};
 use crate::words::{Case, Dir, Method, OfOne, Over, Place, Truth};
@@ -276,7 +276,10 @@ impl Lowering<'_, '_> {
             .take(32)
             .enumerate()
             .map(|(n, (_, arg))| {
-                let term = if n == 0 && takes_list(name) {
+                // Both sides of `arrays.concat` are lists; of the others
+                // only the first.
+                let lists = takes_list(name) && (n == 0 || name == "arrays.concat");
+                let term = if lists {
                     self.listed(arg, ctx, depth)
                 } else {
                     self.value(arg, ctx, depth + 1)
@@ -620,24 +623,75 @@ impl Lowering<'_, '_> {
                 aggregate = aggregate.with("max", Limit::by(From::Engine, max));
             }
             "stddev" | "window.stddev" | "window.variance" => {
+                // The examples of the window functions are a sample's.
+                if name == "stddev" {
+                    aggregate = aggregate.with(
+                        "over",
+                        Choice::open(
+                            &self.profile.unknown("stdev_over"),
+                            Over::Sample,
+                            Over::Population,
+                        ),
+                    );
+                }
                 aggregate = aggregate.with(
-                    "over",
+                    "one",
                     Choice::open(
-                        &self.profile.unknown("stdev_over"),
-                        Over::Sample,
-                        Over::Population,
+                        &self.profile.unknown("stdev_one"),
+                        OfOne::Missing,
+                        OfOne::Zero,
                     ),
                 );
             }
             _ => {}
         }
-        if let Some(where_) = self.ignoring_zeros(name, &args, place) {
+        let skips = self.ignoring_zeros(name, &args, place);
+        let ignores = skips.is_some();
+        if let Some(where_) = skips {
             aggregate = aggregate.only(where_);
         }
         if let Some(all) = &mut self.aggregating {
             all.push(aggregate);
         }
-        Term::field(&column, None).at(place, self.session.via())
+        let mut made = Term::field(&column, None).at(place, self.session.via());
+        if name == "window.median"
+            && let Some(upper) = self.upper_median(&args, place, depth)
+        {
+            let one = self.profile.unknown("median_pick");
+            made = Term::open(&one, made, upper).at(place, self.session.via());
+        }
+        if ignores {
+            // What is left of a group of zeros alone is zero.
+            let zero = Term::constant(Constant::Int(0)).at(place, self.session.via());
+            made = Term::call("coalesce", vec![made, zero]).at(place, self.session.via());
+        }
+        made
+    }
+
+    /// The other of the two middle values: the first past the half.
+    fn upper_median(
+        &mut self,
+        args: &[(Option<String>, Expr)],
+        place: ByteSpan,
+        depth: u32,
+    ) -> Option<Term> {
+        let (_, of) = args.first()?;
+        let held = self.aggregating.take();
+        let of = self.value(of, Ctx::Above, depth + 1);
+        self.aggregating = held;
+        let past_half = Json {
+            at: 0,
+            kind: opentide_mir::Kind::Real(50.000_001_f64.to_bits()),
+        };
+        let column = format!("$agg.{}", self.made);
+        self.made += 1;
+        let agg = Agg::Percentile(of, past_half, Choice::of(Method::Nearest));
+        let mut aggregate = Aggregate::new(&column, agg).at(place, self.session.via());
+        if let Some(where_) = self.ignoring_zeros("window.median", args, place) {
+            aggregate = aggregate.only(where_);
+        }
+        self.aggregating.as_mut()?.push(aggregate);
+        Some(Term::field(&column, None).at(place, self.session.via()))
     }
 
     /// `window.avg(x, true)` and `window.median(x, true)` skip zeros.
@@ -688,15 +742,10 @@ impl Lowering<'_, '_> {
             "max" | "latest" => Agg::Max(first),
             "stddev" | "window.stddev" => Agg::Stdev(first, Over::Sample, OfOne::Missing),
             "window.variance" => Agg::Variance(first, Over::Sample, OfOne::Missing),
-            "window.median" => Agg::Percentile(
-                first,
-                crate::form::int(50),
-                Choice::open(
-                    &self.profile.unknown("median_method"),
-                    Method::Nearest,
-                    Method::Linear,
-                ),
-            ),
+            // The value at half the rank: one of the two middle ones.
+            "window.median" => {
+                Agg::Percentile(first, crate::form::int(50), Choice::of(Method::Nearest))
+            }
             "window.first" | "window.last" => {
                 if count != 2 {
                     return None;
