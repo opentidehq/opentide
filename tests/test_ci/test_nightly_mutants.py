@@ -1073,6 +1073,21 @@ def test_the_report_measures_each_packages_cost_and_each_shards_time(
     assert "| 1 | p | 10 | 0 | 2 of 3 |" in summary
 
 
+def test_a_night_whose_issue_is_refused_leaves_no_state(night: dict[str, Any]) -> None:
+    """The next night then tests the window again: a base moved on would lose the survivors."""
+
+    class Refusing(FakeGh):
+        def __call__(self, *argv: str, stdin: str | None = None) -> str:
+            if argv[:4] == ("api", "-X", "POST", "repos/o/r/issues") and self.issues:
+                raise subprocess.CalledProcessError(1, argv, stderr="gh: Bad Gateway (HTTP 502)")
+            return super().__call__(*argv, stdin=stdin)
+
+    gh = Refusing(issues=night["known"])
+    with pytest.raises(subprocess.CalledProcessError):
+        report(night, gh)
+    assert len(gh.issues) == 1 and not (night["args"].state_dir / "state.json").exists()
+
+
 def test_a_second_report_of_the_same_night_files_nothing(night: dict[str, Any]) -> None:
     gh = report(night)
     second = report(night, FakeGh(issues=[*night["known"], *(i["body"] for i in gh.issues)]))

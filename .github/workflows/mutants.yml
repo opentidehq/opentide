@@ -289,6 +289,7 @@ jobs:
           pattern: mutants-shard-*
           path: shards/tests
       - name: The tests' new survivors
+        id: tests
         if: ${{ always() && needs.plan.outputs.tests-head != '' }}
         env:
           BASE: ${{ needs.plan.outputs.tests-base }}
@@ -297,8 +298,10 @@ jobs:
         run: |
           python3 scripts/ci/nightly_mutants.py report --shards shards/tests --shard-count "${SHARDS}" \
             --base "${BASE}" --head "${HEAD_SHA}" --plan mutants-plan --state-dir mutants-state ${FILE_ISSUES:+"${FILE_ISSUES}"}
+      # Only from a report that succeeded: a base moved past issues that were not filed would
+      # lose their survivors. The next night tests the window again.
       - name: Upload the next night's base
-        if: ${{ always() && github.ref == 'refs/heads/development' && hashFiles('mutants-state/state.json') != '' }}
+        if: ${{ always() && steps.tests.outcome == 'success' && github.ref == 'refs/heads/development' && hashFiles('mutants-state/state.json') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-state
@@ -315,6 +318,7 @@ jobs:
           pattern: spec-shard-*
           path: shards/spec
       - name: The new spec gaps
+        id: spec
         if: ${{ always() && needs.plan.outputs.spec-head != '' }}
         env:
           BASE: ${{ needs.plan.outputs.spec-base }}
@@ -324,7 +328,7 @@ jobs:
           python3 scripts/ci/nightly_mutants.py report --kind spec --shards shards/spec --shard-count "${SHARDS}" \
             --base "${BASE}" --head "${HEAD_SHA}" --plan spec-plan --state-dir spec-state ${FILE_ISSUES:+"${FILE_ISSUES}"}
       - name: Upload the next spec-gap night's base
-        if: ${{ always() && github.ref == 'refs/heads/development' && hashFiles('spec-state/state.json') != '' }}
+        if: ${{ always() && steps.spec.outcome == 'success' && github.ref == 'refs/heads/development' && hashFiles('spec-state/state.json') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: spec-gaps-state

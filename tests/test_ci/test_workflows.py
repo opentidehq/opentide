@@ -854,10 +854,15 @@ def test_mutation_testing_has_a_workflow_of_its_own_on_the_nights_diff() -> None
     assert report["env"]["FILE_ISSUES"] == (
         "${{ github.ref == 'refs/heads/development' && '--file-issues' || '' }}"
     )
-    for state in ("mutants-state", "spec-gaps-state"):
+    for state, kind in (("mutants-state", "tests"), ("spec-gaps-state", "spec")):
         assert f'"{state}"' in planner
         upload = next(s for s in report["steps"] if s.get("with", {}).get("name") == state)
         assert "github.ref == 'refs/heads/development'" in upload["if"]
+        # A report that failed filed no issue for what survived: its base does not move.
+        assert f"steps.{kind}.outcome == 'success'" in upload["if"]
+        folder = Path(upload["with"]["path"]).parent
+        [filed] = [s for s in report["steps"] if f"--state-dir {folder} " in str(s.get("run", ""))]
+        assert filed["id"] == kind
     # One kind's plan or report that fails leaves the other's to run.
     for job in (plan, report):
         for step in (s for s in job["steps"] if "spec" in str(s.get("run", ""))):

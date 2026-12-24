@@ -1760,12 +1760,6 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
     deferred = read_plan(args.plan, DEFERRED_FILE)
     bases = read_plan(args.plan, BASES_FILE)
     pending = {file: bases.get(file, base) for file in unreached} | deferred
-    if len(missing) < len(shards) or not shards:
-        args.state_dir.mkdir(parents=True, exist_ok=True)
-        costs = measured_costs(read_plan(args.plan, COSTS_FILE), shards)
-        state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "pending": pending,
-                 "costs": costs, "run": run_url}  # fmt: skip
-        (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
     window = f"{base[:12]}..{head[:12]}"
     title = "Mutants" if kind is TESTS else "Spec-gap mutants"
     lines = [
@@ -1849,6 +1843,13 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
                         )
         for mutant in gated:
             lines.append(f"- left out by a `cfg`: `{mutant.name}`")
+    # Last: a night whose issues GitHub refused leaves no state, and the next one tests it again.
+    if len(missing) < len(shards) or not shards:
+        args.state_dir.mkdir(parents=True, exist_ok=True)
+        costs = measured_costs(read_plan(args.plan, COSTS_FILE), shards)
+        state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "pending": pending,
+                 "costs": costs, "run": run_url}  # fmt: skip
+        (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
     summarise("\n".join(lines) + "\n")
     return 0
 
