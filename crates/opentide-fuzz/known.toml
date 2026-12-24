@@ -1,91 +1,89 @@
-# Issue 4642 stands for the pull request that found these: each takes its own once filed.
-
 [[known]]
 target = "yaral"
 input = "known/yaral/division-before-a-comment"
-issue = 4642
+issue = 4665
 
 [[class]]
 target = "yaral"
 code = "line_comments/yaral_parse_error"
-issue = 4642
+issue = 4665
 reason = "a `/` that divides at the top of a section starts a regex (`Context::continues` of opentide-yaral's lexer), which the next `/` on the line closes: a comment after a division is read as code"
 
 [[class]]
 target = "yaral"
 code = "block_comments/yaral_parse_error"
-issue = 4642
+issue = 4665
 reason = "a `/` that divides at the top of a section starts a regex (`Context::continues` of opentide-yaral's lexer), which the next `/` on the line closes: a comment after a division is read as code"
 
 [[known]]
 target = "spl"
 input = "known/spl/comment-before-a-search-operator"
-issue = 4642
+issue = 4666
 
 [[class]]
 target = "spl"
 code = "block_comments/spl_search_operator"
-issue = 4642
+issue = 4666
 reason = "a comment between a field and `==` hides the operator from `search_operators::scan`"
 
 [[known]]
 target = "spl"
 input = "known/spl/comment-after-as"
-issue = 4642
+issue = 4667
 
 [[class]]
 target = "spl"
 code = "block_comments/spl_unknown_datamodel_field"
-issue = 4642
+issue = 4667
 reason = "a comment after `as` hides it from `cim::field_tokens`, which reads the alias as a field"
 
 [[known]]
 target = "esql"
 input = "known/esql/comment-in-inline-stats"
-issue = 4642
+issue = 4669
 
 [[class]]
 target = "esql"
 code = "line_comments/esql_unavailable"
-issue = 4642
+issue = 4669
 reason = "`keyword_span` ends a command of two words early when a comment is between them"
 
 [[class]]
 target = "esql"
 code = "block_comments/esql_unavailable"
-issue = 4642
+issue = 4669
 reason = "`keyword_span` ends a command of two words early when a comment is between them"
 
 [[known]]
 target = "cql"
 input = "known/cql/comment-before-an-assignment"
-issue = 4642
+issue = 4668
 
 [[class]]
 target = "cql"
 code = "line_comments/cql_parse_error"
-issue = 4642
+issue = 4668
 reason = "a name that starts with a digit is one only when `:=` follows it after blanks, not after a comment"
 
 [[class]]
 target = "cql"
 code = "block_comments/cql_parse_error"
-issue = 4642
+issue = 4668
 reason = "a name that starts with a digit is one only when `:=` follows it after blanks, not after a comment"
 
 [[known]]
 target = "yara"
 input = "known/yara/comment-before-a-hex-string"
-issue = 4642
+issue = 4670
 
 [[class]]
 target = "yara"
 code = "line_comments/yara_parse_error"
-issue = 4642
+issue = 4670
 reason = "a refused hex string is told by the bytes before its `{`: after a comment its code is `yara_parse_error`, not `yara_hex_string`"
 
 [[class]]
 target = "yara"
 code = "block_comments/yara_parse_error"
-issue = 4642
+issue = 4670
 reason = "a refused hex string is told by the bytes before its `{`: after a comment its code is `yara_parse_error`, not `yara_hex_string`"
