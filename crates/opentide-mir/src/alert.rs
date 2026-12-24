@@ -14,13 +14,14 @@ use opentide_semantics::form::{self, depth, readers};
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::Choice as Chosen;
-use opentide_semantics::words::{Edges, PastCap, TriggerOp, Unit};
+use opentide_semantics::words::{Edges, Grammar, PastCap, TriggerOp, Unit};
 
 use crate::form::{columns, is_true, keyed, no_columns, no_terms, none, order, part, says, terms};
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{json, jsons};
 use crate::module::*;
+use crate::moment;
 use crate::shape::*;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
@@ -73,11 +74,45 @@ list! {
 }
 
 flat! {
+    /// A day of the month, or the last.
+    month_day(j) -> MonthDay, month_day, it => date_of(it), {
+        if says(j, "last") {
+            return Ok(MonthDay::Last);
+        }
+        let n = natural(j)?;
+        if n == 0 || n > 31 {
+            return Err(wrong(j, "a date is 1 to 31, or `last`"));
+        }
+        Ok(MonthDay::Nth(n))
+    }
+}
+list! {
+    /// The days of the month an alert is raised on.
+    dates[]() -> MonthDay, month_day, |v: formal::Json| form::month_day(v), j => form::dates(json(*j)), v => date_of(v), all => dates_of(all)
+}
+flat! {
+    /// The days on which hours start.
+    starting_days(j) -> Days, starting_days, it => days_of(it), {
+        match (find(j, "days"), find(j, "dates")) {
+            (Some(v), None) => Ok(Days::OfWeek(days(v)?)),
+            (None, Some(v)) => {
+                let all = dates(v)?;
+                if all.is_empty() {
+                    return Err(wrong(v, "one date at least is expected"));
+                }
+                Ok(Days::OfMonth(all))
+            }
+            _ => Err(wrong(j, "hours have `days` or `dates`, and not both")),
+        }
+    }
+}
+
+flat! {
     /// Hours in which runs alert.
     hours(j) -> Hours, hours, it => hours_of(it), {
-        keys_of!(exactly, j, "days", "from", "to", "zone");
+        keys_of!(exactly, j, "days", "dates", "from", "to", "zone");
         Ok(Hours {
-            days: must!(j, "days", v => days(v)?),
+            days: starting_days(j)?,
             from: must!(j, "from", v => name(v)?),
             to: must!(j, "to", v => name(v)?),
             zone: must!(j, "zone", v => name(v)?),
@@ -105,6 +140,66 @@ fn fixed(n: i64) -> Choice<i64> {
 }
 
 flat! {
+    /// A time with nothing but `Z` for its zone.
+    utc_time(j) -> i64, utc_time, it => it as int, {
+        if let Kind::Str(s) = &j.kind {
+            if let Some(at) = moment::utc_time(s.as_str()) {
+                return Ok(at);
+            }
+        }
+        Err(wrong(j, "a time in UTC is expected, such as `2026-01-01T09:00:00Z`"))
+    }
+}
+
+flat! {
+    /// A time on the clock of a zone that something else names.
+    clock_time(j) -> i64, clock_time, it => it as int, {
+        if let Kind::Str(s) = &j.kind {
+            if let Some(at) = moment::clock_time(s.as_str()) {
+                return Ok(at);
+            }
+        }
+        Err(wrong(j, "a time without a zone is expected, such as `2026-01-01T09:00:00`"))
+    }
+}
+
+flat! {
+    /// One of the calendars a rule runs by.
+    calendar(j) -> Calendar, calendar, it => calendar_of(it), {
+        keys_of!(exactly, j, "in", "text", "zone", "start");
+        let grammar = must!(j, "in", v => word::<Grammar>(v)?);
+        let text = must!(j, "text", v => name(v)?);
+        let zone = must!(j, "zone", v => name_option(v)?);
+        let start = may!(j, "start", v => clock_time(v)?);
+        if start.is_some() && !matches!(grammar, Grammar::Rrule) {
+            return Err(wrong(j, "only an `rrule` has a `start`"));
+        }
+        Ok(Calendar { grammar, text, zone, start })
+    }
+}
+list! {
+    /// The calendars a rule runs by.
+    calendars[]() -> Calendar, calendar, |v: formal::Json| form::calendar(v), j => form::calendars(json(*j)), v => calendar_of(v), all => calendars_of(all)
+}
+
+flat! {
+    /// The times a rule that is no `stream` runs at.
+    timing(j) -> Timing, timing, it => timing_of(it), {
+        match (find(j, "every"), find(j, "times")) {
+            (Some(v), None) => Ok(Timing::Every(lasting(v)?)),
+            (None, Some(v)) => {
+                let all = calendars(v)?;
+                if all.is_empty() {
+                    return Err(wrong(v, "one calendar at least is expected"));
+                }
+                Ok(Timing::Times(all))
+            }
+            _ => Err(wrong(j, "a schedule has one of `every`, `times` and `stream`")),
+        }
+    }
+}
+
+flat! {
     /// When the plan runs.
     schedule(j) -> Schedule, schedule, it => schedule_of(it), {
         if let Some(stream) = find(j, "stream") {
@@ -113,7 +208,9 @@ flat! {
                 return Err(wrong(stream, "`stream` is true, or left out"));
             }
             return Ok(Schedule {
-                every: None,
+                timing: Timing::Stream,
+                begins: None,
+                ends: None,
                 lookback: may!(j, "lookback", v => lasting(v)?),
                 delay: or!(j, "delay", v => lasting(v)?, fixed(0)),
                 snap: fixed(1),
@@ -121,7 +218,7 @@ flat! {
                 reruns: no_reruns(),
             });
         }
-        keys_of!(exactly, j, "every", "lookback", "reruns", "delay", "snap", "edges");
+        keys_of!(exactly, j, "every", "times", "begins", "ends", "lookback", "reruns", "delay", "snap", "edges");
         let reruns = match find(j, "reruns") {
             Some(v) => {
                 let all = reruns(v)?;
@@ -133,7 +230,9 @@ flat! {
             None => no_reruns(),
         };
         Ok(Schedule {
-            every: Some(must!(j, "every", v => lasting(v)?)),
+            timing: timing(j)?,
+            begins: may!(j, "begins", v => utc_time(v)?),
+            ends: may!(j, "ends", v => utc_time(v)?),
             lookback: Some(must!(j, "lookback", v => lasting(v)?)),
             delay: or!(j, "delay", v => lasting(v)?, fixed(0)),
             snap: or!(j, "snap", v => lasting(v)?, fixed(1)),

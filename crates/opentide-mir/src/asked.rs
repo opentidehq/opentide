@@ -13,8 +13,9 @@ use opentide_semantics::kept_columns::staying_names;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::merged_near::before_names;
 
+use crate::module::Naming;
 #[cfg(verus_keep_ghost)]
-use crate::view::{first_at, lemma_first_at, named, names_of, renames_of};
+use crate::view::{first_at, lemma_first_at, named, names_of, naming_of, renames_of};
 
 /// Columns that are asked for.
 #[verus_verify]
@@ -260,37 +261,38 @@ impl Asked {
         ensures
             asked_of(r) == asked_of(*self).among(staying_names(
                 match *keep {
-                    Some(keep) => Some(names_of(keep)),
+                    Some(keep) => Some(naming_of(keep)),
                     None => None,
                 },
-                names_of(*drop),
+                naming_of(*drop),
             )),
     )]
-    pub(crate) fn staying(&self, keep: &Option<Vec<String>>, drop: &Vec<String>) -> Asked {
+    pub(crate) fn staying(&self, keep: &Option<Naming>, drop: &Naming) -> Asked {
         let few = match keep {
-            None => Asked {
+            Some(keep) if keep.like.is_empty() => Asked {
+                but: false,
+                names: those(&keep.names, &self.names, !self.but),
+                whole: self.whole,
+            },
+            _ => Asked {
                 but: self.but,
                 names: both(&self.names, &Vec::new()),
                 whole: self.whole,
             },
-            Some(keep) => Asked {
-                but: false,
-                names: those(keep, &self.names, !self.but),
-                whole: self.whole,
-            },
         };
-        let r = few.but(drop);
+        let r = few.but(&drop.names);
         proof! {
-            lemma_names(*drop);
+            lemma_names(drop.names);
             if keep is Some {
-                lemma_names(keep->Some_0);
+                lemma_names(keep->Some_0.names);
+                assert(names_of(keep->Some_0.like).len() == keep->Some_0.like@.len());
             }
             assert(asked_of(r).names =~= asked_of(*self).among(staying_names(
                 match *keep {
-                    Some(keep) => Some(names_of(keep)),
+                    Some(keep) => Some(naming_of(keep)),
                     None => None,
                 },
-                names_of(*drop),
+                naming_of(*drop),
             )).names);
         }
         r

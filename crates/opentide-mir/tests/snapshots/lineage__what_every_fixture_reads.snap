@@ -5,6 +5,30 @@ expression: out
 aggregates
   reads events: $time n
   decides events: $time n
+alert-active-dates
+  reads events: every column
+  decides events: no column
+alert-active-outside
+  reads events: every column
+  decides events: no column
+alert-active-overnight
+  reads events: every column
+  decides events: no column
+alert-begins-and-ends
+  reads events: every column
+  decides events: no column
+alert-calendar-cron
+  reads events: every column
+  decides events: no column
+alert-calendar-open-zone
+  reads events: every column
+  decides events: no column
+alert-calendar-quartz
+  reads events: every column
+  decides events: no column
+alert-calendar-rrule
+  reads events: every column
+  decides events: no column
 alert-cap-all
   reads events: every column
   decides events: $time
@@ -101,6 +125,12 @@ duration-as-text
 empty-list-of-values
   reads events: every column
   decides events: u
+exclusion-below-a-group
+  reads events: ip user
+  decides events: ip user
+exclusion-on-a-forbidden-step
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 expand
   reads events: every column, the whole row
   decides events: every column, the whole row
@@ -140,6 +170,9 @@ functions-types
 glob-of-like
   reads events: every column
   decides events: p
+group-key-every
+  reads events: t v
+  decides events: t v
 group-missing-drop-each
   reads events: u
   decides events: u
@@ -152,6 +185,9 @@ group-on-empty-none
 group-on-empty-row
   reads events: n
   decides events: n
+group-two-keys-every
+  reads events: t u
+  decides events: t u
 hop
   reads events: $time
   decides events: $time
@@ -197,9 +233,15 @@ list-among-the-values
 list-among-the-values-whole
   reads events: every column
   decides events: old u
+list-distinct-first
+  reads events: n t
+  decides events: n t
 list-no-value
   reads events: every column
   decides events: ip
+list-of-one-from-a-function
+  reads events: every column but most next
+  decides events: n
 list-single
   reads events: every column
   decides events: ip
@@ -212,6 +254,18 @@ lookup-all-matches
 map-drop
   reads events: every column but z
   decides events: no column
+map-drop-like
+  reads events: every column but at event.new user
+  decides events: $time event event.code
+map-empty-patterns
+  reads events: event event.code user
+  decides events: event event.code user
+map-keep-like
+  reads events: every column
+  decides events: no column
+map-keep-like-own-columns
+  reads events: $id $time
+  decides events: $id $time
 map-reads-input
   reads events: n
   decides events: n
@@ -408,6 +462,9 @@ word-all
   reads events: every column
   decides events: u
 word-custom-tokenizer
+  reads events: every column
+  decides events: u
+word-open-any
   reads events: every column
   decides events: u
 word-pattern

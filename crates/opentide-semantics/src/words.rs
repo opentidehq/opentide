@@ -89,6 +89,9 @@ pub enum ListKey {
     Missing,
     /// "The row is in the group of each different element."
     Each,
+    /// "The row is in the group of each element once per time the element
+    /// stands in the list."
+    Every,
 }
 
 impl Word for ListKey {
@@ -97,6 +100,28 @@ impl Word for ListKey {
             ListKey::Whole => Value::Str("whole"@),
             ListKey::Missing => Value::Str("missing"@),
             ListKey::Each => Value::Str("each"@),
+            ListKey::Every => Value::Str("every"@),
+        }
+    }
+}
+
+/// The grammar of a calendar's expression. It is never open.
+#[derive(Clone, Copy)]
+pub enum Grammar {
+    /// "Five fields, Splunk's."
+    Cron,
+    /// "Six or seven, Graylog's."
+    Quartz,
+    /// "RFC 5545's recurrence rule, Datadog's."
+    Rrule,
+}
+
+impl Word for Grammar {
+    open spec fn word(self) -> Value {
+        match self {
+            Grammar::Cron => Value::Str("cron"@),
+            Grammar::Quartz => Value::Str("quartz"@),
+            Grammar::Rrule => Value::Str("rrule"@),
         }
     }
 }

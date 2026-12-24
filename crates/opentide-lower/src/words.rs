@@ -56,7 +56,7 @@ words! {
     JoinKind: Inner "inner", Left "left", Right "right", Full "full", Semi "semi", Anti "anti";
     KeepTies: Pick "pick", All "all";
     Kind: Bool "bool", Int "int", Real "real", Str "string", Time "time", Duration "duration", Ip "ip", List "list", Map "map";
-    ListKey: Whole "whole", Missing "missing", Each "each";
+    ListKey: Whole "whole", Missing "missing", Each "each", Every "every";
     Maps: One "one", Entries "entries";
     Method: Nearest "nearest", Linear "linear";
     MissingKey: Same "same", Drop "drop", Alone "alone";
