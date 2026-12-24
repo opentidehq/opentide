@@ -437,7 +437,7 @@ pub fn inflight_sysdig(
         // what it knew of the rule's policies and the shard does not.
         if let Some(shard) = &shard {
             for (id, recorded) in record.sysdig_known(tenant) {
-                let bound = shard.sysdig.values().any(|bound| id_of(bound) == id);
+                let bound = (shard.sysdig.values()).any(|bound| super::sysdig::names(bound, &id));
                 if bound && id != binding.id && !ended.holds(&id) {
                     record.keep_joined(tenant, (&id, &recorded), &shard.sysdig)?;
                 }
@@ -670,12 +670,13 @@ pub fn inflight_sysdig_used(
     inflight_sysdig(fs, workspace, object_uuid, tenant, binding, ended, change).map(|_| ())
 }
 
-/// Drops from the record's `joined` ([`DeploymentRecord::joined`]) what it
-/// says of the rules *settled* on *tenants*, after a run that persists state
-/// deployed the rule whole: it counted those policies as recorded, so the
-/// binding it wrote names each one the rule is still in, and a rule it ended is
-/// in none. A run that failed part-way settles nothing: it may not have come to
-/// them. A record that cannot be read refused the rule before.
+/// Settles what the record says of the policies of *binding*'s rule and of the
+/// rules the run *ended* on *tenants*, after a run that persists state deployed
+/// the rule whole: it counted those policies as recorded, so *binding* names
+/// each one the rule is still in, and a rule it ended is in none
+/// ([`DeploymentRecord::settle_sysdig`]). A run that failed part-way settles
+/// nothing: it may not have come to them. A record that cannot be read refused
+/// the rule before.
 ///
 /// # Errors
 ///
@@ -685,22 +686,18 @@ pub fn settle_joined(
     workspace: &Path,
     object_uuid: &str,
     tenants: &[&str],
-    settled: &dyn Fn(&str) -> bool,
+    binding: &SysdigBinding,
+    ended: &OffTenant,
 ) -> Result<(), StateError> {
     inflight_write(fs, workspace, object_uuid, |record| {
-        let mut changed = None;
+        let mut changed = false;
         for tenant in tenants {
-            let held = sysdig_joined(record, tenant);
-            let left: Vec<Value> = (held.iter())
-                .filter(|entry| !settled(id_of(entry)))
-                .cloned()
-                .collect();
-            if left.len() != held.len() {
-                record.set_joined(tenant, left)?;
-                changed = Some(());
+            changed |= record.settle_sysdig(tenant, &binding.id, &binding.recorded.policies)?;
+            for id in ended.retired.iter().chain(&ended.gone) {
+                changed |= record.settle_sysdig(tenant, id, &[])?;
             }
         }
-        Ok(changed)
+        Ok(changed.then_some(()))
     })
     .map(|_| ())
     .map_err(|error| {
@@ -2629,7 +2626,8 @@ mod inflight_tests {
         // the run may have failed: what a whole deploy says it settled does.
         super::record_sysdig(&OsFs, ws, UUID, "lab", &of("50", vec![7])).unwrap();
         let settle = |tenants: &[&str], rule: &str| {
-            super::settle_joined(&OsFs, ws, UUID, tenants, &|id: &str| id == rule).unwrap();
+            let none = OffTenant::default();
+            super::settle_joined(&OsFs, ws, UUID, tenants, &of(rule, vec![7]), &none).unwrap();
             DeploymentRecord::load(&OsFs, ws, UUID).unwrap().exists
         };
         assert!(settle(&["lab"], "51"));

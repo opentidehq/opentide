@@ -1142,18 +1142,64 @@ impl DeploymentRecord {
         self.set_joined(tenant, entries)
     }
 
-    /// Whether the record binds or lists the Sysdig rule *id*, on any tenant.
+    /// Whether the record binds or lists the Sysdig rule *id*, on any tenant,
+    /// or as the rule a binding still replaces.
     #[must_use]
     pub fn names_sysdig(&self, id: &str) -> bool {
-        let bound = self.platforms.get(sysdig::PLATFORM);
         let lists = [&self.displaced, &self.duplicates];
-        bound.is_some_and(|tenants| tenants.values().any(|held| held == id))
+        (self.sysdig.values()).any(|bound| sysdig::names(bound, id))
             || lists
                 .into_iter()
                 .filter_map(|section| section.get(sysdig::PLATFORM))
                 .flat_map(IndexMap::values)
                 .flatten()
-                .any(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
+                .any(|entry| sysdig::names(entry, id))
+    }
+
+    /// Settles what the record says on *tenant* of the policies of the Sysdig
+    /// rule *id*, once production deployed it whole and left it in *policies*
+    /// alone: its `joined` entry goes, and the binding and the lists name none
+    /// of the others any more. Whether that changed anything.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_joined`].
+    pub fn settle_sysdig(
+        &mut self,
+        tenant: &str,
+        id: &str,
+        policies: &[i64],
+    ) -> Result<bool, StateError> {
+        let tenant = tenant_key(tenant);
+        let mut changed = false;
+        let mut cut = |entry: &mut Value| {
+            if entry.get("id").and_then(Value::as_str) != Some(id) {
+                return;
+            }
+            if let Some(held) = entry.get_mut("policies").and_then(Value::as_array_mut) {
+                let before = held.len();
+                held.retain(|held| held.as_i64().is_some_and(|held| policies.contains(&held)));
+                changed |= held.len() != before;
+            }
+        };
+        self.sysdig.get_mut(tenant).into_iter().for_each(&mut cut);
+        for section in [&mut self.displaced, &mut self.duplicates] {
+            let list = (section.get_mut(sysdig::PLATFORM)).and_then(|held| held.get_mut(tenant));
+            list.into_iter().flatten().for_each(&mut cut);
+        }
+        let joined = (self.joined.get(sysdig::PLATFORM))
+            .and_then(|held| held.get(tenant))
+            .cloned()
+            .unwrap_or_default();
+        let left: Vec<Value> = (joined.iter())
+            .filter(|entry| entry.get("id").and_then(Value::as_str) != Some(id))
+            .cloned()
+            .collect();
+        if left.len() != joined.len() {
+            self.set_joined(tenant, left)?;
+            changed = true;
+        }
+        Ok(changed)
     }
 
     fn set_bindings(

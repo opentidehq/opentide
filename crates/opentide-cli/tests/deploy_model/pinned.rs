@@ -25,7 +25,22 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 0] = [];
+pub const KNOWN: [Known; 1] = [Known {
+    bug: "Production refuses a merged tuning whose own job was killed, while the record of an \
+          open pull request that renamed it names it as the one its own replaces: nothing is \
+          deployed until that one merges (#4836).",
+    platforms: &[&SYSDIG],
+    layout: Layout::TwoNames,
+    history: "push 1: new a
+              push 1: toggle field a
+              next job: request 0 killed
+              merge 1
+              push 2: rename 2 a
+              push 1: edit live a
+              merge 1",
+    takes: None,
+    says: &["sysdig_rule_name_taken"],
+}];
 
 impl Known {
     /// The kinds of step the bug takes. Every history adds a rule, and closes
@@ -80,7 +95,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 40] = [
+pub const FIXED: [Fixed; 43] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -521,6 +536,55 @@ pub const FIXED: [Fixed; 40] = [
               (#4794).",
         platforms: &[&SPLUNK],
         layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 1: retire a
+                  merge 1
+                  push 2: rename 2 a
+                  push 1: delete file a
+                  merge 1",
+    },
+    Fixed {
+        bug: "The staging cleanup forgot the policies of the rule an unfinished \
+              rename in production still replaced: taken back and disabled, the rule \
+              stayed in them (#4780).",
+        platforms: &[&SYSDIG],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 2: edit a
+                  push 1: rename 2 a
+                  next job: request 5 refused
+                  merge 1
+                  close 2
+                  daily cleanup
+                  push 1: rename 1 a
+                  push 1: disable a
+                  merge 1",
+    },
+    Fixed {
+        bug: "The same, where the staging and production entries name one tenant \
+              (#4780).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 2: edit a
+                  push 1: rename 2 a
+                  next job: request 5 refused
+                  merge 1
+                  close 2
+                  daily cleanup
+                  push 1: rename 1 a
+                  push 1: disable a
+                  merge 1",
+    },
+    Fixed {
+        bug: "Production's `--prune` deleted the copy an open pull request had \
+              staged under another name, where the staging and production entries \
+              name one tenant (#4794).",
+        platforms: &[&SPLUNK],
+        layout: Layout::TwoNames,
         history: "push 1: new a
                   merge 1
                   push 1: retire a

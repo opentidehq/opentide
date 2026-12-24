@@ -300,8 +300,15 @@ fn settle_known(outcome: &RuleOutcome, target: &StateTarget<'_>) -> Option<State
     let tenants: Vec<&str> = std::iter::once(target.tenant)
         .chain(target.beside.iter().map(String::as_str))
         .collect();
-    let settled = |id: &str| binding.id == id || ended.holds(id);
-    settle_joined(target.fs, target.root, target.uuid, &tenants, &settled).err()
+    settle_joined(
+        target.fs,
+        target.root,
+        target.uuid,
+        &tenants,
+        binding,
+        ended,
+    )
+    .err()
 }
 
 /// Sends *request* for the rule through *deployer*, then [`drive`]s its
