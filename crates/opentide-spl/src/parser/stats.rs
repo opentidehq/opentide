@@ -474,7 +474,7 @@ fn tstats_keyword(p: &Parser<'_>) -> Option<K> {
         return None;
     }
     let name = super::folded(p.current_text());
-    if matches!(name, std::borrow::Cow::Owned(_)) && p.nth(1) != K::EQ.raw() {
+    if !matches!(name, super::Folded::Same(_)) && p.nth(1) != K::EQ.raw() {
         return None;
     }
     match name.as_ref() {

@@ -13,7 +13,6 @@ mod table;
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{Grammar, Input, Parse, Parser, build};
-use std::borrow::Cow;
 use vstd::prelude::*;
 
 /// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
@@ -65,15 +64,48 @@ pub(super) fn at_name(p: &Parser<'_>, text: &str) -> bool {
     p.current() == K::IDENT.raw() && p.current_text() == text
 }
 
+/// The longest word [`folded`] writes in place: past every keyword's and
+/// command's length, so an ordinary search allocates nothing here.
+const FOLDED_IN_PLACE: usize = 24;
+
+/// A word in lower case, as [`folded`] gives it.
+pub(crate) enum Folded<'a> {
+    /// The word was in lower case.
+    Same(&'a str),
+    /// The lower case of a word of this many bytes.
+    Short([u8; FOLDED_IN_PLACE], usize),
+    /// The lower case of a longer word.
+    Long(String),
+}
+
+impl AsRef<str> for Folded<'_> {
+    fn as_ref(&self) -> &str {
+        match self {
+            Self::Same(word) => word,
+            // The bytes are a `str`'s with its ASCII letters in lower case.
+            Self::Short(bytes, len) => bytes
+                .get(..*len)
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .unwrap_or_default(),
+            Self::Long(word) => word,
+        }
+    }
+}
+
 /// `word` in lower case: Splunk reads the names of commands, of `eval`'s
 /// operators and of options in any case (#4691). The words of a search are
 /// not among them: `and`, `or`, `not` and `in` are terms there.
-pub(crate) fn folded(word: &str) -> Cow<'_, str> {
-    if word.bytes().any(|b| b.is_ascii_uppercase()) {
-        Cow::Owned(word.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(word)
+pub(crate) fn folded(word: &str) -> Folded<'_> {
+    if !word.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Folded::Same(word);
     }
+    let mut bytes = [0; FOLDED_IN_PLACE];
+    let Some(place) = bytes.get_mut(..word.len()) else {
+        return Folded::Long(word.to_ascii_lowercase());
+    };
+    place.copy_from_slice(word.as_bytes());
+    place.make_ascii_lowercase();
+    Folded::Short(bytes, word.len())
 }
 
 /// Whether the current token is the name `text` in any case.
@@ -339,6 +371,18 @@ pub(super) mod tests {
         for source in ["| where not(a=2)", "| where Not(a=2)"] {
             assert!(render(source).contains("FUNCTION_CALL"), "{source}");
         }
+    }
+
+    /// A word on each side of the length written in place, and one with a
+    /// character of several bytes.
+    #[test]
+    fn a_word_is_folded_whatever_its_length() {
+        for len in [0, 1, FOLDED_IN_PLACE, FOLDED_IN_PLACE + 1] {
+            let (upper, lower) = ("A".repeat(len), "a".repeat(len));
+            assert_eq!(folded(&upper).as_ref(), lower);
+            assert_eq!(folded(&lower).as_ref(), lower);
+        }
+        assert_eq!(folded("É_Ab").as_ref(), "É_ab");
     }
 
     /// `in(field, values)` is a function of eval, whose arguments are

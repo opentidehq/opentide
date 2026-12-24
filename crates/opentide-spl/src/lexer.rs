@@ -1149,7 +1149,10 @@ fn remembered(text: &str) -> &'static str {
             .copied()
     };
     known(text)
-        .or_else(|| known(&crate::parser::folded(text)))
+        .or_else(|| match crate::parser::folded(text) {
+            crate::parser::Folded::Same(_) => None,
+            word => known(word.as_ref()),
+        })
         .unwrap_or("")
 }
 

@@ -23,6 +23,8 @@ fn infix(p: &Parser<'_>) -> Option<(u8, K)> {
             "OR" => Some((1, K::OR_KW)),
             "AND" => Some((2, K::AND_KW)),
             "LIKE" => Some((3, K::LIKE_KW)),
+            // No operator is longer: a field's name is told by its length.
+            word if word.len() > 4 => None,
             word => [
                 ("or", 1, K::OR_LOWER_KW),
                 ("xor", 1, K::XOR_KW),
