@@ -12,7 +12,6 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
-import socket
 from typing import Any
 
 from _util import short
@@ -33,10 +32,12 @@ def wrong_value(name: str) -> str:
 
 
 def closed_port() -> int:
-    """A loopback port nothing listens on at this moment."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+    """A loopback port nothing listens on, now or later.
+
+    A port bound and let go of is one the system may hand to the next process that asks: the
+    "unreachable" tenant then answers. Port 1 is below what the system hands out.
+    """
+    return 1
 
 
 class ErrorScenarios:
