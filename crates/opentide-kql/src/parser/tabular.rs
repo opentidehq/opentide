@@ -1,7 +1,8 @@
 //! A tabular expression: a source and the operators after its pipes.
 //! `kql.ungram` has each operator's shape.
 
-use super::{P, expr, reserved, statement};
+use super::reserved::{self, Place};
+use super::{P, expr, statement};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::CompletedMarker;
 
@@ -103,7 +104,15 @@ fn source(p: &mut P<'_>) {
         K::UNION_KW => union_operator(p),
         K::DATATABLE_KW => datatable(p),
         K::EXTERNALDATA_KW | K::EXTERNAL_DATA_KW => externaldata(p),
-        K::RANGE_KW if next != K::L_PAREN => range_operator(p),
+        // `range` alone is a table to Kusto: `range | take 1`.
+        K::RANGE_KW
+            if !matches!(
+                next,
+                K::L_PAREN | K::PIPE | K::SEMICOLON | K::R_PAREN | K::R_BRACE | K::EOF
+            ) && (next != K::ON_KW || p.nth(2) == K::FROM_KW) =>
+        {
+            range_operator(p);
+        }
         K::MATERIALIZE_KW => {
             let m = p.start();
             p.bump();
@@ -114,7 +123,7 @@ fn source(p: &mut P<'_>) {
         }
         K::SEARCH_KW | K::FIND_KW => search_source(p),
         _ if p.name_at(0) && next == K::L_PAREN => call_or_qualified_table(p, false),
-        _ => table_name(p),
+        _ => table_name(p, next != K::ON_KW),
     }
 }
 
@@ -177,7 +186,8 @@ fn at_scalar_source(p: &P<'_>) -> bool {
 const SCOPES: [&str; 4] = ["cluster", "database", "workspace", "app"];
 
 /// A table by name, quoted (`['My Table']`) or not, or "expected a name".
-fn table_name(p: &mut P<'_>) {
+/// `starts` when it starts a query, and is no operand (`union T`, `join T`).
+fn table_name(p: &mut P<'_>, starts: bool) {
     let m = p.start();
     let touching = |p: &P<'_>, n: usize| {
         p.0.nth_range(n)
@@ -197,6 +207,10 @@ fn table_name(p: &mut P<'_>) {
         p.bump();
         p.bump();
     } else if !p.eat(K::QUOTED_IDENT) {
+        // Kusto starts a query at these two operators: no table is meant.
+        if !starts || !matches!(p.nth_text(0), "project" | "__executeAndCache") {
+            p.refuse_reserved(Place::Read);
+        }
         p.expect_name();
     }
     p.done(m, K::TABLE_REF);
@@ -240,7 +254,7 @@ fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
         }
     }
     if !(patterns && table_run(p, Some(K::TABLE_REF))) {
-        table_name(p);
+        table_name(p, false);
     }
     p.done(m, K::QUALIFIED_TABLE);
 }
@@ -367,6 +381,7 @@ fn evaluate_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
     if p.name_at(0) && p.nth(1) == K::L_PAREN {
+        p.refuse_reserved(Place::Called);
         expr::function_call(p);
     } else {
         p.expected("a plugin call");
@@ -434,7 +449,7 @@ fn as_operator(p: &mut P<'_>) -> K {
     while p.at(K::HINT_NAME) && p.nth_text(0) == "hint.materialized" && p.nth(1) == K::EQ {
         option_after_name(p, K::HINT_OPTION);
     }
-    p.expect_name();
+    p.expect_name_at(Place::Listed);
     K::AS_OPERATOR
 }
 
@@ -512,9 +527,23 @@ fn take_limit(p: &mut P<'_>) -> K {
     kind
 }
 
+/// The option names Kusto reads after `serialize`: those of every operator.
+#[rustfmt::skip]
+const SERIALIZE_OPTIONS: &[&str] = &[
+    "__crossCluster", "__crossDB", "__id", "__isFuzzy", "__noWithSource", "__packedColumn",
+    "__sourceColumnIndex", "bagexpansion", "cycles", "decodeblocks", "expandoutput",
+    "force_remote", "isfuzzy", "kind", "with_itemindex", "with_match_id", "with_source",
+    "with_step_name", "withsource",
+];
+
 /// `serialize` and its optional columns.
 fn serialize_operator(p: &mut P<'_>) -> K {
     p.bump();
+    // Kusto reads any operator's option before the columns: `kind = 1` here
+    // names no column.
+    while at_named_option(p, SERIALIZE_OPTIONS) {
+        option_after_name(p, K::OPERATOR_OPTION);
+    }
     if expr::at_expr_start(p) {
         list(p, assignment_or_expr);
     }
@@ -542,7 +571,15 @@ fn graph_mark_components(p: &mut P<'_>) -> K {
 /// An operator that is a keyword and an optional expression.
 fn keyword_operator(p: &mut P<'_>) -> K {
     let getschema = p.current() == K::GETSCHEMA_KW;
+    let invoke = p.current() == K::INVOKE_KW;
     p.bump();
+    // `invoke long(1)`: a conversion, one token to the lexer, is no function.
+    if invoke && p.current() == K::TYPED_LITERAL {
+        p.expected("a function to invoke");
+    } else if invoke && p.nth(1) == K::L_PAREN && !reserved::in_calls(p.nth_text(0)) {
+        // The other keywords the expression reports.
+        p.refuse_reserved(Place::Called);
+    }
     // `getschema kind=csl`: its one option.
     if getschema && at_named_option(p, &["kind"]) {
         option_after_name(p, K::OPERATOR_OPTION);
@@ -557,7 +594,7 @@ fn keyword_operator(p: &mut P<'_>) -> K {
 fn sort_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
-    p.eat(K::BY_KW);
+    p.expect(K::BY_KW);
     list(p, sort_item);
     K::SORT_OPERATOR
 }
@@ -573,10 +610,7 @@ fn predicate(p: &mut P<'_>, kind: K) -> K {
 
 /// `name = value` or an expression.
 fn assignment_or_expr(p: &mut P<'_>) {
-    // `dynamic` and `toscalar` name no column (see `expr::primary`).
-    let named = ((p.name_at(0) && !matches!(p.current(), K::DYNAMIC_KW | K::TOSCALAR_KW))
-        || p.at(K::QUOTED_IDENT))
-        && p.nth(1) == K::EQ;
+    let named = (p.name_at(0) || p.at(K::QUOTED_IDENT)) && p.nth(1) == K::EQ;
     // `current`, not `at`: a `(` is no token to offer where the item is
     // missing (`project long` says only that `long` is a keyword).
     let tuple = p.current() == K::L_PAREN && p.nth(p.after_group(0)) == K::EQ;
@@ -593,12 +627,12 @@ fn assignment(p: &mut P<'_>) {
     let kind = if p.at(K::L_PAREN) {
         let tuple = p.start();
         p.bump();
-        list(p, name_ref);
+        list(p, declared_name);
         p.expect(K::R_PAREN);
         p.done(tuple, K::NAME_TUPLE);
         K::TUPLE_ASSIGNMENT
     } else {
-        name_ref(p);
+        declared_name(p);
         K::ASSIGNMENT
     };
     p.expect(K::EQ);
@@ -614,6 +648,22 @@ fn name_ref(p: &mut P<'_>) {
         let m = p.start();
         p.expected("a name");
         p.done(m, K::NAME_REF);
+    }
+}
+
+/// The name an assignment gives.
+fn declared_name(p: &mut P<'_>) {
+    p.refuse_reserved(Place::Declared);
+    name_ref(p);
+}
+
+/// Reports a reserved word where a pattern may stand. A pattern may start
+/// with a word of the language (`where*`), but not with an option's name or a
+/// boolean (`kind*`).
+fn refuse_unless_pattern(p: &mut P<'_>, place: Place) {
+    let alone = p.nth(1) != K::STAR || !p.tokens_touch(0, 1);
+    if alone || p.current() == K::BOOLEAN || !reserved::at(Place::Read, p.nth_text(0)) {
+        p.refuse_reserved(place);
     }
 }
 
@@ -633,6 +683,7 @@ fn column_ref(p: &mut P<'_>) {
         name_ref(p);
         return;
     }
+    refuse_unless_pattern(p, Place::Listed);
     let m = p.start();
     let mut star = false;
     let mut end = None;
@@ -673,8 +724,11 @@ fn reorder_item(p: &mut P<'_>) {
 /// `new = old`
 fn rename_item(p: &mut P<'_>) {
     let m = p.start();
-    name_ref(p);
+    declared_name(p);
     p.expect(K::EQ);
+    if p.current() != K::BOOLEAN {
+        p.refuse_reserved(Place::Read);
+    }
     name_ref(p);
     p.done(m, K::RENAME_ITEM);
 }
@@ -704,6 +758,9 @@ fn at_option(p: &P<'_>) -> bool {
     (p.name_at(0) || p.current() == K::HINT_NAME) && p.nth(1) == K::EQ
 }
 
+/// The options whose value names a column.
+const NAMING: &[&str] = &["with_itemindex", "with_source", "withsource"];
+
 /// `name = value`: the value is a word, a boolean, a number or a string.
 fn option_value(p: &mut P<'_>) {
     let v = p.start();
@@ -723,6 +780,7 @@ fn option_value(p: &mut P<'_>) {
 }
 
 fn option_after_name(p: &mut P<'_>, kind: K) {
+    let naming = NAMING.contains(&p.nth_text(0));
     let m = p.start();
     if p.at(K::HINT_NAME) {
         p.bump();
@@ -730,6 +788,9 @@ fn option_after_name(p: &mut P<'_>, kind: K) {
         p.bump_as(K::IDENT);
     }
     p.expect(K::EQ);
+    if naming && p.current() != K::BOOLEAN {
+        p.refuse_reserved(Place::Listed);
+    }
     option_value(p);
     p.done(m, kind);
 }
@@ -749,9 +810,17 @@ fn mv_options(p: &mut P<'_>) {
         p.current(),
         K::KIND_KW | K::BAGEXPANSION_KW | K::WITH_ITEMINDEX_KW | K::HINT_NAME
     ) {
+        // `mv-expand kind`: without its `=`, `kind` is a column.
+        if p.current() == K::KIND_KW && p.nth(1) != K::EQ {
+            break;
+        }
+        let naming = p.current() == K::WITH_ITEMINDEX_KW;
         let m = p.start();
         p.bump();
         p.expect(K::EQ);
+        if naming && p.current() != K::BOOLEAN {
+            p.refuse_reserved(Place::Listed);
+        }
         option_value(p);
         p.done(m, K::MV_OPTION);
     }
@@ -835,7 +904,7 @@ fn union_leg(p: &mut P<'_>) {
     } else if p.name_at(0) && p.nth(1) == K::L_PAREN {
         call_or_qualified_table(p, true);
     } else if !table_run(p, Some(K::TABLE_REF)) {
-        table_name(p);
+        table_name(p, false);
     }
 }
 
@@ -850,6 +919,7 @@ fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
     if !(p.at(K::STAR) || p.name_at(0)) {
         return false;
     }
+    refuse_unless_pattern(p, Place::Read);
     let m = p.start();
     let mut star = false;
     let mut end = None;
@@ -925,11 +995,22 @@ fn parse_piece(p: &mut P<'_>) {
         p.bump();
         p.done(m, K::PARSE_PIECE);
     } else {
+        p.refuse_reserved(Place::Declared);
         p.bump_as(K::IDENT);
         if p.eat(K::COLON) {
             statement::type_(p);
         }
         p.done(m, K::PARSE_COLUMN);
+    }
+}
+
+/// Reports a word of the operator's own (`own`) where an item starts:
+/// `mv-expand limit`, `make-series on = count()`. What the expression reports
+/// by itself is left to it.
+fn refuse_own_word(p: &mut P<'_>, own: &[K]) {
+    let word = own.contains(&p.current());
+    if word && (p.nth(1) == K::EQ || !reserved::at(Place::Read, p.nth_text(0))) {
+        p.keyword_error();
     }
 }
 
@@ -945,6 +1026,19 @@ fn mv_expand(p: &mut P<'_>) -> K {
 
 /// `col`, `x = col`, `col to typeof(int)`.
 fn mv_expand_item(p: &mut P<'_>) {
+    refuse_own_word(p, &[K::LIMIT_KW, K::TO_KW]);
+    mv_item(p);
+}
+
+/// The same after `mv-apply`, which takes `limit = col` too.
+fn mv_apply_item(p: &mut P<'_>) {
+    if p.nth(1) != K::EQ || p.current() != K::LIMIT_KW {
+        refuse_own_word(p, &[K::LIMIT_KW, K::TO_KW]);
+    }
+    mv_item(p);
+}
+
+fn mv_item(p: &mut P<'_>) {
     let m = p.start();
     assignment_or_expr(p);
     if p.eat(K::TO_KW) {
@@ -959,7 +1053,10 @@ fn mv_expand_item(p: &mut P<'_>) {
 fn mv_apply(p: &mut P<'_>) -> K {
     p.bump();
     mv_options(p);
-    list(p, mv_expand_item);
+    if p.current() == K::ON_KW && p.nth(1) != K::EQ {
+        refuse_own_word(p, &[K::ON_KW]);
+    }
+    list(p, mv_apply_item);
     if p.eat(K::LIMIT_KW) {
         expr::expr(p);
     }
@@ -999,6 +1096,7 @@ fn make_series(p: &mut P<'_>) -> K {
 
 /// `x = avg(y) default = 0`
 fn series_aggregate(p: &mut P<'_>) {
+    refuse_own_word(p, &[K::FROM_KW, K::IN_KW, K::ON_KW]);
     let m = p.start();
     assignment_or_expr(p);
     if p.at(K::DEFAULT_KW) {
@@ -1015,7 +1113,7 @@ fn series_aggregate(p: &mut P<'_>) {
 fn range_operator(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
-    p.expect_name();
+    p.expect_name_at(Place::Listed);
     p.expect(K::FROM_KW);
     expr::expr(p);
     p.expect(K::TO_KW);
@@ -1059,6 +1157,7 @@ fn top_nested_clause(p: &mut P<'_>) {
 fn fork_branch(p: &mut P<'_>) {
     let m = p.start();
     if p.name_at(0) && p.nth(1) == K::EQ {
+        p.refuse_reserved(Place::Listed);
         p.bump_as(K::IDENT);
         p.bump();
     }
@@ -1082,14 +1181,15 @@ fn facet(p: &mut P<'_>) -> K {
 }
 
 fn ident(p: &mut P<'_>) {
-    p.expect_name();
+    refuse_own_word(p, &[K::WITH_KW]);
+    p.expect_name_at(Place::Read);
 }
 
 fn partition(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
     p.expect(K::BY_KW);
-    p.expect_name();
+    p.expect_name_at(Place::Read);
     if p.eat(K::IN_KW) {
         if p.at(K::DYNAMIC_KW) {
             expr::dynamic_literal(p);
@@ -1146,7 +1246,7 @@ fn scan_step(p: &mut P<'_>) {
         p.done(m, K::SCAN_STEP);
         return;
     }
-    p.expect_name();
+    p.expect_name_at(Place::Declared);
     p.eat(K::OPTIONAL_KW);
     if p.eat(K::OUTPUT_KW) {
         p.expect(K::EQ);
@@ -1201,7 +1301,7 @@ fn typed_columns(p: &mut P<'_>) {
     p.expect(K::L_PAREN);
     loop {
         let c = p.start();
-        p.expect_name();
+        p.expect_name_at(Place::Declared);
         p.expect(K::COLON);
         statement::type_(p);
         p.done(c, K::DATATABLE_COLUMN);
@@ -1404,9 +1504,8 @@ fn find_project(p: &mut P<'_>) {
 /// bracketed.
 fn find_column(p: &mut P<'_>) {
     let m = p.start();
-    if p.name_at(0) && reserved::in_find_project(p.nth_text(0)) {
-        let message = reserved::keyword_message(p.nth_text(0));
-        p.error(&message);
+    if p.name_at(0) && (p.current() == K::BOOLEAN || reserved::in_find_project(p.nth_text(0))) {
+        p.keyword_error();
     }
     if !p.eat(K::QUOTED_IDENT) {
         p.expect_name();
@@ -1493,6 +1592,7 @@ fn reduce(p: &mut P<'_>) -> K {
 /// A name for a graph's node, edge or column: a word or a quoted name.
 fn graph_name(p: &mut P<'_>) -> bool {
     if p.at(K::QUOTED_IDENT) || p.name_at(0) {
+        p.refuse_reserved(Place::Listed);
         expr::name_ref(p);
         true
     } else {
@@ -1553,7 +1653,7 @@ fn make_graph(p: &mut P<'_>) -> K {
 /// The partition column: a name, bare, not a reference.
 fn graph_name_token(p: &mut P<'_>) {
     if !p.eat(K::QUOTED_IDENT) {
-        p.expect_name();
+        p.expect_name_at(Place::Listed);
     }
 }
 
@@ -1610,6 +1710,7 @@ fn graph_path(p: &mut P<'_>) {
             let n = p.start();
             p.bump();
             if p.at(K::QUOTED_IDENT) || p.name_at(0) {
+                p.refuse_reserved(Place::Listed);
                 expr::name_ref_token(p);
             }
             p.expect(K::R_PAREN);
@@ -1650,6 +1751,7 @@ fn graph_edge(p: &mut P<'_>) {
         bracketed = true;
         p.bump();
         if p.at(K::QUOTED_IDENT) || p.name_at(0) {
+            p.refuse_reserved(Place::Listed);
             expr::name_ref_token(p);
         }
         if p.at(K::STAR) {
