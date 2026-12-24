@@ -50,7 +50,7 @@ impl Default for Memo {
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 #[logos(extras = Memo)]
 enum Token {
-    #[regex(r"[ \t\n\x0b\x0c\r]+")]
+    #[regex(r"[ \t\n\r]+")]
     Whitespace,
     #[regex(r"[A-Za-z_@][A-Za-z0-9_]*")]
     Word,
@@ -141,7 +141,7 @@ impl Token {
 
 /// The whitespace of the grammar: `\t` to `\r`, and the space.
 fn is_space(b: u8) -> bool {
-    matches!(b, b'\t'..=b'\r' | b' ')
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r')
 }
 
 fn skip(bytes: &[u8], mut i: usize, keep: impl Fn(u8) -> bool) -> usize {

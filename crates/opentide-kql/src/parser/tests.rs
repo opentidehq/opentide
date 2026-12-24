@@ -41,7 +41,7 @@ snapshots! {
     let_table_and_call: "let x = T;\nlet y = f(1);\nlet z = (T | take 1);\nT";
     let_function: "let f = (a: int, t: (*), u: (c: string, d: dynamic) = 1) { let y = 2; T | take 5 };\nf(1, 2)";
     control_command: ".show tables details";
-    precedence: "T | where a or b and not c has \"x\" or d == 1 + 2 * 3 - 4";
+    precedence: "T | where a or b and not(c has \"x\") or d == 1 + 2 * 3 - 4";
     flat_chain: "T | where a or b or c or d";
     sign_and_literals: "T | where x == -1 and y == 5m and z == datetime(2024-01-01) and w == null and v == True";
     member_and_index: "T | where a.b[0].c == d[\"k\"] and e.[\"x.y\"] == f['q']['r']";
@@ -58,6 +58,9 @@ snapshots! {
     error_missing_semicolon: "let x = 1\nT";
     error_unclosed_paren: "T | where (a";
     error_not_not: "T | where not not a";
+    error_not_without_parens: "T | where a == 1 and not b == 2 or c";
+    error_keyword_called: "T | where and(a) | sort by asc (b)";
+    not_is_a_function_or_a_name: "T | where not(a) == b and not == 1 | sort by not";
     error_double_sign: "T | where --a";
     error_comparison_chain: "T | where a == b == c";
     error_trailing_input: "T | take 5 )";

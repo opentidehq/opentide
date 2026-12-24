@@ -354,7 +354,7 @@ fn ws_end(b: &[u8], i: usize) -> usize {
             forall|k: int| i <= k < j ==> is_ws(#[trigger] b@[k]),
         decreases b@.len() - j,
     ))]
-    while j < b.len() && ((b[j] >= 9 && b[j] <= 13) || b[j] == 32) {
+    while j < b.len() && (b[j] == 0x20 || b[j] == 0x09 || b[j] == 0x0A || b[j] == 0x0D) {
         j += 1;
     }
     count_reads(j - i);
@@ -787,7 +787,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> Option<
 }
 
 // ---- Indexes -------------------------------------------------------------------------------
-/// The end of the index `[` (`\s*[0-9]+`)+ `\s*]` that the `[` at `start` opens, or none (the
+/// The end of the index `[` (`WS*[0-9]+`)+ `WS*]` that the `[` at `start` opens, or none (the
 /// token is the `[`: `start + 1`). The scan reads the white space and digits that follow and
 /// the byte after them, and a scan that reads past its token holds no `[` in what it read, so no
 /// `[` after it starts before where it stopped (`bracket_ok`): the bytes past the token are
@@ -1028,9 +1028,10 @@ pub(super) open spec fn is_digit(c: u8) -> bool {
     0x30u8 <= c && c <= 0x39u8
 }
 
-/// The grammar's white space: `\t` to `\r`, and the space.
+/// The grammar's white space (`WS` in Elasticsearch's `EqlBase.g4`): space, tab, line feed
+/// and carriage return. A form feed is an error (#4808, `crates/testdata/oracles/eql/`).
 pub(super) open spec fn is_ws(c: u8) -> bool {
-    (0x09u8 <= c && c <= 0x0Du8) || c == 0x20u8
+    c == 0x20u8 || c == 0x09u8 || c == 0x0Au8 || c == 0x0Du8
 }
 
 /// What `m`'s scans have read of a source of `n` bytes, and the fronts they have moved: the

@@ -1,0 +1,47 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"T | where a == 1 and not b == 2 or c\")"
+---
+SOURCE_FILE@0..36
+  QUERY@0..36
+    TABULAR_EXPRESSION@0..36
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      WHERE_OPERATOR@4..36
+        WHERE_KW@4..9 "where"
+        WHITESPACE@9..10 " "
+        OR_EXPR@10..36
+          AND_EXPR@10..31
+            COMPARISON_EXPR@10..16
+              NAME_REF@10..11
+                IDENT@10..11 "a"
+              WHITESPACE@11..12 " "
+              CMP_OP@12..14 "=="
+              WHITESPACE@14..15 " "
+              LITERAL@15..16
+                NUMBER@15..16 "1"
+            WHITESPACE@16..17 " "
+            AND_KW@17..20 "and"
+            WHITESPACE@20..21 " "
+            ERROR@21..24
+              NOT_KW@21..24 "not"
+            WHITESPACE@24..25 " "
+            COMPARISON_EXPR@25..31
+              NAME_REF@25..26
+                IDENT@25..26 "b"
+              WHITESPACE@26..27 " "
+              CMP_OP@27..29 "=="
+              WHITESPACE@29..30 " "
+              LITERAL@30..31
+                NUMBER@30..31 "2"
+          WHITESPACE@31..32 " "
+          OR_KW@32..34 "or"
+          WHITESPACE@34..35 " "
+          NAME_REF@35..36
+            IDENT@35..36 "c"
+errors:
+20..21: `not` is a function: put what it negates in parentheses, as in `not(Account == "x")`

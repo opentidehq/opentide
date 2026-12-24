@@ -109,7 +109,7 @@ fn string_is_not_a_typed_literal() {
     assert!(
         diagnostics("print x = string(null)")
             .iter()
-            .any(|d| d.code == codes::KQL_UNKNOWN_FUNCTION)
+            .any(|d| d.code == codes::KQL_PARSE_ERROR)
     );
 }
 
