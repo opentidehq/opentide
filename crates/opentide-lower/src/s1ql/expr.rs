@@ -3,7 +3,7 @@
 //!
 //! Verus: out of scope (rule 4): driven from `rowan` trees
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
@@ -12,8 +12,10 @@ use rowan::NodeOrToken;
 
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
 use crate::session::Session;
-use crate::words::Truth;
+use crate::words::{Dir, Truth};
 
+use super::call::Windows;
+use super::group::Grouping;
 use super::literal::{Lit, literal, unescape, unquote};
 
 /// The levels of expression that are lowered; what is deeper is a box. It bounds
@@ -44,20 +46,32 @@ pub(super) enum Kind {
     Text,
     Bool,
     Time,
+    List,
 }
 
-/// The columns a row has at a point of the query: an event's own, or those a
-/// stage made.
-#[derive(Debug, Clone, Default)]
+/// What the stages a pipeline has passed say of a name.
+#[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one fact of its own about the stages passed"
+)]
 pub(super) struct Scope {
-    /// A stage made a new table: no column is an event's.
+    /// A stage made the columns: no name is an event's field any more.
     pub fresh: bool,
-    /// The names a stage gave a value.
+    /// The names a stage defined.
     pub defined: HashSet<String>,
     /// A stage has passed: this is not the initial filter.
     pub piped: bool,
     /// `== null` is accepted here.
     pub nulls: bool,
+    /// A `group`, `sort` or `limit` has passed.
+    pub capped: bool,
+    /// What a column that a stage made is known to hold.
+    pub kinds: HashMap<String, Kind>,
+    /// The order of the table: each key, whether it descends.
+    pub order: Vec<(Term, Dir)>,
+    /// A `sort` set that order.
+    pub sorted: bool,
 }
 
 impl Scope {
@@ -75,6 +89,20 @@ pub(super) struct Lower<'q> {
     pub search: bool,
     pub scope: Scope,
     pub depth: u32,
+    /// How many pipelines this one is inside of.
+    pub nesting: u32,
+    /// The parameters of the function being lowered.
+    pub params: Vec<String>,
+    /// What the same `let` has assigned so far, by name.
+    pub assigned: HashMap<String, Term>,
+    /// The aggregates of the `group` whose value is being lowered.
+    pub grouping: Option<Grouping>,
+    /// The aggregates over the whole table of the stage being lowered.
+    pub windows: Option<Windows>,
+    /// Inside an aggregate's argument, where a quoted number stays a text.
+    pub strict: bool,
+    /// The query has `nolimit`, which raises the limits.
+    pub nolimit: bool,
 }
 
 /// Where a node is.
@@ -121,7 +149,7 @@ pub(super) fn operands(of: &ast::Expr) -> Vec<ast::Expr> {
 
 /// Whether an expression is a predicate by itself, so that its value is true or
 /// false.
-fn is_predicate(of: &ast::Expr) -> bool {
+pub(super) fn is_predicate(of: &ast::Expr) -> bool {
     match strip(of.clone()) {
         ast::Expr::AndExpr(_) | ast::Expr::Comparison(_) | ast::Expr::RegexShorthand(_) => true,
         ast::Expr::PrefixExpr(prefix) => negates(&prefix),
@@ -137,6 +165,13 @@ impl<'q> Lower<'q> {
             search,
             scope: Scope::default(),
             depth: 0,
+            nesting: 0,
+            params: Vec::new(),
+            assigned: HashMap::new(),
+            grouping: None,
+            windows: None,
+            strict: false,
+            nolimit: false,
         }
     }
 
@@ -379,17 +414,25 @@ impl<'q> Lower<'q> {
         self.term_at(Term::call("subtract", vec![zero, value]), at)
     }
 
-    /// The column a field reads.
+    /// The column a field reads, or the parameter of a function it names.
     pub fn column(&mut self, of: &ast::Field, at: ByteSpan) -> Term {
-        match field_name(of) {
-            Some(name) => {
-                let name = self.column_name(&name);
-                self.term_at(Term::field(&name, None), at)
+        let Some(name) = field_name(of) else {
+            let text = self.text_of(at).to_owned();
+            return self.box_term(&text, Why::Closed, at);
+        };
+        if self.params.contains(&name) {
+            return self.term_at(Term::element(&name), at);
+        }
+        let column = self.column_name(&name);
+        let read = self.term_at(Term::field(&column, None), at);
+        match self.assigned.get(&name).map(Term::again) {
+            // No page says whether a `let` reads what it has just assigned.
+            Some(assigned) if size(assigned.draft()) <= MOST_COPIED => {
+                let why = self.session.profile.unknown("same-command-name");
+                self.term_at(Term::open(&why, read, assigned), at)
             }
-            None => {
-                let text = self.text_of(at).to_owned();
-                self.box_term(&text, Why::Closed, at)
-            }
+            Some(_) => self.box_term(&name, Why::Unsupported, at),
+            None => read,
         }
     }
 
@@ -436,8 +479,11 @@ impl<'q> Lower<'q> {
             },
             ast::Expr::Field(field) => {
                 let name = field_name(field)?;
-                if !self.scope.raw(&name) {
+                if self.params.contains(&name) {
                     return None;
+                }
+                if !self.scope.raw(&name) {
+                    return self.scope.kinds.get(&name).copied();
                 }
                 match Catalog::cached().field(&name)?.ty.as_str() {
                     "number" => Some(Kind::Number),
@@ -449,6 +495,8 @@ impl<'q> Lower<'q> {
             }
             ast::Expr::MulExpr(_) => Some(Kind::Number),
             ast::Expr::Call(call) if super::call::buckets_time(call) => Some(Kind::Time),
+            ast::Expr::Call(call) => super::call::kind_of_call(call),
+            ast::Expr::MethodCall(call) => super::call::kind_of_method(call),
             _ => None,
         }
     }

@@ -21,7 +21,7 @@ const MOST_TESTS: usize = 10_000;
 
 /// Which comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Cmp {
+pub(super) enum Cmp {
     Eq,
     Ne,
     Lt,
@@ -72,11 +72,13 @@ fn operator(token: &SyntaxToken) -> Option<Operator> {
 }
 
 /// What is tested.
-struct Subject {
-    term: Term,
-    kind: Option<Kind>,
+pub(super) struct Subject {
+    pub term: Term,
+    /// The name of the field, where one field is what is tested.
+    pub name: Option<String>,
+    pub kind: Option<Kind>,
     /// It is the event's own field, which a quoted number is converted for.
-    raw: bool,
+    pub raw: bool,
 }
 
 /// The catalogued fields a shortcut searches, by how their names end.
@@ -153,6 +155,7 @@ impl Lower<'_> {
                 let below = spanned(lhs.syntax());
                 let subject = Subject {
                     term: self.term_at(Term::row(), below),
+                    name: None,
                     kind: None,
                     raw: false,
                 };
@@ -167,12 +170,17 @@ impl Lower<'_> {
 
     fn subject(&mut self, of: &ast::Expr) -> Subject {
         let kind = self.kind_of(of);
-        let raw = match of {
-            ast::Expr::Field(field) => field_name(field).is_some_and(|name| self.scope.raw(&name)),
-            _ => false,
+        let name = match of {
+            ast::Expr::Field(field) => field_name(field),
+            _ => None,
         };
+        let raw = !self.strict
+            && name
+                .as_ref()
+                .is_some_and(|name| self.scope.raw(name) && !self.params.contains(name));
         Subject {
             term: self.value(of),
+            name,
             kind,
             raw,
         }
@@ -248,6 +256,7 @@ impl Lower<'_> {
             };
             let subject = Subject {
                 term: self.term_at(Term::field(name, None), at),
+                name: None,
                 kind,
                 raw: true,
             };
@@ -299,6 +308,9 @@ impl Lower<'_> {
                         }
                         None => self.box_pred("number", Why::Unsupported, at),
                     },
+                    ast::Expr::Subquery(query) => {
+                        self.member(subject, operator.cmp, operator.exact, query, at)
+                    }
                     _ => self.with_term(subject, operator, &expr, at),
                 }
             }

@@ -9,10 +9,15 @@
 //! Verus: out of scope (rule 4): the lowering is driven from `rowan` trees, and
 //! what it gives is what `crate::seal`, which is proved, lets through
 
+mod arrays;
 mod call;
+mod combine;
 mod compare;
 mod expr;
+mod group;
 mod literal;
+mod parse;
+mod pipeline;
 
 use std::sync::LazyLock;
 
@@ -57,6 +62,57 @@ static S1QL: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
 /// What is wrong with its text, which a test finds.
 pub fn profile() -> Result<&'static Profile, &'static Wrong> {
     S1QL.as_ref()
+}
+
+static POWERQUERY: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
+    read(
+        "powerquery/1",
+        "powerquery",
+        opentide_dataset::text!("data/catalogs/s1ql/mir/powerquery.toml"),
+    )
+});
+
+/// The profile `powerquery/1`: a hunt.
+///
+/// # Errors
+///
+/// What is wrong with its text, which a test finds.
+pub fn search_profile() -> Result<&'static Profile, &'static Wrong> {
+    POWERQUERY.as_ref()
+}
+
+/// The module of a hunt: the events the initial filter keeps, and what the
+/// stages make of them.
+///
+/// # Errors
+///
+/// A query that does not parse, or is empty.
+pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
+    let profile = search_profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
+    let (root, error) = opentide_s1ql::tree(query, true);
+    if let Some((_, says, at)) = error {
+        return Err(Refused::Syntax(Some(at), says));
+    }
+    let Some(parsed) = ast::Query::cast(root.clone()) else {
+        return Err(Refused::Empty);
+    };
+    let initial = parsed.expr();
+    let stages: Vec<ast::Stage> = parsed.stages().collect();
+    if initial.is_none() && stages.is_empty() {
+        return Err(Refused::Empty);
+    }
+    let mut lower = Lower::new(Session::new(profile, query), query, true);
+    outline(&root, &mut lower.session);
+    for node in root.descendants() {
+        if let Some(stage) = ast::Stage::cast(node) {
+            lower.session.stage(spanned(stage.syntax()));
+            // It raises the limits wherever it stands.
+            lower.nolimit |= matches!(stage, ast::Stage::NolimitStage(_));
+        }
+    }
+    let whole = ByteSpan::new(0, query.len());
+    let table = lower.pipeline(initial, &stages, whole);
+    lower.session.finish(table.plan)
 }
 
 /// The module of a rule body: the events the filter keeps.

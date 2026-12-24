@@ -7,11 +7,13 @@
 use opentide_core::ByteSpan;
 use opentide_s1ql::{ast, catalog::Catalog};
 
-use crate::form::{Argument, Boxed, Choice, Constant, Duration, Op, Predicate, Term, Why, int};
+use crate::form::{
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Op, Predicate, Term, Why, int,
+};
 use crate::profile::{Given, Lowers};
 use crate::words::Truth;
 
-use super::expr::{Lower, MOST_COPIED, field_name, size, strip};
+use super::expr::{Kind, Lower, MOST_COPIED, field_name, size, strip};
 use super::literal::{Lit, literal, unescape};
 
 /// A call as written: the function and what it is called on.
@@ -21,6 +23,8 @@ pub(super) struct Called {
     /// What the name is written after, where it is a method.
     pub on: Option<Receiver>,
     pub args: Vec<ast::Expr>,
+    /// The conditions of its `where` clauses.
+    pub wheres: Vec<ast::Expr>,
 }
 
 /// What a method is called on.
@@ -38,15 +42,15 @@ pub(super) fn called(of: &ast::Call) -> Called {
         .name()
         .map(|name| name.text().to_owned())
         .unwrap_or_default();
-    let args = of
-        .arg_list()
-        .map(|list| list.exprs().collect())
-        .unwrap_or_default();
+    let list = of.arg_list();
+    let wheres = list.as_ref().map(wheres_of).unwrap_or_default();
+    let args = list.map(|list| list.exprs().collect()).unwrap_or_default();
     if let Some(receiver) = of.receiver() {
         return Called {
             name: written.trim_start_matches('.').to_ascii_lowercase(),
             on: Some(Receiver::Call(receiver)),
             args,
+            wheres,
         };
     }
     if let Some((field, function)) = written.rsplit_once('.')
@@ -56,17 +60,25 @@ pub(super) fn called(of: &ast::Call) -> Called {
             name: function.to_ascii_lowercase(),
             on: Some(Receiver::Field(unescape(field))),
             args,
+            wheres,
         };
     }
     Called {
         name: written.to_ascii_lowercase(),
         on: None,
         args,
+        wheres,
     }
 }
 
+fn wheres_of(list: &ast::ArgList) -> Vec<ast::Expr> {
+    list.where_clauses()
+        .filter_map(|clause| clause.expr())
+        .collect()
+}
+
 /// The length a unit of `timebucket` names, in nanoseconds: `1h`, `5 minutes`.
-fn width(unit: &str) -> Option<Duration> {
+pub(super) fn width(unit: &str) -> Option<Duration> {
     let unit = unit.trim();
     let digits = unit.len() - unit.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let (number, word) = unit.split_at(digits);
@@ -84,6 +96,91 @@ fn width(unit: &str) -> Option<Duration> {
     };
     let length = number.checked_mul(seconds)?.checked_mul(1_000_000_000)?;
     (length > 0).then_some(Duration(length))
+}
+
+/// The aggregates over the whole table that a stage's expressions read, each
+/// under a column of the module's own.
+#[derive(Default)]
+pub(super) struct Windows {
+    /// Those over every row.
+    pub all: Vec<Aggregate>,
+    /// Those up to each row.
+    pub so_far: Vec<Aggregate>,
+}
+
+impl Windows {
+    fn next(&self) -> String {
+        format!("$table{}", self.all.len() + self.so_far.len())
+    }
+
+    fn overall(&mut self, of: Agg) -> Term {
+        let name = self.next();
+        self.all.push(summed(&name, of));
+        Term::field(&name, None)
+    }
+
+    fn running(&mut self, of: Agg) -> Term {
+        let name = self.next();
+        self.so_far.push(summed(&name, of));
+        Term::field(&name, None)
+    }
+}
+
+/// An aggregate, a sum of no values being 0.
+pub(super) fn summed(name: &str, of: Agg) -> Aggregate {
+    let sum = matches!(of, Agg::Sum(_));
+    let made = Aggregate::new(name, of);
+    if sum {
+        made.with("empty", int(0))
+    } else {
+        made
+    }
+}
+
+/// What a function of this name gives, where the name says it.
+fn kind_named(name: &str) -> Option<Kind> {
+    let name = name.strip_prefix("array_").map_or(name, |of| {
+        if of.starts_with("agg") || of.starts_with("from") {
+            name
+        } else {
+            of
+        }
+    });
+    match name {
+        "array"
+        | "array_from_json"
+        | "array_agg"
+        | "array_agg_distinct"
+        | "split"
+        | "split_matchcase"
+        | "extract_matches"
+        | "extract_matches_matchcase"
+        | "distinct"
+        | "filter"
+        | "map"
+        | "concat"
+        | "intersect"
+        | "slice"
+        | "sort"
+        | "sort_desc"
+        | "set"
+        | "zip" => Some(Kind::List),
+        "len" | "number" | "count" | "sum" | "estimate_distinct" | "running_count"
+        | "overall_count" => Some(Kind::Number),
+        "lower" | "upper" | "trim" | "ltrim" | "rtrim" | "substr" | "replace" | "string"
+        | "to_string" | "array_to_json" | "format" => Some(Kind::Text),
+        _ => None,
+    }
+}
+
+pub(super) fn kind_of_call(of: &ast::Call) -> Option<Kind> {
+    kind_named(&called(of).name)
+}
+
+pub(super) fn kind_of_method(of: &ast::MethodCall) -> Option<Kind> {
+    of.arg_list()?;
+    let name = of.name()?;
+    kind_named(&name.text().trim_start_matches('.').to_ascii_lowercase())
 }
 
 /// Whether a call is a `timebucket` of the event's time, which gives a time.
@@ -135,15 +232,37 @@ impl Lower<'_> {
         let (Some(receiver), Some(name)) = (of.receiver(), of.name()) else {
             return self.box_term("method", Why::Unsupported, at);
         };
-        let name = name.text().trim_start_matches('.').to_owned();
+        let written = name.text().trim_start_matches('.').to_owned();
         let Some(list) = of.arg_list() else {
-            let value = self.value(&receiver);
-            let key = self.term_at(Term::text(&unescape(&name)), at);
-            return self.term_at(Term::call("get", vec![value, key]), at);
+            let mut value = self.value(&receiver);
+            if written.split('.').count() > super::expr::MOST_COPIED {
+                return self.box_term(&written, Why::Unsupported, at);
+            }
+            for key in written.split('.') {
+                let key = self.term_at(Term::text(&unescape(key)), at);
+                value = self.term_at(Term::call("get", vec![value, key]), at);
+            }
+            return value;
+        };
+        // `tags[*].name.len()`: the path before the method is the field's.
+        let (function, on) = match written.rsplit_once('.') {
+            None => (written.clone(), Receiver::Expr(receiver)),
+            Some((path, function)) => {
+                let field = match strip(receiver) {
+                    ast::Expr::Field(field) => field_name(&field),
+                    _ => None,
+                };
+                let Some(field) = field else {
+                    return self.box_term(&written, Why::Unsupported, at);
+                };
+                let path = format!("{field}.{}", unescape(path));
+                (function.to_owned(), Receiver::Field(path))
+            }
         };
         let call = Called {
-            name: name.to_ascii_lowercase(),
-            on: Some(Receiver::Expr(receiver)),
+            name: function.to_ascii_lowercase(),
+            on: Some(on),
+            wheres: wheres_of(&list),
             args: list.exprs().collect(),
         };
         if let Some(test) = self.test_row(&call, at) {
@@ -167,7 +286,7 @@ impl Lower<'_> {
     }
 
     /// The arguments of a call, the receiver first.
-    fn arguments(&mut self, call: &Called, at: ByteSpan) -> Vec<Term> {
+    pub(super) fn arguments(&mut self, call: &Called, at: ByteSpan) -> Vec<Term> {
         let mut all = Vec::new();
         match &call.on {
             Some(Receiver::Call(receiver)) => {
@@ -196,15 +315,24 @@ impl Lower<'_> {
     /// The value of a call that is no test.
     fn call_of(&mut self, call: &Called, at: ByteSpan) -> Term {
         let profile = self.session.profile;
-        let row = profile.row("scalar", &call.name).or_else(|| {
-            if !self.search {
-                return None;
+        let count = call.args.len() + usize::from(call.on.is_some());
+        if self.search {
+            // `min(a, b)` in a `group` is of one row; `min(a)` is of the group.
+            let of_one_row = matches!(call.name.as_str(), "min" | "max") && count > 1;
+            if self.grouping.is_some()
+                && !of_one_row
+                && profile.row("aggregate", &call.name).is_some()
+            {
+                return self.aggregate(call, at);
             }
-            ["array", "window", "aggregate"]
-                .into_iter()
-                .find_map(|of| profile.row(of, &call.name))
-        });
-        let Some(row) = row else {
+            if profile.row("window", &call.name).is_some() {
+                return self.window_call(call, at);
+            }
+            if let Some(name) = self.array_name(call) {
+                return self.array_call(&name, call, at);
+            }
+        }
+        let Some(row) = profile.row("scalar", &call.name) else {
             let args = self.arguments(call, at);
             let args = args.into_iter().map(Argument::Of).collect();
             let why = if Catalog::cached()
@@ -238,8 +366,83 @@ impl Lower<'_> {
         }
     }
 
+    /// The functions that are of the whole table, and those of the run's window.
+    fn window_call(&mut self, call: &Called, at: ByteSpan) -> Term {
+        let name = call.name.as_str();
+        let count = call.args.len() + usize::from(call.on.is_some());
+        let made = match (name, count) {
+            ("querystart" | "queryend" | "queryspan", 0 | 1) => {
+                let unit = match count {
+                    0 => Some(Duration(1)),
+                    _ => Self::written_text(call, 0).and_then(|unit| width(&unit)),
+                };
+                unit.map(|unit| {
+                    let of = match name {
+                        "querystart" => Term::edge(true),
+                        "queryend" => Term::edge(false),
+                        _ => Term::call("subtract", vec![Term::edge(false), Term::edge(true)]),
+                    };
+                    Term::call("cast", vec![of])
+                        .with("to", "int")
+                        .with("unit", unit)
+                })
+            }
+            _ => self.table_aggregate(call, count, at),
+        };
+        match made {
+            Some(made) => self.term_at(made, at),
+            None => self.box_term(name, Why::Unsupported, at),
+        }
+    }
+
+    /// `running_sum(x)`, `overall_count()`, `percent_of_total(x)` and their
+    /// like: an aggregate of a `window`, which the stage puts below itself.
+    fn table_aggregate(&mut self, call: &Called, count: usize, at: ByteSpan) -> Option<Term> {
+        self.windows.as_ref()?;
+        let value = match (call.name.as_str(), count) {
+            ("running_count" | "overall_count", 0) => None,
+            (
+                "running_sum" | "running_percent" | "overall_sum" | "overall_min" | "overall_max"
+                | "overall_avg" | "overall_mean" | "overall_average" | "percent_of_total",
+                1,
+            ) => Some(self.one(call, at)?),
+            _ => return None,
+        };
+        if value
+            .as_ref()
+            .is_some_and(|of| size(of.draft()) > MOST_COPIED)
+        {
+            return None;
+        }
+        let windows = self.windows.as_mut()?;
+        let sum = |of: &Term| Agg::Sum(of.again());
+        Some(match (call.name.as_str(), value) {
+            ("running_count", None) => windows.running(Agg::Rows),
+            ("overall_count", None) => windows.overall(Agg::Rows),
+            ("running_sum", Some(of)) => windows.running(sum(&of)),
+            ("overall_sum", Some(of)) => windows.overall(sum(&of)),
+            ("overall_min", Some(of)) => windows.overall(Agg::Min(of)),
+            ("overall_max", Some(of)) => windows.overall(Agg::Max(of)),
+            ("overall_avg" | "overall_mean" | "overall_average", Some(of)) => {
+                windows.overall(Agg::Avg(of))
+            }
+            (share, Some(of)) => {
+                let part = if share == "running_percent" {
+                    windows.running(sum(&of))
+                } else {
+                    of.again()
+                };
+                let whole = windows.overall(sum(&of));
+                let hundred =
+                    Term::call("multiply", vec![Term::constant(Constant::Int(100)), part]);
+                Term::call("divide", vec![hundred, whole]).with("result", "real")
+            }
+            _ => return None,
+        })
+    }
+
     /// The literal an argument is, where it is one.
-    fn written(call: &Called, n: usize) -> Option<Lit> {
+    pub(super) fn written(call: &Called, n: usize) -> Option<Lit> {
         // The receiver of a method is the first argument.
         let n = n.checked_sub(usize::from(call.on.is_some()))?;
         match strip(call.args.get(n)?.clone()) {
@@ -248,7 +451,7 @@ impl Lower<'_> {
         }
     }
 
-    fn written_text(call: &Called, n: usize) -> Option<String> {
+    pub(super) fn written_text(call: &Called, n: usize) -> Option<String> {
         match Self::written(call, n) {
             Some(Lit::Text(text)) => Some(text),
             _ => None,
@@ -287,9 +490,10 @@ impl Lower<'_> {
     }
 
     /// The first argument, of a call that is lowered.
-    fn one(&mut self, call: &Called, at: ByteSpan) -> Option<Term> {
+    pub(super) fn one(&mut self, call: &Called, at: ByteSpan) -> Option<Term> {
         let first = Called {
             name: call.name.clone(),
+            wheres: Vec::new(),
             on: match &call.on {
                 Some(Receiver::Call(of)) => Some(Receiver::Call(of.clone())),
                 Some(Receiver::Field(of)) => Some(Receiver::Field(of.clone())),

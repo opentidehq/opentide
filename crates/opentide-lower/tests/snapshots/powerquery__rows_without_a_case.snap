@@ -1,0 +1,6 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+window::queryend
+window::queryspan
+window::querystart
