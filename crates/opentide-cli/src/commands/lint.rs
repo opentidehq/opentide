@@ -72,8 +72,8 @@ pub struct Context<'a> {
 }
 
 /// The object files the run changed: the diff
-/// `deploy` reads, every file under the workspace rather than the rules
-/// folder's alone.
+/// `deploy` reads, every file under the workspace and its object folders
+/// rather than the rules folder's alone.
 fn changed_files(root: &Path, cwd: &Path, env: &Env, objects: &[PathBuf]) -> Changed {
     let lookup = |name: &str| env.get(name).map(str::to_owned);
     let workspace = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -92,7 +92,11 @@ fn changed_files(root: &Path, cwd: &Path, env: &Env, objects: &[PathBuf]) -> Cha
             let mut files: Vec<PathBuf> = paths
                 .iter()
                 .map(|entry| worktree.join(entry))
-                .filter(|path| path.starts_with(&workspace))
+                // `paths.toml` may put an object folder outside the workspace.
+                .filter(|path| {
+                    path.starts_with(&workspace)
+                        || objects.iter().any(|folder| path.starts_with(folder))
+                })
                 .collect();
             files.sort();
             files.dedup();

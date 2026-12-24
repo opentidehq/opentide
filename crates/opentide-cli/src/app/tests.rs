@@ -2212,6 +2212,8 @@ fn a_retired_configuration_file_is_its_own_code_on_every_command() {
             "query --platform sentinel StormEvents",
             "generate extract sentinel",
             "generate inflight prune",
+            "deploy retire-staging --forge github",
+            "deploy change-states --forge github --output states.json",
             "sync sysdig",
             "sync splunk",
         ] {
@@ -2261,6 +2263,8 @@ fn a_configuration_file_that_does_not_parse_is_config_parse_on_every_command() {
         "generate extract elastic",
         "generate extract sentinel",
         "generate inflight prune",
+        "deploy retire-staging --forge github",
+        "deploy change-states --forge github --output states.json",
         "setup vscode",
         // #4634: each said that the platform has no tenants configured.
         "sync sysdig",

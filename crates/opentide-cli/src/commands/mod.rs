@@ -633,6 +633,28 @@ pub(crate) fn refusal_parts(report: &Report) -> (String, String, Option<Json>) {
     (code, message, diagnostics)
 }
 
+/// [`open_for`] for a command that writes its own refusal: the code and the
+/// message, which names the place.
+///
+/// # Errors
+///
+/// The configuration does not resolve.
+pub(crate) fn open_coded(
+    command: &str,
+    options: RootOptions,
+) -> Result<Workspace, (&'static str, String)> {
+    open_for(command, options).map_err(|refused| {
+        let (code, message, _) = refusal_parts(&refused);
+        let known = [
+            CONFIG_PARSE,
+            opentide_schema::configuration::codes::RETIRED_CONFIGURATION_FILE,
+            opentide_connectors::drift::policy::CODE,
+        ];
+        let code = known.into_iter().find(|known| *known == code);
+        (code.unwrap_or(COMMAND_FAILED), message)
+    })
+}
+
 /// `failure.code` of a configuration TOML file that does not parse.
 pub(crate) const CONFIG_PARSE: &str = "config_parse";
 

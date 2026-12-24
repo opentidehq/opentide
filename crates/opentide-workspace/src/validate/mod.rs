@@ -3862,6 +3862,12 @@ mod tests {
             let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 2", &bitdefender));
             let (_, found, _) = k.edit("a GravityZone name", &writes, &changes);
             assert_eq!(key_codes(&found), key_set(&["bitdefender_name_duplicate"]));
+            // The same name, from the rule and then from its block: only
+            // where the finding is changes.
+            for blocks in [KEY_BLOCKS, &bitdefender, KEY_BLOCKS] {
+                let (writes, changes) = key_write(2, key_rule_with(2, "Règle é😀 0", blocks));
+                k.edit("a GravityZone name from elsewhere", &writes, &changes);
+            }
             let graylog = |enabled: bool| {
                 KEY_BLOCKS.replace(
                     "  graylog:\n    enabled: true\n",

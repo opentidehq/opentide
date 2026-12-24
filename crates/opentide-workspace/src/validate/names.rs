@@ -117,7 +117,7 @@ pub(crate) struct Facts {
     title: Option<String>,
     exabeam: Option<String>,
     google: Option<String>,
-    bitdefender: Option<String>,
+    bitdefender: Option<bitdefender::names::EnabledName>,
     carbon_black: Option<carbon_black::ReportTarget>,
     harfanglab: Option<(harfanglab::Kind, String)>,
 }

@@ -126,9 +126,16 @@ fn folder_of<'f>(folders: &'f [ObjectFolder], file: &Path) -> Option<&'f ObjectF
 fn shown_folders(root: &Path, folders: &[ObjectFolder]) -> String {
     folders
         .iter()
-        .map(|folder| relative(root, &folder.path))
+        .map(|folder| shown_folder(root, &folder.path))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// One folder, `.` for the workspace itself.
+fn shown_folder(root: &Path, folder: &Path) -> String {
+    Some(relative(root, folder))
+        .filter(|shown| !shown.is_empty())
+        .unwrap_or_else(|| ".".to_owned())
 }
 
 /// `LINT_CODES`: the code of each rule.
@@ -2516,7 +2523,7 @@ fn nested_finding(root: &Path, folders: &[ObjectFolder], path: &Path) -> Draft {
         .map(|folder| folder.path.as_path())
         .filter(|folder| path.starts_with(folder))
         .max_by_key(|folder| folder.components().count())
-        .map(|folder| relative(root, folder))
+        .map(|folder| shown_folder(root, folder))
         .unwrap_or_default();
     let relative = relative(root, path);
     let message = format!(

@@ -1,6 +1,9 @@
 //! `bitdefender_name_duplicate`: the enabled Bitdefender blocks of a workspace
 //! that resolve to one GravityZone name. GravityZone refuses a second rule with
 //! one name in a company, so the second deploy fails.
+//!
+//! Verus: out of scope (rule 1): a group-by, whose spec restates it, held by tests; the name is
+//! [`gravityzone_name`]'s, proved.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,15 +13,20 @@ use crate::tree::{Node, Value};
 /// Two enabled blocks resolve to one GravityZone name, a workspace check.
 pub const NAME_DUPLICATE: &str = "bitdefender_name_duplicate";
 
+/// The GravityZone name of an enabled block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnabledName {
+    /// The name, as deploy sends it.
+    pub name: String,
+    /// Whether the name is the block's own, not the rule's: it decides where
+    /// a finding about it is.
+    pub own: bool,
+}
+
 /// The GravityZone name of `rule`, as deploy sends it, when its `bitdefender`
 /// block is enabled; `None` for a rule with no such block, no name, or a name
 /// that is not text, which the schema check reports.
-pub fn enabled_name(rule: Node<'_>) -> Option<String> {
-    enabled(rule).map(|(name, _)| name)
-}
-
-/// The name, and whether it is the block's own.
-fn enabled(rule: Node<'_>) -> Option<(String, bool)> {
+pub fn enabled_name(rule: Node<'_>) -> Option<EnabledName> {
     let block = rule.get("configurations")?.get("bitdefender")?;
     if !matches!(
         block.get("enabled").map(Node::value),
@@ -37,7 +45,10 @@ fn enabled(rule: Node<'_>) -> Option<(String, bool)> {
         _ => return None,
     };
     let name = gravityzone_name(title, own);
-    (!name.is_empty()).then_some((name, own.is_some()))
+    (!name.is_empty()).then_some(EnabledName {
+        name,
+        own: own.is_some(),
+    })
 }
 
 /// A rule whose GravityZone name another enabled block resolves to too.
@@ -82,7 +93,7 @@ impl NameDuplicate {
 /// it for as long as no rule's name, block or UUID changes.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct NameTable {
-    names: BTreeMap<String, (String, bool)>,
+    names: BTreeMap<String, EnabledName>,
     by_name: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -91,13 +102,13 @@ impl NameTable {
     pub fn new<'a>(rules: impl IntoIterator<Item = (&'a str, Node<'a>)>) -> Self {
         let mut table = Self::default();
         for (uuid, rule) in rules {
-            if let Some((name, own)) = enabled(rule) {
+            if let Some(enabled) = enabled_name(rule) {
                 table
                     .by_name
-                    .entry(name.clone())
+                    .entry(enabled.name.clone())
                     .or_default()
                     .insert(uuid.to_owned());
-                table.names.insert(uuid.to_owned(), (name, own));
+                table.names.insert(uuid.to_owned(), enabled);
             }
         }
         table
@@ -105,7 +116,7 @@ impl NameTable {
 
     /// The duplicate the rule `uuid` is part of, if its name is another's too.
     pub fn duplicate(&self, uuid: &str) -> Option<NameDuplicate> {
-        let (name, own) = self.names.get(uuid)?;
+        let EnabledName { name, own } = self.names.get(uuid)?;
         let others: Vec<String> = self
             .by_name
             .get(name)?
@@ -154,7 +165,9 @@ mod tests {
             ("name: A", "7", None),
         ] {
             assert_eq!(
-                enabled_name(rule(title, block).node()).as_deref(),
+                enabled_name(rule(title, block).node())
+                    .map(|enabled| enabled.name)
+                    .as_deref(),
                 name,
                 "{title} {block}"
             );
