@@ -722,7 +722,7 @@ fn a_mixed_or_empty_group_and_a_selection_named_condition_are_refused() {
 }
 
 /// A Sigma rule `name` over 100 characters has no body: it fails at `name` with
-/// `harfanglab_sigma_name` (harfanglab-1.0 1.14, RFC 0043 §9). 100 characters, counted as
+/// `harfanglab_sigma_name` (harfanglab-1.0 1.42). 100 characters, counted as
 /// characters and not bytes, compile; a YARA file's name is not this check's.
 #[test]
 fn a_sigma_name_the_tenant_refuses_fails_at_name() {

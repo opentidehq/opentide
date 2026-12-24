@@ -659,7 +659,7 @@ fn yara(
 
 /// The decomposed form's `meta.os` (harfanglab-1.0 1.21) or `meta.score` (1.14) that is refused
 /// (`harfanglab_yara_os`, `harfanglab_yara_score`): such a rule has no body, so a dry run fails
-/// as the deploy does (RFC 0043 §9, #4222).
+/// as the deploy does (harfanglab-1.0 1.42, #4222).
 fn yara_meta_refused(yara: &HarfangLabYara) -> Option<CompileError> {
     use opentide_schema::objects::platform::harfanglab::HarfangLabYaraOs;
     let meta = yara.meta.as_ref().filter(|_| yara.signature.is_none())?;
@@ -912,7 +912,7 @@ pub(crate) fn addressed(writes: &mut Vec<Write>, uuid: &str, id: Option<&str>) {
 
 /// A Sigma rule whose `name` the tenant would refuse (`harfanglab_sigma_name`, over
 /// [`harfanglab::MAX_SIGMA_NAME`] characters): the rule has no body, and fails the dry run as it
-/// fails the deploy, at `name` (harfanglab-1.0 1.14, RFC 0043 §9). `validate` reports the same
+/// fails the deploy, at `name` (harfanglab-1.0 1.42, "Constraints"). `validate` reports the same
 /// finding, from the rule's model; compile reads only the block, so it checks the name itself.
 fn refuse_sigma_name(rule: &Rule, block: &HarfangLabConfig) -> Result<(), CompileError> {
     match harfanglab::sigma_name(&rule.name, Some(block)) {
@@ -1548,7 +1548,7 @@ mod tests {
 
     #[test]
     fn a_refused_os_or_score_has_no_body() {
-        // #4222 review: RFC 0043 §9, a rule a new code refuses fails the dry run and the deploy.
+        // #4222 review: harfanglab-1.0 1.42, a rule a new code refuses fails the dry run and the deploy.
         let refused = |meta: &str| {
             let text = format!(
                 "name: Loader\nmetadata:\n  uuid: 00000000-0000-4000-8005-000000000699\n\
