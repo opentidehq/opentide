@@ -15,9 +15,19 @@ workspace = true
 
 [dependencies]
 opentide-core.workspace = true
+opentide-cql.workspace = true
+opentide-datadog.workspace = true
+# The profiles (`data/catalogs/<language>/mir/`), carried in.
+opentide-dataset.workspace = true
+opentide-exabeam.workspace = true
+opentide-falco.workspace = true
 opentide-mir.workspace = true
+opentide-parse.workspace = true
+opentide-s1ql.workspace = true
 # The words of a module's options are the formal definition's own types.
 opentide-semantics.workspace = true
+opentide-yaral.workspace = true
+rowan.workspace = true
 serde.workspace = true
 toml.workspace = true
 # The Verus proofs (#2587, xtask/verus.toml): erased from a normal build.
@@ -27,6 +37,9 @@ vstd.workspace = true
 arbtest.workspace = true
 insta.workspace = true
 serde_json.workspace = true
+
+[build-dependencies]
+opentide-dataset = { workspace = true, features = ["encode"] }
 
 # `cargo xtask verify` proves this crate's `seal` (xtask/verus.toml).
 [package.metadata.verus]
