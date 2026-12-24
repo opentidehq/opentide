@@ -1996,7 +1996,14 @@ fn check_queries(
     // an engine *error* replaces the model's: with --queries warn the
     // model's error stays, so validate fails the rule as deploy would,
     // and the engine's warning for the same code is dropped instead.
-    *issues = without_engine_reported_yara(std::mem::take(issues), &found.errors);
+    let reported = found.errors.iter().map(|error| {
+        (
+            error.file_path.as_deref(),
+            error.field_path.as_slice(),
+            error.code.as_str(),
+        )
+    });
+    *issues = without_engine_reported_yara(std::mem::take(issues), reported);
     let modelled = model_yara_codes(issues);
     issues.extend(
         found
@@ -2006,7 +2013,7 @@ fn check_queries(
     );
     warnings.extend(found.warnings.into_iter().filter(|issue| {
         !rejected.contains(&query_place(issue))
-            && !modelled.contains(&yara_place(issue, &issue.code))
+            && !modelled.contains(&model_place(issue, &issue.code))
     }));
     Some(found.queries)
 }
@@ -3100,9 +3107,18 @@ fn model_codes(issue: &Diagnostic) -> Vec<&str> {
 }
 
 /// `(file, configurations block, code)`: where a YARA code is about.
-fn yara_place(issue: &Diagnostic, code: &str) -> (Option<PathBuf>, Vec<String>, String) {
-    let block = issue.field_path.iter().take(2).cloned().collect();
-    (issue.file_path.clone(), block, code.to_owned())
+fn yara_place(
+    file: Option<&Path>,
+    field_path: &[String],
+    code: &str,
+) -> (Option<PathBuf>, Vec<String>, String) {
+    let block = field_path.iter().take(2).cloned().collect();
+    (file.map(Path::to_path_buf), block, code.to_owned())
+}
+
+/// [`yara_place`] of a model finding's `code`.
+fn model_place(issue: &Diagnostic, code: &str) -> (Option<PathBuf>, Vec<String>, String) {
+    yara_place(issue.file_path.as_deref(), &issue.field_path, code)
 }
 
 /// The `yara_*` codes the model reports, each at its block (`_model_yara_codes`).
@@ -3113,7 +3129,7 @@ fn model_yara_codes(issues: &[Diagnostic]) -> BTreeSet<(Option<PathBuf>, Vec<Str
             model_codes(issue)
                 .into_iter()
                 .filter(|code| is_yara_code(code))
-                .map(|code| yara_place(issue, code))
+                .map(|code| model_place(issue, code))
         })
         .collect()
 }
@@ -3124,13 +3140,20 @@ fn model_yara_codes(issues: &[Diagnostic]) -> BTreeSet<(Option<PathBuf>, Vec<Str
 /// paths without the engine keep them; the engine reports the same code at
 /// its line and column. A finding on a `configurations` block is dropped when
 /// every code it carries is a `yara_*` code the engine reported as an error
-/// (`engine`) in that block of that file. A `harfanglab_*` constraint code
-/// keeps it.
-fn without_engine_reported_yara(issues: Vec<Diagnostic>, engine: &[Diagnostic]) -> Vec<Diagnostic> {
-    let reported: BTreeSet<_> = engine
-        .iter()
-        .filter(|item| is_yara_code(&item.code))
-        .map(|item| yara_place(item, &item.code))
+/// (`engine_errors`: each one's file, field path and code) in that block of
+/// that file. A `harfanglab_*` constraint code keeps it.
+///
+/// The one rule for `validate` and the language server, whose engine errors
+/// are its own analysis of the file (#4772).
+#[must_use]
+pub fn without_engine_reported_yara<'a>(
+    issues: Vec<Diagnostic>,
+    engine_errors: impl IntoIterator<Item = (Option<&'a Path>, &'a [String], &'a str)>,
+) -> Vec<Diagnostic> {
+    let reported: BTreeSet<_> = engine_errors
+        .into_iter()
+        .filter(|(_, _, code)| is_yara_code(code))
+        .map(|(file, field_path, code)| yara_place(file, field_path, code))
         .collect();
     if reported.is_empty() {
         return issues;
@@ -3142,7 +3165,7 @@ fn without_engine_reported_yara(issues: Vec<Diagnostic>, engine: &[Diagnostic]) 
             codes.is_empty()
                 || !codes
                     .iter()
-                    .all(|code| is_yara_code(code) && reported.contains(&yara_place(issue, code)))
+                    .all(|code| is_yara_code(code) && reported.contains(&model_place(issue, code)))
         })
         .collect()
 }
@@ -4507,7 +4530,7 @@ mod tests {
             &["configurations", "harfanglab", "yara_signature"],
         );
         assert_eq!(
-            yara_place(&issue, "yara_include"),
+            model_place(&issue, "yara_include"),
             (
                 Some(PathBuf::from("/ws/objects/rules/a.yaml")),
                 vec!["configurations".to_owned(), "harfanglab".to_owned()],
@@ -4516,7 +4539,7 @@ mod tests {
         );
         let unfiled = Diagnostic::error("yara_include", "m").at(["configurations"]);
         assert_eq!(
-            yara_place(&unfiled, "yara_x"),
+            model_place(&unfiled, "yara_x"),
             (None, vec!["configurations".to_owned()], "yara_x".to_owned())
         );
     }
@@ -4557,6 +4580,16 @@ mod tests {
         assert!(model_yara_codes(&[]).is_empty());
     }
 
+    fn keys(engine: &[Diagnostic]) -> impl Iterator<Item = (Option<&Path>, &[String], &str)> {
+        engine.iter().map(|error| {
+            (
+                error.file_path.as_deref(),
+                error.field_path.as_slice(),
+                error.code.as_str(),
+            )
+        })
+    }
+
     /// #1614: a model finding is dropped only when every code it carries is
     /// a YARA code the engine reported in that block of that file.
     #[test]
@@ -4573,7 +4606,7 @@ mod tests {
             yara_finding("kql_syntax", "/a.yaml", &block),
         ];
         let kept = |issues: Vec<Diagnostic>, engine: &[Diagnostic]| -> Vec<Vec<String>> {
-            without_engine_reported_yara(issues, engine)
+            without_engine_reported_yara(issues, keys(engine))
                 .into_iter()
                 .map(|issue| issue.codes)
                 .collect()
@@ -4616,7 +4649,7 @@ mod tests {
         // engine reported: the engine's own code is not a model code.
         let constraint = yara_finding("harfanglab_sigma_level", "/a.yaml", &block);
         assert_eq!(
-            without_engine_reported_yara(vec![constraint], &engine).len(),
+            without_engine_reported_yara(vec![constraint], keys(&engine)).len(),
             1
         );
     }

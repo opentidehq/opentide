@@ -71,15 +71,6 @@ const NO_FINDING: &[(&str, Silent)] = &[
     ("config-parse-visibility", Silent::Unopenable),
 ];
 
-/// Kinds where the editor shows a YARA fault twice, the model's
-/// `schema_validation` beside the engine's `yara_*` code, and `validate`
-/// shows the engine's alone. A product bug: the entry goes with its fix.
-const YARA_SHOWN_TWICE: &[&str] = &[
-    "yara-include",
-    "yara-empty-signature",
-    "yara-duplicate-rule",
-];
-
 /// `lsp` commands.
 #[derive(Subcommand)]
 pub enum Cmd {
@@ -513,7 +504,6 @@ fn compare_kind(kind: &str, dir: &Path, targets: &[String]) -> Result<(usize, Ve
     let (texts, published) = serve(dir, &files)?;
     let mut problems = Vec::new();
     let mut count = 0usize;
-    let mut twice = 0usize;
     for (file, text) in &texts {
         let mut want: Vec<Key> = by_file
             .get(file)
@@ -530,11 +520,6 @@ fn compare_kind(kind: &str, dir: &Path, targets: &[String]) -> Result<(usize, Ve
         if file.extension().is_some_and(|e| e == "toml") {
             want = want.into_iter().map(line_only).collect();
             got = got.into_iter().map(line_only).collect();
-        }
-        if YARA_SHOWN_TWICE.contains(&kind) && got.iter().any(|key| key.0.starts_with("yara_")) {
-            let before = got.len();
-            got.retain(|key| key.0 != "schema_validation" || want.contains(key));
-            twice += before - got.len();
         }
         want.sort();
         got.sort();
@@ -555,9 +540,6 @@ fn compare_kind(kind: &str, dir: &Path, targets: &[String]) -> Result<(usize, Ve
                 "{shown}: validate only {missing:?}; the server only {extra:?}"
             ));
         }
-    }
-    if YARA_SHOWN_TWICE.contains(&kind) && twice == 0 {
-        problems.push("YARA_SHOWN_TWICE lists it, and nothing is shown twice".to_owned());
     }
     Ok((count, problems))
 }
@@ -627,8 +609,7 @@ mod tests {
     #[test]
     fn every_listed_kind_is_a_compared_one_and_a_gap_has_no_code() {
         let catalogue = load_catalogue(&corpora_dir().join("faults.toml")).unwrap();
-        let twice = YARA_SHOWN_TWICE.iter().copied();
-        for id in NO_FINDING.iter().map(|(id, _)| *id).chain(twice) {
+        for (id, _) in NO_FINDING {
             let kind = catalogue.kind(id).unwrap_or_else(|| panic!("no kind {id}"));
             assert!(compared(kind).is_ok(), "{id}");
         }

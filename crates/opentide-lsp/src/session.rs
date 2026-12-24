@@ -3,7 +3,8 @@
 //! analyses already run, and the messages waiting to be written.
 
 use crate::checks::{
-    Buffers, Findings, RootChecks, Stub, configuration_issues, engine_diagnostics, validate_files,
+    Buffers, Findings, RootChecks, Stub, configuration_issues, engine_diagnostics,
+    object_diagnostics, validate_files,
 };
 use crate::server::{collect_objects, workspace_root};
 use crate::uri::uri_to_path;
@@ -2325,9 +2326,8 @@ impl Session {
         let response = match doc.language {
             LanguageId::TideYaml => {
                 let _span = crate::timing::Span::new("analysis: the object's findings");
-                let found = self.object_findings(uri, doc);
                 let mut response = AnalyzeResponse::clone(&engine);
-                response.diagnostics.splice(0..0, found);
+                response.diagnostics = self.object_findings(uri, doc, &engine.diagnostics);
                 Arc::new(response)
             }
             LanguageId::Config => {
@@ -2396,8 +2396,14 @@ impl Session {
     /// supplied) in place of their files, checked for every open Tide
     /// document of the root at once. A document outside every root, or
     /// outside the root's object folders, has none (`validate` checks no such
-    /// file either).
-    fn object_findings(&self, uri: &str, doc: &Document) -> Vec<opentide_core::Diagnostic> {
+    /// file either). The engine's `analysis` of the document follows, a
+    /// fault both find once ([`object_diagnostics`]).
+    fn object_findings(
+        &self,
+        uri: &str,
+        doc: &Document,
+        analysis: &[opentide_core::Diagnostic],
+    ) -> Vec<opentide_core::Diagnostic> {
         let path = workspace_path(&uri_to_path(uri));
         let files: Vec<PathBuf> = {
             let mut files: Vec<PathBuf> = self
@@ -2431,7 +2437,7 @@ impl Session {
                     (found, key, failure, root)
                 } else {
                     let Some((found, key, failure)) = self.standalone_findings(uri, None) else {
-                        return Vec::new();
+                        return analysis.to_vec();
                     };
                     (found, key, failure, PathBuf::from(VIRTUAL_ROOT))
                 }
@@ -2442,9 +2448,9 @@ impl Session {
                 "{}: the configuration does not resolve, so objects are not checked: {failure}",
                 root.display()
             ));
-            return Vec::new();
+            return analysis.to_vec();
         }
-        engine_diagnostics(&doc.text, found.get(&key))
+        object_diagnostics(&doc.text, found.get(&key), analysis)
     }
 
     /// `validate`'s findings for the Tide documents outside every root that
@@ -2503,29 +2509,34 @@ impl Session {
     }
 
     /// `validate`'s findings on the Tide text of an `opentide/analyze`
-    /// request for `uri`, placed in `text`: an open document's, when the
-    /// text is the document's; a text outside every root and `objects/`
-    /// folder, checked on its own ([`Self::standalone_findings`]); none for
-    /// another text of a workspace.
-    pub(crate) fn analyze_findings(&self, uri: &str, text: &str) -> Vec<opentide_core::Diagnostic> {
+    /// request for `uri`, placed in `text`, then the engine's `analysis` of
+    /// it: an open document's, when the text is the document's; a text
+    /// outside every root and `objects/` folder, checked on its own
+    /// ([`Self::standalone_findings`]); none for another text of a workspace.
+    pub(crate) fn analyze_findings(
+        &self,
+        uri: &str,
+        text: &str,
+        analysis: &[opentide_core::Diagnostic],
+    ) -> Vec<opentide_core::Diagnostic> {
         if let Some(doc) = self.docs.get(uri) {
             return if doc.language == LanguageId::TideYaml && doc.text == text {
-                self.object_findings(uri, doc)
+                self.object_findings(uri, doc, analysis)
             } else {
-                Vec::new()
+                analysis.to_vec()
             };
         }
         let path = workspace_path(&uri_to_path(uri));
         if self.root_for(&path.display().to_string()).is_some() || objects_root(&path).is_some() {
-            return Vec::new();
+            return analysis.to_vec();
         }
         let Some((found, key, failure)) = self.standalone_findings(uri, Some(text)) else {
-            return Vec::new();
+            return analysis.to_vec();
         };
         if failure.is_some() {
-            return Vec::new();
+            return analysis.to_vec();
         }
-        engine_diagnostics(text, found.get(&key))
+        object_diagnostics(text, found.get(&key), analysis)
     }
 
     /// What `validate` reports on every object of root `root`, or `None`
@@ -2629,12 +2640,8 @@ impl Session {
                 entries.push(entry);
                 continue;
             }
-            let mut diagnostics = engine_diagnostics(&file.text, found.get(key));
-            diagnostics.extend(
-                self.closed_analysis(root, path, &file.text, host)
-                    .iter()
-                    .cloned(),
-            );
+            let analysis = self.closed_analysis(root, path, &file.text, host);
+            let diagnostics = object_diagnostics(&file.text, found.get(key), &analysis);
             // A duplicate's finding points at the other file's lines: not kept.
             let stable = !diagnostics
                 .iter()
