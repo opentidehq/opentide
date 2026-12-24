@@ -25,7 +25,7 @@
 //! - A [`DeployError`] of `Rule` scope that carries a cancelled connector
 //!   error is a rule failure, as the scope wins (`settle` checks it first).
 
-use opentide_schema::platforms::{ExternalId, PlatformId};
+use opentide_schema::platforms::{ExternalId, Platform, PlatformId};
 
 #[cfg(verus_keep_ghost)]
 use opentide_spec::std_specs::trimmed;
@@ -452,7 +452,7 @@ pub open spec fn same_id(remote: Option<&str>, stored: Option<&str>) -> bool {
 /// (#3174).
 #[must_use]
 pub const fn keeps(platform: PlatformId) -> Keeps {
-    let id = match platform.spec().external_id {
+    let id = match Platform::of(platform).external_id {
         ExternalId::None => IdKind::Nothing,
         ExternalId::Int => IdKind::Number,
         ExternalId::Text { .. } => IdKind::Text,

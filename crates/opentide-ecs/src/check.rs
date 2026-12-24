@@ -12,6 +12,7 @@
 
 use crate::{field, fields, version, with_prefix};
 use opentide_core::datasets::{self, DatasetKind};
+use opentide_core::platform::PlatformId;
 use opentide_core::{Diagnostic, Range, Severity, codes};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -461,6 +462,7 @@ pub fn index_not_declared(name: &str, range: Range) -> Option<Diagnostic> {
             ),
             range,
         )
+        .with_undeclared(PlatformId::Elastic, bare)
     })
 }
 

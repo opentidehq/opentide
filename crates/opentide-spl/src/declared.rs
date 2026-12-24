@@ -21,10 +21,11 @@ use super::scan::{
     walk_pipelines,
 };
 use opentide_core::datasets::{DatasetKind, DeclaredColumn, DeclaredDatasets, current};
+use opentide_core::platform::PlatformId;
 use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 
-const PLATFORM: &str = "splunk";
+const PLATFORM: &str = PlatformId::Splunk.as_str();
 
 /// A sourcetype value a search reads, by its byte span.
 struct Read {
@@ -73,13 +74,16 @@ fn check(
             continue;
         }
         let name = read.name(source);
-        out.push(Diagnostic::warning(
-            codes::SPL_DATASET_NOT_DECLARED,
-            format!(
-                "sourcetype `{name}` is not declared: no Splunk log source in visibility.toml names it"
-            ),
-            lines.range(ByteSpan::new(read.start, read.end.max(read.start + 1))),
-        ));
+        out.push(
+            Diagnostic::warning(
+                codes::SPL_DATASET_NOT_DECLARED,
+                format!(
+                    "sourcetype `{name}` is not declared: no Splunk log source in visibility.toml names it"
+                ),
+                lines.range(ByteSpan::new(read.start, read.end.max(read.start + 1))),
+            )
+            .with_undeclared(PlatformId::Splunk, name),
+        );
     }
 }
 

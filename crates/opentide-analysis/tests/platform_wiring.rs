@@ -54,7 +54,7 @@ fn each_kql_platform_has_the_dialect_that_names_it() {
     for platform in PLATFORMS {
         let dialect = opentide_kql::Dialect::for_platform(platform.id);
         if checks(platform, "kql") {
-            assert_eq!(dialect.platform(), platform.id, "{}", platform.id);
+            assert_eq!(dialect.platform().as_str(), platform.id, "{}", platform.id);
         } else {
             assert_ne!(
                 dialect,

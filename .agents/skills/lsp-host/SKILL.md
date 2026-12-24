@@ -90,7 +90,7 @@ Semantic tokens are `[deltaLine, deltaStartChar, length, tokenType, tokenModifie
 
 ## Diagnostics
 
-Diagnostics carry `source: "opentide"`, the stable `code`, an LSP severity, and `data: { field_path, suggestion }`, which a code action reads back from `context.diagnostics`. Tide object findings are `validate`'s, ranges converted from code points to UTF-16 (`checks::finding_range`); `cargo xtask lsp parity --corpus faults` holds them equal. Do not drop a code to make a fixture quiet; fix the document or the engine. `DIAGNOSTICS_DOCS` is where every code has a section (opentide's `docs/cli/diagnostics.md`).
+Diagnostics carry `source: "opentide"`, the stable `code`, an LSP severity, and `data: { field_path, suggestion, undeclared? }`, which a code action reads back from `context.diagnostics`. Tide object findings are `validate`'s, ranges converted from code points to UTF-16 (`checks::finding_range`); `cargo xtask lsp parity --corpus faults` holds them equal. Do not drop a code to make a fixture quiet; fix the document or the engine. `DIAGNOSTICS_DOCS` is where every code has a section (opentide's `docs/cli/diagnostics.md`).
 
 CrowdStrike queries are CQL (`opentide-cql`). Falcon FQL (the API filter language) is not CQL and is never parsed. Exabeam queries are `exabeam` (`opentide-exabeam`), never `eql`: a `.exabeam` file is a search.
 

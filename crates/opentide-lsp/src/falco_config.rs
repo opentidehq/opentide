@@ -97,6 +97,7 @@ fn diagnostic(
         suggestion: None,
         object_uuid: None,
         object_type: None,
+        undeclared: None,
     }
 }
 
