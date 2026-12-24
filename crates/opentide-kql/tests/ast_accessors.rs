@@ -213,7 +213,7 @@ accessors! {
         FacetOperator => [facet_token, by_token, columns, comma_token, with_token, l_paren_token, subquery, r_paren_token, operator],
         PartitionOperator => [partition_token, hint_options, by_token, column, in_token, expr, l_paren_token, subquery, r_paren_token, l_curly_token, tabular_expression, r_curly_token],
         ScanOperator => [scan_token, operator_options, order_token, by_token, sort_items, comma_token, partition_token, exprs, declare_token, l_paren_token, parameters, r_paren_token, with_token, scan_steps],
-        SerializeOperator => [serialize_token, column_items, comma_token],
+        SerializeOperator => [serialize_token, operator_options, column_items, comma_token],
         AsOperator => [as_token, hint_options, name],
         TopHittersOperator => [keyword, count, of_token, value, top_hitters_by],
         ReduceOperator => [reduce_token, operator_options, by_token, value, with_token, comma_token],
