@@ -15,6 +15,8 @@
     reason = "test helpers: every workspace here is written to a fresh folder"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/tutorial.rs"]

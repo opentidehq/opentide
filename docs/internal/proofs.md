@@ -18,8 +18,7 @@ proved and what each proof takes on trust.
 | The Verus release, its SHA-256, the Rust release it runs on, the `vstd` it published, the crates it proves | [`xtask/verus.toml`](../../xtask/verus.toml), the one place that names them |
 | Install it (the release's prebuilt zip, as Verus's `INSTALL.md` describes) | `export PATH="$(scripts/verus-install.sh):$PATH"` ([`scripts/verus-install.sh`](../../scripts/verus-install.sh)) |
 | Prove every listed crate | `cargo xtask verify` (`-p <crate>` for one; `--check` checks the pin alone; `--budget tests/bench/verus.toml` holds each crate's proving time to its budget, `--record` records it) |
-| Every crate and module has answered the scope question | `cargo xtask verify-scope` (`--update-baseline` removes baseline entries with no use left, never adds one): a workspace crate is in `xtask/verus.toml`'s `[crates] verified` or `unverified` (the rule it fails, or the issue that plans its proofs); a `.rs` file of a verified crate holds a proof or carries `//! Verus: proved in #N`, `pending #N` or `out of scope (rule K): <reason>` in its first doc comment (generated files and tests exempt, the files that predate the gate in `[modules] baseline`, which only shrinks). Runs in CI's `build` job and `scripts/ci-local.sh --quick`, and needs no Verus (#4115) |
-| Move proved exec code out of `verus!` into `#[verus_spec]` attributes | `cargo xtask verus-migrate <file.rs>...` (`--dry-run` prints the plan; exit 1 when an item had to stay, with the reason; `--world <file>` for code that calls what moves and is not migrated, `--dep <crate>=<deps>` for what each crate sees). Ghost items stay in one `verus! { }` block after the code ([#4116](https://github.com/opentidehq/opentide/issues/4116)) |
+| Every crate and module has answered the scope question | `cargo xtask verify-scope` (`--update-baseline` removes baseline entries with no use left, never adds one): a workspace crate is in `xtask/verus.toml`'s `[crates] verified` or `unverified` (the rule it fails, or the issue that plans its proofs); a `.rs` file of a verified crate holds a proof or carries `//! Verus: proved in #N`, `pending #N` or `out of scope (rule K): <reason>` in its first doc comment (generated files and tests exempt, the files that predate the gate in `[modules] baseline`, which only shrinks). Runs in CI's `rust-tests` job and `scripts/ci-local.sh --quick`, and needs no Verus (#4115) |
 | Format what stays in `verus!` | `cargo xtask verusfmt [--check] [FILES]` runs [verusfmt](https://github.com/verus-lang/verusfmt) (`--verus-only`: `cargo fmt` owns the code outside the macro) on every file under `crates/` with a `verus!` block, or on the files named. The release is pinned with its SHA-256 beside Verus's (`xtask/verus.toml`'s `[verusfmt]`); the command uses it from PATH or installs it once with `scripts/verusfmt-install.sh`. CI's `engine-lint` runs it with `--check` ([#4122](https://github.com/opentidehq/opentide/issues/4122)) |
 | Read the contracts | `cargo xtask verusdoc [-p <crate>]` builds the verified crates' rustdoc with every `requires` and `ensures` shown, into `target/verusdoc/doc` (open `index.html`); the nightly uploads it as the `verusdoc` artifact. Verus's macros write the contracts into the docs under `VERUSDOC=1` in ghost mode, which `scripts/ci/verusdoc-wrapper.sh` gives the workspace crates (the release's `vstd`, not cargo's), and Verus's `verusdoc` post-processor, which its release does not ship, is built by `export PATH="$(scripts/verusdoc-install.sh):$PATH"` from the pinned commit's source (`xtask/verus.toml`'s `[verusdoc]`, [#4122](https://github.com/opentidehq/opentide/issues/4122)). An `exec const`'s `ensures` is taken from the proved source by the command itself, which fails when a page does not show it; the docs' Source page of a file with such a const shows the copy rewritten for rustdoc, not the workspace's text, with a comment where the contract was cut ([#4254](https://github.com/opentidehq/opentide/issues/4254)) |
 | Prove a migration moved nothing | `cargo xtask verify -p <crate> --compare <git-rev>`: proves the crate at `<rev>` (a `git archive` under the target directory) and in the working tree, and fails unless the `verification results:: N verified, 0 errors` line is the same; `--erased` also compares the two normal builds' expansions (`-Zunpretty=expanded`, item by item, the order and the impl blocks' grouping aside; doc comments, `expect`/`allow`, the empty blocks erased proofs leave and `rustfmt`'s braces round a closure or arm body read as the same, anything else is named) |
@@ -37,25 +36,7 @@ report gives each crate's proving time, printed slowest first; CI holds each to 
 [`tests/bench/verus.toml`](../../tests/bench/verus.toml) (#2718). The driver is the package
 `xtask-verus` (`xtask/verus/`), which CI builds alone (#2716).
 
-`verus-migrate` rewrites by the spans of the parsed block (`verus_syn`, pinned to the version `vstd`'s
-macros use), never by printing the tree, so comments and layout stay and the diff is what moved. What
-it writes is read again as plain Rust, and an item it cannot write safely stays in `verus!` and is
-reported (a `Tracked` result, or a ghost result other than `-> Ghost<T>` or a tuple ending in
-`Ghost<T>`, a trait method with ghost parameters or a ghost tuple result (Verus
-refuses `with` there, so the report lists it as staying), a call with ghost arguments that may not
-run (after `&&`) or follows an effect in its statement, a closure with a contract that is not a
-call's argument or has no result type, a name and parameter count that a trait method with ghost
-parts shares with another function, a ghost argument of a trait method passed without `Ghost(..)`
-or `Tracked(..)`, a ghost value that exec code reads, a `hide` that does not start its body,
-statics, view `@` or quantifiers in exec code): the contract is never weakened to make an item
-move. An impl or a block that holds ghost items alone (spec functions, type
-invariants, an `external_type_specification`) stays by design, whatever attributes it carries.
-A call with ghost arguments that its statement evaluates first is taken out
-into a `let call_N = ..;` under `proof_with!` before it, to be given a name by hand. A leading
-`hide` goes in `verus_exec_expr!`, as do a call to a trait method that takes ghost parameters and
-the `Ghost(..)` values of a function that returns one; a closure argument's contract becomes an
-attribute on it, its result type staying on the closure; `external_body` beside `external_derive` or `rlimit` becomes two attributes. Run `cargo fmt` and `cargo xtask verusfmt` as a commit of their own
-afterwards. Proved functions (`#[verus_spec]` in a listed crate) are left out of
+Proved functions (`#[verus_spec]` in a listed crate) are left out of
 the nightly's mutation testing of the unit tests, read from the source
 (`scripts/ci/nightly_mutants.py exclude-args`): the proof is their check. A second nightly run
 mutates exactly those, with `cargo xtask verify -p <crate>` ahead of the tests, and a mutant that

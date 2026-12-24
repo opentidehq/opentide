@@ -7,6 +7,7 @@
 //! the unset variables says. A read that fails warns
 //! `microsoft_defender_rule_unread` and leaves its row as it was.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use opentide_compile::plan;
@@ -43,6 +44,7 @@ pub(crate) struct Read {
 /// retirement, or a rule that does not compile.
 pub(crate) fn reads(changes: &[Json], payloads: Option<&Json>, tenant: &str) -> Vec<Read> {
     let text = |row: &Json, key: &str| row.get(key).and_then(Json::as_str).map(str::to_owned);
+    let shown = shown_by_rule(payloads);
     let mut found = Vec::new();
     for (index, row) in changes.iter().enumerate() {
         if text(row, "platform").as_deref() != Some(microsoft_defender::PLATFORM)
@@ -59,7 +61,11 @@ pub(crate) fn reads(changes: &[Json], payloads: Option<&Json>, tenant: &str) -> 
         let Some(uuid) = text(row, "uuid") else {
             continue;
         };
-        let Some(body) = patch_body(payloads, &uuid, tenant) else {
+        let canonical = opentide_compile::rule::canonical_uuid(&uuid);
+        let Some(body) = shown
+            .get(&canonical)
+            .and_then(|entry| patch_body(entry, tenant))
+        else {
             continue;
         };
         found.push(Read {
@@ -72,19 +78,27 @@ pub(crate) fn reads(changes: &[Json], payloads: Option<&Json>, tenant: &str) -> 
     found
 }
 
-/// The body of the `PATCH` the payloads show for the rule *uuid* on
-/// *tenant*: the update a real run compares with the stored rule.
-fn patch_body(payloads: Option<&Json>, uuid: &str, tenant: &str) -> Option<Json> {
-    let Some(Json::Array(entries)) = payloads?.get(microsoft_defender::PLATFORM) else {
-        return None;
-    };
-    let canonical = opentide_compile::rule::canonical_uuid(uuid);
-    let entry = entries.iter().find(|entry| {
-        entry
-            .get("uuid")
-            .and_then(Json::as_str)
-            .is_some_and(|found| opentide_compile::rule::canonical_uuid(found) == canonical)
-    })?;
+/// The rules *payloads* show for Defender, by canonical UUID, the first of
+/// each: read once, as every row of a plan asks for its own.
+fn shown_by_rule(payloads: Option<&Json>) -> HashMap<String, &Json> {
+    let mut shown = HashMap::new();
+    if let Some(Json::Array(entries)) =
+        payloads.and_then(|payloads| payloads.get(microsoft_defender::PLATFORM))
+    {
+        for entry in entries {
+            if let Some(uuid) = entry.get("uuid").and_then(Json::as_str) {
+                shown
+                    .entry(opentide_compile::rule::canonical_uuid(uuid))
+                    .or_insert(entry);
+            }
+        }
+    }
+    shown
+}
+
+/// The body of the `PATCH` a rule's payload *entry* shows on *tenant*: the
+/// update a real run compares with the stored rule.
+fn patch_body(entry: &Json, tenant: &str) -> Option<Json> {
     let Some(Json::Array(writes)) = entry.get("bodies")?.get(tenant) else {
         return None;
     };
@@ -197,25 +211,31 @@ pub(crate) fn with_stored(dry: &mut DryRun, cx: &Context<'_>, owned: &opentide_c
     if !dry.outcome.ok() {
         return;
     }
-    let Some(Json::Array(changes)) = dry.result.get("changes").cloned() else {
-        return;
-    };
-    let payloads = dry.result.get("payloads").cloned();
-    let environment = opentide_connectors::Environment::from_pairs(cx.env.iter());
+    // A `$NAME` unset: no credentials, no call (the plan says which), and
+    // nothing of the plan is read for it.
     let is_set = |name: &str| cx.env.get(name).is_some();
-    let mut changes = changes;
-    let mut touched = false;
-    for tenant in plan::tenants(
+    let tenants: Vec<_> = plan::tenants(
         &owned.config,
         &PlatformKey::new(microsoft_defender::PLATFORM),
-    ) {
-        let rules = reads(&changes, payloads.as_ref(), &tenant.name);
-        if rules.is_empty() {
-            continue;
-        }
-        // A `$NAME` unset: no credentials, no call (the plan says which).
+    )
+    .iter()
+    .filter(|tenant| {
         let pair = [(microsoft_defender::PLATFORM, tenant.name.as_str())];
-        if !plan::unset_variables(&owned.config, &pair, &is_set).is_empty() {
+        plan::unset_variables(&owned.config, &pair, &is_set).is_empty()
+    })
+    .collect();
+    if tenants.is_empty() {
+        return;
+    }
+    let Some(Json::Array(mut changes)) = dry.result.get("changes").cloned() else {
+        return;
+    };
+    let payloads = dry.result.get("payloads");
+    let environment = opentide_connectors::Environment::from_pairs(cx.env.iter());
+    let mut touched = false;
+    for tenant in tenants {
+        let rules = reads(&changes, payloads, &tenant.name);
+        if rules.is_empty() {
             continue;
         }
         let empty = Object::new();

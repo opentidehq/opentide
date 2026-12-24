@@ -1,0 +1,72 @@
+[package]
+name = "opentide-ci-anchor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+# CI's alone (AGENTS.md): never shipped.
+publish = false
+description = "The features opentide's whole workspace builds its libraries with, for CI's test shards"
+
+[lints]
+workspace = true
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[features]
+# opentide-analysis as opentide-cli asks for it, for the shards that build it (SHARD_FEATURES of
+# scripts/ci/changes.py): it brings every query language.
+queries = ["dep:opentide-analysis"]
+
+# Each names the features some workspace crate turns on and some shard would not. Held to the
+# workspace by scripts/ci/anchor_drift.py, which prints what to change. Linux only, as the cache.
+[target.'cfg(target_os = "linux")'.dependencies]
+opentide-analysis = { workspace = true, features = ["queries"], optional = true }
+opentide-core = { workspace = true, features = ["digest", "markdown", "shell"] }
+opentide-schema = { workspace = true, features = ["reflect"] }
+
+ahash = { version = "0.8", features = ["serde"] }
+aho-corasick.workspace = true
+bitflags = { version = "2", features = ["std"] }
+bstr = "1"
+clap = { workspace = true, features = ["env", "string", "unstable-ext"] }
+ctor = "1"
+either = { version = "1", features = ["use_std"] }
+form_urlencoded.workspace = true
+futures-channel = { version = "0.3", features = ["sink"] }
+futures-util = { version = "0.3", features = ["channel", "io", "sink"] }
+getrandom = { version = "0.4", default-features = false, features = ["std", "sys_rng"] }
+hashbrown = { version = "0.17", features = ["serde"] }
+hyper = { workspace = true, features = ["full"] }
+hyper-util = { workspace = true, features = ["server"] }
+jiff = { version = "1", features = ["serde"] }
+libc = { version = "0.2", features = ["extra_traits"] }
+mio = "1"
+num-bigint = "0.4"
+num-integer = "0.1"
+parking_lot = "0.12"
+percent-encoding.workspace = true
+regex-automata = "0.4"
+rustix = { workspace = true, features = ["process", "pty", "stdio", "termios", "time"] }
+serde_json = { workspace = true, features = ["alloc", "raw_value"] }
+similar = { workspace = true, features = ["inline"] }
+smallvec = { version = "1", default-features = false, features = ["const_new", "write"] }
+strum = "0.28"
+time = { version = "0.3", default-features = false, features = ["formatting", "macros", "parsing"] }
+tokio = { workspace = true, features = ["fs", "io-std", "test-util"] }
+tokio-rustls.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = "0.1"
+uuid = { workspace = true, features = ["serde", "v4", "v5"] }
+zeroize = { version = "1", default-features = false, features = ["derive"] }
+
+# What the workspace's proc macros and build scripts are built on: cargo resolves these apart.
+[target.'cfg(target_os = "linux")'.build-dependencies]
+serde_core = { version = "1", features = ["alloc", "rc", "result"] }
+syn = { workspace = true, features = ["fold", "visit", "visit-mut"] }

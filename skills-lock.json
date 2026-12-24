@@ -38,10 +38,10 @@
       "computedHash": "project-local"
     },
     "github-actions-templates": {
-      "source": "wshobson/agents",
-      "sourceType": "github",
-      "skillPath": "plugins/cicd-automation/skills/github-actions-templates/SKILL.md",
-      "computedHash": "93e92fd674dea084628e95f9c48af806f9672ac08f815c84f85adedb55742c59"
+      "source": "opentidehq/opentide",
+      "sourceType": "project",
+      "skillPath": ".agents/skills/github-actions-templates/SKILL.md",
+      "computedHash": "project-local"
     },
     "golden": {
       "source": "opentidehq/opentide",
@@ -74,10 +74,10 @@
       "computedHash": "06481f4bbc6d80a52091ec9ba5856eb1dc5f80cbabb40fd4ad02aaea3085a0dc"
     },
     "python-testing-patterns": {
-      "source": "wshobson/agents",
-      "sourceType": "github",
-      "skillPath": "plugins/python-development/skills/python-testing-patterns/SKILL.md",
-      "computedHash": "1306eea409e7eff2288d7658806cb508f18339a0ee9a686d324a0fd2570eae55"
+      "source": "opentidehq/opentide",
+      "sourceType": "project",
+      "skillPath": ".agents/skills/python-testing-patterns/SKILL.md",
+      "computedHash": "project-local"
     },
     "python-typing": {
       "source": "opentidehq/opentide",

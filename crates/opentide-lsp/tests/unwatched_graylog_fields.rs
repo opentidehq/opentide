@@ -13,85 +13,30 @@
 )]
 
 mod common;
+#[path = "common/session.rs"]
+mod session;
 
 use common::{Scratch, file_uri, repo_root};
-use opentide_lsp::MessageSession;
-use serde_json::{Value, json};
+use session::{Capabilities, Client};
 use std::path::Path;
 
-/// A session of a client that pulls and watches nothing.
-struct Client {
-    session: MessageSession,
-    next_id: u64,
+/// A server on `root` whose client pulls and watches nothing.
+fn start(root: &Path) -> Client {
+    Client::start(root, Capabilities::PULL)
 }
 
-impl Client {
-    fn start(root: &Path) -> Self {
-        let mut client = Self {
-            session: MessageSession::new(),
-            next_id: 1,
-        };
-        client.request(
-            "initialize",
-            json!({
-                "processId": null,
-                "rootUri": file_uri(root),
-                "capabilities": {
-                    "textDocument": { "diagnostic": { "dynamicRegistration": false } },
-                    "workspace": { "diagnostics": { "refreshSupport": true } },
-                },
-            }),
-        );
-        client.notify("initialized", json!({}));
-        client.request("opentide/__catalogs", json!({}));
-        client
-    }
-
-    fn send(&mut self, message: &Value) -> Vec<Value> {
-        self.session
-            .handle(&message.to_string())
-            .iter()
-            .map(|text| serde_json::from_str(text).unwrap())
-            .collect()
-    }
-
-    fn notify(&mut self, method: &str, params: Value) {
-        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        let id = self.next_id;
-        self.next_id += 1;
-        let replies =
-            self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-        let reply = replies
-            .into_iter()
-            .find(|m| m["id"] == id && m.get("method").is_none())
-            .unwrap_or_else(|| panic!("{method}: no answer"));
-        reply["result"].clone()
-    }
-
-    /// The `(code, message)` a workspace pull reports for the file at `uri`.
-    fn workspace_findings(&mut self, uri: &str) -> Vec<(String, String)> {
-        let report = self.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
-        let item = report["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|item| item["uri"] == uri)
-            .unwrap_or_else(|| panic!("no report for {uri}: {report}"));
-        item["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|d| {
-                Some((
-                    d["code"].as_str()?.to_owned(),
-                    d["message"].as_str()?.to_owned(),
-                ))
-            })
-            .collect()
-    }
+/// The `(code, message)` a workspace pull reports for the file at `uri`.
+fn workspace_findings(client: &mut Client, uri: &str) -> Vec<(String, String)> {
+    client
+        .workspace_diagnostics(uri)
+        .iter()
+        .filter_map(|d| {
+            Some((
+                d["code"].as_str()?.to_owned(),
+                d["message"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
 }
 
 /// A rule whose Graylog query reads `soruce_ip`, one edit from the Graylog
@@ -135,15 +80,15 @@ fn a_declared_graylog_field_in_visibility_toml_silences_its_near_miss_warning() 
             .collect::<Vec<_>>()
     };
 
-    let mut client = Client::start(root);
-    let declared = client.workspace_findings(&uri);
+    let mut client = start(root);
+    let declared = workspace_findings(&mut client, &uri);
     assert_eq!(near_miss(&declared), Vec::<String>::new(), "{declared:?}");
 
     // The declaration goes (or is of another platform's log source): the
     // query is read again.
     for undeclared in [String::new(), declaring("sentinel")] {
         std::fs::write(&visibility, &undeclared).unwrap();
-        let after = client.workspace_findings(&uri);
+        let after = workspace_findings(&mut client, &uri);
         assert_eq!(
             near_miss(&after),
             [
@@ -152,7 +97,7 @@ fn a_declared_graylog_field_in_visibility_toml_silences_its_near_miss_warning() 
             "{undeclared:?}: {after:?}"
         );
         std::fs::write(&visibility, declaring("graylog")).unwrap();
-        let again = client.workspace_findings(&uri);
+        let again = workspace_findings(&mut client, &uri);
         assert_eq!(near_miss(&again), Vec::<String>::new(), "{again:?}");
     }
 }

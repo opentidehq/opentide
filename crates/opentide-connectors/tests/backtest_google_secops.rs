@@ -8,7 +8,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a test: a failed set-up is a failure")]
 
-use std::path::Path;
+#[path = "support/stand.rs"]
+mod shared;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -35,6 +37,8 @@ use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use shared::{at, window};
+
 const INSTANCE: &str =
     "projects/acme-secops/locations/eu/instances/3f0ac524-5ae1-4bfd-b86d-53afc953e7e6";
 const RUN: &str = "/v1alpha/projects/acme-secops/locations/eu/instances/3f0ac524-5ae1-4bfd-b86d-53afc953e7e6/legacy:legacyRunTestRule";
@@ -45,32 +49,7 @@ const TENANT: &str = "secops-eu";
 
 /// A fixture's `status` and `body`, and its header read.
 fn fixture(name: &str) -> (u16, serde_json::Value) {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/backtest/google_secops")
-        .join(format!("{name}.json"));
-    let whole: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    assert!(
-        whole["synthetic"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("synthetic:")),
-        "{name} must say it is synthetic"
-    );
-    (
-        u16::try_from(whole["status"].as_u64().unwrap()).unwrap(),
-        whole["body"].clone(),
-    )
-}
-
-fn at(text: &str) -> Timestamp {
-    text.parse().unwrap()
-}
-
-fn window(from: &str, to: &str) -> TimeWindow {
-    TimeWindow {
-        start: at(from),
-        end: at(to),
-    }
+    shared::reply("google_secops", name)
 }
 
 fn alert(time: &str) -> Alert {

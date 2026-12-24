@@ -654,9 +654,6 @@ impl Run<'_> {
     }
 }
 
-impl Run<'_> {}
-
-/// The subcommand path `matches` ran.
 /// The string a result holds at `key`, if any.
 fn data_text(data: &crate::json::Object, key: &str) -> Option<String> {
     data.get(key).and_then(|value| match value {

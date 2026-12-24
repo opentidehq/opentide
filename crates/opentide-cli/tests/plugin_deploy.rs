@@ -11,17 +11,17 @@
     reason = "a test helper: a broken fixture is a failure"
 )]
 
+#[path = "common/cli.rs"]
+mod cli;
 #[path = "common/isolate.rs"]
 mod isolate;
 #[path = "common/replay.rs"]
 mod replay;
+use cli::Cli;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-use opentide_cli::env::Env;
-use opentide_cli::logging::Sink;
-use opentide_cli::{Host, run};
 use opentide_connectors::ConnectorError;
 use opentide_connectors::connector::{
     BoxFuture, DeployError, DeployOutcome, DeployRequest, Deployer, LiveCheck, LiveValidator,
@@ -189,38 +189,15 @@ fn opentide(cwd: &Path, words: &[&str]) -> (i32, Value) {
 
 /// [`opentide`] with the CI variables *place* set.
 fn opentide_with(cwd: &Path, words: &[&str], place: &[(&str, &str)]) -> (i32, Value) {
-    let host = Host {
-        version: "0.28.1".into(),
-        stdout_tty: false,
-        stderr_tty: false,
-        log_sink: Arc::new(Mutex::new(replay::Buffer::default())) as Sink,
-        cwd: Some(cwd.to_path_buf()),
-        width: None,
-        interrupt: opentide_cli::app::Interrupt::default(),
-    };
-    let mut argv = vec!["--json".to_owned()];
-    argv.extend(words.iter().map(|word| (*word).to_owned()));
-    let home = cwd.with_file_name("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let env = Env::from_pairs(
-        isolate::env()
-            .into_iter()
-            .chain([
-                ("HOME".to_owned(), home.display().to_string()),
-                ("ACME_URL".to_owned(), "http://127.0.0.1:9".to_owned()),
-                ("ACME_TOKEN".to_owned(), "acme-test-token".to_owned()),
-            ])
-            .chain(
-                place
-                    .iter()
-                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
-            ),
-    );
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = run(&argv, &env, &host, &mut out, &mut err);
-    let stdout = String::from_utf8(out).unwrap();
-    let document = serde_json::from_str(&stdout).unwrap_or_else(|_| panic!("{stdout}"));
-    (code, document)
+    let cli = Cli::at(cwd)
+        .home()
+        .env("ACME_URL", "http://127.0.0.1:9")
+        .env("ACME_TOKEN", "acme-test-token");
+    let cli = place
+        .iter()
+        .fold(cli, |cli, (name, value)| cli.env(name, *value));
+    let ran = cli.run(&[&["--json"], words].concat());
+    (ran.code, ran.json())
 }
 
 /// What the plugin received since the last call, for the sample rule.

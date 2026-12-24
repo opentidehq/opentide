@@ -52,8 +52,6 @@ pub const DELETE: &str = "deleteCustomRule";
 /// The severity of a rule whose block and response name none: Medium.
 pub const DEFAULT_SEVERITY: i64 = 2;
 
-/// `bitdefender_target_unknown`: an alias the tenant's tables do not hold.
-pub const TARGET_UNKNOWN: &str = CompileCode::BitdefenderTargetUnknown.as_str();
 /// `bitdefender_targets_shape`: targets that hold no alias.
 pub const TARGETS_SHAPE: &str = CompileCode::BitdefenderTargetsShape.as_str();
 
