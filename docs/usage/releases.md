@@ -65,6 +65,7 @@ opentide validate --strict
 - **Carbon Black Cloud refuses one watchlist on two tenants of one organization** ([#4434](https://github.com/opentidehq/opentide/issues/4434)). Two tenants with an equal console `url` (scheme and host compared case-insensitively; a trailing `/`, surrounding white space, the default port and a host's trailing `.` ignored) and `org_key` reach one organization, and a rule that resolves to one watchlist on both would write one report there: a pull-request run on the staging tenant would overwrite production's report, and retiring its copy would delete it. `opentide validate` reports `carbon_black_tenant_watchlist_shared` on the rule, and deploy refuses it on both tenants before any write.
 - **`opentide validate query` checks hunts** ([#4487](https://github.com/opentidehq/opentide/issues/4487)). Offline, each `response.procedure.searches[]` entry whose `system` is a platform is checked as a search, as `opentide validate` already did and the documentation said. A rejected hunt now fails the run, `--platform` selects hunts by their `system`, and `queries_validated` counts them. Hunts on HarfangLab, Sysdig and Bitdefender, and Elastic ones that name no `language`, are still not checked.
 - **Rust: `ResponseSearch` has a `language` field** ([#4490](https://github.com/opentidehq/opentide/issues/4490)). Code that builds the struct sets it (`None` for none). The Python model takes it as an optional keyword.
+- **Rust SDK: `QueryOutcome::partial` is now `completeness`** (#4683). `QueryOutcome` holds a `Completeness` (`Complete`, or `Partial` with the reason; `#[non_exhaustive]`) and no longer implements `Default`: build one with every field, `completeness` included (a plugin that builds outcomes does this too). Replace `outcome.partial` with `!outcome.completeness.is_complete()`. The `--json` key `partial`, and the Python and Node.js results, are unchanged.
 
 **Added**
 
@@ -109,7 +110,7 @@ opentide validate --strict
 
 - **Generated GitHub workflows give tenant secrets only to the steps that use them** ([#4480](https://github.com/opentidehq/opentide/issues/4480)).
 
-See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#150--2026-12-24) for every change. It lists all 177 fixes.
+See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#150--2026-12-24) for every change. It lists all 180 fixes.
 
 **Links**
 

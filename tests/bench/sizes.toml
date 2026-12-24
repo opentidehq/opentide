@@ -3,6 +3,12 @@
 # (opentide-dataset), which took 9 to 10 MB off each binary; a dataset stored loose again, or a
 # decoder that grew, fails here. Move a budget in a change that says why.
 #
+# Measured again for 1.5.0, in the release pull request's build (run 51611122737), +3%: every artifact
+# but the two language servers had grown past its budget, against 1.4.0's: the Linux binary by 3%, the
+# wheels by 5%, the browser build by 8% and the sdist by 13% over it (two new languages, Sigma and
+# S1QL, with their catalogs, the OCSF catalog, staging from pull requests on every platform and its
+# cleanup). The marker scan found nothing stored loose (75 files, 0 markers).
+#
 # Measured again for 1.4.0, in the release pull request's build (run 50506921802), +3%:
 # every artifact but the WASI language server and the browser build had grown past its budget, the
 # binaries by 4 to 10%, the wheels by 9 to 10% and the sdist by 14% against 1.3.x's (drift for every
@@ -34,55 +40,55 @@
 
 [[artifact]]
 glob = "opentide-v*-x86_64-unknown-linux-gnu"
-max_bytes = 55_730_000
+max_bytes = 59_380_000
 
 [[artifact]]
 glob = "opentide-lsp-v*-x86_64-unknown-linux-gnu"
-max_bytes = 23_610_000
+max_bytes = 24_220_000
 
 # 13,765,525 bytes with the models' schemas read from data instead of derived (#4263; 14.80 MB before
 # on the same commit), +3%. Every start loads the whole module, so its size is most of the cold start.
 [[artifact]]
 glob = "opentide-lsp-wasm32-wasip1.wasm"
-max_bytes = 14_180_000
+max_bytes = 14_580_000
 
 # The command line's WASI module, which the VS Code extension pins (docs/internal/vscode-wasi.md):
 # 22,134,512 bytes as `build-wasm.sh cli` builds it at opt-level `s` (#1774; 9.3 MB at gzip -9, held
 # to the .vsix's 15 MiB by the script; 18,952,428 at `z`, before), +3%.
 [[artifact]]
 glob = "opentide-wasm32-wasip1.wasm"
-max_bytes = 29_400_000
+max_bytes = 31_070_000
 
 # The browser build (`opentide-wasm-web`): 5,826,470 bytes in the 1.0.0-rc.4 publish run (45252808101),
 # after the ATT&CK 20.1 and MISP actor data (#1827) and this round's fixes; 5,800,000 before. +3%.
 [[artifact]]
 glob = "opentide-wasm-web-v*.zip"
-max_bytes = 6_660_000
+max_bytes = 7_390_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-win_amd64.whl"
-max_bytes = 30_440_000
+max_bytes = 32_940_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-win_arm64.whl"
-max_bytes = 28_090_000
+max_bytes = 30_420_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-manylinux_2_28_x86_64.whl"
-max_bytes = 28_520_000
+max_bytes = 30_960_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-manylinux_2_28_aarch64.whl"
-max_bytes = 26_590_000
+max_bytes = 28_810_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-macosx_10_12_x86_64.whl"
-max_bytes = 27_670_000
+max_bytes = 30_000_000
 
 [[artifact]]
 glob = "opentide-*-cp311-abi3-macosx_11_0_arm64.whl"
-max_bytes = 26_030_000
+max_bytes = 28_230_000
 
 [[artifact]]
 glob = "opentide-*.tar.gz"
-max_bytes = 9_480_000
+max_bytes = 11_070_000
