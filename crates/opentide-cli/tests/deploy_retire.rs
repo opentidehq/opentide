@@ -531,6 +531,64 @@ fn a_moved_rule_file_is_not_retired() {
     assert!(rows(&sent).iter().all(|row| !row.3), "{:?}", rows(&sent));
 }
 
+/// #4709: the production job deploys a rule under the status `[promotion]`
+/// moves it to, and writes that status last, so a job that failed left the
+/// rule on the production tenant and the file at its staging status. Deleted
+/// then, the rule is retired on both tenants.
+#[test]
+fn a_deleted_rule_whose_promotion_was_never_written_is_retired_on_production_too() {
+    for (promotion, status, retired) in [
+        (true, "STAGING", &["lab", "production"][..]),
+        (false, "STAGING", &["lab"]),
+        (true, "PRODUCTION", &["production"]),
+        (true, "REMOVED", &[]),
+        (true, "DRAFT", &[]),
+    ] {
+        let case = format!("{promotion} {status}");
+        let ws = workspace(
+            "elastic",
+            ELASTIC_SETUP,
+            &[(
+                "gone.yaml",
+                rule(
+                    "Gone rule",
+                    GONE,
+                    &format!("  elastic:\n    status: {status}\n"),
+                ),
+            )],
+        );
+        let configurations = ws.path().join(".opentide/configurations");
+        let platform = configurations.join("platforms/elastic.toml");
+        let text = std::fs::read_to_string(&platform).unwrap();
+        let text = text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]");
+        std::fs::write(
+            &platform,
+            format!(
+                "{text}\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n\
+                 [tenants.setup]\n{ELASTIC_SETUP}"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            configurations.join("deployment.toml"),
+            format!("[promotion]\nenabled = {promotion}\npromotion_target = \"PRODUCTION\"\n"),
+        )
+        .unwrap();
+        deleted_in_last_commit(ws.path(), "gone.yaml");
+        let (registry, recorder) = recorder("elastic", Vec::new());
+        let (sent, _) = deploy(ws.path(), &release("elastic", true), &registry);
+        assert_eq!(recorder.seen.lock().unwrap().len(), retired.len(), "{case}");
+        let tenants: Vec<String> = match get(&sent, "changes") {
+            Some(Json::Array(changes)) => changes
+                .iter()
+                .filter_map(|change| change.get("tenant")?.as_str().map(str::to_owned))
+                .collect(),
+            _ => Vec::new(),
+        };
+        assert_eq!(tenants, retired, "{case}");
+    }
+}
+
 #[test]
 fn a_rule_already_retired_or_never_deployed_is_left_alone() {
     for status in ["REMOVED", "DRAFT"] {

@@ -32,6 +32,7 @@ use std::path::Path;
 
 use opentide_compile::Json as CJson;
 use opentide_compile::plan::{self, Change};
+use opentide_compile::promotion::Settings;
 use opentide_compile::strategy::{DEPLOYABLE, StatusStrategy};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::state::inflight::{DeploymentRecord, Forge, record_dir, seen_id};
@@ -742,15 +743,14 @@ fn retire_orphan(
         let Some(block) = block else {
             continue;
         };
-        let Ok(strategy) = search.owned.statuses.strategy(&status) else {
-            continue;
-        };
-        // Never deployed (`INERT`), or already retired (`DELETION`).
-        if matches!(strategy, StatusStrategy::Inert | StatusStrategy::Deletion) {
-            continue;
-        }
+        let strategies = deployed_as(search.owned, &status);
         let tenants: Vec<plan::Tenant> = tables.iter().map(plan::Tenant::from_config).collect();
-        for tenant in plan::rule_tenants(&tenants, block, strategy, &DEPLOYABLE, false) {
+        let reached: Vec<&str> = strategies
+            .iter()
+            .flat_map(|strategy| plan::rule_tenants(&tenants, block, *strategy, &DEPLOYABLE, false))
+            .map(|tenant| tenant.name.as_str())
+            .collect();
+        for tenant in (tenants.iter()).filter(|tenant| reached.contains(&tenant.name.as_str())) {
             // Its recorded YARA file is retired by id above. A block that is `sigma` now
             // left a Sigma rule at its uuid as well, unless the record's binding of that
             // address retires it above, or holds it for another change, or does not read.
@@ -766,6 +766,27 @@ fn retire_orphan(
             found.retirements.push(row(&tenant.name, request));
         }
     }
+}
+
+/// The strategies a deleted block of *status* was deployed under: its own,
+/// and the one of the status `[promotion]` moves it to. The production job
+/// deploys the rule under that one and writes it to the file last, so one
+/// that failed left the rule on production and the file as it was (#4709).
+/// None for a block already retired (`DELETION`) or never deployed
+/// (`INERT`), or a status that maps to no strategy.
+fn deployed_as(owned: &opentide_compile::Owned, status: &str) -> Vec<StatusStrategy> {
+    let strategy = |status: &str| owned.statuses.strategy(status).ok();
+    let deployed = |strategy: &StatusStrategy| {
+        !matches!(strategy, StatusStrategy::Inert | StatusStrategy::Deletion)
+    };
+    let Some(own) = strategy(status).filter(deployed) else {
+        return Vec::new();
+    };
+    let promotion = Settings::new(&owned.config, &owned.statuses);
+    let promoted = promotion.promoted(status).and_then(strategy);
+    std::iter::once(own)
+        .chain(promoted.filter(deployed))
+        .collect()
 }
 
 /// What deployment state did with a tenant of a HarfangLab rule, which
