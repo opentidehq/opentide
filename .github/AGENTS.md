@@ -239,7 +239,7 @@ pull request runs its release check before it is queued.
 | [`engine-fuzz.yml`](workflows/engine-fuzz.yml) | 23:11 every night; Sundays 06:23, `weekly` mode | Fuzzes every target; on Sundays longer, with the bug history | "Fuzzing CI failure", on Sundays "Weekly fuzzing CI failure"; crashes, label `area:fuzzing` |
 | [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) | 04:23 on Sundays | Scores the fuzz replay by mutation; compares the week's corpus with the last release and the vendors' parsers | Labels `fuzz-mutants`, `fuzz-differential` |
 | [`rust-audit.yml`](workflows/rust-audit.yml) | 04:17 every day | `cargo audit` on every Rust lock file | One issue |
-| [`vocab-upstream.yml`](workflows/vocab-upstream.yml) | 03:47 every day; Mondays 06:17 | Compares with the specifications' `main`; on Mondays ingests ATT&CK and MISP | One issue; pull requests |
+| [`vocab-upstream.yml`](workflows/vocab-upstream.yml) | 03:47 every day; Mondays 06:17 | Compares with the specifications' `main`; on Mondays ingests ATT&CK and MISP | One issue for a difference, one for a comparison that failed; pull requests |
 
 - **They never gate.** No push runs them, and a pull request only `platform-e2e.yml`, when it changes that
   tier.

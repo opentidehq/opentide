@@ -1494,6 +1494,43 @@ def test_the_tip_of_the_specifications_is_compared_every_day_and_files_an_issue(
     assert not any("checkout" in str(s.get("uses", "")) for s in jobs["report"]["steps"])
 
 
+@pytest.mark.parametrize(
+    ("compared", "differs", "open_issue", "written"),
+    [
+        ("success", "true", "", ["issue create --title The bundle"]),
+        ("success", "false", "The bundle", ["issue close 7"]),
+        # A comparison that failed says so, and nothing of the difference.
+        ("failure", "", "", ["issue create --title The comparison"]),
+        ("failure", "", "The bundle", ["issue create --title The comparison"]),
+        ("failure", "", "The comparison", ["api --method PATCH repos/o/r/issues/7"]),
+        ("success", "false", "The comparison", ["issue close 7"]),
+    ],
+)
+def test_a_comparison_that_fails_files_an_issue_of_its_own(
+    tmp_path: Path, compared: str, differs: str, open_issue: str, written: list[str]
+) -> None:
+    job = load(WORKFLOWS / "vocab-upstream.yml")["jobs"]["report"]
+    assert job["if"] == "${{ !cancelled() && needs.compare.result != 'skipped' }}"
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(
+        '#!/bin/bash\nif [[ "$2" == list ]]; then\n'
+        '  if [[ -n "$OPEN" && "$TITLE" == "$OPEN"* ]]; then echo 7; fi\n'
+        'else echo "$*" >> calls; fi\n',
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    (tmp_path / "calls").touch()
+    done = run_bash(
+        next(s["run"] for s in job["steps"] if "run" in s), tmp_path,
+        PATH=f"{gh.parent}:{os.environ['PATH']}", OPEN=open_issue, GH_REPO="o/r",
+        COMPARED=compared, DIFFERS=differs, RUN_URL="https://x/1",
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert [call[: len(start)] for call, start in zip(calls, written, strict=True)] == written
+
+
 def test_the_npm_pack_check_installs_every_package_it_packs() -> None:
     """check-npm-packs.mjs packs each package, which builds it with its own tsc."""
     packs = (ROOT / "scripts" / "engine" / "check-npm-packs.mjs").read_text(encoding="utf-8")

@@ -5,7 +5,7 @@
 # pin, and adopting it is a new schema revision (threat::1.1), made by hand.
 #
 # Every day, `compare` holds `development` to the tip of specifications' `main`,
-# and `report` files one issue when they differ: ci.yml compares with the commit
+# and `report` files one issue when they differ, another when it could not compare: ci.yml compares with the commit
 # data/specifications.lock.json records, so a merge there never fails a run here.
 name: Vocab upstream
 
@@ -112,7 +112,7 @@ jobs:
   report:
     name: Report the difference
     needs: compare
-    if: ${{ !cancelled() && needs.compare.result == 'success' }}
+    if: ${{ !cancelled() && needs.compare.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -122,25 +122,39 @@ jobs:
         if: needs.compare.outputs.differs == 'true'
         with:
           name: specifications-drift
-      # One open issue at a time: a difference that lasts edits it, a day without one closes it.
-      - name: Open, update or close the issue
+      # One open issue of each: what lasts edits it, a day without it closes it. A comparison that
+      # failed (a build, a checkout) says nothing of the difference, so it leaves that issue alone.
+      - name: Open, update or close the issues
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          COMPARED: ${{ needs.compare.result }}
           DIFFERS: ${{ needs.compare.outputs.differs }}
-          TITLE: "The bundle or the models differ from the specifications' main"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          number="$(gh issue list --state open --limit 200 --json number,title \
-            --jq "map(select(.title == env.TITLE)) | .[0].number // empty")"
-          if [ "$DIFFERS" = true ]; then
-            if [ -n "$number" ]; then
-              gh api --method PATCH "repos/$GH_REPO/issues/$number" -F body=@report.md > /dev/null
-            else
-              gh issue create --title "$TITLE" --body-file report.md
+          # keep <title> <true when it holds> <body file> <the comment that closes it>
+          keep() {
+            local number
+            number="$(TITLE="$1" gh issue list --state open --limit 200 --json number,title \
+              --jq "map(select(.title == env.TITLE)) | .[0].number // empty")"
+            if [ "$2" = true ]; then
+              if [ -n "$number" ]; then
+                gh api --method PATCH "repos/$GH_REPO/issues/$number" -F "body=@$3" > /dev/null
+              else
+                gh issue create --title "$1" --body-file "$3"
+              fi
+            elif [ -n "$number" ]; then
+              gh issue close "$number" --comment "$4"
             fi
-          elif [ -n "$number" ]; then
-            gh issue close "$number" --comment "development matches the specifications' main again."
+          }
+          failed=false
+          if [ "$COMPARED" != success ]; then failed=true; fi
+          echo "The daily comparison ended with \`$COMPARED\`, so nothing says whether \`development\` still matches the specifications' \`main\`: $RUN_URL" > failed.md
+          keep "The comparison with the specifications' main fails" "$failed" failed.md "It runs again: $RUN_URL"
+          if [ "$failed" = false ]; then
+            keep "The bundle or the models differ from the specifications' main" "$DIFFERS" report.md \
+              "development matches the specifications' main again."
           fi
 
   ingest:
