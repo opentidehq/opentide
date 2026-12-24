@@ -21,39 +21,39 @@
 factor = 2.0
 slack_s = 30.0
 
+# The median of the first five push runs of `development` with `opentide-mir` in (#4936), which
+# proves beside every other crate and slows each: 2026-12-24. `opentide-lower` is from its pull
+# request's run.
 [budget]
-opentide-analysis = 5.7
-opentide-cassette = 3.7
-opentide-cli = 13.2
-opentide-compile = 20.5
-opentide-connectors = 11.9
-opentide-core = 37.2
-opentide-cql = 22.5
-opentide-datadog = 9.3
-opentide-dataset = 1.9
-opentide-ecs = 13.5
-opentide-eql = 13.2
-opentide-esql = 13.7
-opentide-exabeam = 10.6
-opentide-falco = 12.9
-opentide-highlight = 3.0
-opentide-kql = 14.5
-opentide-kuery = 36.4
-opentide-lsp = 9.7
-opentide-lucene = 12.8
-opentide-parse = 32.2
-opentide-s1ql = 4.0
-opentide-schema = 43.2
-# Measured locally (3.1 s on a shared 4-core machine), not on CI's runner: re-record it from
-# a push run of `development`, as the header says.
-opentide-sigma = 4.0
-# From one CI run of their pull request (#4624), with the theorems on position and provenance
-# in: re-record them from a push run of `development`.
-opentide-semantics = 228.5
-opentide-mir = 83.3
-opentide-real = 0.8
-opentide-spec = 3.8
-opentide-spl = 48.4
-opentide-workspace = 14.8
-opentide-yara = 3.0
-opentide-yaral = 10.1
+opentide-analysis = 6.3
+opentide-cassette = 4.1
+opentide-cli = 30.5
+opentide-compile = 49.0
+opentide-connectors = 44.8
+opentide-core = 101.1
+opentide-cql = 25.8
+opentide-datadog = 13.8
+opentide-dataset = 2.4
+opentide-ecs = 19.9
+opentide-eql = 12.4
+opentide-esql = 13.1
+opentide-exabeam = 9.7
+opentide-falco = 17.1
+opentide-highlight = 5.7
+opentide-kql = 21.3
+opentide-kuery = 40.0
+opentide-lsp = 14.1
+opentide-lower = 2.4
+opentide-lucene = 18.5
+opentide-parse = 31.7
+opentide-s1ql = 11.4
+opentide-schema = 56.6
+opentide-sigma = 4.9
+opentide-semantics = 269.5
+opentide-mir = 200.6
+opentide-real = 1.1
+opentide-spec = 7.0
+opentide-spl = 47.7
+opentide-workspace = 27.9
+opentide-yara = 4.7
+opentide-yaral = 9.5
