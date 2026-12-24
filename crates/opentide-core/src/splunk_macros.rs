@@ -279,6 +279,7 @@ impl Scanned {
 /// the name and the arguments [`read_call`] reads between its backticks, or
 /// malformed when it reads none there.
 #[must_use]
+#[expect(clippy::too_many_lines, reason = "the proof is a third of the body")]
 #[verus_spec(out =>
     ensures
         scans_ok(text.spec_bytes(), out@),
