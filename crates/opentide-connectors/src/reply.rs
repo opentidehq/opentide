@@ -119,6 +119,21 @@ where
     )
 }
 
+/// A member that is there but isn't the type the client reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OtherType;
+
+/// The text *member* holds: none when it is absent or `null`. For a member
+/// that decides whether a rule is deploy's own, where another type must fail
+/// the read: taken as absent, it would have the rule created twice (#4825).
+pub(crate) fn text_or_none(member: Option<&Json>) -> Result<Option<&str>, OtherType> {
+    match member {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Str(text)) => Ok(Some(text)),
+        Some(_) => Err(OtherType),
+    }
+}
+
 /// A member, read as the `T` it holds (the JSON it is, by default). `null` is
 /// a value, as it is to `Json::get`; a member that is missing is
 /// [`Member::Absent`].
@@ -232,6 +247,25 @@ mod tests {
             page(r#"{"value":[1,"x"],"inner":{"name":5},"maybe":null}"#),
             Some(Page::default())
         );
+    }
+
+    #[test]
+    fn a_text_member_of_another_type_is_never_none() {
+        let read = |text: &str| {
+            let json: Json = serde_json::from_str(text).unwrap();
+            text_or_none(json.get("m")).map(|held| held.map(str::to_owned))
+        };
+        assert_eq!(read("{}"), Ok(None));
+        assert_eq!(read(r#"{"m":null}"#), Ok(None));
+        assert_eq!(read(r#"{"m":""}"#), Ok(Some(String::new())));
+        assert_eq!(read(r#"{"m":"x"}"#), Ok(Some("x".to_owned())));
+        for other in ["7", "1.5", "false", "[]", r#"["x"]"#, "{}"] {
+            assert_eq!(
+                read(&format!(r#"{{"m":{other}}}"#)),
+                Err(OtherType),
+                "{other}"
+            );
+        }
     }
 
     #[test]

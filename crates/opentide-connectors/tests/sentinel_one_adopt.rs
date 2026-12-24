@@ -1032,3 +1032,25 @@ fn a_second_adopted_delete_of_a_deleted_rule_finds_none() {
     assert_eq!(error.scope, DeployScope::Rule);
     assert_eq!(error.failure.code, "external_id_missing");
 }
+
+/// A listed rule whose description or scope is there in another shape can't be
+/// told from the rule's own copy: the lookup fails and nothing is created.
+#[test]
+fn a_listed_member_of_another_type_fails_the_lookup_and_creates_nothing() {
+    let marked = format!("opentide: {UUID}");
+    let odd = [
+        json!({"id": HELD, "siteId": SITE, "accountId": "4242", "description": [marked]}),
+        json!({"id": HELD, "siteId": [SITE], "accountId": "4242", "description": marked}),
+    ];
+    for item in odd {
+        let run = Run::new();
+        run.console
+            .state()
+            .rules
+            .insert(HELD.to_owned(), item.clone());
+        let sent = run.send(&adoption(Operation::Create));
+        assert_eq!(calls(&run), strings(&["LIST"]), "{item}");
+        let failed = sent.unwrap_err();
+        assert_eq!(failed.failure.code, sentinel_one::RULE_LOOKUP_FAILED);
+    }
+}

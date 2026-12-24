@@ -3659,3 +3659,30 @@ async fn a_retired_copy_is_not_adopted_later_in_the_run() {
         }
     }
 }
+
+/// A listed rule whose description is there but is no text can't be told from
+/// the rule's own copy: the lookup fails and nothing is created beside it.
+#[tokio::test]
+async fn a_listed_description_that_is_not_text_fails_the_lookup_and_creates_nothing() {
+    for odd in [
+        serde_json::json!(["x"]),
+        serde_json::json!({"text": "x"}),
+        serde_json::json!(7),
+    ] {
+        let stand = Stand::start().await;
+        stand
+            .listing(serde_json::json!([
+                plain("a", "other"),
+                {"id": ADOPTED_ID, "name": "held", "description": odd},
+            ]))
+            .await;
+        stand.on("POST", RULES, created()).await;
+        let done = stand
+            .platform()
+            .deploy(stand.cx(), &adopting(Operation::Create))
+            .await;
+        assert_eq!(stand.writes().await, Vec::<String>::new());
+        let failed = done.unwrap_err();
+        assert_eq!(failed.failure.code, exabeam::RULE_LOOKUP_FAILED);
+    }
+}

@@ -42,7 +42,7 @@ use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
 use crate::deploy::listing::{ListedRule, Listings};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
-use crate::reply::{Lenient, Member, Obj, lenient, object};
+use crate::reply::{Lenient, Member, Obj, OtherType, lenient, object, text_or_none};
 use crate::retry::RetryPolicy;
 
 /// The platform's identifier.
@@ -907,30 +907,31 @@ struct Listed {
 
 impl Listed {
     /// The definition's id (text, not empty), tags and description; `None`
-    /// for a member that is not an object or has no id.
-    fn of(definition: &Json) -> Option<Self> {
-        let id = definition.get("id")?.as_str()?.trim().to_owned();
-        if id.is_empty() {
-            return None;
-        }
+    /// for a definition without an id.
+    ///
+    /// # Errors
+    ///
+    /// A definition that is no object, or whose id, tags, a tag or
+    /// description is there in another type: it could be the one deploy looks
+    /// for (#4825).
+    fn of(definition: &Json) -> Result<Option<Self>, OtherType> {
+        let definition = definition.as_object().ok_or(OtherType)?;
+        let text = |key: &str| text_or_none(definition.get(key));
+        let id = text("id")?.unwrap_or_default().trim().to_owned();
         let tags = match definition.get("tags") {
+            None | Some(Json::Null) => Vec::new(),
             Some(Json::Array(tags)) => tags
                 .iter()
-                .filter_map(Json::as_str)
-                .map(str::to_owned)
-                .collect(),
-            _ => Vec::new(),
+                .map(|tag| tag.as_str().map(str::to_owned).ok_or(OtherType))
+                .collect::<Result<_, _>>()?,
+            Some(_) => return Err(OtherType),
         };
-        let description = definition
-            .get("description")
-            .and_then(Json::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        Some(Self {
+        let description = text("description")?.unwrap_or_default().to_owned();
+        Ok((!id.is_empty()).then_some(Self {
             id,
             tags,
             description,
-        })
+        }))
     }
 
     /// Whether the definition carries the marker of the rule *uuid* on a
@@ -1042,7 +1043,7 @@ fn noted(
             listings.forget(tenant, target);
             // The definition as the listing shows it: the bare one, as the
             // update sends it (the create wraps it in `entity` from 7.0).
-            if let Some(listed) = Listed::of(&update_body(compiled, id)) {
+            if let Ok(Some(listed)) = Listed::of(&update_body(compiled, id)) {
                 listings.record(tenant, id, listed);
             }
         }
@@ -1106,7 +1107,15 @@ async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> 
             .into());
         };
         for item in items {
-            let listed = Listed::of(item);
+            let Ok(listed) = Listed::of(item) else {
+                return Err(failed(
+                    &path,
+                    answer.status,
+                    "the page lists an event definition whose id, tags or description can't be \
+                     read",
+                )
+                .into());
+            };
             let (counted, fresh) = census.item(listed.as_ref().map(|listed| listed.id.clone()));
             census = counted;
             if fresh {
@@ -2405,7 +2414,11 @@ impl Graylog {
         };
         // A `2xx` that is not this definition (a proxy's `{}`) proves
         // nothing: nothing is deleted on it.
-        let Some(listed) = Listed::of(&held).filter(|listed| listed.id == id) else {
+        let Some(listed) = Listed::of(&held)
+            .ok()
+            .flatten()
+            .filter(|listed| listed.id == id)
+        else {
             return Err(failed(&ApiError {
                 method: crate::transport::Method::GET.as_str().to_owned(),
                 path: delete_path(id),

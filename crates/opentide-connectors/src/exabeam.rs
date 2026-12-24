@@ -1252,9 +1252,10 @@ fn listing_key(session: &Session<'_>) -> String {
 ///
 /// # Errors
 ///
-/// The listing's failure, a listing that is not a list of rules, and a
-/// listing with rules of which none has a `description` text: the marker
-/// cannot be read there, so "no match" would be a guess.
+/// The listing's failure, a listing that is not a list of rules, one with a
+/// rule whose `description` is there but is no text (#4825), and a listing
+/// with rules of which none has a `description` text: the marker cannot be
+/// read there, so "no match" would be a guess.
 pub async fn rules_marked(
     session: &Session<'_>,
     listings: &Listings,
@@ -1267,6 +1268,17 @@ pub async fn rules_marked(
     else {
         return Ok(Listing::StillListed);
     };
+    if rules
+        .iter()
+        .any(|rule| crate::reply::text_or_none(rule.get("description")).is_err())
+    {
+        return Err(ApiError::new(
+            format!("GET {RULES_PATH}"),
+            200,
+            "the answer lists a rule whose description is not text, so its marker can't be read",
+        )
+        .into());
+    }
     let readable = rules
         .iter()
         .any(|rule| matches!(rule.get("description"), Some(Json::Str(_))));

@@ -1585,35 +1585,42 @@ fn list_url(setup: &Setup, cursor: Option<&str>) -> String {
 /// `siteId`, else its `accountId`. `None` for a rule in a group, which carries
 /// its site's and its account's ids too ([`SCOPES`]): a tenant is a site or an
 /// account, so a group's rule is never one deploy wrote (sentinel-one-1.0,
-/// "Pull-request staging", #4375).
-fn item_scope(item: &Object) -> Option<String> {
-    let held = |key: &str| item.get(key).filter(|value| !value.is_null());
+/// "Pull-request staging", #4375). `Err` for an id that is there but can't be
+/// read: the rule could be in any scope (#4825).
+fn item_scope(item: &Object) -> Result<Option<String>, ()> {
+    let held = |key: &str| {
+        item.get(key)
+            .filter(|value| !value.is_null())
+            .map(|value| id_text(value).ok_or(()))
+            .transpose()
+    };
     // An empty id names no group.
-    if held("groupId").is_some_and(Json::is_filled) {
-        return None;
+    if held("groupId")?.is_some_and(|group| !group.is_empty()) {
+        return Ok(None);
     }
-    held("siteId")
-        .or_else(|| held("accountId"))
-        .and_then(id_text)
+    match held("siteId")? {
+        Some(site) => Ok(Some(site)),
+        None => held("accountId"),
+    }
 }
 
 /// A rule of a listing as a [`Marked`]: its id (text, never through `f64`)
 /// and the marker UUID its description ends with, as held. `Err` for an item
-/// that is not an object or has no readable id. A rule that sits in another
+/// that is not an object, has no readable id, or whose scope or description
+/// is there in another type: it could be the rule deploy looks for. A rule that sits in another
 /// scope than `scope_id` is never a match, so it is read as carrying no
 /// marker: its id alone says the tenant still lists it.
 fn marked_item(item: &Json, scope_id: &str) -> Result<Marked, ()> {
     let object = item.as_object().ok_or(())?;
     let id = object.get("id").and_then(id_text).ok_or(())?;
-    if item_scope(object).as_deref() != Some(scope_id) {
+    if item_scope(object)?.as_deref() != Some(scope_id) {
         return Ok(Marked {
             id,
             uuids: Vec::new(),
         });
     }
-    let uuids = object
-        .get("description")
-        .and_then(Json::as_str)
+    let uuids = crate::reply::text_or_none(object.get("description"))
+        .map_err(|_| ())?
         .and_then(opentide_compile::marker::description_uuid)
         .map(str::to_owned)
         .into_iter()
@@ -1639,7 +1646,7 @@ struct ListedPage {
 /// last: a `null` or missing `nextCursor`) and the total the console counts.
 /// `None` when the body is not `{"data": [...]}` with no `errors`, no
 /// `pagination` object, a cursor that is neither non-empty text nor `null`,
-/// or an item without a readable id.
+/// or an item [`marked_item`] can't read.
 fn listed_page(body: &Json, scope_id: &str) -> Option<ListedPage> {
     let body = body.as_object()?;
     let items = body.get("data")?.as_array()?;
@@ -1993,7 +2000,10 @@ impl SentinelOne {
             // as adoption reads it).
             let scope = setup(cx).map_err(DeployError::from)?;
             let (_, scope) = scope_of(&scope);
-            if rule.as_object().and_then(item_scope).as_deref() != Some(scope) {
+            let held = rule
+                .as_object()
+                .and_then(|rule| item_scope(rule).ok().flatten());
+            if held.as_deref() != Some(scope) {
                 return Ok(Retired::Left(format!(
                     "SentinelOne rule {text} is not in the tenant's scope {scope}"
                 )));
@@ -3320,7 +3330,6 @@ mod tests {
         for no_description in [
             r#"{"id":"5","siteId":"77"}"#,
             r#"{"id":"5","siteId":"77","description":null}"#,
-            r#"{"id":"5","siteId":"77","description":7}"#,
             r#"{"id":"5","siteId":"77","description":""}"#,
         ] {
             assert_eq!(
@@ -3328,6 +3337,15 @@ mod tests {
                 Ok(marked("5", &[])),
                 "{no_description}"
             );
+        }
+        // There in another type: it could be the rule looked for (#4825).
+        for unread in [
+            r#"{"id":"5","siteId":"77","description":7}"#,
+            r#"{"id":"5","siteId":["77"],"description":"d"}"#,
+            r#"{"id":"5","siteId":null,"accountId":{},"description":"d"}"#,
+            r#"{"id":"5","siteId":"77","groupId":[],"description":"d"}"#,
+        ] {
+            assert_eq!(marked_item(&json(unread), "77"), Err(()), "{unread}");
         }
         for no_id in [
             r#"{"siteId":"77","description":"d"}"#,
