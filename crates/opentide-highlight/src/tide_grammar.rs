@@ -271,7 +271,7 @@ fn is_region_query(path: &str, name: &str) -> bool {
 fn markdown_keys() -> Vec<String> {
     let queries = query_keys();
     let mut keys = BTreeSet::new();
-    for field in tide_catalog().fields {
+    for field in &tide_catalog().fields {
         if field.markdown
             && !queries.contains(field.name.as_str())
             && !is_region_query(&field.path, &field.name)
