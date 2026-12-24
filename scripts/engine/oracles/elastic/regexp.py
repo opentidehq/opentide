@@ -189,9 +189,14 @@ def main() -> int:
                     "OPENTIDE_LUCENE_REGEXP_VERDICTS": str(verdicts),
                     "OPENTIDE_LUCENE_REGEXP_STACK": stack,
                 },
+                stdout=subprocess.PIPE,
+                encoding="utf-8",
                 check=False,
             )
+            print(test.stdout, flush=True)
             status = status or test.returncode
+            if test.returncode == 0 and "test result: ok. 1 passed" not in test.stdout:
+                sys.exit(f"{jar}: the comparison did not run")
         # A run of `--bodies` few, by hand, is not held to the minimum.
         if args.bodies is None:
             compared("oracle.regexp", run.stdout.count("\n"))

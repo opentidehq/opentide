@@ -82,9 +82,6 @@ BY_HAND = {
     "crates/opentide-datadog/tests/tenant_rules.rs": {
         "tenant_rules_get_no_error": "reads a dump of a private tenant's proprietary rules",
     },
-    "crates/opentide-exabeam/tests/content_hub.rs": {
-        "published_correlation_rules": "no job checks out ExabeamLabs/new-scale-content-hub yet",
-    },
 }
 
 #: Comments and literals, whose braces and words are not code.
