@@ -616,7 +616,9 @@ fn stale(
             }
         }
     }
-    targets.extend(unreached(owned, records, &platforms, &reached, &unjudged, &names));
+    targets.extend(unreached(
+        owned, records, &platforms, &reached, &unjudged, &names,
+    ));
     targets.sort_by_key(Target::key);
     targets
 }

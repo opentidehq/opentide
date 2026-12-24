@@ -341,9 +341,18 @@ pub(super) fn refusing_form(
     compiler::Reach::of(platform, Some(&block)).judge(&entry)
 }
 
+/// An entry a block takes as written and not as a tenant receives it.
+pub(super) struct Unsent {
+    /// The file of `exclusions.toml` the entry is in; `None` for the rule's
+    /// own entry.
+    pub file: Option<std::path::PathBuf>,
+    /// The field path: from the root of that file, else below the block.
+    pub path: Vec<String>,
+    pub message: String,
+}
+
 /// The entries the `platform` block takes as written, and no more once a
-/// modifier made `sent` of it for `tenants`, as a deploy does: each finding's
-/// path below the block, and its message.
+/// modifier made `sent` of it for `tenants`, as a deploy does.
 pub(super) fn modified_adds_alerts(
     root: Node<'_>,
     uuid: &str,
@@ -351,7 +360,7 @@ pub(super) fn modified_adds_alerts(
     (written, sent): (&Object, &Object),
     tenants: &[&str],
     context: &Context,
-) -> Vec<(Vec<String>, String)> {
+) -> Vec<Unsent> {
     let Some(id) = PlatformId::parse(platform) else {
         return Vec::new();
     };
@@ -382,14 +391,31 @@ pub(super) fn modified_adds_alerts(
         if let Some(message) = judged(entry, false) {
             let key = if entry.raw.is_some() { "raw" } else { "match" };
             let path = ["exclusions".to_owned(), index.to_string(), key.to_owned()];
-            found.push((path.to_vec(), message));
+            found.push(Unsent {
+                file: None,
+                path: path.to_vec(),
+                message,
+            });
         }
     }
     let shared = compiler::targeting(&context.file, uuid, Some(&sent), platform);
     for entry in shared.iter().flatten() {
-        if let Some(message) = judged(&entry.exclusion, true) {
-            found.push((vec!["exclusions".to_owned()], message));
-        }
+        let Some(message) = judged(&entry.exclusion, true) else {
+            continue;
+        };
+        // On the entry of its file, as `file_issues` places one: the block
+        // may hold no `exclusions` key at all.
+        let name = &entry.exclusion.name;
+        let written = context.file.entries.iter().find(|one| &one.name == name);
+        let Some((layer, index)) = written.map(|one| one.place) else {
+            continue;
+        };
+        let path = ["exclusions", &index.to_string(), "match", platform];
+        found.push(Unsent {
+            file: context.file.files.get(layer).map(|path| shown_file(path)),
+            path: path.map(str::to_owned).to_vec(),
+            message,
+        });
     }
     found
 }

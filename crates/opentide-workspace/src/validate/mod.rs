@@ -3544,7 +3544,33 @@ impl Workspace {
             &context,
             rules.iter().copied(),
         ));
+        findings.extend(self.modified_file_findings(&context));
         (findings, exclusions::reach(&context, pairs()))
+    }
+
+    /// The entries of `exclusions.toml` a tenant's modifiers make unsafe, as
+    /// `validate` finds them on each rule.
+    fn modified_file_findings(&self, context: &exclusions::Context) -> Vec<Diagnostic> {
+        let resolved = &self.configuration().resolved;
+        let (enabled, _) = enabled_platforms(resolved.get("platforms"));
+        let statuses = resolved
+            .get("deployment")
+            .map(opentide_schema::configuration::checks::status_names)
+            .unwrap_or_default();
+        let modifiers = modified::configured(resolved.get("platforms"), &enabled, &statuses);
+        self.index()
+            .rules()
+            .filter_map(|object| Some((object, object.root()?)))
+            .flat_map(|(object, root)| {
+                let subject = objects::Subject {
+                    uuid: &object.uuid,
+                    family: "rule",
+                    path: &object.path,
+                    document: &object.document,
+                };
+                modified::file_adds_alerts(&subject, root, &modifiers, context)
+            })
+            .collect()
     }
 
     /// Runs `validate` ([`validate`]).

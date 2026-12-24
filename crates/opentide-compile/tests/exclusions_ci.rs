@@ -536,12 +536,18 @@ exec(os.environ["HELPER"])
     let theirs = r#"{"iid":5,"description":null}"#;
     let own = r#"{"iid":3,"description":"<!-- opentide-exclusions -->\nreport"}"#;
     let calls = run(true, &format!("[[{theirs}]]"));
-    assert!(calls.contains("POST /api/v4/projects/1/issues\n"), "{calls}");
+    assert!(
+        calls.contains("POST /api/v4/projects/1/issues\n"),
+        "{calls}"
+    );
     assert!(!calls.contains("PUT"), "{calls}");
     let calls = run(false, &format!("[[{theirs}]]"));
     assert!(!calls.contains("PUT") && !calls.contains("POST"), "{calls}");
     let calls = run(true, &format!("[[{theirs}],[{own}]]"));
-    assert!(calls.contains("PUT /api/v4/projects/1/issues/3\n"), "{calls}");
+    assert!(
+        calls.contains("PUT /api/v4/projects/1/issues/3\n"),
+        "{calls}"
+    );
 }
 
 #[test]
