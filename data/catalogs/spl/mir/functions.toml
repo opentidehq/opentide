@@ -1,0 +1,673 @@
+# The functions of `eval` and `where`.
+#
+# `takes` says how an argument is read: `any` (as it is, a time as its seconds),
+# `time` (a number of seconds is made a time), `test` (a condition). `gives` is
+# what comes back: `number`, `count` (a whole number), `time`, `list`, `each` (a
+# text for each value), `any` (of the arguments' type) or `text`.
+#
+# Measured rows were asked of Splunk 10.6.1's public container on one row of
+# `makeresults`; what stands behind the arrow is its answer.
+
+profile = "spl/1"
+language = "spl"
+
+[[row]]
+of = "eval"
+names = ["if"]
+takes = ["test", "any", "any"]
+gives = "any"
+term = '{"choose": [[{"test": 0}, {"arg": 1}]], "else": {"arg": 2}}'
+status = "measured"
+source = 'Splunk 10.6.1: `if(m="x", 1, 0)` with no `m` → 0: an undecided condition is false'
+
+[[row]]
+of = "eval"
+names = ["case", "validate"]
+gives = "any"
+code = "the value of the first pair whose condition is true (`validate`: is not); without one, nothing"
+status = "measured"
+source = 'Splunk 10.6.1: `case(1=2, "a")` → no field; `validate(1=1, "a")` → no field'
+
+[[row]]
+of = "eval"
+names = ["coalesce"]
+takes = ["any"]
+gives = "any"
+term = '{"call": "coalesce", "args": [{"args": 0}]}'
+status = "measured"
+source = 'Splunk 10.6.1: `coalesce(m, "")` with no `m` → `""`: an empty text is a value'
+
+[[row]]
+of = "eval"
+names = ["nullif"]
+gives = "any"
+code = "nothing where the two are equal, compared as `=` does, else the first"
+status = "measured"
+source = "Splunk 10.6.1: `nullif(5, 5)` → no field"
+
+[[row]]
+of = "eval"
+names = ["null"]
+gives = "any"
+term = '{"const": null}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions"
+
+[[row]]
+of = "eval"
+names = ["true"]
+gives = "bool"
+test = '{"lit": true}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions"
+
+[[row]]
+of = "eval"
+names = ["false"]
+gives = "bool"
+test = '{"lit": false}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions"
+
+[[row]]
+of = "eval"
+names = ["cidrmatch"]
+gives = "bool"
+code = "a `cidr` test. A pattern without `/` matches nothing, and neither does a field of several values"
+status = "measured"
+source = 'Splunk 10.6.1: `cidrmatch("10.0.0.0/8", "10.1.1.1")` → true; `cidrmatch("10.1.1.1", "10.1.1.1")` → false; false for a list'
+
+[[row]]
+of = "eval"
+names = ["match"]
+gives = "bool"
+code = "a `regex` test of a part, `pcre`, of any value; a leading `(?i)` is its case"
+status = "measured"
+source = 'Splunk 10.6.1: `match("a1", "a\d")` → true; true for a list when one value matches; `.` does not match a line feed'
+
+[[row]]
+of = "eval"
+names = ["like"]
+gives = "bool"
+code = "a `glob` test with `%` and `_`, of any value, in exact case. A backslash is one"
+status = "measured"
+source = 'Splunk 10.6.1: `like("a%b", "a\%b")` → false: nothing escapes a wildcard; `%` crosses line feeds'
+
+[[row]]
+of = "eval"
+names = ["in"]
+gives = "bool"
+code = "as `=` with each value"
+status = "measured"
+source = 'Splunk 10.6.1: `in(u, "bob", "10")` keeps the rows `u="bob" OR u="10"` keeps'
+
+[[row]]
+of = "eval"
+names = ["searchmatch"]
+gives = "bool"
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "open"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions says it is a search over the event; a search inside a text is not lowered"
+
+[[row]]
+of = "eval"
+names = ["lookup"]
+box = { why = "unsupported", reads = "outside", same_answer = "run" }
+status = "open"
+source = "its JSON answer is not lowered: https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions"
+
+[[row]]
+of = "eval"
+names = ["isnull"]
+takes = ["any"]
+gives = "bool"
+test = '{"not": {"present": {"arg": 0}}}'
+status = "measured"
+source = 'Splunk 10.6.1: `isnull("")` → false'
+
+[[row]]
+of = "eval"
+names = ["isnotnull"]
+takes = ["any"]
+gives = "bool"
+test = '{"present": {"arg": 0}}'
+status = "measured"
+source = 'Splunk 10.6.1: `isnotnull("")` → true'
+
+[[row]]
+of = "eval"
+names = ["isnum"]
+gives = "bool"
+code = "whether a field reads as a number; no text that a function made is one, and no list"
+status = "measured"
+source = 'Splunk 10.6.1: `isnum(z)` with z=010 → true, `isnum("5")` → false, `isnum(lower(z))` → false, false for a list'
+
+[[row]]
+of = "eval"
+names = ["isstr"]
+gives = "bool"
+code = "whether a field has one value: a field that reads as a number is a text too"
+status = "measured"
+source = "Splunk 10.6.1: `isstr(z)` with z=010 → true, false for a list and for no field"
+
+[[row]]
+of = "eval"
+names = ["isint"]
+gives = "bool"
+code = "true for a field's text of digits with a sign or none, and for a whole number the search computes; of another computed number it is a box"
+status = "measured"
+source = "Splunk 10.6.1: `isint(f)` → true for 5, -5, +5 and 05, false for 5.0, 1e3 and x; `isint(2.5*2)` → false"
+
+[[row]]
+of = "eval"
+names = ["isbool"]
+gives = "bool"
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions"
+
+[[row]]
+of = "eval"
+names = ["typeof"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "measured"
+source = "Splunk 10.6.1: `typeof(z)` with z=010 → `Number`, `typeof(lower(z))` → `String`: it goes by where a value comes from"
+
+[[row]]
+of = "eval"
+names = ["len"]
+takes = ["any"]
+gives = "count"
+term = '{"call": "length", "args": [{"arg": 0}], "unit": "char"}'
+status = "measured"
+source = 'Splunk 10.6.1: `len("é")` → 1, `len("")` → 0, no field for a list'
+
+[[row]]
+of = "eval"
+names = ["lower"]
+takes = ["any"]
+gives = "each"
+term = '{"call": "lower", "args": [{"arg": 0}], "case": "simple", "lists": "each"}'
+status = "measured"
+source = 'Splunk 10.6.1: `lower("ÀB")` → `àb`; of each value of a list'
+
+[[row]]
+of = "eval"
+names = ["upper"]
+takes = ["any"]
+gives = "each"
+term = '{"call": "upper", "args": [{"arg": 0}], "case": "simple", "lists": "each"}'
+status = "measured"
+source = 'Splunk 10.6.1: `upper("àb")` → `ÀB`; of each value of a list'
+
+[[row]]
+of = "eval"
+names = ["trim", "ltrim", "rtrim"]
+gives = "each"
+code = "`trim` with the characters given, or a space and a tab; of each value of a list"
+status = "measured"
+source = 'Splunk 10.6.1: `trim("  a ")` → `a`; `trim(l)` of a list → the list'
+
+[[row]]
+of = "eval"
+names = ["substr"]
+gives = "text"
+code = '`substring`. The first place is 1, and 0 is the first too; a negative one counts from the end. A start one past the end gives `""`, and one beyond gives nothing'
+status = "measured"
+source = 'Splunk 10.6.1: `substr("aBc", 0, 1)` → `a`, `substr("aBc", 4)` → `""`, `substr("aBc", 5)` → no field, `substr("aBc", -4)` → no field'
+
+[[row]]
+of = "eval"
+names = ["replace"]
+gives = "text"
+code = '`replace` with a `pcre` pattern; `\1` is a group and `$0` is itself. An empty text stays, also where the pattern matches it'
+status = "measured"
+source = 'Splunk 10.6.1: `replace("abc", "(b)", "[\1]")` → `a[b]c`, `replace("", "^$", "x")` → `""`, no field for a list'
+
+[[row]]
+of = "eval"
+names = ["urldecode"]
+gives = "text"
+code = "`url_decode`, a plus as a space, nothing where the bytes are no text; of a text with a broken escape it is a box"
+status = "measured"
+source = 'Splunk 10.6.1: `urldecode("a+b%20c%zz")` → `a b c%zz`; `urldecode("%ff")` → nothing'
+
+[[row]]
+of = "eval"
+names = ["split"]
+gives = "list"
+code = "`split`; nothing for an empty text. An empty separator is a box"
+status = "measured"
+source = 'Splunk 10.6.1: `split("", ",")` → no field, no field for a list, `split("abc", "")` → a, b, c'
+
+[[row]]
+of = "eval"
+names = ["mvcount"]
+takes = ["any"]
+gives = "count"
+term = '{"call": "size", "args": [{"arg": 0}]}'
+status = "measured"
+source = 'Splunk 10.6.1: `mvcount("")` → 1, no field where there is none'
+
+[[row]]
+of = "eval"
+names = ["mvindex"]
+gives = "any"
+code = "`get`, or `slice` for two places, both included; a negative one counts from the end"
+status = "measured"
+source = "Splunk 10.6.1: `mvindex(l, -5, -2)` of b, a, b → b, a; `mvindex(l, 9)` → no field"
+
+[[row]]
+of = "eval"
+names = ["mvjoin"]
+gives = "text"
+code = "`join`"
+status = "measured"
+source = 'Splunk 10.6.1: `mvjoin(split("a,b", ","), "|")` → `a|b`'
+
+[[row]]
+of = "eval"
+names = ["mvfilter"]
+gives = "list"
+code = "`list_filter`, nothing where no value is left. A condition over two fields is a box"
+status = "measured"
+source = 'Splunk 10.6.1: `mvfilter(l="q")` with no such value → no field'
+
+[[row]]
+of = "eval"
+names = ["mvmap"]
+gives = "list"
+code = "`list_map` over a field"
+status = "measured"
+source = 'Splunk 10.6.1: `mvmap(l, l."x")` → each value with an `x`'
+
+[[row]]
+of = "eval"
+names = ["mvappend"]
+takes = ["any"]
+gives = "list"
+term = '{"choose": [[{"present": {"call": "list_concat", "args": [{"args": 0}]}}, {"call": "list_concat", "args": [{"args": 0}]}]]}'
+status = "measured"
+source = 'Splunk 10.6.1: `mvappend("a", m, "b")` with no `m` → a, b'
+
+[[row]]
+of = "eval"
+names = ["mvdedup"]
+takes = ["any"]
+gives = "list"
+term = '{"call": "list_distinct", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Splunk 10.6.1: `mvdedup(l)` of b, a, b → b, a"
+
+[[row]]
+of = "eval"
+names = ["mvsort"]
+takes = ["any"]
+gives = "list"
+term = '{"call": "list_sort", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Splunk 10.6.1: `mvsort(ln)` of 3, 10, x → 10, 3, x: as texts"
+
+[[row]]
+of = "eval"
+names = ["mvfind"]
+gives = "count"
+code = "the place, from 0, of the first value that matches a `pcre` pattern"
+status = "measured"
+source = 'Splunk 10.6.1: `mvfind(l, "a")` of b, a, b → 1'
+
+[[row]]
+of = "eval"
+names = ["mvrange"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "measured"
+source = "Splunk 10.6.1: `mvrange(1, 4)` → 1, 2, 3: a list as long as its arguments say, which no function of the module makes"
+
+[[row]]
+of = "eval"
+names = ["mvzip"]
+gives = "list"
+code = "`list_zip`, each pair joined by a comma or by what is given"
+status = "measured"
+source = 'Splunk 10.6.1: `mvzip(split("a,b", ","), split("c,d", ","))` → `a,c`, `b,d`'
+
+[[row]]
+of = "eval"
+names = ["commands"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/MultivalueEvalFunctions"
+
+[[row]]
+of = "eval"
+names = ["tonumber"]
+gives = "number"
+code = "`cast` to a number. With a base it is a box"
+status = "measured"
+source = 'Splunk 10.6.1: `tonumber("abc")` → no field, `tonumber("1f", 16)` → 31'
+
+[[row]]
+of = "eval"
+names = ["tostring"]
+gives = "text"
+code = "the text, the values of a list with a space between them, and `Null` for nothing. With a format it is a box"
+status = "measured"
+source = 'Splunk 10.6.1: `tostring(m)` with no `m` → `Null`; `tostring(12345678, "commas")` → `12,345,678`'
+
+[[row]]
+of = "eval"
+names = ["printf"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions"
+
+[[row]]
+of = "eval"
+names = ["ipmask"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions"
+
+[[row]]
+of = "eval"
+names = ["toint", "todouble"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "open"
+source = "the Search Reference names no such function; the catalogue has it"
+
+[[row]]
+of = "eval"
+names = ["strftime"]
+gives = "text"
+code = "`format_time`, in the zone of the user the search runs as. A letter that this does not know is a box"
+status = "measured"
+source = 'Splunk 10.6.1: `strftime(0, "%F %T")` → `1970-01-01 00:00:00` for a user in UTC and `05:30:00` for one in Asia/Kolkata; `%3N` and `%Q` are milliseconds'
+
+[[row]]
+of = "eval"
+names = ["strptime"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "measured"
+source = 'Splunk 10.6.1: `strptime("2026-01-01 junk", "%Y-%m-%d")` → a time: it takes text after what it reads, and `parse_time` does not'
+
+[[row]]
+of = "eval"
+names = ["now"]
+gives = "time"
+term = '{"run": "now"}'
+status = "documented"
+source = 'https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/DateandTimeFunctions: "the time that the search was started"'
+
+[[row]]
+of = "eval"
+names = ["relative_time"]
+gives = "time"
+code = "the time cut to a second, moved and cut down as the modifier says. A day is one of the calendar where the user is. Weeks as a cut, months and quarters as a move are a box"
+status = "measured"
+source = "Splunk 10.6.1: `relative_time(t, \"-1d\")` across New York's change of November 2026 → 90000 seconds before; `@h` and `@m` are cut from the epoch"
+
+[[row]]
+of = "eval"
+names = ["time"]
+box = { why = "closed", reads = "outside", same_answer = "never" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/DateandTimeFunctions: the clock as each event is read"
+
+[[row]]
+of = "eval"
+names = ["md5"]
+takes = ["any"]
+gives = "text"
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "md5"}'
+status = "measured"
+source = 'Splunk 10.6.1: `md5("aBc")` is the hash of its bytes, in small letters; no field for a list'
+
+[[row]]
+of = "eval"
+names = ["sha1"]
+takes = ["any"]
+gives = "text"
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha1"}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CryptographicFunctions"
+
+[[row]]
+of = "eval"
+names = ["sha256"]
+takes = ["any"]
+gives = "text"
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha256"}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CryptographicFunctions"
+
+[[row]]
+of = "eval"
+names = ["sha512"]
+takes = ["any"]
+gives = "text"
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha512"}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CryptographicFunctions"
+
+[[row]]
+of = "eval"
+names = ["json_extract", "json_extract_exact", "json_object", "json_array", "json_keys", "json_valid", "json_set", "json_set_exact", "json_append", "json_extend", "json_array_to_mv", "mv_to_json_array"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "open"
+source = "paths, escapes and how each gives a `null` are not lowered yet: https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions"
+
+[[row]]
+of = "eval"
+names = ["spath"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "measured"
+source = 'Splunk 10.6.1: `spath(j, "c")` of `{"c": null}` → the text `null`, and `json_extract` → no field: the paths are not lowered yet'
+
+[[row]]
+of = "eval"
+names = ["round"]
+gives = "number"
+code = "`round`, a half up"
+status = "measured"
+source = "Splunk 10.6.1: `round(-2.5)` → -2, `round(2.5)` → 3, `round(1234, -2)` → 1200"
+
+[[row]]
+of = "eval"
+names = ["abs"]
+takes = ["any"]
+gives = "number"
+term = '{"call": "abs", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Splunk 10.6.1: `abs(-2.5)` → 2.5, no field for a text"
+
+[[row]]
+of = "eval"
+names = ["ceil", "ceiling"]
+takes = ["any"]
+gives = "count"
+term = '{"call": "ceil", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Splunk 10.6.1: `ceil(-2.5)` → -2"
+
+[[row]]
+of = "eval"
+names = ["floor"]
+takes = ["any"]
+gives = "count"
+term = '{"call": "floor", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Splunk 10.6.1: `floor(-2.5)` → -3"
+
+[[row]]
+of = "eval"
+names = ["ln"]
+takes = ["any"]
+gives = "number"
+term = '{"call": "log", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Splunk 10.6.1: `ln(2)` → 0.6931471805599453"
+
+[[row]]
+of = "eval"
+names = ["log"]
+gives = "number"
+code = "`log`, base 10 unless one is given"
+status = "measured"
+source = "Splunk 10.6.1: `log(100)` → 2"
+
+[[row]]
+of = "eval"
+names = ["sqrt"]
+takes = ["any"]
+gives = "number"
+term = '{"call": "sqrt", "args": [{"arg": 0}]}'
+status = "measured"
+source = "Splunk 10.6.1: `sqrt(2)` → 1.4142135623730951, `sqrt(2.50)` → 1.58: the digits of a number with a point are kept"
+
+[[row]]
+of = "eval"
+names = ["pow", "exp"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "measured"
+source = "Splunk 10.6.1: `pow(2, 0.5)` → 1: the answer has as many digits as the argument, which the module cannot say"
+
+[[row]]
+of = "eval"
+names = ["sigfig", "exact"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/MathematicalFunctions"
+
+[[row]]
+of = "eval"
+names = ["pi"]
+gives = "number"
+term = '{"const": 3.14159265358, "type": "real"}'
+status = "measured"
+source = "Splunk 10.6.1: `pi()` → 3.14159265358"
+
+[[row]]
+of = "eval"
+names = ["sum", "avg"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "measured"
+source = 'Splunk 10.6.1: `sum(1, "a", 2)` → 3: what is no number is passed over'
+
+[[row]]
+of = "eval"
+names = ["random"]
+box = { why = "closed", reads = "outside", same_answer = "never" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/StatisticalFunctions"
+
+[[row]]
+of = "eval"
+names = ["min", "max"]
+gives = "any"
+code = "of every value of every argument, a number before a text"
+status = "measured"
+source = "Splunk 10.6.1: `max(z, h, s)` of 010, 2.50, aBc → aBc, `min(z, 9)` → 9"
+
+[[row]]
+of = "eval"
+names = ["bit_and"]
+takes = ["any", "any"]
+gives = "count"
+term = '{"call": "bit_and", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions; more than two arguments are a box"
+
+[[row]]
+of = "eval"
+names = ["bit_or"]
+takes = ["any", "any"]
+gives = "count"
+term = '{"call": "bit_or", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions; more than two arguments are a box"
+
+[[row]]
+of = "eval"
+names = ["bit_xor"]
+takes = ["any", "any"]
+gives = "count"
+term = '{"call": "bit_xor", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions; more than two arguments are a box"
+
+[[row]]
+of = "eval"
+names = ["bit_not", "bit_shift_left", "bit_shift_right"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions"
+
+[[row]]
+of = "eval"
+names = ["sin"]
+takes = ["any"]
+gives = "number"
+term = '{"call": "sin", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions"
+
+[[row]]
+of = "eval"
+names = ["cos"]
+takes = ["any"]
+gives = "number"
+term = '{"call": "cos", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions"
+
+[[row]]
+of = "eval"
+names = ["tan"]
+takes = ["any"]
+gives = "number"
+term = '{"call": "tan", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions"
+
+[[row]]
+of = "eval"
+names = ["asin"]
+takes = ["any"]
+gives = "number"
+term = '{"call": "asin", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions"
+
+[[row]]
+of = "eval"
+names = ["acos"]
+takes = ["any"]
+gives = "number"
+term = '{"call": "acos", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions"
+
+[[row]]
+of = "eval"
+names = ["atan"]
+takes = ["any"]
+gives = "number"
+term = '{"call": "atan", "args": [{"arg": 0}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions"
+
+[[row]]
+of = "eval"
+names = ["atan2"]
+takes = ["any", "any"]
+gives = "number"
+term = '{"call": "atan2", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions"
+
+[[row]]
+of = "eval"
+names = ["sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions"

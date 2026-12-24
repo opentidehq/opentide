@@ -378,6 +378,17 @@ fn fillnull(p: &mut Parser<'_>) {
     }
 }
 
+/// The one field of `mvexpand`, in quotes or not.
+fn expanded_field(p: &mut Parser<'_>) {
+    if at_field(p) {
+        name_leaf(p);
+    } else if p.current() == K::STRING_TOKEN.raw() {
+        leaf(p, K::STR, K::STRING_TOKEN);
+    } else {
+        p.error("expected a field");
+    }
+}
+
 /// `mvexpand [options] field [options]`, `mvexpand(field)`.
 fn mvexpand(p: &mut Parser<'_>) {
     while at_option(p) {
@@ -385,18 +396,12 @@ fn mvexpand(p: &mut Parser<'_>) {
     }
     if p.current() == K::L_PAREN.raw() {
         p.bump();
-        if at_field(p) {
-            name_leaf(p);
-        } else {
-            p.error("expected a field");
-        }
+        expanded_field(p);
         if !p.eat(K::R_PAREN.raw()) {
             p.error("missing `)`");
         }
-    } else if at_field(p) {
-        name_leaf(p);
     } else {
-        p.error("expected a field");
+        expanded_field(p);
     }
     while at_option(p) {
         command_option(p);
@@ -472,6 +477,7 @@ mod tests {
         assert!(render("| rex field=_raw").contains("expected a regular expression"));
         assert!(render("| fillnull value=0 a b").ends_with("--\n"));
         assert!(render("| mvexpand(x)").ends_with("--\n"));
+        assert!(render("| mvexpand \"t{}\" limit=2").ends_with("--\n"));
         assert!(render("| makemv delim=\",\" x").ends_with("--\n"));
     }
 }

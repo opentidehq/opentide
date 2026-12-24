@@ -1,0 +1,118 @@
+# What Splunk's search language means (specs/mir.md, "Profiles"): the ten
+# answers and the open values. The rows are in the files beside it.
+#
+# `measured` is Splunk Enterprise 10.6.1, its public container
+# (splunk/splunk:10.6.1), asked in December 2026 on a machine of its own.
+
+profile = "spl/1"
+language = "spl"
+
+[[answer]]
+to = "letter case"
+says = """
+`search` compares texts without the case of A to Z alone (`É` is not `é`), also in \\
+globs and in orders; `CASE(x)` is exact. `where` and `eval` compare exactly, `match` and `like` too. Keys of \\
+`stats`, `dedup` and `join` are exact, and so is a lookup file."""
+status = "measured"
+source = 'Splunk 10.6.1: `search u="ADMIN"` keeps Admin, `where u="ADMIN"` does not'
+
+[[answer]]
+to = "missing"
+says = """
+`search`: a test of a field that is not there is false, written `=` or `!=`, and `NOT` keeps the \\
+row. An order is undecided there: `NOT n<3` is `n>=3`, and drops the row too. `where`: an order as well is false, and `NOT` of it true. `""` is a value: `u=*` keeps it. A missing key drops \\
+the row of a `stats`, `dedup` or `top`, leaves that of an `eventstats` without aggregates, and is equal to another \\
+missing one in a `join`. Aggregates pass over it."""
+status = "measured"
+source = 'Splunk 10.6.1: `search NOT u=bob` and `where NOT u="bob"` keep the row without u; `search u!=bob` and `where u!="bob"` do not; `search NOT n<3` does not keep the row without n, `where NOT n<3` does'
+
+[[answer]]
+to = "lists"
+says = """
+A test is true when one value matches, so `u!=bob` is true when none does. An order compared with \\
+a list is false, and so is a comparison with a number in `where`. Two lists are equal in `where` when they are the \\
+same. `stats` puts the row under each value of a key, and a value that is there twice counts the row twice; `dedup`, \\
+`eventstats` and `join` take the list as one key. Functions of one value give nothing, but for `lower`, `upper` and \\
+`trim`, which read each."""
+status = "measured"
+source = "Splunk 10.6.1: `search u!=bob` with u of admin, bob drops the row; `where s>1` with a list drops it"
+
+[[answer]]
+to = "conversion"
+says = """
+Values have no types: what is written says what is compared. In `search`, a number without \\
+quotes is one where the field reads as one, and else a text; in quotes it is a text. In `where`, a number asks for a \\
+number, and a field that is none makes `=` and `!=` false; a quoted text asks for texts; two fields are numbers when \\
+both read as one. `+` adds two numbers and joins anything else; the other signs give nothing for a text. A number \\
+written with a point keeps its significant digits: 2.5*1.11 is 2.8, which is a bound of the module."""
+status = "measured"
+source = 'Splunk 10.6.1: `search u=10` keeps 10, 010, 10.0 and 1e1, `search u="10"` keeps 10'
+
+[[answer]]
+to = "order"
+says = """
+Events run newest first, and `dedup` and `head` read them so; ties are the engine's. `stats` gives its \\
+rows by key, as texts. `sort` goes by the number a text starts with, or else by the text, and puts a missing field last both ways."""
+status = "measured"
+source = 'Splunk 10.6.1: `stats count by id` over 1 to 12 → 1, 10, 11, 12, 2, …; `dedup` documented: "keeps the most recent"'
+
+[[answer]]
+to = "limits"
+says = """
+A subsearch gives 10000 rows and stops after 60 seconds; `join` reads 50000 and `append` 50000; `sort` \\
+keeps 10000 without a number; `list` keeps 100 values; `head`, `tail` and `top` take 10; `mvexpand` stops at 500 MB. \\
+An administrator can set each in limits.conf."""
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/Admin/Limitsconf"
+
+[[answer]]
+to = "time"
+says = """
+A run selects by `_time`, from included to excluded; `_index_earliest` selects by `_indextime`. \\
+`earliest=` and `latest=` replace the window. `now()` is the time the search started. Spans up to hours are cut from \\
+the epoch; days, months and years where the user is, whose zone the search does not say. `-1d` is a day of the \\
+calendar."""
+status = "measured"
+source = 'Splunk 10.6.1: `relative_time(t, "@d")` for a user in Asia/Kolkata is 18:30 UTC; https://docs.splunk.com/Documentation/Splunk/latest/Search/Specifytimemodifiersinyoursearch'
+
+[[answer]]
+to = "empty input"
+says = """
+`stats` without keys gives one row where it has a `count` or `dc`, with 0, and none otherwise. \\
+With keys it gives none."""
+status = "measured"
+source = "Splunk 10.6.1: `where false() | stats count` → 0, `| stats sum(id)` → no row"
+
+[[answer]]
+to = "words"
+says = """
+The event is cut by the major breakers of segmenters.conf (white space, brackets, quotes, \\
+`| ! ; , * & ? +`) and those words again by the minor ones (`/ : = @ . - $ # % \\\\ _`). A word or a phrase in quotes \\
+is found where no word crosses its ends, in any case; `TERM()` goes by the major ones alone."""
+status = "measured"
+source = "Splunk 10.6.1: `TERM(x-admin)` does not find `x-admin.y`, `TERM(x-admin.y)` does, `admin` finds both; https://docs.splunk.com/Documentation/Splunk/latest/Admin/Segmentersconf"
+
+[[answer]]
+to = "fields"
+says = """
+`$time` is `_time`, `$arrived` is `_indextime`; `$id` and `$source` have no name a search reads. The \\
+source of a search is `events`, and of `tstats` its data model. Fields are texts, whose names have exact case. How a \\
+field is extracted is the tenant's."""
+status = "measured"
+source = "Splunk 10.6.1: `table _time _indextime _raw` over an indexed event"
+
+[[open]]
+name = "zone"
+reason = "Splunk cuts days and prints times in the time zone of the user the search runs as, which is a setting of the user (measured: UTC and Asia/Kolkata give different days)."
+
+[[open]]
+name = "order"
+reason = "No page says in what order these rows come, and the stages before them give none."
+
+[[open]]
+name = "lookup"
+reason = "A lookup definition says how it matches in transforms.conf: letter case, wildcards, networks, how many rows, and a value for no match. The search does not say it."
+
+[[open]]
+name = "mvexpand"
+reason = "A row without the field has no value after `mvexpand`, or an empty text where another row of the results has the field (measured)."

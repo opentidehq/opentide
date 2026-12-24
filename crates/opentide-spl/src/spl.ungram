@@ -199,7 +199,7 @@ LookupAlias = 'as' NameOrString
 
 MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier)*
 
-MvexpandCommand = 'mvexpand' (CommandOption | Identifier | '(' | ')')*
+MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')')*
 
 // `tstats`, and `mstats`, which has its shape (`'tstats'` is either word).
 TstatsCommand =
