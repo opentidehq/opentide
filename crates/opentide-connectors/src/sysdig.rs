@@ -615,6 +615,9 @@ pub struct Client<'a> {
     /// With [`Client::kept`]: the id the shard binds on the tenant
     /// ([`DeployRequest::shard_bound`]), `None` when not known.
     shard_bound: Option<String>,
+    /// Whether that id is only the record's word for it
+    /// ([`DeployRequest::shard_unwritten`]).
+    shard_unwritten: bool,
     /// With [`Client::kept`]: the rule the shard's binding still replaces
     /// ([`DeployRequest::shard_replaces`]).
     shard_replaces: Option<String>,
@@ -659,10 +662,17 @@ impl<'a> Client<'a> {
             unknown: None,
             kept: None,
             shard_bound: None,
+            shard_unwritten: false,
             shard_replaces: None,
             record_bound: None,
             shared_with: Vec::new(),
         }
+    }
+
+    /// Whether this run keeps production's rule with no shard to say which one
+    /// it is.
+    const fn unwritten(&self) -> bool {
+        self.kept.is_some() && self.shard_unwritten
     }
 
     /// The same client for a run that keeps the rule deployment state binds
@@ -673,6 +683,7 @@ impl<'a> Client<'a> {
     fn keeping(mut self, request: &DeployRequest) -> Self {
         self.kept = Some(SHARD_KEPT);
         self.shard_bound.clone_from(&request.shard_bound);
+        self.shard_unwritten = request.shard_unwritten;
         self.shard_replaces.clone_from(&request.shard_replaces);
         self.record_bound.clone_from(&request.record_bound);
         self.shared_with.clone_from(&request.shared_with);
@@ -1884,7 +1895,11 @@ async fn run(
                 && let Some(copy) = marked_copy(client, rule, rule_id, outcome).await?
             {
                 update_copy(client, rule, &copy).await?;
-                outcome.replaces.take_if(|old| old.id == copy);
+                // Nor is the rule it replaced known to be production's rather
+                // than this one ([`leave_pending`]).
+                outcome
+                    .replaces
+                    .take_if(|old| old.id == copy || client.unwritten());
                 outcome.state = IdChange::Record(copy);
                 let recorded = rule
                     .recorded
@@ -2640,17 +2655,7 @@ async fn replace(
     outcome.state = IdChange::Record(new_id);
     let known = policies_of(client, rule, outcome);
     outcome.binding = Some(binding(rule, known.clone()));
-    // Row 3c: the old rule stays bound where it is, and the binding names it,
-    // so a rerun takes the new one. One already pending is the rule the shard
-    // binds: it stays the one named, whatever this run renames since. (A run
-    // that persists finished it before this, so none is pending there.)
-    // One the shard's own unfinished replacement names is not.
-    if client.kept.is_none()
-        || outcome.replaces.is_none()
-        || client.shard_bound.as_deref() == Some(old.id.as_str())
-    {
-        outcome.replaces = Some(old.clone());
-    }
+    leave_pending(client, rule, &old, copy.is_some(), outcome);
     // A rule found may be in policies already: one to disable leaves them.
     if copy.is_some() && rule.disable {
         let recorded = rule
@@ -2678,6 +2683,61 @@ async fn replace(
         note_left(client, &old, outcome);
     }
     leave_undesired(client, rule, &known, &targets, outcome).await
+}
+
+/// Names *old*, the rule a replacement leaves pending, in the binding.
+///
+/// Row 3c: the old rule stays bound where it is, and the binding names it, so
+/// a rerun takes the new one. One already pending is the rule the shard binds:
+/// it stays the one named, whatever this run renames since. (A run that
+/// persists finished it before this, so none is pending there.) One the
+/// shard's own unfinished replacement names is not.
+///
+/// While no shard says which rule is production's, one *found* by its marker
+/// may be as well as the old one: the binding claims neither, and the record
+/// lists what it named before under `duplicates`, for the cleanup, which reads
+/// what production deploys (#4883). A tuning carries no marker: one found is
+/// from this record's own list, so the old rule is still the one to keep.
+fn leave_pending(
+    client: &Client<'_>,
+    rule: &RuleDeploy,
+    old: &Replaced,
+    found: bool,
+    outcome: &mut RuleOutcome,
+) {
+    if found && !rule.tuning && client.unwritten() {
+        let earlier = outcome.replaces.take();
+        outcome
+            .warnings
+            .push(either_kept(rule, old, earlier.as_ref()));
+    } else if client.kept.is_none()
+        || outcome.replaces.is_none()
+        || client.shard_bound.as_deref() == Some(old.id.as_str())
+    {
+        outcome.replaces = Some(old.clone());
+    }
+}
+
+/// The warning of a rename to a rule found by its marker while no shard binds
+/// the block's: *old* and the rule it replaced, *earlier*, stay too, since any
+/// of them may be production's.
+fn either_kept(rule: &RuleDeploy, old: &Replaced, earlier: Option<&Replaced>) -> Warning {
+    let beside: Vec<String> = [Some(old), earlier]
+        .into_iter()
+        .flatten()
+        .map(|kept| format!("rule {} ('{}')", kept.id, kept.name))
+        .collect();
+    Warning {
+        event: SHARD_KEPT,
+        detail: format!(
+            "the rule is renamed to '{}', which the tenant already holds with this rule's \
+             marker, and no deployment state says which rule is production's: this run cannot \
+             persist state, so it leaves {}. `opentide deploy retire-staging` deletes what production does \
+             not deploy",
+            rule.name,
+            beside.join(" and ")
+        ),
+    }
 }
 
 /// Takes the rule a replacement found out of the policies it is *known* to be
@@ -4496,7 +4556,14 @@ impl Sender<'_, '_> {
                 .recorded
                 .clone()
                 .or_else(|| self.tuning.then(|| Recorded::new(&*self.name, Vec::new())))
-                .map(|recorded| recorded.with_tuning(self.tuning)),
+                .map(|mut recorded| {
+                    // Which rule is production's is not known any more once
+                    // one is found by its marker ([`leave_pending`]).
+                    if !self.tuning && self.client.unwritten() {
+                        recorded.replaces = None;
+                    }
+                    recorded.with_tuning(self.tuning)
+                }),
             _ => request.recorded.clone(),
         };
         let (action, rule_id, operation, stance) = match target {
