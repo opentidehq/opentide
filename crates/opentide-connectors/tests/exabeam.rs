@@ -1315,18 +1315,20 @@ async fn the_live_check_reads_200_400_and_anything_else() {
         }
         assert!(error.text().starts_with(message), "{}", error.text());
     }
-    let stand = Stand::start().await;
-    stand.token().await;
-    stand
-        .on("POST", "/search/v2/events", ResponseTemplate::new(403))
-        .await;
-    let error = exabeam::check_query(&stand.session(), &request)
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(error, ConnectorError::Authentication { .. }),
-        "{error:?}"
-    );
+    for status in [401, 403] {
+        let stand = Stand::start().await;
+        stand.token().await;
+        stand
+            .on("POST", "/search/v2/events", ResponseTemplate::new(status))
+            .await;
+        let error = exabeam::check_query(&stand.session(), &request)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Authentication { .. }),
+            "{status}: {error:?}"
+        );
+    }
 }
 
 #[tokio::test]

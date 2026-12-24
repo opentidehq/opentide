@@ -18,6 +18,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from tests.gate import require
 
 _MODULE = Path(__file__).resolve().parents[2] / "scripts" / "av" / "markers.py"
 _spec = importlib.util.spec_from_file_location("av_markers", _MODULE)
@@ -112,8 +113,10 @@ def _built_artifacts() -> list[Path]:
     return found
 
 
-@pytest.mark.skipif(not _built_artifacts(), reason="no built artifact (uv sync builds _native)")
 def test_built_artifacts_carry_no_marker_in_plain_text() -> None:
+    require(
+        _built_artifacts(), "a built artifact (uv sync builds _native)", jobs=("ci.yml:python",)
+    )
     found = [hit for path in _built_artifacts() for hit in markers.scan_path(path)]
     assert not found, "\n".join(f"{h.marker!r} ({h.form}) in {h.where}" for h in found)
 

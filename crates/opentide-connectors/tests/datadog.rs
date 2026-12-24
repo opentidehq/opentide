@@ -4381,3 +4381,31 @@ async fn a_retired_rule_is_not_adopted_later_in_the_run() {
         assert_eq!(event_names(&after), ["datadog_rule_created"]);
     }
 }
+
+/// A live check the key is refused for (401, or 403 without the permission)
+/// is the tenant's; a 400 is the query's (`the_live_check_of_a_search_reads_200_and_400`).
+#[tokio::test]
+async fn a_live_check_answered_401_or_403_is_the_keys_refusal() {
+    for status in [401_u16, 403] {
+        let stand = Stand::start().await;
+        Mock::given(method("POST"))
+            .and(path(SEARCH))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({"errors": ["Forbidden"]})),
+            )
+            .mount(&stand.server)
+            .await;
+        let request = QueryRequest::new("*:mimikatz", "datadog", window());
+        let error = Datadog::new()
+            .live_validator()
+            .unwrap()
+            .validate(stand.cx(), &request)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ConnectorError::Authentication { .. }),
+            "{status}: {error:?}"
+        );
+    }
+}
