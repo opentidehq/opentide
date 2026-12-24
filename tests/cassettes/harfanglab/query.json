@@ -6,12 +6,12 @@
     "tests/cassettes/harfanglab/client.py",
     "query"
   ],
-  "digest": "sha256:112e5e133e08ca3a48b165b6418fedcee22ef8729fb5af9c21260e5c36665628",
+  "digest": "sha256:9a9adb0c2d475d133c6ac75deeb9e8932e50d4c35d4e36b36c2989bd741c8f8e",
   "interactions": [
     {
       "request": {
         "method": "GET",
-        "url": "https://hl-tenant.invalid/api/data/telemetry/Processes/?process_name=cmd.exe&commandline__icontains=a+b&image_name=C%3A%5CWindows%5CSystem32%5Ccmd.exe&parent_name=%2A~x%40y&%40event_create_date__gte=2026-10-26T08%3A00%3A00.000Z&%40event_create_date__lte=2026-10-27T08%3A00%3A00.250Z&ordering=-%40event_create_date&limit=2&offset=0",
+        "url": "https://hl-tenant.invalid/api/data/telemetry/Processes/?process_name=cmd.exe&commandline__exact=a+b&image_name=C%3A%5CWindows%5CSystem32%5Ccmd.exe&parent_name=%2A~x%40y&%40event_create_date__gte=2026-10-26T08%3A00%3A00.000Z&%40event_create_date__lte=2026-10-27T08%3A00%3A00.250Z&ordering=-%40event_create_date&limit=2&offset=0",
         "headers": [
           [
             "authorization",

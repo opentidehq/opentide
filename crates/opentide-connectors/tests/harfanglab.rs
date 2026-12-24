@@ -284,18 +284,6 @@ fn query_cassette() -> opentide_cassette::Cassette {
     cassette
         .interactions
         .splice(gateway..gateway, std::iter::repeat_n(retried, 3));
-    // The cassette was recorded with `commandline__icontains`, a lookup a 6.3.25 tenant ignores
-    // and the query now refuses (#4216); it cannot be recorded again, so its one search asks for
-    // the exact field here, every other byte as recorded.
-    let search = cassette
-        .interactions
-        .iter_mut()
-        .find(|recorded| recorded.request.url.contains("commandline__icontains="))
-        .unwrap();
-    search.request.url = search
-        .request
-        .url
-        .replace("commandline__icontains=", "commandline=");
     cassette
 }
 
@@ -307,7 +295,7 @@ type Run<'a> = &'a dyn Fn(
 fn telemetry_searches_read_their_rows(run: Run<'_>) {
     // Quoted words and a Windows path, encoded as `requests` encodes them.
     let first = run(query(
-        r#"Processes process_name=cmd.exe 'commandline=a b' image_name="C:\Windows\System32\cmd.exe" parent_name=*~x@y"#,
+        r#"Processes process_name=cmd.exe 'commandline__exact=a b' image_name="C:\Windows\System32\cmd.exe" parent_name=*~x@y"#,
         1,
         DEFAULT_QUERY_TIMEOUT,
     ))
