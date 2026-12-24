@@ -211,7 +211,10 @@ impl Clearance {
             return Err(Refusal::Unidentified);
         }
         match &self.others {
-            None => return Err(Refusal::OthersUnread),
+            // Production deletes by the id its own state records: a file of
+            // another rule that does not read is that rule's failure alone.
+            None if !self.persists || cleanup => return Err(Refusal::OthersUnread),
+            None => {}
             Some(others) if holds(others, id) => return Err(Refusal::OtherRule),
             Some(_) => {}
         }
@@ -393,7 +396,8 @@ pub open spec fn acts_for_production(c: Clearance) -> bool {
 /// What `permit` lets go.
 pub open spec fn may_delete(c: Clearance, id: Seq<char>, identity: Identity) -> bool {
     &&& identified(c.reason, identity)
-    &&& c.others matches Some(others) && !lists_id(others@, id)
+    &&& c.others matches Some(others) ==> !lists_id(others@, id)
+    &&& c.others is None ==> acts_for_production(c)
     &&& acts_for_production(c) || (!productions(c, id) && (c.reason is Replaced || !lists_id(
         c.shared@,
         id,
@@ -404,7 +408,7 @@ pub open spec fn may_delete(c: Clearance, id: Seq<char>, identity: Identity) -> 
 pub open spec fn refused(c: Clearance, id: Seq<char>, identity: Identity, why: Refusal) -> bool {
     match why {
         Refusal::Unidentified => !identified(c.reason, identity),
-        Refusal::OthersUnread => c.others is None,
+        Refusal::OthersUnread => c.others is None && !acts_for_production(c),
         Refusal::OtherRule => c.others matches Some(others) && lists_id(others@, id),
         Refusal::Production => !acts_for_production(c) && productions(c, id),
         Refusal::Shared => !acts_for_production(c) && !(c.reason is Replaced) && lists_id(
@@ -460,10 +464,11 @@ pub proof fn theorem_no_way_round(c: Clearance, id: Seq<char>, identity: Identit
 {
 }
 
-/// Knowing less never lets more go: an answer that becomes unreadable, or
+/// Knowing less never lets more go in a run that does not act for production: an answer that becomes unreadable, or
 /// another tenant of the backend, never turns a refusal into a permit.
 pub proof fn theorem_doubt_refuses(c: Clearance, less: Clearance, id: Seq<char>, identity: Identity)
     requires
+        !acts_for_production(c),
         less.reason == c.reason,
         less.persists == c.persists,
         less.others is None || less.others == c.others,
@@ -478,7 +483,7 @@ pub proof fn theorem_doubt_refuses(c: Clearance, less: Clearance, id: Seq<char>,
     ensures
         may_delete(c, id, identity),
 {
-    if !acts_for_production(c) && productions(c, id) {
+    if productions(c, id) {
         let i = choose|i: int|
             0 <= i < c.production@.len() && owns(#[trigger] c.production@[i], id);
         assert(owns(less.production@[i], id));

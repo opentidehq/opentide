@@ -569,8 +569,8 @@ mod tests {
         );
     }
 
-    /// The ids other rules bind are the caller's, and not known when it could
-    /// not read them.
+    /// The ids other rules bind are the caller's. When it could not read them
+    /// all, only a run that writes production's state deletes.
     #[test]
     fn another_rules_id_is_never_let_go() {
         let dir = tempfile::tempdir().unwrap();
@@ -589,7 +589,9 @@ mod tests {
                         ..HOW
                     },
                 );
-                assert_eq!(refusal(&facts, "theirs"), Some(why), "{run:?}");
+                let unread_there = others.is_none() && run == Run::Production;
+                let why = (!unread_there).then_some(why);
+                assert_eq!(refusal(&facts, "theirs"), why, "{run:?}");
             }
         }
     }

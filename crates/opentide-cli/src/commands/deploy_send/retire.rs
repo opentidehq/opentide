@@ -207,11 +207,18 @@ impl Sender<'_, '_> {
         let others = if derived {
             Some(Vec::new())
         } else {
-            (bound.unknown.is_none()).then(|| bound.elsewhere(uuid))
+            (bound.unknown.is_none()).then(|| bound.of_others(uuid))
         };
         let tables = plan::tenants(self.compile.config, &PlatformKey::new(platform));
         let at = (platform, tenant, accepts_release(tables, tenant));
         let clearance = self.clearance(at, (uuid, derived), Operation::Delete, others);
+        // What a refusal for want of an answer names; production has one.
+        let request = match &bound.unknown {
+            Some(why) if clearance.others.is_none() && !clearance.persists => {
+                request.bound_unknown(why.clone())
+            }
+            _ => request,
+        };
         request.with_clearance(clearance)
     }
 

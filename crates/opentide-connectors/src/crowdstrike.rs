@@ -31,7 +31,7 @@ use crate::segment::seg;
 use opentide_compile::Json;
 use opentide_compile::json::Object;
 use opentide_compile::marker::{self, Marked};
-use opentide_workspace::state::delete::{DeletePermit, Identity};
+use opentide_workspace::state::delete::{DeletePermit, Identity, Reason};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
@@ -39,10 +39,11 @@ use tokio_util::sync::CancellationToken;
 use crate::Secret;
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DeployError,
-    DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, DeployWarning, Deployer,
-    Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner, RULE_UNCHANGED, Retired,
-    Row, StagedDelete, TenantContext, columns_of, flatten, kept_undeleted, probe_verdict,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DELETE_UNDECIDED,
+    DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
+    DeployWarning, Deployer, Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner,
+    RULE_UNCHANGED, Retired, Row, StagedDelete, TenantContext, columns_of, flatten, kept_undeleted,
+    probe_verdict, refused_naming, undecided,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
 use crate::deploy::listing::Listings;
@@ -2254,9 +2255,21 @@ async fn apply(
                 let tenant = &session.cx.tenant.label.tenant;
                 warnings.push(stop_kept(tenant, &id, request.shard_bound.is_some()));
             }
+            // Made again for every change that uses it, disabled or not.
+            let replacing = request.cleared().on_account_of(Reason::Replaced);
             let recreated = match recreated.filter(|_| !kept) {
-                Some(create) => match request.cleared().permit(&id, Identity::Recorded) {
+                Some(create) => match replacing.permit(&id, Identity::Recorded) {
                     Ok(permit) => Some((permit, create)),
+                    // Nobody can say whose it is: not a bound kept on purpose.
+                    Err(why) if undecided(why) => {
+                        let unread = request.bound_unknown.as_deref();
+                        let tenant = (session.cx.tenant.label.tenant.as_str(), unread);
+                        let what = format!("nothing was sent: CrowdStrike rule {id}");
+                        return Err(DeployError::rule(DeployFailure::new(
+                            DELETE_UNDECIDED,
+                            refused_naming(&what, tenant, why),
+                        )));
+                    }
                     // As the row above, of a rule the clearance keeps.
                     Err(why) => {
                         let tenant = &session.cx.tenant.label.tenant;

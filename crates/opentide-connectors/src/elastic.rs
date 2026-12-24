@@ -25,7 +25,7 @@ use crate::segment::seg;
 use opentide_compile::deploy::texts;
 use opentide_compile::duration::DurationError;
 use opentide_compile::json::{Json, Object};
-use opentide_workspace::state::delete::{self, Clearance, DeletePermit, Identity};
+use opentide_workspace::state::delete::{self, Clearance, DeletePermit, Identity, Reason};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
@@ -1854,7 +1854,9 @@ impl Elastic {
         // What a replace sends: the compiled body completed from the tenant.
         let compiled = update_body(&remote, &compiled, &rule.block);
         if remote.get("type") != compiled.get("type") {
-            let permit = match clearance.permit(rule_id, Identity::Proven) {
+            // Made again for every change that uses it, disabled or not.
+            let replacing = clearance.clone().on_account_of(Reason::Replaced);
+            let permit = match replacing.permit(rule_id, Identity::Proven) {
                 Ok(permit) => permit,
                 Err(why) => return Ok(with(Deployed::Kept(why))),
             };

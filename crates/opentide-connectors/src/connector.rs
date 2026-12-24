@@ -1068,13 +1068,9 @@ pub(crate) fn kept_delete(
 ) -> Result<DeployOutcome, DeployError> {
     let what = format!("nothing was sent: {rule} {id}");
     if undecided(why) {
-        let mut message = refused_delete(&what, tenant, why);
-        if let Some(unread) = unread {
-            message = format!("{message} {unread}. Repair or remove it, then deploy again.");
-        }
         return Err(DeployError::rule(DeployFailure::new(
             DELETE_UNDECIDED,
-            message,
+            refused_naming(&what, (tenant, unread), why),
         )));
     }
     Ok(DeployOutcome {
@@ -1083,6 +1079,19 @@ pub(crate) fn kept_delete(
     }
     .with_warnings(vec![kept_undeleted(&what, tenant, why)])
     .with_events(vec![DeployEvent::new(RULE_KEPT).with_field("rule_id", id)]))
+}
+
+/// [`refused_delete`], and *unread*, what does not read, when that is why.
+pub(crate) fn refused_naming(
+    what: &str,
+    (tenant, unread): (&str, Option<&str>),
+    why: Refusal,
+) -> String {
+    let message = refused_delete(what, tenant, why);
+    match unread.filter(|_| why == Refusal::OthersUnread) {
+        Some(unread) => format!("{message} {unread}. Repair or remove it, then deploy again."),
+        None => message,
+    }
 }
 
 /// The code of a delete that was not sent because deployment state does not

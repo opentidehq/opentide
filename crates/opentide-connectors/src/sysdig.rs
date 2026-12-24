@@ -53,7 +53,7 @@ use crate::answer::Answer;
 use crate::connector::{
     BoxFuture, DELETE_UNDECIDED, DeployError, DeployEvent, DeployFailure, DeployOutcome,
     DeployRequest, DeployScope, DeployWarning, Deployer, Operation, Platform, Prober,
-    RULE_UNCHANGED, Retired, StagedDelete, TenantContext, TenantState, refused_delete, undecided,
+    RULE_UNCHANGED, Retired, StagedDelete, TenantContext, TenantState, refused_naming, undecided,
 };
 use crate::deploy::adopt;
 use crate::deploy::listing::lists;
@@ -1103,6 +1103,7 @@ impl<'a> Client<'a> {
         let permit = clearance.permit(rule_id, Identity::Recorded);
         permit.map_err(|why| {
             let what = format!("Sysdig rule {rule_id}");
+            let unread = self.unknown.as_deref();
             Failure::Rule(ApiError {
                 code: if undecided(why) {
                     DELETE_UNDECIDED
@@ -1110,7 +1111,7 @@ impl<'a> Client<'a> {
                     SHARD_KEPT
                 },
                 status: None,
-                message: refused_delete(&what, &self.cx.tenant.label.tenant, why),
+                message: refused_naming(&what, (&self.cx.tenant.label.tenant, unread), why),
             })
         })
     }
@@ -1986,6 +1987,22 @@ async fn run(
         }
         if gone || !back {
             outcome.warnings.push(left_shared(client, rule, &old));
+            return Ok(());
+        }
+    }
+    // A tuning to disable is deleted: one another change uses too stays for
+    // it, told before anything is written.
+    if rule.disable && rule.tuning && client.kept.is_none() {
+        let clearance = client.clearance.clone().on_account_of(Reason::Asked);
+        if let Err(why) = clearance.permit(rule_id, Identity::Recorded)
+            && !undecided(why)
+        {
+            let what = format!("Sysdig tuning {rule_id}");
+            outcome.warnings.push(Warning {
+                event: SHARD_KEPT,
+                detail: refused_naming(&what, (&client.cx.tenant.label.tenant, None), why),
+            });
+            outcome.kept = true;
             return Ok(());
         }
     }
@@ -3266,6 +3283,10 @@ async fn undo(
             .is_none()
     {
         check_name(client, rule, Some(&kept.id)).await?;
+    }
+    // Asked before the first write, of the rule replaced next as well.
+    if !same {
+        client.may_replace(&kept.id)?;
     }
     // Not adopted yet: no event says it is.
     outcome.marked.clear();

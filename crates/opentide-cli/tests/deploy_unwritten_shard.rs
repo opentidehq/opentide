@@ -484,25 +484,27 @@ fn a_sysdig_rename_replaces_a_copy_two_changes_share() {
     }
 }
 
-/// A production run does not delete a rule whose id another rule's state may
-/// bind, and says it failed: a state file that does not read, which it names,
-/// or one that binds the id too. Once that is repaired the rule goes.
+/// The shard of the rule *uuid*, which binds the Sysdig rule 42.
+fn sysdig_shard(uuid: &str) -> String {
+    format!(
+        "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"sysdig\": {{\"lab\": {{\"id\": \"42\", \
+         \"name\": \"Old\", \"policies\": [7]}}}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
+    )
+}
+
+/// A production run deletes the rule its own shard binds, also beside another
+/// rule's state that does not read. Where that state binds the id too, it says
+/// it failed until somebody repairs it.
 #[test]
-fn a_production_delete_fails_while_state_does_not_say_whose_the_rule_is() {
+fn a_production_delete_goes_by_its_own_shard() {
     const OTHER: &str = "00000000-0000-4000-8099-000000000613";
-    let shard = |uuid: &str| {
-        format!(
-            "{{\"object_uuid\": \"{uuid}\", \"platforms\": {{\"sysdig\": {{\"lab\": {{\"id\": \"42\", \
-             \"name\": \"Old\", \"policies\": [7]}}}}}}, \"schema\": \"deployment.state::1.0\"}}\n"
-        )
-    };
-    for (text, said) in [("{".to_owned(), OTHER), (shard(OTHER), "another rule")] {
+    for (text, goes) in [("{".to_owned(), true), (sysdig_shard(OTHER), false)] {
         let sysdig = Sysdig::new(true);
         let ws = workspace("sysdig", &sysdig.setup(), None);
         let ws = ws.path();
         let shards = ws.join(".opentide/states/deployment");
         std::fs::create_dir_all(&shards).unwrap();
-        std::fs::write(shards.join(format!("{UUID}.json")), shard(UUID)).unwrap();
+        std::fs::write(shards.join(format!("{UUID}.json")), sysdig_shard(UUID)).unwrap();
         let other = shards.join(format!("{OTHER}.json"));
         std::fs::write(&other, text).unwrap();
         write_rule(ws, &sysdig_rule("Old", "REMOVED"));
@@ -512,16 +514,44 @@ fn a_production_delete_fails_while_state_does_not_say_whose_the_rule_is() {
             send(ws, "sysdig", &sysdig_env(), place, "RELEASE", false)
         };
         let sent = run();
+        assert_eq!(sysdig.held().is_empty(), goes, "{sent:?}");
+        if goes {
+            assert_eq!(outcome(&sent).0, "deleted", "{sent:?}");
+            continue;
+        }
         assert_eq!(outcome(&sent).0, "failed", "{sent:?}");
-        let error = sent.result.get("error").and_then(Json::as_str);
-        assert!(error.is_some_and(|error| error.contains(said)), "{sent:?}");
         assert_ne!(sent.result.exit, ExitCode::Success);
-        assert_eq!(sysdig.held(), [42], "{:?}", sysdig.calls());
+        let error = sent.result.get("error").and_then(Json::as_str);
+        assert!(error.is_some_and(|error| error.contains("another rule")));
 
         std::fs::remove_file(&other).unwrap();
         let sent = run();
         assert_eq!(sent.result.exit, ExitCode::Success, "{sent:?}");
         assert!(sysdig.held().is_empty(), "{:?}", sysdig.calls());
+    }
+}
+
+/// A pull request deletes nothing while another rule's state does not read:
+/// it may be what names the rule production's. The failure names the file.
+#[test]
+fn a_pull_requests_delete_waits_for_state_that_does_not_read() {
+    const OTHER: &str = "00000000-0000-4000-8099-000000000613";
+    let sysdig = Sysdig::new(false);
+    let ws = workspace("sysdig", &sysdig.setup(), None);
+    let ws = ws.path();
+    write_rule(ws, &sysdig_rule("Old", "DEVELOPMENT"));
+    assert_eq!(sysdig.push(ws).result.exit, ExitCode::Success);
+    let own = sysdig.held();
+    let shards = ws.join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(shards.join(format!("{OTHER}.json")), "{").unwrap();
+    for (name, status) in [("Old", "REMOVED"), ("New", "DEVELOPMENT")] {
+        write_rule(ws, &sysdig_rule(name, status));
+        let sent = sysdig.push(ws);
+        assert_eq!(outcome(&sent).0, "failed", "{sent:?}");
+        let error = sent.result.get("error").and_then(Json::as_str);
+        assert!(error.is_some_and(|error| error.contains(OTHER)), "{sent:?}");
+        assert_eq!(sysdig.held(), own, "{name}: {:?}", sysdig.calls());
     }
 }
 

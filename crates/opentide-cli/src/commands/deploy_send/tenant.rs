@@ -184,20 +184,16 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
     }
 
     /// *request* of *rule* with what the run knows of the rule on this tenant
-    /// ([`Sender::clearance`]), *elsewhere* being the ids other rules bind.
-    fn cleared(
-        &self,
-        rule: &opentide_compile::Rule,
-        request: DeployRequest,
-        elsewhere: &[String],
-    ) -> DeployRequest {
+    /// ([`Sender::clearance`]).
+    fn cleared(&self, rule: &opentide_compile::Rule, request: DeployRequest) -> DeployRequest {
         // A derived address has no shard that could bind it to another rule.
         let derived = super::derived::DERIVED.contains(&self.platform)
             && (self.keeps_no_id(rule) || self.platform != opentide_compile::harfanglab::PLATFORM);
         let others = if derived {
             Some(Vec::new())
         } else {
-            self.bound.unknown.is_none().then(|| elsewhere.to_vec())
+            let whole = self.bound.unknown.is_none();
+            whole.then(|| self.bound.of_others(&rule.uuid))
         };
         let clearance = self.sender.clearance(
             (self.platform, self.tenant, self.release_tenant),
@@ -324,8 +320,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
         } else {
             request
         };
-        let elsewhere = self.bound.elsewhere(uuid);
-        let request = self.cleared(rule.rule(), request, &elsewhere);
+        let request = self.cleared(rule.rule(), request);
         let request = if self.adopts {
             let removes = matches!(
                 request.operation,
@@ -333,7 +328,7 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                     | opentide_connectors::connector::Operation::Disable
             );
             let request = request
-                .marked(uuid.clone(), elsewhere)
+                .marked(uuid.clone(), self.bound.elsewhere(uuid))
                 .with_retiring(self.bound.retiring_ids())
                 .with_tunings_bound(self.bound.tunings_named(uuid))
                 .with_tunings_listed(self.bound.own_tunings(uuid, removes))
@@ -874,11 +869,24 @@ impl Bound {
 
     /// The ids no request of the rule *uuid* may touch: those other rules
     /// bind, and those the records retire that it does not take back.
-    pub(super) fn elsewhere(&self, uuid: &str) -> Vec<String> {
+    fn elsewhere(&self, uuid: &str) -> Vec<String> {
         let bound = self.ids.iter().filter(|(owner, _)| owner != uuid);
         bound
             .map(|(_, id)| id.clone())
             .chain(self.retired_elsewhere(uuid))
+            .collect()
+    }
+
+    /// The ids known to be another rule's than *uuid*: those it binds, and
+    /// those its record retires. A delete may not touch them. One the records
+    /// retire for no rule in particular is nobody's to keep.
+    pub(super) fn of_others(&self, uuid: &str) -> Vec<String> {
+        let bound = self.ids.iter().map(|(owner, id)| (owner, id));
+        let retiring = (self.retiring.iter()).filter_map(|(id, back)| Some((back.as_ref()?, id)));
+        bound
+            .chain(retiring)
+            .filter(|(owner, _)| *owner != uuid)
+            .map(|(_, id)| id.clone())
             .collect()
     }
 
