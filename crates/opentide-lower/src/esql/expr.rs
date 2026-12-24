@@ -13,7 +13,7 @@ use opentide_mir::Kind as Is;
 
 use super::value::{
     DAY, Length, Ty, Val, address, digits_of, has_every_ipv4, instant, java_format, length,
-    length_of, network, number, versioned,
+    length_of, network, number, stored, versioned,
 };
 use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
@@ -65,15 +65,6 @@ pub struct Env {
     pub clock: bool,
     /// Whether the rows are those of time series, not aggregated yet.
     pub series: bool,
-}
-
-/// The name a module has for a column of the query's: `$` is doubled.
-pub fn stored(name: &str) -> String {
-    if name.starts_with('$') {
-        format!("${name}")
-    } else {
-        name.to_owned()
-    }
 }
 
 impl Env {

@@ -8,6 +8,7 @@
 //! Verus: out of scope (rule 1): the list of the modules
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod eql;
 pub mod esql;
 pub mod form;
 pub mod profile;

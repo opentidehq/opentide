@@ -6,10 +6,8 @@
 use opentide_esql::reading::name;
 use opentide_esql::{SyntaxKind as K, SyntaxNode};
 
-use super::expr::{
-    Aggs, Column, Env, Lower, Rank, at, inside, plainly, read_by, some_of_it, stored,
-};
-use super::value::{Ty, Val};
+use super::expr::{Aggs, Column, Env, Lower, Rank, at, inside, plainly, read_by, some_of_it};
+use super::value::{Ty, Val, stored};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why,
     copy, int,

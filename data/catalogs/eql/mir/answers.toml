@@ -1,0 +1,233 @@
+# What EQL means, as the detection MIR needs to know it (specs/mir.md,
+# "Profiles"; #4520): the ten answers, the values nobody states, and the
+# queries, operators and pipes. The functions are in functions.toml.
+#
+# "Elasticsearch 9.5.6" in a `source` is what that release answered to a query
+# on a few documents with missing values, several values and tied times. Those
+# answers are cases in crates/opentide-lower/tests/cases/eql.json.
+
+profile = "eql/1"
+language = "eql"
+
+[[answer]]
+to = "letter case"
+says = "Exact for `==`, `!=`, `in`, `like`, `regex`, the functions, the event category and join keys. `:`, `in~`, `like~`, `regex~` and a function with `~` ignore it: of ASCII letters alone where a field is compared with a literal, which the index answers, and of every letter where a script computes the value."
+status = "measured"
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators and Elasticsearch 9.5.6: `s : "é"` does not find `É`, and `concat(s, "") : "é"` does'
+
+[[answer]]
+to = "missing"
+says = 'Every condition is true or false. A comparison with a missing value is false, and `!=`, `not in` and `not` turn that to true. `== null` asks whether there is no value, `!= null` whether there is one; `""` is a value. A function of a missing value gives null. An optional field (`?user.id`) that no index has is null when the query is planned: a comparison other than `==` and `!=` then has no answer, `and` with one has none, `or` leaves it out, `not` of one has none, and what has none selects nothing.'
+status = "measured"
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-optional-fields and Elasticsearch 9.5.6: `not s == "x"` and `s != "x"` keep an event with no s; `not ?nope : "a"` keeps none and `not ?nope == "a"` all'
+
+[[answer]]
+to = "lists"
+says = "A condition holds when one of the values meets it, so `!=` when none is equal. What a script computes, it computes from each combination of one value of each field it reads. Two conditions may be met by two values. As a join key each value is a key."
+status = "measured"
+source = 'Elasticsearch 9.5.6: for s = [aa, bbbb], `s == "aa" and s == "bbbb"` and `length(s) == 4` hold and `length(s) != 4` does not'
+
+[[answer]]
+to = "conversion"
+says = "A literal is read as a value of the field's type: `n == \"7\"`, `b == \"true\"`, `k == 7` for a keyword of `7`, `a == \"10.0.0.0/8\"` for a network, and a date for all the time it names. `in` and `:` take texts for a text field alone. Two fields are not compared. Two whole numbers divide to a whole number, cut toward zero. Where a field's type is not known, every reading of the literal counts."
+status = "measured"
+source = 'Elasticsearch 9.5.6: `ts == "2024-03-06"` finds each time of that day, `ts > "2024-03-06"` none; `n / 2 == 3` holds for 7'
+
+[[answer]]
+to = "order"
+says = "Events are in the order of their time, then of the request's tiebreaker field, then of their place in the shard. Sequences are in the order in which they ended, samples in none."
+status = "measured"
+source = "https://www.elastic.co/docs/explore-analyze/query-filter/languages/eql#eql-search-specify-a-sort-tiebreaker and Elasticsearch 9.5.6"
+
+[[answer]]
+to = "limits"
+says = "The request's `size`, 10 when it says none, and not the query, limits what comes back; Elastic Security sends the rule's `max_signals`. Of events the latest are given. A module has no limit for it. A sample has one row for each key, unless the request sets `max_samples_per_key`."
+status = "measured"
+source = "https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-eql-search and Elasticsearch 9.5.6: with size 2, six events give the last two"
+
+[[answer]]
+to = "time"
+says = "The request's `timestamp_field`, `@timestamp` by default, orders events and is what `maxspan` measures: a sequence as long as `maxspan` still counts. `now` is the time of the run. The events a rule reads are selected by a filter beside the query."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-with-maxspan-keywords and Elasticsearch 9.5.6: events 5 s apart are a sequence with maxspan=5s and none with 4999ms"
+
+[[answer]]
+to = "empty input"
+says = "No event gives no row."
+status = "measured"
+source = "Elasticsearch 9.5.6"
+
+[[answer]]
+to = "words"
+says = "It has none. `:` compares the whole value, and a field mapped as `text` alone is refused."
+status = "measured"
+source = 'Elasticsearch 9.5.6: `x : "quick"` on a text field without a keyword one is an error'
+
+[[answer]]
+to = "fields"
+says = "`@timestamp` is $time. The event category is `event.category`, or the request's `event_category_field`. Where every index named holds ECS documents (`logs-*` and the like), a field of ECS has the type ECS gives it. `_id` and `_index` are not fields of it."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-event-categories, https://www.elastic.co/docs/reference/ecs/ecs-field-reference and Elasticsearch 9.5.6"
+
+[[open]]
+name = "unmapped"
+reason = "No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."
+
+[[open]]
+name = "ties"
+reason = "Events of one time and tiebreaker are in the order of their place in the shard, which the log does not say, and not in any order where both match the first step."
+
+[[open]]
+name = "until"
+reason = "Elasticsearch may drop a sequence whose first event is also the `until` event, and keeps it where no other event waited for that key."
+
+[[open]]
+name = "whole_numbers"
+reason = "Two whole numbers divide to a whole number and any others do not, and the index mapping says which a field holds."
+
+[[open]]
+name = "version"
+reason = "A `version` field orders its values by their parts and any other by their characters, and the index mapping says which it is."
+
+[[open]]
+name = "maxspan"
+reason = "Elasticsearch refuses this unit or length."
+
+# Queries --------------------------------------------------------------------
+
+[[row]]
+of = "query"
+names = ["event"]
+code = "A `source`, a `filter` for the category, which `any` has none of, and a `filter` for the condition."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-basic-syntax"
+
+[[row]]
+of = "query"
+names = ["sequence"]
+code = "A `sequence` with `pick` `pending`, whose steps are the terms in order."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-sequences and Elasticsearch 9.5.6: a later first event takes the place of the one that waits, and an event may end one sequence and begin another"
+
+[[row]]
+of = "query"
+names = ["sample"]
+code = "A `sequence` in any order, one for each key."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-samples and Elasticsearch 9.5.6: two terms never share an event"
+
+[[row]]
+of = "query"
+names = ["join"]
+code = "A box: the grammar has it and Elasticsearch refuses it."
+status = "measured"
+source = "Elasticsearch 9.5.6: Join is not supported"
+
+[[row]]
+of = "clause"
+names = ["by"]
+code = "The `by` of each step. An event without a value of a key is not read, unless the key is optional: then a missing value is equal to another."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-sequences-by-keyword and Elasticsearch 9.5.6: `by ?k` joins events that both lack k, `by k` none that does"
+
+[[row]]
+of = "clause"
+names = ["maxspan"]
+code = "`within`, whose `edge` stays."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-with-maxspan-keywords and Elasticsearch 9.5.6"
+
+[[row]]
+of = "clause"
+names = ["runs"]
+code = "`times` of the step."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-with-runs-statement and Elasticsearch 9.5.6"
+
+[[row]]
+of = "clause"
+names = ["until"]
+code = "`until`, which the last event of a sequence never is. Whether the first one may be is open."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-until-keyword and Elasticsearch 9.5.6: an event that ends the sequence and is also the until event does not stop it; one that begins it stops it where another event waited before it, and not else"
+
+[[row]]
+of = "clause"
+names = ["missing event"]
+code = "A step with `forbid`, whose ties are `apart`. As the last one it is not waited for."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-missing-events and Elasticsearch 9.5.6: one at the time of the event beside it is not between, and one as far off as `maxspan` still rules the sequence out"
+
+# Pipes ----------------------------------------------------------------------
+
+[[row]]
+of = "pipe"
+names = ["head"]
+code = "A `keep`: the sequences that ended first, or the earliest events. After a `tail` of events, a `filter` by place. Of `any where true`, which asks for nothing, the latest events."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-pipe-ref#eql-pipe-head and Elasticsearch 9.5.6: `tail 5 | head 3` counts from the fifth latest, so of four events it gives two; `any where true | head 2` gives the last two, though the page says the earliest, and `process where true | head 2` the first two"
+
+[[row]]
+of = "pipe"
+names = ["tail"]
+code = "A `keep`: the sequences that ended last, or the latest events. After a `head` of events, a `filter` by place."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-pipe-ref#eql-pipe-tail and Elasticsearch 9.5.6: `head 5 | tail 3` is the third to the fifth, so of four events it gives two"
+
+# Operators ------------------------------------------------------------------
+
+[[row]]
+of = "operator"
+names = ["and", "or", "not"]
+code = "`all`, `any`, and `not` of a settled condition, with what says that an optional field has a mapping where that decides."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-logical-operators and Elasticsearch 9.5.6"
+
+[[row]]
+of = "operator"
+names = ["==", "!="]
+code = "`eq` with each value the literal stands for; a network is `cidr`, and a date is from its start to its end. `!=` is its `not`."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators and Elasticsearch 9.5.6"
+
+[[row]]
+of = "operator"
+names = ["<", "<=", ">", ">="]
+code = "The order of the values; of addresses and versions a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators and Elasticsearch 9.5.6: a date beside `>` and `<=` is its last moment, beside `<` and `>=` its first"
+
+[[row]]
+of = "operator"
+names = [":", "like", "like~"]
+code = "`eq` for what has no wildcard and `glob` for what has one. In a script, the regular expression the script makes of it."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-pattern-comparison-keywords and Elasticsearch 9.5.6: `*` and `?` cannot be escaped; in a script they take no end of a line"
+
+[[row]]
+of = "operator"
+names = ["regex", "regex~"]
+code = "`regex` of Lucene's dialect over the whole value; a box where a script computes the value."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-pattern-comparison-keywords and Elasticsearch 9.5.6"
+
+[[row]]
+of = "operator"
+names = ["in", "in~"]
+code = "`eq` with each value, `not in` its `not`."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-lookup-operators and Elasticsearch 9.5.6: `null` in the list matches nothing"
+
+[[row]]
+of = "operator"
+names = ["+", "-", "*", "/", "%"]
+code = "The functions add, subtract, multiply, divide and modulo."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-math-operators and Elasticsearch 9.5.6: `n / 0` fails the query"
+
+[[row]]
+of = "operator"
+names = ["?"]
+code = "A field, and an open value for whether an index has it where the answer goes by that."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-optional-fields and Elasticsearch 9.5.6"

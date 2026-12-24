@@ -159,6 +159,15 @@ impl Val {
     }
 }
 
+/// The name a module has for a column of the query's: `$` is doubled.
+pub fn stored(name: &str) -> String {
+    if name.starts_with('$') {
+        format!("${name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// The number a query writes.
 pub fn number(raw: &str) -> Option<(Constant, Ty)> {
     if let Ok(n) = raw.parse::<i64>() {

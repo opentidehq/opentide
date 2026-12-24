@@ -6,7 +6,7 @@
 
 mod expr;
 mod stats;
-mod value;
+pub(crate) mod value;
 
 use std::sync::LazyLock;
 
@@ -15,10 +15,10 @@ use opentide_esql::reading::{dissect_keys, grok_names, name, string_value};
 use opentide_esql::{SyntaxKind as K, SyntaxNode, source_indices, syntax_tree};
 
 use self::expr::{
-    Column, Env, Lower, Rank, at, connectives, has, in_32_bits, inside, pure, read_by, stored,
+    Column, Env, Lower, Rank, at, connectives, has, in_32_bits, inside, pure, read_by,
 };
 use self::stats::{end, expressions};
-use self::value::{Ty, Val, grok};
+use self::value::{Ty, Val, grok, stored};
 use crate::form::{
     Argument, Boxed, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Why, under,
 };

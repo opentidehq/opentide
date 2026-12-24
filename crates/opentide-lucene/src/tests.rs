@@ -3395,6 +3395,7 @@ fn a_regexp_that_matches_every_text_is_told_from_one_that_does_not() {
         assert_eq!(matches_everything(some), Some(false), "{some}");
     }
     assert_eq!(matches_everything("(a"), None);
+}
 
 /// #4790: Elasticsearch 9.5.5 and Lucene 10.5.2 fail an empty group wherever it is.
 #[test]
