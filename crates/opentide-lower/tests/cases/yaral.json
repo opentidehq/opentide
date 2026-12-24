@@ -1905,6 +1905,39 @@
   ]
  },
  {
+  "name": "as float cuts after the seventh place, as the page's example does",
+  "query": "rule r {\n  events:\n    cast.as_float($e.principal.hostname) = 1.0123456\n  condition:\n    $e\n}",
+  "covers": [
+   "function::cast.as_float"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "1.012345678"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "1.0123456"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "1.0123457"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
   "name": "as bool of a text",
   "query": "rule r {\n  events:\n    cast.as_bool($e.metadata.ingestion_labels[\"v\"])\n  condition:\n    $e\n}",
   "covers": [

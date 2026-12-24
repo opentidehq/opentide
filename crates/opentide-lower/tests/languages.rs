@@ -161,4 +161,55 @@ mod yaral {
         }
         common::corpus(profile().unwrap(), &queries, lower);
     }
+
+    /// The parser allows about a thousand levels. Each long or deep shape is
+    /// lowered on a stack of 1 MB, so nothing overflows or is given up on.
+    #[test]
+    fn deep() {
+        let rule = |events: &str, outcome: &str| {
+            format!(
+                "rule r {{ events: {events} match: $h by 1h outcome: {outcome} condition: $e0 }}"
+            )
+        };
+        let lines = |n: usize, line: &dyn Fn(usize) -> String| {
+            (0..n).map(line).collect::<Vec<_>>().join("\n")
+        };
+        let around = |n: usize, open: &str, mid: &str, close: &str| {
+            format!("{}{mid}{}", open.repeat(n), close.repeat(n))
+        };
+        let count = "$c = count($e0.metadata.id)";
+        let one = "$e0.principal.hostname = $h";
+        let mut shapes = Vec::new();
+        for n in [6, 30, 1000] {
+            shapes.push(lines(n, &|_| "principal.ip = \"a\"".to_owned()));
+            let joins = lines(n, &|i| format!("$e{i}.principal.hostname = $h"));
+            shapes.push(rule(&joins, count));
+            let chained = lines(n, &|i| match i {
+                0 => count.to_owned(),
+                _ => format!("$c{i} = $c + {i}"),
+            });
+            shapes.push(rule(one, &chained.replace("$c +", "$c1 +")));
+            let not = format!("{}$e0.principal.ip = \"a\"", "not ".repeat(n));
+            shapes.push(rule(&format!("{one}\n{not}"), count));
+            let both = "($e0.target.ip = \"a\" and ($e0.src.ip = \"b\" or ";
+            let both = around(n.min(30), both, "$e0.principal.ip = \"c\"", "))");
+            let calls = around(n.min(30), "math.abs(", "$e0.network.sent_bytes", ")");
+            shapes.push(rule(
+                &format!("{joins}\n{both}"),
+                &format!("$m = max({calls})"),
+            ));
+        }
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                for query in shapes {
+                    if let Ok(lowered) = lower(&query) {
+                        assert_eq!(lowered.gave_up, None, "{query}");
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 }

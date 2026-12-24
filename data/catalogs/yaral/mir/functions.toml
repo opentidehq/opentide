@@ -188,7 +188,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["cast.as_float"]
-term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"const": 0}]}'
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "coalesce", "args": [{"call": "capture", "args": [{"arg": 0}], "pattern": "^([+-]?[0-9]*\\.[0-9]{7})[0-9]+$", "dialect": "re2", "case": "exact", "group": 1}, {"arg": 0}]}], "to": "real"}, {"const": 0}]}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 

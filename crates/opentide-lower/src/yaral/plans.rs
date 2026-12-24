@@ -15,6 +15,7 @@ use super::expr::unparen;
 use super::fields::{self, Raw, Source};
 use super::funcs::duration;
 use super::query::{Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind};
+use super::shape::{TALL, filtered, height, mapped, too_tall};
 use super::{Ctx, Lowering, Placeholder, span};
 use crate::form::{
     Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan,
@@ -305,15 +306,25 @@ impl Lowering<'_, '_> {
             Source::Stage(_) => base,
             _ => one.plan(base, at),
         };
-        for (name, value, span) in events.bound.get(input).into_iter().flatten() {
-            let span = self.session.place(*span);
-            plan = plan.map(vec![(name.clone(), value.again())]).at(span, &[]);
-        }
-        for filter in events.filters.get(input).into_iter().flatten() {
-            let span = crate::form::under(filter.draft(), "at").and_then(places);
-            let filter = filter.again();
-            plan = plan.filter(filter).at(span.unwrap_or(at), &[]);
-        }
+        let bound = events
+            .bound
+            .get(input)
+            .into_iter()
+            .flatten()
+            .map(|(name, value, span)| (name.clone(), value.again(), self.session.place(*span)))
+            .collect();
+        plan = mapped(plan, bound);
+        let filters = events
+            .filters
+            .get(input)
+            .into_iter()
+            .flatten()
+            .map(|filter| {
+                let span = crate::form::under(filter.draft(), "at").and_then(places);
+                (filter.again(), span.unwrap_or(at))
+            })
+            .collect();
+        plan = filtered(plan, filters);
         if let Some(window) = window {
             plan = self.windowed(plan, input, window);
         }
@@ -596,6 +607,9 @@ impl Lowering<'_, '_> {
             );
             return Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[]);
         }
+        if self.inputs.len() > TALL {
+            return too_tall(at);
+        }
         self.zero_filters(parts, &mut events);
         let window = rest.window.clone();
         let mut plan = if self.inputs.len() == 1 {
@@ -604,7 +618,6 @@ impl Lowering<'_, '_> {
             let order = self.join_order(&events, &condition.absent, window.as_ref());
             self.joined(&events, &condition, window.as_ref(), &order)
         };
-        plan = self.session.eased(plan);
         let grouped = !rest.keys.is_empty() || !outcomes.aggregates.is_empty();
         let (counted, mut counts): (Vec<String>, Vec<Aggregate>) = std::mem::take(&mut self.counts)
             .into_iter()
@@ -641,23 +654,26 @@ impl Lowering<'_, '_> {
                     .group(Keys::by(keys, MissingKey::Same), aggs, OnEmpty::None)
                     .at(group_at, &[]);
             }
-            for (name, term, span) in outcomes.after {
-                let span = self.session.place(span);
-                plan = plan.map(vec![(name, term)]).at(span, &[]);
-                plan = self.session.eased(plan);
-            }
+        }
+        let after = if grouped {
+            outcomes.after
         } else {
-            for (name, term, span) in outcomes.rows {
-                let span = self.session.place(span);
-                plan = plan.map(vec![(name, term)]).at(span, &[]);
-                plan = self.session.eased(plan);
-            }
-        }
-        for (filter, span) in condition.filters {
-            self.session.stage(span);
-            let span = self.session.place(span);
-            plan = plan.filter(filter).at(span, &[]);
-        }
+            outcomes.rows
+        };
+        let after = after
+            .into_iter()
+            .map(|(name, term, span)| (name, term, self.session.place(span)))
+            .collect();
+        plan = mapped(plan, after);
+        let conditions = condition
+            .filters
+            .into_iter()
+            .map(|(filter, span)| {
+                self.session.stage(span);
+                (filter, self.session.place(span))
+            })
+            .collect();
+        plan = filtered(plan, conditions);
         // What only `condition` counted is not a column of the result.
         if grouped && !counted.is_empty() {
             plan = plan.without(counted).at(at, &[]);
@@ -679,7 +695,11 @@ impl Lowering<'_, '_> {
                 )
                 .at(at, &[]);
         }
-        self.tail(parts, plan, grouped)
+        let plan = self.tail(parts, plan, grouped);
+        if height(&plan) > TALL {
+            return too_tall(at);
+        }
+        plan
     }
 
     /// The start and end of the window, as keys.

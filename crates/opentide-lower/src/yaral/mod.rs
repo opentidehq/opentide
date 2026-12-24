@@ -16,6 +16,7 @@ mod fields;
 mod funcs;
 mod plans;
 mod query;
+mod shape;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -32,7 +33,7 @@ use crate::words::BoxRows;
 
 /// How deep in an expression a lowering goes. A module may nest 400 deep, and
 /// past this a part is a box.
-pub(super) const NEST: u32 = 48;
+pub(super) const NEST: u32 = 10;
 
 /// The profile, read once.
 ///

@@ -125,10 +125,6 @@ name = "int_fraction"
 reason = "`cast.as_int` gives 2 for 2.012, and no page says whether it cuts or rounds."
 
 [[open]]
-name = "float_precision"
-reason = "`cast.as_float` keeps up to seven decimal digits, and no page says how the others are dropped."
-
-[[open]]
 name = "stdev_over"
 reason = "The examples of `window.stddev` are a sample's; no page says what `stddev` computes."
 
@@ -143,14 +139,6 @@ reason = "Of two middle values `window.median` picks one, and the engine chooses
 [[open]]
 name = "round_half"
 reason = "No page says which way `math.round` takes a half."
-
-[[open]]
-name = "default_arrays"
-reason = "Past its cap an array keeps elements picked at random."
-
-[[open]]
-name = "default_limit"
-reason = "No page gives the number of rows a Search query keeps when it states no limit."
 
 # Operators.
 
