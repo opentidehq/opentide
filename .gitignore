@@ -25,10 +25,13 @@ share/python-wheels/
 .installed.cfg
 *.egg
 MANIFEST
-# cargo output of the crate placeholder (publishing/placeholders/): ignored
+# cargo output of the crates in publishing/: ignored
 # here, where maturin also reads it, so an sdist built after a dry run
 # leaves it out.
 publishing/placeholders/crates/*/target/
+publishing/retired/*/target/
+# No dependencies to lock, and published once.
+publishing/retired/*/Cargo.lock
 
 # Virtual environments
 .venv/
