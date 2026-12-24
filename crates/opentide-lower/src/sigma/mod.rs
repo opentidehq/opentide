@@ -92,7 +92,7 @@ pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
         .into_iter()
         .map(|n| rules.alerts(&mut session, n))
         .collect();
-    rules.leave_out_filters(&mut session);
+    rules.leave_out_unused(&mut session);
     let main = match (plans.pop(), plans.is_empty()) {
         (Some(one), true) => one,
         (last, _) => {
@@ -142,7 +142,7 @@ struct Rules<'r> {
     plans: HashMap<Id, String>,
     /// The correlations being lowered, outermost first.
     open: Vec<Id>,
-    /// The filters of the file that a rule had.
+    /// The rules of the file that were lowered, and the filters that one had.
     used: HashSet<Id>,
 }
 
@@ -247,6 +247,7 @@ impl<'r> Rules<'r> {
         let Some((document, _)) = self.document(n) else {
             return everything();
         };
+        self.used.insert(n);
         if let Some(action) = &document.action {
             // A collection of Sigma 1: what its documents have in common is not in each.
             let name = format!("action: {}", action.text);
@@ -279,15 +280,19 @@ impl<'r> Rules<'r> {
         if let Some(plan) = self.plans.get(&n) {
             return Plan::named(plan);
         }
+        // Several places may read the plan, so it is in no expansion but that of its own file.
+        let call = session.place(word.at);
+        let around = session.step_out(0);
         let file = self.document(n).and_then(|(_, file)| file);
         if let Some(file) = file {
-            session.enter(&name, word.at, file);
-            session.used(format!("rule::{}", word.text));
+            session.enter(&name, call, file);
+            session.used(name.clone());
         }
         let plan = self.rows(session, n);
         if file.is_some() {
             session.leave();
         }
+        session.step_in(around);
         self.plans.insert(n, name.clone());
         session.plan(&name, plan, false)
     }
@@ -352,10 +357,7 @@ impl<'r> Rules<'r> {
             let at = of.conditions.at.unwrap_or(document.at);
             plans.push(boxed(session, "condition", Why::Unresolved, source, at));
         }
-        for search in searches.unused() {
-            let at = ByteSpan::new(search.name.at.start, search.of.at().end);
-            session.leave_out(at, "no condition names this search");
-        }
+        searches.leave_out_unused(session);
         let plan = match (plans.pop(), plans.is_empty()) {
             (Some(one), true) => one,
             (last, _) => {
@@ -423,23 +425,26 @@ impl<'r> Rules<'r> {
             }
             for condition in &filter.conditions.of {
                 plan = self.condition(session, &mut searches, plan, condition);
+                plan = session.eased(plan);
             }
-            for search in searches.unused() {
-                let at = ByteSpan::new(search.name.at.start, search.of.at().end);
-                session.leave_out(at, "no condition names this search");
-            }
+            searches.leave_out_unused(session);
             session.leave();
         }
         plan
     }
 
-    /// The filters of the file that are for none of the rules in it.
-    fn leave_out_filters(&self, session: &mut Session<'_>) {
+    /// Says of each document of the file that is not in the module why.
+    fn leave_out_unused(&self, session: &mut Session<'_>) {
         for (n, (document, file)) in self.all.iter().enumerate() {
-            if file.is_none() && matches!(document.what, What::Filter(_)) && !self.used.contains(&n)
-            {
-                session.leave_out(document.at, "a filter for none of these rules");
+            if file.is_some() || self.used.contains(&n) {
+                continue;
             }
+            let why = if matches!(document.what, What::Filter(_)) {
+                "a filter for none of these rules"
+            } else {
+                "only a rule that is a box names this rule"
+            };
+            session.leave_out(document.at, why);
         }
     }
 }

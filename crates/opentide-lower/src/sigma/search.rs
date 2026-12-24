@@ -18,10 +18,16 @@ use crate::session::Session;
 /// left is a box.
 const MOST: usize = 2_000;
 
+/// How deep the operators of a condition, and the lists of a search, may nest: a module nests 64
+/// levels, and each operator takes two. Past it, what is inside is a box.
+const DEEP: usize = 12;
+
 /// The searches of a rule, while its conditions are read.
 pub(super) struct Searches<'r> {
     of: &'r [Search],
     used: HashSet<usize>,
+    /// Those named in a part that is a box.
+    boxed: HashSet<usize>,
     room: usize,
 }
 
@@ -30,17 +36,42 @@ impl<'r> Searches<'r> {
         Self {
             of,
             used: HashSet::new(),
+            boxed: HashSet::new(),
             room: MOST,
         }
     }
 
-    /// Those that no condition named.
-    pub(super) fn unused(&self) -> impl Iterator<Item = &'r Search> + '_ {
-        self.of
-            .iter()
-            .enumerate()
-            .filter(|(n, _)| !self.used.contains(n))
-            .map(|(_, search)| search)
+    /// Says of each search that is not in the module why.
+    pub(super) fn leave_out_unused(&self, session: &mut Session<'_>) {
+        for (n, search) in self.of.iter().enumerate() {
+            if self.used.contains(&n) {
+                continue;
+            }
+            let at = ByteSpan::new(search.name.at.start, search.of.at().end);
+            let why = if self.boxed.contains(&n) {
+                "only a part that is a box names this search"
+            } else {
+                "no condition names this search"
+            };
+            session.leave_out(at, why);
+        }
+    }
+
+    /// Notes the searches that an expression names, which becomes a box.
+    fn note_boxed(&mut self, expr: &Expr) {
+        match expr {
+            Expr::Or(_, of) | Expr::And(_, of) => of.iter().for_each(|e| self.note_boxed(e)),
+            Expr::Not(_, of) => self.note_boxed(of),
+            Expr::Name(name) => {
+                let found = self.of.iter().position(|s| s.name.text == name.text);
+                self.boxed.extend(found);
+            }
+            Expr::Selector { pattern, .. } => {
+                let found = self.matching(pattern.as_deref());
+                self.boxed.extend(found);
+            }
+            Expr::Unread(_) => {}
+        }
     }
 
     /// The predicate of an expression.
@@ -50,14 +81,33 @@ impl<'r> Searches<'r> {
         dialect: Dialect,
         expr: &Expr,
     ) -> Predicate {
+        self.nested(session, dialect, expr, 0)
+    }
+
+    fn nested(
+        &mut self,
+        session: &mut Session<'_>,
+        dialect: Dialect,
+        expr: &Expr,
+        deep: usize,
+    ) -> Predicate {
         let made = match expr {
-            Expr::Or(_, of) => {
-                Predicate::some_of(of.iter().map(|e| self.expr(session, dialect, e)).collect())
+            Expr::Or(at, _) | Expr::And(at, _) | Expr::Not(at, _) if deep == DEEP => {
+                self.note_boxed(expr);
+                let cannot = Cannot("condition".to_owned(), Why::Unsupported);
+                return Tests { session, dialect }.cannot(cannot, vec![Argument::Row], *at);
             }
-            Expr::And(_, of) => {
-                Predicate::all(of.iter().map(|e| self.expr(session, dialect, e)).collect())
-            }
-            Expr::Not(_, of) => Predicate::not(self.expr(session, dialect, of)),
+            Expr::Or(_, of) => Predicate::some_of(
+                of.iter()
+                    .map(|e| self.nested(session, dialect, e, deep + 1))
+                    .collect(),
+            ),
+            Expr::And(_, of) => Predicate::all(
+                of.iter()
+                    .map(|e| self.nested(session, dialect, e, deep + 1))
+                    .collect(),
+            ),
+            Expr::Not(_, of) => Predicate::not(self.nested(session, dialect, of, deep + 1)),
             Expr::Name(name) => {
                 let found = self.of.iter().position(|s| s.name.text == name.text);
                 return self.named(
@@ -112,8 +162,7 @@ impl<'r> Searches<'r> {
             } else {
                 Why::Unsupported
             };
-            // The searches it stood for are in the box, so none of them is unused.
-            self.used.extend(found);
+            self.boxed.extend(found);
             let cannot = Cannot(shown.to_owned(), why);
             return Tests { session, dialect }.cannot(cannot, vec![Argument::Row], at);
         };
@@ -125,7 +174,7 @@ impl<'r> Searches<'r> {
             };
             self.used.insert(n);
             session.enter(&search.name.text, at, "query");
-            made.push(of(&Tests { session, dialect }, &search.of));
+            made.push(of(&Tests { session, dialect }, &search.of, 0));
             session.leave();
         }
         if made.len() == 1
@@ -143,8 +192,13 @@ impl<'r> Searches<'r> {
 }
 
 /// What a search looks for.
-fn of(tests: &Tests<'_, '_>, what: &Of) -> Predicate {
+fn of(tests: &Tests<'_, '_>, what: &Of, deep: usize) -> Predicate {
     match what {
+        Of::Either(at, items) if deep == DEEP / 3 && items.len() > 1 => tests.cannot(
+            Cannot("search".to_owned(), Why::Unsupported),
+            vec![Argument::Row],
+            *at,
+        ),
         Of::Every(at, fields) => match fields.as_slice() {
             [one] => tests.field(one),
             all => tests.put(
@@ -153,9 +207,9 @@ fn of(tests: &Tests<'_, '_>, what: &Of) -> Predicate {
             ),
         },
         Of::Either(at, items) => match items.as_slice() {
-            [one] => of(tests, one),
+            [one] => of(tests, one, deep),
             all => tests.put(
-                Predicate::some_of(all.iter().map(|item| of(tests, item)).collect()),
+                Predicate::some_of(all.iter().map(|item| of(tests, item, deep + 1)).collect()),
                 *at,
             ),
         },
