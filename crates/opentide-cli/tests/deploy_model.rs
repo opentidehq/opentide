@@ -46,8 +46,10 @@
 //!
 //! **What it cannot find**, since the model leaves it out: jobs that run at
 //! once, GitLab's and Azure's pipelines, a pull request that edits the
-//! configuration, Sysdig's bindings and the name-keyed definitions, and
-//! whatever a vendor does that its recordings and specification do not say.
+//! configuration, the name-keyed definitions (Sysdig's Falco macros and lists,
+//! Splunk's macros), a person who edits a policy or tunes a rule in Sysdig's
+//! console, and whatever a vendor does that its recordings and specification
+//! do not say.
 //!
 //! **Whether it finds bugs** was checked by putting fixed ones back, one at a
 //! time: `deploy_model/pinned.rs`, `FIXED`.
@@ -91,7 +93,7 @@ use laws::Fault;
 use ops::{Op, draw, text};
 use pinned::{FIXED, KNOWN, Known};
 use pipeline::Layout;
-use platforms::{ELASTIC, GRAYLOG, Platform, SENTINEL_ONE, SPLUNK};
+use platforms::{ELASTIC, GRAYLOG, Platform, SENTINEL_ONE, SPLUNK, SYSDIG};
 use world::World;
 
 /// Histories played for each platform and layout, unless the environment
@@ -241,7 +243,7 @@ fn random_histories_keep_the_laws(platform: &'static Platform) {
     let mut applied = Applied::new();
     for layout in Layout::ALL {
         for seed in first..first + count {
-            let history = draw(platform.id, layout, seed, STEPS);
+            let history = draw(platform, layout, seed, STEPS);
             let Some(broken) = broken_counting(platform, layout, &history, &mut applied) else {
                 continue;
             };
@@ -296,6 +298,11 @@ fn random_histories_of_graylog() {
 }
 
 #[test]
+fn random_histories_of_sysdig() {
+    random_histories_keep_the_laws(&SYSDIG);
+}
+
+#[test]
 fn known_failures_still_fail() {
     for known in &KNOWN {
         for platform in known.platforms {
@@ -335,7 +342,7 @@ fn fixed_bugs_stay_fixed() {
 #[test]
 fn a_history_reads_back_from_its_text() {
     for seed in 0..500 {
-        let history = draw("any", Layout::Separate, seed, 40);
+        let history = draw(&SYSDIG, Layout::Separate, seed, 40);
         assert_eq!(ops::history(&text(&history)), history);
     }
 }

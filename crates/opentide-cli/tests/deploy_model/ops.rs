@@ -11,6 +11,7 @@
 //! ```
 
 use super::pipeline::Layout;
+use super::platforms::Platform;
 use super::rules::{Change, Letter};
 use super::wire::Trouble;
 
@@ -277,8 +278,8 @@ fn dealt(dice: &mut Dice, number: u64, tenants: u8) -> Vec<Op> {
 /// *layout*. Two kinds of step are dealt, one after the other from history to
 /// history, so that a run of a few plays every kind; the rest are drawn. A
 /// step that would not apply is as likely as any: the world skips it.
-pub fn draw(platform: &str, layout: Layout, seed: u64, steps: usize) -> Vec<Op> {
-    let dice = &mut Dice::new(&format!("{platform} {layout:?}"), seed);
+pub fn draw(platform: &Platform, layout: Layout, seed: u64, steps: usize) -> Vec<Op> {
+    let dice = &mut Dice::new(&format!("{} {layout:?}", platform.id), seed);
     let tenants = u8::try_from(layout.tenants().len()).expect("a few tenants");
     let layouts = Layout::ALL.iter();
     let place = layouts.take_while(|other| **other != layout).count() as u64;
@@ -298,7 +299,7 @@ pub fn draw(platform: &str, layout: Layout, seed: u64, steps: usize) -> Vec<Op> 
             12 => Op::Close(slot),
             13 => Op::DailyCleanup,
             14 | 15 => Op::RunAgain,
-            16 | 17 => Op::Trouble(dice.small(6), dice.pick(&TROUBLES).1),
+            16 | 17 => Op::Trouble(dice.small(platform.requests), dice.pick(&TROUBLES).1),
             18 => Op::PersonCreates(dice.small(tenants), letter),
             _ if dice.roll(3) == 0 => Op::LoseState,
             _ => Op::PersonDeletes(dice.small(tenants), letter),

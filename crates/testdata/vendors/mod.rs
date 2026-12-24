@@ -27,6 +27,7 @@ pub mod elastic;
 pub mod graylog;
 pub mod sentinel_one;
 pub mod splunk;
+pub mod sysdig;
 
 use std::collections::BTreeMap;
 

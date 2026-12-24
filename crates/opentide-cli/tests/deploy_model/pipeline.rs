@@ -564,6 +564,7 @@ pub fn deployed_afresh(
     write_rules(workspace, &files, &|rule| platform.yaml(rule));
     let vendors = vec![(tenant.host, (platform.empty)())];
     let wire = Wire::new(vendors, workspace.to_owned(), workspace.join("kept"));
+    let theirs = wire.rules(tenant.host);
     let _installed = install(Arc::new(Factory(Arc::clone(&wire))));
     let args = deploy_send::Args {
         strategies: vec![strategy.to_owned()],
@@ -576,6 +577,7 @@ pub fn deployed_afresh(
     let said = deploy(workspace, &args, &env, pipeline.now(), &|| false);
     assert!(said.succeeded, "a first deploy failed: {}", said.text);
     let mut copies = wire.rules(tenant.host);
+    copies.retain(|copy| !theirs.contains(copy));
     let copy = copies.pop();
     assert!(copies.is_empty(), "a first deploy made several: {copies:?}");
     // The laws compare a copy with this one: it is held to the file itself.
@@ -583,7 +585,7 @@ pub fn deployed_afresh(
     let query = says((platform.query)(files[&letter].query));
     assert!(
         copy.as_ref().is_none_or(|copy| {
-            copy.name == files[&letter].title()
+            copy.name == (platform.name)(&files[&letter])
                 && copy.body.to_string().contains(query.trim_matches('"'))
         }),
         "a first deploy left another rule than its file's: {copy:?}"

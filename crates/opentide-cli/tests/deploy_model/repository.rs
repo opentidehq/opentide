@@ -155,16 +155,6 @@ impl Repository {
         std::fs::read_to_string(self.main().join(RULES).join(name)).unwrap()
     }
 
-    /// The id the shard of the rule *uuid* binds on *tenant* of *platform*.
-    pub fn shard_id(&self, uuid: &str, platform: &str, tenant: &str) -> Option<String> {
-        let path = format!("{SHARDS}/{uuid}.json");
-        let text = std::fs::read_to_string(self.main().join(path)).ok()?;
-        let shard: serde_json::Value = serde_json::from_str(&text).unwrap();
-        Some(super::world::id_of(
-            shard["platforms"][platform].get(tenant)?,
-        ))
-    }
-
     /// The JSON files of a state folder of the default branch.
     pub fn records(&self, folder: &str) -> Vec<serde_json::Value> {
         let Ok(entries) = std::fs::read_dir(self.main().join(folder)) else {
