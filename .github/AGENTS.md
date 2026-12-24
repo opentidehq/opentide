@@ -203,7 +203,8 @@ tarballs). `report` waits for every job and opens or comments on the one open is
 `nightly-failure` with the run's failing jobs, nested ones included (`Packages / Release pipeline
 / ...`). A nightly on `development` with no failed, timed-out or cancelled job closes that issue,
 with a comment linking the run, when its title is still "Nightly CI failure" (an issue a person
-retitled to track something else stays open); a Run workflow on another branch never closes it.
+retitled to track something else stays open); a Run workflow on another branch never closes it. Its last step
+books the open issues that jobs filed without a milestone on the lowest open release milestone.
 
 coverage.yml, bench.yml, oracle.yml and engine-fuzz.yml have
 `workflow_call` and `workflow_dispatch` only (platform-e2e.yml also a `pull_request` on its own paths),
