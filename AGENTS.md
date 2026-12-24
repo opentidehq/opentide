@@ -230,7 +230,8 @@ fails when this table, its counts or those pages disagree with the registry.
    in json mode; it is not a place to pin wording. Write the tests to kill mutants
    ([`mutants`](.agents/skills/mutants/SKILL.md) section 6's habits), but a pull request runs
    no mutation testing and no fuzzing: both run every night (`mutants.yml`, `engine-fuzz.yml`) and
-   file what survives or crashes, and `PR gate` checks neither. A fuzz generator's choices are `choose!` and `dispatch!`, held by a census test that pins a digest of
+   file what survives or crashes, and `PR gate` checks neither (`scripts/mutants-check.sh` runs the
+   change's mutants by hand, optional). A fuzz generator's choices are `choose!` and `dispatch!`, held by a census test that pins a digest of
    what they write (section 6, habit 6); the fuzz crates and `xtask` are not mutated (section 2).
 2. `scripts/ci-local.sh --full` passes.
 3. User-visible change → a changelog fragment, `changelog.d/<issue>-<slug>.<category>.md` (the

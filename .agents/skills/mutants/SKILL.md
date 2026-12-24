@@ -91,9 +91,9 @@ cargo mutants --list -p opentide-schema -f crates/opentide-schema/src/configurat
 # One file, narrowed to functions by name (a regex on the mutant's full name)
 cargo mutants --in-place --cap-lints false -p opentide-schema \
   -f crates/opentide-schema/src/configuration/merge.rs -F 'merge_values|run_of_tables'
-# What a branch changed
-git diff origin/development... > /tmp/change.diff
-cargo mutants --in-place --cap-lints false -p opentide-workspace --in-diff /tmp/change.diff
+# What a branch changed, less what the nightly leaves out (moved lines, proved functions)
+scripts/mutants-check.sh --list
+scripts/mutants-check.sh -p opentide-workspace
 ```
 
 - `--in-place` mutates the checkout itself and builds in `CARGO_TARGET_DIR`. With `--cap-lints false`
@@ -346,14 +346,17 @@ pull requests back for hours, and the nightly (section 4) mutates every night's 
 files what survives. The bar for the tests does not move: write them to kill mutants in the first
 place (the habits below), so the nightly files nothing.
 
-An author may still run it by hand on one function they doubt (section 3, minutes with `-F`):
+An author may still run it by hand before the merge, on the whole change or on one function they
+doubt:
 
 ```bash
-git diff origin/development... -- '*.rs' > /tmp/change.diff
-cargo mutants --in-place --cap-lints false --in-diff /tmp/change.diff -p <crate> -F '<fn>'
+scripts/mutants-check.sh --list                   # the mutants the nightly would run: builds nothing
+scripts/mutants-check.sh -p <crate> -F '<fn>'     # minutes; without arguments, all of them
 ```
 
-Optional, and never a reason to hold a merge: what it misses, the nightly files.
+[`scripts/mutants-check.sh`](../../../scripts/mutants-check.sh) is cargo-mutants on the committed
+diff against development with the nightly's own exclusions. Expect about one mutant per ten new
+production lines. Optional, and never a reason to hold a merge: what it misses, the nightly files.
 
 ### Write the tests to kill mutants in the first place
 
