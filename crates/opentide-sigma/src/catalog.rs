@@ -37,8 +37,8 @@ pub enum CatalogKind {
     /// The standard dialect: SigmaHQ's taxonomy (the specification's appendix and
     /// `tests/logsource.json`). Open: an unknown log source or field is a hint.
     Taxonomy,
-    /// HarfangLab's closed catalogue. An unknown product, category, field or modifier is a
-    /// warning.
+    /// HarfangLab's closed catalogue. An unknown product, category, field or modifier is an
+    /// error where the tenant is known to refuse it, else a warning.
     HarfangLab,
 }
 
@@ -426,6 +426,11 @@ fn with_families(
     FieldSet::with_prefixes(own, prefixes)
 }
 
+/// The fields HarfangLab's tenant refuses on every log source they were tried on (#4199).
+const HARFANGLAB_REFUSED: [&str; 7] = [
+    "Computer", "Keywords", "Level", "Message", "Opcode", "Provider", "Task",
+];
+
 /// The log sources and fields of one dialect, and the modifiers it accepts.
 #[derive(Debug)]
 pub struct Catalog {
@@ -774,6 +779,22 @@ impl Catalog {
     /// standard taxonomy, whose services have their own rows.
     pub fn harfanglab_service_fields(&self) -> Option<&FieldSet> {
         self.service_fields.as_ref()
+    }
+
+    /// Whether HarfangLab's tenant was tried with the field `name` on every category, so that it
+    /// refuses the name on each whose catalogue lacks it (harfanglab-1.0 1.40): the recording
+    /// tried 898 names, each a field of some category, and seven more that no category has.
+    /// `EventID`, a field of `eventlog`, was left out of it. A name of no category may never
+    /// have been tried.
+    pub fn harfanglab_tried(&self, name: &str) -> bool {
+        self.kind == CatalogKind::HarfangLab
+            && name != "EventID"
+            && (HARFANGLAB_REFUSED.contains(&name)
+                || self
+                    .entries
+                    .iter()
+                    .filter_map(|e| e.fields.as_ref())
+                    .any(|fields| fields.contains(name)))
     }
 
     fn names(&self) -> &Names {
@@ -1306,10 +1327,20 @@ mod tests {
             );
             assert!(fields.prefixes().is_empty(), "{product}/{category}");
         }
+        // Every name of the recording was tried on every pair, `EventID` aside (#4196).
+        let tried: BTreeSet<&String> = accepted.values().flatten().collect();
+        assert_eq!(tried.len(), 899);
+        for name in tried {
+            assert_eq!(c.harfanglab_tried(name), name != "EventID", "{name}");
+        }
+        assert!(!c.harfanglab_tried("Imagee"));
+        assert!(!Catalog::cached(CatalogKind::Taxonomy).harfanglab_tried("QueryName"));
         for ((product, category), names) in recorded(&data.refused) {
             let fields = c.fields(Some(&product), Some(&category), None).unwrap();
+            assert_eq!(names.len(), HARFANGLAB_REFUSED.len());
             for name in names {
                 assert!(!fields.contains(&name), "{product}/{category}: {name}");
+                assert!(c.harfanglab_tried(&name), "{name}");
             }
         }
     }
