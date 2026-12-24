@@ -95,6 +95,14 @@ impl Sender<'_, '_> {
             return None;
         }
         let done = match outcome {
+            // Production's report kept and nothing written: nothing is this
+            // change's to record.
+            RuleOutcome::Done { done, .. }
+                if (done.events.iter())
+                    .any(|event| event.name == opentide_connectors::sysdig::RULE_KEPT) =>
+            {
+                return None;
+            }
             RuleOutcome::Done { done, .. } => done,
             // A rule that failed once it was on the tenant (a Splunk rename
             // whose earlier search was not deleted, #4646) is there to
@@ -239,6 +247,33 @@ impl Sender<'_, '_> {
                 None
             }
         }
+    }
+
+    /// Whether production is known not to deploy *address* to *tenant* of
+    /// *platform*: the tip of the target branch reads, and no rule there
+    /// deploys it, nor through another tenant of the backend. *written*, the
+    /// address the run writes now, is read first so that an unread tip says
+    /// no.
+    pub(super) fn not_productions(
+        &self,
+        platform: &str,
+        tenant: &str,
+        (written, address): (&str, &str),
+    ) -> bool {
+        self.tenant_table(platform, tenant).is_some_and(|table| {
+            self.production_deploys(platform, table, written).is_some()
+                && self.production_deploys(platform, table, address) == Some(false)
+        })
+            // Nor one production deploys through another tenant of the
+            // backend.
+            && super::release_peers(self.compile.config, platform, tenant, self.cx.env)
+                .iter()
+                .all(|peer| {
+                    self.tenant_table(platform, &peer.tenant)
+                        .is_some_and(|table| {
+                            self.production_deploys(platform, table, address) == Some(false)
+                        })
+                })
     }
 
     /// What production deploys, from every rule file at the tip of the

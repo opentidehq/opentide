@@ -1,8 +1,9 @@
 //! A Carbon Black Cloud pull request never deletes production's report, by
-//! a disabled status (deployment 1.20, "In a run that cannot
+//! a rename or by a disabled status (deployment 1.20, "In a run that cannot
 //! persist state"): `opentide deploy` through the command line against a
 //! stand-in organization installed as the run's transport. Carbon Black
-//! Cloud has no disabled state, so a disable once sent a `DELETE` of the report production runs. A test binary of
+//! Cloud finds a rule's report by its title and has no disabled state, so
+//! both once sent a `DELETE` of the report production runs. A test binary of
 //! its own: the transport is the process's while installed.
 
 #![cfg(unix)]
@@ -249,6 +250,12 @@ fn changed(strategies: &str, name: &str, status: &str) -> tempfile::TempDir {
     ws
 }
 
+/// The rule's inflight id record, as text (empty when there is none).
+fn record(ws: &Path) -> String {
+    std::fs::read_to_string(ws.join(format!(".opentide/inflight/deployment/{UUID}.json")))
+        .unwrap_or_default()
+}
+
 /// `opentide --json` with *args* in *ws* against *stand*, in the CI *place*:
 /// the exit code, the document and stderr.
 fn cli(stand: &Stand, ws: &Path, args: &[&str], place: &[(&str, &str)]) -> (i32, Json, String) {
@@ -323,6 +330,100 @@ fn deploy(
         .unwrap_or_else(|| panic!("no row: {}", document.to_compact()))
         .to_owned();
     (status, document, err)
+}
+
+/// Closes pull request 41 unmerged.
+fn close(stand: &Stand, ws: &Path) {
+    let args = [
+        "deploy",
+        "retire-staging",
+        "--forge",
+        "github",
+        "--closed-unmerged",
+        "41",
+    ];
+    let (code, document, err) = cli(stand, ws, &args, PUSH);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+}
+
+/// A pull request renames a rule production deployed. Its run cannot tell
+/// production's report from a copy of its own, and a report under the new
+/// name could not be told from production's when the pull request closes (the
+/// record holds the IOC id alone), so it sends nothing. Closing it leaves the
+/// organization as production had it.
+#[test]
+fn a_pull_request_rename_leaves_productions_report() {
+    let ws = changed(RELEASE, NEW, "STAGING");
+    let stand = Stand::holding(&[(OLD, &[UUID])]);
+    // Twice: the first run must leave nothing that lets the second delete.
+    for _ in 0..2 {
+        let (status, _, err) = deploy(&stand, ws.path(), "PREVIEW", PR_41);
+        assert_eq!(status, "skipped", "{err}");
+        assert_eq!(stand.writes(), Vec::<String>::new(), "{err}");
+        assert!(err.contains("deployment_state_shard_kept"), "{err}");
+    }
+    // The cleanup runs on the default branch, which never had the rename.
+    git(ws.path(), &["checkout", "-q", "--", "."]);
+    close(&stand, ws.path());
+    assert_eq!(stand.writes(), Vec::<String>::new());
+    assert_eq!(stand.titles(), [OLD]);
+}
+
+/// The production run after the merge writes the new name and removes the old
+/// report.
+#[test]
+fn a_push_of_the_merged_rename_removes_the_old_report() {
+    let ws = changed(RELEASE, NEW, "PRODUCTION");
+    let stand = Stand::holding(&[(OLD, &[UUID])]);
+    let (status, _, err) = deploy(&stand, ws.path(), "RELEASE", PUSH);
+    assert_eq!(status, "deployed", "{err}");
+    assert_eq!(stand.titles(), [NEW], "{err}");
+}
+
+/// A report under the rule's name is updated in place on a tenant production
+/// uses; another report that holds its IOC is neither deleted nor edited.
+#[test]
+fn a_pull_request_updates_in_place_and_leaves_other_reports() {
+    let ws = changed(RELEASE, OLD, "STAGING");
+    let stand = Stand::holding(&[(OLD, &[UUID]), ("shared", &[UUID, "other"])]);
+    let (status, _, err) = deploy(&stand, ws.path(), "PREVIEW", PR_41);
+    assert_eq!(status, "deployed", "{err}");
+    assert_eq!(stand.writes(), ["PUT /reports/held-0"], "{err}");
+    assert!(err.contains("deployment_state_shard_kept"), "{err}");
+}
+
+/// On a tenant production does not use the rename deletes the old report, so
+/// that no copy is left behind.
+#[test]
+fn a_pull_request_rename_on_a_preview_tenant_removes_the_old_report() {
+    let ws = changed("[\"PREVIEW\"]", NEW, "STAGING");
+    let stand = Stand::holding(&[(OLD, &[UUID])]);
+    let (status, _, err) = deploy(&stand, ws.path(), "PREVIEW", PR_41);
+    assert_eq!(status, "deployed", "{err}");
+    assert_eq!(stand.titles(), [NEW], "{err}");
+}
+
+/// A rule production does not deploy, staged by this pull request alone, is
+/// renamed with its copy on a tenant production uses too: the copy is the
+/// change's own. Closing the pull request removes it.
+#[test]
+fn a_pull_request_renames_its_own_new_rule_on_a_release_tenant() {
+    let ws = workspace(RELEASE, OLD, "PRODUCTION");
+    std::fs::remove_file(ws.path().join("objects/rules/rule.yaml")).unwrap();
+    std::fs::write(ws.path().join("README"), "tip").unwrap();
+    tip(ws.path());
+    let stand = Stand::default();
+    rule(ws.path(), OLD, "STAGING");
+    deploy(&stand, ws.path(), "PREVIEW", PR_41);
+    assert!(record(ws.path()).contains(UUID));
+    rule(ws.path(), NEW, "STAGING");
+    let (status, _, err) = deploy(&stand, ws.path(), "PREVIEW", PR_41);
+    assert_eq!(status, "deployed", "{err}");
+    assert_eq!(stand.titles(), [NEW], "{err}");
+    // The cleanup runs on the default branch, which never held the rule.
+    std::fs::remove_file(ws.path().join("objects/rules/rule.yaml")).unwrap();
+    close(&stand, ws.path());
+    assert_eq!(stand.titles(), Vec::<String>::new());
 }
 
 /// Carbon Black has no disabled state, so a `DISABLED` rule is a delete: a

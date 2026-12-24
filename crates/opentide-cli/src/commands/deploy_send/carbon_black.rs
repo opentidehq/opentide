@@ -9,6 +9,12 @@
 
 use std::collections::HashMap;
 
+use opentide_compile::state_plan::SHARD_KEPT;
+use opentide_compile::strategy::StatusStrategy;
+use opentide_connectors::connector::{DeployRequest, DeployWarning};
+use opentide_workspace::OsFs;
+use opentide_workspace::state::inflight::DeploymentRecord;
+
 use opentide_compile::config::Tenant as TenantTable;
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::{Environment, HttpSettings, Tenant};
@@ -16,6 +22,9 @@ use opentide_schema::objects::platform::carbon_black::{
     self as model, Organization, SharedWatchlist,
 };
 use opentide_workspace::Workspace;
+
+use super::{Batch, Sender};
+use crate::commands::deploy_retire::{held_by, this_change};
 
 /// The platform's id.
 const PLATFORM: &str = opentide_connectors::carbon_black::PLATFORM;
@@ -75,4 +84,59 @@ pub(super) fn shared(
         })
         .into_iter()
         .find(|shared| shared.names(tenant))
+}
+
+impl Sender<'_, '_> {
+    /// *request*, the write of *rule*'s report on the tenant of *batch*, told
+    /// to delete and edit no report under another title
+    /// ([`DeployRequest::keep_bound`]) when this run cannot persist state and
+    /// production uses the tenant: a report is found by its title, so after a
+    /// rename the one under the old title is production's (deployment 1.20,
+    /// as a Splunk rename's). Unless the rule is this change's alone and
+    /// production does not deploy it there: its copy moves with the rename.
+    pub(super) fn carbon_black_keeping(
+        &self,
+        batch: &Batch,
+        rule: &opentide_compile::Rule,
+        request: DeployRequest,
+    ) -> DeployRequest {
+        let tenant = batch.tenant.name.as_str();
+        let uuid = rule.uuid.as_str();
+        let release_tenant = opentide_compile::plan::Tenant::from_config(&batch.table)
+            .strategies
+            .contains(&StatusStrategy::Release);
+        if !self
+            .with_planning(|planning| planning.leaves_production(PLATFORM, tenant, release_tenant))
+        {
+            return request;
+        }
+        // The record holds the IOC id, the rule's uuid.
+        let own = self.records()
+            && DeploymentRecord::load(&OsFs, self.workspace.root(), uuid).is_ok_and(|record| {
+                record.get(PLATFORM, tenant) == Some(uuid)
+                    && this_change(self.cx.env)
+                        .is_some_and(|change| held_by(&record, PLATFORM, tenant, change))
+            })
+            && self.not_productions(PLATFORM, tenant, (uuid, uuid));
+        if own {
+            return request;
+        }
+        let why = self
+            .with_planning(|planning| {
+                planning.production_elsewhere(PLATFORM, tenant, release_tenant)
+            })
+            .map(|shared| format!(" ({shared})"))
+            .unwrap_or_default();
+        request.keeping_bound(DeployWarning::new(
+            SHARD_KEPT,
+            format!(
+                "rule {uuid} has its report on {PLATFORM} tenant {:?} under another title too, \
+                 which may be production's{why}, and this run cannot persist state, so it \
+                 neither deletes nor edits that report. The production run (--strategy RELEASE \
+                 on the default branch) writes the report under the rule's name and removes the \
+                 old one.",
+                tenant.trim()
+            ),
+        ))
+    }
 }

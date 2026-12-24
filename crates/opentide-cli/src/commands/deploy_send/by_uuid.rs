@@ -189,10 +189,12 @@ impl Sender<'_, '_> {
                 result,
                 // A HarfangLab Sigma write reads the run's YARA listing, which it never makes
                 // (harfanglab-1.0 1.23, #4369).
-                request: if id == PlatformId::Harfanglab {
-                    request.with_state(state.clone())
-                } else {
-                    request
+                // A Carbon Black Cloud rename in a run that cannot persist state leaves
+                // the report under the old title, production's.
+                request: match id {
+                    PlatformId::Harfanglab => request.with_state(state.clone()),
+                    PlatformId::CarbonBlackCloud => self.carbon_black_keeping(batch, rule, request),
+                    _ => request,
                 },
                 stored: None,
                 refusal: None,

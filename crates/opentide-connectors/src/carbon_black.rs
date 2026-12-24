@@ -422,6 +422,24 @@ impl CarbonBlack {
         cx: TenantContext<'_>,
         plan: &ReportDeploy,
     ) -> Result<Deployed, ConnectorError> {
+        Self::write_report(cx, plan, false)
+            .await
+            .map(|(done, _)| done)
+    }
+
+    /// [`deploy_report`](Self::deploy_report), and, when *keep* (a run that
+    /// cannot persist state on a tenant production uses,
+    /// [`DeployRequest::keep_bound`]), what is left as it is: no report under
+    /// another title is deleted or edited, and their titles are returned
+    /// (deployment 1.20, "In a run that cannot persist state"). Nothing at
+    /// all is written for a delete, or when the rule has no report under its
+    /// title and another holds its IOC (a rename): a second report could not
+    /// be told from production's once the change closes.
+    async fn write_report(
+        cx: TenantContext<'_>,
+        plan: &ReportDeploy,
+        keep: bool,
+    ) -> Result<(Deployed, Option<Kept>), ConnectorError> {
         let org = Org::of(cx)?;
         let run = ReportRun {
             cx,
@@ -442,6 +460,24 @@ impl CarbonBlack {
             own,
             elsewhere,
         } = run.lookup().await?;
+        let mut kept = None;
+        if keep {
+            let nothing = !plan.deployment || (own.is_none() && !elsewhere.is_empty());
+            if nothing || !elsewhere.is_empty() {
+                kept = Some(Kept {
+                    titles: elsewhere.iter().map(title_of).collect(),
+                    nothing,
+                });
+            }
+            if nothing {
+                let done = Deployed {
+                    change: ReportChange::Absent,
+                    elsewhere: Vec::new(),
+                    left: Vec::new(),
+                };
+                return Ok((done, kept));
+            }
+        }
         let ioc = ioc_of(plan);
         let change = match own {
             Some(existing) => run.change(existing, ioc).await?,
@@ -450,17 +486,18 @@ impl CarbonBlack {
         };
         let mut cleaned = Vec::with_capacity(elsewhere.len());
         let mut left = Vec::new();
-        for report in elsewhere {
+        for report in elsewhere.into_iter().filter(|_| !keep) {
             match run.take_out(report).await {
                 Ok(done) => cleaned.push(done),
                 Err(failed) => left.push(failed),
             }
         }
-        Ok(Deployed {
+        let done = Deployed {
             change,
             elsewhere: cleaned,
             left,
-        })
+        };
+        Ok((done, kept))
     }
 
     /// A process search over the request's window:
@@ -919,6 +956,24 @@ struct ReportRun<'a> {
     reports_path: String,
 }
 
+/// What a run that cannot persist state left as it was.
+struct Kept {
+    /// The titles of the reports under another title that hold the rule's
+    /// IOC, in the watchlist's order.
+    titles: Vec<String>,
+    /// Whether nothing at all was written.
+    nothing: bool,
+}
+
+/// *report*'s title, empty when it has none.
+fn title_of(report: &Map<String, Value>) -> String {
+    report
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// What a deploy's lookup found ([`ReportRun::lookup`]).
 struct Lookup {
     /// The plan's watchlist, as the tenant holds it.
@@ -1020,11 +1075,7 @@ impl ReportRun<'_> {
     /// it held no other IOC.
     async fn take_out(&self, mut report: Map<String, Value>) -> Result<Elsewhere, Left> {
         let (cx, plan) = (self.cx, self.plan);
-        let title = report
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let title = title_of(&report);
         let id = report
             .get("id")
             .and_then(Value::as_str)
@@ -1538,11 +1589,14 @@ impl Deployer for CarbonBlack {
                 matches!(request.operation, Operation::Create | Operation::Update),
                 request.time().as_second(),
             );
-            let Deployed {
-                change,
-                elsewhere,
-                left,
-            } = self.deploy_report(cx, &plan).await?;
+            let (
+                Deployed {
+                    change,
+                    elsewhere,
+                    left,
+                },
+                kept,
+            ) = Self::write_report(cx, &plan, request.keep_bound.is_some()).await?;
             let own = (change == ReportChange::Deleted).then(|| {
                 DeployWarning::new("report_deleted_with_rule", plan.name.clone()).unraised()
             });
@@ -1560,12 +1614,30 @@ impl Deployer for CarbonBlack {
             // ([`RULE_GONE`](crate::connector::RULE_GONE), #3849). A deploy
             // that took the IOC out of another report, or failed to, wrote.
             let quiet = elsewhere.is_empty() && left.is_empty();
+            let nothing = kept.as_ref().is_some_and(|kept| kept.nothing);
+            let kept = kept.zip(request.keep_bound.as_ref()).map(|(kept, why)| {
+                let mut message = why.message.clone();
+                if !kept.titles.is_empty() {
+                    message.push_str(&format!(" Left as they are: {:?}.", kept.titles));
+                }
+                if kept.nothing {
+                    message.push_str(" Nothing was sent.");
+                }
+                DeployWarning::new(why.code.clone(), message)
+            });
             let event = match change {
                 ReportChange::Unchanged if quiet => Some(RULE_UNCHANGED),
                 ReportChange::Absent if quiet && request.operation == Operation::Delete => {
                     Some(crate::connector::RULE_GONE)
                 }
                 _ => None,
+            };
+            // Production's report kept and nothing written: the row is
+            // skipped, as a kept Sysdig rule's is.
+            let event = if nothing {
+                Some(crate::sysdig::RULE_KEPT)
+            } else {
+                event
             };
             let outcome = DeployOutcome {
                 id_change: None,
@@ -1580,7 +1652,7 @@ impl Deployer for CarbonBlack {
                 )
                 .then(|| request.rule_id.clone()),
                 operation: request.operation,
-                warnings: own.into_iter().chain(others).collect(),
+                warnings: own.into_iter().chain(others).chain(kept).collect(),
                 released: false,
             };
             if left.is_empty() {
