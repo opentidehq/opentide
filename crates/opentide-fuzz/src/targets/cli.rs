@@ -478,6 +478,8 @@ pub fn serve_session(data: &[u8]) -> Vec<String> {
         }
         Ok(())
     });
+    // `initialize` may install the client's transport for the whole process.
+    crate::global::assert_alone();
     let server = Server::new(write, Arc::new(NoRuns), "0.0.0");
     opentide_cli::serve::read_lines(data, &server);
     assert!(server.serve(&|| false), "the session did not end");
@@ -534,6 +536,8 @@ mod tests {
     /// given, nowhere else, and got no answer.
     fn through_a_listener(argv: &[&str], workspace: bool) -> (String, usize) {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        // No other test's transport takes the connections.
+        let _held = crate::global::hold("cli");
         let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
         let proxy = format!("http://{}", listener.local_addr().expect("its address"));
         let connections = std::sync::Arc::new(AtomicUsize::new(0));
@@ -707,6 +711,7 @@ mod tests {
             for first in [0_u8, 1, 3, 7, 200] {
                 let bytes = [first, 0, 0, 0, 0, b'v', b'e', b'r', b's', b'i', b'o', b'n'];
                 let mut u = Unstructured::new(&bytes);
+                let _held = crate::global::hold(name);
                 assert!(target(&mut u).is_ok(), "{name} {first}");
                 assert_eq!(u.len(), 0, "{name} {first} left bytes of the input");
             }
@@ -782,6 +787,7 @@ mod tests {
 
     #[test]
     fn a_served_session_answers_each_request_and_every_answer_is_checked() {
+        let held = crate::global::hold("serve");
         let lines = serve_session(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].starts_with("{\"jsonrpc\":\"2.0\","), "{lines:?}");
@@ -791,6 +797,7 @@ mod tests {
             1
         );
         assert_eq!(serve(b""), 0);
+        drop(held);
         // A line that is not a message, or is an internal error, fails.
         for bad in [
             "{\"a\":1}",

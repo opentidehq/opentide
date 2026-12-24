@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 ## [Unreleased]
 
+## [1.5.1] — 2026-12-24
+
+Two fixes: a Sysdig pull request no longer deletes production's rule after repeated renames, and the language server keeps answering under VS Code's optional WASM WASI Core host.
+
+### Fixed
+
+- **Sysdig: a pull request that renames a rule away, back and away again no longer deletes production's rule** ([#4883](https://github.com/opentidehq/opentide/issues/4883)). This happened on a tenant that production and pull requests share, while production's deployment state for the rule was not written yet. A rename that finds a rule by its marker there now keeps both rules, reports `deployment_state_shard_kept`, and leaves the one production does not deploy to `opentide deploy retire-staging`. So both can run until that job does, also after a merge.
+- **The language server no longer stops answering under VS Code's WASM WASI Core host** ([#4885](https://github.com/opentidehq/opentide/issues/4885)). With the extension's `opentide.wasi.host` set to `wasm-wasi`, the 1.5.0 server hung on its first check of the workspace: that host fails to close the workspace's root folder, and the server ended on it. The extension's default host was not affected.
+
 ## [1.5.0] — 2026-12-24
 
 Sigma support, offline checks for SentinelOne queries, pull-request staging on every platform, and deploys that leave other people's rules alone.
@@ -4043,7 +4052,8 @@ export OPENTIDE_REPO_ROOT=/path/to/detection-repo
 opentide validate --strict
 ```
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/opentidehq/opentide/releases/tag/v1.5.1
 [1.5.0]: https://github.com/opentidehq/opentide/releases/tag/v1.5.0
 [1.4.1]: https://github.com/opentidehq/opentide/releases/tag/v1.4.1
 [1.4.0]: https://github.com/opentidehq/opentide/releases/tag/v1.4.0
