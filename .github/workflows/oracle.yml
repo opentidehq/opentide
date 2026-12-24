@@ -486,13 +486,28 @@ jobs:
   # search_validation. It needs a tenant: OPENTIDE_CBC_URL, OPENTIDE_CBC_ORG_KEY
   # and OPENTIDE_CBC_TOKEN (`<api secret>/<api id>`, org.search.events READ) as
   # secrets. Weekly and on demand only, never on a pull request, so a fork
-  # never sees them; without them the job says so and passes.
-  carbon_black:
-    name: Carbon Black Cloud
+  # never sees them. Without any of them the job shows as skipped, never as
+  # passed: a job's `if` cannot read `secrets`, so this one says whether they
+  # are there. With some but not all, the oracle runs and fails.
+  carbon_black_tenant:
+    name: Carbon Black tenant
     if: inputs.feed == '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.tenant.outputs.present }}
+    steps:
+      - name: Is a tenant configured?
+        id: tenant
+        env:
+          PRESENT: ${{ secrets.OPENTIDE_CBC_URL != '' || secrets.OPENTIDE_CBC_ORG_KEY != '' || secrets.OPENTIDE_CBC_TOKEN != '' }}
+        run: echo "present=${PRESENT}" >> "$GITHUB_OUTPUT"
+
+  carbon_black:
+    name: Carbon Black Cloud
+    needs: carbon_black_tenant
+    if: inputs.feed == '' && needs.carbon_black_tenant.outputs.present == 'true'
+    runs-on: ubuntu-latest
     env:
-      OPENTIDE_ORACLE_REQUIRED: "0"
       OPENTIDE_CBC_URL: ${{ secrets.OPENTIDE_CBC_URL }}
       OPENTIDE_CBC_ORG_KEY: ${{ secrets.OPENTIDE_CBC_ORG_KEY }}
       OPENTIDE_CBC_TOKEN: ${{ secrets.OPENTIDE_CBC_TOKEN }}
