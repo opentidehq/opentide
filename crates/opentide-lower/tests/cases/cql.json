@@ -10075,5 +10075,905 @@
     "all": 2
    }
   ]
+ },
+ {
+  "name": "accumulate gives a running average",
+  "query": "head() | accumulate(avg(value))",
+  "covers": [
+   "function::accumulate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-accumulate-basic.html",
+  "events": [
+   {
+    "fields": {
+     "key": "a",
+     "value": "5"
+    }
+   },
+   {
+    "fields": {
+     "key": "b",
+     "value": "6"
+    }
+   },
+   {
+    "fields": {
+     "key": "c",
+     "value": "1"
+    }
+   },
+   {
+    "fields": {
+     "key": "d",
+     "value": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 5.0,
+    "key": "a",
+    "value": "5"
+   },
+   {
+    "_avg": 5.5,
+    "key": "b",
+    "value": "6"
+   },
+   {
+    "_avg": 4.0,
+    "key": "c",
+    "value": "1"
+   },
+   {
+    "_avg": 3.5,
+    "key": "d",
+    "value": "2"
+   }
+  ]
+ },
+ {
+  "name": "accumulate in groupBy starts again for each group",
+  "query": "head() | groupBy(key, function = accumulate(sum(value)))",
+  "covers": [
+   "function::accumulate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-accumulate-groupby-example.html",
+  "events": [
+   {
+    "fields": {
+     "key": "a",
+     "value": "5"
+    }
+   },
+   {
+    "fields": {
+     "key": "b",
+     "value": "6"
+    }
+   },
+   {
+    "fields": {
+     "key": "a",
+     "value": "1"
+    }
+   },
+   {
+    "fields": {
+     "key": "c",
+     "value": "2"
+    }
+   },
+   {
+    "fields": {
+     "key": "b",
+     "value": "6"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "key": "a",
+    "_sum": 5.0,
+    "value": "5"
+   },
+   {
+    "key": "a",
+    "_sum": 6.0,
+    "value": "1"
+   },
+   {
+    "key": "b",
+    "_sum": 6.0,
+    "value": "6"
+   },
+   {
+    "key": "b",
+    "_sum": 12.0,
+    "value": "6"
+   },
+   {
+    "key": "c",
+    "_sum": 2.0,
+    "value": "2"
+   }
+  ]
+ },
+ {
+  "name": "slidingWindow sums the last three values",
+  "query": "head() | slidingWindow(sum(value), events=3)",
+  "covers": [
+   "function::slidingWindow"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-slidingwindow.html",
+  "events": [
+   {
+    "fields": {
+     "value": "1"
+    }
+   },
+   {
+    "fields": {
+     "value": "4"
+    }
+   },
+   {
+    "fields": {
+     "value": "11"
+    }
+   },
+   {
+    "fields": {
+     "value": "2"
+    }
+   },
+   {
+    "fields": {
+     "value": "5"
+    }
+   },
+   {
+    "fields": {
+     "value": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_sum": 1.0,
+    "value": "1"
+   },
+   {
+    "_sum": 5.0,
+    "value": "4"
+   },
+   {
+    "_sum": 16.0,
+    "value": "11"
+   },
+   {
+    "_sum": 17.0,
+    "value": "2"
+   },
+   {
+    "_sum": 18.0,
+    "value": "5"
+   },
+   {
+    "_sum": 8.0,
+    "value": "1"
+   }
+  ]
+ },
+ {
+  "name": "slidingWindow without the current event reads the three before",
+  "query": "head() | slidingWindow(sum(value), events=3, current=\"exclude\") | _sum > 0",
+  "covers": [
+   "function::slidingWindow"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-slidingwindow.html",
+  "events": [
+   {
+    "fields": {
+     "value": "1"
+    }
+   },
+   {
+    "fields": {
+     "value": "4"
+    }
+   },
+   {
+    "fields": {
+     "value": "11"
+    }
+   },
+   {
+    "fields": {
+     "value": "2"
+    }
+   },
+   {
+    "fields": {
+     "value": "5"
+    }
+   },
+   {
+    "fields": {
+     "value": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_sum": 1.0,
+    "value": "4"
+   },
+   {
+    "_sum": 5.0,
+    "value": "11"
+   },
+   {
+    "_sum": 16.0,
+    "value": "2"
+   },
+   {
+    "_sum": 17.0,
+    "value": "5"
+   },
+   {
+    "_sum": 18.0,
+    "value": "1"
+   }
+  ]
+ },
+ {
+  "name": "slidingTimeWindow leaves out an event as old as its span",
+  "query": "head() | slidingTimeWindow(sum(value), span=3s)",
+  "covers": [
+   "function::slidingTimeWindow"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-slidingtimewindow.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:01.001Z",
+    "fields": {
+     "value": "1"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01.002Z",
+    "fields": {
+     "value": "4"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.400Z",
+    "fields": {
+     "value": "11"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.001Z",
+    "fields": {
+     "value": "2"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.003Z",
+    "fields": {
+     "value": "5"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:05.300Z",
+    "fields": {
+     "value": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_sum": 1.0,
+    "value": "1"
+   },
+   {
+    "_sum": 5.0,
+    "value": "4"
+   },
+   {
+    "_sum": 16.0,
+    "value": "11"
+   },
+   {
+    "_sum": 17.0,
+    "value": "2"
+   },
+   {
+    "_sum": 18.0,
+    "value": "5"
+   },
+   {
+    "_sum": 19.0,
+    "value": "1"
+   }
+  ]
+ },
+ {
+  "name": "neighbor reads the event before",
+  "query": "head() | neighbor(key, prefix=prev)",
+  "covers": [
+   "function::neighbor"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-neighbor-preceeding.html",
+  "events": [
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "b"
+    }
+   },
+   {
+    "fields": {
+     "key": "c"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "key": "a"
+   },
+   {
+    "key": "a",
+    "prev.key": "a"
+   },
+   {
+    "key": "b",
+    "prev.key": "a"
+   },
+   {
+    "key": "c",
+    "prev.key": "b"
+   }
+  ]
+ },
+ {
+  "name": "neighbor reads the event after",
+  "query": "head() | neighbor(key, prefix=succ, direction=succeeding)",
+  "covers": [
+   "function::neighbor"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-neighbor-succeeding.html",
+  "events": [
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "b"
+    }
+   },
+   {
+    "fields": {
+     "key": "c"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "key": "a",
+    "succ.key": "a"
+   },
+   {
+    "key": "a",
+    "succ.key": "b"
+   },
+   {
+    "key": "b",
+    "succ.key": "c"
+   },
+   {
+    "key": "c"
+   }
+  ]
+ },
+ {
+  "name": "neighbor reads an event further away",
+  "query": "head() | neighbor(key, prefix=prev, distance=2)",
+  "covers": [
+   "function::neighbor"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-neighbor-furtheraway.html",
+  "events": [
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "b"
+    }
+   },
+   {
+    "fields": {
+     "key": "c"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "key": "a"
+   },
+   {
+    "key": "a"
+   },
+   {
+    "key": "b",
+    "prev.key": "a"
+   },
+   {
+    "key": "c",
+    "prev.key": "a"
+   }
+  ]
+ },
+ {
+  "name": "partition splits before the event that meets its condition",
+  "query": "head() | partition(count(), condition=test(splitHere == \"true\"))",
+  "covers": [
+   "function::partition"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-partition-count.html",
+  "events": [
+   {
+    "fields": {
+     "splitHere": "false"
+    }
+   },
+   {
+    "fields": {
+     "splitHere": "false"
+    }
+   },
+   {
+    "fields": {
+     "splitHere": "false"
+    }
+   },
+   {
+    "fields": {
+     "splitHere": "true"
+    }
+   },
+   {
+    "fields": {
+     "splitHere": "false"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 3
+   },
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "partition splits after the event that meets its condition",
+  "query": "head() | partition(count(), condition=test(splitHere == \"true\"), split=after)",
+  "covers": [
+   "function::partition"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-partition-count.html",
+  "events": [
+   {
+    "fields": {
+     "splitHere": "false"
+    }
+   },
+   {
+    "fields": {
+     "splitHere": "false"
+    }
+   },
+   {
+    "fields": {
+     "splitHere": "false"
+    }
+   },
+   {
+    "fields": {
+     "splitHere": "true"
+    }
+   },
+   {
+    "fields": {
+     "splitHere": "false"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 4
+   },
+   {
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "partition in groupBy finds failures before a success",
+  "query": "head() | groupBy(key, function=partition(condition=test(status==\"success\"), split=\"after\", [{status=\"failure\" | count(as=failures)}, range(@timestamp, as=timespan), selectLast(status)])) | failures >= 3 | status = \"success\"",
+  "covers": [
+   "function::partition"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-partition-groupby-detect-all-occurrences.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:00.200Z",
+    "fields": {
+     "key": "c",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:00.400Z",
+    "fields": {
+     "key": "c",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:00.600Z",
+    "fields": {
+     "key": "c",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01.000Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.000Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.200Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.300Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.400Z",
+    "fields": {
+     "key": "b",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.500Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.600Z",
+    "fields": {
+     "key": "a",
+     "status": "success"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:03.200Z",
+    "fields": {
+     "key": "b",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:03.300Z",
+    "fields": {
+     "key": "c",
+     "status": "success"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:03.400Z",
+    "fields": {
+     "key": "b",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.500Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.600Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.700Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.800Z",
+    "fields": {
+     "key": "a",
+     "status": "success"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "key": "a",
+    "failures": 5,
+    "timespan": 1600,
+    "status": "success"
+   },
+   {
+    "key": "a",
+    "failures": 3,
+    "timespan": 300,
+    "status": "success"
+   },
+   {
+    "key": "c",
+    "failures": 3,
+    "timespan": 3100,
+    "status": "success"
+   }
+  ]
+ },
+ {
+  "name": "accumulate counts inside each partition",
+  "query": "head() | neighbor(key, prefix=prev) | partition(accumulate(count()), condition=test(key != prev.key)) | table([key, _count])",
+  "covers": [
+   "function::partition",
+   "function::neighbor",
+   "function::accumulate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-partition-neighbor-accumulation-example.html",
+  "events": [
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "b"
+    }
+   },
+   {
+    "fields": {
+     "key": "a"
+    }
+   },
+   {
+    "fields": {
+     "key": "b"
+    }
+   },
+   {
+    "fields": {
+     "key": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "key": "a",
+    "_count": 1
+   },
+   {
+    "key": "a",
+    "_count": 2
+   },
+   {
+    "key": "a",
+    "_count": 3
+   },
+   {
+    "key": "b",
+    "_count": 1
+   },
+   {
+    "key": "a",
+    "_count": 1
+   },
+   {
+    "key": "b",
+    "_count": 1
+   },
+   {
+    "key": "b",
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "session starts again after a pause of more than 15 minutes",
+  "query": "groupBy(cookie_id, function=session([max(bet),min(bet)]))",
+  "covers": [
+   "function::session"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-session-count-bet.html",
+  "events": [
+   {
+    "time": "2026-01-01T05:30:00Z",
+    "fields": {
+     "cookie_id": "user123",
+     "bet": "25.99"
+    }
+   },
+   {
+    "time": "2026-01-01T05:32:00Z",
+    "fields": {
+     "cookie_id": "user123",
+     "bet": "49.99"
+    }
+   },
+   {
+    "time": "2026-01-01T05:34:00Z",
+    "fields": {
+     "cookie_id": "user123",
+     "bet": "15.99"
+    }
+   },
+   {
+    "time": "2026-01-01T05:50:00Z",
+    "fields": {
+     "cookie_id": "user123",
+     "bet": "99.99"
+    }
+   },
+   {
+    "time": "2026-01-01T05:51:00Z",
+    "fields": {
+     "cookie_id": "user123",
+     "bet": "150.00"
+    }
+   },
+   {
+    "time": "2026-01-01T05:30:00Z",
+    "fields": {
+     "cookie_id": "user789",
+     "bet": "10.99"
+    }
+   },
+   {
+    "time": "2026-01-01T05:55:00Z",
+    "fields": {
+     "cookie_id": "user789",
+     "bet": "20.99"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "cookie_id": "user123",
+    "_max": 49.99,
+    "_min": 15.99
+   },
+   {
+    "cookie_id": "user123",
+    "_max": 150.0,
+    "_min": 99.99
+   },
+   {
+    "cookie_id": "user789",
+    "_max": 10.99,
+    "_min": 10.99
+   },
+   {
+    "cookie_id": "user789",
+    "_max": 20.99,
+    "_min": 20.99
+   }
+  ]
+ },
+ {
+  "name": "session counts its events and keeps those as far apart as its pause",
+  "query": "session(maxpause=5m)",
+  "covers": [
+   "function::session"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-session.html",
+  "events": [
+   {
+    "time": "2026-01-01T01:00:00Z",
+    "fields": {}
+   },
+   {
+    "time": "2026-01-01T01:05:00Z",
+    "fields": {}
+   },
+   {
+    "time": "2026-01-01T01:11:00Z",
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   },
+   {
+    "_count": 1
+   }
+  ]
  }
 ]

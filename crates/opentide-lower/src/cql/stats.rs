@@ -36,15 +36,15 @@ const SEVERAL: [&str; 6] = ["sort", "head", "tail", "table", "groupBy", "top"];
 /// The aggregates of one grouping.
 #[derive(Default)]
 pub(super) struct Folds {
-    aggs: Vec<Aggregate>,
+    pub(super) aggs: Vec<Aggregate>,
     /// Columns made from the aggregates.
-    after: Vec<(String, Term)>,
+    pub(super) after: Vec<(String, Term)>,
     /// Columns that only those read.
-    scratch: Vec<String>,
+    pub(super) scratch: Vec<String>,
     /// The columns the grouping gives, and whether each holds a number.
-    columns: Vec<(String, bool)>,
+    pub(super) columns: Vec<(String, bool)>,
     /// Those every row of it has: counts.
-    always: Vec<String>,
+    pub(super) always: Vec<String>,
     /// Whether anything but `min` and `max` is in it.
     counts: bool,
     /// The spans of time a `bucket()` groups by.
@@ -192,12 +192,29 @@ impl Lowerer<'_> {
     }
 
     pub(super) fn group_by(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if call.only(&["field", "function", "limit"])
+            && let Some(limit) = self.group_limit(call)
+            && self.grouped_sequence(call, flow, at, limit)
+        {
+            return;
+        }
         let mut keys = Vec::new();
         let mut folds = Folds::default();
         match self.grouping(call, &flow.cols, &mut keys, &mut folds) {
             Some(limit) => self.grouped(flow, at, keys, Some(limit), folds),
             None => self.box_call(call, flow, at),
         }
+    }
+
+    /// How many groups a `groupBy()` keeps.
+    fn group_limit(&self, call: &Call) -> Option<Limit<u32>> {
+        Some(match call.get("limit") {
+            None => Limit::by(From::Default, GROUPS.0),
+            Some(limit) => match limit.literal(self.query)?.as_str() {
+                "max" => Limit::stated(GROUPS.1),
+                n => Limit::stated(n.parse().ok()?),
+            },
+        })
     }
 
     /// The keys and aggregates of a `groupBy()`, one inside another adding its
@@ -215,13 +232,7 @@ impl Lowerer<'_> {
         for field in call.all("field") {
             keys.push(field.literal(self.query)?);
         }
-        let limit = match call.get("limit") {
-            None => Limit::by(From::Default, GROUPS.0),
-            Some(limit) => match limit.literal(self.query)?.as_str() {
-                "max" => Limit::stated(GROUPS.1),
-                n => Limit::stated(n.parse().ok()?),
-            },
-        };
+        let limit = self.group_limit(call)?;
         let from = Source { cols, only: None };
         let Some(function) = call.get("function") else {
             let count = self.at(Aggregate::new("_count", Agg::Rows), call.at);
@@ -736,6 +747,14 @@ impl Lowerer<'_> {
         }
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
+        }
+        if spans {
+            // The spans come in the order of time.
+            flow.cols.sorted = vec![super::transform::SortKey {
+                column: "_bucket".to_owned(),
+                descending: false,
+                number: true,
+            }];
         }
         flow.cols.present = folds.always.into_iter().collect();
         flow.aggregated = true;

@@ -17,6 +17,7 @@ mod expr;
 mod filter;
 mod format;
 mod join;
+mod sequences;
 mod stats;
 mod text;
 mod transform;

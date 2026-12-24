@@ -105,6 +105,8 @@ impl Lowerer<'_> {
             "top" => self.top(call, flow, at),
             "bucket" | "timeChart" => self.bucket(call, flow, at),
             "head" | "tail" => self.ends(call, flow, at),
+            "accumulate" | "neighbor" | "partition" | "session" | "slidingTimeWindow"
+            | "slidingWindow" => self.sequence_step(call, flow, at),
             "sort" => self.sort(call, flow, at),
             "table" => self.table(call, flow, at),
             "rename" => self.rename(call, flow, at),

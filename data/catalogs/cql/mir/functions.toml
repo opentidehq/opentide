@@ -7,7 +7,7 @@ language = "cql"
 [[row]]
 of = "function"
 names = ["accumulate"]
-box = { why = "unsupported" }
+code = "each row with the aggregates of the rows up to it, or before it, in the order an aggregate left. A box with `current=exclude` and an aggregate for which no page shows what no event gives"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-accumulate.html"
 
@@ -777,7 +777,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-min.htm
 [[row]]
 of = "function"
 names = ["neighbor"]
-box = { why = "unsupported" }
+code = "the fields of the row `distance` before, or after, as `prefix.field`"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-neighbor.html"
 
@@ -882,7 +882,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-parsexm
 [[row]]
 of = "function"
 names = ["partition"]
-box = { why = "unsupported" }
+code = "the rows numbered by how many before them, or up to them, meet `condition`, then grouped by that number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-partition.html"
 
@@ -1026,6 +1026,7 @@ code = "a semi join with the keys of each `where` subquery; a bound for its fals
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html"
 
+# `memlimit` cuts a series at 1 KiB by default, and no page says what is left of it, nor whether an event without the fields counts for `_duration`.
 [[row]]
 of = "function"
 names = ["series"]
@@ -1036,7 +1037,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-series.
 [[row]]
 of = "function"
 names = ["session"]
-box = { why = "unsupported" }
+code = "the events numbered by how many gaps longer than `maxpause` come before them, then grouped by that number. The page says that events of a session are no further apart; one sample splits at 14 minutes with a pause of 15"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-session.html"
 
@@ -1064,14 +1065,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-shannon
 [[row]]
 of = "function"
 names = ["slidingTimeWindow"]
-box = { why = "unsupported" }
+code = "each row with the aggregates of the rows less than `span` before it. A box where the rows are not sorted by that time, which the vendor calls an error"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-slidingtimewindow.html"
 
 [[row]]
 of = "function"
 names = ["slidingWindow"]
-box = { why = "unsupported" }
+code = "each row with the aggregates of the last `events` rows, with it or before it. A box as for accumulate()"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-slidingwindow.html"
 

@@ -233,7 +233,7 @@ impl Lowerer<'_> {
     }
 
     /// The order an earlier stage left, or the events' own by time.
-    fn order_of(&mut self, flow: &Flow, at: ByteSpan, reverse: bool) -> Order {
+    pub(super) fn order_of(&mut self, flow: &Flow, at: ByteSpan, reverse: bool) -> Order {
         let keys = flow.cols.sorted.clone();
         let mut order = Vec::new();
         for key in keys {
