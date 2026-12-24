@@ -59,6 +59,7 @@ The standard library only.
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import math
@@ -1588,8 +1589,8 @@ def render_issue(
 ) -> tuple[str, str]:
     """The title and body of the issue for one group's survivors.
 
-    The body holds every survivor's key in one marker; past about half the
-    limit (some 1,700 keys) the rest are left out, and said to be.
+    The body holds the key of each survivor it lists, in one marker. Those past `limit` are
+    counted, not listed, and stay unreported (`shown_keys`).
     """
     count = len(group.mutants)
     plural = "s" if count != 1 else ""
@@ -1619,43 +1620,40 @@ def render_issue(
     )
     if wording is not None:
         intro, advice = wording.intro(group, count, context), wording.advice
-    lines = [
-        intro,
-        "",
-        advice,
-        "",
-        "| Mutant | Line | Package |",
-        "|---|---|---|",
-    ]
-    lines += [_row(m, context["repo"], context["head"], context["server"]) for m in group.mutants]
-    files = sorted({m.file for m in group.mutants})
-    packages = sorted({m.package for m in group.mutants})
-    reproduce = " ".join(f"-p {p}" for p in packages) + " " + " ".join(f"-f {f}" for f in files)
-    command = f"cargo mutants --in-place {reproduce}"
-    if wording is not None:
-        command = wording.reproduce(group)
-    lines += ["", "Run them again:", "", _fenced(command, "sh")]
-    survivor_keys = list(dict.fromkeys(new_keys[m.name] for m in group.mutants))
-    room = (limit // 2) // 17
-    kept = survivor_keys[:room]
     marker = wording.marker if wording is not None else "mutants-keys"
-    tail = f"\n\n<!-- {marker}: {' '.join(kept)} -->\n"
-    if len(kept) < len(survivor_keys):
-        tail = (
-            f"\n\n({len(survivor_keys) - len(kept)} of the keys did not fit: those survivors "
-            "can be filed again if their lines change.)" + tail
+
+    def body_of(shown: Sequence[Mutant]) -> str:
+        """The body with these survivors' rows and keys, and no other's."""
+        rows = [_row(m, context["repo"], context["head"], context["server"]) for m in shown]
+        part = Group(group.title, group.reference, list(shown))
+        files, packages = sorted({m.file for m in shown}), sorted({m.package for m in shown})
+        command = "cargo mutants --in-place " + " ".join(
+            [*(f"-p {p}" for p in packages), *(f"-f {f}" for f in files)]
         )
-    body = "\n".join(lines)
-    diffs = [_fenced(m.diff.strip(), "diff") for m in group.mutants if m.diff.strip()]
+        if wording is not None:
+            command = wording.reproduce(part)
+        lines = [intro, "", advice, "", "| Mutant | Line | Package |", "|---|---|---|", *rows]
+        if len(shown) < count:
+            lines += ["", f"(The first {len(shown)} of {count}: the others do not fit. No issue "
+                      "holds them, so the next run that finds them files them.)"]  # fmt: skip
+        lines += ["", "Run them again:", "", _fenced(command, "sh")]
+        held = " ".join(dict.fromkeys(new_keys[m.name] for m in shown))
+        return "\n".join(lines) + f"\n\n<!-- {marker}: {held} -->\n"
+
+    # A key says "reported": only a survivor whose row the issue shows has one.
+    fits = bisect.bisect_right(
+        range(1, count + 1), limit, key=lambda n: len(body_of(group.mutants[:n]))
+    )
+    shown = group.mutants[:fits]
+    body = body_of(shown)
+    diffs = [_fenced(m.diff.strip(), "diff") for m in shown if m.diff.strip()]
     if diffs:
         details = "\n\n<details><summary>The mutants' diffs</summary>\n\n" + "\n\n".join(diffs)
         details += "\n\n</details>"
-        if len(body) + len(details) + len(tail) <= limit:
-            body += details
-    if len(body) + len(tail) > limit:
-        note = "\n\n(The list is cut short: the run's summary and artifacts hold all of them.)"
-        body = body[: limit - len(tail) - len(note)].rsplit("\n", 1)[0] + note
-    return title, body + tail
+        if len(body) + len(details) <= limit:
+            text, tail = body.rsplit("\n\n<!-- ", 1)
+            body = f"{text}{details}\n\n<!-- {tail}"
+    return title, body
 
 
 def _spec_title(group: Group, count: int) -> str:
@@ -1719,6 +1717,11 @@ def ensure_label(
         payload = {"name": label, "color": "5319E7", "description": description}
         run_gh("api", "-X", "POST", f"repos/{repo}/labels", "--input", "-",
                stdin=json.dumps(payload))  # fmt: skip
+
+
+def shown_keys(body: str, marker: re.Pattern[str]) -> set[str]:
+    """The keys an issue's body holds: the survivors it lists."""
+    return {key for held in marker.findall(body) for key in held.split()}
 
 
 def file_issue(
@@ -1854,6 +1857,8 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
     lines += shard_times(shards, args.plan / SHARDS_FILE)
     lines += flaky_baselines(sorted({n for s in shards for n in s.flaky}), run_gh, repo, run_url,
                              args.file_issues, args.known)  # fmt: skip
+    #: The files with a survivor no issue has room for: the next night finds it again.
+    cramped: set[str] = set()
     survivors = [m for m in listed if outcomes.get(m.name) == "missed"]
     if survivors and base:
         metadata = json.loads(
@@ -1896,6 +1901,8 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
                 title, body = render_issue(
                     group, all_keys, context, wording=None if kind is TESTS else SPEC_WORDING
                 )
+                shown = shown_keys(body, kind.pattern)
+                cramped |= {m.file for m in group.mutants if all_keys[m.name] not in shown}
                 if args.file_issues:
                     url = file_issue(run_gh, repo, title, body)
                     lines.append(f"- [{title}]({url})")
@@ -1909,6 +1916,10 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
                         )
         for mutant in gated:
             lines.append(f"- left out by a `cfg`: `{mutant.name}`")
+    if cramped:
+        lines.append(f"\nThe issues have no room for every survivor: {len(cramped)} file(s) with "
+                     "one left out are tested again the next night.")  # fmt: skip
+        pending |= {file: bases.get(file, base) for file in cramped}
     # Last: a night whose issues GitHub refused leaves no state, and the next one tests it again.
     if len(missing) < len(shards) or not shards:
         args.state_dir.mkdir(parents=True, exist_ok=True)

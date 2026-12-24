@@ -1234,29 +1234,40 @@ def test_groups_past_the_cap_fold_into_one() -> None:
 CONTEXT = {"run_url": "u", "window": "a..b", "repo": "o/r", "head": "h", "server": "s"}
 
 
-def test_a_long_issue_stays_within_the_limit_and_keeps_every_key() -> None:
+def test_a_long_issue_holds_the_keys_of_the_survivors_it_lists_and_no_other() -> None:
+    """A key in a hidden marker says "reported": of #2872's 636 survivors, 195 had a row."""
     mutants = [
-        nm.Mutant.from_json(entry("src/a.rs", line, f"replace x with {line} in f"))
-        for line in range(1, 400)
+        nm.Mutant.from_json(entry(f"src/m{n % 50}.rs", n, f"replace x with {n} in f"))
+        for n in range(1, 1001)
     ]
+    keys = nm.keys(mutants)
     group = nm.Group(title="t", reference="#1", mutants=mutants)
-    title, body = nm.render_issue(group, nm.keys(mutants), CONTEXT, limit=20_000)
-    assert len(body) <= 20_000 and "cut short" in body
-    assert len(nm.KEY_MARKER.findall(body)[0].split()) == len(mutants)
-    assert title == "Mutation testing: 399 survivors in #1's code"
+    title, body = nm.render_issue(group, keys, CONTEXT, limit=20_000)
+    assert 19_000 < len(body) <= 20_000
+    rows = [m for m in mutants if f"`{m.description}`" in body]
+    assert 50 < len(rows) < len(mutants)
+    assert nm.shown_keys(body, nm.KEY_MARKER) == {keys[m.name] for m in rows}
+    assert f"(The first {len(rows)} of 1000:" in body
+    assert title == "Mutation testing: 1000 survivors in #1's code"
+    few = nm.Group(title="t", reference="#1", mutants=mutants[:3])
+    _, body = nm.render_issue(few, keys, CONTEXT)
+    assert "The first" not in body and len(nm.shown_keys(body, nm.KEY_MARKER)) == 3
 
 
-def test_an_issue_with_more_keys_than_fit_keeps_what_fits() -> None:
-    """The broken-run case: thousands of survivors still make one issue GitHub accepts."""
-    mutants = [
-        nm.Mutant.from_json(entry(f"src/m{line % 50}.rs", line, f"replace x with {line} in f"))
-        for line in range(1, 5001)
-    ]
-    group = nm.Group(title="", reference="a..b", mutants=mutants)
-    _, body = nm.render_issue(group, nm.keys(mutants), CONTEXT)
-    assert len(body) <= 60_000
-    kept = nm.KEY_MARKER.findall(body)[0].split()
-    assert 1_000 < len(kept) < len(mutants) and "of the keys did not fit" in body
+def test_a_survivor_the_issue_has_no_room_for_comes_back_the_next_night(
+    night: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next night's diff starts at this head: only a carried file is tested again."""
+    args = night["args"]
+    finished = {"src/lib.rs": [entry("src/lib.rs", 2, "replace == with != in a")["name"]]}
+    (args.plan / nm.PLANNED_FILE).write_text(json.dumps(finished), encoding="utf-8")
+    report(night)
+    state = args.state_dir / "state.json"
+    assert json.loads(state.read_text(encoding="utf-8"))["pending"] == {}
+    render = nm.render_issue
+    monkeypatch.setattr(nm, "render_issue", lambda *a, **k: render(*a, **k, limit=0))
+    report(night, FakeGh(issues=night["known"]))
+    assert json.loads(state.read_text(encoding="utf-8"))["pending"] == {"src/lib.rs": args.base}
 
 
 def test_a_diff_with_backticks_cannot_close_its_fence() -> None:

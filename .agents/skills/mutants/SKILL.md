@@ -152,7 +152,8 @@ the full contract. In short:
    (file, function and description, not the line) and is grouped by the pull request that wrote its
    line (`git blame`). The report files one issue labelled `mutants` per PR, at most ten a night,
    plus one "N more changes" issue. A key that any issue already holds, open or closed, is never
-   filed again.
+   filed again. An issue holds the keys of the rows it lists (about 200 fit): the next night tests
+   the files of the others again.
 4. **A file is carried until a night finishes it**, for 7 days: one that did not fit, one the box did
    not finish, or one whose shard failed (a build error, or a runner that died). The base moves on,
    unless no shard reported: then the next night tests the whole window again.
