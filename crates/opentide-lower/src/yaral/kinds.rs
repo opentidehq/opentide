@@ -9,9 +9,10 @@ use opentide_mir::Kind;
 use opentide_yaral::ast::{Expr, FieldRef, FunctionCall};
 
 use super::Lowering;
+use super::aggs::AGGREGATES;
 use super::expr::unparen;
 use super::fields::{self, Source, Zero};
-use super::funcs::{AGGREGATES, arguments, call_name, string_of};
+use super::funcs::{arguments, call_name, string_of};
 use super::query::bare_variable;
 use crate::form::{Choice, Json, Term, copy, under};
 use crate::words::Case;

@@ -166,8 +166,12 @@ impl Lowering<'_, '_> {
                 );
                 continue;
             };
-            let (Some(name), Some(value)) = (c.left().as_ref().and_then(bare_variable), c.right())
-            else {
+            let assigns = c.op().is_some_and(|op| op.text() == "=");
+            let (Some(name), Some(value), true) = (
+                c.left().as_ref().and_then(bare_variable),
+                c.right(),
+                assigns,
+            ) else {
                 let at = span(statement.syntax());
                 self.session.stage(at);
                 self.session.leave_out(
@@ -181,7 +185,7 @@ impl Lowering<'_, '_> {
             let at = span(statement.syntax());
             let place = self.session.place(at);
             if aggregating && Self::aggregates_in(&value) {
-                let bare = matches!(unparen(value.clone()), Expr::FunctionCall(ref f) if super::funcs::AGGREGATES.contains(&call_name(f).as_str()));
+                let bare = matches!(unparen(value.clone()), Expr::FunctionCall(ref f) if super::aggs::AGGREGATES.contains(&call_name(f).as_str()));
                 self.aggregating = Some(Vec::new());
                 let term = self.value(&value, Ctx::Grouped, 0);
                 let mut made = self.aggregating.take().unwrap_or_default();

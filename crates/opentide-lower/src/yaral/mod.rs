@@ -9,6 +9,7 @@
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
 //! of it is what `crate::seal` lets through
 
+mod aggs;
 mod clauses;
 mod compare;
 mod exists;
@@ -18,7 +19,9 @@ mod funcs;
 mod kinds;
 mod plans;
 mod query;
+mod setup;
 mod shape;
+mod tail;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -97,6 +100,8 @@ pub(super) struct Lowering<'a, 'q> {
     defined: BTreeMap<String, Typed>,
     /// The inputs a detection may have no event of.
     optional: BTreeSet<usize>,
+    /// What `setup` does to the graph that an input reads.
+    setup: Vec<(usize, ast::GraphOperation)>,
     /// Whether the result has a row for each event, with its outcomes, and no
     /// groups.
     rows: bool,
@@ -129,6 +134,7 @@ impl<'a, 'q> Lowering<'a, 'q> {
             defined: BTreeMap::new(),
             stages,
             optional: BTreeSet::new(),
+            setup: Vec::new(),
             rows: false,
             keys: BTreeSet::new(),
             aggregating: None,

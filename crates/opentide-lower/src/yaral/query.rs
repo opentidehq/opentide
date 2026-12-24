@@ -36,7 +36,7 @@ pub(super) struct Parts {
     pub(super) limit: Vec<(ByteSpan, ast::LimitSection)>,
     pub(super) select: Vec<(ByteSpan, Vec<Expr>)>,
     pub(super) unselect: Vec<(ByteSpan, Vec<Expr>)>,
-    pub(super) setup: Vec<ByteSpan>,
+    pub(super) setup: Vec<ast::SetupSection>,
 }
 
 impl Parts {
@@ -118,7 +118,7 @@ impl Parts {
             ast::Section::LimitSection(s) => self.limit.push((at, s)),
             ast::Section::SelectSection(s) => self.select.push((at, s.exprs().collect())),
             ast::Section::UnselectSection(s) => self.unselect.push((at, s.exprs().collect())),
-            ast::Section::SetupSection(_) => self.setup.push(at),
+            ast::Section::SetupSection(s) => self.setup.push(s),
         }
     }
 }
@@ -393,6 +393,7 @@ pub(super) struct Stage {
 /// what a later stage has to know of it.
 pub(super) fn assemble(l: &mut Lowering<'_, '_>, parts: &Parts) -> (Plan, Stage) {
     l.scan(parts);
+    l.read_setup(parts);
     let match_names = l.match_names(parts);
     for statement in &parts.outcome {
         if let ast::Statement::Expr(Expr::Comparison(c)) = statement

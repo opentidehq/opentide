@@ -5,46 +5,21 @@
 //! of it is what `crate::seal` lets through
 
 use opentide_core::ByteSpan;
-use opentide_parse::ast::AstNode;
-use opentide_yaral::ast::{self, Expr};
 
-use super::clauses::written_of;
 use super::exists::ROW;
-use super::expr::unparen;
 use super::fields::{self, Source};
 use super::funcs::duration;
 use super::query::{Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind};
 use super::shape::{INPUTS, TALL, filtered, height, mapped, too_tall};
-use super::{Ctx, Lowering, Placeholder, span};
+use super::tail::is_true;
+use super::{Ctx, Lowering, Placeholder};
 use crate::form::{
     Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan,
     Predicate, Term, Why,
 };
-use crate::words::{BoxRows, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth};
-
-/// A literal `true` of an option.
-pub(super) fn is_true(value: &ast::SettingValue) -> bool {
-    value
-        .syntax()
-        .text()
-        .to_string()
-        .eq_ignore_ascii_case("true")
-}
+use crate::words::{BoxRows, JoinKind, MissingKey, OnEmpty, Truth};
 
 impl Lowering<'_, '_> {
-    pub(super) fn option(&self, parts: &Parts, name: &str) -> Option<ast::SettingValue> {
-        parts
-            .options
-            .iter()
-            .filter(|o| {
-                o.option_key()
-                    .and_then(|k| k.ident_token())
-                    .is_some_and(|t| t.text().eq_ignore_ascii_case(name))
-            })
-            .filter_map(ast::OptionEntry::value)
-            .next_back()
-    }
-
     /// The zero value filters of the match variables.
     pub(super) fn zero_filters(&mut self, parts: &Parts, events: &mut Events) {
         if self.search {
@@ -297,7 +272,7 @@ impl Lowering<'_, '_> {
                         columns.push(name.to_owned());
                     }
                 }
-                Plan::reference("graph", columns)
+                self.graph(input, columns, at)
             }
             Source::Table(table) => Plan::reference(table, one.table.iter().cloned().collect()),
             Source::Stage(stage) => Plan::named(&format!("stage::{stage}")),
@@ -677,6 +652,11 @@ impl Lowering<'_, '_> {
             );
             return Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[]);
         }
+        if parts.matched.len() > 1 {
+            let of = vec![Argument::Of(Term::text("several `match` sections"))];
+            let of = Boxed::new("yaral.match", Why::Unsupported, of);
+            return Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[]);
+        }
         if self.inputs.len() > INPUTS {
             return too_tall(at);
         }
@@ -825,129 +805,6 @@ impl Lowering<'_, '_> {
                 keys.push(("window_end".to_owned(), end));
             }
         }
-    }
-
-    /// `dedup`, `order`, `limit`, `select`, `export`, `setup` and suppression.
-    pub(super) fn tail(&mut self, parts: &Parts, mut plan: Plan, grouped: bool) -> Plan {
-        let ctx = if grouped { Ctx::Grouped } else { Ctx::Above };
-        for (at, section) in &parts.dedup {
-            let exprs: Vec<Expr> = section.exprs().collect();
-            let per: Vec<Term> = exprs.iter().map(|e| self.value(e, ctx, 0)).collect();
-            if per.is_empty() {
-                continue;
-            }
-            self.session.stage(*at);
-            let at = self.session.place(*at);
-            plan = plan
-                .keep(
-                    Limit::stated(1),
-                    Keys::by(per, MissingKey::Same),
-                    Order::default(),
-                )
-                .at(at, &[]);
-        }
-        self.sorted(parts, plan, ctx)
-    }
-
-    /// `order` and `limit`, then what is left of the tail.
-    fn sorted(&mut self, parts: &Parts, mut plan: Plan, ctx: Ctx) -> Plan {
-        let mut order = Vec::new();
-        for (at, section) in &parts.order {
-            for item in section.order_items() {
-                let Some(value) = item.value() else { continue };
-                let term = self.value(&value, ctx, 0);
-                let down = item
-                    .direction()
-                    .is_some_and(|t| t.text().eq_ignore_ascii_case("desc"));
-                let dir = if down { Dir::Desc } else { Dir::Asc };
-                order.push((term, Choice::of(dir), Choice::of(Place::Last)));
-            }
-            if parts.limit.is_empty() {
-                self.session.stage(*at);
-                self.session
-                    .leave_out(*at, "a sort that nothing cuts changes no row");
-            }
-        }
-        for (at, section) in &parts.limit {
-            let Some(n) = section
-                .integer_token()
-                .and_then(|t| t.text().parse::<u32>().ok())
-            else {
-                continue;
-            };
-            self.session.stage(*at);
-            let at = self.session.place(*at);
-            let sort = Order(std::mem::take(&mut order));
-            plan = plan.keep(Limit::stated(n), Keys::None, sort).at(at, &[]);
-        }
-        for (at, exprs) in &parts.select {
-            let set: Vec<(String, Term)> = exprs
-                .iter()
-                .map(|e| (column_name(e), self.value(e, ctx, 0)))
-                .collect();
-            let names = set.iter().map(|(n, _)| n.clone()).collect();
-            self.session.stage(*at);
-            let at = self.session.place(*at);
-            plan = plan.project(set, names).at(at, &[]);
-        }
-        for (at, exprs) in &parts.unselect {
-            let names = exprs.iter().map(column_name).collect();
-            self.session.stage(*at);
-            let at = self.session.place(*at);
-            plan = plan.without(names).at(at, &[]);
-        }
-        for (at, section) in &parts.export {
-            for statement in section.statements() {
-                let ast::Statement::Expr(Expr::TableCall(call)) = statement else {
-                    continue;
-                };
-                let Some(table) = call.table().and_then(|t| t.reference_list_token()) else {
-                    continue;
-                };
-                self.session.stage(*at);
-                let at = self.session.place(*at);
-                plan = plan.write(table.text().trim_start_matches('%')).at(at, &[]);
-            }
-        }
-        if let Some(value) = self.option(parts, "suppression_window") {
-            let at = span(value.syntax());
-            self.session.stage(at);
-            let at = self.session.place(at);
-            let of = Boxed::new(
-                "options.suppression_window",
-                Why::Unsupported,
-                vec![Argument::Of(
-                    Term::text(&value.syntax().text().to_string()).at(at, &[]),
-                )],
-            );
-            plan = Plan::boxed(of, vec![plan], BoxRows::Some)
-                .sets(Vec::new())
-                .at(at, &[]);
-        }
-        for at in &parts.setup {
-            self.session.stage(*at);
-            let at = self.session.place(*at);
-            let of = Boxed::new(
-                "setup",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text("graph operations").at(at, &[]))],
-            );
-            plan = Plan::boxed(of, vec![plan], BoxRows::Any).at(at, &[]);
-        }
-        plan
-    }
-}
-
-/// The column `select` and `unselect` name.
-pub(super) fn column_name(expr: &Expr) -> String {
-    match unparen(expr.clone()) {
-        Expr::UdmField(_) | Expr::BareField(_) => written_of(&unparen(expr.clone())),
-        other => other
-            .syntax()
-            .text()
-            .to_string()
-            .trim_start_matches('$')
-            .to_owned(),
     }
 }
 

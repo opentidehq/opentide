@@ -4505,30 +4505,6 @@
   ]
  },
  {
-  "name": "export writes and changes no row",
-  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $host = $e.principal.hostname\n  match:\n    $host by 1h\n  condition:\n    $e\n  export:\n    %seen.write_row(host: $host)\n}",
-  "covers": [
-   "section::export"
-  ],
-  "says": "hand",
-  "source": "By hand: a row that is written to a table is still a detection.",
-  "events": [
-   {
-    "fields": {
-     "metadata.event_type": "A",
-     "principal.hostname": "x"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "host": "x",
-    "window_start": "2026-01-01T00:00:00Z",
-    "window_end": "2026-01-01T01:00:00Z"
-   }
-  ]
- },
- {
   "name": "the bounds of a window",
   "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $host = $e.principal.hostname\n  match:\n    $host by 1h\n  outcome:\n    $n = count($e.metadata.id)\n    $until = window_end\n  condition:\n    $n = 1 and window_start > \"2026-01-01T00:30:00Z\"\n}",
   "covers": [
@@ -6158,6 +6134,175 @@
   ],
   "ids": [
    "a"
+  ]
+ },
+ {
+  "name": "in a column of a data table may be of networks",
+  "query": "rule r {\n  events:\n    $e.principal.ip in %t.net\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::in %list"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "10.1.2.3"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "11.1.2.3"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "net": "10.0.0.0/8"
+     }
+    ]
+   },
+   "open": {
+    "yaral:column_type": 1
+   }
+  }
+ },
+ {
+  "name": "in a column of a data table may be of texts",
+  "query": "rule r {\n  events:\n    $e.principal.ip in %t.net\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "10.1.2.3"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "11.1.2.3"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "net": "11.1.2.3"
+     }
+    ]
+   },
+   "open": {
+    "yaral:column_type": 0
+   }
+  }
+ },
+ {
+  "name": "an entity that a table takes out of the graph",
+  "query": "rule r {\n  setup:\n    graph_exclude ($g1.graph.entity.ip = %example_table.ip)\n  events:\n    $e.metadata.event_type = \"NETWORK_CONNECTION\"\n    $e.target.ip = $iocip\n    $g1.graph.entity.ip = $iocip\n  match:\n    $iocip by 1h\n  condition:\n    $e and $g1\n}",
+  "covers": [
+   "setup::graph_exclude",
+   "section::setup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "NETWORK_CONNECTION",
+     "target.ip": [
+      "10.1.1.4"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "NETWORK_CONNECTION",
+     "target.ip": [
+      "10.1.1.5"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "iocip": "10.1.1.5",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.1.1.4"
+      ],
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     },
+     {
+      "entity.hostname": "www01",
+      "entity.ip": [
+       "10.1.1.5"
+      ],
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ],
+    "example_table": [
+     {
+      "ip": "10.1.1.4"
+     },
+     {
+      "ip": "10.1.1.6"
+     },
+     {
+      "ip": "10.1.1.7"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "export writes and changes no row",
+  "query": "metadata.event_type = \"A\"\nexport:\n  %out.write_row(user: principal.hostname)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "metadata.event_type": "A",
+    "principal.hostname": "x"
+   }
   ]
  }
 ]

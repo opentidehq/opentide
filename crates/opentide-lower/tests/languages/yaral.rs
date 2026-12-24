@@ -59,6 +59,10 @@ const OTHERS: &[(&str, &[&str])] = &[
             "cross join",
         ],
     ),
+    (
+        "setup",
+        &["graph_exclude", "graph_append", "graph_override"],
+    ),
     ("option", &["allow_zero_values", "suppression_window"]),
 ];
 

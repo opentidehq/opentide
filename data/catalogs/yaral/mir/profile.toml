@@ -97,6 +97,10 @@ name = "absent_shared"
 reason = "No page says whether `#x` counts a value that only some of the events that share the variable have."
 
 [[open]]
+name = "column_type"
+reason = "`in` tests a column of a data table for equality, or as networks or patterns where the table gives the column that type, which the query does not say."
+
+[[open]]
 name = "empty_search"
 reason = "No page says whether a search that aggregates over no events gives a row."
 
@@ -191,9 +195,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 [[row]]
 of = "operator"
 names = ["in %list", "in regex %list", "in cidr %list"]
-code = "A semi-join with the reference list, on equality, a pattern or a network."
+code = "A semi-join with the reference list, on equality, a pattern or a network. Of a data table's column without `regex` or `cidr`, which of them is open."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax; https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables; https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax; https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
 [[row]]
 of = "operator"
@@ -342,9 +346,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax"
 [[row]]
 of = "section"
 names = ["export"]
-code = "A `write` to the table."
-status = "open"
-source = "No page read for this profile describes `export`; the parser reads `write_row` calls."
+code = "A `write` to the table, with the values it writes in columns of the table's names. That a row replaces the one with its key is not in the module."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"
 
 [[row]]
 of = "section"
@@ -381,11 +385,25 @@ code = "Stages are named plans that later variables read; a cross join is a join
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral"
 
-# The graph operations of `setup` change the entities a rule reads, which is
-# not lowered.
 [[row]]
 of = "section"
 names = ["setup"]
+code = "What each operation does to the entity graph, below the variable that reads it."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"
+
+[[row]]
+of = "setup"
+names = ["graph_exclude"]
+code = "An `anti` join of the graph with the table."
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"
+
+# Both put rows of the table into the graph, under the fields that the table's
+# own settings map its columns to, which the query does not have.
+[[row]]
+of = "setup"
+names = ["graph_append", "graph_override"]
 box = { why = "unsupported" }
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"
