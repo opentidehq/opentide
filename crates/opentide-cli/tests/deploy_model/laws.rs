@@ -396,8 +396,14 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
             let half_made_went = held.any(|copy| {
                 copy.marker.is_none() && find(&ran.after[tenant.host], &copy.id).is_none()
             });
+            // Two names of one tenant each retire the rule: the second finds
+            // gone what the first says it deleted.
+            let mut told_of_it = rows.clone();
+            let deleted = told_of_it.any(|row| row.action == "delete" && row.status == "deployed");
+            let found_gone = |row: &Row| row.status == "skipped" && deleted && after.is_empty();
             let lie = rows.find(|row| {
-                !(is_true(row, &before, &after) || (row.action == "delete" && half_made_went))
+                let deletes = row.action == "delete" && (half_made_went || found_gone(row));
+                !(deletes || is_true(row, &before, &after))
             });
             require!(
                 told && lie.is_none(),
