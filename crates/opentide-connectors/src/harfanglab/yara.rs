@@ -420,6 +420,21 @@ pub(super) enum Marked {
     Files(Vec<String>),
 }
 
+impl Marked {
+    /// The same answer without the files *named* says are known by their own ids.
+    pub(super) fn besides(self, named: impl Fn(&str) -> bool) -> Self {
+        let Self::Files(mut ids) = self else {
+            return self;
+        };
+        ids.retain(|id| !named(id));
+        if ids.is_empty() {
+            Self::None
+        } else {
+            Self::Files(ids)
+        }
+    }
+}
+
 /// The files of *source* that carry the marker *uuid*, as a fresh complete listing shows them
 /// ([`Marked`]); a tenant with no YARA source has none.
 ///

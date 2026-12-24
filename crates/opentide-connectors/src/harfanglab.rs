@@ -1548,12 +1548,13 @@ impl Deployer for HarfangLab {
     /// it, and found by its marker when the request has none ([`DeployRequest::adopt`]) or the
     /// recorded one is gone ([`yara`]).
     ///
-    /// After a YARA write that is not a delete, one read of the Sigma rule of the same uuid
+    /// After a YARA write or delete, one read of the Sigma rule of the same uuid
     /// ([`Client::leftover_sigma_rule`]): a change of kind leaves the Sigma rule live, so the
     /// tenant's own is the warning [`RULE_LEFTOVER`] and another source's an event of that
-    /// name. It never fails the rule and never deletes (harfanglab-1.0 1.20, #4224).
+    /// name. It never fails the rule and never deletes (harfanglab-1.0 1.20, #4224). A rule
+    /// retired in the merge that changed its kind leaves that Sigma rule too (#4894).
     ///
-    /// After a Sigma write that is not a delete, the run's complete YARA listing, when there is
+    /// After a Sigma write or delete, the run's complete YARA listing, when there is
     /// one, names the files that carry the rule's marker ([`leftover_yara::report`]). It never
     /// lists, never fails the rule and never deletes (harfanglab-1.0 1.23, #4369).
     fn deploy<'a>(
@@ -1565,20 +1566,30 @@ impl Deployer for HarfangLab {
             let client = Client::new(cx);
             let (kind, rule) = read_request(request)?;
             if kind == Kind::Yara {
-                let mut done = yara::deploy(cx, request, &rule).await?;
-                // A disable with no file to write to sent nothing and failed
-                // above ([`yara`]), so every other write than a delete is one.
-                if request.operation != Operation::Delete {
-                    let uuid = request.uuid.as_deref().unwrap_or(&request.rule_id);
-                    leftover_sigma(cx, uuid, &mut done).await;
-                }
-                return Ok(done);
+                let uuid = request.uuid.as_deref().unwrap_or(&request.rule_id);
+                return match yara::deploy(cx, request, &rule).await {
+                    Ok(mut done) => {
+                        leftover_sigma(cx, uuid, &mut done).await;
+                        Ok(done)
+                    }
+                    // A rule retired before its file was ever sent finds no
+                    // file, and its Sigma rule may still run (#4894).
+                    Err(mut error)
+                        if request.operation == Operation::Delete
+                            && error.failure.code == crate::deploy::adopt::MISSING =>
+                    {
+                        let partial = error.partial.take();
+                        let mut done = partial
+                            .map_or_else(|| DeployOutcome::new(None, Operation::Delete), |p| *p);
+                        leftover_sigma(cx, uuid, &mut done).await;
+                        Err(error.with_partial(done))
+                    }
+                    Err(error) => Err(error),
+                };
             }
             // A delete of a rule the tenant does not hold deleted nothing:
             // the sender skips it ([`RULE_GONE`]), it is not a delete.
             let mut gone = false;
-            let mut warnings = Vec::new();
-            let mut left = Vec::new();
             if request.operation == Operation::Delete {
                 // A Sigma rule's id is the rule's uuid, the address opentide derives.
                 let id = request.rule_id.as_str();
@@ -1592,9 +1603,9 @@ impl Deployer for HarfangLab {
                 gone = !client.delete_rule(kind, permit).await?;
             } else {
                 client.put_sigma_rule(&request.rule_id, &rule).await?;
-                // A YARA file of this uuid in the run's listing (harfanglab-1.0 1.23, #4369).
-                (warnings, left) = leftover_yara::report(cx, request);
             }
+            // A YARA file of this uuid in the run's listing (harfanglab-1.0 1.23, #4369).
+            let (warnings, left) = leftover_yara::report(cx, request);
             let mut events = Vec::new();
             if gone {
                 events.push(crate::connector::DeployEvent::new(
@@ -1616,7 +1627,23 @@ impl Deployer for HarfangLab {
     }
 }
 
-/// Adds to *done* what one read of the Sigma rule of *uuid* says after a YARA write
+/// What the warning [`RULE_LEFTOVER`] says of a rule or file of the *old* kind after
+/// *operation* on the rule's *new* one.
+fn left_live(operation: Operation, old: &str, new: &str) -> String {
+    if operation == Operation::Delete {
+        format!(
+            "the rule is retired, and a change of kind left the old {old} live, where it still \
+             detects. Delete it on the tenant too; deploy never deletes it"
+        )
+    } else {
+        format!(
+            "a change of kind leaves the old {old} live. Delete it on the tenant if the {new} \
+             replaces it; deploy never deletes it"
+        )
+    }
+}
+
+/// Adds to *done* what one read of the Sigma rule of *uuid* says after a YARA write or delete
 /// ([`Client::leftover_sigma_rule`], harfanglab-1.0 1.20).
 async fn leftover_sigma(cx: TenantContext<'_>, uuid: &str, done: &mut DeployOutcome) {
     match Client::new(cx).leftover_sigma_rule(uuid).await {
@@ -1624,9 +1651,9 @@ async fn leftover_sigma(cx: TenantContext<'_>, uuid: &str, done: &mut DeployOutc
             RULE_LEFTOVER,
             format!(
                 "HarfangLab tenant {} still holds the Sigma rule {uuid}, of this YARA rule's \
-                 uuid: a change of kind leaves the old rule live. Delete it on the tenant if the \
-                 YARA file replaces it; opentide never deletes it",
-                cx.tenant.label.tenant
+                 uuid: {}",
+                cx.tenant.label.tenant,
+                left_live(done.operation, "rule", "YARA file")
             ),
         )),
         Some(Leftover::Foreign) => done

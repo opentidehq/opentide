@@ -2109,6 +2109,7 @@ pub struct StagedDelete {
     name: Option<String>,
     tuning: bool,
     production_yara: bool,
+    named_files: Vec<String>,
 }
 
 impl StagedDelete {
@@ -2122,6 +2123,7 @@ impl StagedDelete {
             name: None,
             tuning: false,
             production_yara: false,
+            named_files: Vec::new(),
         }
     }
 
@@ -2161,6 +2163,22 @@ impl StagedDelete {
     pub fn production_yara(mut self, deploys: bool) -> Self {
         self.production_yara = deploys;
         self
+    }
+
+    /// The same copy, of a rule whose YARA files under *ids* the deployment
+    /// state names by their own ids on the tenant (HarfangLab's, harfanglab-1.0
+    /// 1.45): none of them is what a value that is the rule's UUID stands for.
+    #[must_use]
+    pub fn named_files(mut self, ids: Vec<String>) -> Self {
+        self.named_files = ids;
+        self
+    }
+
+    /// Whether deployment state names the YARA file *id* by that id
+    /// ([`named_files`](Self::named_files)).
+    #[must_use]
+    pub fn names_file(&self, id: &str) -> bool {
+        self.named_files.iter().any(|named| named == id)
     }
 
     /// The platform's id of the copy (a derived platform's address).
