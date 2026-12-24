@@ -698,6 +698,11 @@ impl RetryPolicy {
         .contains(method)
     }
 
+    /// Whether *status* says the request may succeed if sent again.
+    pub fn is_transient(status: StatusCode) -> bool {
+        is_transient_status(status.as_u16())
+    }
+
     /// The wait before retry number *retry* (0 for the first):
     /// `base_delay * 2^retry`, at most [`MAX_BACKOFF`] ([`backoff_nanos`]).
     pub fn backoff(&self, retry: u32) -> Duration {
@@ -864,7 +869,7 @@ mod tests {
     fn exactly_five_statuses_are_transient() {
         for status in 100..600 {
             assert_eq!(
-                is_transient_status(status),
+                RetryPolicy::is_transient(StatusCode::from_u16(status).unwrap()),
                 matches!(status, 408 | 429 | 502 | 503 | 504),
                 "{status}"
             );
