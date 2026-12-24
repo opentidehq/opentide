@@ -234,6 +234,10 @@ stand) and no new dependency but `serde_json` and `tempfile`, already in the wor
   (a `switch` logs every case at every call; a hot `x == CONST` logs one constant with a new `x`
   each time) or the operand pair of any other; each gets 4 entries between clears. The worker prints
   how full the log was.
+- **Only a traced run is logged** (#4664). LibAFL reads the log of the tracing stage's run, one for
+  each turn of a corpus entry, so the hooks are off in every other run, and past the log's capacity
+  they return before they look the site up. On a 268 KB `datadog` text the hooks had been 40% of a
+  run's CPU time (0.79 s, 0.47 s without), and such texts were reported as timeouts nine times.
 - **Coverage is not deterministic.** The same 598 `kql` inputs covered 6,296, 6,298 and 6,302 edges in
   three fresh processes (a `HashMap`'s order, a thread's timing), so `cmin` reports the count of the
   kept inputs in the pass that chose them (equal to the first pass's, by construction) and the count

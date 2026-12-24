@@ -68,7 +68,8 @@ impl Fake {
         let here = dir.display();
         // `metadata` prints the workspace (and fails after printing it when `metadata-fails`
         // exists); `verus` logs its arguments and environment, writes a timing report under its
-        // `--target-dir` (every crate takes `seconds` seconds) and exits with `verus-status`.
+        // `--target-dir` (every crate takes `seconds` seconds), prints
+        // `verus-says` and exits with `verus-status`.
         write_executable(
             &dir.join("bin/cargo"),
             &format!(
@@ -85,6 +86,7 @@ impl Fake {
                    for a in \"$@\"; do [ \"$prev\" = --target-dir ] && target=$a; prev=$a; done\n\
                    mkdir -p \"$target/cargo-timings\"\n\
                    cp '{here}/report.html' \"$target/cargo-timings/cargo-timing.html\"\n\
+                   cat '{here}/verus-says' >&2 2>/dev/null\n\
                    exit \"$(cat '{here}/verus-status' 2>/dev/null || echo 0)\";;\n\
                  esac\n"
             ),
@@ -208,17 +210,56 @@ fn a_run_proves_the_selected_crates_on_the_pinned_rust_and_exits_0() {
     assert!(!printed.contains("past its budget"), "{printed}");
 }
 
+/// What `cargo verus focus` 0.2026.11.29 prints last for each way to fail, and the exit status
+/// that says whether it is a verdict on the crate (1) or none (2). The nightly's spec gaps count
+/// a verdict as a caught mutant.
 #[test]
-fn a_proof_that_fails_exits_1_and_says_so() {
+fn only_a_crate_verus_refuses_exits_1() {
+    let cases = [
+        (
+            "a proof that does not hold",
+            "error: could not compile `opentide-spec` (lib) due to 1 previous error",
+            1,
+        ),
+        (
+            "the same in colour, with warnings",
+            "\u{1b}[1m\u{1b}[91merror\u{1b}[0m: could not compile `opentide-spec` (lib) due to 2 previous errors; 1 warning emitted",
+            1,
+        ),
+        ("no Verus", "error: no such command: `verus`", 2),
+        (
+            "a solver that died",
+            "error: could not compile `opentide-spec` (lib)\n\nCaused by:\n  process didn't exit successfully: `verus` (exit status: 101)",
+            2,
+        ),
+        (
+            "another crate",
+            "error: could not compile `vstd` (lib) due to 1 previous error",
+            2,
+        ),
+        (
+            "a full disk",
+            "error: failed to write `x.rmeta`: No space left on device (os error 28)\n\nerror: could not compile `opentide-spec` (lib) due to 1 previous error",
+            2,
+        ),
+        ("nothing said", "", 2),
+    ];
     let fake = Fake::new("fail");
-    fake.set("verus-status", "1");
-    let output = fake.run(&["-p", "opentide-spec"]);
-    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
-    assert!(
-        text(&output).contains("verify: opentide-spec: FAILED in "),
-        "{}",
-        text(&output)
-    );
+    fake.set("verus-status", "101");
+    for (what, says, code) in cases {
+        fake.set("verus-says", says);
+        let output = fake.run(&["-p", "opentide-spec"]);
+        let printed = text(&output);
+        assert_eq!(output.status.code(), Some(code), "{what}: {printed}");
+        let verdict = printed.contains("verify: opentide-spec: FAILED in ");
+        assert_eq!(verdict, code == 1, "{what}: {printed}");
+        let none = printed.contains("xtask verify: opentide-spec: Verus could not finish (");
+        assert_eq!(none, code == 2, "{what}: {printed}");
+        assert!(
+            printed.contains(says.lines().next().unwrap_or_default()),
+            "{what}: what Verus printed is shown: {printed}"
+        );
+    }
 }
 
 #[test]
