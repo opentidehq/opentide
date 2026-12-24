@@ -109,7 +109,7 @@ Citation: [search — Quotes and escaping characters](https://docs.splunk.com/Do
 
 ## Boolean operators
 
-Operators **must be capitalized**: `AND`, `OR`, `NOT`. `XOR` exists for `eval`/`where` only; `search` does not support `XOR`.
+In `search`, operators **must be capitalized**: `AND`, `OR`, `NOT`, `IN` (`and` is a term). `eval` and `where` read theirs in any case. `XOR` exists for `eval`/`where` only; `search` does not support `XOR`.
 
 `AND` is always implied between terms: `web error` ≡ `web AND error`.
 
@@ -120,8 +120,9 @@ Evaluation order **differs** by command:
 | 1 | Parentheses | Parentheses |
 | 2 | `NOT` | `NOT` |
 | 3 | `OR` | `AND` |
-| 4 | `AND` | `OR` |
-| 5 | — | `XOR` |
+| 4 | `AND` | `OR` and `XOR`, one level, left to right |
+
+Measured on Splunk 10: `1=1 XOR 1=1 OR 1=1` is true and `1=1 OR 1=1 XOR 1=1` is false, so neither of `OR` and `XOR` binds tighter.
 
 ```spl
 (EventCode=4688 OR EventCode=1) dest=workstation* NOT user=SYSTEM

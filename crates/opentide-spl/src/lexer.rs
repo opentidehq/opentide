@@ -982,6 +982,8 @@ struct Frame {
     /// The stage is a stats-family command: after `where`, `by` returns to
     /// aggregate lexing.
     agg: bool,
+    /// The stage is `tstats` or `mstats`.
+    tstats: bool,
     /// The `by` clause began: a later `where` is a name.
     after_by: bool,
     /// The token just before was the keyword `where` of a tstats.
@@ -1000,6 +1002,7 @@ impl Frame {
             parens: Vec::new(),
             name_after_operator: false,
             agg: false,
+            tstats: false,
             after_by: false,
             after_where: false,
             stage_tokens: 0,
@@ -1045,7 +1048,8 @@ const NOT_CALLS: &[&str] = &[
 /// stage lexes.
 fn command_class(word: &str) -> (Class, Spelling) {
     let plain = Spelling::default();
-    match word {
+    // A command's name is read in any case, as the parser does (#4691).
+    match crate::parser::folded(word).as_ref() {
         "eval" | "where" => (Class::Expr, plain),
         "search" => (Class::Search, plain),
         "stats" | "eventstats" | "streamstats" | "sistats" | "chart" | "timechart" | "sichart"
@@ -1129,14 +1133,48 @@ fn prefix_field_len(s: &str) -> Option<usize> {
 }
 
 /// A `&'static str` for the keywords that matter to the lexer's decisions:
-/// the word itself when it is one of them, else `""`.
+/// the word itself when it is one of them, its lower case when that is
+/// (`And`, `As`), else `""`.
 fn remembered(text: &str) -> &'static str {
-    ["TERM", "CASE", "PREFIX"]
-        .iter()
-        .chain(NOT_CALLS)
-        .find(|w| **w == text)
-        .copied()
-        .unwrap_or("")
+    // Asked for every name: most are told by their length.
+    if !matches!(text.len(), 2..=6 | 9) {
+        return "";
+    }
+    match text {
+        "TERM" => return "TERM",
+        "CASE" => return "CASE",
+        "PREFIX" => return "PREFIX",
+        "IN" => return "IN",
+        "AND" => return "AND",
+        "OR" => return "OR",
+        "NOT" => return "NOT",
+        _ => {}
+    }
+    let mut lower = [0; 9];
+    let Some(word) = lower.get_mut(..text.len()) else {
+        return "";
+    };
+    word.copy_from_slice(text.as_bytes());
+    word.make_ascii_lowercase();
+    match &*word {
+        b"prefix" => "prefix",
+        b"xor" => "xor",
+        b"like" => "like",
+        b"in" => "in",
+        b"notin" => "notin",
+        b"and" => "and",
+        b"or" => "or",
+        b"not" => "not",
+        b"as" => "as",
+        b"by" => "by",
+        b"over" => "over",
+        b"where" => "where",
+        b"from" => "from",
+        b"output" => "output",
+        b"outputnew" => "outputnew",
+        b"sortby" => "sortby",
+        _ => "",
+    }
 }
 
 /// Whether the next significant character of `rest` starts an operator
@@ -1235,12 +1273,13 @@ impl Modes<'_> {
         f.name_after_operator = kind == K::IDENT
             && f.prev
                 .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
-        f.prev = Some((kind, end));
-        f.prev_word = if kind == K::IDENT {
-            remembered(text)
-        } else {
+        let word = if kind != K::IDENT || f.calls_in(text) {
             ""
+        } else {
+            remembered(text)
         };
+        f.prev = Some((kind, end));
+        f.prev_word = word;
         self.raw = raw;
     }
 }
@@ -1308,6 +1347,40 @@ fn search_lexed(token: Search, slice: &str, len: usize, ctx: TokenContext) -> (K
 }
 
 impl Frame {
+    /// Whether `text`, the token just counted, is the eval function
+    /// `in(field, values)`: an `in` that starts an operand of an expression.
+    /// After an operand it is the operator, whose parenthesis opens a list.
+    fn calls_in(&self, text: &str) -> bool {
+        text.len() == 2
+            && text.eq_ignore_ascii_case("in")
+            && self.mode() == Paren::Expr
+            && !self.after_operand()
+    }
+
+    /// Whether the token before the one just counted in `stage_tokens` ends an
+    /// operand, so that one can be an operator.
+    fn after_operand(&self) -> bool {
+        self.prev.is_some_and(|(kind, _)| match kind {
+            // The first word of a stage is its command's name.
+            K::IDENT => {
+                self.stage_tokens > 2
+                    && !matches!(
+                        self.prev_word,
+                        "AND" | "OR" | "NOT" | "and" | "or" | "not" | "xor" | "like"
+                    )
+            }
+            K::NUMBER_TOKEN
+            | K::STRING_TOKEN
+            | K::TOKEN_NAME
+            | K::TEMPLATE_NAME
+            | K::DYNAMIC_NAME
+            | K::MACRO_TOKEN
+            | K::R_PAREN
+            | K::R_BRACKET => true,
+            _ => false,
+        })
+    }
+
     /// Starts a stage at its first token, or turns `by` or `where` into a
     /// clause. Returns true after a tstats `where`, which is the whole token.
     fn begin_stage_or_clause(&mut self, kind: K, text: &str, rest: &str, end: usize) -> bool {
@@ -1335,6 +1408,7 @@ impl Frame {
             };
             f.spelling = spelling;
             f.agg = class == Class::Agg;
+            f.tstats = f.agg && spelling.search_where;
             f.stage_tokens = 0;
             f.after_where = false;
         } else if kind == K::IDENT
@@ -1385,13 +1459,15 @@ impl Frame {
         let directive = match f.prev_word {
             "TERM" | "CASE" => searching,
             "PREFIX" => !searching,
+            // Only `tstats` reads it in another case, among its aggregates and fields.
+            "prefix" => f.tstats && f.class == Class::Agg,
             _ => false,
         };
         if name && directive && f.mode() != Paren::Expr && !f.name_after_operator {
             f.directive = true;
             return true;
         }
-        let paren = if f.prev_word == "IN" && f.mode() == Paren::Expr {
+        let paren = if matches!(f.prev_word, "IN" | "in") && f.mode() == Paren::Expr {
             Paren::List
         } else if f.mode() == Paren::Expr {
             Paren::Expr
@@ -6257,6 +6333,28 @@ mod tests {
             }
         }
         assert!(compared > 2_000, "{compared} closed strings compared");
+    }
+
+    #[test]
+    fn a_keyword_is_remembered_as_it_is_or_in_lower_case() {
+        for word in NOT_CALLS
+            .iter()
+            .chain(&["TERM", "CASE", "PREFIX", "xor", "like"])
+        {
+            assert_eq!(remembered(word), *word);
+        }
+        for (word, kept) in [
+            ("And", "and"),
+            ("OutputNew", "outputnew"),
+            ("Prefix", "prefix"),
+            ("XOR", "xor"),
+            ("term", ""),
+            ("Case", ""),
+            ("outputnews", ""),
+            ("a", ""),
+        ] {
+            assert_eq!(remembered(word), kept, "{word}");
+        }
     }
 
     #[test]

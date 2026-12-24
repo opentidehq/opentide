@@ -28,6 +28,7 @@ use crate::tide::repair::note_repair;
 use crate::tide::yaml::{YamlNode, number_text};
 use crate::tide::yaml_scalar::{Scalar, YamlKey, scalar_at};
 use crate::tide::{InjectedQuery, ScalarStyle};
+use opentide_core::json::Json;
 use opentide_core::tree::{Node, NodeRef, Value};
 // A string inside a YARA `meta` value, as the compiler writes it.
 use opentide_core::yara::escape_string as escape;
@@ -145,6 +146,37 @@ pub(crate) fn chomped(source: &str, at: usize, scalar: Scalar) -> String {
         }
     }
     text
+}
+
+/// [`chomped`] with its source map: the line breaks chomping keeps are at the
+/// last byte of the text.
+fn chomped_in_place(source: &str, at: usize, scalar: Scalar) -> (String, Vec<usize>) {
+    let mut map = scalar.map().to_vec();
+    let text = chomped(source, at, scalar);
+    let last = map.last().copied().unwrap_or(at);
+    map.resize(text.len(), last);
+    (text, map)
+}
+
+/// `text` as [`escape`] writes it, with the source byte of each byte of the
+/// result: an escape stands at the byte of the character it writes. The
+/// escape works on one character at a time, so the characters' escapes side
+/// by side are the text's.
+fn escaped_in_place(text: &str, map: &[usize]) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(text.len());
+    let mut places = Vec::with_capacity(text.len());
+    for (offset, c) in text.char_indices() {
+        let place = map_range(map, offset, c.len_utf8());
+        let written = escape(c.encode_utf8(&mut [0; 4]));
+        if written.len() == place.len() {
+            places.extend_from_slice(place);
+        } else {
+            let at = place.first().or(map.last()).copied().unwrap_or(0);
+            places.resize(places.len() + written.len(), at);
+        }
+        out.push_str(&written);
+    }
+    (out, places)
 }
 
 fn text_of(source: &str, keys: &[YamlKey], p: &[&str]) -> Option<String> {
@@ -452,17 +484,7 @@ fn block_items(source: &str, from: usize, end: usize) -> Vec<(String, Vec<usize>
         // scalar, with its comment dropped.
         match scalar_at(source, item_at, column) {
             Some(s) => {
-                let map = s.map().to_vec();
-                let text = chomped(source, item_at, s);
-                let map = if text.len() == map.len() {
-                    map
-                } else {
-                    // Chomping's line breaks: at the last byte of text.
-                    let last = map.last().copied().unwrap_or(item_at);
-                    let mut m = map;
-                    m.resize(text.len(), last);
-                    m
-                };
+                let (text, map) = chomped_in_place(source, item_at, s);
                 out.push((text, map, item_at, true));
             }
             None => out.push((String::new(), Vec::new(), item_at, false)),
@@ -724,28 +746,74 @@ impl Assembly<'_> {
         find(self.keys, p).map_or(self.host, |k| k.scalar.unwrap_or(k.key_start))
     }
 
-    /// A scalar as written, with its source map; `None` when absent or blank.
-    fn scalar(&self, p: &[&str]) -> Option<(String, Vec<usize>)> {
+    /// The scalar at `p` as it reads in place, with its source map.
+    fn in_place(&self, p: &[&str]) -> Option<(String, Vec<usize>)> {
         let key = find(self.keys, p)?;
-        let s = scalar_at(self.source, key.scalar?, key.column)?;
-        (!s.text().is_empty()).then(|| {
-            let (text, map, _) = s.into_parts();
-            (text, map)
-        })
+        let at = key.scalar?;
+        let scalar = scalar_at(self.source, at, key.column)?;
+        Some(chomped_in_place(self.source, at, scalar))
     }
 
-    /// `key = "value"` with the value as written.
-    fn verbatim(&mut self, key: &str, p: &[&str], value: Option<(String, Vec<usize>)>) {
+    /// `text`, what deploy writes for the value at `p`, with its source map:
+    /// exact where the value reads in place, else every byte at its start.
+    fn placed(&self, p: &[&str], text: String) -> (String, Vec<usize>) {
+        match self.in_place(p) {
+            Some(read) if read.0 == text => read,
+            _ => {
+                let map = vec![self.host_of(p); text.len()];
+                (text, map)
+            }
+        }
+    }
+
+    /// The scalar at `p` as deploy reads it, as text ([`Json::to_text`]), with
+    /// its source map ([`Self::placed`]). `None` when it is absent, `null`,
+    /// empty or a collection.
+    fn scalar(&self, p: &[&str]) -> Option<(String, Vec<usize>)> {
+        let found = match &self.doc {
+            Some(doc) => match value_at(doc.node(), p)? {
+                node if matches!(node.value(), Value::Null | Value::Seq(_) | Value::Map(_)) => {
+                    return None;
+                }
+                node => self.placed(p, Json::from_node(node).to_text()),
+            },
+            // Not valid YAML, which deploy cannot load: the value as it reads in place.
+            None => self.in_place(p)?,
+        };
+        (!found.0.is_empty()).then_some(found)
+    }
+
+    /// The text of the string at `p` as deploy reads it: empty for a value
+    /// that is no string.
+    fn text(&self, p: &[&str]) -> String {
+        match &self.doc {
+            Some(doc) => value_at(doc.node(), p)
+                .and_then(|node| node.as_str())
+                .map(str::to_owned),
+            None => deployed_text(self.source, self.keys, p),
+        }
+        .unwrap_or_default()
+    }
+
+    /// `text` escaped as deploy escapes every `meta` text (#4721), on the bytes
+    /// the author wrote.
+    fn push_escaped(&mut self, text: &str, map: &[usize], field: &[String]) {
+        let (text, map) = escaped_in_place(text, map);
+        self.b.push(&text, &map, field, false);
+    }
+
+    /// `key = "value"` with the value as the author wrote it, escaped.
+    fn written(&mut self, key: &str, p: &[&str], value: Option<(String, Vec<usize>)>) {
         let field = path(p);
         let at = self.host_of(p);
         self.b.synthetic(&format!("        {key} = \""), at, &field);
         if let Some((text, map)) = value {
-            self.b.push(&text, &map, &field, false);
+            self.push_escaped(&text, &map, &field);
         }
         self.b.synthetic("\"\n", at, &field);
     }
 
-    /// `key = "value"` with the value escaped.
+    /// `key = "value"` with the value escaped, as generated text.
     fn escaped(&mut self, key: &str, p: &[&str], value: &str) {
         let at = self.host_of(p);
         self.b.synthetic(
@@ -755,7 +823,7 @@ impl Assembly<'_> {
         );
     }
 
-    /// `key = "a<sep>b"`: the items as written, joined.
+    /// `key = "a<sep>b"`: the items as written, escaped and joined.
     fn joined(&mut self, key: &str, p: &[&str], values: &[Item], sep: &str) {
         let field = path(p);
         let at = self.host_of(p);
@@ -765,7 +833,7 @@ impl Assembly<'_> {
             if i > 0 {
                 self.b.synthetic(sep, at, &field);
             }
-            self.b.push(&item.text, &item.map, &item.path, false);
+            self.push_escaped(&item.text, &item.map, &item.path);
         }
         self.b.synthetic("\"\n", at, &field);
     }
@@ -791,7 +859,7 @@ impl Assembly<'_> {
         for item in &imports {
             self.b.items.push(item.start);
             self.b.synthetic("import \"", item.start, &item.path);
-            self.b.push(&item.text, &item.map, &item.path, false);
+            self.push_escaped(&item.text, &item.map, &item.path);
             self.b.synthetic("\"\n", item.start, &item.path);
         }
         let yara_path = path(&["configurations", "harfanglab", "yara"]);
@@ -810,11 +878,9 @@ impl Assembly<'_> {
         let at = self.host_of(&["name"]);
         self.b
             .synthetic(&format!("rule {rule_name} {{\n"), at, &name_path);
-        // The meta lines `compile_yara_deployment` writes, in its order. What
-        // it escapes cannot break the rule and is generated text; what it
-        // writes as it is (`id`, the dates, `references`, `tags`, `context`,
-        // `os`, `arch`) keeps its map, so a `"` in a tag is the parse error
-        // the tenant reports, on that tag.
+        // The meta lines deploy writes (`opentide-compile`'s `assembled`), in its order, every
+        // text escaped as it escapes it. A field that is copied as it is (`id`, the dates,
+        // `references`, `tags`, `context`, `os`, `arch`) keeps its map; the others are generated.
         let meta_path = path(&["configurations", "harfanglab", "yara", "meta"]);
         let at = self.host_of(&strs(&meta_path));
         self.b.synthetic("    meta:\n", at, &meta_path);
@@ -822,50 +888,77 @@ impl Assembly<'_> {
 
     /// `id`, `title`, `description`, `author` and the dates.
     fn meta_identity(&mut self) {
-        let (source, keys) = (self.source, self.keys);
-        let uuid = self.scalar(&["metadata", "uuid"]);
-        self.verbatim("id", &["metadata", "uuid"], uuid);
-        let title = deployed_text(source, keys, &["name"]).unwrap_or_default();
+        // Deploy writes a uuid in its canonical form.
+        let uuid =
+            self.scalar(&["metadata", "uuid"]).map(|read| {
+                match opentide_core::ids::canonical(&read.0) {
+                    Some(id) if id != read.0 => self.placed(&["metadata", "uuid"], id),
+                    _ => read,
+                }
+            });
+        self.written("id", &["metadata", "uuid"], uuid);
+        let title = self.text(&["name"]);
         self.escaped("title", &["name"], &title);
-        let description = deployed_text(source, keys, &["description"]).unwrap_or_default();
+        let description = self.text(&["description"]);
         self.escaped("description", &["description"], &description);
-        let author = deployed_text(source, keys, &["metadata", "author"])
-            .filter(|t| !t.is_empty())
-            .map(|t| (t, vec!["metadata", "author"]))
-            .or_else(|| {
-                deployed_text(source, keys, &["metadata", "organisation", "name"])
-                    .filter(|t| !t.is_empty())
-                    .map(|t| (t, vec!["metadata", "organisation", "name"]))
-            })
-            .unwrap_or_else(|| (String::new(), vec!["metadata", "author"]));
+        let author = [
+            vec!["metadata", "author"],
+            vec!["metadata", "organisation", "name"],
+        ]
+        .into_iter()
+        .map(|p| (self.text(&p), p))
+        .find(|(text, _)| !text.is_empty())
+        .unwrap_or_else(|| (String::new(), vec!["metadata", "author"]));
         self.escaped("author", &author.1, &author.0);
         for (key, field) in [("date", "created"), ("modified", "modified")] {
             let p = ["metadata", field];
             if let Some(value) = self.scalar(&p) {
-                self.verbatim(key, &p, Some(value));
+                self.written(key, &p, Some(value));
             }
         }
+    }
+
+    /// The values of `references.public`, as deploy reads each: its text
+    /// whole, the line break a block scalar ends in included.
+    fn public_references(&self) -> Vec<Item> {
+        let public = ["references", "public"];
+        let item = |key: &str, value: Option<String>| {
+            let p = [public[0], public[1], key];
+            let (text, map) = match value {
+                Some(text) => self.placed(&p, text),
+                None => self.in_place(&p)?,
+            };
+            Some(Item {
+                text,
+                map,
+                path: path(&p),
+                start: self.host_of(&p),
+            })
+        };
+        let Some(doc) = &self.doc else {
+            // Not valid YAML, which deploy cannot load: the values as they read in place.
+            return self
+                .keys
+                .iter()
+                .filter(|k| k.path.len() == 3 && k.path[..2] == public)
+                .filter_map(|k| item(&k.path[2], None))
+                .collect();
+        };
+        let Some(Value::Map(entries)) = value_at(doc.node(), &public).map(|node| node.value())
+        else {
+            return Vec::new();
+        };
+        let text = |node: Node<'_>| Json::from_node(node).to_text();
+        entries
+            .iter()
+            .filter_map(|entry| item(&text(entry.key), Some(text(entry.value))))
+            .collect()
     }
 
     /// `references`, `tags`, `context`, `os`, `arch` and `classification`.
     fn meta_lists(&mut self) {
         // `references.public` values, joined with `\n` (the two characters).
-        let refs: Vec<Item> = self
-            .keys
-            .iter()
-            .filter(|k| k.path.len() == 3 && k.path[0] == "references" && k.path[1] == "public")
-            .filter_map(|k| {
-                let at = k.scalar?;
-                let s = scalar_at(self.source, at, k.column)?;
-                let (text, map, _) = s.into_parts();
-                Some(Item {
-                    text,
-                    map,
-                    path: k.path.clone(),
-                    start: at,
-                })
-            })
-            .collect();
+        let refs = self.public_references();
         if !refs.is_empty() {
             self.joined("references", &["references", "public"], &refs, "\\n");
         }
@@ -910,7 +1003,7 @@ impl Assembly<'_> {
             self.joined("context", &strs(&context_path), &contexts, ",");
         }
         if os_items.is_empty() {
-            self.verbatim("os", &strs(&os_path), os);
+            self.written("os", &strs(&os_path), os);
         } else {
             self.joined("os", &strs(&os_path), &os_items, ",");
         }
@@ -919,13 +1012,16 @@ impl Assembly<'_> {
         if !arch_items.is_empty() {
             self.joined("arch", &strs(&arch_path), &arch_items, ",");
         } else if let Some(arch) = self.scalar(&strs(&arch_path)) {
-            self.verbatim("arch", &strs(&arch_path), Some(arch));
+            self.written("arch", &strs(&arch_path), Some(arch));
         }
         let classification_path = meta_field("classification");
-        if let Some(c) = deployed_text(self.source, self.keys, &strs(&classification_path))
-            .filter(|c| !c.is_empty())
-        {
-            self.escaped("classification", &strs(&classification_path), &c);
+        let classification = self.text(&strs(&classification_path));
+        if !classification.is_empty() {
+            self.escaped(
+                "classification",
+                &strs(&classification_path),
+                &classification,
+            );
         }
     }
 
@@ -1089,6 +1185,26 @@ mod tests {
         let (body, map) = stripped("  ab  ", &[0, 1, 2, 3, 4, 5]);
         assert_eq!((body.as_str(), map.as_slice()), ("ab", &[2, 3][..]));
         assert_eq!(count(), before + 4);
+    }
+
+    /// Each byte of an escape is at the character it writes, a character kept
+    /// as it is keeps its bytes, and a dropped `\r` leaves none (#4721).
+    #[test]
+    fn an_escape_is_placed_at_its_character() {
+        let text = "a\"é\r\n\u{1b}b";
+        let map: Vec<usize> = (10..10 + text.len()).collect();
+        let (out, places) = escaped_in_place(text, &map);
+        assert_eq!(out, "a\\\"é\\n\\x1bb");
+        assert_eq!(out, escape(text));
+        assert_eq!(
+            places,
+            [10, 11, 11, 12, 13, 15, 15, 16, 16, 16, 16, 17],
+            "a, the quote's two, é's two, the line break's two, the control's four, b"
+        );
+        // A map cut short stands at its last byte, never past it.
+        let (out, places) = escaped_in_place("a\"", &[7]);
+        assert_eq!((out.as_str(), places), ("a\\\"", vec![7, 7, 7]));
+        assert_eq!(escaped_in_place("", &[]), (String::new(), Vec::new()));
     }
 
     #[test]
