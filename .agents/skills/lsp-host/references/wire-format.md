@@ -34,7 +34,7 @@ Tokens are sorted by `(line, character)`. An unsorted slice produces a negative 
 
 ## Hover and completion
 
-Hover is `MarkupContent`, Markdown unless the client renders only plain text. Completion items map the engine's `CompletionItem` (`label`, `detail`, `kind`, `documentation`) onto `lsp_types::CompletionItem`; kinds are strings mapped in `completion_kind`. An item carries `data: { language, schema?, field_path? }`: `completionItem/resolve` documents a Tide value from that field and keeps the item's `textEdit` and `filterText`.
+Hover is `MarkupContent`, Markdown unless the client renders only plain text. Completion items map the engine's `CompletionItem` (`label`, `detail`, `kind`, `documentation`) onto `lsp_types::CompletionItem`; kinds are the `CompletionKind` enum, mapped in `completion_kind` with no wildcard. An item carries `data: { language, schema?, field_path? }`: `completionItem/resolve` documents a Tide value from that field and keeps the item's `textEdit` and `filterText`.
 
 Trigger characters are part of the capability. A space never opens a list in Tide YAML. Removing `|`, `(`, or `` ` `` changes KQL and SPL completion and needs a test.
 
